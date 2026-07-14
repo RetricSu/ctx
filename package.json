@@ -1,0 +1,23 @@
+{
+  "name": "ctx",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deterministic context graph CLI for codebases.",
+  "type": "module",
+  "bin": {
+    "ctx": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test \"dist/**/*.test.js\"",
+    "check": "pnpm run build && pnpm test",
+    "ctx": "node dist/cli.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

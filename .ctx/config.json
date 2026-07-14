@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "claims_dir": ".ctx/claims",
+  "hard_edge_types": ["depends_on", "derived_from", "supersedes"]
+}

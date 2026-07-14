@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "product.deterministic-core",
+  "type": "decision",
+  "status": "current",
+  "claim": "The ctx core must not call an LLM.",
+  "why": "Context validity must be reproducible in CI and trusted by both humans and agents.",
+  "anchors": [
+    {
+      "kind": "file",
+      "path": "docs/adr/0001-deterministic-core.md"
+    },
+    {
+      "kind": "file",
+      "path": "src/core.ts"
+    }
+  ],
+  "edges": []
+}

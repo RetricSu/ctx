@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "product.claims-not-notes",
+  "type": "decision",
+  "status": "current",
+  "claim": "Ctx stores atomic claims rather than free-form project notes.",
+  "why": "Claims can be validated, linked, invalidated, reviewed, and retrieved with lower noise than broad summaries.",
+  "anchors": [
+    {
+      "kind": "file",
+      "path": "docs/adr/0002-claims-not-notes.md"
+    },
+    {
+      "kind": "file",
+      "path": "src/types.ts"
+    }
+  ],
+  "edges": [
+    {
+      "type": "depends_on",
+      "target": "product.deterministic-core"
+    }
+  ]
+}
