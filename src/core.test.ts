@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  agentSkillPath,
   changedFileImpacts,
   initializeProject,
   inspectProject,
@@ -34,6 +35,19 @@ test("validateProject requires blocking claims to watch at least one anchor", ()
 
   const result = validateProject(repo);
   assert.ok(result.diagnostics.some((diagnostic) => diagnostic.code === "blocking_without_watch"));
+});
+
+test("initializeProject writes a repo-local agent skill without overwriting it", () => {
+  const repo = fixtureRepo();
+  initializeProject(repo);
+  const skillPath = agentSkillPath(repo);
+  const generated = fs.readFileSync(skillPath, "utf8");
+  assert.match(generated, /^---\nname: use-ctx/m);
+  assert.match(generated, /ctx impact/);
+
+  fs.writeFileSync(skillPath, "custom skill\n");
+  initializeProject(repo);
+  assert.equal(fs.readFileSync(skillPath, "utf8"), "custom skill\n");
 });
 
 test("validateProject catches missing edge targets and hard dependency cycles", () => {

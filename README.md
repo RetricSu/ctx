@@ -71,6 +71,17 @@ Anchors support three watch modes:
 
 Every active blocking claim must have at least one watched anchor.
 
+## Agent Skill
+
+`ctx init` creates `.ctx/agent/SKILL.md`, a repo-local skill that tells coding
+agents how to use ctx when they enter the repository. It is intentionally small:
+check the graph, read relevant claims before changing files, run impact after
+changes, and verify only claims that were reviewed against current evidence.
+
+This file is repo-tracked context. It does not install a global Codex or Claude
+Code skill, and it does not modify `AGENTS.md`, `CLAUDE.md`, Cursor rules, or
+other agent-specific entry points.
+
 ## Verification
 
 `.ctx/lock.json` is a committed, deterministic verification snapshot. It stores
@@ -91,7 +102,7 @@ upstream claim itself changes meaning, dependents require verification.
 
 ## Commands
 
-- `ctx init` creates `.ctx/`, including an empty verification lock.
+- `ctx init` creates `.ctx/`, including an empty verification lock and `.ctx/agent/SKILL.md`.
 - `ctx add <claim.json>` copies a claim into `.ctx/claims/`.
 - `ctx check` validates the graph and reports unresolved impacts.
 - `ctx check --ci` exits 2 when blocking impacts remain; structural errors exit 1.

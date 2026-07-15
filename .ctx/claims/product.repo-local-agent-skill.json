@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "product.repo-local-agent-skill",
+  "type": "decision",
+  "lifecycle": "active",
+  "policy": "blocking",
+  "claim": "Ctx initializes a repo-local agent skill at .ctx/agent/SKILL.md.",
+  "why": "Coding agents need a concise, repo-tracked workflow for using ctx without requiring ctx to install global agent configuration or target one specific agent runtime.",
+  "anchors": [
+    {
+      "kind": "file",
+      "path": "docs/adr/0006-repo-local-agent-skill.md",
+      "watch": "file"
+    },
+    {
+      "kind": "file",
+      "path": ".ctx/agent/SKILL.md",
+      "watch": "file"
+    },
+    {
+      "kind": "file",
+      "path": "src/core.ts",
+      "watch": "file"
+    }
+  ],
+  "edges": [
+    {
+      "type": "depends_on",
+      "target": "product.repo-tracked-context"
+    },
+    {
+      "type": "depends_on",
+      "target": "repo.identity"
+    }
+  ]
+}
