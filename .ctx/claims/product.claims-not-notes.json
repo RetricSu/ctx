@@ -2,17 +2,20 @@
   "schema_version": 1,
   "id": "product.claims-not-notes",
   "type": "decision",
-  "status": "current",
+  "lifecycle": "active",
+  "policy": "blocking",
   "claim": "Ctx stores atomic claims rather than free-form project notes.",
   "why": "Claims can be validated, linked, invalidated, reviewed, and retrieved with lower noise than broad summaries.",
   "anchors": [
     {
       "kind": "file",
-      "path": "docs/adr/0002-claims-not-notes.md"
+      "path": "docs/adr/0002-claims-not-notes.md",
+      "watch": "file"
     },
     {
       "kind": "file",
-      "path": "src/types.ts"
+      "path": "src/types.ts",
+      "watch": "file"
     }
   ],
   "edges": [

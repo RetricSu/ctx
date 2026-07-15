@@ -2,23 +2,30 @@
   "schema_version": 1,
   "id": "product.repo-tracked-context",
   "type": "decision",
-  "status": "current",
-  "claim": "Accepted context is stored as repo-tracked JSON files.",
+  "lifecycle": "active",
+  "policy": "blocking",
+  "claim": "Accepted context and verification state are stored as repo-tracked files.",
   "why": "Developers can review changes with Git, run checks in CI, and avoid trusting a hidden mutable service as the source of context.",
   "anchors": [
     {
       "kind": "file",
-      "path": "docs/adr/0003-repo-tracked-context.md"
+      "path": "docs/adr/0003-repo-tracked-context.md",
+      "watch": "file"
     },
     {
       "kind": "file",
-      "path": ".ctx/config.json"
+      "path": ".ctx/config.json",
+      "watch": "file"
     }
   ],
   "edges": [
     {
       "type": "depends_on",
       "target": "product.deterministic-core"
+    },
+    {
+      "type": "depends_on",
+      "target": "repo.identity"
     }
   ]
 }

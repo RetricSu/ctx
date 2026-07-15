@@ -1,11 +1,15 @@
 # ctx
 
-Deterministic context graph CLI for codebases.
+Deterministic context control for codebases.
 
-`ctx` keeps a repo-local registry of important project context: decisions,
-constraints, and architecture facts. It does not call an LLM. Humans and agents
-can propose or edit context, but the CLI only performs deterministic validation,
-graph checks, anchor checks, relevance lookup, and Git-diff impact analysis.
+`ctx` keeps a repo-local graph of important project decisions, constraints, and
+architecture facts. It does not call an LLM. Humans and agents author claims;
+the CLI deterministically validates their shape, source anchors, dependencies,
+verification state, relevance, and CI policy.
+
+The graph is a thin project-knowledge layer, not a replacement for source code
+or an exhaustive description of the repository. See
+[`docs/product.md`](docs/product.md) for the product boundary.
 
 ## Quick Start
 
@@ -14,7 +18,7 @@ pnpm install
 pnpm run build
 node dist/cli.js check
 node dist/cli.js relevant src/core.ts
-node dist/cli.js diff HEAD
+node dist/cli.js impact
 ```
 
 In another repository:
@@ -22,9 +26,8 @@ In another repository:
 ```bash
 ctx init
 ctx add path/to/claim.json
-ctx check
-ctx relevant src/auth/session.ts
-ctx diff main..HEAD
+ctx verify claim-id
+ctx check --ci
 ```
 
 ## Claim Format
@@ -36,26 +39,81 @@ Accepted claims live in `.ctx/claims/*.json`.
   "schema_version": 1,
   "id": "product.deterministic-core",
   "type": "decision",
-  "status": "current",
+  "lifecycle": "active",
+  "policy": "blocking",
   "claim": "The ctx core must not call an LLM.",
-  "why": "Context validity must be reproducible in CI and trusted by both humans and agents.",
+  "why": "Context validity must be reproducible in CI.",
   "anchors": [
     {
       "kind": "file",
-      "path": "docs/adr/0001-deterministic-core.md"
+      "path": "package.json",
+      "watch": "file"
+    },
+    {
+      "kind": "file",
+      "path": "src/core.ts",
+      "watch": "none"
     }
   ],
   "edges": []
 }
 ```
 
-## First Commands
+`lifecycle` is authored state: `active`, `superseded`, or `revoked`.
+`clean` and `impacted` are computed health states and are never stored in the
+claim. `policy` is either `blocking` or `advisory`.
 
-- `ctx init` creates `.ctx/`.
+Anchors support three watch modes:
+
+- `none` provides provenance and navigation without invalidation.
+- `file` fingerprints the complete file.
+- `lines` fingerprints `line_start` through `line_end`.
+
+Every active blocking claim must have at least one watched anchor.
+
+## Verification
+
+`.ctx/lock.json` is a committed, deterministic verification snapshot. It stores
+claim hashes, watched-anchor hashes, semantic hashes of hard dependencies, and
+the last verified CI policy. A policy downgrade remains blocking until it is
+explicitly verified.
+
+```bash
+ctx impact
+ctx verify product.deterministic-core
+ctx check --ci
+```
+
+`ctx verify` means the current claim was explicitly reviewed against the current
+watched evidence. If only an upstream source changes and its claim is reverified
+without semantic changes, dependent claims automatically become clean. If the
+upstream claim itself changes meaning, dependents require verification.
+
+## Commands
+
+- `ctx init` creates `.ctx/`, including an empty verification lock.
 - `ctx add <claim.json>` copies a claim into `.ctx/claims/`.
-- `ctx check` validates claims, anchors, edges, and hard-edge DAG rules.
-- `ctx status` summarizes accepted claim statuses.
+- `ctx check` validates the graph and reports unresolved impacts.
+- `ctx check --ci` exits 2 when blocking impacts remain; structural errors exit 1.
+- `ctx impact` compares the repository with `.ctx/lock.json`.
+- `ctx verify <claim-id...>` refreshes deterministic verification snapshots.
+- `ctx status` summarizes lifecycle, policy, and computed health.
 - `ctx graph --json` prints the claim graph.
-- `ctx relevant <path-or-query>` finds claims likely relevant before a code change.
-- `ctx diff [range]` reports claims impacted by changed anchored files.
+- `ctx relevant <path-or-query>` finds active claims relevant before a change.
+- `ctx diff [range]` explains which watched anchors intersect a Git diff.
 
+## CI
+
+After installing and building `ctx`, the required check is:
+
+```bash
+pnpm run ci
+```
+
+The repository's `ci` script builds the CLI, runs all tests, and then executes
+`ctx check --ci`. In an external repository, invoke the installed CLI directly.
+
+CI enforces resolution, not claim-text churn. An affected claim can remain
+unchanged and be reverified, be edited and verified, or leave the active
+lifecycle. Git remains the review and history mechanism for claim and lock-file
+changes.

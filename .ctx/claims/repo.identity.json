@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "repo.identity",
+  "type": "architecture_fact",
+  "lifecycle": "active",
+  "policy": "blocking",
+  "claim": "Ctx is a deterministic, agent-agnostic context control CLI for software repositories.",
+  "why": "It gives developers and coding agents a thin, reviewable layer of important project knowledge without embedding an LLM or replacing code as implementation truth.",
+  "anchors": [
+    {
+      "kind": "file",
+      "path": "docs/product.md",
+      "watch": "file"
+    },
+    {
+      "kind": "file",
+      "path": "README.md",
+      "watch": "none"
+    }
+  ],
+  "edges": []
+}

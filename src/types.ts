@@ -6,16 +6,28 @@ export const CLAIM_TYPES = [
 
 export type ClaimType = (typeof CLAIM_TYPES)[number];
 
-export const CLAIM_STATUSES = [
-  "current",
-  "suspect",
-  "stale",
+export const CLAIM_LIFECYCLES = [
+  "active",
   "superseded",
   "revoked",
-  "orphaned",
 ] as const;
 
-export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
+export type ClaimLifecycle = (typeof CLAIM_LIFECYCLES)[number];
+
+export const CLAIM_POLICIES = [
+  "blocking",
+  "advisory",
+] as const;
+
+export type ClaimPolicy = (typeof CLAIM_POLICIES)[number];
+
+export const ANCHOR_WATCH_MODES = [
+  "none",
+  "file",
+  "lines",
+] as const;
+
+export type AnchorWatchMode = (typeof ANCHOR_WATCH_MODES)[number];
 
 export const EDGE_TYPES = [
   "depends_on",
@@ -38,9 +50,9 @@ export const DEFAULT_HARD_EDGE_TYPES = [
 export interface FileAnchor {
   kind: "file";
   path: string;
+  watch: AnchorWatchMode;
   line_start?: number;
   line_end?: number;
-  snippet_hash?: string;
   note?: string;
 }
 
@@ -56,7 +68,8 @@ export interface ContextClaim {
   schema_version: 1;
   id: string;
   type: ClaimType;
-  status: ClaimStatus;
+  lifecycle: ClaimLifecycle;
+  policy: ClaimPolicy;
   claim: string;
   why?: string;
   owner?: string;
@@ -84,7 +97,49 @@ export interface ValidationResult {
   diagnostics: Diagnostic[];
 }
 
-export interface Impact {
+export interface ClaimVerification {
+  policy: ClaimPolicy;
+  claim_hash: string;
+  semantic_hash: string;
+  anchors: Record<string, string>;
+  dependencies: Record<string, string>;
+}
+
+export interface VerificationLock {
+  schema_version: 1;
+  claims: Record<string, ClaimVerification>;
+}
+
+export const IMPACT_REASONS = [
+  "unverified",
+  "claim_missing",
+  "claim_changed",
+  "anchor_unverified",
+  "anchor_changed",
+  "dependency_unverified",
+  "dependency_changed",
+  "dependency_impacted",
+] as const;
+
+export type ImpactReason = (typeof IMPACT_REASONS)[number];
+
+export interface ImpactCause {
+  reason: ImpactReason;
+  anchor?: string;
+  via?: string;
+}
+
+export interface ClaimImpact {
+  claim_id: string;
+  policy: ClaimPolicy;
+  causes: ImpactCause[];
+}
+
+export interface ProjectState extends ValidationResult {
+  impacts: ClaimImpact[];
+}
+
+export interface DiffImpact {
   claim_id: string;
   reason: "anchor_changed" | "dependency_impacted";
   via?: string;
@@ -96,4 +151,3 @@ export interface RelevantClaim {
   score: number;
   reasons: string[];
 }
-

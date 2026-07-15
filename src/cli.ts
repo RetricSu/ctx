@@ -3,15 +3,22 @@ import path from "node:path";
 import {
   addClaim,
   buildGraph,
+  changedFileImpacts,
   diagnosticCounts,
   hasErrors,
-  impactedClaims,
   initializeProject,
+  inspectProject,
   relevantClaims,
   validateProject,
+  verifyClaims,
 } from "./core.js";
 import { findRepoRoot, gitChangedFiles } from "./git.js";
-import { Diagnostic, Impact, ValidationResult } from "./types.js";
+import {
+  ClaimImpact,
+  Diagnostic,
+  DiffImpact,
+  ProjectState,
+} from "./types.js";
 
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
@@ -44,6 +51,12 @@ async function main(): Promise<void> {
       case "relevant":
         runRelevant(repoRoot, args);
         return;
+      case "impact":
+        runImpact(repoRoot, args);
+        return;
+      case "verify":
+        runVerify(repoRoot, args);
+        return;
       case "diff":
         runDiff(repoRoot, args);
         return;
@@ -67,35 +80,42 @@ function runAdd(repoRoot: string, args: string[]): void {
   const destination = addClaim(repoRoot, input);
   console.log(`Added ${path.relative(repoRoot, destination)}`);
 
-  const result = validateProject(repoRoot);
-  printDiagnostics(result.diagnostics);
-  if (hasErrors(result.diagnostics)) {
+  const state = inspectProject(repoRoot);
+  printDiagnostics(state.diagnostics);
+  if (hasErrors(state.diagnostics)) {
     process.exitCode = 1;
   }
 }
 
 function runCheck(repoRoot: string, args: string[]): void {
-  const result = validateProject(repoRoot);
+  const state = inspectProject(repoRoot);
+  const ci = args.includes("--ci");
+
   if (args.includes("--json")) {
-    console.log(JSON.stringify(result, null, 2));
+    console.log(JSON.stringify(state, null, 2));
   } else {
-    printCheckSummary(result);
+    printCheckSummary(state);
   }
 
-  if (hasErrors(result.diagnostics)) {
+  if (hasErrors(state.diagnostics)) {
     process.exitCode = 1;
+    return;
+  }
+
+  if (ci && state.impacts.some((impact) => impact.policy === "blocking")) {
+    process.exitCode = 2;
   }
 }
 
 function runStatus(repoRoot: string, args: string[]): void {
-  const result = validateProject(repoRoot);
+  const state = inspectProject(repoRoot);
   if (args.includes("--json")) {
-    console.log(JSON.stringify(statusSummary(result), null, 2));
+    console.log(JSON.stringify(statusSummary(state), null, 2));
   } else {
-    printStatus(result);
+    printStatus(state);
   }
 
-  if (hasErrors(result.diagnostics)) {
+  if (hasErrors(state.diagnostics)) {
     process.exitCode = 1;
   }
 }
@@ -109,7 +129,7 @@ function runGraph(repoRoot: string, args: string[]): void {
   } else {
     console.log(`${graph.nodes.length} nodes, ${graph.edges.length} edges`);
     for (const node of graph.nodes) {
-      console.log(`- ${node.id} [${node.type}/${node.status}] ${node.claim}`);
+      console.log(`- ${node.id} [${node.type}/${node.lifecycle}/${node.policy}] ${node.claim}`);
     }
   }
 
@@ -120,7 +140,7 @@ function runGraph(repoRoot: string, args: string[]): void {
 }
 
 function runRelevant(repoRoot: string, args: string[]): void {
-  const target = args[0];
+  const target = args.find((arg) => !arg.startsWith("-"));
   if (!target) {
     throw new Error("Usage: ctx relevant <path-or-query> [--json]");
   }
@@ -131,7 +151,7 @@ function runRelevant(repoRoot: string, args: string[]): void {
   if (args.includes("--json")) {
     console.log(JSON.stringify({ target, matches }, null, 2));
   } else if (matches.length === 0) {
-    console.log(`No relevant accepted claims found for ${target}.`);
+    console.log(`No relevant active claims found for ${target}.`);
   } else {
     console.log(`Relevant claims for ${target}:`);
     for (const match of matches) {
@@ -139,6 +159,7 @@ function runRelevant(repoRoot: string, args: string[]): void {
       if (match.claim.why) {
         console.log(`  why: ${match.claim.why}`);
       }
+      console.log(`  policy: ${match.claim.policy}`);
       console.log(`  reasons: ${match.reasons.join(", ")}`);
     }
   }
@@ -149,11 +170,42 @@ function runRelevant(repoRoot: string, args: string[]): void {
   }
 }
 
+function runImpact(repoRoot: string, args: string[]): void {
+  const state = inspectProject(repoRoot);
+
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ impacts: state.impacts, diagnostics: state.diagnostics }, null, 2));
+  } else {
+    printDiagnostics(state.diagnostics);
+    printImpacts(state.impacts);
+  }
+
+  if (hasErrors(state.diagnostics)) {
+    process.exitCode = 1;
+  }
+}
+
+function runVerify(repoRoot: string, args: string[]): void {
+  const claimIds = args.filter((arg) => !arg.startsWith("-"));
+  if (claimIds.length === 0) {
+    throw new Error("Usage: ctx verify <claim-id> [claim-id ...]");
+  }
+
+  const verified = verifyClaims(repoRoot, claimIds);
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ verified }, null, 2));
+  } else {
+    for (const claimId of verified) {
+      console.log(`Verified ${claimId}`);
+    }
+  }
+}
+
 function runDiff(repoRoot: string, args: string[]): void {
   const range = args.find((arg) => !arg.startsWith("-"));
   const result = validateProject(repoRoot);
   const changedFiles = gitChangedFiles(repoRoot, range);
-  const impacts = impactedClaims(result.claims, changedFiles);
+  const impacts = changedFileImpacts(result.claims, changedFiles);
 
   if (args.includes("--json")) {
     console.log(JSON.stringify({ range: range ?? "HEAD", changed_files: changedFiles, impacts }, null, 2));
@@ -164,11 +216,11 @@ function runDiff(repoRoot: string, args: string[]): void {
     }
 
     if (impacts.length === 0) {
-      console.log("No accepted claims impacted.");
+      console.log("No active claims connected to changed watched anchors.");
     } else {
-      console.log(`Impacted claims (${impacts.length}):`);
+      console.log(`Potentially affected claims (${impacts.length}):`);
       for (const impact of impacts) {
-        console.log(formatImpact(impact));
+        console.log(formatDiffImpact(impact));
       }
     }
   }
@@ -185,42 +237,65 @@ function printHelp(): void {
 Usage:
   ctx init
   ctx add <claim.json>
-  ctx check [--json]
+  ctx check [--ci] [--json]
   ctx status [--json]
   ctx graph [--json]
   ctx relevant <path-or-query> [--json]
+  ctx impact [--json]
+  ctx verify <claim-id> [claim-id ...] [--json]
   ctx diff [range] [--json]
 `);
 }
 
-function printCheckSummary(result: ValidationResult): void {
-  const counts = diagnosticCounts(result.diagnostics);
-  console.log(`Checked ${result.claims.length} claims in ${path.join(result.repo_root, ".ctx")}`);
+function printCheckSummary(state: ProjectState): void {
+  const counts = diagnosticCounts(state.diagnostics);
+  const blocking = state.impacts.filter((impact) => impact.policy === "blocking").length;
+  const advisory = state.impacts.length - blocking;
+  console.log(`Checked ${state.claims.length} claims in ${path.join(state.repo_root, ".ctx")}`);
   console.log(`${counts.errors} errors, ${counts.warnings} warnings`);
-  printDiagnostics(result.diagnostics);
+  console.log(`${blocking} blocking impacts, ${advisory} advisory impacts`);
+  printDiagnostics(state.diagnostics);
+  printImpacts(state.impacts);
 }
 
-function printStatus(result: ValidationResult): void {
-  const summary = statusSummary(result);
-  console.log(`Claims: ${result.claims.length}`);
-  for (const [status, count] of Object.entries(summary.statuses)) {
-    console.log(`- ${status}: ${count}`);
+function printStatus(state: ProjectState): void {
+  const summary = statusSummary(state);
+  console.log(`Claims: ${state.claims.length}`);
+  for (const [lifecycle, count] of Object.entries(summary.lifecycles)) {
+    console.log(`- lifecycle ${lifecycle}: ${count}`);
   }
-  printDiagnostics(result.diagnostics);
+  for (const [policy, count] of Object.entries(summary.policies)) {
+    console.log(`- policy ${policy}: ${count}`);
+  }
+  console.log(`- health clean: ${summary.health.clean}`);
+  console.log(`- health impacted: ${summary.health.impacted}`);
+  printDiagnostics(state.diagnostics);
 }
 
-function statusSummary(result: ValidationResult): {
-  statuses: Record<string, number>;
+function statusSummary(state: ProjectState): {
+  lifecycles: Record<string, number>;
+  policies: Record<string, number>;
+  health: { clean: number; impacted: number; blocking_impacted: number };
   diagnostics: { errors: number; warnings: number };
 } {
-  const statuses: Record<string, number> = {};
-  for (const loaded of result.claims) {
-    statuses[loaded.claim.status] = (statuses[loaded.claim.status] ?? 0) + 1;
+  const lifecycles: Record<string, number> = {};
+  const policies: Record<string, number> = {};
+  for (const loaded of state.claims) {
+    lifecycles[loaded.claim.lifecycle] = (lifecycles[loaded.claim.lifecycle] ?? 0) + 1;
+    policies[loaded.claim.policy] = (policies[loaded.claim.policy] ?? 0) + 1;
   }
 
+  const active = state.claims.filter((loaded) => loaded.claim.lifecycle === "active").length;
+  const impacted = state.impacts.length;
   return {
-    statuses,
-    diagnostics: diagnosticCounts(result.diagnostics),
+    lifecycles,
+    policies,
+    health: {
+      clean: Math.max(0, active - impacted),
+      impacted,
+      blocking_impacted: state.impacts.filter((impact) => impact.policy === "blocking").length,
+    },
+    diagnostics: diagnosticCounts(state.diagnostics),
   };
 }
 
@@ -232,13 +307,28 @@ function printDiagnostics(diagnostics: Diagnostic[]): void {
   }
 }
 
-function formatImpact(impact: Impact): string {
-  if (impact.reason === "anchor_changed") {
-    return `- ${impact.claim_id}: anchor changed (${impact.changed_path})`;
+function printImpacts(impacts: ClaimImpact[]): void {
+  if (impacts.length === 0) {
+    console.log("No unresolved claim impacts.");
+    return;
   }
 
-  return `- ${impact.claim_id}: dependency impacted via ${impact.via}`;
+  console.log(`Unresolved claim impacts (${impacts.length}):`);
+  for (const impact of impacts) {
+    console.log(`- ${impact.policy.toUpperCase()} ${impact.claim_id}`);
+    for (const cause of impact.causes) {
+      const detail = cause.anchor ?? cause.via;
+      console.log(`  ${cause.reason}${detail ? `: ${detail}` : ""}`);
+    }
+  }
+}
+
+function formatDiffImpact(impact: DiffImpact): string {
+  if (impact.reason === "anchor_changed") {
+    return `- ${impact.claim_id}: watched anchor changed (${impact.changed_path})`;
+  }
+
+  return `- ${impact.claim_id}: hard dependency affected via ${impact.via}`;
 }
 
 void main();
-

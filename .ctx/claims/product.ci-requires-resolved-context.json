@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "product.ci-requires-resolved-context",
+  "type": "constraint",
+  "lifecycle": "active",
+  "policy": "blocking",
+  "claim": "CI must reject a valid graph when any blocking active claim has an unresolved deterministic impact.",
+  "why": "The context registry remains trustworthy only when affected important claims are explicitly resolved before code is merged.",
+  "anchors": [
+    {
+      "kind": "file",
+      "path": "docs/adr/0005-ci-requires-resolved-context.md",
+      "watch": "file"
+    },
+    {
+      "kind": "file",
+      "path": "src/cli.ts",
+      "watch": "file"
+    },
+    {
+      "kind": "file",
+      "path": "src/integration.test.ts",
+      "watch": "file"
+    },
+    {
+      "kind": "file",
+      "path": "package.json",
+      "watch": "file"
+    }
+  ],
+  "edges": [
+    {
+      "type": "depends_on",
+      "target": "product.verification-snapshots"
+    }
+  ]
+}

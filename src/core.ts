@@ -2,18 +2,27 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  CLAIM_STATUSES,
+  ANCHOR_WATCH_MODES,
+  CLAIM_LIFECYCLES,
+  CLAIM_POLICIES,
   CLAIM_TYPES,
+  ClaimImpact,
+  ClaimPolicy,
+  ClaimVerification,
   ContextClaim,
   ContextEdge,
   DEFAULT_HARD_EDGE_TYPES,
   Diagnostic,
+  DiffImpact,
   EDGE_TYPES,
   EdgeType,
-  Impact,
+  FileAnchor,
+  ImpactCause,
   LoadedClaim,
+  ProjectState,
   RelevantClaim,
   ValidationResult,
+  VerificationLock,
 } from "./types.js";
 import {
   isSafeRepoRelativePath,
@@ -32,6 +41,10 @@ export function claimsDir(repoRoot: string): string {
   return path.join(ctxDir(repoRoot), "claims");
 }
 
+export function lockPath(repoRoot: string): string {
+  return path.join(ctxDir(repoRoot), "lock.json");
+}
+
 export function initializeProject(repoRoot: string): void {
   fs.mkdirSync(claimsDir(repoRoot), { recursive: true });
   fs.mkdirSync(path.join(ctxDir(repoRoot), "candidates"), { recursive: true });
@@ -43,6 +56,7 @@ export function initializeProject(repoRoot: string): void {
       {
         schema_version: 1,
         claims_dir: ".ctx/claims",
+        verification_lock: ".ctx/lock.json",
         hard_edge_types: [...DEFAULT_HARD_EDGE_TYPES],
       },
       null,
@@ -50,6 +64,10 @@ export function initializeProject(repoRoot: string): void {
     )}\n`,
   );
 
+  writeIfMissing(
+    lockPath(repoRoot),
+    `${JSON.stringify({ schema_version: 1, claims: {} }, null, 2)}\n`,
+  );
   writeIfMissing(path.join(ctxDir(repoRoot), "cache", ".gitignore"), "*\n!.gitignore\n");
 }
 
@@ -78,24 +96,73 @@ export function loadClaims(repoRoot: string): { claims: LoadedClaim[]; diagnosti
       if (isRecord(raw)) {
         claims.push({ claim: raw as unknown as ContextClaim, file_path: filePath });
       } else {
-        diagnostics.push({
-          level: "error",
-          code: "claim_not_object",
-          message: "Claim file must contain a JSON object.",
-          file_path: filePath,
-        });
+        diagnostics.push(error("claim_not_object", "Claim file must contain a JSON object.", undefined, filePath));
       }
-    } catch (error) {
-      diagnostics.push({
-        level: "error",
-        code: "invalid_json",
-        message: error instanceof Error ? error.message : String(error),
-        file_path: filePath,
-      });
+    } catch (parseError) {
+      diagnostics.push(
+        error(
+          "invalid_json",
+          parseError instanceof Error ? parseError.message : String(parseError),
+          undefined,
+          filePath,
+        ),
+      );
     }
   }
 
   return { claims, diagnostics };
+}
+
+export function loadVerificationLock(repoRoot: string): {
+  lock: VerificationLock;
+  diagnostics: Diagnostic[];
+} {
+  const filePath = lockPath(repoRoot);
+  const empty: VerificationLock = { schema_version: 1, claims: {} };
+
+  if (!fs.existsSync(filePath)) {
+    return {
+      lock: empty,
+      diagnostics: [error("lock_missing", "No .ctx/lock.json found. Run ctx init first.", undefined, filePath)],
+    };
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+  } catch (parseError) {
+    return {
+      lock: empty,
+      diagnostics: [
+        error(
+          "invalid_lock_json",
+          parseError instanceof Error ? parseError.message : String(parseError),
+          undefined,
+          filePath,
+        ),
+      ],
+    };
+  }
+
+  if (!isRecord(raw) || raw.schema_version !== 1 || !isRecord(raw.claims)) {
+    return {
+      lock: empty,
+      diagnostics: [error("invalid_lock", "lock.json must contain schema_version 1 and a claims object.", undefined, filePath)],
+    };
+  }
+
+  const diagnostics: Diagnostic[] = [];
+  const claims: Record<string, ClaimVerification> = {};
+
+  for (const [claimId, value] of Object.entries(raw.claims)) {
+    if (!isClaimVerification(value)) {
+      diagnostics.push(error("invalid_lock_entry", `Invalid verification entry for ${claimId}.`, claimId, filePath));
+      continue;
+    }
+    claims[claimId] = value;
+  }
+
+  return { lock: { schema_version: 1, claims }, diagnostics };
 }
 
 export function validateProject(repoRoot: string): ValidationResult {
@@ -116,6 +183,35 @@ export function validateProject(repoRoot: string): ValidationResult {
   };
 }
 
+export function inspectProject(repoRoot: string): ProjectState {
+  const validation = validateProject(repoRoot);
+  const loadedLock = loadVerificationLock(repoRoot);
+  const diagnostics = [...validation.diagnostics, ...loadedLock.diagnostics];
+
+  const claimIds = new Set(validation.claims.map((loaded) => loaded.claim.id));
+  for (const claimId of Object.keys(loadedLock.lock.claims)) {
+    if (!claimIds.has(claimId)) {
+      diagnostics.push({
+        level: "warning",
+        code: "orphaned_lock_entry",
+        message: "Verification entry has no corresponding claim.",
+        claim_id: claimId,
+        file_path: lockPath(repoRoot),
+      });
+    }
+  }
+
+  const impacts = hasErrors(diagnostics)
+    ? []
+    : projectImpacts(repoRoot, validation.claims, loadedLock.lock);
+
+  return {
+    ...validation,
+    diagnostics,
+    impacts,
+  };
+}
+
 export function addClaim(repoRoot: string, inputFile: string): string {
   const inputPath = path.resolve(inputFile);
   const raw = JSON.parse(fs.readFileSync(inputPath, "utf8")) as unknown;
@@ -133,6 +229,48 @@ export function addClaim(repoRoot: string, inputFile: string): string {
   return destination;
 }
 
+export function verifyClaims(repoRoot: string, claimIds: string[]): string[] {
+  if (claimIds.length === 0) {
+    throw new Error("At least one claim id is required.");
+  }
+
+  const validation = validateProject(repoRoot);
+  if (hasErrors(validation.diagnostics)) {
+    throw new Error("Cannot verify claims while the context graph has validation errors.");
+  }
+
+  const loadedLock = loadVerificationLock(repoRoot);
+  if (hasErrors(loadedLock.diagnostics)) {
+    throw new Error("Cannot verify claims while .ctx/lock.json is invalid.");
+  }
+
+  const claimsById = new Map(validation.claims.map((loaded) => [loaded.claim.id, loaded.claim]));
+  const lock: VerificationLock = {
+    schema_version: 1,
+    claims: { ...loadedLock.lock.claims },
+  };
+  const verified: string[] = [];
+
+  for (const claimId of claimIds) {
+    const claim = claimsById.get(claimId);
+    if (!claim) {
+      throw new Error(`Unknown claim: ${claimId}`);
+    }
+    const currentImpacts = projectImpacts(repoRoot, validation.claims, lock);
+    const impact = currentImpacts.find((candidate) => candidate.claim_id === claimId);
+    const taintedByDependency = impact?.causes.find((cause) => cause.reason === "dependency_impacted");
+    if (taintedByDependency) {
+      throw new Error(`Verify dependency ${taintedByDependency.via} before ${claimId}.`);
+    }
+
+    lock.claims[claimId] = createVerification(repoRoot, claim, claimsById);
+    verified.push(claimId);
+  }
+
+  writeVerificationLock(repoRoot, lock);
+  return verified;
+}
+
 export function buildGraph(claims: LoadedClaim[]): {
   nodes: ContextClaim[];
   edges: Array<ContextEdge & { source: string }>;
@@ -145,18 +283,21 @@ export function buildGraph(claims: LoadedClaim[]): {
   return { nodes, edges };
 }
 
-export function impactedClaims(
+export function changedFileImpacts(
   claims: LoadedClaim[],
   changedFiles: string[],
   hardEdgeTypes: readonly EdgeType[] = DEFAULT_HARD_EDGE_TYPES,
-): Impact[] {
+): DiffImpact[] {
   const normalizedChanged = new Set(changedFiles.map(normalizeRepoPath));
-  const impacts = new Map<string, Impact>();
+  const impacts = new Map<string, DiffImpact>();
 
   for (const loaded of claims) {
+    if (loaded.claim.lifecycle !== "active") {
+      continue;
+    }
     for (const anchor of loaded.claim.anchors ?? []) {
       const anchorPath = normalizeRepoPath(anchor.path);
-      if (normalizedChanged.has(anchorPath)) {
+      if (anchor.watch !== "none" && normalizedChanged.has(anchorPath)) {
         impacts.set(loaded.claim.id, {
           claim_id: loaded.claim.id,
           reason: "anchor_changed",
@@ -168,19 +309,7 @@ export function impactedClaims(
   }
 
   const hard = new Set<EdgeType>(hardEdgeTypes);
-  const reverseDependencies = new Map<string, string[]>();
-  for (const loaded of claims) {
-    for (const edge of loaded.claim.edges ?? []) {
-      if (!hard.has(edge.type)) {
-        continue;
-      }
-
-      const dependents = reverseDependencies.get(edge.target) ?? [];
-      dependents.push(loaded.claim.id);
-      reverseDependencies.set(edge.target, dependents);
-    }
-  }
-
+  const reverseDependencies = reverseHardDependencies(claims, hard);
   const queue = [...impacts.keys()];
   for (let index = 0; index < queue.length; index += 1) {
     const impactedId = queue[index];
@@ -202,7 +331,106 @@ export function impactedClaims(
     }
   }
 
-  return [...impacts.values()].sort((a, b) => a.claim_id.localeCompare(b.claim_id));
+  return [...impacts.values()].sort((left, right) => left.claim_id.localeCompare(right.claim_id));
+}
+
+export function projectImpacts(
+  repoRoot: string,
+  claims: LoadedClaim[],
+  lock: VerificationLock,
+  hardEdgeTypes: readonly EdgeType[] = DEFAULT_HARD_EDGE_TYPES,
+): ClaimImpact[] {
+  const hard = new Set<EdgeType>(hardEdgeTypes);
+  const claimsById = new Map(claims.map((loaded) => [loaded.claim.id, loaded.claim]));
+  const causesById = new Map<string, ImpactCause[]>();
+
+  for (const loaded of claims) {
+    const claim = loaded.claim;
+    const snapshot = lock.claims[claim.id];
+    if (claim.lifecycle !== "active") {
+      if (snapshot && snapshot.claim_hash !== claimHash(claim)) {
+        addImpactCause(causesById, claim.id, { reason: "claim_changed" });
+      }
+      continue;
+    }
+
+    if (!snapshot) {
+      addImpactCause(causesById, claim.id, { reason: "unverified" });
+      continue;
+    }
+
+    if (snapshot.claim_hash !== claimHash(claim)) {
+      addImpactCause(causesById, claim.id, { reason: "claim_changed" });
+    }
+
+    for (const anchor of claim.anchors) {
+      const key = anchorKey(anchor);
+      const actualHash = anchorHash(repoRoot, anchor);
+      if (!key || !actualHash) {
+        continue;
+      }
+
+      const expectedHash = snapshot.anchors[key];
+      if (!expectedHash) {
+        addImpactCause(causesById, claim.id, { reason: "anchor_unverified", anchor: key });
+      } else if (expectedHash !== actualHash) {
+        addImpactCause(causesById, claim.id, { reason: "anchor_changed", anchor: key });
+      }
+    }
+
+    for (const edge of claim.edges ?? []) {
+      if (!hard.has(edge.type)) {
+        continue;
+      }
+
+      const dependency = claimsById.get(edge.target);
+      if (!dependency) {
+        continue;
+      }
+
+      const expectedHash = snapshot.dependencies[edge.target];
+      const actualHash = semanticHash(dependency);
+      if (!expectedHash) {
+        addImpactCause(causesById, claim.id, { reason: "dependency_unverified", via: edge.target });
+      } else if (expectedHash !== actualHash) {
+        addImpactCause(causesById, claim.id, { reason: "dependency_changed", via: edge.target });
+      }
+    }
+  }
+
+  for (const claimId of Object.keys(lock.claims)) {
+    if (!claimsById.has(claimId)) {
+      addImpactCause(causesById, claimId, { reason: "claim_missing" });
+    }
+  }
+
+  const reverseDependencies = reverseHardDependencies(claims, hard);
+  const queue = [...causesById.keys()];
+  for (let index = 0; index < queue.length; index += 1) {
+    const impactedId = queue[index];
+    if (!impactedId) {
+      continue;
+    }
+
+    for (const dependent of reverseDependencies.get(impactedId) ?? []) {
+      const wasImpacted = causesById.has(dependent);
+      addImpactCause(causesById, dependent, {
+        reason: "dependency_impacted",
+        via: impactedId,
+      });
+      if (!wasImpacted) {
+        queue.push(dependent);
+      }
+    }
+  }
+
+  return [...causesById.entries()]
+    .map(([claimId, causes]) => ({
+      claim_id: claimId,
+      policy: effectivePolicy(claimsById.get(claimId)?.policy, lock.claims[claimId]?.policy),
+      causes: [...causes].sort(compareImpactCauses),
+    }))
+    .sort((left, right) => left.claim_id.localeCompare(right.claim_id));
 }
 
 export function relevantClaims(claims: LoadedClaim[], input: string, limit = 10): RelevantClaim[] {
@@ -212,6 +440,10 @@ export function relevantClaims(claims: LoadedClaim[], input: string, limit = 10)
   const matches: RelevantClaim[] = [];
 
   for (const loaded of claims) {
+    if (loaded.claim.lifecycle !== "active") {
+      continue;
+    }
+
     const reasons: string[] = [];
     let score = 0;
 
@@ -232,7 +464,8 @@ export function relevantClaims(claims: LoadedClaim[], input: string, limit = 10)
     const haystack = [
       loaded.claim.id,
       loaded.claim.type,
-      loaded.claim.status,
+      loaded.claim.lifecycle,
+      loaded.claim.policy,
       loaded.claim.claim,
       loaded.claim.why ?? "",
       ...(loaded.claim.tags ?? []),
@@ -252,7 +485,7 @@ export function relevantClaims(claims: LoadedClaim[], input: string, limit = 10)
     }
   }
 
-  return matches.sort((a, b) => b.score - a.score || a.claim.id.localeCompare(b.claim.id)).slice(0, limit);
+  return matches.sort((left, right) => right.score - left.score || left.claim.id.localeCompare(right.claim.id)).slice(0, limit);
 }
 
 export function diagnosticCounts(diagnostics: Diagnostic[]): { errors: number; warnings: number } {
@@ -268,6 +501,109 @@ export function hasErrors(diagnostics: Diagnostic[]): boolean {
 
 export function sha256Text(text: string): string {
   return `sha256:${crypto.createHash("sha256").update(text).digest("hex")}`;
+}
+
+function createVerification(
+  repoRoot: string,
+  claim: ContextClaim,
+  claimsById: ReadonlyMap<string, ContextClaim>,
+): ClaimVerification {
+  const anchors: Record<string, string> = {};
+  for (const anchor of claim.anchors) {
+    const key = anchorKey(anchor);
+    const hash = anchorHash(repoRoot, anchor);
+    if (key && hash) {
+      anchors[key] = hash;
+    }
+  }
+
+  const hard = new Set<EdgeType>(DEFAULT_HARD_EDGE_TYPES);
+  const dependencies: Record<string, string> = {};
+  for (const edge of claim.edges ?? []) {
+    if (!hard.has(edge.type)) {
+      continue;
+    }
+    const dependency = claimsById.get(edge.target);
+    if (dependency) {
+      dependencies[edge.target] = semanticHash(dependency);
+    }
+  }
+
+  return {
+    policy: claim.policy,
+    claim_hash: claimHash(claim),
+    semantic_hash: semanticHash(claim),
+    anchors: sortStringRecord(anchors),
+    dependencies: sortStringRecord(dependencies),
+  };
+}
+
+function writeVerificationLock(repoRoot: string, lock: VerificationLock): void {
+  const claims: Record<string, ClaimVerification> = {};
+  for (const claimId of Object.keys(lock.claims).sort()) {
+    const snapshot = lock.claims[claimId];
+    if (!snapshot) {
+      continue;
+    }
+    claims[claimId] = {
+      ...snapshot,
+      anchors: sortStringRecord(snapshot.anchors),
+      dependencies: sortStringRecord(snapshot.dependencies),
+    };
+  }
+
+  const destination = lockPath(repoRoot);
+  const temporary = `${destination}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify({ schema_version: 1, claims }, null, 2)}\n`);
+  fs.renameSync(temporary, destination);
+}
+
+function claimHash(claim: ContextClaim): string {
+  return sha256Text(stableStringify(claim));
+}
+
+function semanticHash(claim: ContextClaim): string {
+  return sha256Text(
+    stableStringify({
+      id: claim.id,
+      type: claim.type,
+      lifecycle: claim.lifecycle,
+      claim: claim.claim,
+      why: claim.why ?? null,
+    }),
+  );
+}
+
+function anchorKey(anchor: FileAnchor): string | undefined {
+  const anchorPath = normalizeRepoPath(anchor.path);
+  if (anchor.watch === "file") {
+    return `file:${anchorPath}`;
+  }
+  if (anchor.watch === "lines" && anchor.line_start) {
+    return `lines:${anchorPath}:${anchor.line_start}:${anchor.line_end ?? anchor.line_start}`;
+  }
+  return undefined;
+}
+
+function anchorHash(repoRoot: string, anchor: FileAnchor): string | undefined {
+  if (anchor.watch === "none") {
+    return undefined;
+  }
+
+  const absolute = resolveRepoPath(repoRoot, anchor.path);
+  if (!fs.existsSync(absolute)) {
+    return undefined;
+  }
+
+  if (anchor.watch === "file") {
+    return sha256Text(fs.readFileSync(absolute, "utf8"));
+  }
+
+  if (anchor.watch === "lines" && anchor.line_start) {
+    return sha256Text(readLineRange(absolute, anchor.line_start, anchor.line_end ?? anchor.line_start));
+  }
+
+  return undefined;
 }
 
 function validateClaimShape(claim: ContextClaim, filePath: string): Diagnostic[] {
@@ -286,9 +622,15 @@ function validateClaimShape(claim: ContextClaim, filePath: string): Diagnostic[]
     diagnostics.push(error("invalid_type", `type must be one of: ${CLAIM_TYPES.join(", ")}.`, claimId, filePath));
   }
 
-  if (!isOneOf(claim.status, CLAIM_STATUSES)) {
+  if (!isOneOf(claim.lifecycle, CLAIM_LIFECYCLES)) {
     diagnostics.push(
-      error("invalid_status", `status must be one of: ${CLAIM_STATUSES.join(", ")}.`, claimId, filePath),
+      error("invalid_lifecycle", `lifecycle must be one of: ${CLAIM_LIFECYCLES.join(", ")}.`, claimId, filePath),
+    );
+  }
+
+  if (!isOneOf(claim.policy, CLAIM_POLICIES)) {
+    diagnostics.push(
+      error("invalid_policy", `policy must be one of: ${CLAIM_POLICIES.join(", ")}.`, claimId, filePath),
     );
   }
 
@@ -298,11 +640,26 @@ function validateClaimShape(claim: ContextClaim, filePath: string): Diagnostic[]
 
   if (!Array.isArray(claim.anchors)) {
     diagnostics.push(error("invalid_anchors", "anchors must be an array.", claimId, filePath));
-  } else if (claim.status === "current" && claim.anchors.length === 0) {
-    diagnostics.push(error("missing_anchor", "current claims must have at least one anchor.", claimId, filePath));
+  } else {
+    if (claim.lifecycle === "active" && claim.anchors.length === 0) {
+      diagnostics.push(error("missing_anchor", "active claims must have at least one anchor.", claimId, filePath));
+    }
+
+    const hasWatchedAnchor = claim.anchors.some((anchor) =>
+      isRecord(anchor) && anchor.watch !== "none" && isOneOf(anchor.watch, ANCHOR_WATCH_MODES)
+    );
+    if (claim.lifecycle === "active" && claim.policy === "blocking" && !hasWatchedAnchor) {
+      diagnostics.push(
+        error("blocking_without_watch", "blocking active claims must have at least one watched anchor.", claimId, filePath),
+      );
+    }
   }
 
-  for (const edge of claim.edges ?? []) {
+  if (claim.edges !== undefined && !Array.isArray(claim.edges)) {
+    diagnostics.push(error("invalid_edges", "edges must be an array when present.", claimId, filePath));
+  }
+
+  for (const edge of Array.isArray(claim.edges) ? claim.edges : []) {
     if (!isRecord(edge)) {
       diagnostics.push(error("invalid_edge", "edge must be an object.", claimId, filePath));
       continue;
@@ -340,16 +697,10 @@ function validateAnchors(repoRoot: string, loaded: LoadedClaim): Diagnostic[] {
       continue;
     }
 
-    const absolute = resolveRepoPath(repoRoot, anchor.path);
-    if (!fs.existsSync(absolute)) {
-      const level = loaded.claim.status === "current" ? "error" : "warning";
-      diagnostics.push({
-        level,
-        code: "anchor_missing",
-        message: `Anchor file does not exist: ${normalizeRepoPath(anchor.path)}`,
-        claim_id: loaded.claim.id,
-        file_path: loaded.file_path,
-      });
+    if (!isOneOf(anchor.watch, ANCHOR_WATCH_MODES)) {
+      diagnostics.push(
+        error("invalid_anchor_watch", `anchor.watch must be one of: ${ANCHOR_WATCH_MODES.join(", ")}.`, loaded.claim.id, loaded.file_path),
+      );
       continue;
     }
 
@@ -358,25 +709,21 @@ function validateAnchors(repoRoot: string, loaded: LoadedClaim): Diagnostic[] {
       continue;
     }
 
-    if (anchor.snippet_hash) {
-      if (!anchor.line_start) {
-        diagnostics.push(
-          error("snippet_hash_without_lines", "snippet_hash requires line_start and optional line_end.", loaded.claim.id, loaded.file_path),
-        );
-        continue;
-      }
+    if (anchor.watch === "lines" && anchor.line_start === undefined) {
+      diagnostics.push(error("line_watch_without_lines", "watch lines requires line_start and optional line_end.", loaded.claim.id, loaded.file_path));
+      continue;
+    }
 
-      const snippet = readLineRange(absolute, anchor.line_start, anchor.line_end ?? anchor.line_start);
-      const actual = sha256Text(snippet);
-      if (actual !== anchor.snippet_hash) {
-        diagnostics.push({
-          level: "error",
-          code: "snippet_hash_mismatch",
-          message: `Snippet hash mismatch for ${normalizeRepoPath(anchor.path)}. Expected ${anchor.snippet_hash}, got ${actual}.`,
-          claim_id: loaded.claim.id,
-          file_path: loaded.file_path,
-        });
-      }
+    const absolute = resolveRepoPath(repoRoot, anchor.path);
+    if (!fs.existsSync(absolute)) {
+      const level = loaded.claim.lifecycle === "active" ? "error" : "warning";
+      diagnostics.push({
+        level,
+        code: "anchor_missing",
+        message: `Anchor file does not exist: ${normalizeRepoPath(anchor.path)}`,
+        claim_id: loaded.claim.id,
+        file_path: loaded.file_path,
+      });
     }
   }
 
@@ -406,7 +753,7 @@ function validateGraph(claims: LoadedClaim[]): Diagnostic[] {
   }
 
   for (const loaded of claims) {
-    for (const edge of loaded.claim.edges ?? []) {
+    for (const edge of Array.isArray(loaded.claim.edges) ? loaded.claim.edges : []) {
       if (isRecord(edge) && typeof edge.target === "string" && !ids.has(edge.target)) {
         diagnostics.push(error("missing_edge_target", `Missing edge target: ${edge.target}`, loaded.claim.id, loaded.file_path));
       }
@@ -425,7 +772,7 @@ function detectHardEdgeCycles(claims: LoadedClaim[]): Diagnostic[] {
   for (const loaded of claims) {
     adjacency.set(
       loaded.claim.id,
-      (loaded.claim.edges ?? [])
+      (Array.isArray(loaded.claim.edges) ? loaded.claim.edges : [])
         .filter((edge) => hard.has(edge.type))
         .map((edge) => edge.target),
     );
@@ -468,6 +815,48 @@ function detectHardEdgeCycles(claims: LoadedClaim[]): Diagnostic[] {
   return diagnostics;
 }
 
+function reverseHardDependencies(
+  claims: LoadedClaim[],
+  hardEdgeTypes: ReadonlySet<EdgeType>,
+): Map<string, string[]> {
+  const reverse = new Map<string, string[]>();
+  for (const loaded of claims) {
+    if (loaded.claim.lifecycle !== "active") {
+      continue;
+    }
+    for (const edge of loaded.claim.edges ?? []) {
+      if (!hardEdgeTypes.has(edge.type)) {
+        continue;
+      }
+      const dependents = reverse.get(edge.target) ?? [];
+      dependents.push(loaded.claim.id);
+      reverse.set(edge.target, dependents);
+    }
+  }
+  return reverse;
+}
+
+function addImpactCause(causesById: Map<string, ImpactCause[]>, claimId: string, cause: ImpactCause): void {
+  const causes = causesById.get(claimId) ?? [];
+  const duplicate = causes.some(
+    (existing) => existing.reason === cause.reason && existing.anchor === cause.anchor && existing.via === cause.via,
+  );
+  if (!duplicate) {
+    causes.push(cause);
+    causesById.set(claimId, causes);
+  }
+}
+
+function compareImpactCauses(left: ImpactCause, right: ImpactCause): number {
+  return `${left.reason}:${left.anchor ?? ""}:${left.via ?? ""}`.localeCompare(
+    `${right.reason}:${right.anchor ?? ""}:${right.via ?? ""}`,
+  );
+}
+
+function effectivePolicy(current?: ClaimPolicy, verified?: ClaimPolicy): ClaimPolicy {
+  return current === "blocking" || verified === "blocking" ? "blocking" : "advisory";
+}
+
 function walkJsonFiles(dir: string): string[] {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   const files: string[] = [];
@@ -488,6 +877,41 @@ function writeIfMissing(filePath: string, content: string): void {
   if (!fs.existsSync(filePath)) {
     fs.writeFileSync(filePath, content);
   }
+}
+
+function isClaimVerification(value: unknown): value is ClaimVerification {
+  return isRecord(value)
+    && isOneOf(value.policy, CLAIM_POLICIES)
+    && typeof value.claim_hash === "string"
+    && typeof value.semantic_hash === "string"
+    && isStringRecord(value.anchors)
+    && isStringRecord(value.dependencies);
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((entry) => typeof entry === "string");
+}
+
+function sortStringRecord(value: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)));
+}
+
+function stableStringify(value: unknown): string {
+  return JSON.stringify(sortJsonValue(value));
+}
+
+function sortJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortJsonValue);
+  }
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, entry]) => [key, sortJsonValue(entry)]),
+    );
+  }
+  return value;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
