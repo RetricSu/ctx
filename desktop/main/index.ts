@@ -1,0 +1,79 @@
+import { app, BrowserWindow, session } from "electron";
+import path from "node:path";
+import { registerDesktopIpc } from "./ipc.js";
+import { OpenCodeCandidateGenerator } from "./opencode-candidate-generator.js";
+import { OpenCodeService } from "./opencode-service.js";
+import { ProjectService } from "./project-service.js";
+import { TaskRunService } from "./run-service.js";
+
+let mainWindow: BrowserWindow | null = null;
+let unregisterIpc: (() => void) | null = null;
+let quittingAfterCleanup = false;
+const openCodeService = new OpenCodeService();
+let projectService: ProjectService | null = null;
+let runService: TaskRunService | null = null;
+
+async function createWindow(): Promise<void> {
+  mainWindow = new BrowserWindow({
+    width: 1180,
+    height: 760,
+    minWidth: 320,
+    minHeight: 560,
+    show: false,
+    backgroundColor: "#f8f9fc",
+    titleBarStyle: "hiddenInset",
+    webPreferences: {
+      preload: path.join(__dirname, "../preload/index.mjs"),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (event) => event.preventDefault());
+  mainWindow.once("ready-to-show", () => mainWindow?.show());
+
+  const developmentUrl = process.env.ELECTRON_RENDERER_URL;
+  if (!app.isPackaged && developmentUrl) {
+    await mainWindow.loadURL(developmentUrl);
+  } else {
+    await mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+  }
+}
+
+app.whenReady().then(async () => {
+  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
+  projectService = new ProjectService({
+    stateRoot: path.join(app.getPath("userData"), "ctx-desktop-v0"),
+    candidateGenerator: new OpenCodeCandidateGenerator(() => new OpenCodeService()),
+  });
+  await projectService.recoverTransientTasksAfterRestart();
+  runService = new TaskRunService(projectService, () => openCodeService);
+  unregisterIpc = registerDesktopIpc(projectService, runService);
+  await createWindow();
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+  });
+});
+
+app.on("window-all-closed", () => {
+  void runService?.shutdown();
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("before-quit", (event) => {
+  if (quittingAfterCleanup || openCodeService.status === "stopped") return;
+  event.preventDefault();
+  quittingAfterCleanup = true;
+  void runService?.shutdown().finally(() => app.quit());
+});
+
+app.on("will-quit", () => {
+  unregisterIpc?.();
+  unregisterIpc = null;
+});

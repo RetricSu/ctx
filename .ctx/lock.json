@@ -7,7 +7,7 @@
       "semantic_hash": "sha256:663f1e02f408ad94b0263c95c4d345831f948a75ce14fe7a876d950eeb58b964",
       "anchors": {
         "file:docs/adr/0005-ci-requires-resolved-context.md": "sha256:c956febd6b40e0857a547886cbf760c2e254619f8d87084b3a6b63633685c9a4",
-        "file:package.json": "sha256:fc58e6c8daa4d928b44207c341ea09a9c3ddfbcfc08e3960ccdc1f87ea3aea8a",
+        "file:package.json": "sha256:cd38f7d702fd39c32be1d77494eee81984f6457cfb70f237a697e21ce83be9c3",
         "file:src/cli.ts": "sha256:28620903654c739268421f0aa8f2c8f4fcf638bd1207656752c1849b9c3d3d2b",
         "file:src/integration.test.ts": "sha256:4cae2c19bb81e9703ff447e59337b6662e1b64ad9ca0ca416202fc78e47771f0"
       },
@@ -33,7 +33,7 @@
       "semantic_hash": "sha256:0bbcf7ef2e85c31841e93f76381339a0eebed0487f613a806ec8a256cb0ebdce",
       "anchors": {
         "file:docs/adr/0001-deterministic-core.md": "sha256:728221bc24ee8c2e9ec507d754a2d97146afd56ed00cf4e27934767a0928f3f5",
-        "file:package.json": "sha256:fc58e6c8daa4d928b44207c341ea09a9c3ddfbcfc08e3960ccdc1f87ea3aea8a"
+        "file:package.json": "sha256:cd38f7d702fd39c32be1d77494eee81984f6457cfb70f237a697e21ce83be9c3"
       },
       "dependencies": {
         "repo.identity": "sha256:b10216f33adbcfe05e479dac79032f43d00359824bee6b965cebd6f680bb838e"
@@ -46,7 +46,7 @@
       "anchors": {
         "file:.ctx/agent/SKILL.md": "sha256:f126939e63fb808005e999905005b4a97c146916070f249c4ae36170d1d4c6f0",
         "file:docs/adr/0006-repo-local-agent-skill.md": "sha256:6c5d8ff81b284bb8c2905e748c99292db6516c08a6652444343a52fba472594c",
-        "file:src/core.ts": "sha256:fcb3522b151268cc3e9613d5d28067622ef8b1a899122591a05cbcd654df84f2"
+        "file:src/core.ts": "sha256:6496003a76b2525a3d1919fc475c44182a43f9eb6fbe026a166b8967ef1c935c"
       },
       "dependencies": {
         "product.repo-tracked-context": "sha256:81055ac79b0afa81fb68fa7243a7f918c09bc221ca9f9a70eb644621f3571917",
@@ -72,7 +72,7 @@
       "semantic_hash": "sha256:e8d534b28422a585d23895ab621c4eeb37f2831f9c24cb914259c1a7295f16f7",
       "anchors": {
         "file:docs/adr/0004-verification-snapshots.md": "sha256:00c5664179e4dae2ad1ae3ed7a4c9c86bd52218814604293da4a93a0fc11189e",
-        "file:src/core.ts": "sha256:fcb3522b151268cc3e9613d5d28067622ef8b1a899122591a05cbcd654df84f2"
+        "file:src/core.ts": "sha256:6496003a76b2525a3d1919fc475c44182a43f9eb6fbe026a166b8967ef1c935c"
       },
       "dependencies": {
         "product.claims-not-notes": "sha256:e67a52c3a1bb2e33bf675def79d2dfe697d72dd65a34401a44c0cd3d2c6a5f3f",

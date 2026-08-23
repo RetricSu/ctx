@@ -1,0 +1,339 @@
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  EXPECTED_OPENCODE_VERSION,
+  type RuntimeInspection,
+} from "../shared/ipc.js";
+import {
+  OpenCodeService,
+  type ChildProcessPort,
+  type ClientFactoryOptions,
+  type OpenCodeClientPort,
+  type OpenCodeServiceEvent,
+} from "./opencode-service.js";
+
+class FakeChild extends EventEmitter implements ChildProcessPort {
+  readonly pid = 4812;
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  killedWith: NodeJS.Signals[] = [];
+
+  kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
+    this.killedWith.push(signal);
+    this.signalCode = signal;
+    queueMicrotask(() => this.emit("exit", null, signal));
+    return true;
+  }
+
+  crash(code = 1): void {
+    this.exitCode = code;
+    this.emit("exit", code, null);
+  }
+}
+
+class FakeClient implements OpenCodeClientPort {
+  healthCalls = 0;
+  disposed = false;
+  createdTitles: string[] = [];
+  prompts: Array<{ sessionId: string; prompt: string; system?: string }> = [];
+  replies: Array<{ requestId: string; reply: string }> = [];
+  aborts: string[] = [];
+
+  constructor(private readonly events: unknown[] = []) {}
+
+  async health(): Promise<{ healthy: true; version: string }> {
+    this.healthCalls += 1;
+    return { healthy: true, version: EXPECTED_OPENCODE_VERSION };
+  }
+
+  async subscribe(): Promise<{ stream: AsyncIterable<unknown> }> {
+    const events = this.events;
+    return {
+      stream: (async function* stream() {
+        for (const event of events) yield event;
+      })(),
+    };
+  }
+
+  async createSession(title: string): Promise<{ id: string }> {
+    this.createdTitles.push(title);
+    return { id: `session-${this.createdTitles.length}` };
+  }
+
+  async promptAsync(sessionId: string, prompt: string, system?: string): Promise<void> {
+    this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}) });
+  }
+
+  async replyPermission(requestId: string, reply: "once" | "reject"): Promise<boolean> {
+    this.replies.push({ requestId, reply });
+    return true;
+  }
+
+  async abort(sessionId: string): Promise<boolean> {
+    this.aborts.push(sessionId);
+    return true;
+  }
+
+  async dispose(): Promise<boolean> {
+    this.disposed = true;
+    return true;
+  }
+}
+
+function compatibleInspection(): RuntimeInspection {
+  return {
+    installed: true,
+    compatible: true,
+    expectedVersion: EXPECTED_OPENCODE_VERSION,
+    binaryPath: "/usr/local/bin/opencode",
+    version: EXPECTED_OPENCODE_VERSION,
+    issue: null,
+  };
+}
+
+function createHarness(events: unknown[] = []) {
+  const child = new FakeChild();
+  const client = new FakeClient(events);
+  const spawns: Array<{ binaryPath: string; args: string[]; options: { cwd: string; env: NodeJS.ProcessEnv } }> = [];
+  const clientOptions: ClientFactoryOptions[] = [];
+  const emitted: OpenCodeServiceEvent[] = [];
+  const service = new OpenCodeService({
+    startupTimeoutMs: 500,
+    shutdownTimeoutMs: 1,
+    dependencies: {
+      inspectInstallation: async () => compatibleInspection(),
+      reservePort: async () => 41025,
+      spawnServer: (binaryPath, args, options) => {
+        spawns.push({ binaryPath, args, options });
+        return child;
+      },
+      createClient: (options) => {
+        clientOptions.push(options);
+        return client;
+      },
+      randomPassword: () => "test-password",
+      now: () => Date.now(),
+      delay: async () => undefined,
+    },
+  });
+  service.subscribe((event) => emitted.push(event));
+  return { service, child, client, spawns, clientOptions, emitted };
+}
+
+test("rejects incompatible OpenCode before spawning the server", async () => {
+  let spawned = false;
+  const service = new OpenCodeService({
+    dependencies: {
+      inspectInstallation: async () => ({
+        installed: true,
+        compatible: false,
+        expectedVersion: EXPECTED_OPENCODE_VERSION,
+        binaryPath: "/usr/local/bin/opencode",
+        version: "1.17.14",
+        issue: "OpenCode 1.17.15 is required; found 1.17.14.",
+      }),
+      reservePort: async () => 41025,
+      spawnServer: () => {
+        spawned = true;
+        throw new Error("should not spawn");
+      },
+      createClient: () => new FakeClient(),
+      randomPassword: () => "test-password",
+      now: () => Date.now(),
+      delay: async () => undefined,
+    },
+  });
+
+  await assert.rejects(
+    () => service.start({ cwd: process.cwd(), mode: "implementation" }),
+    /1\.17\.15/,
+  );
+  assert.equal(spawned, false);
+});
+
+test("starts official serve mode with loopback auth and implementation permissions", async () => {
+  const { service, child, client, spawns, clientOptions, emitted } = createHarness();
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+
+  assert.equal(service.status, "running");
+  assert.equal(client.healthCalls, 1);
+  assert.deepEqual(spawns[0]?.args, ["serve", "--hostname", "127.0.0.1", "--port", "41025"]);
+  assert.equal(spawns[0]?.binaryPath, "/usr/local/bin/opencode");
+  assert.equal(spawns[0]?.options.cwd, process.cwd());
+  assert.equal(spawns[0]?.options.env.OPENCODE_SERVER_USERNAME, "opencode");
+  assert.equal(spawns[0]?.options.env.OPENCODE_SERVER_PASSWORD, "test-password");
+  assert.equal(spawns[0]?.args.includes("--auto"), false);
+  assert.equal(spawns[0]?.args.includes("session.init"), false);
+
+  const config = JSON.parse(String(spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
+  assert.deepEqual(config.permission, {
+    edit: "allow",
+    bash: "ask",
+    task: "deny",
+    external_directory: "deny",
+  });
+  assert.deepEqual(clientOptions[0], {
+    baseUrl: "http://127.0.0.1:41025",
+    directory: process.cwd(),
+    username: "opencode",
+    password: "test-password",
+  });
+  assert.equal(emitted.some((event) => event.kind === "server" && event.status === "running"), true);
+
+  await service.stop();
+  assert.equal(client.disposed, true);
+  assert.deepEqual(child.killedWith, ["SIGTERM"]);
+  assert.equal(service.status, "stopped");
+});
+
+test("candidate mode denies mutating and broad-access permissions", async () => {
+  const { service, spawns } = createHarness();
+
+  await service.start({ cwd: process.cwd(), mode: "candidate" });
+
+  const config = JSON.parse(String(spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
+  assert.deepEqual(config.permission, {
+    edit: "deny",
+    bash: "deny",
+    task: "deny",
+    external_directory: "deny",
+    webfetch: "deny",
+    websearch: "deny",
+  });
+
+  await service.stop();
+});
+
+test("normalizes v2 text, tool, permission, reply, and idle events", async () => {
+  const { service, emitted } = createHarness([
+    { type: "server.connected", data: {} },
+    {
+      type: "session.next.text.delta",
+      data: { sessionID: "s1", delta: "hello" },
+    },
+    {
+      type: "session.next.tool.called",
+      data: { sessionID: "s1", tool: "bash", title: "pwd" },
+    },
+    {
+      type: "permission.v2.asked",
+      data: {
+        id: "p1",
+        sessionID: "s1",
+        action: "bash",
+        resources: ["pwd"],
+        metadata: { command: "pwd" },
+      },
+    },
+    {
+      type: "permission.v2.replied",
+      data: { sessionID: "s1", requestID: "p1", reply: "once" },
+    },
+    { type: "session.idle", data: { sessionID: "s1" } },
+  ]);
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    emitted.filter((event) => event.kind !== "server"),
+    [
+      { kind: "connected" },
+      { kind: "text", sessionId: "s1", text: "hello", delta: "hello" },
+      { kind: "tool", sessionId: "s1", tool: "bash", status: "running", title: "pwd" },
+      {
+        kind: "permission",
+        request: {
+          requestId: "p1",
+          sessionId: "s1",
+          action: "bash",
+          resources: ["pwd"],
+          metadata: { command: "pwd" },
+        },
+      },
+      { kind: "permission-replied", sessionId: "s1", requestId: "p1", reply: "once" },
+      { kind: "idle", sessionId: "s1" },
+    ],
+  );
+
+  await service.stop();
+});
+
+test("routes session prompts, permission replies, and aborts through the SDK port", async () => {
+  const { service, client } = createHarness();
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  const sessionId = await service.createSession("M1 smoke");
+  await service.prompt(sessionId, "run pwd", "stay brief");
+  assert.equal(await service.respondPermission(sessionId, "p1", "reject"), true);
+  assert.equal(await service.abort(sessionId), true);
+
+  assert.deepEqual(client.createdTitles, ["M1 smoke"]);
+  assert.deepEqual(client.prompts, [{ sessionId, prompt: "run pwd", system: "stay brief" }]);
+  assert.deepEqual(client.replies, [{ requestId: "p1", reply: "reject" }]);
+  assert.deepEqual(client.aborts, [sessionId]);
+
+  await service.stop();
+});
+
+test("emits crashed status when the OpenCode server exits unexpectedly", async () => {
+  const { service, child, emitted } = createHarness();
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  child.crash(23);
+
+  assert.equal(service.status, "crashed");
+  assert.equal(
+    emitted.some(
+      (event) => event.kind === "server" && event.status === "crashed" && event.detail?.includes("23"),
+    ),
+    true,
+  );
+
+  await service.stop();
+});
+
+test("cleans up a crashed server before starting again", async () => {
+  const firstChild = new FakeChild();
+  const secondChild = new FakeChild();
+  const firstClient = new FakeClient();
+  const secondClient = new FakeClient();
+  let spawnCount = 0;
+  let clientCount = 0;
+  const service = new OpenCodeService({
+    startupTimeoutMs: 500,
+    shutdownTimeoutMs: 1,
+    dependencies: {
+      inspectInstallation: async () => compatibleInspection(),
+      reservePort: async () => 41025 + spawnCount,
+      spawnServer: () => {
+        spawnCount += 1;
+        return spawnCount === 1 ? firstChild : secondChild;
+      },
+      createClient: () => {
+        clientCount += 1;
+        return clientCount === 1 ? firstClient : secondClient;
+      },
+      randomPassword: () => "test-password",
+      now: () => Date.now(),
+      delay: async () => undefined,
+    },
+  });
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  firstChild.crash(1);
+  assert.equal(service.status, "crashed");
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+
+  assert.equal(firstClient.disposed, true);
+  assert.equal(service.status, "running");
+  assert.equal(spawnCount, 2);
+
+  await service.stop();
+});

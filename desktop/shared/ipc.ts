@@ -1,0 +1,323 @@
+export const EXPECTED_OPENCODE_VERSION = "1.17.15";
+
+export const DESKTOP_IPC = {
+  inspectRuntime: "ctx-desktop:runtime:inspect",
+  chooseProject: "ctx-desktop:project:choose",
+  refreshProject: "ctx-desktop:project:refresh",
+  listTasks: "ctx-desktop:task:list",
+  createTask: "ctx-desktop:task:create",
+  previewCtxInit: "ctx-desktop:task:preview-ctx-init",
+  confirmCtxInit: "ctx-desktop:task:confirm-ctx-init",
+  discoverSources: "ctx-desktop:task:discover-sources",
+  generateCandidates: "ctx-desktop:task:generate-candidates",
+  listCandidates: "ctx-desktop:task:list-candidates",
+  protectCandidate: "ctx-desktop:candidate:protect",
+  useCandidateForTask: "ctx-desktop:candidate:use-for-task",
+  ignoreCandidate: "ctx-desktop:candidate:ignore",
+  buildTaskBriefing: "ctx-desktop:task:build-briefing",
+  runTask: "ctx-desktop:task:run",
+  sendTaskFollowup: "ctx-desktop:task:follow-up",
+  stopTask: "ctx-desktop:task:stop",
+  respondTaskPermission: "ctx-desktop:task:respond-permission",
+  taskEvent: "ctx-desktop:task:event",
+  runDeliveryReview: "ctx-desktop:delivery:run-review",
+  recordProvisionalDecision: "ctx-desktop:delivery:record-provisional",
+  verifyImpactedClaim: "ctx-desktop:delivery:verify-claim",
+  acceptDelivery: "ctx-desktop:delivery:accept",
+} as const;
+
+export interface RuntimeInspection {
+  installed: boolean;
+  compatible: boolean;
+  expectedVersion: string;
+  binaryPath: string | null;
+  version: string | null;
+  issue: string | null;
+}
+
+export interface DesktopApi {
+  inspectRuntime(): Promise<RuntimeInspection>;
+  chooseProject(): Promise<ProjectSelectionResult>;
+  refreshProject(repoId: string): Promise<ProjectPreflight>;
+  listTasks(): Promise<TaskRecord[]>;
+  createTask(input: CreateTaskInput): Promise<TaskRecord>;
+  previewCtxInit(taskId: string): Promise<CtxInitPreview>;
+  confirmCtxInit(taskId: string): Promise<TaskRecord>;
+  discoverSources(taskId: string): Promise<SourceInventory>;
+  generateCandidates(taskId: string): Promise<CandidateGenerationResult>;
+  listCandidates(taskId: string): Promise<CandidateRecord[]>;
+  protectCandidate(candidateId: string): Promise<CandidateRecord>;
+  useCandidateForTask(candidateId: string): Promise<CandidateRecord>;
+  ignoreCandidate(candidateId: string): Promise<CandidateRecord>;
+  buildTaskBriefing(taskId: string): Promise<TaskBriefing>;
+  runTask(taskId: string): Promise<TaskRunResult>;
+  sendTaskFollowup(input: TaskFollowupInput): Promise<void>;
+  stopTask(taskId: string): Promise<TaskRecord>;
+  respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
+  onTaskEvent(listener: (event: TaskRunEvent) => void): () => void;
+  runDeliveryReview(taskId: string): Promise<DeliveryReview>;
+  recordProvisionalDecision(input: ProvisionalDecisionInput): Promise<DeliveryReview>;
+  verifyImpactedClaim(input: VerifyImpactedClaimInput): Promise<DeliveryReview>;
+  acceptDelivery(taskId: string): Promise<DeliveryReceipt>;
+}
+
+export type CtxStatus = "uninitialized" | "empty" | "clean" | "needs_attention";
+export type TaskStatus =
+  | "context_review"
+  | "ready_to_run"
+  | "running"
+  | "needs_permission"
+  | "needs_attention"
+  | "checking"
+  | "delivery_review"
+  | "accepted"
+  | "abandoned";
+export type CtxInitState = "not_needed" | "pending" | "initialized";
+
+export interface ProjectPreflight {
+  repoId: string;
+  repoRoot: string;
+  name: string;
+  branch: string | null;
+  head: string | null;
+  hasCommit: boolean;
+  dirty: boolean;
+  dirtySummary: string[];
+  ctxStatus: CtxStatus;
+  ctxSummary: string;
+  canCreateTask: boolean;
+  issue: string | null;
+  checkedAt: string;
+}
+
+export interface ProjectSelectionResult {
+  cancelled: boolean;
+  project: ProjectPreflight | null;
+}
+
+export interface TaskRecord {
+  id: string;
+  repoId: string;
+  title: string;
+  checkCommand: string;
+  status: TaskStatus;
+  ctxInit: CtxInitState;
+  branchName: string;
+  baseHead: string;
+  worktreePath: string;
+  createdAt: string;
+  updatedAt: string;
+  issue: string | null;
+}
+
+export interface CreateTaskInput {
+  repoId: string;
+  title: string;
+  checkCommand: string;
+}
+
+export interface CtxInitPreviewFile {
+  path: string;
+  kind: "file" | "directory";
+  bytes: number;
+  preview: string | null;
+}
+
+export interface CtxInitPreview {
+  taskId: string;
+  worktreePath: string;
+  required: boolean;
+  files: CtxInitPreviewFile[];
+}
+
+export type SourceKind =
+  | "agent_rules"
+  | "assistant_rules"
+  | "adr"
+  | "rfc"
+  | "architecture"
+  | "design_doc"
+  | "readme"
+  | "contributing"
+  | "user_selected";
+
+export interface SourceInventoryItem {
+  path: string;
+  kind: SourceKind;
+  reason: string;
+  bytes: number;
+  lineCount: number;
+  sha256: string;
+  excerpt: string;
+}
+
+export interface SourceInventory {
+  taskId: string;
+  worktreePath: string;
+  sources: SourceInventoryItem[];
+}
+
+export type CandidateDecision = "pending" | "protected" | "task_only" | "ignored";
+
+export interface CandidateEvidence {
+  path: string;
+  lineStart: number;
+  lineEnd: number;
+  quote: string;
+  fileSha256: string;
+}
+
+export interface CandidateDraft {
+  claim: string;
+  why?: string;
+  risk: string;
+  type?: "decision" | "constraint" | "architecture_fact";
+  policy?: "advisory" | "blocking";
+  evidence: CandidateEvidence;
+}
+
+export interface CandidateRecord extends CandidateDraft {
+  id: string;
+  taskId: string;
+  decision: CandidateDecision;
+  origin: "opencode" | "imported";
+  acceptedClaimId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CandidateGenerationResult {
+  taskId: string;
+  sourceCount: number;
+  candidates: CandidateRecord[];
+  rejected: Array<{ claim: string | null; issue: string }>;
+}
+
+export interface BriefingAcceptedClaim {
+  id: string;
+  claim: string;
+  why: string | null;
+  policy: "advisory" | "blocking";
+  anchors: Array<{
+    path: string;
+    lineStart: number | null;
+    lineEnd: number | null;
+    quote: string | null;
+  }>;
+}
+
+export interface TaskBriefing {
+  taskId: string;
+  title: string;
+  worktreePath: string;
+  acceptedClaims: BriefingAcceptedClaim[];
+  taskOnlyCandidates: CandidateRecord[];
+  prompt: string;
+  createdAt: string;
+}
+
+export type PermissionReply = "once" | "reject";
+
+export interface TaskPermissionRequest {
+  requestId: string;
+  sessionId: string;
+  action: string;
+  resources: string[];
+  metadata: Record<string, unknown>;
+}
+
+export type TaskRunEvent =
+  | { taskId: string; kind: "status"; status: TaskStatus; message: string }
+  | { taskId: string; kind: "text"; sessionId: string; text: string }
+  | { taskId: string; kind: "tool"; sessionId: string; tool: string; status: string; title: string | null }
+  | { taskId: string; kind: "permission"; request: TaskPermissionRequest }
+  | { taskId: string; kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
+  | { taskId: string; kind: "idle"; sessionId: string }
+  | { taskId: string; kind: "delivery-review"; review: DeliveryReview }
+  | { taskId: string; kind: "error"; sessionId: string | null; message: string };
+
+export interface TaskRunResult {
+  task: TaskRecord;
+  sessionId: string;
+}
+
+export interface TaskFollowupInput {
+  taskId: string;
+  message: string;
+}
+
+export interface TaskPermissionResponseInput {
+  taskId: string;
+  sessionId: string;
+  requestId: string;
+  reply: PermissionReply;
+}
+
+export type ProvisionalDecision = "deliver" | "send_back" | "unsure";
+
+export interface CheckResult {
+  command: string;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  startedAt: string;
+  completedAt: string;
+}
+
+export interface ChangedFileSummary {
+  path: string;
+  status: string;
+  tracked: boolean;
+  binary: boolean;
+  bytes: number | null;
+  large: boolean;
+}
+
+export interface DeliveryImpactCard {
+  claimId: string;
+  policy: "advisory" | "blocking";
+  claim: string | null;
+  why: string | null;
+  causes: Array<{ reason: string; anchor: string | null; via: string | null }>;
+}
+
+export interface DeliveryReview {
+  taskId: string;
+  baseHead: string;
+  worktreePath: string;
+  check: CheckResult;
+  changedFiles: ChangedFileSummary[];
+  diffStat: string;
+  diffText: string;
+  impacts: DeliveryImpactCard[];
+  provisionalDecision: ProvisionalDecision | null;
+  canAccept: boolean;
+  acceptBlockers: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProvisionalDecisionInput {
+  taskId: string;
+  decision: ProvisionalDecision;
+}
+
+export interface VerifyImpactedClaimInput {
+  taskId: string;
+  claimId: string;
+}
+
+export interface DeliveryReceipt {
+  id: string;
+  taskId: string;
+  acceptedAt: string;
+  baseHead: string;
+  worktreePath: string;
+  checkCommand: string;
+  checkExitCode: number;
+  changedFiles: ChangedFileSummary[];
+  impacts: DeliveryImpactCard[];
+  provisionalDecision: ProvisionalDecision | null;
+  finalDecision: "accepted";
+}

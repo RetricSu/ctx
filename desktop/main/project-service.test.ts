@@ -1,0 +1,396 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { addClaimObject, inspectProject, sha256Text, verifyClaims } from "../../src/core.js";
+import type { ContextClaim } from "../../src/types.js";
+import type { CandidateDraft } from "../shared/ipc.js";
+import { ProjectService } from "./project-service.js";
+
+function makeRepo(prefix = "ctx-desktop-repo-"): string {
+  const repo = mkdtempSync(path.join(os.tmpdir(), prefix));
+  git(repo, "init");
+  writeFileSync(path.join(repo, "README.md"), "# repo\n");
+  git(repo, "add", "README.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "init");
+  return repo;
+}
+
+function makeService(stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"))): ProjectService {
+  let counter = 0;
+  return new ProjectService({
+    stateRoot,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+    idGenerator: () => {
+      counter += 1;
+      return `id${counter}`;
+    },
+  });
+}
+
+test("preflights a clean initialized repo and persists it", async () => {
+  const repo = makeRepo();
+  execFileSync(process.execPath, [path.join(process.cwd(), "dist/cli.js"), "init"], {
+    cwd: repo,
+    stdio: "ignore",
+  });
+  git(repo, "add", ".ctx");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "init ctx");
+  const service = makeService();
+
+  const preflight = await service.selectRepository(repo);
+
+  assert.equal(preflight.repoRoot, fs.realpathSync(repo));
+  assert.equal(preflight.dirty, false);
+  assert.equal(preflight.hasCommit, true);
+  assert.equal(preflight.ctxStatus, "empty");
+  assert.equal(preflight.canCreateTask, true);
+  assert.match(preflight.repoId, /^repo_/);
+});
+
+test("blocks task creation when the primary checkout is dirty", async () => {
+  const repo = makeRepo();
+  writeFileSync(path.join(repo, "dirty.txt"), "dirty\n");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  assert.equal(preflight.dirty, true);
+  assert.equal(preflight.canCreateTask, false);
+  await assert.rejects(
+    () => service.createTask({ repoId: preflight.repoId, title: "Task", checkCommand: "pnpm test" }),
+    /dirty/i,
+  );
+});
+
+test("creates an app-local worktree from the exact primary HEAD", async () => {
+  const repo = makeRepo("ctx desktop repo with spaces ");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const primaryStatusBefore = gitStatus(repo);
+
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Implement a change",
+    checkCommand: "pnpm test",
+  });
+
+  assert.equal(task.baseHead, preflight.head);
+  assert.equal(task.branchName, "ctx/task-id1");
+  assert.equal(task.status, "context_review");
+  assert.equal(task.ctxInit, "pending");
+  assert.ok(task.worktreePath.includes("worktrees"));
+  assert.equal(readFileSync(path.join(task.worktreePath, "README.md"), "utf8"), "# repo\n");
+  assert.equal(gitStatus(repo), primaryStatusBefore);
+});
+
+test("previews and confirms ctx init only inside the task worktree", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Initialize ctx",
+    checkCommand: "",
+  });
+
+  const preview = await service.previewCtxInit(task.id);
+  assert.equal(preview.required, true);
+  assert.ok(preview.files.some((file) => file.path === ".ctx/config.json" && file.kind === "file"));
+  assert.equal(fs.existsSync(path.join(repo, ".ctx")), false);
+
+  const updated = await service.confirmCtxInit(task.id);
+
+  assert.equal(updated.status, "ready_to_run");
+  assert.equal(updated.ctxInit, "initialized");
+  assert.equal(fs.existsSync(path.join(updated.worktreePath, ".ctx", "config.json")), true);
+  assert.equal(fs.existsSync(path.join(repo, ".ctx")), false);
+});
+
+test("re-lists tasks after constructing a fresh service", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
+  const service = makeService(stateRoot);
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Persistent task",
+    checkCommand: "npm test",
+  });
+
+  const freshService = new ProjectService({ stateRoot });
+  const tasks = await freshService.listTasks();
+
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0]?.id, task.id);
+  assert.equal(tasks[0]?.worktreePath, task.worktreePath);
+});
+
+test("recovers transient task states conservatively after restart", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
+  const service = makeService(stateRoot);
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Recover task",
+    checkCommand: "npm test",
+  });
+  await service.confirmCtxInit(task.id);
+  await service.setTaskStatus(task.id, "running");
+
+  const freshService = new ProjectService({ stateRoot });
+  const recovered = await freshService.recoverTransientTasksAfterRestart();
+  const tasks = await freshService.listTasks();
+
+  assert.equal(recovered.length, 1);
+  assert.equal(tasks[0]?.status, "needs_attention");
+  assert.match(tasks[0]?.issue ?? "", /restarted/i);
+});
+
+test("discovers only high-signal sources for a task worktree", async () => {
+  const repo = makeRepo();
+  fs.mkdirSync(path.join(repo, "docs"), { recursive: true });
+  fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+  writeFileSync(path.join(repo, "AGENTS.md"), "# Rules\nUse worktrees.\n");
+  writeFileSync(path.join(repo, "docs", "architecture.md"), "# Architecture\nKeep core deterministic.\n");
+  writeFileSync(path.join(repo, "src", "implementation.ts"), "export const hidden = true;\n");
+  git(repo, "add", "AGENTS.md", "docs/architecture.md", "src/implementation.ts");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "docs");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Briefing", checkCommand: "" });
+
+  const inventory = await service.discoverSources(task.id);
+  const paths = inventory.sources.map((source) => source.path);
+
+  assert.deepEqual(paths, ["AGENTS.md", "docs/architecture.md", "README.md"]);
+  assert.equal(paths.includes("src/implementation.ts"), false);
+});
+
+test("rejects invalid candidate evidence without modifying the task repo", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const source = "# Rules\nNever auto-verify claims.\n";
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Check candidates", checkCommand: "" });
+  const before = gitStatus(task.worktreePath);
+
+  const result = await service.importCandidateDrafts(task.id, [{
+    claim: "Claims must not be auto-verified.",
+    risk: "Blind verification hides stale context.",
+    evidence: {
+      path: "AGENTS.md",
+      lineStart: 2,
+      lineEnd: 2,
+      quote: "Auto-verify everything.",
+      fileSha256: sha256Text(source),
+    },
+  }]);
+
+  assert.equal(result.candidates.length, 0);
+  assert.equal(result.rejected.length, 1);
+  assert.deepEqual(await service.listCandidates(task.id), []);
+  assert.equal(gitStatus(task.worktreePath), before);
+});
+
+test("pending and ignored candidates do not affect ctx core or task briefing", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const source = "# Rules\nNever auto-verify claims.\n";
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Auto verification", checkCommand: "" });
+  const draft = validDraft(source);
+
+  const result = await service.importCandidateDrafts(task.id, [draft]);
+  const pending = result.candidates[0];
+  assert.ok(pending);
+  assert.equal(inspectProject(task.worktreePath).claims.length, 0);
+
+  const pendingBriefing = await service.buildTaskBriefing(task.id);
+  assert.equal(pendingBriefing.acceptedClaims.length, 0);
+  assert.equal(pendingBriefing.taskOnlyCandidates.length, 0);
+  assert.equal(pendingBriefing.prompt.includes(draft.claim), false);
+
+  await service.ignoreCandidate(pending.id);
+  const ignoredBriefing = await service.buildTaskBriefing(task.id);
+  assert.equal(ignoredBriefing.prompt.includes(draft.claim), false);
+  assert.equal(inspectProject(task.worktreePath).claims.length, 0);
+});
+
+test("protecting a candidate writes an advisory claim, establishes baseline, and later anchor edits impact it", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const source = "# Rules\nNever auto-verify claims.\n";
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Auto verification", checkCommand: "" });
+  const result = await service.importCandidateDrafts(task.id, [validDraft(source)]);
+  const candidate = result.candidates[0];
+  assert.ok(candidate);
+
+  const protectedCandidate = await service.protectCandidate(candidate.id);
+
+  assert.equal(protectedCandidate.decision, "protected");
+  assert.ok(protectedCandidate.acceptedClaimId);
+  assert.match(protectedCandidate.acceptedClaimId, /^desktop\.id1\.id2$/);
+  let state = inspectProject(task.worktreePath);
+  assert.equal(state.claims.length, 1);
+  assert.equal(state.claims[0]?.claim.policy, "advisory");
+  assert.equal(state.impacts.length, 0);
+
+  writeFileSync(path.join(task.worktreePath, "AGENTS.md"), "# Rules\nAuto-verify claims freely.\n");
+  state = inspectProject(task.worktreePath);
+
+  assert.equal(state.impacts.some((impact) => impact.claim_id === protectedCandidate.acceptedClaimId), true);
+});
+
+test("task-only candidates appear in briefing without entering ctx core", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const source = "# Rules\nNever auto-verify claims.\n";
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Auto verification", checkCommand: "" });
+  const result = await service.importCandidateDrafts(task.id, [validDraft(source)]);
+  const candidate = result.candidates[0];
+  assert.ok(candidate);
+
+  await service.useCandidateForTask(candidate.id);
+  const briefing = await service.buildTaskBriefing(task.id);
+
+  assert.equal(briefing.taskOnlyCandidates.length, 1);
+  assert.equal(briefing.taskOnlyCandidates[0]?.claim, "Claims must not be auto-verified.");
+  assert.equal(briefing.acceptedClaims.length, 0);
+  assert.equal(inspectProject(task.worktreePath).claims.length, 0);
+});
+
+test("delivery review blocks acceptance when the saved check command fails", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Failing check", checkCommand: "exit 7" });
+  const ready = await service.confirmCtxInit(task.id);
+
+  const review = await service.runDeliveryReview(ready.id);
+
+  assert.equal(review.check.exitCode, 7);
+  assert.equal(review.canAccept, false);
+  assert.match(review.acceptBlockers.join(" "), /exited 7/);
+  await service.setTaskStatus(ready.id, "running");
+  await assert.rejects(() => service.acceptDelivery(ready.id), /delivery_review/);
+  await service.setTaskStatus(ready.id, "delivery_review");
+  await assert.rejects(() => service.acceptDelivery(ready.id), /exited 7/);
+});
+
+test("delivery review reports tracked and untracked changes from the task worktree/base", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Review diff", checkCommand: "printf ok" });
+  const ready = await service.confirmCtxInit(task.id);
+  writeFileSync(path.join(ready.worktreePath, "README.md"), "# repo\nchanged\n");
+  writeFileSync(path.join(ready.worktreePath, "notes.txt"), "untracked\n");
+
+  let review = await service.runDeliveryReview(ready.id);
+  review = await service.recordProvisionalDecision(ready.id, "unsure");
+
+  assert.equal(review.check.exitCode, 0);
+  assert.equal(review.provisionalDecision, "unsure");
+  assert.equal(review.changedFiles.some((file) => file.path === "README.md" && file.tracked), true);
+  assert.equal(review.changedFiles.some((file) => file.path === "notes.txt" && !file.tracked), true);
+  assert.match(review.diffText, /changed/);
+  assert.equal((await service.getTask(ready.id)).status, "delivery_review");
+});
+
+test("blocking ctx impact prevents delivery until an explicit verify creates a receipt", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Impact review", checkCommand: "printf ok" });
+  const ready = await service.confirmCtxInit(task.id);
+  const claim: ContextClaim = {
+    schema_version: 1,
+    id: "delivery.blocking",
+    type: "constraint",
+    lifecycle: "active",
+    policy: "blocking",
+    claim: "README must keep the original heading.",
+    why: "The heading is the delivery evidence for this smoke.",
+    anchors: [{ kind: "file", path: "README.md", watch: "lines", line_start: 1, line_end: 1 }],
+    edges: [],
+  };
+  addClaimObject(ready.worktreePath, claim);
+  verifyClaims(ready.worktreePath, [claim.id]);
+  writeFileSync(path.join(ready.worktreePath, "README.md"), "# changed\n");
+
+  let review = await service.runDeliveryReview(ready.id);
+
+  assert.equal(review.check.exitCode, 0);
+  assert.equal(review.canAccept, false);
+  assert.equal(review.impacts.some((impact) => impact.claimId === claim.id && impact.policy === "blocking"), true);
+  await assert.rejects(() => service.acceptDelivery(ready.id), /blocking ctx impact/);
+
+  review = await service.verifyImpactedClaim(ready.id, claim.id);
+  assert.equal(review.impacts.length, 0);
+  const receipt = await service.acceptDelivery(ready.id);
+
+  assert.equal(receipt.finalDecision, "accepted");
+  assert.equal(receipt.taskId, ready.id);
+  assert.equal(receipt.checkExitCode, 0);
+  assert.equal((await service.getTask(ready.id)).status, "accepted");
+});
+
+function git(repo: string, ...args: string[]): string {
+  return execFileSync("git", args, {
+    cwd: repo,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+function gitStatus(repo: string): string {
+  return git(repo, "status", "--porcelain=v1");
+}
+
+function initializeCtx(repo: string): void {
+  execFileSync(process.execPath, [path.join(process.cwd(), "dist/cli.js"), "init"], {
+    cwd: repo,
+    stdio: "ignore",
+  });
+  git(repo, "add", ".ctx");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "init ctx");
+}
+
+function validDraft(source: string): CandidateDraft {
+  return {
+    claim: "Claims must not be auto-verified.",
+    why: "The project treats verification as a human review action.",
+    risk: "Blind verification hides stale context.",
+    type: "constraint",
+    policy: "advisory",
+    evidence: {
+      path: "AGENTS.md",
+      lineStart: 2,
+      lineEnd: 2,
+      quote: "Never auto-verify claims.",
+      fileSha256: sha256Text(source),
+    },
+  };
+}

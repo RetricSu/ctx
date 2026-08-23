@@ -1,0 +1,451 @@
+import fs from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import {
+  addClaimObject,
+  hasErrors,
+  inspectProject,
+  relevantClaims,
+  sha256Text,
+  validateProspectiveClaim,
+  verifyClaims,
+} from "../../src/core.js";
+import { isSafeRepoRelativePath, normalizeRepoPath, resolveRepoPath } from "../../src/path-utils.js";
+import type { ContextClaim } from "../../src/types.js";
+import type {
+  BriefingAcceptedClaim,
+  CandidateDraft,
+  CandidateEvidence,
+  CandidateRecord,
+  SourceInventory,
+  SourceInventoryItem,
+  SourceKind,
+  TaskBriefing,
+  TaskRecord,
+} from "../shared/ipc.js";
+
+const MAX_SOURCES = 10;
+const MAX_SOURCE_BYTES = 120_000;
+const SOURCE_EXCERPT_CHARS = 2_400;
+const SKIP_DIRS = new Set([
+  ".git",
+  ".ctx",
+  "node_modules",
+  "dist",
+  "out",
+  "coverage",
+  ".next",
+  ".turbo",
+]);
+
+export interface CandidateGeneratorInput {
+  task: TaskRecord;
+  inventory: SourceInventory;
+  sources: Array<SourceInventoryItem & { content: string }>;
+}
+
+export interface CandidateGeneratorPort {
+  generate(input: CandidateGeneratorInput): Promise<CandidateDraft[]>;
+}
+
+export async function discoverHighSignalSources(task: TaskRecord): Promise<SourceInventory> {
+  const discovered: Array<{ absolute: string; relative: string; kind: SourceKind; reason: string }> = [];
+  await walkSources(task.worktreePath, "", discovered);
+
+  const deduped = new Map<string, { absolute: string; relative: string; kind: SourceKind; reason: string }>();
+  for (const item of discovered.sort(compareSourceCandidates)) {
+    if (!deduped.has(item.relative)) deduped.set(item.relative, item);
+    if (deduped.size >= MAX_SOURCES) break;
+  }
+
+  const sources: SourceInventoryItem[] = [];
+  for (const item of deduped.values()) {
+    const entry = await stat(item.absolute).catch(() => null);
+    if (!entry?.isFile() || entry.size > MAX_SOURCE_BYTES) continue;
+    const content = await readFile(item.absolute, "utf8").catch(() => null);
+    if (content === null) continue;
+    sources.push({
+      path: item.relative,
+      kind: item.kind,
+      reason: item.reason,
+      bytes: Buffer.byteLength(content),
+      lineCount: content.split(/\r?\n/).length,
+      sha256: sha256Text(content),
+      excerpt: content.length > SOURCE_EXCERPT_CHARS
+        ? `${content.slice(0, SOURCE_EXCERPT_CHARS)}\n…`
+        : content,
+    });
+  }
+
+  return {
+    taskId: task.id,
+    worktreePath: task.worktreePath,
+    sources: sources.sort((left, right) => left.path.localeCompare(right.path)),
+  };
+}
+
+export async function readInventorySourceContents(
+  worktreePath: string,
+  inventory: SourceInventory,
+): Promise<Array<SourceInventoryItem & { content: string }>> {
+  const output: Array<SourceInventoryItem & { content: string }> = [];
+  for (const source of inventory.sources) {
+    const absolute = resolveRepoPath(worktreePath, source.path);
+    const content = await readFile(absolute, "utf8");
+    output.push({ ...source, content });
+  }
+  return output;
+}
+
+export function validateCandidateDraft(repoRoot: string, draft: CandidateDraft): { ok: true; draft: CandidateDraft } | { ok: false; issue: string } {
+  const claim = draft.claim.trim();
+  if (!claim) return { ok: false, issue: "Candidate claim is empty." };
+  if (!draft.risk?.trim()) return { ok: false, issue: "Candidate risk is empty." };
+  const evidence = normalizeEvidence(draft.evidence);
+  if (!evidence) return { ok: false, issue: "Candidate evidence is incomplete." };
+  if (!isSafeRepoRelativePath(evidence.path)) {
+    return { ok: false, issue: `Candidate evidence path is not repo-relative and safe: ${evidence.path}` };
+  }
+
+  const absolute = resolveRepoPath(repoRoot, evidence.path);
+  if (!fs.existsSync(absolute)) {
+    return { ok: false, issue: `Candidate evidence file does not exist: ${evidence.path}` };
+  }
+
+  const content = fs.readFileSync(absolute, "utf8");
+  const actualHash = sha256Text(content);
+  if (actualHash !== evidence.fileSha256) {
+    return { ok: false, issue: `Candidate evidence hash mismatch for ${evidence.path}.` };
+  }
+
+  const actualQuote = readLineRange(content, evidence.lineStart, evidence.lineEnd);
+  if (actualQuote !== normalizeNewlines(evidence.quote)) {
+    return { ok: false, issue: `Candidate evidence quote does not match ${evidence.path}:${evidence.lineStart}-${evidence.lineEnd}.` };
+  }
+
+  return {
+    ok: true,
+    draft: {
+      ...draft,
+      claim,
+      ...(draft.why?.trim() ? { why: draft.why.trim() } : {}),
+      risk: draft.risk.trim(),
+      type: draft.type ?? "constraint",
+      policy: "advisory",
+      evidence,
+    },
+  };
+}
+
+export function acceptCandidateAsClaim(repoRoot: string, candidate: CandidateRecord): string {
+  const claimId = acceptedClaimId(candidate);
+  const claim = candidateToClaim(candidate, claimId);
+  const prospective = validateProspectiveClaim(repoRoot, claim);
+  if (hasErrors(prospective.diagnostics)) {
+    const first = prospective.diagnostics.find((diagnostic) => diagnostic.level === "error");
+    throw new Error(first?.message ?? "Prospective claim graph is invalid.");
+  }
+  addClaimObject(repoRoot, claim);
+  verifyClaims(repoRoot, [claim.id]);
+  return claim.id;
+}
+
+export function buildBriefing(task: TaskRecord, candidates: CandidateRecord[]): TaskBriefing {
+  const project = inspectProject(task.worktreePath);
+  const taskOnlyCandidates = candidates
+    .filter((candidate) => candidate.taskId === task.id && candidate.decision === "task_only")
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+
+  const acceptedIds = new Set(
+    candidates
+      .filter((candidate) => candidate.taskId === task.id && candidate.decision === "protected" && candidate.acceptedClaimId)
+      .map((candidate) => candidate.acceptedClaimId as string),
+  );
+  const relevant = relevantClaims(project.claims, task.title, 10).map((match) => match.claim.id);
+  for (const id of relevant) acceptedIds.add(id);
+
+  const claims = project.claims
+    .filter((loaded) => acceptedIds.has(loaded.claim.id))
+    .sort((left, right) => left.claim.id.localeCompare(right.claim.id))
+    .map((loaded): BriefingAcceptedClaim => ({
+      id: loaded.claim.id,
+      claim: loaded.claim.claim,
+      why: loaded.claim.why ?? null,
+      policy: loaded.claim.policy,
+      anchors: loaded.claim.anchors.map((anchor) => ({
+        path: anchor.path,
+        lineStart: anchor.line_start ?? null,
+        lineEnd: anchor.line_end ?? null,
+        quote: anchor.line_start
+          ? safeAnchorQuote(task.worktreePath, anchor.path, anchor.line_start, anchor.line_end ?? anchor.line_start)
+          : null,
+      })),
+    }));
+
+  const prompt = renderBriefingPrompt(task, claims, taskOnlyCandidates);
+  return {
+    taskId: task.id,
+    title: task.title,
+    worktreePath: task.worktreePath,
+    acceptedClaims: claims,
+    taskOnlyCandidates,
+    prompt,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export function parseCandidateDrafts(raw: string): CandidateDraft[] {
+  const parsed = JSON.parse(extractJson(raw)) as unknown;
+  const values = Array.isArray(parsed)
+    ? parsed
+    : isRecord(parsed) && Array.isArray(parsed.candidates)
+      ? parsed.candidates
+      : [];
+  return values.map(normalizeCandidateObject).filter((value): value is CandidateDraft => value !== null).slice(0, 3);
+}
+
+export function renderCandidatePrompt(input: CandidateGeneratorInput): string {
+  const sources = input.sources
+    .map((source) => [
+      `SOURCE ${source.path}`,
+      `kind: ${source.kind}`,
+      `sha256: ${source.sha256}`,
+      "content with 1-based line numbers:",
+      numberLines(source.content),
+    ].join("\n"))
+    .join("\n\n---\n\n");
+
+  return [
+    `Task: ${input.task.title}`,
+    "",
+    "Read only these high-signal project sources. Propose at most 3 candidates.",
+    "A candidate is not accepted context. Use only exact evidence from the provided sources.",
+    "",
+    "Return strict JSON only:",
+    '{"candidates":[{"claim":"atomic statement","why":"why the source gives, or empty string","risk":"risk if violated","type":"decision|constraint|architecture_fact","policy":"advisory","evidence":{"path":"repo-relative path","line_start":1,"line_end":1,"quote":"exact line text or exact multi-line text","file_sha256":"sha256:..."}}]}',
+    "",
+    "Rules:",
+    "- Include 0 candidates if the sources do not contain task-relevant durable intent.",
+    "- Do not infer long-term intent from implementation code.",
+    "- Do not invent source paths, line ranges, quotes, policies, dependencies, or edges.",
+    "- Default policy to advisory.",
+    "",
+    sources,
+  ].join("\n");
+}
+
+async function walkSources(
+  root: string,
+  relativeDir: string,
+  output: Array<{ absolute: string; relative: string; kind: SourceKind; reason: string }>,
+): Promise<void> {
+  const absoluteDir = path.join(root, relativeDir);
+  const entries = await readdir(absoluteDir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) {
+        await walkSources(root, path.join(relativeDir, entry.name), output);
+      }
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    const relative = normalizeRepoPath(path.join(relativeDir, entry.name));
+    const match = classifySource(relative);
+    if (match) output.push({ absolute: path.join(root, relative), relative, ...match });
+  }
+}
+
+function classifySource(relative: string): { kind: SourceKind; reason: string } | null {
+  const lower = relative.toLowerCase();
+  const base = path.posix.basename(lower);
+  const segments = lower.split("/");
+  const ext = path.posix.extname(lower);
+  const docExt = new Set([".md", ".mdx", ".txt", ".rst", ".adoc"]);
+
+  if (base === "agents.md") return { kind: "agent_rules", reason: "AGENTS.md is an explicit agent rule source." };
+  if (base === "claude.md") return { kind: "assistant_rules", reason: "CLAUDE.md is an explicit assistant rule source." };
+  if (base === "readme.md" || base === "readme.txt") return { kind: "readme", reason: "README is a high-signal project source." };
+  if (base.startsWith("contributing.")) return { kind: "contributing", reason: "CONTRIBUTING documents project workflow rules." };
+  if (docExt.has(ext) && (segments.includes("adr") || segments.includes("adrs") || base.startsWith("adr-") || base.startsWith("adr_"))) {
+    return { kind: "adr", reason: "ADR documents project decisions." };
+  }
+  if (docExt.has(ext) && (segments.includes("rfc") || segments.includes("rfcs") || base.startsWith("rfc-") || base.startsWith("rfc_"))) {
+    return { kind: "rfc", reason: "RFC documents proposed or accepted design decisions." };
+  }
+  if (docExt.has(ext) && /(^|[-_.])(architecture|arch)([-_.]|$)/.test(base)) {
+    return { kind: "architecture", reason: "Architecture documents durable project structure." };
+  }
+  if (docExt.has(ext) && /(^|[-_.])(design|technical-design|system-design)([-_.]|$)/.test(base)) {
+    return { kind: "design_doc", reason: "Design documents may contain durable constraints." };
+  }
+  return null;
+}
+
+function compareSourceCandidates(
+  left: { relative: string; kind: SourceKind },
+  right: { relative: string; kind: SourceKind },
+): number {
+  const priority = (kind: SourceKind): number => ({
+    agent_rules: 0,
+    assistant_rules: 1,
+    adr: 2,
+    rfc: 3,
+    architecture: 4,
+    design_doc: 5,
+    contributing: 6,
+    readme: 7,
+    user_selected: 8,
+  })[kind];
+  return priority(left.kind) - priority(right.kind) || left.relative.localeCompare(right.relative);
+}
+
+function normalizeEvidence(value: unknown): CandidateEvidence | null {
+  if (!isRecord(value)) return null;
+  const rawStart = value.lineStart ?? value.line_start;
+  const rawEnd = value.lineEnd ?? value.line_end ?? rawStart;
+  const pathValue = typeof value.path === "string" ? normalizeRepoPath(value.path) : null;
+  if (
+    !pathValue ||
+    !Number.isInteger(rawStart) ||
+    !Number.isInteger(rawEnd) ||
+    Number(rawStart) < 1 ||
+    Number(rawEnd) < Number(rawStart) ||
+    typeof value.quote !== "string" ||
+    typeof (value.fileSha256 ?? value.file_sha256) !== "string"
+  ) {
+    return null;
+  }
+  return {
+    path: pathValue,
+    lineStart: Number(rawStart),
+    lineEnd: Number(rawEnd),
+    quote: normalizeNewlines(value.quote),
+    fileSha256: String(value.fileSha256 ?? value.file_sha256),
+  };
+}
+
+function candidateToClaim(candidate: CandidateRecord, claimId: string): ContextClaim {
+  return {
+    schema_version: 1,
+    id: claimId,
+    type: candidate.type ?? "constraint",
+    lifecycle: "active",
+    policy: "advisory",
+    claim: candidate.claim,
+    ...(candidate.why ? { why: candidate.why } : {}),
+    anchors: [{
+      kind: "file",
+      path: candidate.evidence.path,
+      watch: "lines",
+      line_start: candidate.evidence.lineStart,
+      line_end: candidate.evidence.lineEnd,
+      note: `Accepted from Desktop candidate ${candidate.id}.`,
+    }],
+    edges: [],
+    tags: ["desktop-candidate", candidate.taskId],
+  };
+}
+
+function acceptedClaimId(candidate: CandidateRecord): string {
+  const compactTask = candidate.taskId.replace(/^task_/, "").replace(/[^a-z0-9._-]/g, "-");
+  const compactCandidate = candidate.id.replace(/^cand_/, "").replace(/[^a-z0-9._-]/g, "-");
+  return `desktop.${compactTask}.${compactCandidate}`;
+}
+
+function renderBriefingPrompt(
+  task: TaskRecord,
+  claims: BriefingAcceptedClaim[],
+  taskOnlyCandidates: CandidateRecord[],
+): string {
+  const acceptedSection = claims.length === 0
+    ? "No accepted ctx claims were selected for this task."
+    : claims.map((claim) => [
+      `- ${claim.id} [${claim.policy}]: ${claim.claim}`,
+      claim.why ? `  why: ${claim.why}` : null,
+      ...claim.anchors.map((anchor) => `  evidence: ${anchor.path}${anchor.lineStart ? `:${anchor.lineStart}-${anchor.lineEnd ?? anchor.lineStart}` : ""}${anchor.quote ? ` — ${JSON.stringify(anchor.quote)}` : ""}`),
+    ].filter(Boolean).join("\n")).join("\n");
+
+  const taskOnlySection = taskOnlyCandidates.length === 0
+    ? "No task-only candidate context was approved."
+    : taskOnlyCandidates.map((candidate) => [
+      `- ${candidate.claim}`,
+      candidate.why ? `  why: ${candidate.why}` : null,
+      `  risk: ${candidate.risk}`,
+      `  evidence: ${candidate.evidence.path}:${candidate.evidence.lineStart}-${candidate.evidence.lineEnd} — ${JSON.stringify(candidate.evidence.quote)}`,
+    ].filter(Boolean).join("\n")).join("\n");
+
+  return [
+    "You are implementing one ctx Desktop task.",
+    `Task: ${task.title}`,
+    `Worktree: ${task.worktreePath}`,
+    "",
+    "Accepted ctx claims:",
+    acceptedSection,
+    "",
+    "Task-only context explicitly approved by the user:",
+    taskOnlySection,
+    "",
+    "Do not treat any unaccepted candidate as project truth. Work only in the task worktree.",
+  ].join("\n");
+}
+
+function safeAnchorQuote(repoRoot: string, repoPath: string, lineStart: number, lineEnd: number): string | null {
+  try {
+    return readLineRange(fs.readFileSync(resolveRepoPath(repoRoot, repoPath), "utf8"), lineStart, lineEnd);
+  } catch {
+    return null;
+  }
+}
+
+function readLineRange(content: string, lineStart: number, lineEnd: number): string {
+  return normalizeNewlines(content).split("\n").slice(lineStart - 1, lineEnd).join("\n");
+}
+
+function normalizeNewlines(value: string): string {
+  return value.replace(/\r\n?/g, "\n");
+}
+
+function numberLines(content: string): string {
+  return normalizeNewlines(content)
+    .split("\n")
+    .map((line, index) => `${index + 1}: ${line}`)
+    .join("\n");
+}
+
+function extractJson(raw: string): string {
+  const trimmed = raw.trim();
+  const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence?.[1]) return fence[1].trim();
+  const startObject = trimmed.indexOf("{");
+  const startArray = trimmed.indexOf("[");
+  const start = startObject === -1 ? startArray : startArray === -1 ? startObject : Math.min(startObject, startArray);
+  if (start === -1) return trimmed;
+  const endObject = trimmed.lastIndexOf("}");
+  const endArray = trimmed.lastIndexOf("]");
+  const end = Math.max(endObject, endArray);
+  return end >= start ? trimmed.slice(start, end + 1) : trimmed;
+}
+
+function normalizeCandidateObject(value: unknown): CandidateDraft | null {
+  if (!isRecord(value) || typeof value.claim !== "string" || typeof value.risk !== "string") return null;
+  const rawEvidence = value.evidence;
+  if (!isRecord(rawEvidence)) return null;
+  const evidence = normalizeEvidence(rawEvidence);
+  if (!evidence) return null;
+  const rawType = value.type;
+  const type = rawType === "decision" || rawType === "architecture_fact" || rawType === "constraint"
+    ? rawType
+    : "constraint";
+  return {
+    claim: value.claim,
+    ...(typeof value.why === "string" && value.why ? { why: value.why } : {}),
+    risk: value.risk,
+    type,
+    policy: "advisory",
+    evidence,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

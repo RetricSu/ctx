@@ -1,0 +1,24 @@
+[
+  {
+    "date": "2026-08-23",
+    "entry": "Desktop UI pass for ctx M0-M5",
+    "genre": "modern-minimal",
+    "macrostructure": "Workbench",
+    "theme": "Cobalt",
+    "brief": "ctx Desktop M0-M5 single-task workbench from project preflight through delivery receipt",
+    "navigation": "N13 inline Cmd-K pill",
+    "footer": "Ft2 inline status rule",
+    "enrichment": "none",
+    "materialChanges": [
+      "introduced root design tokens",
+      "created a Project empty state focused on runtime readiness",
+      "added a keyboard command palette with concrete M0 actions",
+      "added repository preflight panels for HEAD, dirty state, branch, and ctx status",
+      "added task worktree creation controls scoped to saved repository IDs",
+      "added ctx init preview and explicit confirmation states",
+      "added source inventory, candidate decision, and briefing review surfaces",
+      "added OpenCode live event, permission, stop, and follow-up controls",
+      "added delivery review panels for diff, checks, ctx impacts, provisional decision, and accept gate"
+    ]
+  }
+]

@@ -259,6 +259,38 @@ export function addClaim(repoRoot: string, inputFile: string): string {
   return destination;
 }
 
+export function validateProspectiveClaim(repoRoot: string, claim: ContextClaim): ValidationResult {
+  const loaded = loadClaims(repoRoot);
+  const candidateFilePath = path.join(claimsDir(repoRoot), `${claim.id}.json`);
+  const claims: LoadedClaim[] = [...loaded.claims, { claim, file_path: candidateFilePath }];
+  const diagnostics = [...loaded.diagnostics];
+
+  for (const loadedClaim of claims) {
+    diagnostics.push(...validateClaimShape(loadedClaim.claim, loadedClaim.file_path));
+    diagnostics.push(...validateAnchors(repoRoot, loadedClaim));
+  }
+  diagnostics.push(...validateGraph(claims));
+
+  return {
+    repo_root: repoRoot,
+    claims,
+    diagnostics,
+  };
+}
+
+export function addClaimObject(repoRoot: string, claim: ContextClaim): string {
+  initializeProject(repoRoot);
+  const destination = path.join(claimsDir(repoRoot), `${claim.id}.json`);
+  if (fs.existsSync(destination)) {
+    throw new Error(`Claim already exists: ${relativeToRepo(repoRoot, destination)}`);
+  }
+
+  const temporary = `${destination}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify(claim, null, 2)}\n`, "utf8");
+  fs.renameSync(temporary, destination);
+  return destination;
+}
+
 export function verifyClaims(repoRoot: string, claimIds: string[]): string[] {
   if (claimIds.length === 0) {
     throw new Error("At least one claim id is required.");

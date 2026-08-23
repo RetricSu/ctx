@@ -1,0 +1,21 @@
+{
+  "date": "2026-08-23",
+  "task": "ctx Desktop M0/M1 implementation",
+  "source": "docs/desktop-v0-implementation.md and docs/mvp-product-plan.md",
+  "audience": "experienced maintainers and operators validating protected desktop automation",
+  "userOutcome": "open a safe project workbench shell, verify exact OpenCode runtime readiness, and prepare for permission-gated runs",
+  "tone": "technical, restrained, trustworthy",
+  "genre": "modern-minimal",
+  "macrostructure": "Workbench",
+  "theme": "Cobalt",
+  "navigation": "N13 inline Cmd-K pill",
+  "footer": "Ft2 inline status rule",
+  "enrichment": "none",
+  "constraints": [
+    "no marketing hero",
+    "no fake browser or code chrome",
+    "local variable fonts only",
+    "all colors and font declarations through tokens",
+    "mobile widths include 320, 375, 414, and 768"
+  ]
+}
