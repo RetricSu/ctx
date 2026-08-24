@@ -16,6 +16,10 @@ export default defineConfig({
     build: {
       rollupOptions: {
         input: resolve("desktop/preload/index.ts"),
+        output: {
+          format: "cjs",
+          entryFileNames: "[name].cjs",
+        },
       },
     },
   },

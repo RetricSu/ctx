@@ -1,5 +1,6 @@
 import { app, BrowserWindow, session } from "electron";
 import path from "node:path";
+import { rendererContentSecurityPolicy } from "./content-security-policy.js";
 import { registerDesktopIpc } from "./ipc.js";
 import { OpenCodeCandidateGenerator } from "./opencode-candidate-generator.js";
 import { OpenCodeServiceSupervisor } from "./opencode-service-supervisor.js";
@@ -23,7 +24,7 @@ async function createWindow(): Promise<void> {
     backgroundColor: "#f8f9fc",
     titleBarStyle: "hiddenInset",
     webPreferences: {
-      preload: path.join(__dirname, "../preload/index.mjs"),
+      preload: path.join(__dirname, "../preload/index.cjs"),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -44,6 +45,16 @@ async function createWindow(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
+  const developmentRenderer = Boolean(process.env.ELECTRON_RENDERER_URL);
+  const contentSecurityPolicy = rendererContentSecurityPolicy(developmentRenderer);
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        "Content-Security-Policy": [contentSecurityPolicy],
+      },
+    });
+  });
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
     callback(false);
   });
