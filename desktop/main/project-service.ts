@@ -145,6 +145,13 @@ export class ProjectService {
     return this.requireTask(taskId);
   }
 
+  async getRepositoryRoot(repoId: string): Promise<string> {
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    return repo.repoRoot;
+  }
+
   async setTaskStatus(taskId: string, status: TaskStatus, issue: string | null = null): Promise<TaskRecord> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
@@ -198,6 +205,7 @@ export class ProjectService {
       repoId: preflight.repoId,
       title,
       checkCommand: input.checkCommand.trim(),
+      model: input.model ?? null,
       status,
       ctxInit,
       branchName,

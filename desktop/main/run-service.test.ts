@@ -5,14 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { initializeProject } from "../../src/core.js";
-import type { DeliveryReview, TaskRecord } from "../shared/ipc.js";
+import type { DeliveryReview, OpenCodeModelRef, TaskRecord } from "../shared/ipc.js";
 import { OpenCodeService, type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
 
 class FakeOpenCodeRun {
   starts: StartOptions[] = [];
-  prompts: Array<{ sessionId: string; prompt: string }> = [];
+  prompts: Array<{ sessionId: string; prompt: string; model?: OpenCodeModelRef }> = [];
   replies: Array<{ requestId: string; reply: string }> = [];
   aborts: string[] = [];
   stopped = false;
@@ -32,8 +32,8 @@ class FakeOpenCodeRun {
     return "session-run";
   }
 
-  async prompt(sessionId: string, prompt: string): Promise<void> {
-    this.prompts.push({ sessionId, prompt });
+  async prompt(sessionId: string, prompt: string, _system?: string, model?: OpenCodeModelRef): Promise<void> {
+    this.prompts.push({ sessionId, prompt, ...(model ? { model } : {}) });
   }
 
   async respondPermission(_sessionId: string, requestId: string, reply: "once" | "reject"): Promise<boolean> {
@@ -64,6 +64,7 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
     repoId: preflight.repoId,
     title: "Run task",
     checkCommand: "pnpm test",
+    model: { providerId: "openai", modelId: "gpt-5" },
   });
   const fake = new FakeOpenCodeRun();
   const events: OpenCodeServiceEvent[] = [];
@@ -77,6 +78,7 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.deepEqual(fake.starts, [{ cwd: task.worktreePath, mode: "implementation" }]);
   assert.equal(fake.prompts[0]?.sessionId, "session-run");
   assert.equal(fake.prompts[0]?.prompt.includes("Accepted ctx claims"), true);
+  assert.deepEqual(fake.prompts[0]?.model, { providerId: "openai", modelId: "gpt-5" });
   assert.equal((await projectService.getTask(task.id)).status, "running");
 
   fake.emit({
@@ -103,6 +105,7 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
 
   await runService.sendFollowup({ taskId: task.id, message: "Please adjust the README." });
   assert.equal(fake.prompts.at(-1)?.prompt, "Please adjust the README.");
+  assert.deepEqual(fake.prompts.at(-1)?.model, { providerId: "openai", modelId: "gpt-5" });
 
   const stopped = await runService.stopTask(task.id);
   assert.equal(stopped.status, "needs_attention");

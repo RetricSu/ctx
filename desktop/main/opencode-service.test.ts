@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   EXPECTED_OPENCODE_VERSION,
+  type OpenCodeModelRef,
   type RuntimeInspection,
 } from "../shared/ipc.js";
 import {
@@ -39,7 +40,7 @@ class FakeClient implements OpenCodeClientPort {
   healthCalls = 0;
   disposed = false;
   createdTitles: string[] = [];
-  prompts: Array<{ sessionId: string; prompt: string; system?: string }> = [];
+  prompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef }> = [];
   replies: Array<{ requestId: string; reply: string }> = [];
   aborts: string[] = [];
 
@@ -67,8 +68,12 @@ class FakeClient implements OpenCodeClientPort {
     return { id: `session-${this.createdTitles.length}` };
   }
 
-  async promptAsync(sessionId: string, prompt: string, system?: string): Promise<void> {
-    this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}) });
+  async listModels() {
+    return { models: [] };
+  }
+
+  async promptAsync(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void> {
+    this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}) });
   }
 
   async replyPermission(requestId: string, reply: "once" | "reject"): Promise<boolean> {
@@ -362,12 +367,18 @@ test("routes session prompts, permission replies, and aborts through the SDK por
 
   await service.start({ cwd: process.cwd(), mode: "implementation" });
   const sessionId = await service.createSession("M1 smoke");
-  await service.prompt(sessionId, "run pwd", "stay brief");
+  assert.deepEqual(await service.listModels(), { models: [] });
+  await service.prompt(sessionId, "run pwd", "stay brief", { providerId: "openai", modelId: "gpt-5" });
   assert.equal(await service.respondPermission(sessionId, "p1", "reject"), true);
   assert.equal(await service.abort(sessionId), true);
 
   assert.deepEqual(client.createdTitles, ["M1 smoke"]);
-  assert.deepEqual(client.prompts, [{ sessionId, prompt: "run pwd", system: "stay brief" }]);
+  assert.deepEqual(client.prompts, [{
+    sessionId,
+    prompt: "run pwd",
+    system: "stay brief",
+    model: { providerId: "openai", modelId: "gpt-5" },
+  }]);
   assert.deepEqual(client.replies, [{ requestId: "p1", reply: "reject" }]);
   assert.deepEqual(client.aborts, [sessionId]);
 

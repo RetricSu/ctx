@@ -2,6 +2,7 @@ export const EXPECTED_OPENCODE_VERSION = "1.17.15";
 
 export const DESKTOP_IPC = {
   inspectRuntime: "ctx-desktop:runtime:inspect",
+  listRuntimeModels: "ctx-desktop:runtime:list-models",
   chooseProject: "ctx-desktop:project:choose",
   refreshProject: "ctx-desktop:project:refresh",
   listTasks: "ctx-desktop:task:list",
@@ -37,6 +38,7 @@ export interface RuntimeInspection {
 
 export interface DesktopApi {
   inspectRuntime(): Promise<RuntimeInspection>;
+  listRuntimeModels(repoId: string): Promise<OpenCodeModelCatalog>;
   chooseProject(): Promise<ProjectSelectionResult>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
   listTasks(): Promise<TaskRecord[]>;
@@ -62,6 +64,22 @@ export interface DesktopApi {
 }
 
 export type CtxStatus = "uninitialized" | "empty" | "clean" | "needs_attention";
+
+export interface OpenCodeModelRef {
+  providerId: string;
+  modelId: string;
+}
+
+export interface OpenCodeModelOption extends OpenCodeModelRef {
+  providerName: string;
+  modelName: string;
+  status: "alpha" | "beta" | "deprecated" | "active";
+  variants: string[];
+}
+
+export interface OpenCodeModelCatalog {
+  models: OpenCodeModelOption[];
+}
 export type TaskStatus =
   | "context_review"
   | "ready_to_run"
@@ -100,6 +118,7 @@ export interface TaskRecord {
   repoId: string;
   title: string;
   checkCommand: string;
+  model?: OpenCodeModelRef | null;
   status: TaskStatus;
   ctxInit: CtxInitState;
   branchName: string;
@@ -114,6 +133,7 @@ export interface CreateTaskInput {
   repoId: string;
   title: string;
   checkCommand: string;
+  model?: OpenCodeModelRef | null;
 }
 
 export interface CtxInitPreviewFile {

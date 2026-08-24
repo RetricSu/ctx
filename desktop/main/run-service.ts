@@ -7,6 +7,8 @@ import { ProjectService } from "./project-service.js";
 import type {
   DeliveryReceipt,
   DeliveryReview,
+  OpenCodeModelCatalog,
+  OpenCodeModelRef,
   ProvisionalDecision,
   TaskFollowupInput,
   TaskPermissionResponseInput,
@@ -23,11 +25,13 @@ interface ActiveRun {
   checkAbort: AbortController | null;
   sessionIdle: boolean;
   stopping: boolean;
+  model: OpenCodeModelRef | null;
 }
 
 export class TaskRunService {
   private active: ActiveRun | null = null;
   private readonly listeners = new Set<(event: TaskRunEvent) => void>();
+  private readonly modelCatalogRequests = new Map<string, Promise<OpenCodeModelCatalog>>();
 
   constructor(
     private readonly projectService: ProjectService,
@@ -37,6 +41,27 @@ export class TaskRunService {
   subscribe(listener: (event: TaskRunEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  async listModels(repoId: string): Promise<OpenCodeModelCatalog> {
+    const current = this.modelCatalogRequests.get(repoId);
+    if (current) return current;
+    const request = this.loadModels(repoId).finally(() => {
+      if (this.modelCatalogRequests.get(repoId) === request) this.modelCatalogRequests.delete(repoId);
+    });
+    this.modelCatalogRequests.set(repoId, request);
+    return request;
+  }
+
+  private async loadModels(repoId: string): Promise<OpenCodeModelCatalog> {
+    const cwd = await this.projectService.getRepositoryRoot(repoId);
+    const service = this.createOpenCodeService();
+    try {
+      await service.start({ cwd, mode: "implementation" });
+      return await service.listModels();
+    } finally {
+      await service.stop().catch(() => undefined);
+    }
   }
 
   async runTask(taskId: string): Promise<TaskRunResult> {
@@ -70,6 +95,7 @@ export class TaskRunService {
       checkAbort: null,
       sessionIdle: false,
       stopping: false,
+      model: task.model ?? null,
     };
     active.unsubscribe = service.subscribe((event) => {
       void this.handleServiceEvent(taskId, event);
@@ -78,11 +104,11 @@ export class TaskRunService {
 
     try {
       await service.start({ cwd: task.worktreePath, mode: "implementation" });
-      const sessionId = await service.createSession(task.title);
+      const sessionId = await service.createSession(task.title.split(/\r?\n/, 1)[0]?.slice(0, 120) || "ctx task");
       active.sessionId = sessionId;
       const updated = await this.projectService.setTaskStatus(taskId, "running");
       this.emit({ taskId, kind: "status", status: "running", message: "OpenCode implementation session started." });
-      await service.prompt(sessionId, briefing.prompt);
+      await service.prompt(sessionId, briefing.prompt, undefined, active.model ?? undefined);
       return { task: updated, sessionId };
     } catch (error) {
       await this.failActiveTask(taskId, error);
@@ -98,7 +124,7 @@ export class TaskRunService {
     active.sessionIdle = false;
     await this.projectService.setTaskStatus(input.taskId, "running");
     this.emit({ taskId: input.taskId, kind: "status", status: "running", message: "Follow-up sent to the same OpenCode session." });
-    await active.service.prompt(active.sessionId, message);
+    await active.service.prompt(active.sessionId, message, undefined, active.model ?? undefined);
   }
 
   async respondPermission(input: TaskPermissionResponseInput): Promise<boolean> {

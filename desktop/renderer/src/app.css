@@ -1,4 +1,4 @@
-/* Hallmark v1.1 · genre: modern-minimal · macrostructure: Index-First · nav: N4 · footer: none · audience: developers · tone: quiet-focused · physical scene: sustained desktop coding with task state in peripheral vision · pre-emit critique: P5 H5 E4 S5 R5 V5. */
+/* Hallmark v1.1 · genre: modern-minimal · macrostructure: Feature Stack · nav: N4 · footer: none · audience: developers · tone: quiet-focused · physical scene: sustained desktop coding with task state in peripheral vision · pre-emit critique: P5 H5 E5 S5 R5 V5. */
 @import "../../../tokens.css";
 
 * {
@@ -25,6 +25,7 @@ body {
 
 button,
 input,
+select,
 textarea,
 code {
   font: inherit;
@@ -37,6 +38,7 @@ button {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
+select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible {
   outline: var(--rule-heavy) solid var(--color-focus);
@@ -301,14 +303,6 @@ kbd {
   margin-bottom: var(--space-md);
 }
 
-.field-stack {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(12rem, 0.7fr);
-  gap: var(--space-sm);
-  margin-bottom: var(--space-sm);
-}
-
-.field-stack label,
 .followup-box {
   display: grid;
   gap: var(--space-xs);
@@ -316,7 +310,6 @@ kbd {
   font-size: var(--text-xs);
 }
 
-.field-stack input,
 .followup-box textarea,
 .command-panel input {
   width: 100%;
@@ -328,10 +321,92 @@ kbd {
   font-size: var(--text-sm);
 }
 
-.field-stack input:focus,
 .followup-box textarea:focus,
 .command-panel input:focus {
   border-color: var(--color-rule-strong);
+}
+
+.task-composer {
+  width: min(100%, 48rem);
+  margin-inline: auto;
+  border: var(--rule-thin) solid var(--color-rule-strong);
+  border-radius: calc(var(--radius-md) + var(--space-2xs));
+  padding: var(--space-sm);
+  background: var(--color-paper);
+  box-shadow: 0 0.5rem 1.6rem color-mix(in oklch, var(--color-ink) 7%, transparent);
+}
+
+.task-composer > textarea {
+  display: block;
+  width: 100%;
+  min-height: 5rem;
+  border: 0;
+  padding: var(--space-xs);
+  resize: vertical;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: var(--text-md);
+  line-height: var(--leading-copy);
+}
+
+.task-composer > textarea:focus {
+  outline: 0;
+}
+
+.task-composer > textarea::placeholder {
+  color: var(--color-muted);
+}
+
+.composer-toolbar {
+  display: grid;
+  grid-template-columns: minmax(10rem, auto) minmax(12rem, 1fr) auto;
+  align-items: end;
+  gap: var(--space-xs);
+  border-top: var(--rule-thin) solid var(--color-rule);
+  padding-top: var(--space-sm);
+}
+
+.composer-select,
+.composer-check {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3xs);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.composer-select select,
+.composer-check input {
+  min-width: 0;
+  width: 100%;
+  height: 2.15rem;
+  border: var(--rule-thin) solid var(--color-rule);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-xs);
+  background: var(--color-paper-2);
+  color: var(--color-ink-2);
+}
+
+.composer-submit {
+  width: 2.15rem;
+  height: 2.15rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-ink);
+  color: var(--color-paper);
+  font-size: var(--text-md);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.composer-submit:hover:not(:disabled) {
+  background: var(--color-graphite);
+}
+
+.composer-hint {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
 }
 
 .followup-box textarea {
@@ -783,13 +858,26 @@ kbd {
     font-size: var(--text-xl);
   }
 
-  .field-stack,
   .spec-sheet div,
   .ctx-preview li,
   .permission-card > div:first-child,
   .event-feed p,
   .changed-files p {
     grid-template-columns: 1fr;
+  }
+
+  .composer-toolbar {
+    grid-template-columns: 1fr auto;
+  }
+
+  .composer-check {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .composer-submit {
+    grid-column: 2;
+    grid-row: 1;
   }
 
   .runtime-compact > span:nth-child(2) {

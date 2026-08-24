@@ -11,6 +11,8 @@ import {
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   EXPECTED_OPENCODE_VERSION,
+  type OpenCodeModelCatalog,
+  type OpenCodeModelRef,
   type RuntimeInspection,
 } from "../shared/ipc.js";
 
@@ -64,7 +66,8 @@ export interface OpenCodeClientPort {
   health(signal?: AbortSignal): Promise<HealthInfo>;
   subscribe(signal: AbortSignal): Promise<EventStream>;
   createSession(title: string): Promise<SessionInfo>;
-  promptAsync(sessionId: string, prompt: string, system?: string): Promise<void>;
+  listModels(): Promise<OpenCodeModelCatalog>;
+  promptAsync(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void>;
   replyPermission(requestId: string, reply: PermissionReply): Promise<boolean>;
   abort(sessionId: string): Promise<boolean>;
   dispose(): Promise<boolean>;
@@ -278,8 +281,12 @@ export class OpenCodeService {
     return session.id;
   }
 
-  async prompt(sessionId: string, prompt: string, system?: string): Promise<void> {
-    await this.requireClient().promptAsync(sessionId, prompt, system);
+  async listModels(): Promise<OpenCodeModelCatalog> {
+    return this.requireClient().listModels();
+  }
+
+  async prompt(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void> {
+    await this.requireClient().promptAsync(sessionId, prompt, system, model);
   }
 
   async respondPermission(
@@ -581,11 +588,31 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
       const result = await client.session.create({ title }, { throwOnError: true });
       return result.data;
     },
-    async promptAsync(sessionId, prompt, system) {
+    async listModels() {
+      const result = await client.provider.list({}, { throwOnError: true });
+      const connected = new Set(result.data.connected);
+      return {
+        models: result.data.all
+          .filter((provider) => connected.has(provider.id))
+          .flatMap((provider) => Object.values(provider.models)
+            .filter((model) => model.status !== "deprecated" && model.capabilities.toolcall)
+            .map((model) => ({
+              providerId: provider.id,
+              providerName: provider.name,
+              modelId: model.id,
+              modelName: model.name,
+              status: model.status,
+              variants: Object.keys(model.variants ?? {}),
+            })))
+          .sort((left, right) => `${left.providerName}/${left.modelName}`.localeCompare(`${right.providerName}/${right.modelName}`)),
+      };
+    },
+    async promptAsync(sessionId, prompt, system, model) {
       const parameters = {
         sessionID: sessionId,
         parts: [{ type: "text" as const, text: prompt }],
         ...(system ? { system } : {}),
+        ...(model ? { model: { providerID: model.providerId, modelID: model.modelId } } : {}),
       };
       await client.session.promptAsync(parameters, { throwOnError: true });
     },

@@ -7,6 +7,8 @@ import type {
   TaskRunEvent,
   CtxInitPreview,
   DeliveryReview,
+  OpenCodeModelCatalog,
+  OpenCodeModelOption,
   ProvisionalDecision,
   ProjectPreflight,
   RuntimeInspection,
@@ -34,6 +36,7 @@ const emptyInspection: RuntimeInspection = {
   version: null,
   issue: "Runtime has not been checked yet.",
 };
+const DEFAULT_MODEL_KEY = "__opencode_default__";
 
 export function App(): ReactElement {
   const [runtime, setRuntime] = useState<RuntimeState>({
@@ -53,6 +56,9 @@ export function App(): ReactElement {
   const [followupMessage, setFollowupMessage] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
   const [checkCommand, setCheckCommand] = useState("pnpm run check");
+  const [modelCatalog, setModelCatalog] = useState<OpenCodeModelCatalog | null>(null);
+  const [selectedModelKey, setSelectedModelKey] = useState(DEFAULT_MODEL_KEY);
+  const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -155,6 +161,7 @@ export function App(): ReactElement {
         repoId: project.repoId,
         title: taskTitle,
         checkCommand,
+        model: modelRefFromKey(selectedModelKey),
       });
       await refreshTasks();
       setSelectedTaskId(task.id);
@@ -168,7 +175,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [checkCommand, project, refreshTasks, taskTitle]);
+  }, [checkCommand, project, refreshTasks, selectedModelKey, taskTitle]);
 
   const previewCtxInit = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
@@ -424,6 +431,32 @@ export function App(): ReactElement {
     void refreshTasks();
   }, [inspectRuntime, refreshTasks]);
 
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    const repoId = project?.repoId;
+    if (!api || !repoId || runtime.status !== "ready") {
+      setModelCatalog(null);
+      setModelCatalogState("idle");
+      return;
+    }
+    let cancelled = false;
+    setModelCatalogState("loading");
+    void api.listRuntimeModels(repoId).then((catalog) => {
+      if (cancelled) return;
+      setModelCatalog(catalog);
+      setModelCatalogState("ready");
+      setSelectedModelKey((current) => current === DEFAULT_MODEL_KEY || catalog.models.some((model) => modelKey(model) === current)
+        ? current
+        : DEFAULT_MODEL_KEY);
+    }).catch(() => {
+      if (cancelled) return;
+      setModelCatalog(null);
+      setModelCatalogState("error");
+      setSelectedModelKey(DEFAULT_MODEL_KEY);
+    });
+    return () => { cancelled = true; };
+  }, [project?.repoId, runtime.status]);
+
   const selectedTaskIdentity = selectedTask?.id ?? null;
   const selectedTaskCtxInit = selectedTask?.ctxInit ?? null;
 
@@ -608,6 +641,7 @@ export function App(): ReactElement {
   const canSendFollowup = selectedTask
     ? ["running", "delivery_review"].includes(selectedTask.status)
     : false;
+  const modelsByProvider = groupModelsByProvider(modelCatalog?.models ?? []);
 
   return (
     <div className="shell">
@@ -674,36 +708,58 @@ export function App(): ReactElement {
               <details className="new-task" open={tasks.length === 0}>
                 <summary>
                   <span>New task</span>
-                  <small>Creates an isolated worktree</small>
+                  <small>OpenCode · isolated worktree</small>
                 </summary>
-
-              <div className="field-stack">
-                <label>
-                  <span>Task title</span>
-                  <input
+                <div className="task-composer">
+                  <textarea
                     value={taskTitle}
                     onChange={(event) => setTaskTitle(event.target.value)}
-                    placeholder="Describe the implementation task"
+                    placeholder="What should OpenCode build?"
+                    rows={3}
+                    aria-label="Task prompt"
                   />
-                </label>
-                <label>
-                  <span>Saved check command</span>
-                  <input
-                    value={checkCommand}
-                    onChange={(event) => setCheckCommand(event.target.value)}
-                    placeholder="pnpm run check"
-                  />
-                </label>
-              </div>
-
-              <button
-                className="primary-action"
-                type="button"
-                onClick={() => void createTask()}
-                disabled={!project?.canCreateTask || taskTitle.trim() === "" || busyAction === "create-task"}
-              >
-                {busyAction === "create-task" ? "Creating…" : "Create task"}
-              </button>
+                  <div className="composer-toolbar">
+                    <label className="composer-select">
+                      <span>Model</span>
+                      <select
+                        value={selectedModelKey}
+                        onChange={(event) => setSelectedModelKey(event.target.value)}
+                        disabled={modelCatalogState === "loading"}
+                      >
+                        <option value={DEFAULT_MODEL_KEY}>{modelCatalogState === "loading" ? "Loading models…" : "OpenCode default"}</option>
+                        {modelsByProvider.map(([providerName, models]) => (
+                          <optgroup key={providerName} label={providerName}>
+                            {models.map((model) => (
+                              <option key={modelKey(model)} value={modelKey(model)}>
+                                {model.modelName}{model.status !== "active" ? ` · ${model.status}` : ""}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="composer-check">
+                      <span>Check</span>
+                      <input
+                        value={checkCommand}
+                        onChange={(event) => setCheckCommand(event.target.value)}
+                        placeholder="pnpm run check"
+                      />
+                    </label>
+                    <button
+                      className="composer-submit"
+                      type="button"
+                      aria-label="Create task"
+                      onClick={() => void createTask()}
+                      disabled={!project?.canCreateTask || taskTitle.trim() === "" || busyAction === "create-task"}
+                    >
+                      {busyAction === "create-task" ? "…" : "↑"}
+                    </button>
+                  </div>
+                  {modelCatalogState === "error" ? (
+                    <p className="composer-hint">Could not load the OpenCode catalog. The OpenCode default will be used.</p>
+                  ) : null}
+                </div>
               </details>
 
           <section className="panel task-list" aria-labelledby="tasks-title">
@@ -751,6 +807,10 @@ export function App(): ReactElement {
                       <div>
                         <dt>Check</dt>
                         <dd>{selectedTask.checkCommand || "Not set"}</dd>
+                      </div>
+                      <div>
+                        <dt>Model</dt>
+                        <dd>{selectedTask.model ? `${selectedTask.model.providerId}/${selectedTask.model.modelId}` : "OpenCode default"}</dd>
                       </div>
                     </dl>
 
@@ -1209,6 +1269,26 @@ export function App(): ReactElement {
       </dialog>
     </div>
   );
+}
+
+function modelKey(model: Pick<OpenCodeModelOption, "providerId" | "modelId">): string {
+  return `${model.providerId}/${model.modelId}`;
+}
+
+function modelRefFromKey(key: string): { providerId: string; modelId: string } | null {
+  const separator = key.indexOf("/");
+  if (separator < 1 || separator === key.length - 1) return null;
+  return { providerId: key.slice(0, separator), modelId: key.slice(separator + 1) };
+}
+
+function groupModelsByProvider(models: OpenCodeModelOption[]): Array<[string, OpenCodeModelOption[]]> {
+  const groups = new Map<string, OpenCodeModelOption[]>();
+  for (const model of models) {
+    const group = groups.get(model.providerName) ?? [];
+    group.push(model);
+    groups.set(model.providerName, group);
+  }
+  return [...groups.entries()];
 }
 
 function formatRunEvent(event: TaskRunEvent, deliveryImpactsRevealed: boolean): string {

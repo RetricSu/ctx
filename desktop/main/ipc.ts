@@ -26,6 +26,12 @@ export function registerDesktopIpc(projectService: ProjectService, runService: T
     return inspectOpenCodeInstallation();
   });
 
+  ipcMain.handle(DESKTOP_IPC.listRuntimeModels, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    return runService.listModels(repoId);
+  });
+
   ipcMain.handle(DESKTOP_IPC.chooseProject, async (event) => {
     assertTrustedSender(event);
     const result = await dialog.showOpenDialog({
@@ -192,7 +198,19 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
     repoId: input.repoId,
     title: input.title,
     checkCommand: input.checkCommand,
+    model: assertOptionalModelRef(input.model),
   };
+}
+
+function assertOptionalModelRef(value: unknown): NonNullable<CreateTaskInput["model"]> | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("model must be an object or null.");
+  }
+  const model = value as Record<string, unknown>;
+  assertString(model.providerId, "model.providerId");
+  assertString(model.modelId, "model.modelId");
+  return { providerId: model.providerId, modelId: model.modelId };
 }
 
 function assertTaskFollowupInput(value: unknown): TaskFollowupInput {

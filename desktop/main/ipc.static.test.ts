@@ -18,3 +18,10 @@ test("delivery IPC transitions are owned by TaskRunService", () => {
   assert.match(ipcSource, /return runService\.acceptDelivery\(taskId\);/);
   assert.doesNotMatch(ipcSource, /return projectService\.(runDeliveryReview|recordProvisionalDecision|verifyImpactedClaim|acceptDelivery)/);
 });
+
+test("model catalog and selected model stay behind validated IPC", () => {
+  assert.match(ipcSource, /return runService\.listModels\(repoId\);/);
+  assert.match(ipcSource, /model: assertOptionalModelRef\(input\.model\)/);
+  assert.match(ipcSource, /assertString\(model\.providerId, "model\.providerId"\);/);
+  assert.match(ipcSource, /assertString\(model\.modelId, "model\.modelId"\);/);
+});

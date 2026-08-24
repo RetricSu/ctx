@@ -38,5 +38,23 @@
       "collapsed task creation behind a native disclosure after the first task",
       "removed milestone jargon, decorative grid, large runtime panel, and status footer"
     ]
+  },
+  {
+    "date": "2026-08-24",
+    "entry": "OpenCode model-aware task composer",
+    "genre": "modern-minimal",
+    "macrostructure": "Feature Stack",
+    "theme": "quiet neutral",
+    "brief": "Make creating a task feel like a Codex conversation while keeping ctx checkpoints downstream",
+    "navigation": "N4 command palette",
+    "footer": "none",
+    "enrichment": "none",
+    "materialChanges": [
+      "replaced the title form with a focused multiline task composer",
+      "added a project-scoped OpenCode model picker grouped by connected provider",
+      "kept OpenCode default as the zero-configuration path",
+      "moved the check command into the composer toolbar",
+      "persisted and displayed the selected model per task"
+    ]
   }
 ]

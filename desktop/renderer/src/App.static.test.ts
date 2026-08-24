@@ -45,3 +45,10 @@ test("terminal tasks cannot mutate candidate context from the UI", () => {
   assert.match(appSource, /onClick=\{\(\) => void decideCandidate\(candidate\.id, "task"\)\}[\s\S]*?disabled=\{busyAction === candidate\.id \|\| !canStartTask\}/);
   assert.match(appSource, /onClick=\{\(\) => void decideCandidate\(candidate\.id, "ignore"\)\}[\s\S]*?disabled=\{busyAction === candidate\.id\}/);
 });
+
+test("task composer exposes the project-scoped OpenCode model catalog", () => {
+  assert.match(appSource, /api\.listRuntimeModels\(repoId\)/);
+  assert.match(appSource, /<optgroup key=\{providerName\} label=\{providerName\}>/);
+  assert.match(appSource, /model: modelRefFromKey\(selectedModelKey\)/);
+  assert.match(appSource, /What should OpenCode build\?/);
+});
