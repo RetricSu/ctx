@@ -624,89 +624,58 @@ export function App(): ReactElement {
 
       <main className="workspace" id="project">
         <section className="project-pane" aria-labelledby="project-title">
-          <div className="section-kicker">Project</div>
-          <div className="project-heading">
-            <h1 id="project-title">{project ? project.name : "Select a repository"}</h1>
-            <p>
-              M2 admits one clean Git repository, creates one app-local task worktree, and
-              keeps ctx initialization inside that worktree until you confirm it.
-            </p>
-          </div>
-
-          <div className="action-row">
-            <button
-              className="primary-action"
-              type="button"
-              onClick={() => void chooseProject()}
-              disabled={busyAction === "choose"}
-            >
-              {busyAction === "choose" ? "Selecting..." : "Select repository"}
-            </button>
-            <button
-              className="secondary-action"
-              type="button"
-              onClick={() => void refreshProject()}
-              disabled={!project || busyAction === "refresh-project"}
-            >
-              {busyAction === "refresh-project" ? "Refreshing..." : "Refresh preflight"}
-            </button>
-          </div>
+          {project ? (
+            <div className="project-heading">
+              <div>
+                <span className="section-kicker">Current project</span>
+                <h1 id="project-title">{project.name}</h1>
+                <p>{project.branch ?? "detached"} · {project.head?.slice(0, 8) ?? "no HEAD"} · {project.ctxStatus}</p>
+              </div>
+              <button
+                className="quiet-action"
+                type="button"
+                onClick={() => void refreshProject()}
+                disabled={busyAction === "refresh-project"}
+              >
+                {busyAction === "refresh-project" ? "Refreshing…" : "Refresh"}
+              </button>
+            </div>
+          ) : null}
 
           {message ? <p className="notice" role="status">{message}</p> : null}
 
-          <div className="workbench-grid">
-            <section className="panel" aria-labelledby="preflight-title">
-              <div className="panel-head">
-                <div>
-                  <div className="section-kicker">Preflight</div>
-                  <h2 id="preflight-title">Primary checkout</h2>
-                </div>
-                <span className={`status-chip ${project?.canCreateTask ? "ready" : "blocked"}`}>
-                  {project?.canCreateTask ? "ready" : "waiting"}
-                </span>
+          {!project ? (
+            <div className="empty-frame">
+              <div>
+                <h1 id="project-title">Open a repository</h1>
+                <p>Create a task and let OpenCode work in an isolated worktree.</p>
               </div>
+              <button
+                className="primary-action"
+                type="button"
+                onClick={() => void chooseProject()}
+                disabled={busyAction === "choose"}
+              >
+                {busyAction === "choose" ? "Opening…" : "Open repository"}
+              </button>
+            </div>
+          ) : (
+            <>
+              {!project.canCreateTask ? (
+                <section className="project-warning" aria-labelledby="preflight-title">
+                  <div>
+                    <h2 id="preflight-title">Repository needs attention</h2>
+                    <p>{project.ctxSummary}</p>
+                  </div>
+                  <span className="status-chip blocked">blocked</span>
+                </section>
+              ) : null}
 
-              {project ? (
-                <dl className="spec-sheet">
-                  <div>
-                    <dt>Root</dt>
-                    <dd>{project.repoRoot}</dd>
-                  </div>
-                  <div>
-                    <dt>Branch</dt>
-                    <dd>{project.branch ?? "detached"}</dd>
-                  </div>
-                  <div>
-                    <dt>HEAD</dt>
-                    <dd>{project.head?.slice(0, 12) ?? "missing"}</dd>
-                  </div>
-                  <div>
-                    <dt>Dirty</dt>
-                    <dd>{project.dirty ? project.dirtySummary.join(", ") : "No"}</dd>
-                  </div>
-                  <div>
-                    <dt>ctx</dt>
-                    <dd>{project.ctxStatus} · {project.ctxSummary}</dd>
-                  </div>
-                </dl>
-              ) : (
-                <div className="empty-frame compact">
-                  <div>
-                    <h2>No repository selected</h2>
-                    <p>A native picker keeps repository paths out of renderer-controlled task actions.</p>
-                  </div>
-                </div>
-              )}
-            </section>
-
-            <section className="panel" aria-labelledby="task-title">
-              <div className="panel-head">
-                <div>
-                  <div className="section-kicker">Task</div>
-                  <h2 id="task-title">Create worktree</h2>
-                </div>
-                <span className="status-chip checking">M2</span>
-              </div>
+              <details className="new-task" open={tasks.length === 0}>
+                <summary>
+                  <span>New task</span>
+                  <small>Creates an isolated worktree</small>
+                </summary>
 
               <div className="field-stack">
                 <label>
@@ -733,18 +702,17 @@ export function App(): ReactElement {
                 onClick={() => void createTask()}
                 disabled={!project?.canCreateTask || taskTitle.trim() === "" || busyAction === "create-task"}
               >
-                {busyAction === "create-task" ? "Creating..." : "Create task worktree"}
+                {busyAction === "create-task" ? "Creating…" : "Create task"}
               </button>
-            </section>
-          </div>
+              </details>
 
           <section className="panel task-list" aria-labelledby="tasks-title">
             <div className="panel-head">
               <div>
-                <div className="section-kicker">Restart state</div>
-                <h2 id="tasks-title">Local tasks</h2>
+                <div className="section-kicker">Tasks</div>
+                <h2 id="tasks-title">{selectedTask ? selectedTask.title : "Local tasks"}</h2>
               </div>
-              <span className="status-chip">{tasks.length} saved</span>
+              {selectedTask ? <span className="status-chip">{selectedTask.status}</span> : null}
             </div>
 
             {tasks.length > 0 ? (
@@ -1162,64 +1130,27 @@ export function App(): ReactElement {
                 ) : null}
               </div>
             ) : (
-              <p className="runtime-message">No local task state yet.</p>
+              <p className="runtime-message">Create the first task to begin.</p>
             )}
           </section>
-
-          <ol className="flow-strip" aria-label="Desktop delivery flow">
-            <li aria-current="step">Project</li>
-            <li>Context</li>
-            <li>Run</li>
-            <li>Review</li>
-          </ol>
+            </>
+          )}
         </section>
 
-        <aside className="runtime-pane" aria-labelledby="runtime-title">
-          <div className="runtime-header">
-            <div>
-              <div className="section-kicker">Runtime</div>
-              <h2 id="runtime-title">OpenCode gate</h2>
-            </div>
-            <span className={`status-chip ${runtime.status}`}>{runtime.status}</span>
-          </div>
-
-          <p className="runtime-message">{runtime.message}</p>
-
-          <dl className="spec-sheet">
-            <div>
-              <dt>Expected</dt>
-              <dd>{inspection.expectedVersion}</dd>
-            </div>
-            <div>
-              <dt>Detected</dt>
-              <dd>{inspection.version ?? "Not detected"}</dd>
-            </div>
-            <div>
-              <dt>Binary</dt>
-              <dd>{inspection.binaryPath ?? "Unavailable"}</dd>
-            </div>
-            <div>
-              <dt>Compatible</dt>
-              <dd>{inspection.compatible ? "Yes" : "No"}</dd>
-            </div>
-          </dl>
-
+        <aside className={`runtime-compact ${runtime.status}`} aria-label="OpenCode status">
+          <span className="runtime-dot" aria-hidden="true" />
+          <span title={runtime.message}>OpenCode {inspection.version ?? inspection.expectedVersion}</span>
           <button
-            className="secondary-action"
+            className="quiet-action"
             type="button"
             onClick={() => void inspectRuntime()}
             disabled={runtime.status === "checking"}
+            aria-label="Recheck OpenCode"
           >
-            {runtime.status === "checking" ? "Checking..." : "Recheck runtime"}
+            {runtime.status === "checking" ? "…" : "↻"}
           </button>
         </aside>
       </main>
-
-      <footer className="statusline" aria-label="Application status">
-        <span>M3 context</span>
-        <span>Exact HEAD worktree</span>
-        <span>Unaccepted candidates stay local</span>
-      </footer>
 
       <dialog
         ref={dialogRef}

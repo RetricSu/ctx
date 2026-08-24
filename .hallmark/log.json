@@ -20,5 +20,23 @@
       "added OpenCode live event, permission, stop, and follow-up controls",
       "added delivery review panels for diff, checks, ctx impacts, provisional decision, and accept gate"
     ]
+  },
+  {
+    "date": "2026-08-24",
+    "entry": "Desktop flow simplification",
+    "genre": "modern-minimal",
+    "macrostructure": "Index-First",
+    "theme": "quiet neutral",
+    "brief": "Make task work the primary desktop surface and demote infrastructure status",
+    "navigation": "N4 command palette",
+    "footer": "none",
+    "enrichment": "none",
+    "materialChanges": [
+      "replaced the dashboard-like project landing with a single repository action",
+      "reduced OpenCode health to one compact peripheral status",
+      "made local tasks and the selected task the primary workspace",
+      "collapsed task creation behind a native disclosure after the first task",
+      "removed milestone jargon, decorative grid, large runtime panel, and status footer"
+    ]
   }
 ]
