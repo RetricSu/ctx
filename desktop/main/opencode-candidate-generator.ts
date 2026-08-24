@@ -25,12 +25,14 @@ export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
       resolveIdle = resolve;
       rejectIdle = reject;
     });
+    // A crash can arrive before prompt() completes; attach a handler immediately.
+    void idle.catch(() => undefined);
     const unsubscribe = service.subscribe((event) => {
-      if (!sessionId) return;
       collectCandidateEvent(event, sessionId, (text) => {
         output += text;
       }, resolveIdle, rejectIdle);
     });
+    let timeout: NodeJS.Timeout | null = null;
 
     try {
       await service.start({ cwd: input.task.worktreePath, mode: "candidate" });
@@ -43,11 +45,16 @@ export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
       await Promise.race([
         idle,
         new Promise<never>((_, reject) => {
-          setTimeout(() => reject(new Error("OpenCode candidate generation timed out.")), this.idleTimeoutMs).unref();
+          timeout = setTimeout(
+            () => reject(new Error("OpenCode candidate generation timed out.")),
+            this.idleTimeoutMs,
+          );
+          timeout.unref();
         }),
       ]);
       return parseCandidateDrafts(output);
     } finally {
+      if (timeout) clearTimeout(timeout);
       unsubscribe();
       await service.stop().catch(() => undefined);
     }
@@ -56,11 +63,20 @@ export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
 
 function collectCandidateEvent(
   event: OpenCodeServiceEvent,
-  sessionId: string,
+  sessionId: string | null,
   append: (text: string) => void,
   resolveIdle: (() => void) | null,
   rejectIdle: ((error: Error) => void) | null,
 ): void {
+  if (event.kind === "server" && event.status === "crashed") {
+    rejectIdle?.(new Error(event.detail ?? "OpenCode candidate server crashed."));
+    return;
+  }
+  if (event.kind === "error" && (!event.sessionId || event.sessionId === sessionId)) {
+    rejectIdle?.(new Error(event.message));
+    return;
+  }
+  if (!sessionId) return;
   if (event.kind === "text" && event.sessionId === sessionId) {
     append(event.delta ?? event.text);
     return;
@@ -68,8 +84,5 @@ function collectCandidateEvent(
   if (event.kind === "idle" && event.sessionId === sessionId) {
     resolveIdle?.();
     return;
-  }
-  if (event.kind === "error" && (!event.sessionId || event.sessionId === sessionId)) {
-    rejectIdle?.(new Error(event.message));
   }
 }

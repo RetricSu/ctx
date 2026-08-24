@@ -525,6 +525,18 @@ kbd {
   font-size: var(--text-sm);
 }
 
+.source-card__excerpt {
+  margin: var(--space-2xs) 0;
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-copy);
+}
+
 .candidate-card h4 {
   font-size: var(--text-md);
   font-weight: 670;

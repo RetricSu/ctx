@@ -8,7 +8,8 @@ import test from "node:test";
 import { addClaimObject, inspectProject, sha256Text, verifyClaims } from "../../src/core.js";
 import type { ContextClaim } from "../../src/types.js";
 import type { CandidateDraft } from "../shared/ipc.js";
-import { ProjectService } from "./project-service.js";
+import { discoverHighSignalSources, readInventorySourceContents } from "./candidates.js";
+import { ProjectService, type ProjectServiceOptions } from "./project-service.js";
 
 function makeRepo(prefix = "ctx-desktop-repo-"): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -19,7 +20,10 @@ function makeRepo(prefix = "ctx-desktop-repo-"): string {
   return repo;
 }
 
-function makeService(stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"))): ProjectService {
+function makeService(
+  stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-")),
+  options: Pick<ProjectServiceOptions, "candidateGenerator" | "checkTimeoutMs"> = {},
+): ProjectService {
   let counter = 0;
   return new ProjectService({
     stateRoot,
@@ -28,6 +32,7 @@ function makeService(stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop
       counter += 1;
       return `id${counter}`;
     },
+    ...options,
   });
 }
 
@@ -170,6 +175,181 @@ test("discovers only high-signal sources for a task worktree", async () => {
   assert.equal(paths.includes("src/implementation.ts"), false);
 });
 
+test("candidate generation requires the exact source inventory preview before calling the provider", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const source = "# Rules\nNever auto-verify claims.\n";
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  let generatorCalls = 0;
+  const service = makeService(undefined, {
+    candidateGenerator: {
+      generate: async () => {
+        generatorCalls += 1;
+        return [];
+      },
+    },
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Preview binding", checkCommand: "" });
+
+  const unsignedInventory = await discoverHighSignalSources(task);
+  await assert.rejects(
+    () => service.generateCandidates(task.id, unsignedInventory.inventoryHash, "forged-preview-token"),
+    /preview.*missing|stale|another task/i,
+  );
+  assert.equal(generatorCalls, 0);
+
+  const inventory = await service.discoverSources(task.id);
+
+  await assert.rejects(
+    () => service.generateCandidates(task.id, "", ""),
+    /discover.*preview/i,
+  );
+  assert.equal(generatorCalls, 0);
+
+  writeFileSync(path.join(task.worktreePath, "AGENTS.md"), "# Rules\nChanged after preview.\n");
+  await assert.rejects(
+    () => service.generateCandidates(task.id, inventory.inventoryHash, inventory.previewToken),
+    /changed since preview.*discover/i,
+  );
+  assert.equal(generatorCalls, 0);
+});
+
+test("source reads revalidate every previewed file before provider content is assembled", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  writeFileSync(path.join(repo, "AGENTS.md"), "# Rules\nPreviewed content.\n");
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Read binding", checkCommand: "" });
+  const inventory = await service.discoverSources(task.id);
+
+  writeFileSync(path.join(task.worktreePath, "AGENTS.md"), "# Rules\nChanged during generation.\n");
+
+  await assert.rejects(
+    () => readInventorySourceContents(task.worktreePath, inventory),
+    /changed since preview.*discover/i,
+  );
+});
+
+test("candidate provider receives exactly the displayed excerpt and no unpreviewed tail", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const secretTail = "UNPREVIEWED_TAIL_MUST_NOT_BE_SENT";
+  const source = `# Rules\n${"previewed context ".repeat(220)}${secretTail}\n`;
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  let providerContent: string | null = null;
+  const service = makeService(undefined, {
+    candidateGenerator: {
+      generate: async (input) => {
+        providerContent = input.sources.find((item) => item.path === "AGENTS.md")?.content ?? null;
+        return [];
+      },
+    },
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Excerpt privacy", checkCommand: "" });
+  const inventory = await service.discoverSources(task.id);
+  const approvedSource = inventory.sources.find((item) => item.path === "AGENTS.md");
+  assert.ok(approvedSource);
+  assert.equal(approvedSource.excerptTruncated, true);
+  assert.equal(approvedSource.excerpt.includes(secretTail), false);
+
+  await service.generateCandidates(task.id, inventory.inventoryHash, inventory.previewToken);
+
+  assert.equal(providerContent, approvedSource.excerpt);
+});
+
+test("candidate preview tokens are task-scoped even when two worktrees have the same inventory hash", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  let generatorCalls = 0;
+  const service = makeService(undefined, {
+    candidateGenerator: {
+      generate: async () => {
+        generatorCalls += 1;
+        return [];
+      },
+    },
+  });
+  const preflight = await service.selectRepository(repo);
+  const first = await service.createTask({ repoId: preflight.repoId, title: "First task", checkCommand: "" });
+  const second = await service.createTask({ repoId: preflight.repoId, title: "Second task", checkCommand: "" });
+  const firstPreview = await service.discoverSources(first.id);
+  const secondUnsignedInventory = await discoverHighSignalSources(second);
+  assert.equal(firstPreview.inventoryHash, secondUnsignedInventory.inventoryHash);
+
+  await assert.rejects(
+    () => service.generateCandidates(second.id, firstPreview.inventoryHash, firstPreview.previewToken),
+    /preview.*missing|stale|another task/i,
+  );
+  assert.equal(generatorCalls, 0);
+});
+
+test("candidate preview tokens expire when the desktop service restarts", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-preview-state-"));
+  let generatorCalls = 0;
+  const generator = {
+    generate: async () => {
+      generatorCalls += 1;
+      return [];
+    },
+  };
+  const service = makeService(stateRoot, { candidateGenerator: generator });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Restart preview", checkCommand: "" });
+  const preview = await service.discoverSources(task.id);
+  const restarted = makeService(stateRoot, { candidateGenerator: generator });
+
+  await assert.rejects(
+    () => restarted.generateCandidates(task.id, preview.inventoryHash, preview.previewToken),
+    /preview.*missing|stale|another task/i,
+  );
+  assert.equal(generatorCalls, 0);
+});
+
+test("candidate generation reloads task state after the provider and discards results after a status change", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  let generatorCalls = 0;
+  let taskId = "";
+  let service: ProjectService;
+  service = makeService(undefined, {
+    candidateGenerator: {
+      generate: async () => {
+        generatorCalls += 1;
+        await service.runDeliveryReview(taskId);
+        return [];
+      },
+    },
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Status race", checkCommand: "printf ok" });
+  taskId = task.id;
+  const preview = await service.discoverSources(task.id);
+
+  await assert.rejects(
+    () => service.generateCandidates(task.id, preview.inventoryHash, preview.previewToken),
+    /status changed to delivery_review.*discarded/i,
+  );
+  assert.equal((await service.getTask(task.id)).status, "delivery_review");
+  assert.equal(generatorCalls, 1);
+
+  await assert.rejects(
+    () => service.generateCandidates(task.id, preview.inventoryHash, preview.previewToken),
+    /does not allow candidate generation/i,
+  );
+  assert.equal(generatorCalls, 1);
+});
+
 test("rejects invalid candidate evidence without modifying the task repo", async () => {
   const repo = makeRepo();
   initializeCtx(repo);
@@ -198,6 +378,62 @@ test("rejects invalid candidate evidence without modifying the task repo", async
   assert.equal(result.rejected.length, 1);
   assert.deepEqual(await service.listCandidates(task.id), []);
   assert.equal(gitStatus(task.worktreePath), before);
+});
+
+test("rejects empty or out-of-range candidate evidence", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const source = "# Rules\nNever auto-verify claims.\n";
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Check candidates", checkCommand: "" });
+
+  const result = await service.importCandidateDrafts(task.id, [{
+    claim: "Claims must be source-backed.",
+    risk: "Fake evidence lets arbitrary claims enter context.",
+    evidence: {
+      path: "AGENTS.md",
+      lineStart: 999,
+      lineEnd: 999,
+      quote: "",
+      fileSha256: sha256Text(source),
+    },
+  }]);
+
+  assert.equal(result.candidates.length, 0);
+  assert.match(result.rejected[0]?.issue ?? "", /empty|exceeds/i);
+  assert.equal(inspectProject(task.worktreePath).claims.length, 0);
+});
+
+test("rejects candidates whose evidence path was not in the source inventory", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+  writeFileSync(path.join(repo, "src", "hidden.md"), "# Hidden\nSecret durable rule.\n");
+  git(repo, "add", "src/hidden.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "hidden");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Inventory binding", checkCommand: "" });
+  const hidden = readFileSync(path.join(task.worktreePath, "src", "hidden.md"), "utf8");
+
+  const result = await service.importCandidateDrafts(task.id, [{
+    claim: "Hidden source can define context.",
+    risk: "The user did not authorize hidden source inventory.",
+    evidence: {
+      path: "src/hidden.md",
+      lineStart: 2,
+      lineEnd: 2,
+      quote: "Secret durable rule.",
+      fileSha256: sha256Text(hidden),
+    },
+  }]);
+
+  assert.equal(result.candidates.length, 0);
+  assert.match(result.rejected[0]?.issue ?? "", /source inventory/);
 });
 
 test("pending and ignored candidates do not affect ctx core or task briefing", async () => {
@@ -258,6 +494,28 @@ test("protecting a candidate writes an advisory claim, establishes baseline, and
   assert.equal(state.impacts.some((impact) => impact.claim_id === protectedCandidate.acceptedClaimId), true);
 });
 
+test("protecting a candidate revalidates evidence against current files before writing", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const source = "# Rules\nNever auto-verify claims.\n";
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Auto verification", checkCommand: "" });
+  const result = await service.importCandidateDrafts(task.id, [validDraft(source)]);
+  const candidate = result.candidates[0];
+  assert.ok(candidate);
+  writeFileSync(path.join(task.worktreePath, "AGENTS.md"), "# Rules\nAuto-verify claims freely.\n");
+  const before = gitStatus(task.worktreePath);
+
+  await assert.rejects(() => service.protectCandidate(candidate.id), /stale|hash mismatch|invalid/i);
+
+  assert.equal(inspectProject(task.worktreePath).claims.length, 0);
+  assert.equal(gitStatus(task.worktreePath), before);
+});
+
 test("task-only candidates appear in briefing without entering ctx core", async () => {
   const repo = makeRepo();
   initializeCtx(repo);
@@ -279,6 +537,67 @@ test("task-only candidates appear in briefing without entering ctx core", async 
   assert.equal(briefing.taskOnlyCandidates[0]?.claim, "Claims must not be auto-verified.");
   assert.equal(briefing.acceptedClaims.length, 0);
   assert.equal(inspectProject(task.worktreePath).claims.length, 0);
+});
+
+test("using a candidate for the task revalidates current evidence before briefing", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const source = "# Rules\nNever auto-verify claims.\n";
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Auto verification", checkCommand: "" });
+  const result = await service.importCandidateDrafts(task.id, [validDraft(source)]);
+  const candidate = result.candidates[0];
+  assert.ok(candidate);
+  writeFileSync(path.join(task.worktreePath, "AGENTS.md"), "# Rules\nAuto-verify claims freely.\n");
+
+  await assert.rejects(() => service.useCandidateForTask(candidate.id), /stale|hash mismatch|invalid/i);
+});
+
+test("terminal tasks cannot mutate candidate context or rebuild the briefing", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const source = "# Rules\nNever auto-verify claims.\n";
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  const acceptedTask = await service.createTask({ repoId: preflight.repoId, title: "Accepted context", checkCommand: "" });
+  const acceptedResult = await service.importCandidateDrafts(acceptedTask.id, [validDraft(source)]);
+  const acceptedCandidate = acceptedResult.candidates[0];
+  assert.ok(acceptedCandidate);
+  await service.runDeliveryReview(acceptedTask.id);
+  await service.recordProvisionalDecision(acceptedTask.id, "deliver");
+  await service.acceptDelivery(acceptedTask.id);
+  const acceptedWorktreeBefore = gitStatus(acceptedTask.worktreePath);
+
+  await assert.rejects(() => service.protectCandidate(acceptedCandidate.id), /accepted.*cannot protect/i);
+  await assert.rejects(() => service.useCandidateForTask(acceptedCandidate.id), /accepted.*cannot use/i);
+  await assert.rejects(() => service.buildTaskBriefing(acceptedTask.id), /accepted.*cannot build/i);
+  await assert.rejects(() => service.importCandidateDrafts(acceptedTask.id, [validDraft(source)]), /accepted.*cannot import/i);
+  assert.equal((await service.ignoreCandidate(acceptedCandidate.id)).decision, "ignored");
+  assert.equal(gitStatus(acceptedTask.worktreePath), acceptedWorktreeBefore);
+  assert.equal(inspectProject(acceptedTask.worktreePath).claims.length, 0);
+
+  const abandonedTask = await service.createTask({ repoId: preflight.repoId, title: "Abandoned context", checkCommand: "" });
+  const abandonedResult = await service.importCandidateDrafts(abandonedTask.id, [validDraft(source)]);
+  const abandonedCandidate = abandonedResult.candidates[0];
+  assert.ok(abandonedCandidate);
+  await service.setTaskStatus(abandonedTask.id, "abandoned");
+  const abandonedWorktreeBefore = gitStatus(abandonedTask.worktreePath);
+
+  await assert.rejects(() => service.protectCandidate(abandonedCandidate.id), /abandoned.*cannot protect/i);
+  await assert.rejects(() => service.useCandidateForTask(abandonedCandidate.id), /abandoned.*cannot use/i);
+  await assert.rejects(() => service.buildTaskBriefing(abandonedTask.id), /abandoned.*cannot build/i);
+  await assert.rejects(() => service.importCandidateDrafts(abandonedTask.id, [validDraft(source)]), /abandoned.*cannot import/i);
+  assert.equal((await service.ignoreCandidate(abandonedCandidate.id)).decision, "ignored");
+  assert.equal(gitStatus(abandonedTask.worktreePath), abandonedWorktreeBefore);
+  assert.equal(inspectProject(abandonedTask.worktreePath).claims.length, 0);
 });
 
 test("delivery review blocks acceptance when the saved check command fails", async () => {
@@ -319,6 +638,116 @@ test("delivery review reports tracked and untracked changes from the task worktr
   assert.equal((await service.getTask(ready.id)).status, "delivery_review");
 });
 
+test("delivery review captures files generated by the saved check command", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Generated evidence",
+    checkCommand: "printf generated > generated.txt",
+  });
+  const ready = await service.confirmCtxInit(task.id);
+
+  let review = await service.runDeliveryReview(ready.id);
+  review = await service.recordProvisionalDecision(ready.id, "deliver");
+
+  assert.equal(review.check.exitCode, 0);
+  assert.equal(review.changedFiles.some((file) => file.path === "generated.txt" && !file.tracked), true);
+  assert.equal(review.canAccept, true);
+});
+
+test("delivery review does not accept a mixed snapshot from delayed check writes", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Delayed write",
+    checkCommand: `${process.execPath} delayed-writer.cjs`,
+  });
+  const ready = await service.confirmCtxInit(task.id);
+  writeFileSync(
+    path.join(ready.worktreePath, "delayed-writer.cjs"),
+    [
+      "const { spawn } = require('child_process');",
+      "spawn(process.execPath, ['-e', \"setTimeout(()=>require('fs').writeFileSync('README.md', '# changed\\\\n'), 20)\"], { detached: true, stdio: 'ignore' }).unref();",
+      "",
+    ].join("\n"),
+  );
+  const claim: ContextClaim = {
+    schema_version: 1,
+    id: "delivery.delayed",
+    type: "constraint",
+    lifecycle: "active",
+    policy: "blocking",
+    claim: "README heading must remain unchanged.",
+    anchors: [{ kind: "file", path: "README.md", watch: "lines", line_start: 1, line_end: 1 }],
+    edges: [],
+  };
+  addClaimObject(ready.worktreePath, claim);
+  verifyClaims(ready.worktreePath, [claim.id]);
+
+  let review = await service.runDeliveryReview(ready.id);
+  review = await service.recordProvisionalDecision(ready.id, "deliver");
+
+  assert.equal(
+    review.canAccept && review.impacts.length === 0,
+    false,
+    "delayed writes must either be included in ctx impacts or mark the snapshot unstable",
+  );
+});
+
+test("delivery acceptance rejects changes made after the reviewed worktree fingerprint", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Late change", checkCommand: "printf ok" });
+  const ready = await service.confirmCtxInit(task.id);
+  await service.runDeliveryReview(ready.id);
+  await service.recordProvisionalDecision(ready.id, "deliver");
+  writeFileSync(path.join(ready.worktreePath, "late.txt"), "late\n");
+
+  await assert.rejects(() => service.acceptDelivery(ready.id), /changed after the last delivery review/i);
+});
+
+test("delivery review blocks acceptance when ctx graph has diagnostics errors", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Bad ctx graph", checkCommand: "printf ok" });
+  const ready = await service.confirmCtxInit(task.id);
+  fs.mkdirSync(path.join(ready.worktreePath, ".ctx", "claims"), { recursive: true });
+  writeFileSync(path.join(ready.worktreePath, ".ctx", "claims", "bad.json"), "{}\n");
+
+  let review = await service.runDeliveryReview(ready.id);
+  review = await service.recordProvisionalDecision(ready.id, "deliver");
+
+  assert.equal(review.impacts.length, 0);
+  assert.equal(review.canAccept, false);
+  assert.equal(review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error"), true);
+  assert.match(review.acceptBlockers.join(" "), /ctx error/);
+  await assert.rejects(() => service.acceptDelivery(ready.id), /ctx error/);
+});
+
+test("delivery review times out and gates a hung check command", async () => {
+  const repo = makeRepo();
+  const service = makeService(undefined, { checkTimeoutMs: 50 });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Hung check",
+    checkCommand: `${process.execPath} -e "setTimeout(() => {}, 5000)"`,
+  });
+  const ready = await service.confirmCtxInit(task.id);
+
+  const review = await service.runDeliveryReview(ready.id);
+
+  assert.equal(review.check.timedOut, true);
+  assert.equal(review.canAccept, false);
+  assert.match(review.acceptBlockers.join(" "), /timed out|exited 124/);
+});
+
 test("blocking ctx impact prevents delivery until an explicit verify creates a receipt", async () => {
   const repo = makeRepo();
   const service = makeService();
@@ -345,6 +774,7 @@ test("blocking ctx impact prevents delivery until an explicit verify creates a r
   assert.equal(review.check.exitCode, 0);
   assert.equal(review.canAccept, false);
   assert.equal(review.impacts.some((impact) => impact.claimId === claim.id && impact.policy === "blocking"), true);
+  review = await service.recordProvisionalDecision(ready.id, "send_back");
   await assert.rejects(() => service.acceptDelivery(ready.id), /blocking ctx impact/);
 
   review = await service.verifyImpactedClaim(ready.id, claim.id);
@@ -352,6 +782,9 @@ test("blocking ctx impact prevents delivery until an explicit verify creates a r
   const receipt = await service.acceptDelivery(ready.id);
 
   assert.equal(receipt.finalDecision, "accepted");
+  assert.equal(receipt.resolutions.length, 1);
+  assert.equal(receipt.resolutions[0]?.claimId, claim.id);
+  assert.equal(receipt.resolutions[0]?.before.policy, "blocking");
   assert.equal(receipt.taskId, ready.id);
   assert.equal(receipt.checkExitCode, 0);
   assert.equal((await service.getTask(ready.id)).status, "accepted");

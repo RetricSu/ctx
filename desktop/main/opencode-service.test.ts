@@ -43,18 +43,21 @@ class FakeClient implements OpenCodeClientPort {
   replies: Array<{ requestId: string; reply: string }> = [];
   aborts: string[] = [];
 
-  constructor(private readonly events: unknown[] = []) {}
+  constructor(private readonly events: unknown[] = [], private readonly closeAfterEvents = false) {}
 
   async health(): Promise<{ healthy: true; version: string }> {
     this.healthCalls += 1;
     return { healthy: true, version: EXPECTED_OPENCODE_VERSION };
   }
 
-  async subscribe(): Promise<{ stream: AsyncIterable<unknown> }> {
+  async subscribe(signal?: AbortSignal): Promise<{ stream: AsyncIterable<unknown> }> {
     const events = this.events;
+    const closeAfterEvents = this.closeAfterEvents;
     return {
       stream: (async function* stream() {
         for (const event of events) yield event;
+        if (closeAfterEvents) return;
+        await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
       })(),
     };
   }
@@ -93,6 +96,17 @@ function compatibleInspection(): RuntimeInspection {
     version: EXPECTED_OPENCODE_VERSION,
     issue: null,
   };
+}
+
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+} {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
 }
 
 function createHarness(events: unknown[] = []) {
@@ -155,6 +169,90 @@ test("rejects incompatible OpenCode before spawning the server", async () => {
   assert.equal(spawned, false);
 });
 
+test("rejects startup when event subscription setup fails", async () => {
+  const subscriptionFailures: Array<() => Promise<{ stream: AsyncIterable<unknown> }>> = [
+    () => {
+      throw new Error("SSE setup failed synchronously");
+    },
+    async () => {
+      throw new Error("SSE setup failed asynchronously");
+    },
+  ];
+
+  for (const subscribe of subscriptionFailures) {
+    const child = new FakeChild();
+    const client = new FakeClient();
+    client.subscribe = subscribe;
+    const emitted: OpenCodeServiceEvent[] = [];
+    const service = new OpenCodeService({
+      startupTimeoutMs: 500,
+      shutdownTimeoutMs: 1,
+      dependencies: {
+        inspectInstallation: async () => compatibleInspection(),
+        reservePort: async () => 41025,
+        spawnServer: () => child,
+        createClient: () => client,
+        randomPassword: () => "test-password",
+        now: () => Date.now(),
+        delay: async () => undefined,
+      },
+    });
+    service.subscribe((event) => emitted.push(event));
+
+    await assert.rejects(
+      () => service.start({ cwd: process.cwd(), mode: "implementation" }),
+      /SSE setup failed/,
+    );
+
+    assert.equal(service.status, "stopped");
+    assert.equal(client.disposed, true);
+    assert.deepEqual(child.killedWith, ["SIGTERM"]);
+    assert.equal(
+      emitted.some((event) => event.kind === "server" && event.status === "running"),
+      false,
+    );
+  }
+});
+
+test("stop cancels a start waiting on installation inspection before it can spawn", async () => {
+  const inspection = deferred<RuntimeInspection>();
+  const inspectionStarted = deferred<void>();
+  let spawned = 0;
+  const service = new OpenCodeService({
+    dependencies: {
+      inspectInstallation: async () => {
+        inspectionStarted.resolve();
+        return inspection.promise;
+      },
+      reservePort: async () => 41025,
+      spawnServer: () => {
+        spawned += 1;
+        return new FakeChild();
+      },
+      createClient: () => new FakeClient(),
+      randomPassword: () => "test-password",
+      now: () => Date.now(),
+      delay: async () => undefined,
+    },
+  });
+
+  const starting = service.start({ cwd: process.cwd(), mode: "implementation" });
+  const startRejected = assert.rejects(starting, /start was cancelled/);
+  await inspectionStarted.promise;
+  assert.equal(service.status, "starting");
+  await assert.rejects(
+    () => service.start({ cwd: process.cwd(), mode: "implementation" }),
+    /cannot start while starting/,
+  );
+
+  await service.stop();
+  inspection.resolve(compatibleInspection());
+
+  await startRejected;
+  assert.equal(spawned, 0);
+  assert.equal(service.status, "stopped");
+});
+
 test("starts official serve mode with loopback auth and implementation permissions", async () => {
   const { service, child, client, spawns, clientOptions, emitted } = createHarness();
 
@@ -196,15 +294,10 @@ test("candidate mode denies mutating and broad-access permissions", async () => 
 
   await service.start({ cwd: process.cwd(), mode: "candidate" });
 
+  assert.deepEqual(spawns[0]?.args, ["serve", "--pure", "--hostname", "127.0.0.1", "--port", "41025"]);
   const config = JSON.parse(String(spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
-  assert.deepEqual(config.permission, {
-    edit: "deny",
-    bash: "deny",
-    task: "deny",
-    external_directory: "deny",
-    webfetch: "deny",
-    websearch: "deny",
-  });
+  assert.equal(config.permission, "deny");
+  assert.equal(Object.values(config.tools).every((enabled) => enabled === false), true);
 
   await service.stop();
 });
@@ -277,6 +370,72 @@ test("routes session prompts, permission replies, and aborts through the SDK por
   assert.deepEqual(client.prompts, [{ sessionId, prompt: "run pwd", system: "stay brief" }]);
   assert.deepEqual(client.replies, [{ requestId: "p1", reply: "reject" }]);
   assert.deepEqual(client.aborts, [sessionId]);
+
+  await service.stop();
+});
+
+test("marks the server crashed when the SSE event stream ends unexpectedly", async () => {
+  const child = new FakeChild();
+  const client = new FakeClient([], true);
+  const emitted: OpenCodeServiceEvent[] = [];
+  const service = new OpenCodeService({
+    startupTimeoutMs: 500,
+    shutdownTimeoutMs: 1,
+    dependencies: {
+      inspectInstallation: async () => compatibleInspection(),
+      reservePort: async () => 41025,
+      spawnServer: () => child,
+      createClient: () => client,
+      randomPassword: () => "test-password",
+      now: () => Date.now(),
+      delay: async () => undefined,
+    },
+  });
+  service.subscribe((event) => emitted.push(event));
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(service.status, "crashed");
+  assert.equal(emitted.some((event) => event.kind === "server" && event.status === "crashed" && event.detail?.includes("event stream")), true);
+
+  await service.stop();
+});
+
+test("marks the server crashed when the SSE event iterator throws", async () => {
+  const child = new FakeChild();
+  const client = new FakeClient();
+  client.subscribe = async () => ({
+    stream: (async function* stream() {
+      throw new Error("SSE stream read failed");
+    })(),
+  });
+  const emitted: OpenCodeServiceEvent[] = [];
+  const service = new OpenCodeService({
+    startupTimeoutMs: 500,
+    shutdownTimeoutMs: 1,
+    dependencies: {
+      inspectInstallation: async () => compatibleInspection(),
+      reservePort: async () => 41025,
+      spawnServer: () => child,
+      createClient: () => client,
+      randomPassword: () => "test-password",
+      now: () => Date.now(),
+      delay: async () => undefined,
+    },
+  });
+  service.subscribe((event) => emitted.push(event));
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const crashes = emitted.filter(
+    (event): event is Extract<OpenCodeServiceEvent, { kind: "server" }> =>
+      event.kind === "server" && event.status === "crashed",
+  );
+  assert.equal(service.status, "crashed");
+  assert.equal(crashes.length, 1);
+  assert.equal(crashes[0]?.detail, "SSE stream read failed");
 
   await service.stop();
 });

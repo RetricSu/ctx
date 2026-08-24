@@ -71,17 +71,27 @@ export async function discoverHighSignalSources(task: TaskRecord): Promise<Sourc
       bytes: Buffer.byteLength(content),
       lineCount: content.split(/\r?\n/).length,
       sha256: sha256Text(content),
-      excerpt: content.length > SOURCE_EXCERPT_CHARS
-        ? `${content.slice(0, SOURCE_EXCERPT_CHARS)}\n…`
-        : content,
+      excerpt: content.length > SOURCE_EXCERPT_CHARS ? content.slice(0, SOURCE_EXCERPT_CHARS) : content,
+      excerptTruncated: content.length > SOURCE_EXCERPT_CHARS,
     });
   }
 
+  const sortedSources = sources.sort((left, right) => left.path.localeCompare(right.path));
   return {
     taskId: task.id,
     worktreePath: task.worktreePath,
-    sources: sources.sort((left, right) => left.path.localeCompare(right.path)),
+    inventoryHash: sourceInventoryHash(sortedSources),
+    previewToken: "",
+    sources: sortedSources,
   };
+}
+
+export function sourceInventoryHash(sources: SourceInventoryItem[]): string {
+  return sha256Text(JSON.stringify(
+    sources
+      .map((source) => ({ path: source.path, sha256: source.sha256 }))
+      .sort((left, right) => left.path.localeCompare(right.path)),
+  ));
 }
 
 export async function readInventorySourceContents(
@@ -92,19 +102,35 @@ export async function readInventorySourceContents(
   for (const source of inventory.sources) {
     const absolute = resolveRepoPath(worktreePath, source.path);
     const content = await readFile(absolute, "utf8");
-    output.push({ ...source, content });
+    if (sha256Text(content) !== source.sha256) {
+      throw new Error(`Context source changed since preview: ${source.path}. Discover sources again.`);
+    }
+    output.push({ ...source, content: source.excerpt });
   }
   return output;
 }
 
-export function validateCandidateDraft(repoRoot: string, draft: CandidateDraft): { ok: true; draft: CandidateDraft } | { ok: false; issue: string } {
+export function validateCandidateDraft(
+  repoRoot: string,
+  draft: CandidateDraft,
+  inventory?: SourceInventory,
+): { ok: true; draft: CandidateDraft } | { ok: false; issue: string } {
   const claim = draft.claim.trim();
   if (!claim) return { ok: false, issue: "Candidate claim is empty." };
   if (!draft.risk?.trim()) return { ok: false, issue: "Candidate risk is empty." };
   const evidence = normalizeEvidence(draft.evidence);
   if (!evidence) return { ok: false, issue: "Candidate evidence is incomplete." };
+  if (!evidence.quote.trim()) return { ok: false, issue: "Candidate evidence quote is empty." };
   if (!isSafeRepoRelativePath(evidence.path)) {
     return { ok: false, issue: `Candidate evidence path is not repo-relative and safe: ${evidence.path}` };
+  }
+
+  if (inventory) {
+    const source = inventory.sources.find((item) => item.path === evidence.path);
+    if (!source) return { ok: false, issue: `Candidate evidence path was not in the approved source inventory: ${evidence.path}` };
+    if (source.sha256 !== evidence.fileSha256) {
+      return { ok: false, issue: `Candidate evidence hash does not match the approved source inventory for ${evidence.path}.` };
+    }
   }
 
   const absolute = resolveRepoPath(repoRoot, evidence.path);
@@ -118,7 +144,14 @@ export function validateCandidateDraft(repoRoot: string, draft: CandidateDraft):
     return { ok: false, issue: `Candidate evidence hash mismatch for ${evidence.path}.` };
   }
 
+  const lineCount = normalizeNewlines(content).split("\n").length;
+  if (evidence.lineEnd > lineCount) {
+    return { ok: false, issue: `Candidate evidence line range exceeds ${evidence.path} length.` };
+  }
   const actualQuote = readLineRange(content, evidence.lineStart, evidence.lineEnd);
+  if (!actualQuote.trim()) {
+    return { ok: false, issue: `Candidate evidence line range is empty in ${evidence.path}.` };
+  }
   if (actualQuote !== normalizeNewlines(evidence.quote)) {
     return { ok: false, issue: `Candidate evidence quote does not match ${evidence.path}:${evidence.lineStart}-${evidence.lineEnd}.` };
   }

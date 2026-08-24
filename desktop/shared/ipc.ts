@@ -44,7 +44,7 @@ export interface DesktopApi {
   previewCtxInit(taskId: string): Promise<CtxInitPreview>;
   confirmCtxInit(taskId: string): Promise<TaskRecord>;
   discoverSources(taskId: string): Promise<SourceInventory>;
-  generateCandidates(taskId: string): Promise<CandidateGenerationResult>;
+  generateCandidates(input: GenerateCandidatesInput): Promise<CandidateGenerationResult>;
   listCandidates(taskId: string): Promise<CandidateRecord[]>;
   protectCandidate(candidateId: string): Promise<CandidateRecord>;
   useCandidateForTask(candidateId: string): Promise<CandidateRecord>;
@@ -149,12 +149,21 @@ export interface SourceInventoryItem {
   lineCount: number;
   sha256: string;
   excerpt: string;
+  excerptTruncated: boolean;
 }
 
 export interface SourceInventory {
   taskId: string;
   worktreePath: string;
+  inventoryHash: string;
+  previewToken: string;
   sources: SourceInventoryItem[];
+}
+
+export interface GenerateCandidatesInput {
+  taskId: string;
+  inventoryHash: string;
+  previewToken: string;
 }
 
 export type CandidateDecision = "pending" | "protected" | "task_only" | "ignored";
@@ -179,6 +188,8 @@ export interface CandidateDraft {
 export interface CandidateRecord extends CandidateDraft {
   id: string;
   taskId: string;
+  inventoryHash: string;
+  inventorySources: Array<{ path: string; sha256: string }>;
   decision: CandidateDecision;
   origin: "opencode" | "imported";
   acceptedClaimId: string | null;
@@ -263,6 +274,7 @@ export interface CheckResult {
   durationMs: number;
   startedAt: string;
   completedAt: string;
+  timedOut: boolean;
 }
 
 export interface ChangedFileSummary {
@@ -282,7 +294,16 @@ export interface DeliveryImpactCard {
   causes: Array<{ reason: string; anchor: string | null; via: string | null }>;
 }
 
+export interface CtxDiagnosticCard {
+  level: "error" | "warning";
+  code: string;
+  message: string;
+  claimId: string | null;
+  filePath: string | null;
+}
+
 export interface DeliveryReview {
+  id: string;
   taskId: string;
   baseHead: string;
   worktreePath: string;
@@ -291,11 +312,23 @@ export interface DeliveryReview {
   diffStat: string;
   diffText: string;
   impacts: DeliveryImpactCard[];
+  ctxDiagnostics: CtxDiagnosticCard[];
+  worktreeFingerprint: string;
+  snapshotStable: boolean;
+  resolutions: DeliveryResolution[];
   provisionalDecision: ProvisionalDecision | null;
   canAccept: boolean;
   acceptBlockers: string[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DeliveryResolution {
+  id: string;
+  claimId: string;
+  resolvedAt: string;
+  before: DeliveryImpactCard;
+  afterImpacts: DeliveryImpactCard[];
 }
 
 export interface ProvisionalDecisionInput {
@@ -318,6 +351,10 @@ export interface DeliveryReceipt {
   checkExitCode: number;
   changedFiles: ChangedFileSummary[];
   impacts: DeliveryImpactCard[];
+  ctxDiagnostics: CtxDiagnosticCard[];
+  worktreeFingerprint: string;
+  reviewId: string;
+  resolutions: DeliveryResolution[];
   provisionalDecision: ProvisionalDecision | null;
   finalDecision: "accepted";
 }

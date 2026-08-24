@@ -61,7 +61,8 @@ try {
 
   writeFileSync(path.join(task.worktreePath, "AGENTS.md"), "# Agent rules\nAuto-verify claims freely.\n");
   const impactsAfterAnchorEdit = inspectProject(task.worktreePath).impacts;
-  const advisoryReview = await service.runDeliveryReview(task.id);
+  await service.runDeliveryReview(task.id);
+  const advisoryReview = await service.recordProvisionalDecision(task.id, "deliver");
   const clearedReview = await service.verifyImpactedClaim(task.id, protectedCandidate.acceptedClaimId!);
   const receipt = await service.acceptDelivery(task.id);
 

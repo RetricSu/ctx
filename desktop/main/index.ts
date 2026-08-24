@@ -2,14 +2,14 @@ import { app, BrowserWindow, session } from "electron";
 import path from "node:path";
 import { registerDesktopIpc } from "./ipc.js";
 import { OpenCodeCandidateGenerator } from "./opencode-candidate-generator.js";
-import { OpenCodeService } from "./opencode-service.js";
+import { OpenCodeServiceSupervisor } from "./opencode-service-supervisor.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
 
 let mainWindow: BrowserWindow | null = null;
 let unregisterIpc: (() => void) | null = null;
 let quittingAfterCleanup = false;
-const openCodeService = new OpenCodeService();
+const openCodeSupervisor = new OpenCodeServiceSupervisor();
 let projectService: ProjectService | null = null;
 let runService: TaskRunService | null = null;
 
@@ -49,10 +49,10 @@ app.whenReady().then(async () => {
   });
   projectService = new ProjectService({
     stateRoot: path.join(app.getPath("userData"), "ctx-desktop-v0"),
-    candidateGenerator: new OpenCodeCandidateGenerator(() => new OpenCodeService()),
+    candidateGenerator: new OpenCodeCandidateGenerator(() => openCodeSupervisor.createService()),
   });
   await projectService.recoverTransientTasksAfterRestart();
-  runService = new TaskRunService(projectService, () => openCodeService);
+  runService = new TaskRunService(projectService, () => openCodeSupervisor.createService());
   unregisterIpc = registerDesktopIpc(projectService, runService);
   await createWindow();
 
@@ -62,15 +62,24 @@ app.whenReady().then(async () => {
 });
 
 app.on("window-all-closed", () => {
-  void runService?.shutdown();
-  if (process.platform !== "darwin") app.quit();
+  if (process.platform !== "darwin") {
+    app.quit();
+    return;
+  }
+  void Promise.allSettled([
+    runService?.shutdown() ?? Promise.resolve(),
+    openCodeSupervisor.stopAll(),
+  ]);
 });
 
 app.on("before-quit", (event) => {
-  if (quittingAfterCleanup || openCodeService.status === "stopped") return;
+  if (quittingAfterCleanup) return;
   event.preventDefault();
   quittingAfterCleanup = true;
-  void runService?.shutdown().finally(() => app.quit());
+  void Promise.allSettled([
+    runService?.shutdown() ?? Promise.resolve(),
+    openCodeSupervisor.shutdown(),
+  ]).finally(() => app.quit());
 });
 
 app.on("will-quit", () => {

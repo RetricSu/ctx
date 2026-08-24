@@ -1,5 +1,5 @@
-import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,16 +11,19 @@ import {
   type CandidateDraft,
   type ChangedFileSummary,
   type CreateTaskInput,
+  type CtxDiagnosticCard,
   type CtxInitPreview,
   type CtxInitPreviewFile,
   type CtxInitState,
   type CtxStatus,
   type DeliveryImpactCard,
   type DeliveryReceipt,
+  type DeliveryResolution,
   type DeliveryReview,
   type ProjectPreflight,
   type ProvisionalDecision,
   type SourceInventory,
+  type SourceInventoryItem,
   type TaskBriefing,
   type TaskRecord,
   type TaskStatus,
@@ -32,6 +35,7 @@ import {
   type CandidateGeneratorPort,
   discoverHighSignalSources,
   readInventorySourceContents,
+  sourceInventoryHash,
   validateCandidateDraft,
 } from "./candidates.js";
 
@@ -62,6 +66,7 @@ export interface ProjectServiceOptions {
   now?: () => Date;
   idGenerator?: () => string;
   candidateGenerator?: CandidateGeneratorPort;
+  checkTimeoutMs?: number;
 }
 
 export class ProjectService {
@@ -70,6 +75,8 @@ export class ProjectService {
   private readonly now: () => Date;
   private readonly idGenerator: () => string;
   private readonly candidateGenerator: CandidateGeneratorPort | null;
+  private readonly checkTimeoutMs: number;
+  private readonly candidatePreviews = new Map<string, { taskId: string; inventoryHash: string }>();
 
   constructor(options: ProjectServiceOptions) {
     this.stateRoot = options.stateRoot;
@@ -77,6 +84,7 @@ export class ProjectService {
     this.now = options.now ?? (() => new Date());
     this.idGenerator = options.idGenerator ?? (() => randomBytes(5).toString("hex"));
     this.candidateGenerator = options.candidateGenerator ?? null;
+    this.checkTimeoutMs = options.checkTimeoutMs ?? 120_000;
   }
 
   async selectRepository(inputPath: string): Promise<ProjectPreflight> {
@@ -252,32 +260,65 @@ export class ProjectService {
 
   async discoverSources(taskId: string): Promise<SourceInventory> {
     const task = await this.requireTask(taskId);
-    return discoverHighSignalSources(task);
+    const inventory = await discoverHighSignalSources(task);
+    const previewToken = randomBytes(24).toString("hex");
+    this.candidatePreviews.set(previewToken, { taskId, inventoryHash: inventory.inventoryHash });
+    return { ...inventory, previewToken };
   }
 
-  async generateCandidates(taskId: string): Promise<CandidateGenerationResult> {
+  async generateCandidates(
+    taskId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+  ): Promise<CandidateGenerationResult> {
     if (!this.candidateGenerator) {
       throw new Error("Candidate generator is not configured.");
+    }
+    if (!approvedInventoryHash?.trim() || !previewToken?.trim()) {
+      throw new Error("Discover and preview context sources before generating candidates.");
     }
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    if (task.status === "context_review" || task.ctxInit === "pending") {
-      throw new Error("Confirm ctx init before generating candidates.");
+    if (!canGenerateCandidates(task)) {
+      throw new Error(`Task status ${task.status} does not allow candidate generation.`);
+    }
+
+    const approvedPreview = this.candidatePreviews.get(previewToken);
+    if (
+      !approvedPreview ||
+      approvedPreview.taskId !== taskId ||
+      approvedPreview.inventoryHash !== approvedInventoryHash
+    ) {
+      throw new Error("Candidate source preview is missing, stale, or belongs to another task. Discover sources again.");
     }
 
     const inventory = await discoverHighSignalSources(task);
+    if (inventory.inventoryHash !== approvedInventoryHash) {
+      throw new Error("Context sources changed since preview. Discover sources again before generating candidates.");
+    }
     const sources = await readInventorySourceContents(task.worktreePath, inventory);
-    const drafts = await this.candidateGenerator.generate({ task, inventory, sources });
-    return this.recordCandidateDrafts(state, task, drafts, "opencode", inventory.sources.length);
+    const approvedInventory = { ...inventory, previewToken };
+    const drafts = await this.candidateGenerator.generate({ task, inventory: approvedInventory, sources });
+
+    // Candidate generation can take a while. Reload instead of saving the pre-provider
+    // snapshot, which could otherwise overwrite a newer task status or review.
+    const latestState = await this.loadState();
+    const latestTask = latestState.tasks[taskId];
+    if (!latestTask) throw new Error(`Unknown task: ${taskId}`);
+    if (!canGenerateCandidates(latestTask)) {
+      throw new Error(`Task status changed to ${latestTask.status} during candidate generation; results were discarded.`);
+    }
+    return this.recordCandidateDrafts(latestState, latestTask, drafts, "opencode", approvedInventory);
   }
 
   async importCandidateDrafts(taskId: string, drafts: CandidateDraft[], origin: "opencode" | "imported" = "imported"): Promise<CandidateGenerationResult> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "import candidates");
     const inventory = await discoverHighSignalSources(task);
-    return this.recordCandidateDrafts(state, task, drafts, origin, inventory.sources.length);
+    return this.recordCandidateDrafts(state, task, drafts, origin, inventory);
   }
 
   async listCandidates(taskId: string): Promise<CandidateRecord[]> {
@@ -295,10 +336,16 @@ export class ProjectService {
     if (candidate.decision !== "pending") throw new Error(`Candidate is already ${candidate.decision}.`);
     const task = state.tasks[candidate.taskId];
     if (!task) throw new Error(`Unknown task: ${candidate.taskId}`);
+    assertTaskContextMutable(task, "protect a candidate");
     if (task.status === "context_review" || task.ctxInit === "pending") {
       throw new Error("Confirm ctx init before protecting a candidate.");
     }
 
+    const inventory = inventoryFromCandidate(task, candidate);
+    const validation = validateCandidateDraft(task.worktreePath, candidate, inventory);
+    if (!validation.ok) {
+      throw new Error(`Candidate evidence is stale or invalid: ${validation.issue}`);
+    }
     const acceptedClaimId = acceptCandidateAsClaim(task.worktreePath, candidate);
     const updated: CandidateRecord = {
       ...candidate,
@@ -312,7 +359,7 @@ export class ProjectService {
   }
 
   async useCandidateForTask(candidateId: string): Promise<CandidateRecord> {
-    return this.updateCandidateDecision(candidateId, "task_only");
+    return this.updateCandidateDecision(candidateId, "task_only", { revalidate: true });
   }
 
   async ignoreCandidate(candidateId: string): Promise<CandidateRecord> {
@@ -323,10 +370,17 @@ export class ProjectService {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "build a task briefing");
     if (task.status === "context_review" || task.ctxInit === "pending") {
       throw new Error("Confirm ctx init before building a task briefing.");
     }
     const candidates = Object.values(state.candidates).filter((candidate) => candidate.taskId === taskId);
+    for (const candidate of candidates.filter((item) => item.decision === "task_only")) {
+      const validation = validateCandidateDraft(task.worktreePath, candidate, inventoryFromCandidate(task, candidate));
+      if (!validation.ok) {
+        throw new Error(`Task-only candidate evidence is stale or invalid: ${validation.issue}`);
+      }
+    }
     const briefing = buildBriefing(task, candidates);
     const saved: TaskBriefing = { ...briefing, createdAt: this.isoNow() };
     state.briefings[taskId] = saved;
@@ -334,10 +388,13 @@ export class ProjectService {
     return saved;
   }
 
-  async runDeliveryReview(taskId: string): Promise<DeliveryReview> {
+  async runDeliveryReview(taskId: string, options: { signal?: AbortSignal } = {}): Promise<DeliveryReview> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (task.status === "accepted" || task.status === "abandoned") {
+      throw new Error(`Task is ${task.status} and cannot enter delivery review again.`);
+    }
     if (task.ctxInit === "pending" || task.status === "context_review") {
       throw new Error("Confirm ctx init before running delivery review.");
     }
@@ -352,25 +409,52 @@ export class ProjectService {
     await this.saveState(state);
 
     const previous = state.deliveryReviews[taskId] ?? null;
-    const [check, changedFiles, diffStat, diffText, impacts] = await Promise.all([
-      runCheckCommand(task.worktreePath, task.checkCommand),
-      listChangedFiles(task.worktreePath, task.baseHead),
-      git(task.worktreePath, ["diff", "--stat", task.baseHead, "--"]).catch((error) => String(error)),
-      git(task.worktreePath, ["diff", "--no-ext-diff", "--no-color", "--find-renames", task.baseHead, "--"]).then(truncateText).catch((error) => String(error)),
-      deliveryImpacts(task.worktreePath),
-    ]);
-    const acceptBlockers = deliveryAcceptBlockers(check.exitCode, impacts);
+    let check;
+    try {
+      check = await runCheckCommand(task.worktreePath, task.checkCommand, {
+        timeoutMs: this.checkTimeoutMs,
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
+    } catch (error) {
+      if (options.signal?.aborted) {
+        await this.setTaskStatus(taskId, "needs_attention", "Delivery review was cancelled.");
+      }
+      throw error;
+    }
+    if (options.signal?.aborted) {
+      await this.setTaskStatus(taskId, "needs_attention", "Delivery review was cancelled.");
+      throw new Error("Delivery review was cancelled.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (options.signal?.aborted) {
+      await this.setTaskStatus(taskId, "needs_attention", "Delivery review was cancelled.");
+      throw new Error("Delivery review was cancelled.");
+    }
+    const snapshot = await collectDeliverySnapshot(task.worktreePath, task.baseHead);
+    const provisionalDecision = previous?.provisionalDecision ?? null;
+    const acceptBlockers = deliveryAcceptBlockers(
+      check,
+      snapshot.ctx.impacts,
+      snapshot.ctx.diagnostics,
+      provisionalDecision,
+      snapshot.stable,
+    );
     const now = this.isoNow();
     const review: DeliveryReview = {
+      id: previous?.id ?? `review_${this.idGenerator()}`,
       taskId,
       baseHead: task.baseHead,
       worktreePath: task.worktreePath,
       check,
-      changedFiles,
-      diffStat,
-      diffText,
-      impacts,
-      provisionalDecision: previous?.provisionalDecision ?? null,
+      changedFiles: snapshot.changedFiles,
+      diffStat: snapshot.diffStat,
+      diffText: snapshot.diffText,
+      impacts: snapshot.ctx.impacts,
+      ctxDiagnostics: snapshot.ctx.diagnostics,
+      worktreeFingerprint: snapshot.fingerprint,
+      snapshotStable: snapshot.stable,
+      resolutions: previous?.resolutions ?? [],
+      provisionalDecision,
       canAccept: acceptBlockers.length === 0,
       acceptBlockers,
       createdAt: previous?.createdAt ?? now,
@@ -391,11 +475,19 @@ export class ProjectService {
 
   async recordProvisionalDecision(taskId: string, decision: ProvisionalDecision): Promise<DeliveryReview> {
     const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (task.status !== "delivery_review") {
+      throw new Error(`Task must be in delivery_review before recording a provisional decision; found ${task.status}.`);
+    }
     const review = state.deliveryReviews[taskId];
     if (!review) throw new Error("Run delivery review before recording a provisional decision.");
+    const acceptBlockers = deliveryAcceptBlockers(review.check, review.impacts, review.ctxDiagnostics, decision, review.snapshotStable);
     const updated: DeliveryReview = {
       ...review,
       provisionalDecision: decision,
+      canAccept: acceptBlockers.length === 0,
+      acceptBlockers,
       updatedAt: this.isoNow(),
     };
     state.deliveryReviews[taskId] = updated;
@@ -404,9 +496,50 @@ export class ProjectService {
   }
 
   async verifyImpactedClaim(taskId: string, claimId: string): Promise<DeliveryReview> {
-    const task = await this.requireTask(taskId);
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (task.status !== "delivery_review") {
+      throw new Error(`Task must be in delivery_review before verifying an impacted claim; found ${task.status}.`);
+    }
+    const existing = state.deliveryReviews[taskId];
+    if (!existing) throw new Error("Run delivery review before verifying an impacted claim.");
+    const before = existing.impacts.find((impact) => impact.claimId === claimId);
+    if (!before) throw new Error(`Claim is not currently impacted in this review: ${claimId}`);
     verifyClaims(task.worktreePath, [claimId]);
-    return this.runDeliveryReview(taskId);
+    const reviewed = await this.runDeliveryReview(taskId);
+    const latest = await this.loadState();
+    const current = latest.deliveryReviews[taskId] ?? reviewed;
+    const resolution: DeliveryResolution = {
+      id: `resolution_${this.idGenerator()}`,
+      claimId,
+      resolvedAt: this.isoNow(),
+      before,
+      afterImpacts: current.impacts.filter((impact) => impact.claimId === claimId),
+    };
+    const updated: DeliveryReview = {
+      ...current,
+      resolutions: [...current.resolutions, resolution],
+    };
+    const acceptBlockers = deliveryAcceptBlockers(
+      updated.check,
+      updated.impacts,
+      updated.ctxDiagnostics,
+      updated.provisionalDecision,
+      updated.snapshotStable,
+    );
+    updated.acceptBlockers = acceptBlockers;
+    updated.canAccept = acceptBlockers.length === 0;
+    updated.updatedAt = this.isoNow();
+    latest.deliveryReviews[taskId] = updated;
+    latest.tasks[taskId] = {
+      ...(latest.tasks[taskId] ?? task),
+      status: "delivery_review",
+      issue: acceptBlockers.length > 0 ? acceptBlockers.join(" ") : null,
+      updatedAt: updated.updatedAt,
+    };
+    await this.saveState(latest);
+    return updated;
   }
 
   async acceptDelivery(taskId: string): Promise<DeliveryReceipt> {
@@ -418,7 +551,14 @@ export class ProjectService {
     if (task.status !== "delivery_review") {
       throw new Error(`Task must be in delivery_review before accepting delivery; found ${task.status}.`);
     }
-    const acceptBlockers = deliveryAcceptBlockers(review.check.exitCode, review.impacts);
+    const currentFingerprint = await computeWorktreeFingerprint(task.worktreePath, task.baseHead);
+    const fingerprintBlocker = currentFingerprint === review.worktreeFingerprint
+      ? []
+      : ["Worktree changed after the last delivery review. Run delivery review again."];
+    const acceptBlockers = [
+      ...deliveryAcceptBlockers(review.check, review.impacts, review.ctxDiagnostics, review.provisionalDecision, review.snapshotStable),
+      ...fingerprintBlocker,
+    ];
     if (acceptBlockers.length > 0) {
       throw new Error(`Delivery cannot be accepted: ${acceptBlockers.join(" ")}`);
     }
@@ -433,6 +573,10 @@ export class ProjectService {
       checkExitCode: review.check.exitCode,
       changedFiles: review.changedFiles,
       impacts: review.impacts,
+      ctxDiagnostics: review.ctxDiagnostics,
+      worktreeFingerprint: review.worktreeFingerprint,
+      reviewId: review.id,
+      resolutions: review.resolutions,
       provisionalDecision: review.provisionalDecision,
       finalDecision: "accepted",
     };
@@ -523,7 +667,7 @@ export class ProjectService {
     task: TaskRecord,
     drafts: CandidateDraft[],
     origin: "opencode" | "imported",
-    sourceCount: number,
+    inventory: SourceInventory,
   ): Promise<CandidateGenerationResult> {
     const now = this.isoNow();
     const existing = new Set(
@@ -535,7 +679,7 @@ export class ProjectService {
     const rejected: CandidateGenerationResult["rejected"] = [];
 
     for (const draft of drafts.slice(0, 3)) {
-      const validation = validateCandidateDraft(task.worktreePath, draft);
+      const validation = validateCandidateDraft(task.worktreePath, draft, inventory);
       if (!validation.ok) {
         rejected.push({ claim: typeof draft.claim === "string" ? draft.claim : null, issue: validation.issue });
         continue;
@@ -548,6 +692,8 @@ export class ProjectService {
         ...validation.draft,
         id,
         taskId: task.id,
+        inventoryHash: inventory.inventoryHash,
+        inventorySources: inventory.sources.map((source) => ({ path: source.path, sha256: source.sha256 })),
         decision: "pending",
         origin,
         acceptedClaimId: null,
@@ -559,17 +705,27 @@ export class ProjectService {
     }
 
     await this.saveState(state);
-    return { taskId: task.id, sourceCount, candidates, rejected };
+    return { taskId: task.id, sourceCount: inventory.sources.length, candidates, rejected };
   }
 
   private async updateCandidateDecision(
     candidateId: string,
     decision: "task_only" | "ignored",
+    options: { revalidate?: boolean } = {},
   ): Promise<CandidateRecord> {
     const state = await this.loadState();
     const candidate = state.candidates[candidateId];
     if (!candidate) throw new Error(`Unknown candidate: ${candidateId}`);
     if (candidate.decision !== "pending") throw new Error(`Candidate is already ${candidate.decision}.`);
+    if (options.revalidate) {
+      const task = state.tasks[candidate.taskId];
+      if (!task) throw new Error(`Unknown task: ${candidate.taskId}`);
+      assertTaskContextMutable(task, "use a candidate for the task");
+      const validation = validateCandidateDraft(task.worktreePath, candidate, inventoryFromCandidate(task, candidate));
+      if (!validation.ok) {
+        throw new Error(`Candidate evidence is stale or invalid: ${validation.issue}`);
+      }
+    }
     const updated: CandidateRecord = {
       ...candidate,
       decision,
@@ -634,7 +790,45 @@ function candidateSignature(candidate: Pick<CandidateRecord | CandidateDraft, "c
   ].join("\0");
 }
 
-async function runCheckCommand(worktreePath: string, command: string) {
+function inventoryFromCandidate(task: TaskRecord, candidate: CandidateRecord): SourceInventory {
+  const sources: SourceInventoryItem[] = candidate.inventorySources.map((source) => ({
+    path: source.path,
+    sha256: source.sha256,
+    kind: "user_selected",
+    reason: "Candidate source inventory snapshot.",
+    bytes: 0,
+    lineCount: 0,
+    excerpt: "",
+    excerptTruncated: false,
+  }));
+  const inventoryHash = sourceInventoryHash(sources);
+  if (candidate.inventoryHash !== inventoryHash) {
+    throw new Error(`Candidate inventory snapshot is invalid for ${candidate.id}.`);
+  }
+  return {
+    taskId: task.id,
+    worktreePath: task.worktreePath,
+    inventoryHash,
+    previewToken: "",
+    sources,
+  };
+}
+
+function canGenerateCandidates(task: TaskRecord): boolean {
+  return task.ctxInit !== "pending" && ["ready_to_run", "needs_attention"].includes(task.status);
+}
+
+function assertTaskContextMutable(task: TaskRecord, action: string): void {
+  if (task.status === "accepted" || task.status === "abandoned") {
+    throw new Error(`Task is ${task.status} and cannot ${action}.`);
+  }
+}
+
+async function runCheckCommand(
+  worktreePath: string,
+  command: string,
+  options: { timeoutMs: number; signal?: AbortSignal },
+) {
   const started = new Date();
   const startMs = Date.now();
   const trimmed = command.trim();
@@ -648,38 +842,119 @@ async function runCheckCommand(worktreePath: string, command: string) {
       durationMs: Date.now() - startMs,
       startedAt: started.toISOString(),
       completedAt: completed.toISOString(),
+      timedOut: false,
     };
   }
 
-  try {
-    const result = await execFileAsync("/bin/zsh", ["-lc", trimmed], {
+  return new Promise<{
+    command: string;
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+    durationMs: number;
+    startedAt: string;
+    completedAt: string;
+    timedOut: boolean;
+  }>((resolve, reject) => {
+    let settled = false;
+    let timedOut = false;
+    let stdout = "";
+    let stderr = "";
+    const child = spawn("/bin/zsh", ["-lc", trimmed], {
       cwd: worktreePath,
-      encoding: "utf8",
-      maxBuffer: 10 * 1024 * 1024,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    const completed = new Date();
-    return {
-      command: trimmed,
-      exitCode: 0,
-      stdout: truncateText(result.stdout),
-      stderr: truncateText(result.stderr),
-      durationMs: Date.now() - startMs,
-      startedAt: started.toISOString(),
-      completedAt: completed.toISOString(),
+
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      killProcessGroup(child.pid);
+    }, options.timeoutMs);
+    timeout.unref();
+
+    const finish = (exitCode: number, extraStderr = "") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", abort);
+      const completed = new Date();
+      resolve({
+        command: trimmed,
+        exitCode,
+        stdout: truncateText(stdout),
+        stderr: truncateText(`${stderr}${extraStderr}`),
+        durationMs: Date.now() - startMs,
+        startedAt: started.toISOString(),
+        completedAt: completed.toISOString(),
+        timedOut,
+      });
     };
-  } catch (error) {
-    const completed = new Date();
-    const failed = error as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: unknown };
-    return {
-      command: trimmed,
-      exitCode: typeof failed.code === "number" ? failed.code : 1,
-      stdout: truncateText(typeof failed.stdout === "string" ? failed.stdout : ""),
-      stderr: truncateText(typeof failed.stderr === "string" ? failed.stderr : String(failed.message ?? error)),
-      durationMs: Date.now() - startMs,
-      startedAt: started.toISOString(),
-      completedAt: completed.toISOString(),
+
+    const abort = () => {
+      if (settled) return;
+      killProcessGroup(child.pid);
+      settled = true;
+      clearTimeout(timeout);
+      reject(new Error("Delivery review was cancelled."));
     };
+
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk) => {
+      stdout = boundedAppend(stdout, String(chunk));
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr = boundedAppend(stderr, String(chunk));
+    });
+    child.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", abort);
+      reject(error);
+    });
+    child.on("exit", (code, signal) => {
+      killProcessGroup(child.pid);
+      const timeoutMessage = timedOut ? `Check command timed out after ${options.timeoutMs}ms.\n` : "";
+      const signalMessage = signal ? `Process exited via ${signal}.\n` : "";
+      finish(typeof code === "number" ? code : timedOut ? 124 : 1, `${timeoutMessage}${signalMessage}`);
+    });
+    if (options.signal?.aborted) {
+      abort();
+    } else {
+      options.signal?.addEventListener("abort", abort, { once: true });
+    }
+  });
+}
+
+function boundedAppend(current: string, chunk: string): string {
+  const limit = 10 * 1024 * 1024;
+  const next = current + chunk;
+  return next.length > limit ? next.slice(-limit) : next;
+}
+
+function killProcessGroup(pid: number | undefined): void {
+  if (!pid) return;
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      return;
+    }
   }
+  setTimeout(() => {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // already exited
+      }
+    }
+  }, 1_000).unref();
 }
 
 async function listChangedFiles(worktreePath: string, baseHead: string): Promise<ChangedFileSummary[]> {
@@ -726,31 +1001,114 @@ async function listChangedFiles(worktreePath: string, baseHead: string): Promise
   return output.sort((left, right) => left.path.localeCompare(right.path));
 }
 
-async function deliveryImpacts(worktreePath: string): Promise<DeliveryImpactCard[]> {
-  const state = inspectProject(worktreePath);
-  const claimsById = new Map(state.claims.map((loaded) => [loaded.claim.id, loaded.claim]));
-  return state.impacts.map((impact): DeliveryImpactCard => {
-    const claim = claimsById.get(impact.claim_id);
-    return {
-      claimId: impact.claim_id,
-      policy: impact.policy,
-      claim: claim?.claim ?? null,
-      why: claim?.why ?? null,
-      causes: impact.causes.map((cause) => ({
-        reason: cause.reason,
-        anchor: cause.anchor ?? null,
-        via: cause.via ?? null,
-      })),
-    };
-  });
+async function collectDeliverySnapshot(
+  worktreePath: string,
+  baseHead: string,
+): Promise<{
+  changedFiles: ChangedFileSummary[];
+  diffStat: string;
+  diffText: string;
+  ctx: { impacts: DeliveryImpactCard[]; diagnostics: CtxDiagnosticCard[] };
+  fingerprint: string;
+  stable: boolean;
+}> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const before = await computeWorktreeFingerprint(worktreePath, baseHead);
+    const changedFiles = await listChangedFiles(worktreePath, baseHead);
+    const diffStat = await git(worktreePath, ["diff", "--stat", baseHead, "--"]).catch((error) => String(error));
+    const diffText = await git(worktreePath, ["diff", "--no-ext-diff", "--no-color", "--find-renames", baseHead, "--"])
+      .then(truncateText)
+      .catch((error) => String(error));
+    const ctx = await deliveryCtxState(worktreePath);
+    const after = await computeWorktreeFingerprint(worktreePath, baseHead);
+    if (before === after) {
+      return { changedFiles, diffStat, diffText, ctx, fingerprint: after, stable: true };
+    }
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 75));
+  }
+
+  const fingerprint = await computeWorktreeFingerprint(worktreePath, baseHead);
+  return {
+    changedFiles: await listChangedFiles(worktreePath, baseHead),
+    diffStat: await git(worktreePath, ["diff", "--stat", baseHead, "--"]).catch((error) => String(error)),
+    diffText: await git(worktreePath, ["diff", "--no-ext-diff", "--no-color", "--find-renames", baseHead, "--"])
+      .then(truncateText)
+      .catch((error) => String(error)),
+    ctx: await deliveryCtxState(worktreePath),
+    fingerprint,
+    stable: false,
+  };
 }
 
-function deliveryAcceptBlockers(exitCode: number, impacts: DeliveryImpactCard[]): string[] {
+async function deliveryCtxState(worktreePath: string): Promise<{ impacts: DeliveryImpactCard[]; diagnostics: CtxDiagnosticCard[] }> {
+  const state = inspectProject(worktreePath);
+  const claimsById = new Map(state.claims.map((loaded) => [loaded.claim.id, loaded.claim]));
+  return {
+    diagnostics: state.diagnostics.map((diagnostic): CtxDiagnosticCard => ({
+      level: diagnostic.level,
+      code: diagnostic.code,
+      message: diagnostic.message,
+      claimId: diagnostic.claim_id ?? null,
+      filePath: diagnostic.file_path ?? null,
+    })),
+    impacts: state.impacts.map((impact): DeliveryImpactCard => {
+      const claim = claimsById.get(impact.claim_id);
+      return {
+        claimId: impact.claim_id,
+        policy: impact.policy,
+        claim: claim?.claim ?? null,
+        why: claim?.why ?? null,
+        causes: impact.causes.map((cause) => ({
+          reason: cause.reason,
+          anchor: cause.anchor ?? null,
+          via: cause.via ?? null,
+        })),
+      };
+    }),
+  };
+}
+
+function deliveryAcceptBlockers(
+  check: { exitCode: number; timedOut?: boolean },
+  impacts: DeliveryImpactCard[],
+  diagnostics: CtxDiagnosticCard[],
+  provisionalDecision: ProvisionalDecision | null,
+  snapshotStable: boolean,
+): string[] {
   const blockers: string[] = [];
-  if (exitCode !== 0) blockers.push(`Check command exited ${exitCode}.`);
+  if (check.exitCode !== 0) blockers.push(`Check command exited ${check.exitCode}.`);
+  if (check.timedOut) blockers.push("Check command timed out.");
+  if (!snapshotStable) blockers.push("Worktree changed during delivery evidence collection. Run delivery review again.");
+  const diagnosticErrors = diagnostics.filter((diagnostic) => diagnostic.level === "error");
+  if (diagnosticErrors.length > 0) blockers.push(`${diagnosticErrors.length} ctx error(s) must be fixed before accepting.`);
   const blockingImpacts = impacts.filter((impact) => impact.policy === "blocking");
   if (blockingImpacts.length > 0) blockers.push(`${blockingImpacts.length} blocking ctx impact(s) unresolved.`);
+  if (!provisionalDecision) blockers.push("Record a provisional decision before reviewing ctx impacts.");
   return blockers;
+}
+
+async function computeWorktreeFingerprint(worktreePath: string, baseHead: string): Promise<string> {
+  const hash = createHash("sha256");
+  hash.update(`base\0${baseHead}\0`);
+  const status = await git(worktreePath, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch((error) => String(error));
+  hash.update("status\0");
+  hash.update(status);
+  hash.update("\0diff\0");
+  const diff = await git(worktreePath, ["diff", "--binary", "--full-index", "--no-ext-diff", baseHead, "--"]).catch((error) => String(error));
+  hash.update(diff);
+  const untracked = await git(worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"]).catch(() => "");
+  const paths = untracked.split("\0").filter(Boolean).sort();
+  for (const repoPath of paths) {
+    hash.update(`\0untracked\0${repoPath}\0`);
+    const absolute = path.join(worktreePath, repoPath);
+    const entry = await stat(absolute).catch(() => null);
+    if (!entry?.isFile()) {
+      hash.update("missing");
+      continue;
+    }
+    hash.update(await fs.promises.readFile(absolute));
+  }
+  return `sha256:${hash.digest("hex")}`;
 }
 
 async function fileBytes(worktreePath: string, repoPath: string): Promise<number | null> {

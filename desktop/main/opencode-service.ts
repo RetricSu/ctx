@@ -128,6 +128,10 @@ export class OpenCodeService {
   private eventAbort: AbortController | null = null;
   private eventLoop: Promise<void> | null = null;
   private currentDirectory: string | null = null;
+  private lifecycleGeneration = 0;
+  private startAbort: AbortController | null = null;
+  private stopPromise: Promise<void> | null = null;
+  private cleanupPromise: Promise<void> | null = null;
   private stopping = false;
   private _status: ServiceStatus = "stopped";
 
@@ -156,64 +160,115 @@ export class OpenCodeService {
     if (this._status !== "stopped" && this._status !== "crashed") {
       throw new Error(`OpenCode server cannot start while ${this._status}.`);
     }
-    if (this._status === "crashed") {
-      await this.stop();
-    }
-
-    const cwd = path.resolve(options.cwd);
-    const cwdStat = await stat(cwd).catch(() => null);
-    if (!cwdStat?.isDirectory()) {
-      throw new Error(`OpenCode working directory does not exist: ${cwd}`);
-    }
-
-    const inspection = await this.inspectInstallation();
-    if (!inspection.compatible || !inspection.binaryPath) {
-      throw new Error(inspection.issue ?? `OpenCode ${this.expectedVersion} is required.`);
-    }
-
+    const recoveringFromCrash = this._status === "crashed";
+    const generation = ++this.lifecycleGeneration;
+    const startAbort = new AbortController();
+    this.startAbort = startAbort;
+    this.stopping = recoveringFromCrash;
     this.setStatus("starting");
-    this.stopping = false;
-    this.currentDirectory = cwd;
-
-    const port = await this.dependencies.reservePort();
-    const password = this.dependencies.randomPassword();
-    const baseUrl = `http://${LOOPBACK_HOST}:${port}`;
-    const config = permissionConfig(options.mode);
-    const child = this.dependencies.spawnServer(
-      inspection.binaryPath,
-      ["serve", "--hostname", LOOPBACK_HOST, "--port", String(port)],
-      {
-        cwd,
-        env: {
-          ...process.env,
-          OPENCODE_SERVER_USERNAME: "opencode",
-          OPENCODE_SERVER_PASSWORD: password,
-          OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
-        },
-      },
-    );
-    this.child = child;
-    child.stdout.resume();
-    child.stderr.resume();
-    child.once("error", (error) => this.handleChildError(error));
-    child.on("exit", (code, signal) => this.handleChildExit(code, signal));
-
-    const client = this.dependencies.createClient({
-      baseUrl,
-      directory: cwd,
-      username: "opencode",
-      password,
-    });
-    this.client = client;
 
     try {
-      await this.waitForHealth(client, child);
+      if (recoveringFromCrash) {
+        await abortable(this.cleanupResources(), startAbort.signal);
+        if (generation === this.lifecycleGeneration && !startAbort.signal.aborted) {
+          this.stopping = false;
+        }
+        this.assertStartCurrent(generation, startAbort.signal);
+      }
+
+      const cwd = path.resolve(options.cwd);
+      const cwdStat = await this.awaitStart(
+        stat(cwd).catch(() => null),
+        generation,
+        startAbort.signal,
+      );
+      if (!cwdStat?.isDirectory()) {
+        throw new Error(`OpenCode working directory does not exist: ${cwd}`);
+      }
+
+      const inspection = await this.awaitStart(
+        this.inspectInstallation(),
+        generation,
+        startAbort.signal,
+      );
+      if (!inspection.compatible || !inspection.binaryPath) {
+        throw new Error(inspection.issue ?? `OpenCode ${this.expectedVersion} is required.`);
+      }
+
+      this.currentDirectory = cwd;
+      const port = await this.awaitStart(
+        this.dependencies.reservePort(),
+        generation,
+        startAbort.signal,
+      );
+      const password = this.dependencies.randomPassword();
+      const baseUrl = `http://${LOOPBACK_HOST}:${port}`;
+      const config = permissionConfig(options.mode);
+      const serveArgs = [
+        "serve",
+        ...(options.mode === "candidate" ? ["--pure"] : []),
+        "--hostname",
+        LOOPBACK_HOST,
+        "--port",
+        String(port),
+      ];
+      this.assertStartCurrent(generation, startAbort.signal);
+      const child = this.dependencies.spawnServer(
+        inspection.binaryPath,
+        serveArgs,
+        {
+          cwd,
+          env: {
+            ...process.env,
+            OPENCODE_SERVER_USERNAME: "opencode",
+            OPENCODE_SERVER_PASSWORD: password,
+            OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+          },
+        },
+      );
+      this.child = child;
+      child.stdout.resume();
+      child.stderr.resume();
+      child.once("error", (error) => this.handleChildError(error));
+      child.on("exit", (code, signal) => this.handleChildExit(code, signal));
+
+      const client = this.dependencies.createClient({
+        baseUrl,
+        directory: cwd,
+        username: "opencode",
+        password,
+      });
+      this.client = client;
+
+      await this.awaitStart(
+        this.waitForHealth(client, child),
+        generation,
+        startAbort.signal,
+      );
       this.eventAbort = new AbortController();
-      this.eventLoop = this.consumeEvents(client, this.eventAbort.signal);
+      const eventStream = await this.awaitStart(
+        client.subscribe(this.eventAbort.signal),
+        generation,
+        startAbort.signal,
+      );
+      this.eventLoop = this.consumeEvents(eventStream.stream, this.eventAbort.signal);
+      this.assertStartCurrent(generation, startAbort.signal);
       this.setStatus("running");
+      this.assertStartCurrent(generation, startAbort.signal, "running");
     } catch (error) {
+      const cancelled = error instanceof StartCancelledError
+        || generation !== this.lifecycleGeneration
+        || startAbort.signal.aborted;
+      if (cancelled) {
+        await this.stopPromise?.catch(() => undefined);
+        throw new Error("OpenCode server start was cancelled.");
+      }
       await this.stop();
       throw error;
+    } finally {
+      if (this.startAbort === startAbort) {
+        this.startAbort = null;
+      }
     }
   }
 
@@ -242,13 +297,36 @@ export class OpenCodeService {
     return this.requireClient().abort(sessionId);
   }
 
-  async stop(): Promise<void> {
-    if (this._status === "stopped") {
-      return;
-    }
-
+  stop(): Promise<void> {
+    ++this.lifecycleGeneration;
+    this.startAbort?.abort();
+    if (this.stopPromise) return this.stopPromise;
+    if (this._status === "stopped" && !this.hasResources()) return Promise.resolve();
     this.stopping = true;
     this.setStatus("stopping");
+    const stopPromise = this.cleanupResources().finally(() => {
+      this.stopping = false;
+      this.setStatus("stopped");
+      if (this.stopPromise === stopPromise) this.stopPromise = null;
+    });
+    this.stopPromise = stopPromise;
+    return stopPromise;
+  }
+
+  private hasResources(): boolean {
+    return Boolean(this.child || this.client || this.eventAbort || this.eventLoop || this.cleanupPromise);
+  }
+
+  private cleanupResources(): Promise<void> {
+    if (this.cleanupPromise) return this.cleanupPromise;
+    const cleanupPromise = this.performCleanup().finally(() => {
+      if (this.cleanupPromise === cleanupPromise) this.cleanupPromise = null;
+    });
+    this.cleanupPromise = cleanupPromise;
+    return cleanupPromise;
+  }
+
+  private async performCleanup(): Promise<void> {
     this.eventAbort?.abort();
 
     const client = this.client;
@@ -279,8 +357,31 @@ export class OpenCodeService {
     this.eventAbort = null;
     this.eventLoop = null;
     this.currentDirectory = null;
-    this.stopping = false;
-    this.setStatus("stopped");
+  }
+
+  private assertStartCurrent(
+    generation: number,
+    signal: AbortSignal,
+    expectedStatus: ServiceStatus = "starting",
+  ): void {
+    if (
+      signal.aborted
+      || generation !== this.lifecycleGeneration
+      || this._status !== expectedStatus
+      || this.stopping
+    ) {
+      throw new StartCancelledError();
+    }
+  }
+
+  private async awaitStart<T>(
+    promise: Promise<T>,
+    generation: number,
+    signal: AbortSignal,
+  ): Promise<T> {
+    const value = await abortable(promise, signal);
+    this.assertStartCurrent(generation, signal);
+    return value;
   }
 
   private requireClient(): OpenCodeClientPort {
@@ -321,23 +422,25 @@ export class OpenCodeService {
   }
 
   private async consumeEvents(
-    client: OpenCodeClientPort,
+    stream: AsyncIterable<unknown>,
     signal: AbortSignal,
   ): Promise<void> {
     try {
-      const result = await client.subscribe(signal);
-      for await (const sdkEvent of result.stream) {
+      for await (const sdkEvent of stream) {
         if (signal.aborted) break;
         for (const event of normalizeSdkEvent(sdkEvent)) {
           this.emit(event);
         }
       }
+      if (!signal.aborted && !this.stopping && this._status === "running") {
+        this._status = "crashed";
+        this.emit({ kind: "server", status: "crashed", detail: "OpenCode event stream ended unexpectedly." });
+      }
     } catch (error) {
-      if (!signal.aborted && !this.stopping) {
-        this.emit({
-          kind: "error",
-          message: error instanceof Error ? error.message : String(error),
-        });
+      if (!signal.aborted && !this.stopping && this._status !== "crashed") {
+        const detail = error instanceof Error ? error.message : String(error);
+        this._status = "crashed";
+        this.emit({ kind: "server", status: "crashed", detail });
       }
     }
   }
@@ -423,13 +526,20 @@ export async function inspectOpenCodeInstallation(
 function permissionConfig(mode: OpenCodeMode): Record<string, unknown> {
   if (mode === "candidate") {
     return {
-      permission: {
-        edit: "deny",
-        bash: "deny",
-        task: "deny",
-        external_directory: "deny",
-        webfetch: "deny",
-        websearch: "deny",
+      permission: "deny",
+      tools: {
+        read: false,
+        edit: false,
+        glob: false,
+        grep: false,
+        list: false,
+        bash: false,
+        task: false,
+        webfetch: false,
+        websearch: false,
+        todowrite: false,
+        lsp: false,
+        skill: false,
       },
     };
   }
@@ -533,6 +643,26 @@ function spawnOpenCodeServer(
 function waitForExit(child: ChildProcessPort): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => child.once("exit", () => resolve()));
+}
+
+class StartCancelledError extends Error {}
+
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new StartCancelledError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new StartCancelledError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function normalizeSdkEvent(input: unknown): OpenCodeServiceEvent[] {

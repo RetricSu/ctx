@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   DESKTOP_IPC,
   type CreateTaskInput,
+  type GenerateCandidatesInput,
   type ProvisionalDecisionInput,
   type TaskFollowupInput,
   type TaskPermissionResponseInput,
@@ -74,10 +75,10 @@ export function registerDesktopIpc(projectService: ProjectService, runService: T
     return projectService.discoverSources(taskId);
   });
 
-  ipcMain.handle(DESKTOP_IPC.generateCandidates, async (event, taskId: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.generateCandidates, async (event, input: unknown) => {
     assertTrustedSender(event);
-    assertString(taskId, "taskId");
-    return projectService.generateCandidates(taskId);
+    const parsed = assertGenerateCandidatesInput(input);
+    return projectService.generateCandidates(parsed.taskId, parsed.inventoryHash, parsed.previewToken);
   });
 
   ipcMain.handle(DESKTOP_IPC.listCandidates, async (event, taskId: unknown) => {
@@ -135,25 +136,25 @@ export function registerDesktopIpc(projectService: ProjectService, runService: T
   ipcMain.handle(DESKTOP_IPC.runDeliveryReview, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
-    return projectService.runDeliveryReview(taskId);
+    return runService.runDeliveryReview(taskId);
   });
 
   ipcMain.handle(DESKTOP_IPC.recordProvisionalDecision, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertProvisionalDecisionInput(input);
-    return projectService.recordProvisionalDecision(parsed.taskId, parsed.decision);
+    return runService.recordProvisionalDecision(parsed.taskId, parsed.decision);
   });
 
   ipcMain.handle(DESKTOP_IPC.verifyImpactedClaim, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertVerifyImpactedClaimInput(input);
-    return projectService.verifyImpactedClaim(parsed.taskId, parsed.claimId);
+    return runService.verifyImpactedClaim(parsed.taskId, parsed.claimId);
   });
 
   ipcMain.handle(DESKTOP_IPC.acceptDelivery, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
-    return projectService.acceptDelivery(taskId);
+    return runService.acceptDelivery(taskId);
   });
 
   return () => {
@@ -202,6 +203,17 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
   assertString(input.taskId, "taskId");
   assertString(input.message, "message");
   return { taskId: input.taskId, message: input.message };
+}
+
+function assertGenerateCandidatesInput(value: unknown): GenerateCandidatesInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Candidate generation input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  assertString(input.inventoryHash, "inventoryHash");
+  assertString(input.previewToken, "previewToken");
+  return { taskId: input.taskId, inventoryHash: input.inventoryHash, previewToken: input.previewToken };
 }
 
 function assertTaskPermissionResponseInput(value: unknown): TaskPermissionResponseInput {

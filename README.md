@@ -11,6 +11,15 @@ The graph is a thin project-knowledge layer, not a replacement for source code
 or an exhaustive description of the repository. See
 [`docs/product.md`](docs/product.md) for the product boundary.
 
+The proposed path from the CLI to a validated desktop product is documented in
+[`docs/mvp-product-plan.md`](docs/mvp-product-plan.md). The plan is explicitly
+experimental and is not part of the canonical claim graph yet.
+
+The bounded OpenCode-first Desktop v0 is specified in
+[`docs/desktop-v0-implementation.md`](docs/desktop-v0-implementation.md). It is
+an implementation brief for one repo, one worktree, one task, and one human
+delivery decision—not a general multi-agent desktop.
+
 ## Quick Start
 
 ```bash

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { initializeProject } from "../../src/core.js";
+import type { DeliveryReview, TaskRecord } from "../shared/ipc.js";
 import { OpenCodeService, type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
@@ -15,6 +16,7 @@ class FakeOpenCodeRun {
   replies: Array<{ requestId: string; reply: string }> = [];
   aborts: string[] = [];
   stopped = false;
+  permissionResult = true;
   private listeners = new Set<(event: OpenCodeServiceEvent) => void>();
 
   subscribe(listener: (event: OpenCodeServiceEvent) => void): () => void {
@@ -36,7 +38,7 @@ class FakeOpenCodeRun {
 
   async respondPermission(_sessionId: string, requestId: string, reply: "once" | "reject"): Promise<boolean> {
     this.replies.push({ requestId, reply });
-    return true;
+    return this.permissionResult;
   }
 
   async abort(sessionId: string): Promise<boolean> {
@@ -110,6 +112,221 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.deepEqual(events, []);
 });
 
+test("TaskRunService keeps idle delivery sessions for follow-up and releases them only after accept", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const first = await projectService.createTask({ repoId: preflight.repoId, title: "First task", checkCommand: "" });
+  const second = await projectService.createTask({ repoId: preflight.repoId, title: "Second task", checkCommand: "" });
+  const firstFake = new FakeOpenCodeRun();
+  const secondFake = new FakeOpenCodeRun();
+  const fakes = [firstFake, secondFake];
+  const runService = new TaskRunService(projectService, () => fakes.shift() as unknown as OpenCodeService);
+
+  await runService.runTask(first.id);
+  firstFake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, first.id, "delivery_review");
+  assert.equal(firstFake.stopped, false);
+
+  await assert.rejects(() => runService.runTask(second.id), /one active task|Another OpenCode session/i);
+  await runService.sendFollowup({ taskId: first.id, message: "Please fix the review blockers." });
+  assert.equal(firstFake.prompts.at(-1)?.prompt, "Please fix the review blockers.");
+  assert.equal((await projectService.getTask(first.id)).status, "running");
+
+  firstFake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, first.id, "delivery_review");
+  await runService.recordProvisionalDecision(first.id, "deliver");
+  await runService.acceptDelivery(first.id);
+  await waitForCondition(() => firstFake.stopped);
+
+  await assert.rejects(() => runService.runTask(first.id), /accepted.*cannot be started again/i);
+  await assert.rejects(() => runService.runDeliveryReview(first.id), /accepted.*cannot enter delivery review again/i);
+  await assert.rejects(() => runService.recordProvisionalDecision(first.id, "deliver"), /must be in delivery_review.*accepted/i);
+  await assert.rejects(() => runService.verifyImpactedClaim(first.id, "claim_missing"), /must be in delivery_review.*accepted/i);
+  await assert.rejects(() => runService.acceptDelivery(first.id), /must be in delivery_review.*accepted/i);
+  const persistedState = JSON.parse(readFileSync(path.join(stateRoot, "desktop-state.json"), "utf8")) as {
+    deliveryReceipts: Record<string, unknown>;
+  };
+  assert.equal(Object.keys(persistedState.deliveryReceipts).length, 1);
+
+  await runService.runTask(second.id);
+
+  assert.equal(secondFake.starts.length, 1);
+  assert.equal((await projectService.getTask(second.id)).status, "running");
+});
+
+test("TaskRunService leaves a permission request pending when OpenCode rejects the reply", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Rejected permission reply", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  fake.permissionResult = false;
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({
+    kind: "permission",
+    request: {
+      requestId: "permission-rejected",
+      sessionId: "session-run",
+      action: "bash",
+      resources: ["pwd"],
+      metadata: { command: "pwd" },
+    },
+  });
+  await waitForStatus(projectService, task.id, "needs_permission");
+  const eventCount = runEvents.length;
+
+  assert.equal(await runService.respondPermission({
+    taskId: task.id,
+    sessionId: "session-run",
+    requestId: "permission-rejected",
+    reply: "once",
+  }), false);
+  assert.equal((await projectService.getTask(task.id)).status, "needs_permission");
+  assert.equal(runEvents.length, eventCount);
+  await runService.stopTask(task.id);
+});
+
+test("TaskRunService does not start or review an abandoned task", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Abandoned task", checkCommand: "" });
+  await projectService.setTaskStatus(task.id, "abandoned");
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+
+  await assert.rejects(() => runService.runTask(task.id), /abandoned.*cannot be started again/i);
+  await assert.rejects(() => runService.runDeliveryReview(task.id), /abandoned.*cannot enter delivery review again/i);
+  assert.equal(fake.starts.length, 0);
+});
+
+test("TaskRunService can resume a needs_attention task after inspection", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Resume task", checkCommand: "" });
+  await projectService.setTaskStatus(task.id, "needs_attention", "Inspect before resuming.");
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+
+  const result = await runService.runTask(task.id);
+
+  assert.equal(result.sessionId, "session-run");
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+});
+
+test("TaskRunService rejects delivery acceptance while the active session is not idle", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Active accept", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+
+  await runService.runTask(task.id);
+  await projectService.runDeliveryReview(task.id);
+  await projectService.recordProvisionalDecision(task.id, "deliver");
+
+  await assert.rejects(() => runService.acceptDelivery(task.id), /not idle/i);
+  assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+});
+
+test("TaskRunService ignores events from non-active sessions", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ignore stale events", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: "stale-session" });
+  fake.emit({
+    kind: "permission",
+    request: {
+      requestId: "stale-permission",
+      sessionId: "stale-session",
+      action: "bash",
+      resources: ["pwd"],
+      metadata: {},
+    },
+  });
+
+  await pause();
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+  assert.equal(JSON.stringify(runEvents).includes("stale-session"), false);
+});
+
+test("TaskRunService stop aborts an in-flight delivery review check", async () => {
+  const task = fakeTask("checking-task", "ready_to_run");
+  const projectService = new AbortableProjectService(task);
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService as unknown as ProjectService, () => fake as unknown as OpenCodeService);
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => projectService.reviewStarted);
+  const stopped = await runService.stopTask(task.id);
+
+  assert.equal(stopped.status, "needs_attention");
+  assert.equal(projectService.reviewAborted, true);
+  assert.equal(fake.stopped, true);
+});
+
+class AbortableProjectService {
+  reviewStarted = false;
+  reviewAborted = false;
+
+  constructor(private task: TaskRecord) {}
+
+  async getTask(): Promise<TaskRecord> {
+    return this.task;
+  }
+
+  async buildTaskBriefing() {
+    return {
+      taskId: this.task.id,
+      title: this.task.title,
+      worktreePath: this.task.worktreePath,
+      acceptedClaims: [],
+      taskOnlyCandidates: [],
+      prompt: "prompt",
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  async setTaskStatus(taskId: string, status: TaskRecord["status"], issue: string | null = null): Promise<TaskRecord> {
+    assert.equal(taskId, this.task.id);
+    this.task = { ...this.task, status, issue, updatedAt: new Date().toISOString() };
+    return this.task;
+  }
+
+  async runDeliveryReview(_taskId: string, options: { signal?: AbortSignal } = {}): Promise<DeliveryReview> {
+    this.reviewStarted = true;
+    return new Promise((_resolve, reject) => {
+      const abort = () => {
+        this.reviewAborted = true;
+        reject(new Error("Delivery review was cancelled."));
+      };
+      if (options.signal?.aborted) abort();
+      else options.signal?.addEventListener("abort", abort, { once: true });
+    });
+  }
+}
+
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-run-repo-"));
   git(repo, "init");
@@ -118,6 +335,23 @@ function makeRepo(): string {
   git(repo, "add", "README.md", ".ctx");
   git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "init");
   return repo;
+}
+
+function fakeTask(id: string, status: TaskRecord["status"]): TaskRecord {
+  return {
+    id,
+    repoId: "repo_fake",
+    title: "Fake task",
+    checkCommand: "",
+    status,
+    ctxInit: "initialized",
+    branchName: "ctx/task-fake",
+    baseHead: "0".repeat(40),
+    worktreePath: process.cwd(),
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    issue: null,
+  };
 }
 
 function git(repo: string, ...args: string[]): string {
@@ -136,13 +370,22 @@ function deterministicIds(): () => string {
   };
 }
 
-function tick(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
+async function waitForStatus(projectService: ProjectService, taskId: string, status: string): Promise<void> {
+  for (let attempt = 0; attempt < 800; attempt += 1) {
+    if ((await projectService.getTask(taskId)).status === status) return;
+    await pause();
+  }
+  assert.fail(`task did not reach ${status}`);
 }
 
-async function waitForStatus(projectService: ProjectService, taskId: string, status: string): Promise<void> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if ((await projectService.getTask(taskId)).status === status) return;
-    await tick();
+async function waitForCondition(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 800; attempt += 1) {
+    if (predicate()) return;
+    await pause();
   }
+  assert.fail("condition was not met");
+}
+
+function pause(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 10));
 }
