@@ -56,5 +56,24 @@
       "moved the check command into the composer toolbar",
       "persisted and displayed the selected model per task"
     ]
+  },
+  {
+    "date": "2026-08-24",
+    "entry": "Agent-first ctx maintenance loop",
+    "genre": "modern-minimal",
+    "macrostructure": "Agent Loop",
+    "theme": "quiet neutral",
+    "brief": "Keep normal coding work primary and surface ctx only when project memory needs confirmation",
+    "navigation": "N4 command palette",
+    "footer": "none",
+    "enrichment": "none",
+    "materialChanges": [
+      "removed the user-authored check command from task creation",
+      "removed full diff, check output, provisional decisions, delivery review controls, and receipts from the UI",
+      "reduced agent completion to changed-file and ctx-impact counts",
+      "kept exact source preview and reusable-memory decisions as the ctx cold-start path",
+      "added direct confirm-still-true actions only for impacted ctx claims",
+      "translated internal lifecycle states into user-facing task language"
+    ]
   }
 ]

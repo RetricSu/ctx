@@ -11,12 +11,12 @@ test("candidate generation IPC requires a preview inventory hash", () => {
   assert.match(ipcSource, /assertString\(input\.previewToken, "previewToken"\);/);
 });
 
-test("delivery IPC transitions are owned by TaskRunService", () => {
+test("task result IPC transitions are owned by TaskRunService", () => {
   assert.match(ipcSource, /return runService\.runDeliveryReview\(taskId\);/);
-  assert.match(ipcSource, /return runService\.recordProvisionalDecision\(parsed\.taskId, parsed\.decision\);/);
   assert.match(ipcSource, /return runService\.verifyImpactedClaim\(parsed\.taskId, parsed\.claimId\);/);
   assert.match(ipcSource, /return runService\.acceptDelivery\(taskId\);/);
-  assert.doesNotMatch(ipcSource, /return projectService\.(runDeliveryReview|recordProvisionalDecision|verifyImpactedClaim|acceptDelivery)/);
+  assert.doesNotMatch(ipcSource, /return projectService\.(runDeliveryReview|verifyImpactedClaim|acceptDelivery)/);
+  assert.doesNotMatch(ipcSource, /recordProvisionalDecision/);
 });
 
 test("model catalog and selected model stay behind validated IPC", () => {

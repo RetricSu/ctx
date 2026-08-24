@@ -4,7 +4,6 @@ import {
   type CreateTaskInput,
   type DesktopApi,
   type GenerateCandidatesInput,
-  type ProvisionalDecisionInput,
   type TaskFollowupInput,
   type TaskPermissionResponseInput,
   type TaskRunEvent,
@@ -26,7 +25,6 @@ const api: DesktopApi = Object.freeze({
   protectCandidate: (candidateId: string) => ipcRenderer.invoke(DESKTOP_IPC.protectCandidate, candidateId),
   useCandidateForTask: (candidateId: string) => ipcRenderer.invoke(DESKTOP_IPC.useCandidateForTask, candidateId),
   ignoreCandidate: (candidateId: string) => ipcRenderer.invoke(DESKTOP_IPC.ignoreCandidate, candidateId),
-  buildTaskBriefing: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.buildTaskBriefing, taskId),
   runTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.runTask, taskId),
   sendTaskFollowup: (input: TaskFollowupInput) => ipcRenderer.invoke(DESKTOP_IPC.sendTaskFollowup, input),
   stopTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopTask, taskId),
@@ -37,7 +35,6 @@ const api: DesktopApi = Object.freeze({
     return () => ipcRenderer.removeListener(DESKTOP_IPC.taskEvent, wrapped);
   },
   runDeliveryReview: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.runDeliveryReview, taskId),
-  recordProvisionalDecision: (input: ProvisionalDecisionInput) => ipcRenderer.invoke(DESKTOP_IPC.recordProvisionalDecision, input),
   verifyImpactedClaim: (input: VerifyImpactedClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.verifyImpactedClaim, input),
   acceptDelivery: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.acceptDelivery, taskId),
 });

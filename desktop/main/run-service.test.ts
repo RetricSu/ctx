@@ -139,7 +139,6 @@ test("TaskRunService keeps idle delivery sessions for follow-up and releases the
 
   firstFake.emit({ kind: "idle", sessionId: "session-run" });
   await waitForStatus(projectService, first.id, "delivery_review");
-  await runService.recordProvisionalDecision(first.id, "deliver");
   await runService.acceptDelivery(first.id);
   await waitForCondition(() => firstFake.stopped);
 

@@ -5,7 +5,6 @@ import {
   DESKTOP_IPC,
   type CreateTaskInput,
   type GenerateCandidatesInput,
-  type ProvisionalDecisionInput,
   type TaskFollowupInput,
   type TaskPermissionResponseInput,
   type VerifyImpactedClaimInput,
@@ -111,12 +110,6 @@ export function registerDesktopIpc(projectService: ProjectService, runService: T
     return projectService.ignoreCandidate(candidateId);
   });
 
-  ipcMain.handle(DESKTOP_IPC.buildTaskBriefing, async (event, taskId: unknown) => {
-    assertTrustedSender(event);
-    assertString(taskId, "taskId");
-    return projectService.buildTaskBriefing(taskId);
-  });
-
   ipcMain.handle(DESKTOP_IPC.runTask, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
@@ -143,12 +136,6 @@ export function registerDesktopIpc(projectService: ProjectService, runService: T
     assertTrustedSender(event);
     assertString(taskId, "taskId");
     return runService.runDeliveryReview(taskId);
-  });
-
-  ipcMain.handle(DESKTOP_IPC.recordProvisionalDecision, async (event, input: unknown) => {
-    assertTrustedSender(event);
-    const parsed = assertProvisionalDecisionInput(input);
-    return runService.recordProvisionalDecision(parsed.taskId, parsed.decision);
   });
 
   ipcMain.handle(DESKTOP_IPC.verifyImpactedClaim, async (event, input: unknown) => {
@@ -191,13 +178,9 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
   const input = value as Record<string, unknown>;
   assertString(input.repoId, "repoId");
   assertString(input.title, "title");
-  if (typeof input.checkCommand !== "string") {
-    throw new Error("checkCommand must be a string.");
-  }
   return {
     repoId: input.repoId,
     title: input.title,
-    checkCommand: input.checkCommand,
     model: assertOptionalModelRef(input.model),
   };
 }
@@ -251,18 +234,6 @@ function assertTaskPermissionResponseInput(value: unknown): TaskPermissionRespon
     requestId: input.requestId,
     reply: input.reply,
   };
-}
-
-function assertProvisionalDecisionInput(value: unknown): ProvisionalDecisionInput {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("Provisional decision input must be an object.");
-  }
-  const input = value as Record<string, unknown>;
-  assertString(input.taskId, "taskId");
-  if (input.decision !== "deliver" && input.decision !== "send_back" && input.decision !== "unsure") {
-    throw new Error("decision must be deliver, send_back, or unsure.");
-  }
-  return { taskId: input.taskId, decision: input.decision };
 }
 
 function assertVerifyImpactedClaimInput(value: unknown): VerifyImpactedClaimInput {

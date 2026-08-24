@@ -15,14 +15,12 @@ export const DESKTOP_IPC = {
   protectCandidate: "ctx-desktop:candidate:protect",
   useCandidateForTask: "ctx-desktop:candidate:use-for-task",
   ignoreCandidate: "ctx-desktop:candidate:ignore",
-  buildTaskBriefing: "ctx-desktop:task:build-briefing",
   runTask: "ctx-desktop:task:run",
   sendTaskFollowup: "ctx-desktop:task:follow-up",
   stopTask: "ctx-desktop:task:stop",
   respondTaskPermission: "ctx-desktop:task:respond-permission",
   taskEvent: "ctx-desktop:task:event",
   runDeliveryReview: "ctx-desktop:delivery:run-review",
-  recordProvisionalDecision: "ctx-desktop:delivery:record-provisional",
   verifyImpactedClaim: "ctx-desktop:delivery:verify-claim",
   acceptDelivery: "ctx-desktop:delivery:accept",
 } as const;
@@ -51,14 +49,12 @@ export interface DesktopApi {
   protectCandidate(candidateId: string): Promise<CandidateRecord>;
   useCandidateForTask(candidateId: string): Promise<CandidateRecord>;
   ignoreCandidate(candidateId: string): Promise<CandidateRecord>;
-  buildTaskBriefing(taskId: string): Promise<TaskBriefing>;
   runTask(taskId: string): Promise<TaskRunResult>;
   sendTaskFollowup(input: TaskFollowupInput): Promise<void>;
   stopTask(taskId: string): Promise<TaskRecord>;
   respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
   onTaskEvent(listener: (event: TaskRunEvent) => void): () => void;
   runDeliveryReview(taskId: string): Promise<DeliveryReview>;
-  recordProvisionalDecision(input: ProvisionalDecisionInput): Promise<DeliveryReview>;
   verifyImpactedClaim(input: VerifyImpactedClaimInput): Promise<DeliveryReview>;
   acceptDelivery(taskId: string): Promise<DeliveryReceipt>;
 }
@@ -132,7 +128,7 @@ export interface TaskRecord {
 export interface CreateTaskInput {
   repoId: string;
   title: string;
-  checkCommand: string;
+  checkCommand?: string;
   model?: OpenCodeModelRef | null;
 }
 
@@ -349,11 +345,6 @@ export interface DeliveryResolution {
   resolvedAt: string;
   before: DeliveryImpactCard;
   afterImpacts: DeliveryImpactCard[];
-}
-
-export interface ProvisionalDecisionInput {
-  taskId: string;
-  decision: ProvisionalDecision;
 }
 
 export interface VerifyImpactedClaimInput {

@@ -627,11 +627,11 @@ test("delivery review reports tracked and untracked changes from the task worktr
   writeFileSync(path.join(ready.worktreePath, "README.md"), "# repo\nchanged\n");
   writeFileSync(path.join(ready.worktreePath, "notes.txt"), "untracked\n");
 
-  let review = await service.runDeliveryReview(ready.id);
-  review = await service.recordProvisionalDecision(ready.id, "unsure");
+  const review = await service.runDeliveryReview(ready.id);
 
   assert.equal(review.check.exitCode, 0);
-  assert.equal(review.provisionalDecision, "unsure");
+  assert.equal(review.provisionalDecision, null);
+  assert.equal(review.canAccept, true);
   assert.equal(review.changedFiles.some((file) => file.path === "README.md" && file.tracked), true);
   assert.equal(review.changedFiles.some((file) => file.path === "notes.txt" && !file.tracked), true);
   assert.match(review.diffText, /changed/);

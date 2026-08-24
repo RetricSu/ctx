@@ -3,13 +3,11 @@ import type { ReactElement } from "react";
 import type {
   CandidateRecord,
   SourceInventory,
-  TaskBriefing,
   TaskRunEvent,
   CtxInitPreview,
   DeliveryReview,
   OpenCodeModelCatalog,
   OpenCodeModelOption,
-  ProvisionalDecision,
   ProjectPreflight,
   RuntimeInspection,
   TaskRecord,
@@ -38,6 +36,20 @@ const emptyInspection: RuntimeInspection = {
 };
 const DEFAULT_MODEL_KEY = "__opencode_default__";
 
+function taskStatusLabel(status: TaskRecord["status"]): string {
+  switch (status) {
+    case "context_review": return "setup";
+    case "ready_to_run": return "ready";
+    case "running": return "working";
+    case "needs_permission": return "permission";
+    case "needs_attention": return "attention";
+    case "checking": return "summarizing";
+    case "delivery_review": return "ready";
+    case "accepted": return "finished";
+    case "abandoned": return "stopped";
+  }
+}
+
 export function App(): ReactElement {
   const [runtime, setRuntime] = useState<RuntimeState>({
     status: "checking",
@@ -50,12 +62,10 @@ export function App(): ReactElement {
   const [ctxPreview, setCtxPreview] = useState<CtxInitPreview | null>(null);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
-  const [briefing, setBriefing] = useState<TaskBriefing | null>(null);
   const [runEvents, setRunEvents] = useState<TaskRunEvent[]>([]);
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
   const [followupMessage, setFollowupMessage] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
-  const [checkCommand, setCheckCommand] = useState("pnpm run check");
   const [modelCatalog, setModelCatalog] = useState<OpenCodeModelCatalog | null>(null);
   const [selectedModelKey, setSelectedModelKey] = useState(DEFAULT_MODEL_KEY);
   const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
@@ -73,9 +83,6 @@ export function App(): ReactElement {
   const currentSourceInventory = sourceInventory?.taskId === selectedTask?.id ? sourceInventory : null;
   const canStartTask = selectedTask
     ? ["ready_to_run", "needs_attention"].includes(selectedTask.status)
-    : false;
-  const canReviewTask = selectedTask
-    ? ["ready_to_run", "needs_attention", "delivery_review"].includes(selectedTask.status)
     : false;
   const canResolveDelivery = selectedTask?.status === "delivery_review";
 
@@ -160,7 +167,6 @@ export function App(): ReactElement {
       const task = await api.createTask({
         repoId: project.repoId,
         title: taskTitle,
-        checkCommand,
         model: modelRefFromKey(selectedModelKey),
       });
       await refreshTasks();
@@ -175,7 +181,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [checkCommand, project, refreshTasks, selectedModelKey, taskTitle]);
+  }, [project, refreshTasks, selectedModelKey, taskTitle]);
 
   const previewCtxInit = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
@@ -270,7 +276,6 @@ export function App(): ReactElement {
       if (decision === "task") await api.useCandidateForTask(candidateId);
       if (decision === "ignore") await api.ignoreCandidate(candidateId);
       await loadCandidates(selectedTask.id);
-      setBriefing(null);
       setMessage("Candidate decision recorded.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -278,21 +283,6 @@ export function App(): ReactElement {
       setBusyAction(null);
     }
   }, [loadCandidates, selectedTask]);
-
-  const buildBriefing = useCallback(async (taskId: string) => {
-    const api = window.ctxDesktop;
-    if (!api) return;
-    setBusyAction("build-briefing");
-    setMessage(null);
-    try {
-      setBriefing(await api.buildTaskBriefing(taskId));
-      setMessage("Task briefing built from accepted and task-only context.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusyAction(null);
-    }
-  }, []);
 
   const runTask = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
@@ -363,37 +353,6 @@ export function App(): ReactElement {
     }
   }, [refreshTasks]);
 
-  const runDeliveryReview = useCallback(async (taskId: string) => {
-    const api = window.ctxDesktop;
-    if (!api) return;
-    setBusyAction("delivery-review");
-    setMessage(null);
-    try {
-      setDeliveryReview(await api.runDeliveryReview(taskId));
-      await refreshTasks();
-      setMessage("Delivery review refreshed.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusyAction(null);
-    }
-  }, [refreshTasks]);
-
-  const recordProvisionalDecision = useCallback(async (taskId: string, decision: ProvisionalDecision) => {
-    const api = window.ctxDesktop;
-    if (!api) return;
-    setBusyAction("provisional");
-    setMessage(null);
-    try {
-      setDeliveryReview(await api.recordProvisionalDecision({ taskId, decision }));
-      setMessage("Provisional decision recorded before reviewing ctx impacts.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusyAction(null);
-    }
-  }, []);
-
   const verifyImpact = useCallback(async (taskId: string, claimId: string) => {
     const api = window.ctxDesktop;
     if (!api) return;
@@ -402,7 +361,7 @@ export function App(): ReactElement {
     try {
       setDeliveryReview(await api.verifyImpactedClaim({ taskId, claimId }));
       await refreshTasks();
-      setMessage("Claim verified after explicit review.");
+      setMessage("ctx memory confirmed against the current project state.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -410,15 +369,15 @@ export function App(): ReactElement {
     }
   }, [refreshTasks]);
 
-  const acceptDelivery = useCallback(async (taskId: string) => {
+  const finishTask = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
     if (!api) return;
-    setBusyAction("accept-delivery");
+    setBusyAction("finish-task");
     setMessage(null);
     try {
       await api.acceptDelivery(taskId);
       await refreshTasks();
-      setMessage("Delivery accepted and local receipt recorded.");
+      setMessage("Task finished.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -471,7 +430,6 @@ export function App(): ReactElement {
   useEffect(() => {
     sourceDiscoveryRequestRef.current += 1;
     setSourceInventory(null);
-    setBriefing(null);
     setRunEvents([]);
     setDeliveryReview(null);
     if (selectedTask) {
@@ -480,6 +438,23 @@ export function App(): ReactElement {
       setCandidates([]);
     }
   }, [loadCandidates, selectedTaskIdentity]);
+
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (
+      !api
+      || !selectedTask
+      || selectedTask.status !== "delivery_review"
+      || deliveryReview?.taskId === selectedTask.id
+    ) return;
+    let cancelled = false;
+    void api.runDeliveryReview(selectedTask.id).then((review) => {
+      if (!cancelled) setDeliveryReview(review);
+    }).catch((error) => {
+      if (!cancelled) setMessage(error instanceof Error ? error.message : String(error));
+    });
+    return () => { cancelled = true; };
+  }, [deliveryReview?.taskId, selectedTask?.id, selectedTask?.status]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -528,8 +503,8 @@ export function App(): ReactElement {
       },
       {
         id: "sources",
-        label: "Discover context sources",
-        detail: "Inventory high-signal docs for the selected task.",
+        label: "Scan project memory",
+        detail: "Find high-signal project documents for ctx.",
         disabled: !selectedTask,
         action: () => {
           setPaletteOpen(false);
@@ -538,8 +513,8 @@ export function App(): ReactElement {
       },
       {
         id: "candidates",
-        label: "Generate candidates",
-        detail: "Run a read-only OpenCode pass and locally verify evidence.",
+        label: "Suggest memories",
+        detail: "Ask OpenCode for a small set of reusable project facts.",
         disabled: !selectedTask || !canStartTask || !currentSourceInventory,
         action: () => {
           setPaletteOpen(false);
@@ -553,38 +528,17 @@ export function App(): ReactElement {
         },
       },
       {
-        id: "briefing",
-        label: "Build task briefing",
-        detail: "Only accepted claims and approved task-only context are included.",
-        disabled: !selectedTask || !canStartTask,
-        action: () => {
-          setPaletteOpen(false);
-          if (selectedTask) void buildBriefing(selectedTask.id);
-        },
-      },
-      {
         id: "run",
         label: "Start OpenCode",
-        detail: "Use the built briefing in the task worktree.",
+        detail: "Start the agent with the relevant ctx memory.",
         disabled: !selectedTask || selectedTask.ctxInit === "pending" || !canStartTask,
         action: () => {
           setPaletteOpen(false);
           if (selectedTask) void runTask(selectedTask.id);
         },
       },
-      {
-        id: "review",
-        label: "Run delivery review",
-        detail: "Run checks, collect diff, and compute ctx impacts.",
-        disabled: !selectedTask || selectedTask.ctxInit === "pending" || !canReviewTask,
-        action: () => {
-          setPaletteOpen(false);
-          if (selectedTask) void runDeliveryReview(selectedTask.id);
-        },
-      },
     ],
     [
-      buildBriefing,
       chooseProject,
       createTask,
       discoverSources,
@@ -592,7 +546,6 @@ export function App(): ReactElement {
       inspectRuntime,
       project?.canCreateTask,
       runTask,
-      runDeliveryReview,
       selectedTask,
       currentSourceInventory,
       taskTitle,
@@ -634,7 +587,6 @@ export function App(): ReactElement {
   const pendingPermissions = selectedRunEvents
     .filter((event): event is Extract<TaskRunEvent, { kind: "permission" }> => event.kind === "permission")
     .filter((event) => !repliedPermissionIds.has(event.request.requestId));
-  const deliveryImpactsRevealed = Boolean(deliveryReview?.provisionalDecision);
   const canStopTask = selectedTask
     ? ["running", "needs_permission", "checking", "delivery_review"].includes(selectedTask.status)
     : false;
@@ -738,14 +690,6 @@ export function App(): ReactElement {
                         ))}
                       </select>
                     </label>
-                    <label className="composer-check">
-                      <span>Check</span>
-                      <input
-                        value={checkCommand}
-                        onChange={(event) => setCheckCommand(event.target.value)}
-                        placeholder="pnpm run check"
-                      />
-                    </label>
                     <button
                       className="composer-submit"
                       type="button"
@@ -768,7 +712,7 @@ export function App(): ReactElement {
                 <div className="section-kicker">Tasks</div>
                 <h2 id="tasks-title">{selectedTask ? selectedTask.title : "Local tasks"}</h2>
               </div>
-              {selectedTask ? <span className="status-chip">{selectedTask.status}</span> : null}
+              {selectedTask ? <span className="status-chip">{taskStatusLabel(selectedTask.status)}</span> : null}
             </div>
 
             {tasks.length > 0 ? (
@@ -784,7 +728,7 @@ export function App(): ReactElement {
                       onClick={() => setSelectedTaskId(task.id)}
                     >
                       <span>{task.title}</span>
-                      <small>{task.status} · {task.branchName}</small>
+                      <small>{taskStatusLabel(task.status)} · {task.branchName}</small>
                     </button>
                   ))}
                 </div>
@@ -793,20 +737,8 @@ export function App(): ReactElement {
                   <div className="task-detail">
                     <dl className="spec-sheet">
                       <div>
-                        <dt>Base</dt>
-                        <dd>{selectedTask.baseHead.slice(0, 12)}</dd>
-                      </div>
-                      <div>
-                        <dt>Worktree</dt>
-                        <dd>{selectedTask.worktreePath}</dd>
-                      </div>
-                      <div>
-                        <dt>ctx init</dt>
-                        <dd>{selectedTask.ctxInit}</dd>
-                      </div>
-                      <div>
-                        <dt>Check</dt>
-                        <dd>{selectedTask.checkCommand || "Not set"}</dd>
+                        <dt>Memory</dt>
+                        <dd>{selectedTask.ctxInit === "pending" ? "Setup required" : "ctx ready"}</dd>
                       </div>
                       <div>
                         <dt>Model</dt>
@@ -840,10 +772,9 @@ export function App(): ReactElement {
                       <div className="context-checkpoint">
                         <div className="checkpoint-head">
                           <div>
-                            <div className="section-kicker">Context checkpoint</div>
-                            <h3>Cold-start candidates</h3>
+                            <div className="section-kicker">Project memory</div>
+                            <h3>What should ctx remember?</h3>
                           </div>
-                          <span className="status-chip checking">M3</span>
                         </div>
 
                         <div className="action-row">
@@ -853,7 +784,7 @@ export function App(): ReactElement {
                             onClick={() => void discoverSources(selectedTask.id)}
                             disabled={busyAction === "discover-sources"}
                           >
-                            {busyAction === "discover-sources" ? "Discovering…" : "Discover sources"}
+                            {busyAction === "discover-sources" ? "Scanning…" : "Scan project docs"}
                           </button>
                           <button
                             className="secondary-action"
@@ -867,15 +798,7 @@ export function App(): ReactElement {
                               : undefined}
                             disabled={busyAction === "generate-candidates" || !canStartTask || !currentSourceInventory}
                           >
-                            {busyAction === "generate-candidates" ? "Generating…" : "Generate candidates"}
-                          </button>
-                          <button
-                            className="primary-action"
-                            type="button"
-                            onClick={() => void buildBriefing(selectedTask.id)}
-                            disabled={busyAction === "build-briefing" || !canStartTask}
-                          >
-                            {busyAction === "build-briefing" ? "Building…" : "Build briefing"}
+                            {busyAction === "generate-candidates" ? "Thinking…" : "Suggest memories"}
                           </button>
                         </div>
 
@@ -906,7 +829,7 @@ export function App(): ReactElement {
                         <div className="candidate-stack" aria-label="Candidate decisions">
                           {candidates.length === 0 ? (
                             <p className="runtime-message">
-                              No candidates recorded for this task. You can build a zero-context briefing.
+                              No suggested memory yet. The agent can still start without it.
                             </p>
                           ) : candidates.map((candidate) => (
                             <article className="candidate-card" key={candidate.id}>
@@ -928,7 +851,7 @@ export function App(): ReactElement {
                                     onClick={() => void decideCandidate(candidate.id, "protect")}
                                     disabled={busyAction === candidate.id || !canStartTask}
                                   >
-                                    Protect & baseline
+                                    Remember across tasks
                                   </button>
                                   <button
                                     className="secondary-action"
@@ -936,7 +859,7 @@ export function App(): ReactElement {
                                     onClick={() => void decideCandidate(candidate.id, "task")}
                                     disabled={busyAction === candidate.id || !canStartTask}
                                   >
-                                    Use for task
+                                    Use once
                                   </button>
                                   <button
                                     className="secondary-action"
@@ -952,24 +875,14 @@ export function App(): ReactElement {
                           ))}
                         </div>
 
-                        {briefing ? (
-                          <div className="briefing-card">
-                            <div>
-                              <span>{briefing.acceptedClaims.length} accepted</span>
-                              <span>{briefing.taskOnlyCandidates.length} task-only</span>
-                            </div>
-                            <pre>{briefing.prompt}</pre>
-                          </div>
-                        ) : null}
-
                         <div className="run-console">
                           <div className="checkpoint-head">
                             <div>
-                              <div className="section-kicker">Run</div>
-                              <h3>OpenCode session</h3>
+                              <div className="section-kicker">Agent</div>
+                              <h3>OpenCode</h3>
                             </div>
                             <span className={`status-chip ${selectedTask.status === "running" ? "ready" : ""}`}>
-                              {selectedTask.status}
+                              {taskStatusLabel(selectedTask.status)}
                             </span>
                           </div>
 
@@ -1042,148 +955,76 @@ export function App(): ReactElement {
                             ) : selectedRunEvents.slice(-18).map((event, index) => (
                               <p key={`${event.kind}-${index}`}>
                                 <span>{event.kind}</span>
-                                {formatRunEvent(event, deliveryImpactsRevealed)}
+                                {formatRunEvent(event)}
                               </p>
                             ))}
                           </div>
                         </div>
 
-                        <div className="delivery-review">
-                          <div className="checkpoint-head">
-                            <div>
-                              <div className="section-kicker">Delivery review</div>
-                              <h3>Diff · checks · ctx impact</h3>
-                            </div>
-                            <span className={`status-chip ${deliveryReview?.canAccept ? "ready" : "blocked"}`}>
-                              {deliveryReview?.canAccept ? "clear" : "gated"}
-                            </span>
-                          </div>
-
-                          <div className="action-row">
-                            <button
-                              className="secondary-action"
-                              type="button"
-                              onClick={() => void runDeliveryReview(selectedTask.id)}
-                              disabled={busyAction === "delivery-review" || !canReviewTask}
-                            >
-                              {busyAction === "delivery-review" ? "Reviewing…" : "Run delivery review"}
-                            </button>
-                            <button
-                              className="primary-action"
-                              type="button"
-                              onClick={() => void acceptDelivery(selectedTask.id)}
-                              disabled={busyAction === "accept-delivery" || !canResolveDelivery || !deliveryReview?.canAccept || !deliveryReview?.provisionalDecision}
-                            >
-                              {busyAction === "accept-delivery" ? "Accepting…" : "Accept delivery"}
-                            </button>
-                          </div>
-
-                          {canResolveDelivery && deliveryReview && !deliveryReview.provisionalDecision ? (
-                            <div className="provisional-card">
-                              <p>Before reading ctx impacts, what would you do?</p>
-                              <div className="candidate-actions">
-                                <button className="secondary-action" type="button" onClick={() => void recordProvisionalDecision(selectedTask.id, "deliver")}>Deliver</button>
-                                <button className="secondary-action" type="button" onClick={() => void recordProvisionalDecision(selectedTask.id, "send_back")}>Send back</button>
-                                <button className="secondary-action" type="button" onClick={() => void recordProvisionalDecision(selectedTask.id, "unsure")}>Unsure</button>
+                        {deliveryReview ? (
+                          <div className="task-result">
+                            <div className="checkpoint-head">
+                              <div>
+                                <div className="section-kicker">Result</div>
+                                <h3>{deliveryReview.impacts.length > 0 ? "ctx needs a quick look" : "Agent work is ready"}</h3>
                               </div>
+                              <span className={`status-chip ${deliveryReview.canAccept ? "ready" : "blocked"}`}>
+                                {deliveryReview.canAccept ? "ready" : "attention"}
+                              </span>
                             </div>
-                          ) : null}
 
-                          {deliveryReview ? (
-                            <>
-                              {deliveryImpactsRevealed && deliveryReview.acceptBlockers.length > 0 ? (
-                                <ul className="blocker-list">
-                                  {deliveryReview.acceptBlockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
-                                </ul>
-                              ) : null}
+                            <div className="result-counts" aria-label="Change summary">
+                              <span><strong>{deliveryReview.changedFiles.length}</strong> files changed</span>
+                              <span><strong>{deliveryReview.impacts.length}</strong> ctx impacts</span>
+                            </div>
 
-                              <dl className="spec-sheet">
-                                <div>
-                                  <dt>Check</dt>
-                                  <dd>{deliveryReview.check.command || "No command"} · exit {deliveryReview.check.exitCode}</dd>
-                                </div>
-                                <div>
-                                  <dt>Changed</dt>
-                                  <dd>{deliveryReview.changedFiles.length} file(s)</dd>
-                                </div>
-                                <div>
-                                  <dt>Base</dt>
-                                  <dd>{deliveryReview.baseHead.slice(0, 12)}</dd>
-                                </div>
-                              </dl>
+                            {deliveryReview.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
+                              <p className="result-warning">ctx found an invalid project-memory record. Ask the agent to fix it before finishing.</p>
+                            ) : null}
 
-                              <div className="changed-files">
-                                {deliveryReview.changedFiles.length === 0 ? (
-                                  <p className="runtime-message">No changed files relative to task base.</p>
-                                ) : deliveryReview.changedFiles.map((file) => (
-                                  <p key={`${file.status}-${file.path}`}>
-                                    <span>{file.status}</span>
-                                    <code>{file.path}</code>
-                                    <small>{file.tracked ? "tracked" : "untracked"} · {file.binary ? "binary" : "text"}{file.large ? " · large" : ""}</small>
-                                  </p>
+                            {deliveryReview.impacts.length === 0 ? (
+                              <p className="runtime-message">No protected project memory was affected by these changes.</p>
+                            ) : (
+                              <div className="impact-stack">
+                                {deliveryReview.impacts.map((impact) => (
+                                  <article className="impact-card" key={impact.claimId}>
+                                    <div className="candidate-card__top">
+                                      <span className={`status-chip ${impact.policy === "blocking" ? "blocked" : "checking"}`}>{impact.policy}</span>
+                                      <small>{impact.claimId}</small>
+                                    </div>
+                                    <h4>{impact.claim ?? "Missing ctx memory"}</h4>
+                                    {impact.why ? <p>{impact.why}</p> : null}
+                                    <p>{impact.causes.map((cause) => cause.reason).join(" · ")}</p>
+                                    <button
+                                      className="secondary-action"
+                                      type="button"
+                                      onClick={() => void verifyImpact(selectedTask.id, impact.claimId)}
+                                      disabled={busyAction === impact.claimId || !canResolveDelivery}
+                                    >
+                                      Confirm still true
+                                    </button>
+                                  </article>
                                 ))}
                               </div>
+                            )}
 
-                              <pre className="review-output">{deliveryReview.diffStat || "No diff stat."}</pre>
-                              <pre className="review-output">{deliveryReview.check.stdout || deliveryReview.check.stderr || "No check output."}</pre>
-
-                              {deliveryImpactsRevealed ? (
-                                <>
-                                  {deliveryReview.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
-                                    <div className="impact-stack">
-                                      {deliveryReview.ctxDiagnostics
-                                        .filter((diagnostic) => diagnostic.level === "error")
-                                        .map((diagnostic) => (
-                                          <article className="impact-card" key={`${diagnostic.code}-${diagnostic.filePath ?? ""}-${diagnostic.claimId ?? ""}`}>
-                                            <div className="candidate-card__top">
-                                              <span className="status-chip blocked">ctx error</span>
-                                              <small>{diagnostic.code}</small>
-                                            </div>
-                                            <h4>{diagnostic.message}</h4>
-                                            {diagnostic.filePath ? <p><code>{diagnostic.filePath}</code></p> : null}
-                                          </article>
-                                        ))}
-                                    </div>
-                                  ) : null}
-
-                                  <div className="impact-stack">
-                                    {deliveryReview.impacts.length === 0 ? (
-                                      <p className="runtime-message">No ctx impacts.</p>
-                                    ) : deliveryReview.impacts.map((impact) => (
-                                      <article className="impact-card" key={impact.claimId}>
-                                        <div className="candidate-card__top">
-                                          <span className={`status-chip ${impact.policy === "blocking" ? "blocked" : "checking"}`}>{impact.policy}</span>
-                                          <small>{impact.claimId}</small>
-                                        </div>
-                                        <h4>{impact.claim ?? "Missing claim"}</h4>
-                                        {impact.why ? <p>{impact.why}</p> : null}
-                                        <ul>
-                                          {impact.causes.map((cause) => (
-                                            <li key={`${cause.reason}-${cause.anchor ?? cause.via ?? ""}`}>
-                                              {cause.reason}{cause.anchor ? ` · ${cause.anchor}` : ""}{cause.via ? ` · via ${cause.via}` : ""}
-                                            </li>
-                                          ))}
-                                        </ul>
-                                      <button
-                                        className="secondary-action"
-                                        type="button"
-                                        onClick={() => void verifyImpact(selectedTask.id, impact.claimId)}
-                                        disabled={busyAction === impact.claimId || !canResolveDelivery}
-                                      >
-                                        Verify after review
-                                      </button>
-                                      </article>
-                                    ))}
-                                  </div>
-                                </>
-                              ) : (
-                                <p className="runtime-message">Record a provisional decision to reveal ctx diagnostics and impacts.</p>
-                              )}
-                            </>
-                          ) : (
-                            <p className="runtime-message">Run delivery review after OpenCode is idle, or refresh it manually.</p>
-                          )}
-                        </div>
+                            <div className="action-row">
+                              <button
+                                className="primary-action"
+                                type="button"
+                                onClick={() => void finishTask(selectedTask.id)}
+                                disabled={busyAction === "finish-task" || !canResolveDelivery || !deliveryReview.canAccept}
+                              >
+                                {busyAction === "finish-task" ? "Finishing…" : "Finish task"}
+                              </button>
+                              {!deliveryReview.canAccept ? (
+                                <span className="runtime-message">Resolve blocking ctx impacts, or send the agent a follow-up.</span>
+                              ) : null}
+                            </div>
+                          </div>
+                        ) : selectedTask.status === "checking" || selectedTask.status === "delivery_review" ? (
+                          <p className="runtime-message">Summarizing changes and checking ctx…</p>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -1291,22 +1132,13 @@ function groupModelsByProvider(models: OpenCodeModelOption[]): Array<[string, Op
   return [...groups.entries()];
 }
 
-function formatRunEvent(event: TaskRunEvent, deliveryImpactsRevealed: boolean): string {
-  if (event.kind === "status") {
-    if (!deliveryImpactsRevealed && event.status === "delivery_review") {
-      return "Delivery review is ready. Record a provisional decision to reveal ctx results.";
-    }
-    return event.message;
-  }
+function formatRunEvent(event: TaskRunEvent): string {
+  if (event.kind === "status") return event.message;
   if (event.kind === "text") return event.text;
   if (event.kind === "tool") return `${event.tool} · ${event.status}${event.title ? ` · ${event.title}` : ""}`;
   if (event.kind === "permission") return `${event.request.action} · ${event.request.resources.join(" · ")}`;
   if (event.kind === "permission-replied") return `${event.requestId} · ${event.reply}`;
   if (event.kind === "idle") return `session ${event.sessionId} is idle`;
-  if (event.kind === "delivery-review") {
-    return deliveryImpactsRevealed
-      ? event.review.canAccept ? "delivery review ready" : event.review.acceptBlockers.join(" ")
-      : "delivery review captured; provisional decision required";
-  }
+  if (event.kind === "delivery-review") return `${event.review.changedFiles.length} file(s) changed · ${event.review.impacts.length} ctx impact(s)`;
   return event.message;
 }

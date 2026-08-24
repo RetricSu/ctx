@@ -204,7 +204,7 @@ export class ProjectService {
       id: taskId,
       repoId: preflight.repoId,
       title,
-      checkCommand: input.checkCommand.trim(),
+      checkCommand: input.checkCommand?.trim() ?? "",
       model: input.model ?? null,
       status,
       ctxInit,
@@ -1080,7 +1080,7 @@ function deliveryAcceptBlockers(
   check: { exitCode: number; timedOut?: boolean },
   impacts: DeliveryImpactCard[],
   diagnostics: CtxDiagnosticCard[],
-  provisionalDecision: ProvisionalDecision | null,
+  _provisionalDecision: ProvisionalDecision | null,
   snapshotStable: boolean,
 ): string[] {
   const blockers: string[] = [];
@@ -1091,7 +1091,6 @@ function deliveryAcceptBlockers(
   if (diagnosticErrors.length > 0) blockers.push(`${diagnosticErrors.length} ctx error(s) must be fixed before accepting.`);
   const blockingImpacts = impacts.filter((impact) => impact.policy === "blocking");
   if (blockingImpacts.length > 0) blockers.push(`${blockingImpacts.length} blocking ctx impact(s) unresolved.`);
-  if (!provisionalDecision) blockers.push("Record a provisional decision before reviewing ctx impacts.");
   return blockers;
 }
 

@@ -236,7 +236,7 @@ export class TaskRunService {
       const active = this.active?.taskId === taskId ? this.active : null;
       if (active) active.sessionIdle = true;
       this.emit({ taskId, kind: "idle", sessionId: event.sessionId });
-      this.emit({ taskId, kind: "status", status: "checking", message: "OpenCode is idle. Running the saved check command." });
+      this.emit({ taskId, kind: "status", status: "checking", message: "OpenCode is idle. Summarizing changes and checking ctx." });
       try {
         const review = active
           ? await this.reviewActiveRun(active)
@@ -247,9 +247,9 @@ export class TaskRunService {
           taskId,
           kind: "status",
           status: "delivery_review",
-          message: review.canAccept
-            ? "Delivery review is ready."
-            : `Delivery review is blocked: ${review.acceptBlockers.join(" ")}`,
+          message: review.impacts.length > 0
+            ? `${review.changedFiles.length} file(s) changed. ${review.impacts.length} ctx item(s) may need attention.`
+            : `${review.changedFiles.length} file(s) changed. No ctx memory was affected.`,
         });
       } catch (error) {
         if (active?.stopping) return;

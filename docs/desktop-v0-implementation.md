@@ -9,21 +9,19 @@
 
 ## 1. 我们到底在做什么
 
-Desktop v0 不是通用多 agent 平台，而是一个让我们愿意真实使用 ctx 的本地
-工作台：
+Desktop v0 是一个我们愿意日常使用的本地 coding-agent 工作台：
 
-> 选择一个本地仓库，把任务交给 OpenCode；开始前给 agent 一份经过人确认的
-> 项目 context，结束后把 diff、测试和 `ctx impact` 放到一起，让人决定返工、
-> 更新意图还是交付。
+> 选择本地仓库和 OpenCode 模型，像正常 coding agent 一样完成任务；ctx 在后台
+> 提供相关项目记忆，并且只在改动可能让这些记忆失效时请求用户确认。
 
-它首先是一台 dogfood 仪器。它要回答的不是“桌面 agent 好不好用”，而是：
+它首先必须是一台可用的 coding agent，然后才是 ctx 的 dogfood 入口。它要回答：
 
-> ctx 有没有在真实交付时，提醒过一个仅靠测试和普通 diff 容易漏掉的重要事实？
+> ctx 有没有在真实编码任务中提供正确背景，或及时提醒一条项目记忆可能已经失效？
 
 第一版只证明一条闭环：
 
 ```text
-Repo → Context checkpoint → OpenCode 实现 → Checks → Ctx impact → 人类交付决定
+Repo → 可选的 project memory → OpenCode 实现 → 改动摘要 → 必要时确认 ctx
 ```
 
 ## 2. 五条核心原则
@@ -52,10 +50,10 @@ OpenCode session、模型输出和 UI 状态都不是 repo truth。
 Candidate 接受、`ctx verify`、OpenCode 权限、最终交付都必须来自明确的人类
 动作。绝不自动 verify、自动批准、自动 merge 或 push。
 
-### 2.5 Agent 完成不等于任务完成
+### 2.5 内部证据不能变成用户仪式
 
-任务状态由 OpenCode session、Git diff、项目 checks 与 ctx impacts 决定，不能
-因为模型说了 “done” 就变成 ready。
+Git diff、fingerprint 和 receipt 可以作为实现细节帮助 ctx 判断影响，但不应成为
+独立页面或强制步骤。用户只需看到粗粒度改动数量、ctx 影响和继续/结束任务的动作。
 
 ## 3. v0 范围
 
@@ -64,11 +62,11 @@ Candidate 接受、`ctx verify`、OpenCode 权限、最终交付都必须来自�
 - macOS 本地开发版；
 - 一个 repo、一个 active task、一个 Git worktree；
 - OpenCode 一个 runtime；
+- 创建任务时选择 OpenCode 已连接的模型；
 - 最多 3 个 cold-start candidates；
-- 一条用户配置的 check command；
 - OpenCode 实时输出、tool 状态、权限请求与 stop；
-- changed files、diff、check result、`ctx impact`；
-- 人工 resolution 与本地 delivery receipt；
+- 粗粒度改动数量和轻量 `ctx impact` 提醒；
+- 对受影响 claim 的明确人工确认；
 - app 重启后的保守恢复。
 
 明确不做：
@@ -77,6 +75,8 @@ Candidate 接受、`ctx verify`、OpenCode 权限、最终交付都必须来自�
 - 多任务并行、review agent、agent team、任意 DAG；
 - 内置 IDE、完整 terminal、PTY 或解析 OpenCode TUI；
 - graph visualization、云同步、账号、团队能力；
+- 内置测试命令配置、完整 diff viewer 和独立 Delivery Review 页面；
+- provisional decision、面向用户的 receipt 或验收状态机；
 - 自动 CI 配置、自动 claim/edge、自动 verify；
 - 自动 commit、merge、push 或删除 worktree；
 - 安装包、签名和自动更新；
@@ -94,7 +94,6 @@ Candidate 接受、`ctx verify`、OpenCode 权限、最终交付都必须来自�
 - repo root、branch、HEAD 与 dirty 状态；
 - OpenCode binary 与版本；
 - ctx 是未初始化、empty、clean 还是 needs attention；
-- 用户要运行的 check command。
 
 v0 要求 repo 已有 commit 且 primary checkout clean；dirty 时解释原因，不自动
 stash。OpenCode 缺失或版本不兼容时给出可执行提示。
@@ -141,28 +140,22 @@ canonical 状态。
 Desktop 展示 assistant text、tool 状态、错误和 permission request；权限只提供
 `Allow once` 与 `Reject`，`Stop` 始终可见。
 
-### 4.4 Delivery review
+### 4.4 Result / ctx maintenance
 
-OpenCode idle 后运行用户保存的 check command。Delivery 页面展示：
+OpenCode idle 后，Desktop 在后台读取同一 task worktree/base 的改动证据。正常界面只展示：
 
-- changed files 与 diff；
-- untracked/binary/大文件的安全摘要；
-- check command、exit code 与输出；
-- ctx impacted claims、why、impact reason 与 anchor。
+- 大概有多少文件发生变化；
+- 是否有 protected ctx memory 受到影响；
+- 受影响时，claim、原因以及 `Confirm still true` 动作。
 
-为了知道 ctx 是否提供增量价值，在揭示 ctx impacts 前先记录一个单击答案：
-
-> 暂时不看 ctx，你现在会 Deliver、Send back，还是 Unsure？
-
-看完 impacts 后，用户可以：
+用户可以：
 
 - 把问题发回同一 OpenCode session 修改；
 - 确认 claim 仍成立并显式 verify；
-- 标记项目意图已改变，去外部编辑 claim 后刷新；
-- 暂留 advisory impact；
-- 在 checks 成功且无 unresolved blocking impact 时接受 delivery。
+- 在没有 unresolved blocking impact 时结束任务。
 
-Desktop 不负责 commit、merge 或删除 worktree。
+完整文件列表、diff 文本、check runner、fingerprint 和 receipt 不进入正常产品流程。
+Desktop 仍不负责 commit、merge 或删除 worktree。
 
 ## 5. 技术路线
 
@@ -193,7 +186,6 @@ electron.vite.config.ts
 - preload 只暴露具体操作，不暴露任意 IPC、`runShell`、`readFile`、`git(args)`；
 - main 根据 task id 从本地状态取 repo/worktree，不相信 renderer 传来的路径；
 - 不加载 remote page，不渲染未净化 HTML；
-- check runner 只能执行用户已经保存的那一条命令，cwd 固定为 worktree；
 - repo path 含空格必须工作，所有 Git 内部调用使用参数数组。
 
 ### 5.3 OpenCode
@@ -267,23 +259,23 @@ candidate 不影响 core；接受后的 anchor 变化能产生 impact。
 接入 implementation session、live event feed、permission cards、stop、同 session
 follow-up 和保守恢复。不要做 terminal emulator 或 review agent。
 
-### M5：Delivery review
+### M5：Result / ctx maintenance
 
-完成 check runner、Git diff/untracked、暂定决定、ctx impact cards、人类 resolution、
-accept gate 与本地 receipt。
+完成粗粒度 change count、ctx impact 提醒、同 session follow-up、明确人工确认与
+Finish task。底层证据不扩张成完整 diff viewer 或独立验收产品。
 
 **M5 完成再次停下找我检查。** 提供一个完整 happy path，以及 0-claim、candidate
-拒绝、permission、check 失败、impact 处理这几种证据。检查后再真实使用。
+拒绝、permission、模型选择、change count 和 impact 处理这几种证据。检查后再真实使用。
 
 ### M6：5 个真实任务
 
 连续跑 5 个真实任务，期间只修阻塞性问题，不加第二 provider 和新编排。任务后
-从本地 receipt 看：
+从真实使用记录看：
 
 - 从打开 repo 到 agent 开始工作的时间；
 - candidate 的 protect/task-only/ignore；
 - impact 是有用、重复还是噪音；
-- ctx 是否改变了暂定交付决定；
+- ctx 是否改变了任务处理方式；
 - 哪一步让用户想绕回 terminal；
 - 下一个任务还愿不愿意从 Desktop 开始。
 
@@ -301,8 +293,8 @@ accept gate 与本地 receipt。
 - candidate evidence 错误时不展示、不改 repo；
 - 未接受 candidate 永远不进入 implementation prompt 或 ctx core；
 - OpenCode 只在 worktree 中修改，权限能 allow once/reject，stop 有效；
-- check 非 0、running session 或 unresolved blocking impact 不能接受 delivery；
-- diff、untracked、checks 与 impacts 都来自同一个 task worktree/base；
+- running session 或 unresolved blocking impact 不能结束任务；
+- change count 与 impacts 都来自同一个 task worktree/base；
 - verify 只能由明确的人类操作触发；
 - app restart 不会自动重跑、自动批准或伪装完成；
 - 没有自动 commit、merge、push、verify 或 worktree 删除。

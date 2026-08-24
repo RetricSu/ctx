@@ -1,4 +1,4 @@
-/* Hallmark v1.1 · genre: modern-minimal · macrostructure: Feature Stack · nav: N4 · footer: none · audience: developers · tone: quiet-focused · physical scene: sustained desktop coding with task state in peripheral vision · pre-emit critique: P5 H5 E5 S5 R5 V5. */
+/* Hallmark v1.1 · genre: modern-minimal · macrostructure: Agent Loop · nav: N4 · footer: none · audience: developers · tone: quiet-focused · physical scene: sustained desktop coding with ctx appearing only when memory needs attention · pre-emit critique: P5 H5 E5 S5 R5 V5 · contrast: pass (40–41) · slop: pass (42–49) · mobile: pass (34, 49–57). */
 @import "../../../tokens.css";
 
 * {
@@ -48,6 +48,10 @@ summary:focus-visible {
 button:disabled {
   cursor: not-allowed;
   opacity: 0.48;
+}
+
+button:active:not(:disabled) {
+  opacity: 0.78;
 }
 
 kbd {
@@ -353,21 +357,25 @@ kbd {
   outline: 0;
 }
 
+.task-composer > textarea:focus-visible {
+  outline: var(--rule-heavy) solid var(--color-focus);
+  outline-offset: calc(-1 * var(--rule-heavy));
+}
+
 .task-composer > textarea::placeholder {
   color: var(--color-muted);
 }
 
 .composer-toolbar {
   display: grid;
-  grid-template-columns: minmax(10rem, auto) minmax(12rem, 1fr) auto;
+  grid-template-columns: minmax(12rem, 1fr) auto;
   align-items: end;
   gap: var(--space-xs);
   border-top: var(--rule-thin) solid var(--color-rule);
   padding-top: var(--space-sm);
 }
 
-.composer-select,
-.composer-check {
+.composer-select {
   display: grid;
   min-width: 0;
   gap: var(--space-3xs);
@@ -375,11 +383,10 @@ kbd {
   font-size: var(--text-xs);
 }
 
-.composer-select select,
-.composer-check input {
+.composer-select select {
   min-width: 0;
   width: 100%;
-  height: 2.15rem;
+  height: 2.75rem;
   border: var(--rule-thin) solid var(--color-rule);
   border-radius: var(--radius-md);
   padding: 0 var(--space-xs);
@@ -388,8 +395,8 @@ kbd {
 }
 
 .composer-submit {
-  width: 2.15rem;
-  height: 2.15rem;
+  width: 2.75rem;
+  height: 2.75rem;
   border: 0;
   border-radius: 50%;
   background: var(--color-ink);
@@ -420,8 +427,7 @@ kbd {
 
 .panel-head,
 .checkpoint-head,
-.candidate-card__top,
-.briefing-card > div {
+.candidate-card__top {
   display: flex;
   min-width: 0;
   align-items: flex-start;
@@ -532,7 +538,7 @@ kbd {
 .ctx-preview,
 .context-checkpoint,
 .run-console,
-.delivery-review,
+.task-result,
 .event-feed,
 .impact-stack {
   display: grid;
@@ -567,8 +573,7 @@ kbd {
 }
 
 .ctx-preview code,
-.permission-card code,
-.changed-files code {
+.permission-card code {
   min-width: 0;
   color: var(--color-ink-2);
   font-family: var(--font-mono);
@@ -584,9 +589,7 @@ kbd {
 .source-card,
 .candidate-card,
 .permission-card,
-.provisional-card,
-.impact-card,
-.briefing-card {
+.impact-card {
   display: grid;
   min-width: 0;
   gap: var(--space-sm);
@@ -604,7 +607,6 @@ kbd {
 
 .source-card span,
 .candidate-card p span,
-.briefing-card span,
 .permission-card span,
 .event-feed span,
 .followup-box span {
@@ -625,15 +627,12 @@ kbd {
 
 .source-card p,
 .candidate-card p,
-.provisional-card p,
 .impact-card p {
   margin: 0;
   color: var(--color-ink-2);
 }
 
-.source-card__excerpt,
-.review-output,
-.briefing-card pre {
+.source-card__excerpt {
   max-height: 18rem;
   margin: 0;
   overflow: auto;
@@ -670,8 +669,7 @@ kbd {
 }
 
 .permission-card > div:first-child,
-.event-feed p,
-.changed-files p {
+.event-feed p {
   display: grid;
   grid-template-columns: 6rem minmax(0, 1fr);
   gap: var(--space-sm);
@@ -682,8 +680,7 @@ kbd {
   overflow: auto;
 }
 
-.event-feed p,
-.changed-files p {
+.event-feed p {
   margin: 0;
   border-bottom: var(--rule-thin) solid var(--color-rule);
   padding: var(--space-xs) 0;
@@ -693,21 +690,30 @@ kbd {
   overflow-wrap: anywhere;
 }
 
-.changed-files p {
-  grid-template-columns: 3rem minmax(0, 1fr) auto;
-}
-
-.changed-files span,
-.changed-files small {
+.result-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-lg);
   color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
 }
 
-.blocker-list,
-.impact-card ul {
+.result-counts span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+}
+
+.result-counts strong {
+  color: var(--color-ink);
+  font-size: var(--text-xl);
+  font-weight: 650;
+}
+
+.result-warning {
   margin: 0;
-  padding-left: var(--space-lg);
+  border: var(--rule-thin) solid color-mix(in oklch, var(--color-error) 38%, var(--color-rule));
+  border-radius: var(--radius-md);
+  padding: var(--space-sm);
   color: var(--color-error);
 }
 
@@ -861,18 +867,12 @@ kbd {
   .spec-sheet div,
   .ctx-preview li,
   .permission-card > div:first-child,
-  .event-feed p,
-  .changed-files p {
+  .event-feed p {
     grid-template-columns: 1fr;
   }
 
   .composer-toolbar {
     grid-template-columns: 1fr auto;
-  }
-
-  .composer-check {
-    grid-column: 1 / -1;
-    grid-row: 2;
   }
 
   .composer-submit {
