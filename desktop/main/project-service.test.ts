@@ -54,6 +54,12 @@ test("preflights a clean initialized repo and persists it", async () => {
   assert.equal(preflight.ctxStatus, "empty");
   assert.equal(preflight.canCreateTask, true);
   assert.match(preflight.repoId, /^repo_/);
+
+  const projects = await service.listProjects();
+  assert.equal(projects.length, 1);
+  assert.equal(projects[0]?.repoId, preflight.repoId);
+  assert.equal(projects[0]?.repoRoot, fs.realpathSync(repo));
+  assert.equal(projects[0]?.updatedAt, "2026-08-23T12:00:00.000Z");
 });
 
 test("blocks task creation when the primary checkout is dirty", async () => {

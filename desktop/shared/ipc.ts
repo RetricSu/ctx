@@ -4,6 +4,7 @@ export const DESKTOP_IPC = {
   inspectRuntime: "ctx-desktop:runtime:inspect",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   chooseProject: "ctx-desktop:project:choose",
+  listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
@@ -38,6 +39,7 @@ export interface DesktopApi {
   inspectRuntime(): Promise<RuntimeInspection>;
   listRuntimeModels(repoId: string): Promise<OpenCodeModelCatalog>;
   chooseProject(): Promise<ProjectSelectionResult>;
+  listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
@@ -107,6 +109,10 @@ export interface ProjectPreflight {
 export interface ProjectSelectionResult {
   cancelled: boolean;
   project: ProjectPreflight | null;
+}
+
+export interface SavedProject extends ProjectPreflight {
+  updatedAt: string;
 }
 
 export interface TaskRecord {

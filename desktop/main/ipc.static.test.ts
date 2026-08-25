@@ -34,3 +34,8 @@ test("model catalog and selected model stay behind validated IPC", () => {
   assert.match(ipcSource, /assertString\(model\.providerId, "model\.providerId"\);/);
   assert.match(ipcSource, /assertString\(model\.modelId, "model\.modelId"\);/);
 });
+
+test("saved project navigation is exposed through a narrow read-only IPC", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.listProjects/);
+  assert.match(ipcSource, /return projectService\.listProjects\(\);/);
+});

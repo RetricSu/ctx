@@ -16,12 +16,12 @@ let runService: TaskRunService | null = null;
 
 async function createWindow(): Promise<void> {
   mainWindow = new BrowserWindow({
-    width: 1180,
-    height: 760,
-    minWidth: 320,
+    width: 1138,
+    height: 637,
+    minWidth: 760,
     minHeight: 560,
     show: false,
-    backgroundColor: "#f8f9fc",
+    backgroundColor: "#ffffff",
     titleBarStyle: "hiddenInset",
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.cjs"),

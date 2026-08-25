@@ -27,6 +27,7 @@ import {
   type ProjectPreflight,
   type ProjectOverview,
   type ProvisionalDecision,
+  type SavedProject,
   type SourceInventory,
   type SourceInventoryItem,
   type TaskBriefing,
@@ -130,6 +131,13 @@ export class ProjectService {
     };
     await this.saveState(state);
     return preflight;
+  }
+
+  async listProjects(): Promise<SavedProject[]> {
+    const state = await this.loadState();
+    return Object.values(state.repos)
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+      .map((repo) => ({ ...repo.lastPreflight, updatedAt: repo.updatedAt }));
   }
 
   async listTasks(): Promise<TaskRecord[]> {

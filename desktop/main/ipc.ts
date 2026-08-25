@@ -48,6 +48,11 @@ export function registerDesktopIpc(projectService: ProjectService, runService: T
     };
   });
 
+  ipcMain.handle(DESKTOP_IPC.listProjects, async (event) => {
+    assertTrustedSender(event);
+    return projectService.listProjects();
+  });
+
   ipcMain.handle(DESKTOP_IPC.refreshProject, async (event, repoId: unknown) => {
     assertTrustedSender(event);
     assertString(repoId, "repoId");

@@ -16,6 +16,7 @@ const api: DesktopApi = Object.freeze({
   inspectRuntime: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntime),
   listRuntimeModels: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, repoId),
   chooseProject: () => ipcRenderer.invoke(DESKTOP_IPC.chooseProject),
+  listProjects: () => ipcRenderer.invoke(DESKTOP_IPC.listProjects),
   refreshProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.refreshProject, repoId),
   listTasks: () => ipcRenderer.invoke(DESKTOP_IPC.listTasks),
   createTask: (input: CreateTaskInput) => ipcRenderer.invoke(DESKTOP_IPC.createTask, input),
