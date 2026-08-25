@@ -133,7 +133,7 @@ export function Composer(props: ComposerProps): ReactElement {
 function memoryLabel(state: ComposerProps["memoryState"]): string {
   if (state === "active") return "ctx memory on";
   if (state === "attention") return "ctx attention";
-  if (state === "optional") return "Learn project";
+  if (state === "optional") return "Project kickoff";
   return "ctx unavailable";
 }
 

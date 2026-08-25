@@ -110,13 +110,14 @@ stash。OpenCode 缺失或版本不兼容时给出可执行提示。
 4. Desktop 本地生成浅层目录概览，并确定性发现少量高信号文档；
 5. UI 在调用 provider 前展示准确的目录概览和 bounded excerpts；
 6. 用户可为 project memory 单独选择 OpenCode 模型；默认继承当前任务模型；
-7. OpenCode 只基于这些内容提出 `0..5` 个会改变长期理解的具体问题；
-8. 用户回答、跳过部分问题，OpenCode 再整理 candidate claims；
-9. 用户对每个建议选择：
+7. OpenCode 先生成最多 5 个“不确定主题”的启动会提纲，同时只提出当前一个问题；
+8. 用户每次回答后，OpenCode 基于受限资料、提纲和已有 transcript 决定追问、换主题或结束；本地硬限制最多 8 轮；
+9. 有非空回答时，Desktop 在 task worktree 写入可审查的 `.ctx/meetings/<task-id>-kickoff.md`，再整理 candidate claims；
+10. 用户对每个建议选择：
    - `Protect & establish baseline`
    - `Use for this task`
    - `Ignore`
-10. 用户也可以全部跳过，直接开始任务。
+11. 用户也可以跳题、提前收束或完全跳过启动会，直接开始任务。
 
 不存在“先初始化 ctx 才能编码”的 gate。只有用户第一次选择跨任务 Remember 时，
 Desktop 才在 task worktree 中创建 `.ctx`、写入接受的 claim 并建立 baseline。
@@ -124,12 +125,12 @@ Desktop 才在 task worktree 中创建 `.ctx`、写入接受的 claim 并建立 
 首批来源只看浅层目录名称，以及 `AGENTS.md`、`CLAUDE.md`、ADR/RFC、architecture/design 文档、
 README/CONTRIBUTING 中明确的项目规则，以及用户主动选择的文档。不要扫描全量
 源码内容后从“当前实现”推断“长期意图”。默认限制为最多 10 个文档、每个最多
-2400 个字符、浅层目录最多 80 个名称、问题最多 5 个。限制的是读取成本和问题数，
+2400 个字符、浅层目录最多 80 个名称、提纲最多 5 个主题、会议最多 8 轮。限制的是读取成本和问题数，
 不是为了凑数而固定 claim 数量。
 
 问题必须满足：答案会改变一个可能长期保存的 decision、constraint 或 architecture
 boundary；已有 excerpt 能回答的问题不再问；禁止“介绍一下项目”这类宽泛问题。
-用户回答用于消除歧义，v0 candidate 仍必须锚定到本次明确展示过的 repo evidence。
+用户回答既可用于消除 repo evidence 的歧义，也可作为 human evidence。后者必须先原样写入本次启动会记录，candidate 再锚定到其中的 exact quote，不能把模型总结本身当证据。
 
 每个 candidate 必须展示 claim、why（若来源有写）、违反后的风险、path、line
 range 和 exact quote。本地代码重新校验 path、文件 hash、lines 与 quote；校验

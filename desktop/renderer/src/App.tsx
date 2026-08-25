@@ -8,6 +8,8 @@ import {
   ShieldCheck,
   Sparkles,
   TriangleAlert,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import type {
@@ -33,13 +35,14 @@ import {
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
+import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 
 type RuntimeState =
   | { status: "checking"; inspection: null; message: string }
   | { status: "ready"; inspection: RuntimeInspection; message: string }
   | { status: "blocked"; inspection: RuntimeInspection | null; message: string };
 
-type MemoryStage = "idle" | "discovering" | "preview" | "asking" | "synthesizing" | "candidates";
+type MemoryStage = "idle" | "discovering" | "preview" | "planning" | "asking" | "thinking" | "synthesizing" | "candidates";
 
 interface LocalMessage {
   id: string;
@@ -76,9 +79,8 @@ export function App(): ReactElement {
   const [learnBeforeRun, setLearnBeforeRun] = useState(false);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
-  const [memoryAnswers, setMemoryAnswers] = useState<Record<string, string>>({});
-  const [memoryQuestionIndex, setMemoryQuestionIndex] = useState(0);
   const [memoryStage, setMemoryStage] = useState<MemoryStage>("idle");
+  const [kickoffVoiceEnabled, setKickoffVoiceEnabled] = useState(false);
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [runEvents, setRunEvents] = useState<TaskRunEvent[]>([]);
   const [localMessages, setLocalMessages] = useState<LocalMessage[]>([]);
@@ -96,12 +98,18 @@ export function App(): ReactElement {
   const selectedTaskRef = useRef<string | null>(null);
   const memoryRequestRef = useRef(0);
   const memoryTargetTaskRef = useRef<string | null>(null);
+  const spokenKickoffQuestionRef = useRef<string | null>(null);
 
   const appendVoiceTranscript = useCallback((text: string) => {
     setComposerValue((current) => current.trim() ? `${current.trimEnd()} ${text}` : text);
   }, []);
   const reportVoiceError = useCallback((message: string) => setNotice(message), []);
   const voiceInput = useVoiceInput({ onTranscript: appendVoiceTranscript, onError: reportVoiceError });
+  const {
+    status: speechPlaybackStatus,
+    speak: speakKickoffQuestion,
+    stop: stopSpeechPlayback,
+  } = useSpeechPlayback(reportVoiceError);
 
   const activeProject = projects.find((project) => project.repoId === activeRepoId) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
@@ -222,8 +230,9 @@ export function App(): ReactElement {
     setMemoryStage("discovering");
     setSourceInventory(null);
     setMemoryInterview(null);
-    setMemoryAnswers({});
-    setMemoryQuestionIndex(0);
+    setKickoffVoiceEnabled(false);
+    spokenKickoffQuestionRef.current = null;
+    stopSpeechPlayback();
     setBusyAction("discover-sources");
     setNotice(null);
     try {
@@ -239,11 +248,10 @@ export function App(): ReactElement {
     } finally {
       if (requestId === memoryRequestRef.current) setBusyAction(null);
     }
-  }, []);
+  }, [stopSpeechPlayback]);
 
   const completeMemoryInterview = useCallback(async (
     interview: MemoryInterview,
-    answers: Record<string, string>,
   ) => {
     const api = window.ctxDesktop;
     if (!api) return;
@@ -254,10 +262,6 @@ export function App(): ReactElement {
         taskId: interview.taskId,
         inventoryHash: interview.inventoryHash,
         previewToken: interview.previewToken,
-        answers: interview.questions.map((question) => ({
-          questionId: question.id,
-          answer: answers[question.id] ?? "",
-        })),
       });
       setCandidates(result.candidates);
       setMemoryStage("candidates");
@@ -275,6 +279,7 @@ export function App(): ReactElement {
   const startMemoryInterview = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || !sourceInventory) return;
+    setMemoryStage("planning");
     setBusyAction("start-memory");
     setNotice(null);
     try {
@@ -283,12 +288,11 @@ export function App(): ReactElement {
         inventoryHash: sourceInventory.inventoryHash,
         previewToken: sourceInventory.previewToken,
         model: selectedTask.model ?? null,
+        locale: navigator.languages.find(Boolean) ?? navigator.language ?? "en-US",
       });
       setMemoryInterview(interview);
-      setMemoryAnswers({});
-      setMemoryQuestionIndex(0);
-      if (interview.questions.length === 0) {
-        await completeMemoryInterview(interview, {});
+      if (interview.status === "ready_to_synthesize") {
+        await completeMemoryInterview(interview);
       } else {
         setMemoryStage("asking");
       }
@@ -301,18 +305,68 @@ export function App(): ReactElement {
   }, [completeMemoryInterview, selectedTask, sourceInventory]);
 
   const submitMemoryAnswer = useCallback(async (answer: string) => {
-    if (!memoryInterview) return;
-    const question = memoryInterview.questions[memoryQuestionIndex];
+    const api = window.ctxDesktop;
+    if (!api || !memoryInterview) return;
+    const question = currentMemoryQuestion(memoryInterview);
     if (!question) return;
-    const nextAnswers = { ...memoryAnswers, [question.id]: answer.trim() };
-    setMemoryAnswers(nextAnswers);
+    stopSpeechPlayback();
+    const submittedAnswer = answer.trim();
+    const optimistic: MemoryInterview = {
+      ...memoryInterview,
+      turns: memoryInterview.turns.map((turn) => turn.id === question.id ? { ...turn, answer: submittedAnswer } : turn),
+      status: "ready_to_synthesize",
+    };
+    setMemoryInterview(optimistic);
     setComposerValue("");
-    if (memoryQuestionIndex < memoryInterview.questions.length - 1) {
-      setMemoryQuestionIndex((current) => current + 1);
+    setMemoryStage("thinking");
+    setBusyAction("memory-answer");
+    setNotice(null);
+    try {
+      const updated = await api.answerMemoryInterview({
+        taskId: memoryInterview.taskId,
+        inventoryHash: memoryInterview.inventoryHash,
+        previewToken: memoryInterview.previewToken,
+        questionId: question.id,
+        answer: submittedAnswer,
+      });
+      setMemoryInterview(updated);
+      if (updated.status === "ready_to_synthesize") {
+        setBusyAction(null);
+        await completeMemoryInterview(updated);
+      } else {
+        setMemoryStage("asking");
+      }
+    } catch (error) {
+      setMemoryInterview(memoryInterview);
+      setComposerValue(submittedAnswer);
+      setMemoryStage("asking");
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction((current) => current === "memory-answer" ? null : current);
+    }
+  }, [completeMemoryInterview, memoryInterview, stopSpeechPlayback]);
+
+  const finishMemoryInterview = useCallback(async () => {
+    if (!memoryInterview) return;
+    stopSpeechPlayback();
+    setComposerValue("");
+    await completeMemoryInterview(memoryInterview);
+  }, [completeMemoryInterview, memoryInterview, stopSpeechPlayback]);
+
+  const toggleKickoffVoice = useCallback(() => {
+    if (speechPlaybackStatus === "unavailable") {
+      setNotice("Local speech playback is unavailable on this system.");
       return;
     }
-    await completeMemoryInterview(memoryInterview, nextAnswers);
-  }, [completeMemoryInterview, memoryAnswers, memoryInterview, memoryQuestionIndex]);
+    setKickoffVoiceEnabled((enabled) => {
+      if (enabled) {
+        stopSpeechPlayback();
+      } else {
+        spokenKickoffQuestionRef.current = null;
+      }
+      return !enabled;
+    });
+  }, [speechPlaybackStatus, stopSpeechPlayback]);
 
   const decideCandidate = useCallback(async (candidateId: string, decision: "protect" | "task" | "ignore") => {
     const api = window.ctxDesktop;
@@ -538,8 +592,6 @@ export function App(): ReactElement {
       setMemoryStage("idle");
       setSourceInventory(null);
       setMemoryInterview(null);
-      setMemoryAnswers({});
-      setMemoryQuestionIndex(0);
     }
     setCandidates([]);
     setDeliveryReview(null);
@@ -572,11 +624,28 @@ export function App(): ReactElement {
   }, [refreshWorkspace]);
 
   useEffect(() => {
+    const question = currentMemoryQuestion(memoryInterview);
+    if (!kickoffVoiceEnabled || memoryStage !== "asking" || !question) return;
+    if (spokenKickoffQuestionRef.current === question.id) return;
+    spokenKickoffQuestionRef.current = question.id;
+    speakKickoffQuestion(question.question);
+  }, [kickoffVoiceEnabled, memoryInterview, memoryStage, speakKickoffQuestion]);
+
+  useEffect(() => {
+    const question = currentMemoryQuestion(memoryInterview);
+    if (memoryStage !== "asking" || !question) return;
+    requestAnimationFrame(() => {
+      scrollRef.current?.querySelector(`[data-kickoff-question="${question.id}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }, [memoryInterview, memoryStage]);
+
+  useEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     if (distanceFromBottom < 180) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }));
-  }, [selectedEvents.length, selectedLocalMessages.length, memoryStage, memoryQuestionIndex, candidates, deliveryReview]);
+  }, [selectedEvents.length, selectedLocalMessages.length, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -622,8 +691,8 @@ export function App(): ReactElement {
     },
     {
       id: "learn-project",
-      label: "Learn this project",
-      detail: "Ask bounded questions before the agent starts",
+      label: "Start project kickoff",
+      detail: "Let ctx ask one adaptive question at a time",
       disabled: !selectedTask || !canStartTask,
       action: () => { setPaletteOpen(false); if (selectedTask) void beginMemoryLearning(selectedTask); },
     },
@@ -638,7 +707,7 @@ export function App(): ReactElement {
   const filteredCommands = commands.filter((command) => `${command.label} ${command.detail}`.toLowerCase().includes(commandQuery.toLowerCase()));
   const memoryState = getMemoryState(activeProject, selectedTask);
   const composerMode = getComposerMode(activeProject, selectedTask, memoryStage);
-  const currentQuestion = memoryInterview?.questions[memoryQuestionIndex] ?? null;
+  const currentQuestion = currentMemoryQuestion(memoryInterview);
 
   const submitComposer = () => {
     if (composerMode === "new-task") void createTask();
@@ -698,9 +767,9 @@ export function App(): ReactElement {
               localMessages={selectedLocalMessages}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
-              memoryAnswers={memoryAnswers}
-              memoryQuestionIndex={memoryQuestionIndex}
               memoryStage={memoryStage}
+              kickoffVoiceEnabled={kickoffVoiceEnabled}
+              speechPlaybackStatus={speechPlaybackStatus}
               candidates={candidates}
               deliveryReview={deliveryReview}
               repliedPermissionIds={repliedPermissionIds}
@@ -710,6 +779,8 @@ export function App(): ReactElement {
               onBeginMemory={() => void beginMemoryLearning(selectedTask)}
               onStartInterview={() => void startMemoryInterview()}
               onSkipQuestion={() => void submitMemoryAnswer("")}
+              onFinishInterview={() => void finishMemoryInterview()}
+              onToggleKickoffVoice={toggleKickoffVoice}
               onCandidateDecision={(id, decision) => void decideCandidate(id, decision)}
               onStartTask={() => void startTask(selectedTask)}
               onPermission={(event, reply) => void respondPermission(event, reply)}
@@ -769,7 +840,7 @@ export function App(): ReactElement {
               if (!selectedTask) setLearnBeforeRun((current) => !current);
             }}
             onModelChange={(key) => void changeConversationModel(key)}
-            onVoiceClick={() => void voiceInput.toggle()}
+            onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
           />
         </div>
       </main>
@@ -887,9 +958,9 @@ function TaskThread(props: {
   localMessages: LocalMessage[];
   sourceInventory: SourceInventory | null;
   memoryInterview: MemoryInterview | null;
-  memoryAnswers: Record<string, string>;
-  memoryQuestionIndex: number;
   memoryStage: MemoryStage;
+  kickoffVoiceEnabled: boolean;
+  speechPlaybackStatus: SpeechPlaybackStatus;
   candidates: CandidateRecord[];
   deliveryReview: DeliveryReview | null;
   repliedPermissionIds: Set<string>;
@@ -899,13 +970,17 @@ function TaskThread(props: {
   onBeginMemory(): void;
   onStartInterview(): void;
   onSkipQuestion(): void;
+  onFinishInterview(): void;
+  onToggleKickoffVoice(): void;
   onCandidateDecision(id: string, decision: "protect" | "task" | "ignore"): void;
   onStartTask(): void;
   onPermission(event: Extract<TaskRunEvent, { kind: "permission" }>, reply: "once" | "reject"): void;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
 }): ReactElement {
-  const currentQuestion = props.memoryInterview?.questions[props.memoryQuestionIndex] ?? null;
+  const currentQuestion = currentMemoryQuestion(props.memoryInterview);
+  const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
+  const currentTopicId = currentQuestion?.topicId ?? null;
   const showReadyPrompt = props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0;
 
   return (
@@ -918,10 +993,10 @@ function TaskThread(props: {
 
       {showReadyPrompt ? (
         <ThreadMessage role="system">
-          <p>The task worktree is ready. Start OpenCode now, or let ctx learn a small amount of project context first.</p>
+          <p>The task worktree is ready. Start OpenCode now, or hold a short project kickoff so ctx can learn what the source files do not explain.</p>
           <div className="message-actions">
             <button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>Start OpenCode</button>
-            <button className="button-secondary" type="button" onClick={props.onBeginMemory} disabled={props.busyAction !== null}>Learn project first</button>
+            <button className="button-secondary" type="button" onClick={props.onBeginMemory} disabled={props.busyAction !== null}>Start project kickoff</button>
           </div>
         </ThreadMessage>
       ) : null}
@@ -945,27 +1020,73 @@ function TaskThread(props: {
           </details>
           {props.memoryStage === "preview" ? (
             <div className="message-actions">
-              <button className="button-primary" type="button" onClick={props.onStartInterview} disabled={props.busyAction !== null}>Ask what matters</button>
+              <button className="button-primary" type="button" onClick={props.onStartInterview} disabled={props.busyAction !== null}>Begin kickoff</button>
               <button className="button-secondary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>Skip and start</button>
             </div>
           ) : null}
         </ThreadMessage>
       ) : null}
 
-      {props.memoryInterview?.questions.slice(0, props.memoryQuestionIndex).map((question) => (
-        <div className="question-pair" key={question.id}>
-          <ThreadMessage role="assistant"><p>{question.question}</p>{question.why ? <small>{question.why}</small> : null}</ThreadMessage>
-          <ThreadMessage role="user"><p className={!props.memoryAnswers[question.id] ? "muted-answer" : ""}>{props.memoryAnswers[question.id] || "Skipped"}</p></ThreadMessage>
+      {props.memoryStage === "planning" ? (
+        <ThreadMessage role="assistant"><p className="thinking-line"><i />Preparing a short kickoff outline and the first question…</p></ThreadMessage>
+      ) : null}
+
+      {props.memoryInterview ? (
+        <ThreadMessage role="assistant">
+          <p>{props.memoryInterview.opening}</p>
+          <div className="kickoff-outline" aria-label="Project kickoff agenda">
+            <div className="kickoff-outline-heading">
+              <strong>Kickoff outline</strong>
+              <span>Adaptive · max {props.memoryInterview.maxTurns} turns</span>
+            </div>
+            <ol>
+              {props.memoryInterview.outline.map((item) => {
+                const covered = answeredTurns.some((turn) => turn.topicId === item.id);
+                const active = item.id === currentTopicId;
+                return (
+                  <li className={active ? "is-active" : covered ? "is-covered" : ""} key={item.id}>
+                    <span className="kickoff-topic-state">{covered && !active ? <Check size={13} /> : null}</span>
+                    <span><strong>{item.title}</strong><small>{item.uncertainty}</small></span>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        </ThreadMessage>
+      ) : null}
+
+      {answeredTurns.map((turn) => (
+        <div className="question-pair" key={turn.id}>
+          <ThreadMessage role="assistant"><p>{turn.question}</p>{turn.why ? <small>{turn.why}</small> : null}</ThreadMessage>
+          <ThreadMessage role="user"><p className={!turn.answer ? "muted-answer" : ""}>{turn.answer || "Skipped"}</p></ThreadMessage>
         </div>
       ))}
 
       {props.memoryStage === "asking" && currentQuestion ? (
-        <ThreadMessage role="assistant">
-          <span className="question-progress">Question {props.memoryQuestionIndex + 1} of {props.memoryInterview?.questions.length}</span>
-          <p>{currentQuestion.question}</p>
-          {currentQuestion.why ? <small>{currentQuestion.why}</small> : null}
-          <button className="button-quiet skip-question" type="button" onClick={props.onSkipQuestion}>Skip question</button>
-        </ThreadMessage>
+        <div className="kickoff-current-question" data-kickoff-question={currentQuestion.id}>
+          <ThreadMessage role="assistant">
+            <span className="question-progress">{currentQuestion.kind === "follow_up" ? "Follow-up" : "Question"} {answeredTurns.length + 1} · one at a time</span>
+            <p>{currentQuestion.question}</p>
+            {currentQuestion.why ? <small>{currentQuestion.why}</small> : null}
+            <div className="question-actions">
+              <button
+                className={`button-quiet voice-meeting-toggle${props.kickoffVoiceEnabled ? " is-active" : ""}`}
+                type="button"
+                onClick={props.onToggleKickoffVoice}
+                disabled={props.speechPlaybackStatus === "unavailable"}
+              >
+                {props.kickoffVoiceEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                {props.kickoffVoiceEnabled ? "Voice on" : "Read questions aloud"}
+              </button>
+              <button className="button-quiet" type="button" onClick={props.onSkipQuestion}>Skip question</button>
+              <button className="button-quiet" type="button" onClick={props.onFinishInterview}>Wrap up now</button>
+            </div>
+          </ThreadMessage>
+        </div>
+      ) : null}
+
+      {props.memoryStage === "thinking" ? (
+        <ThreadMessage role="assistant"><p className="thinking-line"><i />Checking whether your answer needs a follow-up…</p></ThreadMessage>
       ) : null}
 
       {props.memoryStage === "synthesizing" ? (
@@ -1108,6 +1229,11 @@ function getMemoryState(project: SavedProject | null, task: TaskRecord | null): 
   return "optional";
 }
 
+function currentMemoryQuestion(interview: MemoryInterview | null): MemoryInterview["turns"][number] | null {
+  const current = interview?.turns.at(-1);
+  return current?.answer === null ? current : null;
+}
+
 function getComposerMode(project: SavedProject | null, task: TaskRecord | null, memoryStage: MemoryStage): "new-task" | "memory-answer" | "follow-up" | "restart" | "disabled" {
   if (!project) return "disabled";
   if (!task) return "new-task";
@@ -1119,11 +1245,11 @@ function getComposerMode(project: SavedProject | null, task: TaskRecord | null, 
 
 function composerPlaceholder(
   mode: ReturnType<typeof getComposerMode>,
-  question: MemoryInterview["questions"][number] | null,
+  question: MemoryInterview["turns"][number] | null,
   modelState: "idle" | "loading" | "ready" | "error",
 ): string {
   if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
-  if (mode === "memory-answer") return question ? "Type your answer" : "Answer the project question";
+  if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
   if (mode === "follow-up") return "Ask for a change or send a follow-up";
   if (mode === "restart") return "Add an instruction, or use Start OpenCode above";
   return "This task is not accepting messages";

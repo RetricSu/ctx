@@ -3,6 +3,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import {
   DESKTOP_IPC,
+  type AnswerMemoryInterviewInput,
   type CreateTaskInput,
   type CompleteMemoryInterviewInput,
   type GenerateCandidatesInput,
@@ -100,7 +101,25 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.startMemoryInterview, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertStartMemoryInterviewInput(input);
-    return projectService.startMemoryInterview(parsed.taskId, parsed.inventoryHash, parsed.previewToken, parsed.model ?? null);
+    return projectService.startMemoryInterview(
+      parsed.taskId,
+      parsed.inventoryHash,
+      parsed.previewToken,
+      parsed.model ?? null,
+      parsed.locale ?? "en-US",
+    );
+  });
+
+  ipcMain.handle(DESKTOP_IPC.answerMemoryInterview, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertAnswerMemoryInterviewInput(input);
+    return projectService.answerMemoryInterview(
+      parsed.taskId,
+      parsed.inventoryHash,
+      parsed.previewToken,
+      parsed.questionId,
+      parsed.answer,
+    );
   });
 
   ipcMain.handle(DESKTOP_IPC.completeMemoryInterview, async (event, input: unknown) => {
@@ -110,7 +129,6 @@ export function registerDesktopIpc(
       parsed.taskId,
       parsed.inventoryHash,
       parsed.previewToken,
-      parsed.answers,
     );
   });
 
@@ -282,25 +300,25 @@ function assertGenerateCandidatesInput(value: unknown): GenerateCandidatesInput 
 function assertStartMemoryInterviewInput(value: unknown): StartMemoryInterviewInput {
   const base = assertGenerateCandidatesInput(value);
   const input = value as Record<string, unknown>;
-  return { ...base, model: assertOptionalModelRef(input.model) };
+  if (input.locale !== undefined && typeof input.locale !== "string") throw new Error("locale must be a string when provided.");
+  return {
+    ...base,
+    model: assertOptionalModelRef(input.model),
+    ...(typeof input.locale === "string" ? { locale: input.locale.trim().slice(0, 32) } : {}),
+  };
 }
 
 function assertCompleteMemoryInterviewInput(value: unknown): CompleteMemoryInterviewInput {
+  return assertGenerateCandidatesInput(value);
+}
+
+function assertAnswerMemoryInterviewInput(value: unknown): AnswerMemoryInterviewInput {
   const base = assertGenerateCandidatesInput(value);
   const input = value as Record<string, unknown>;
-  if (!Array.isArray(input.answers)) throw new Error("answers must be an array.");
-  if (input.answers.length > 5) throw new Error("answers may contain at most 5 items.");
-  const answers = input.answers.map((value, index) => {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      throw new Error(`answers[${index}] must be an object.`);
-    }
-    const answer = value as Record<string, unknown>;
-    assertString(answer.questionId, `answers[${index}].questionId`);
-    if (typeof answer.answer !== "string") throw new Error(`answers[${index}].answer must be a string.`);
-    if (answer.answer.length > 4_000) throw new Error(`answers[${index}].answer is too long.`);
-    return { questionId: answer.questionId, answer: answer.answer };
-  });
-  return { ...base, answers };
+  assertString(input.questionId, "questionId");
+  if (typeof input.answer !== "string") throw new Error("answer must be a string.");
+  if (input.answer.length > 4_000) throw new Error("answer is too long.");
+  return { ...base, questionId: input.questionId, answer: input.answer };
 }
 
 function assertTaskPermissionResponseInput(value: unknown): TaskPermissionResponseInput {

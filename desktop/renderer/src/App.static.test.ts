@@ -9,6 +9,7 @@ const composerSource = readFileSync(path.join(rendererRoot, "components", "Compo
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
+const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
 
 test("Codex-style shell is project-first and keeps one composer for tasks and follow-ups", () => {
   assert.match(appSource, /<Sidebar/);
@@ -42,14 +43,22 @@ test("the one-active-task v0 boundary is enforced before a second worktree is cr
   assert.match(appSource, /Finish or stop/);
 });
 
-test("project memory interview is bounded, visible, sequential, and skippable", () => {
+test("project kickoff is bounded, visible, adaptive, sequential, and skippable", () => {
   assert.match(appSource, /api\.startMemoryInterview\(\{/);
+  assert.match(appSource, /locale: navigator\.languages\.find\(Boolean\)/);
+  assert.match(appSource, /api\.answerMemoryInterview\(\{/);
   assert.match(appSource, /api\.completeMemoryInterview\(\{/);
   assert.match(appSource, /Review exactly what will be sent/);
   assert.match(appSource, /I will not browse the source tree/);
-  assert.match(appSource, /Question \{props\.memoryQuestionIndex \+ 1\} of/);
+  assert.match(appSource, /Kickoff outline/);
+  assert.match(appSource, /one at a time/);
+  assert.match(appSource, /Follow-up/);
   assert.match(appSource, /onSkipQuestion/);
-  assert.match(appSource, /answer: answers\[question\.id\] \?\? ""/);
+  assert.match(appSource, /onFinishInterview/);
+  assert.match(appSource, /Read questions aloud/);
+  assert.match(appSource, /speakKickoffQuestion\(question\.question\)/);
+  assert.match(speechPlaybackSource, /voice\.localService/);
+  assert.match(speechPlaybackSource, /window\.speechSynthesis\.cancel\(\)/);
 });
 
 test("candidate decisions remain explicit and immutable after the task starts", () => {

@@ -58,6 +58,19 @@ class FakeOpenCodeForCandidates {
       });
       throw new OpenCodeStructuredOutputError("tool_choice required is incompatible with thinking");
     }
+    const properties = schema.properties as Record<string, unknown> | undefined;
+    if (properties?.opening) {
+      return {
+        opening: "Let's clarify the recovery boundary.",
+        outline: [{ id: "recovery", title: "Recovery", uncertainty: "Ownership is unclear.", why: "It affects durable state." }],
+        next: { decision: "ask", topic_id: "recovery", question: "Who owns recovery?", why: "It sets the boundary." },
+      };
+    }
+    if (properties?.next) {
+      return {
+        next: { decision: "ask", topic_id: "recovery", question: "What must survive restart?", why: "It clarifies recovery." },
+      };
+    }
     return {
       candidates: [{
         claim: "Claims must not be auto-verified.",
@@ -177,6 +190,28 @@ test("OpenCode candidate generator uses native structured output with a final-te
   });
   assert.equal(fallbackDrafts.length, 1);
   assert.equal(fallback.stopped, true);
+
+  const interviewFake = new FakeOpenCodeForCandidates();
+  const interviewGenerator = new OpenCodeCandidateGenerator(
+    () => interviewFake as unknown as OpenCodeService,
+    1_000,
+  );
+  const interviewInput = {
+    task,
+    inventory,
+    sources: [{ ...inventory.sources[0]!, content: "# Rules\nNever auto-verify claims.\n" }],
+    overview: { entries: ["AGENTS.md"], sourceCount: 1, excerptChars: 39, limits: { maxSources: 10, maxExcerptCharsPerSource: 2_400, maxQuestions: 8 } },
+  };
+  const plan = await interviewGenerator.planInterview(interviewInput);
+  assert.equal(plan.outline[0]?.id, "recovery");
+  assert.equal(plan.firstQuestion?.question, "Who owns recovery?");
+  const step = await interviewGenerator.continueInterview({
+    ...interviewInput,
+    outline: plan.outline,
+    turns: [{ ...plan.firstQuestion!, answer: "The player store." }],
+  });
+  assert.equal(step.question?.kind, "follow_up");
+  assert.equal(step.question?.question, "What must survive restart?");
 });
 
 test("OpenCode candidate generator sends K2.7 directly through text mode", async () => {

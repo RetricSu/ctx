@@ -9,6 +9,7 @@ import {
   type CandidateGenerationResult,
   type CandidateRecord,
   type CandidateDraft,
+  type MemoryInterviewOutlineItem,
   type ChangedFileSummary,
   type CreateTaskInput,
   type CtxDiagnosticCard,
@@ -21,8 +22,7 @@ import {
   type DeliveryResolution,
   type DeliveryReview,
   type MemoryInterview,
-  type MemoryInterviewAnswer,
-  type MemoryInterviewQuestion,
+  type MemoryInterviewTurn,
   type OpenCodeModelRef,
   type ProjectPreflight,
   type ProjectOverview,
@@ -70,6 +70,19 @@ interface DesktopState {
   deliveryReceipts: Record<string, DeliveryReceipt>;
 }
 
+interface MemoryInterviewSession {
+  taskId: string;
+  inventoryHash: string;
+  opening: string;
+  outline: MemoryInterviewOutlineItem[];
+  turns: MemoryInterviewTurn[];
+  overview: ProjectOverview;
+  model: OpenCodeModelRef | null;
+  locale: string;
+  startedAt: string;
+  pending: boolean;
+}
+
 export interface ProjectServiceOptions {
   stateRoot: string;
   now?: () => Date;
@@ -86,12 +99,7 @@ export class ProjectService {
   private readonly candidateGenerator: CandidateGeneratorPort | null;
   private readonly checkTimeoutMs: number;
   private readonly candidatePreviews = new Map<string, { taskId: string; inventoryHash: string; overviewHash: string }>();
-  private readonly memoryInterviews = new Map<string, {
-    taskId: string;
-    inventoryHash: string;
-    questions: MemoryInterviewQuestion[];
-    model: OpenCodeModelRef | null;
-  }>();
+  private readonly memoryInterviews = new Map<string, MemoryInterviewSession>();
 
   constructor(options: ProjectServiceOptions) {
     this.stateRoot = options.stateRoot;
@@ -331,8 +339,9 @@ export class ProjectService {
     approvedInventoryHash: string,
     previewToken: string,
     model: OpenCodeModelRef | null = null,
+    locale = "en-US",
   ): Promise<MemoryInterview> {
-    if (!this.candidateGenerator?.askQuestions) {
+    if (!this.candidateGenerator?.planInterview) {
       throw new Error("Project-memory interview is not configured.");
     }
     const task = await this.requireCandidatePreview(taskId, approvedInventoryHash, previewToken);
@@ -348,68 +357,189 @@ export class ProjectService {
     if (this.candidatePreviews.get(previewToken)?.overviewHash !== projectOverviewHash(overview)) {
       throw new Error("Project structure changed since preview. Scan the project again before continuing.");
     }
-    const generatedQuestions = await this.candidateGenerator.askQuestions({
+    const plan = await this.candidateGenerator.planInterview({
       task,
       inventory: approvedInventory,
       sources,
       overview,
       model,
+      locale,
     });
-    const questions = generatedQuestions.slice(0, MAX_MEMORY_QUESTIONS);
     const latest = await this.requireTask(taskId);
     if (!canGenerateCandidates(latest)) {
       throw new Error(`Task status changed to ${latest.status} during the project interview; results were discarded.`);
     }
-    this.memoryInterviews.set(previewToken, { taskId, inventoryHash: approvedInventoryHash, questions, model });
-    return { taskId, inventoryHash: approvedInventoryHash, previewToken, overview, questions };
+    const turns: MemoryInterviewTurn[] = plan.firstQuestion
+      ? [{ ...plan.firstQuestion, answer: null }]
+      : [];
+    const session: MemoryInterviewSession = {
+      taskId,
+      inventoryHash: approvedInventoryHash,
+      opening: plan.opening,
+      outline: plan.outline,
+      turns,
+      overview,
+      model,
+      locale,
+      startedAt: this.isoNow(),
+      pending: false,
+    };
+    this.memoryInterviews.set(previewToken, session);
+    return memoryInterviewView(session, previewToken);
+  }
+
+  async answerMemoryInterview(
+    taskId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+    questionId: string,
+    answer: string,
+  ): Promise<MemoryInterview> {
+    if (!this.candidateGenerator?.continueInterview) {
+      throw new Error("Adaptive project-memory interview is not configured.");
+    }
+    const session = this.requireMemoryInterview(taskId, approvedInventoryHash, previewToken);
+    if (session.pending) throw new Error("The kickoff meeting is already processing an answer.");
+    const current = session.turns.at(-1);
+    if (!current || current.answer !== null) throw new Error("The kickoff meeting has no question waiting for an answer.");
+    if (current.id !== questionId) throw new Error("The kickoff answer does not match the current question.");
+    session.pending = true;
+    const answeredTurns = session.turns.map((turn) => turn.id === questionId
+      ? { ...turn, answer: answer.trim() }
+      : turn);
+    try {
+      const { task, inventory, sources, overview } = await this.reloadInterviewContext(
+        taskId,
+        approvedInventoryHash,
+        previewToken,
+        "during the interview",
+      );
+      let turns = answeredTurns;
+      if (turns.length < MAX_MEMORY_QUESTIONS) {
+        const step = await this.candidateGenerator.continueInterview({
+          task,
+          inventory,
+          sources,
+          overview,
+          outline: session.outline,
+          turns,
+          model: session.model,
+          locale: session.locale,
+        });
+        if (step.decision === "ask" && step.question) {
+          turns = [...turns, { id: `q${turns.length + 1}`, ...step.question, answer: null }];
+        }
+      }
+      const latest = await this.requireTask(taskId);
+      if (!canGenerateCandidates(latest)) {
+        throw new Error(`Task status changed to ${latest.status} during the project interview; results were discarded.`);
+      }
+      session.turns = turns;
+      session.overview = overview;
+      return memoryInterviewView(session, previewToken);
+    } finally {
+      session.pending = false;
+    }
   }
 
   async completeMemoryInterview(
     taskId: string,
     approvedInventoryHash: string,
     previewToken: string,
-    answers: MemoryInterviewAnswer[],
   ): Promise<CandidateGenerationResult> {
     if (!this.candidateGenerator?.synthesize) {
       throw new Error("Project-memory synthesis is not configured.");
     }
+    const session = this.requireMemoryInterview(taskId, approvedInventoryHash, previewToken);
+    if (session.pending) throw new Error("Wait for the current kickoff answer before wrapping up.");
+    session.pending = true;
+    try {
+      const completedTurns = session.turns.filter((turn) => turn.answer !== null);
+      const { task, inventory, sources, overview } = await this.reloadInterviewContext(
+        taskId,
+        approvedInventoryHash,
+        previewToken,
+        "during the interview",
+      );
+      const meeting = completedTurns.some((turn) => Boolean(turn.answer?.trim()))
+        ? kickoffMeetingSource(task, session, completedTurns)
+        : null;
+      const approvedInventory: SourceInventory = meeting
+        ? {
+            ...inventory,
+            previewToken,
+            sources: [...inventory.sources, meeting.item].sort((left, right) => left.path.localeCompare(right.path)),
+            inventoryHash: sourceInventoryHash([...inventory.sources, meeting.item]),
+        }
+        : { ...inventory, previewToken };
+      const synthesisSources = meeting ? [...sources, { ...meeting.item, content: meeting.content }] : sources;
+      const synthesisOverview = meeting
+        ? {
+            ...overview,
+            sourceCount: overview.sourceCount + 1,
+            excerptChars: overview.excerptChars + meeting.content.length,
+          }
+        : overview;
+      const drafts = await this.candidateGenerator.synthesize({
+        task,
+        inventory: approvedInventory,
+        sources: synthesisSources,
+        overview: synthesisOverview,
+        outline: session.outline,
+        turns: completedTurns,
+        model: session.model,
+        locale: session.locale,
+      });
+      const latestState = await this.loadState();
+      const latestTask = latestState.tasks[taskId];
+      if (!latestTask || !canGenerateCandidates(latestTask)) {
+        throw new Error(`Task status changed during memory synthesis; results were discarded.`);
+      }
+      if (meeting) await writeKickoffMeeting(task.worktreePath, meeting.item.path, meeting.content);
+      const result = await this.recordCandidateDrafts(latestState, latestTask, drafts, "opencode", approvedInventory);
+      this.memoryInterviews.delete(previewToken);
+      return result;
+    } finally {
+      session.pending = false;
+    }
+  }
+
+  private requireMemoryInterview(
+    taskId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+  ): MemoryInterviewSession {
     const session = this.memoryInterviews.get(previewToken);
     if (!session || session.taskId !== taskId || session.inventoryHash !== approvedInventoryHash) {
       throw new Error("Project-memory interview is missing, stale, or belongs to another task. Start again.");
     }
-    const questionIds = new Set(session.questions.map((question) => question.id));
-    if (answers.some((answer) => !questionIds.has(answer.questionId))) {
-      throw new Error("Project-memory answers contain an unknown question.");
-    }
+    return session;
+  }
+
+  private async reloadInterviewContext(
+    taskId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+    timing: string,
+  ): Promise<{
+    task: TaskRecord;
+    inventory: SourceInventory;
+    sources: Array<SourceInventoryItem & { content: string }>;
+    overview: ProjectOverview;
+  }> {
     const task = await this.requireCandidatePreview(taskId, approvedInventoryHash, previewToken);
     const inventory = await discoverHighSignalSources(task);
     if (inventory.inventoryHash !== approvedInventoryHash) {
-      throw new Error("Project sources changed during the interview. Start again with a fresh scan.");
+      throw new Error(`Project sources changed ${timing}. Start again with a fresh scan.`);
     }
-    const approvedInventory = { ...inventory, previewToken };
     const [sources, overview] = await Promise.all([
       readInventorySourceContents(task.worktreePath, inventory),
       buildProjectOverview(task.worktreePath, inventory),
     ]);
     if (this.candidatePreviews.get(previewToken)?.overviewHash !== projectOverviewHash(overview)) {
-      throw new Error("Project structure changed during the interview. Start again with a fresh scan.");
+      throw new Error(`Project structure changed ${timing}. Start again with a fresh scan.`);
     }
-    const drafts = await this.candidateGenerator.synthesize({
-      task,
-      inventory: approvedInventory,
-      sources,
-      overview,
-      questions: session.questions,
-      answers,
-      model: session.model,
-    });
-    const latestState = await this.loadState();
-    const latestTask = latestState.tasks[taskId];
-    if (!latestTask || !canGenerateCandidates(latestTask)) {
-      throw new Error(`Task status changed during memory synthesis; results were discarded.`);
-    }
-    this.memoryInterviews.delete(previewToken);
-    return this.recordCandidateDrafts(latestState, latestTask, drafts, "opencode", approvedInventory);
+    return { task, inventory: { ...inventory, previewToken }, sources, overview };
   }
 
   async generateCandidates(
@@ -898,6 +1028,80 @@ export class ProjectService {
     await this.saveState(state);
     return updated;
   }
+}
+
+function memoryInterviewView(session: MemoryInterviewSession, previewToken: string): MemoryInterview {
+  const current = session.turns.at(-1);
+  return {
+    taskId: session.taskId,
+    inventoryHash: session.inventoryHash,
+    previewToken,
+    overview: session.overview,
+    opening: session.opening,
+    outline: session.outline.map((item) => ({ ...item })),
+    turns: session.turns.map((turn) => ({ ...turn })),
+    status: current && current.answer === null ? "asking" : "ready_to_synthesize",
+    maxTurns: MAX_MEMORY_QUESTIONS,
+  };
+}
+
+function kickoffMeetingSource(
+  task: TaskRecord,
+  session: MemoryInterviewSession,
+  turns: MemoryInterviewTurn[],
+): { item: SourceInventoryItem; content: string } {
+  const safeTaskId = task.id.replace(/[^a-zA-Z0-9._-]+/g, "-");
+  const meetingPath = ".ctx/meetings/" + safeTaskId + "-kickoff.md";
+  const agenda = session.outline.map((item) => "- **" + singleLine(item.title) + "**: " + singleLine(item.uncertainty));
+  const transcript = turns.flatMap((turn, index) => [
+    "## " + (index + 1) + ". " + singleLine(turn.question),
+    "",
+    "Topic: " + singleLine(session.outline.find((item) => item.id === turn.topicId)?.title ?? turn.topicId),
+    "",
+    ...(turn.answer?.trim()
+      ? turn.answer.replace(/\r\n?/g, "\n").split("\n").map((line) => "> " + line)
+      : ["> (skipped)"]),
+    "",
+  ]);
+  const content = [
+    "# Project kickoff",
+    "",
+    "Task: " + singleLine(task.title),
+    "Started: " + session.startedAt,
+    "",
+    "## Agenda",
+    "",
+    ...(agenda.length > 0 ? agenda : ["- No unresolved durable topics were identified."]),
+    "",
+    "## Transcript",
+    "",
+    ...transcript,
+  ].join("\n").trimEnd() + "\n";
+  return {
+    content,
+    item: {
+      path: meetingPath,
+      kind: "kickoff_meeting",
+      reason: "Owner-confirmed answers from the guided ctx project kickoff.",
+      bytes: Buffer.byteLength(content),
+      lineCount: content.split("\n").length,
+      sha256: `sha256:${createHash("sha256").update(content).digest("hex")}`,
+      excerpt: content,
+      excerptTruncated: false,
+    },
+  };
+}
+
+async function writeKickoffMeeting(worktreePath: string, meetingPath: string, content: string): Promise<void> {
+  const absolute = path.join(worktreePath, ...meetingPath.split("/"));
+  await mkdir(path.dirname(absolute), { recursive: true });
+  const temporary = absolute + "." + process.pid + "." + randomBytes(4).toString("hex") + ".tmp";
+  await writeFile(temporary, content, "utf8");
+  await rename(temporary, absolute);
+}
+
+function singleLine(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
 }
 
 function emptyState(): DesktopState {

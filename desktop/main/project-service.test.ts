@@ -202,7 +202,7 @@ test("discovers only high-signal sources for a task worktree", async () => {
   assert.equal(paths.includes("src/implementation.ts"), false);
 });
 
-test("project memory interview is bounded and initializes ctx only after Remember", async () => {
+test("project kickoff adapts one question at a time, records human evidence, and initializes ctx only after Remember", async () => {
   const repo = makeRepo();
   fs.mkdirSync(path.join(repo, "src"), { recursive: true });
   const source = "# Project rules\nPlayback state must stay serializable.\n";
@@ -210,8 +210,9 @@ test("project memory interview is bounded and initializes ctx only after Remembe
   writeFileSync(path.join(repo, "src", "player.ts"), "export const player = {};\n");
   git(repo, "add", "AGENTS.md", "src/player.ts");
   git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
-  let receivedAnswers: unknown = null;
+  let receivedTurns: unknown = null;
   let receivedModel: unknown = null;
+  let continuationCount = 0;
   const sourceHash = sha256Text(source);
   const drafts: CandidateDraft[] = Array.from({ length: 4 }, (_, index) => ({
     claim: `Playback memory ${index + 1} must stay serializable.`,
@@ -230,18 +231,49 @@ test("project memory interview is bounded and initializes ctx only after Remembe
   const service = makeService(undefined, {
     candidateGenerator: {
       generate: async () => [],
-      askQuestions: async (input) => {
+      planInterview: async (input) => {
         receivedModel = input.model;
+        assert.equal(input.locale, "zh-CN");
         assert.equal(input.sources.some((item) => item.path === "src/player.ts"), false);
         assert.equal(input.overview.limits.maxSources, 10);
         assert.equal(input.overview.limits.maxExcerptCharsPerSource, 2_400);
         assert.equal(input.overview.entries.includes("src/player.ts"), true);
-        return [{ id: "q1", question: "What owns playback recovery?", why: "It changes the state boundary." }];
+        return {
+          opening: "I want to clarify recovery ownership and failure behavior.",
+          outline: [{ id: "recovery", title: "Recovery boundary", uncertainty: "Ownership is unclear.", why: "Agents need one owner." }],
+          firstQuestion: { id: "q1", topicId: "recovery", question: "What owns playback recovery?", why: "It changes the state boundary.", kind: "topic" },
+        };
+      },
+      continueInterview: async (input) => {
+        continuationCount += 1;
+        receivedTurns = input.turns;
+        if (continuationCount === 1) {
+          return {
+            decision: "ask",
+            question: { topicId: "recovery", question: "What must survive an app restart?", why: "It defines recovery data.", kind: "follow_up" },
+          };
+        }
+        return { decision: "finish", question: null };
       },
       synthesize: async (input) => {
-        receivedAnswers = input.answers;
+        receivedTurns = input.turns;
         receivedModel = input.model;
-        return drafts;
+        const meeting = input.sources.find((item) => item.kind === "kickoff_meeting");
+        assert.ok(meeting);
+        const quote = "> The queue and current position must survive.";
+        const lineStart = meeting.content.split("\n").findIndex((line) => line === quote) + 1;
+        assert.ok(lineStart > 0);
+        return [{
+          ...drafts[0]!,
+          claim: "The queue and current position must survive an app restart.",
+          evidence: {
+            path: meeting.path,
+            lineStart,
+            lineEnd: lineStart,
+            quote,
+            fileSha256: meeting.sha256,
+          },
+        }, ...drafts.slice(1)];
       },
     },
   });
@@ -250,38 +282,61 @@ test("project memory interview is bounded and initializes ctx only after Remembe
   const inventory = await service.discoverSources(task.id);
 
   const memoryModel = { providerId: "anthropic", modelId: "claude-sonnet-4" };
-  const interview = await service.startMemoryInterview(task.id, inventory.inventoryHash, inventory.previewToken, memoryModel);
-  assert.equal(interview.questions.length, 1);
+  const interview = await service.startMemoryInterview(task.id, inventory.inventoryHash, inventory.previewToken, memoryModel, "zh-CN");
+  assert.equal(interview.turns.length, 1);
+  assert.equal(interview.outline[0]?.title, "Recovery boundary");
   assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx")), false);
 
   writeFileSync(path.join(task.worktreePath, "new-unpreviewed-file.txt"), "not previewed\n");
   await assert.rejects(
-    () => service.completeMemoryInterview(
+    () => service.answerMemoryInterview(
       task.id,
       inventory.inventoryHash,
       inventory.previewToken,
-      [{ questionId: "q1", answer: "The serialized player store owns it." }],
+      "q1",
+      "The serialized player store owns it.",
     ),
     /structure changed.*fresh scan/i,
   );
   fs.rmSync(path.join(task.worktreePath, "new-unpreviewed-file.txt"));
   const freshInventory = await service.discoverSources(task.id);
-  await service.startMemoryInterview(task.id, freshInventory.inventoryHash, freshInventory.previewToken, memoryModel);
+  const freshInterview = await service.startMemoryInterview(task.id, freshInventory.inventoryHash, freshInventory.previewToken, memoryModel, "zh-CN");
+  const followedUp = await service.answerMemoryInterview(
+    task.id,
+    freshInventory.inventoryHash,
+    freshInventory.previewToken,
+    freshInterview.turns[0]!.id,
+    "The serialized player store owns it.",
+  );
+  assert.equal(followedUp.status, "asking");
+  assert.equal(followedUp.turns[1]?.kind, "follow_up");
+  const finished = await service.answerMemoryInterview(
+    task.id,
+    freshInventory.inventoryHash,
+    freshInventory.previewToken,
+    followedUp.turns[1]!.id,
+    "The queue and current position must survive.",
+  );
+  assert.equal(finished.status, "ready_to_synthesize");
   const result = await service.completeMemoryInterview(
     task.id,
     freshInventory.inventoryHash,
     freshInventory.previewToken,
-    [{ questionId: "q1", answer: "The serialized player store owns it." }],
   );
   assert.equal(result.candidates.length, 4);
-  assert.deepEqual(receivedAnswers, [{ questionId: "q1", answer: "The serialized player store owns it." }]);
+  assert.equal(Array.isArray(receivedTurns) && receivedTurns.length, 2);
   assert.deepEqual(receivedModel, memoryModel);
-  assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx")), false);
+  const meetingPath = path.join(task.worktreePath, ".ctx", "meetings", `${task.id}-kickoff.md`);
+  assert.equal(fs.existsSync(meetingPath), true);
+  assert.match(readFileSync(meetingPath, "utf8"), /The queue and current position must survive\./);
+  assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx", "config.json")), false);
 
   await service.protectCandidate(result.candidates[0]!.id);
   assert.equal((await service.getTask(task.id)).ctxInit, "initialized");
   assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx", "config.json")), true);
-  assert.equal(inspectProject(task.worktreePath).claims.length, 1);
+  const acceptedClaims = inspectProject(task.worktreePath).claims;
+  assert.equal(acceptedClaims.length, 1);
+  assert.equal(acceptedClaims[0]?.claim.anchors[0]?.path, `.ctx/meetings/${task.id}-kickoff.md`);
 });
 
 test("candidate generation requires the exact source inventory preview before calling the provider", async () => {

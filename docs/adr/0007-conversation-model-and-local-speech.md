@@ -43,9 +43,10 @@ provider contracts.
 - Electron grants only audio media requests from the trusted application
   renderer. Camera and other permissions remain denied.
 
-TTS is intentionally a separate provider capability. The likely next provider is
-sherpa-onnx with the bilingual Kokoro model. The current composer does not need
-TTS, so no synthesis IPC is exposed yet.
+TTS is intentionally a separate provider capability. ADR 0008 adds opt-in
+kickoff playback through the local operating-system speech service without a
+synthesis IPC. A future fully bundled provider can use sherpa-onnx with the
+bilingual Kokoro model behind the existing synthesis contract.
 
 ## Guided ctx interview
 

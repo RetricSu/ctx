@@ -17,8 +17,9 @@ import type {
   CandidateDraft,
   CandidateEvidence,
   CandidateRecord,
-  MemoryInterviewAnswer,
+  MemoryInterviewOutlineItem,
   MemoryInterviewQuestion,
+  MemoryInterviewTurn,
   OpenCodeModelRef,
   ProjectOverview,
   SourceInventory,
@@ -31,7 +32,8 @@ import type {
 export const MAX_SOURCES = 10;
 const MAX_SOURCE_BYTES = 120_000;
 export const SOURCE_EXCERPT_CHARS = 2_400;
-export const MAX_MEMORY_QUESTIONS = 5;
+export const MAX_MEMORY_TOPICS = 5;
+export const MAX_MEMORY_QUESTIONS = 8;
 const MAX_INTERVIEW_CANDIDATES = 12;
 const MAX_OVERVIEW_ENTRIES = 80;
 const MAX_DISCOVERY_ENTRIES = 2_000;
@@ -52,38 +54,77 @@ export interface CandidateGeneratorInput {
   inventory: SourceInventory;
   sources: Array<SourceInventoryItem & { content: string }>;
   model?: OpenCodeModelRef | null;
+  locale?: string;
 }
 
 export interface CandidateGeneratorPort {
   generate(input: CandidateGeneratorInput): Promise<CandidateDraft[]>;
-  askQuestions?(input: CandidateGeneratorInput & { overview: ProjectOverview }): Promise<MemoryInterviewQuestion[]>;
+  planInterview?(input: CandidateGeneratorInput & { overview: ProjectOverview }): Promise<MemoryInterviewPlan>;
+  continueInterview?(input: CandidateGeneratorInput & {
+    overview: ProjectOverview;
+    outline: MemoryInterviewOutlineItem[];
+    turns: MemoryInterviewTurn[];
+  }): Promise<MemoryInterviewStep>;
   synthesize?(input: CandidateGeneratorInput & {
     overview: ProjectOverview;
-    questions: MemoryInterviewQuestion[];
-    answers: MemoryInterviewAnswer[];
+    outline: MemoryInterviewOutlineItem[];
+    turns: MemoryInterviewTurn[];
   }): Promise<CandidateDraft[]>;
 }
 
-export const MEMORY_QUESTIONS_SCHEMA = {
+export interface MemoryInterviewPlan {
+  opening: string;
+  outline: MemoryInterviewOutlineItem[];
+  firstQuestion: MemoryInterviewQuestion | null;
+}
+
+export interface MemoryInterviewStep {
+  decision: "ask" | "finish";
+  question: Omit<MemoryInterviewQuestion, "id"> | null;
+}
+
+const INTERVIEW_NEXT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["questions"],
+  required: ["decision", "topic_id", "question", "why"],
   properties: {
-    questions: {
+    decision: { type: "string", enum: ["ask", "finish"] },
+    topic_id: { type: "string" },
+    question: { type: "string" },
+    why: { type: "string" },
+  },
+} as const;
+
+export const MEMORY_INTERVIEW_PLAN_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["opening", "outline", "next"],
+  properties: {
+    opening: { type: "string" },
+    outline: {
       type: "array",
-      maxItems: MAX_MEMORY_QUESTIONS,
+      maxItems: MAX_MEMORY_TOPICS,
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "question", "why"],
+        required: ["id", "title", "uncertainty", "why"],
         properties: {
           id: { type: "string" },
-          question: { type: "string" },
+          title: { type: "string" },
+          uncertainty: { type: "string" },
           why: { type: "string" },
         },
       },
     },
+    next: INTERVIEW_NEXT_SCHEMA,
   },
+} as const;
+
+export const MEMORY_INTERVIEW_STEP_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["next"],
+  properties: { next: INTERVIEW_NEXT_SCHEMA },
 } as const;
 
 export const CANDIDATE_DRAFTS_SCHEMA = {
@@ -343,41 +384,78 @@ export function parseCandidateDrafts(raw: string | unknown): CandidateDraft[] {
     .slice(0, MAX_INTERVIEW_CANDIDATES);
 }
 
-export function parseMemoryQuestions(raw: string | unknown): MemoryInterviewQuestion[] {
-  const parsed = typeof raw === "string" ? JSON.parse(extractJson(raw)) as unknown : raw;
-  const values = Array.isArray(parsed)
-    ? parsed
-    : isRecord(parsed) && Array.isArray(parsed.questions)
-      ? parsed.questions
-      : [];
-  const questions: MemoryInterviewQuestion[] = [];
-  const ids = new Set<string>();
-  for (const [index, value] of values.entries()) {
-    if (!isRecord(value) || typeof value.question !== "string" || !value.question.trim()) continue;
-    const id = typeof value.id === "string" && value.id.trim() ? value.id.trim() : `q${index + 1}`;
-    if (ids.has(id)) continue;
-    ids.add(id);
-    questions.push({
-      id,
-      question: value.question.trim(),
-      why: typeof value.why === "string" ? value.why.trim() : "",
-    });
-    if (questions.length >= MAX_MEMORY_QUESTIONS) break;
-  }
-  return questions;
+export function parseMemoryInterviewPlan(raw: string | unknown): MemoryInterviewPlan {
+  const parsed = parseMemoryObject(raw);
+  const outline = normalizeInterviewOutline(parsed.outline);
+  const step = normalizeInterviewStep(parsed.next, outline, new Set());
+  return {
+    opening: typeof parsed.opening === "string" && parsed.opening.trim()
+      ? parsed.opening.trim()
+      : "I reviewed the project outline and the documents shown above. I want to clarify only the decisions that are still unclear.",
+    outline,
+    firstQuestion: step.decision === "ask" && step.question
+      ? { id: "q1", ...step.question }
+      : null,
+  };
 }
 
-export function renderMemoryQuestionsPrompt(
+export function parseMemoryInterviewStep(
+  raw: string | unknown,
+  outline: MemoryInterviewOutlineItem[],
+  askedQuestions: Set<string>,
+  askedTopicIds: Set<string>,
+): MemoryInterviewStep {
+  const parsed = parseMemoryObject(raw);
+  return normalizeInterviewStep(parsed.next, outline, askedQuestions, askedTopicIds);
+}
+
+export function renderMemoryInterviewPlanPrompt(
   input: CandidateGeneratorInput & { overview: ProjectOverview },
 ): string {
   return [
-    "You are helping ctx learn a software project without reading the whole repository.",
+    "You are preparing a short project kickoff meeting so ctx can learn durable intent without reading the whole repository.",
     "Use only the shallow structure and bounded source excerpts below.",
-    "Ask only questions whose answers could change a durable project decision, constraint, or architectural boundary.",
-    "Do not ask about facts already answered by the excerpts. Do not ask broad onboarding questions.",
-    `Return between 0 and ${MAX_MEMORY_QUESTIONS} questions. Zero is correct when nothing important is unclear.`,
+    `Write the opening, agenda, question, and rationale in ${input.locale?.trim() || "the language used by the task title"}.`,
+    `First create an outline of at most ${MAX_MEMORY_TOPICS} uncertainties. This is a meeting agenda, not a list of questions.`,
+    "Then choose only the single most valuable opening question.",
+    "The answer must be capable of changing a durable project decision, constraint, or architectural boundary.",
+    "Do not ask about facts already answered by the excerpts. Do not ask broad prompts such as 'tell me about the project'.",
+    "If no high-value uncertainty remains, return decision 'finish' with empty topic_id, question, and why.",
     "Return strict JSON only:",
-    '{"questions":[{"id":"q1","question":"one concrete question","why":"why this uncertainty matters to future coding agents"}]}',
+    '{"opening":"one short meeting opening","outline":[{"id":"goal","title":"Success boundary","uncertainty":"what is not clear","why":"why future agents need it"}],"next":{"decision":"ask|finish","topic_id":"goal","question":"one concrete question","why":"why this question matters now"}}',
+    "",
+    renderOverviewAndSources(input),
+  ].join("\n");
+}
+
+export function renderMemoryInterviewStepPrompt(
+  input: CandidateGeneratorInput & {
+    overview: ProjectOverview;
+    outline: MemoryInterviewOutlineItem[];
+    turns: MemoryInterviewTurn[];
+  },
+): string {
+  const answeredTurns = input.turns.filter((turn) => turn.answer !== null);
+  return [
+    "You are chairing a short project kickoff meeting for ctx.",
+    "Review the agenda and transcript, then make exactly one decision: ask one next question or finish the meeting.",
+    `Write the next question and rationale in ${input.locale?.trim() || "the language already used in the meeting"}.`,
+    "A follow-up is preferred when the latest answer introduces an important ambiguity, tradeoff, exception, owner, or failure boundary.",
+    "Otherwise move to the highest-value unresolved agenda topic. Do not mechanically cover every topic.",
+    "Never repeat or paraphrase an already answered question. Do not ask for facts already present in the supplied sources.",
+    `The complete meeting may contain at most ${MAX_MEMORY_QUESTIONS} questions. This transcript already contains ${answeredTurns.length}.`,
+    "If the remaining uncertainty is not durable or worth interrupting the user for, finish.",
+    "Return strict JSON only:",
+    '{"next":{"decision":"ask|finish","topic_id":"an agenda id or empty","question":"one concrete question or empty","why":"why it matters now or empty"}}',
+    "",
+    "MEETING AGENDA",
+    input.outline.map((item) => `- ${item.id} | ${item.title}: ${item.uncertainty} (${item.why})`).join("\n") || "(none)",
+    "",
+    "MEETING TRANSCRIPT",
+    answeredTurns.map((turn) => [
+      `${turn.id} [${turn.topicId}, ${turn.kind}]: ${turn.question}`,
+      `ANSWER: ${turn.answer?.trim() || "(skipped)"}`,
+    ].join("\n")).join("\n\n") || "(none)",
     "",
     renderOverviewAndSources(input),
   ].join("\n");
@@ -386,21 +464,22 @@ export function renderMemoryQuestionsPrompt(
 export function renderMemorySynthesisPrompt(
   input: CandidateGeneratorInput & {
     overview: ProjectOverview;
-    questions: MemoryInterviewQuestion[];
-    answers: MemoryInterviewAnswer[];
+    outline: MemoryInterviewOutlineItem[];
+    turns: MemoryInterviewTurn[];
   },
 ): string {
-  const answerById = new Map(input.answers.map((answer) => [answer.questionId, answer.answer.trim()]));
-  const interview = input.questions.length === 0
+  const interview = input.turns.length === 0
     ? "No clarification questions were necessary."
-    : input.questions.map((question) => [
-      `QUESTION ${question.id}: ${question.question}`,
-      `ANSWER: ${answerById.get(question.id) || "(skipped)"}`,
+    : input.turns.filter((turn) => turn.answer !== null).map((turn) => [
+      `QUESTION ${turn.id} [${turn.topicId}, ${turn.kind}]: ${turn.question}`,
+      `ANSWER: ${turn.answer?.trim() || "(skipped)"}`,
     ].join("\n")).join("\n\n");
   return [
     "You are turning a bounded project overview and owner interview into candidate ctx memories.",
+    `Write candidate prose in ${input.locale?.trim() || "the language already used in the meeting"}.`,
     "There is no target count. Return every high-value durable candidate supported by the supplied project sources, and omit weak or obvious facts.",
-    "The owner's answers may clarify meaning, but every candidate must still cite exact evidence from one supplied source.",
+    "The owner's answers are written into the supplied kickoff record and may be used as human evidence.",
+    "Every candidate must cite exact evidence from one supplied source, including the kickoff record when appropriate.",
     "A candidate is not accepted context. The user will review every item.",
     "Return strict JSON only:",
     '{"candidates":[{"claim":"atomic statement","why":"why this matters","risk":"risk if violated","type":"decision|constraint|architecture_fact","policy":"advisory","evidence":{"path":"repo-relative path","line_start":1,"line_end":1,"quote":"exact line text or exact multi-line text","file_sha256":"sha256:..."}}]}',
@@ -446,6 +525,63 @@ export function renderCandidatePrompt(input: CandidateGeneratorInput): string {
     "",
     sources,
   ].join("\n");
+}
+
+function parseMemoryObject(raw: string | unknown): Record<string, unknown> {
+  const parsed = typeof raw === "string" ? JSON.parse(extractJson(raw)) as unknown : raw;
+  return isRecord(parsed) ? parsed : {};
+}
+
+function normalizeInterviewOutline(value: unknown): MemoryInterviewOutlineItem[] {
+  if (!Array.isArray(value)) return [];
+  const output: MemoryInterviewOutlineItem[] = [];
+  const ids = new Set<string>();
+  for (const [index, item] of value.entries()) {
+    if (!isRecord(item)) continue;
+    const title = textField(item.title, 120);
+    const uncertainty = textField(item.uncertainty, 400);
+    if (!title || !uncertainty) continue;
+    const rawId = textField(item.id, 80) || `topic-${index + 1}`;
+    const id = rawId.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || `topic-${index + 1}`;
+    if (ids.has(id)) continue;
+    ids.add(id);
+    output.push({
+      id,
+      title,
+      uncertainty,
+      why: textField(item.why, 400),
+    });
+    if (output.length >= MAX_MEMORY_TOPICS) break;
+  }
+  return output;
+}
+
+function normalizeInterviewStep(
+  value: unknown,
+  outline: MemoryInterviewOutlineItem[],
+  askedQuestions: Set<string>,
+  askedTopicIds: Set<string> = new Set(),
+): MemoryInterviewStep {
+  if (!isRecord(value) || value.decision !== "ask") return { decision: "finish", question: null };
+  const topicId = textField(value.topic_id ?? value.topicId, 80);
+  const question = textField(value.question, 600);
+  const normalizedQuestion = question.toLocaleLowerCase().replace(/\s+/g, " ");
+  if (!topicId || !outline.some((item) => item.id === topicId) || !question || askedQuestions.has(normalizedQuestion)) {
+    return { decision: "finish", question: null };
+  }
+  return {
+    decision: "ask",
+    question: {
+      topicId,
+      question,
+      why: textField(value.why, 600),
+      kind: askedTopicIds.has(topicId) ? "follow_up" : "topic",
+    },
+  };
+}
+
+function textField(value: unknown, maxLength: number): string {
+  return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 }
 
 function renderOverviewAndSources(input: CandidateGeneratorInput & { overview: ProjectOverview }): string {
@@ -532,7 +668,8 @@ function compareSourceCandidates(
     design_doc: 5,
     contributing: 6,
     readme: 7,
-    user_selected: 8,
+    kickoff_meeting: 8,
+    user_selected: 9,
   })[kind];
   return priority(left.kind) - priority(right.kind) || left.relative.localeCompare(right.relative);
 }

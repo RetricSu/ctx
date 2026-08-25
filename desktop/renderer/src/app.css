@@ -879,6 +879,10 @@ select:disabled {
   display: contents;
 }
 
+.kickoff-current-question {
+  scroll-margin-block: 120px 220px;
+}
+
 .question-progress {
   display: block;
   margin-bottom: 4px;
@@ -962,10 +966,113 @@ select:disabled {
   color: var(--text-muted);
 }
 
-.skip-question {
-  display: block;
+.question-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-top: 8px;
+}
+
+.question-actions .button-quiet:first-child {
   padding-left: 0;
+}
+
+.voice-meeting-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.voice-meeting-toggle.is-active {
+  color: var(--text-primary);
+}
+
+.kickoff-outline {
+  max-width: 620px;
+  margin-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.kickoff-outline-heading {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.kickoff-outline-heading strong {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 580;
+}
+
+.kickoff-outline ol {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+
+.kickoff-outline li {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 7px;
+  padding: 7px 0;
+  color: var(--text-muted);
+}
+
+.kickoff-outline li + li {
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+.kickoff-outline li.is-active {
+  color: var(--text-primary);
+}
+
+.kickoff-outline li.is-covered {
+  color: var(--text-secondary);
+}
+
+.kickoff-topic-state {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.kickoff-outline li.is-active .kickoff-topic-state {
+  border-color: var(--text-secondary);
+  box-shadow: inset 0 0 0 3px var(--surface-main), inset 0 0 0 8px var(--text-secondary);
+}
+
+.kickoff-outline li.is-covered .kickoff-topic-state {
+  border-color: var(--success);
+  background: var(--success);
+  color: var(--text-inverse);
+}
+
+.kickoff-outline li strong,
+.kickoff-outline li small {
+  display: block;
+}
+
+.kickoff-outline li strong {
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.kickoff-outline li small {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .tool-event {

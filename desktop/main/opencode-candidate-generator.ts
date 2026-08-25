@@ -5,19 +5,24 @@ import {
 } from "./opencode-service.js";
 import {
   CANDIDATE_DRAFTS_SCHEMA,
-  MEMORY_QUESTIONS_SCHEMA,
+  MEMORY_INTERVIEW_PLAN_SCHEMA,
+  MEMORY_INTERVIEW_STEP_SCHEMA,
   parseCandidateDrafts,
-  parseMemoryQuestions,
+  parseMemoryInterviewPlan,
+  parseMemoryInterviewStep,
   renderCandidatePrompt,
-  renderMemoryQuestionsPrompt,
+  renderMemoryInterviewPlanPrompt,
+  renderMemoryInterviewStepPrompt,
   renderMemorySynthesisPrompt,
   type CandidateGeneratorInput,
   type CandidateGeneratorPort,
+  type MemoryInterviewPlan,
+  type MemoryInterviewStep,
 } from "./candidates.js";
 import type {
   CandidateDraft,
-  MemoryInterviewAnswer,
-  MemoryInterviewQuestion,
+  MemoryInterviewOutlineItem,
+  MemoryInterviewTurn,
   ProjectOverview,
 } from "../shared/ipc.js";
 
@@ -37,22 +42,42 @@ export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
     ));
   }
 
-  async askQuestions(
+  async planInterview(
     input: CandidateGeneratorInput & { overview: ProjectOverview },
-  ): Promise<MemoryInterviewQuestion[]> {
-    if (input.sources.length === 0) return [];
-    return parseMemoryQuestions(await this.runStructuredPrompt(
+  ): Promise<MemoryInterviewPlan> {
+    if (input.sources.length === 0) return { opening: "There are no project sources to clarify.", outline: [], firstQuestion: null };
+    return parseMemoryInterviewPlan(await this.runStructuredPrompt(
       input,
-      renderMemoryQuestionsPrompt(input),
-      `ctx project interview: ${input.task.title}`,
-      MEMORY_QUESTIONS_SCHEMA,
+      renderMemoryInterviewPlanPrompt(input),
+      `ctx kickoff plan: ${input.task.title}`,
+      MEMORY_INTERVIEW_PLAN_SCHEMA,
     ));
+  }
+
+  async continueInterview(input: CandidateGeneratorInput & {
+    overview: ProjectOverview;
+    outline: MemoryInterviewOutlineItem[];
+    turns: MemoryInterviewTurn[];
+  }): Promise<MemoryInterviewStep> {
+    if (input.turns.length === 0) return { decision: "finish", question: null };
+    const raw = await this.runStructuredPrompt(
+      input,
+      renderMemoryInterviewStepPrompt(input),
+      `ctx kickoff turn: ${input.task.title}`,
+      MEMORY_INTERVIEW_STEP_SCHEMA,
+    );
+    return parseMemoryInterviewStep(
+      raw,
+      input.outline,
+      new Set(input.turns.map((turn) => turn.question.toLocaleLowerCase().replace(/\s+/g, " "))),
+      new Set(input.turns.map((turn) => turn.topicId)),
+    );
   }
 
   async synthesize(input: CandidateGeneratorInput & {
     overview: ProjectOverview;
-    questions: MemoryInterviewQuestion[];
-    answers: MemoryInterviewAnswer[];
+    outline: MemoryInterviewOutlineItem[];
+    turns: MemoryInterviewTurn[];
   }): Promise<CandidateDraft[]> {
     if (input.sources.length === 0) return [];
     return parseCandidateDrafts(await this.runStructuredPrompt(

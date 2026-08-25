@@ -13,6 +13,7 @@ export const DESKTOP_IPC = {
   updateTaskModel: "ctx-desktop:task:update-model",
   discoverSources: "ctx-desktop:task:discover-sources",
   startMemoryInterview: "ctx-desktop:task:start-memory-interview",
+  answerMemoryInterview: "ctx-desktop:task:answer-memory-interview",
   completeMemoryInterview: "ctx-desktop:task:complete-memory-interview",
   generateCandidates: "ctx-desktop:task:generate-candidates",
   listCandidates: "ctx-desktop:task:list-candidates",
@@ -75,6 +76,7 @@ export interface DesktopApi {
   updateTaskModel(input: UpdateTaskModelInput): Promise<TaskRecord>;
   discoverSources(taskId: string): Promise<SourceInventory>;
   startMemoryInterview(input: StartMemoryInterviewInput): Promise<MemoryInterview>;
+  answerMemoryInterview(input: AnswerMemoryInterviewInput): Promise<MemoryInterview>;
   completeMemoryInterview(input: CompleteMemoryInterviewInput): Promise<CandidateGenerationResult>;
   generateCandidates(input: GenerateCandidatesInput): Promise<CandidateGenerationResult>;
   listCandidates(taskId: string): Promise<CandidateRecord[]>;
@@ -196,6 +198,7 @@ export type SourceKind =
   | "design_doc"
   | "readme"
   | "contributing"
+  | "kickoff_meeting"
   | "user_selected";
 
 export interface SourceInventoryItem {
@@ -237,8 +240,21 @@ export interface ProjectOverview {
 
 export interface MemoryInterviewQuestion {
   id: string;
+  topicId: string;
   question: string;
   why: string;
+  kind: "topic" | "follow_up";
+}
+
+export interface MemoryInterviewOutlineItem {
+  id: string;
+  title: string;
+  uncertainty: string;
+  why: string;
+}
+
+export interface MemoryInterviewTurn extends MemoryInterviewQuestion {
+  answer: string | null;
 }
 
 export interface MemoryInterview {
@@ -246,11 +262,16 @@ export interface MemoryInterview {
   inventoryHash: string;
   previewToken: string;
   overview: ProjectOverview;
-  questions: MemoryInterviewQuestion[];
+  opening: string;
+  outline: MemoryInterviewOutlineItem[];
+  turns: MemoryInterviewTurn[];
+  status: "asking" | "ready_to_synthesize";
+  maxTurns: number;
 }
 
 export interface StartMemoryInterviewInput extends GenerateCandidatesInput {
   model?: OpenCodeModelRef | null;
+  locale?: string;
 }
 
 export interface MemoryInterviewAnswer {
@@ -258,8 +279,9 @@ export interface MemoryInterviewAnswer {
   answer: string;
 }
 
+export interface AnswerMemoryInterviewInput extends GenerateCandidatesInput, MemoryInterviewAnswer {}
+
 export interface CompleteMemoryInterviewInput extends GenerateCandidatesInput {
-  answers: MemoryInterviewAnswer[];
 }
 
 export type CandidateDecision = "pending" | "protected" | "task_only" | "ignored";

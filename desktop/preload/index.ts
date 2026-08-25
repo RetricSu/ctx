@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import {
+  type AnswerMemoryInterviewInput,
   DESKTOP_IPC,
   type CreateTaskInput,
   type CompleteMemoryInterviewInput,
@@ -27,6 +28,7 @@ const api: DesktopApi = Object.freeze({
   updateTaskModel: (input: UpdateTaskModelInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskModel, input),
   discoverSources: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.discoverSources, taskId),
   startMemoryInterview: (input: StartMemoryInterviewInput) => ipcRenderer.invoke(DESKTOP_IPC.startMemoryInterview, input),
+  answerMemoryInterview: (input: AnswerMemoryInterviewInput) => ipcRenderer.invoke(DESKTOP_IPC.answerMemoryInterview, input),
   completeMemoryInterview: (input: CompleteMemoryInterviewInput) => ipcRenderer.invoke(DESKTOP_IPC.completeMemoryInterview, input),
   generateCandidates: (input: GenerateCandidatesInput) => ipcRenderer.invoke(DESKTOP_IPC.generateCandidates, input),
   listCandidates: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.listCandidates, taskId),
