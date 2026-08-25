@@ -5,12 +5,19 @@ export const DESKTOP_IPC = {
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectSpeech: "ctx-desktop:speech:inspect",
   transcribeSpeech: "ctx-desktop:speech:transcribe",
+  synthesizeSpeech: "ctx-desktop:speech:synthesize",
   chooseProject: "ctx-desktop:project:choose",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
   updateTaskModel: "ctx-desktop:task:update-model",
+  updateTaskAccessMode: "ctx-desktop:task:update-access-mode",
+  discoverProjectSources: "ctx-desktop:project:discover-sources",
+  startProjectMemoryInterview: "ctx-desktop:project:start-memory-interview",
+  answerProjectMemoryInterview: "ctx-desktop:project:answer-memory-interview",
+  completeProjectMemoryInterview: "ctx-desktop:project:complete-memory-interview",
+  listProjectCandidates: "ctx-desktop:project:list-candidates",
   discoverSources: "ctx-desktop:task:discover-sources",
   startMemoryInterview: "ctx-desktop:task:start-memory-interview",
   answerMemoryInterview: "ctx-desktop:task:answer-memory-interview",
@@ -63,17 +70,36 @@ export interface SpeechTranscription {
   model: string | null;
 }
 
+export interface SynthesizeSpeechInput {
+  text: string;
+  language?: string;
+}
+
+export interface SpeechSynthesis {
+  audio: Uint8Array;
+  mimeType: "audio/wav";
+  provider: string;
+  model: string;
+}
+
 export interface DesktopApi {
   inspectRuntime(): Promise<RuntimeInspection>;
   listRuntimeModels(repoId: string): Promise<OpenCodeModelCatalog>;
   inspectSpeech(): Promise<SpeechInspection>;
   transcribeSpeech(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
+  synthesizeSpeech(input: SynthesizeSpeechInput): Promise<SpeechSynthesis>;
   chooseProject(): Promise<ProjectSelectionResult>;
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
   updateTaskModel(input: UpdateTaskModelInput): Promise<TaskRecord>;
+  updateTaskAccessMode(input: UpdateTaskAccessModeInput): Promise<TaskRecord>;
+  discoverProjectSources(repoId: string): Promise<SourceInventory>;
+  startProjectMemoryInterview(input: StartProjectMemoryInterviewInput): Promise<MemoryInterview>;
+  answerProjectMemoryInterview(input: AnswerProjectMemoryInterviewInput): Promise<MemoryInterview>;
+  completeProjectMemoryInterview(input: CompleteProjectMemoryInterviewInput): Promise<CandidateGenerationResult>;
+  listProjectCandidates(repoId: string): Promise<CandidateRecord[]>;
   discoverSources(taskId: string): Promise<SourceInventory>;
   startMemoryInterview(input: StartMemoryInterviewInput): Promise<MemoryInterview>;
   answerMemoryInterview(input: AnswerMemoryInterviewInput): Promise<MemoryInterview>;
@@ -121,6 +147,7 @@ export type TaskStatus =
   | "accepted"
   | "abandoned";
 export type CtxInitState = "not_needed" | "pending" | "initialized";
+export type TaskAccessMode = "ask" | "auto" | "full";
 
 export interface ProjectPreflight {
   repoId: string;
@@ -153,6 +180,7 @@ export interface TaskRecord {
   title: string;
   checkCommand: string;
   model?: OpenCodeModelRef | null;
+  accessMode?: TaskAccessMode;
   status: TaskStatus;
   ctxInit: CtxInitState;
   branchName: string;
@@ -168,11 +196,17 @@ export interface CreateTaskInput {
   title: string;
   checkCommand?: string;
   model?: OpenCodeModelRef | null;
+  accessMode?: TaskAccessMode;
 }
 
 export interface UpdateTaskModelInput {
   taskId: string;
   model: OpenCodeModelRef | null;
+}
+
+export interface UpdateTaskAccessModeInput {
+  taskId: string;
+  accessMode: TaskAccessMode;
 }
 
 export interface CtxInitPreviewFile {
@@ -196,6 +230,8 @@ export type SourceKind =
   | "rfc"
   | "architecture"
   | "design_doc"
+  | "project_manifest"
+  | "architecture_code"
   | "readme"
   | "contributing"
   | "kickoff_meeting"
@@ -213,7 +249,8 @@ export interface SourceInventoryItem {
 }
 
 export interface SourceInventory {
-  taskId: string;
+  repoId: string;
+  taskId: string | null;
   worktreePath: string;
   inventoryHash: string;
   previewToken: string;
@@ -258,7 +295,8 @@ export interface MemoryInterviewTurn extends MemoryInterviewQuestion {
 }
 
 export interface MemoryInterview {
-  taskId: string;
+  repoId: string;
+  taskId: string | null;
   inventoryHash: string;
   previewToken: string;
   overview: ProjectOverview;
@@ -284,6 +322,21 @@ export interface AnswerMemoryInterviewInput extends GenerateCandidatesInput, Mem
 export interface CompleteMemoryInterviewInput extends GenerateCandidatesInput {
 }
 
+export interface ProjectMemoryInput {
+  repoId: string;
+  inventoryHash: string;
+  previewToken: string;
+}
+
+export interface StartProjectMemoryInterviewInput extends ProjectMemoryInput {
+  model?: OpenCodeModelRef | null;
+  locale?: string;
+}
+
+export interface AnswerProjectMemoryInterviewInput extends ProjectMemoryInput, MemoryInterviewAnswer {}
+
+export interface CompleteProjectMemoryInterviewInput extends ProjectMemoryInput {}
+
 export type CandidateDecision = "pending" | "protected" | "task_only" | "ignored";
 
 export interface CandidateEvidence {
@@ -305,7 +358,8 @@ export interface CandidateDraft {
 
 export interface CandidateRecord extends CandidateDraft {
   id: string;
-  taskId: string;
+  repoId: string;
+  taskId: string | null;
   inventoryHash: string;
   inventorySources: Array<{ path: string; sha256: string }>;
   decision: CandidateDecision;
@@ -316,7 +370,8 @@ export interface CandidateRecord extends CandidateDraft {
 }
 
 export interface CandidateGenerationResult {
-  taskId: string;
+  repoId: string;
+  taskId: string | null;
   sourceCount: number;
   candidates: CandidateRecord[];
   rejected: Array<{ claim: string | null; issue: string }>;

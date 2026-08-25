@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  KokoroSpeechProvider,
+  LOCAL_KOKORO_MODEL,
   LocalSpeechService,
   TransformersJsSpeechProvider,
   WhisperCppHttpProvider,
@@ -86,4 +88,42 @@ test("default local provider resolves worker transcription without exposing mode
   assert.equal(inspection.model, "onnx-community/whisper-base");
   assert.equal(result.text, "本地转写完成");
   await provider.stop();
+});
+
+test("Kokoro provider returns locally generated WAV audio through the shared speech worker", async () => {
+  const requests: Array<{ id: number; type: string; text?: string; language?: string }> = [];
+  const listeners: Partial<Record<"message" | "error" | "exit", (value: unknown) => void>> = {};
+  const fakeWorker = {
+    postMessage(request: { id: number; type: string; text?: string; language?: string }): void {
+      requests.push(request);
+      const wav = new TextEncoder().encode("RIFFlocal-wave").buffer;
+      queueMicrotask(() => listeners.message?.({ id: request.id, audio: wav, mimeType: "audio/wav" }));
+    },
+    on(event: "message" | "error" | "exit", listener: (value: unknown) => void) {
+      listeners[event] = listener;
+      return this;
+    },
+    async terminate(): Promise<number> { return 0; },
+  };
+  const workerProvider = new TransformersJsSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/app/speech-models",
+    createWorker: () => fakeWorker as never,
+  });
+  const service = new LocalSpeechService(workerProvider, new KokoroSpeechProvider(workerProvider));
+
+  const result = await service.synthesize("先确认项目目标。", "zh-CN");
+
+  assert.deepEqual(requests, [{
+    id: 1,
+    type: "synthesize",
+    text: "先确认项目目标。",
+    cacheDir: "/app/speech-models",
+    language: "zh-CN",
+  }]);
+  assert.equal(result.mimeType, "audio/wav");
+  assert.equal(result.provider, "sherpa-onnx");
+  assert.equal(result.model, LOCAL_KOKORO_MODEL);
+  assert.equal(new TextDecoder().decode(result.audio).startsWith("RIFF"), true);
+  await service.stop();
 });

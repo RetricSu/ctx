@@ -65,6 +65,7 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
     title: "Run task",
     checkCommand: "pnpm test",
     model: { providerId: "openai", modelId: "gpt-5" },
+    accessMode: "auto",
   });
   const fake = new FakeOpenCodeRun();
   const events: OpenCodeServiceEvent[] = [];
@@ -75,7 +76,7 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   const result = await runService.runTask(task.id);
 
   assert.equal(result.sessionId, "session-run");
-  assert.deepEqual(fake.starts, [{ cwd: task.worktreePath, mode: "implementation" }]);
+  assert.deepEqual(fake.starts, [{ cwd: task.worktreePath, mode: "implementation", accessMode: "auto" }]);
   assert.equal(fake.prompts[0]?.sessionId, "session-run");
   assert.equal(fake.prompts[0]?.prompt.includes("Accepted ctx claims"), true);
   assert.deepEqual(fake.prompts[0]?.model, { providerId: "openai", modelId: "gpt-5" });

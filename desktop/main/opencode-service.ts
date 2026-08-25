@@ -15,6 +15,7 @@ import {
   type OpenCodeModelRef,
   type RuntimeInspection,
 } from "../shared/ipc.js";
+import type { TaskAccessMode } from "../shared/ipc.js";
 
 const execFileAsync = promisify(execFile);
 const LOOPBACK_HOST = "127.0.0.1";
@@ -121,6 +122,7 @@ export interface OpenCodeServiceOptions {
 export interface StartOptions {
   cwd: string;
   mode: OpenCodeMode;
+  accessMode?: TaskAccessMode;
 }
 
 export class OpenCodeService {
@@ -145,7 +147,7 @@ export class OpenCodeService {
   constructor(options: OpenCodeServiceOptions = {}) {
     this.binaryPath = options.binaryPath ?? "opencode";
     this.expectedVersion = options.expectedVersion ?? EXPECTED_OPENCODE_VERSION;
-    this.startupTimeoutMs = options.startupTimeoutMs ?? 15_000;
+    this.startupTimeoutMs = options.startupTimeoutMs ?? 45_000;
     this.shutdownTimeoutMs = options.shutdownTimeoutMs ?? 3_000;
     this.dependencies = { ...defaultDependencies, ...options.dependencies };
   }
@@ -210,7 +212,7 @@ export class OpenCodeService {
       );
       const password = this.dependencies.randomPassword();
       const baseUrl = `http://${LOOPBACK_HOST}:${port}`;
-      const config = permissionConfig(options.mode);
+      const config = permissionConfig(options.mode, options.accessMode ?? "ask");
       const serveArgs = [
         "serve",
         ...(options.mode === "candidate" ? ["--pure"] : []),
@@ -234,8 +236,7 @@ export class OpenCodeService {
         },
       );
       this.child = child;
-      child.stdout.resume();
-      child.stderr.resume();
+      const startupOutput = captureStartupOutput(child);
       child.once("error", (error) => this.handleChildError(error));
       child.on("exit", (code, signal) => this.handleChildExit(code, signal));
 
@@ -248,7 +249,7 @@ export class OpenCodeService {
       this.client = client;
 
       await this.awaitStart(
-        this.waitForHealth(client, child),
+        this.waitForHealth(client, child, startupOutput),
         generation,
         startAbort.signal,
       );
@@ -419,6 +420,7 @@ export class OpenCodeService {
   private async waitForHealth(
     client: OpenCodeClientPort,
     child: ChildProcessPort,
+    startupOutput: () => string,
   ): Promise<void> {
     const deadline = this.dependencies.now() + this.startupTimeoutMs;
     let lastError: unknown;
@@ -442,8 +444,9 @@ export class OpenCodeService {
       }
     }
 
-    const detail = lastError instanceof Error ? ` ${lastError.message}` : "";
-    throw new Error(`OpenCode server did not become healthy in time.${detail}`);
+    const detail = lastError instanceof Error ? ` Last health error: ${lastError.message}.` : "";
+    const output = startupOutput();
+    throw new Error(`OpenCode server did not become healthy within ${Math.round(this.startupTimeoutMs / 1_000)} seconds.${detail}${output ? ` Startup output: ${output}` : ""}`);
   }
 
   private async consumeEvents(
@@ -548,7 +551,7 @@ export async function inspectOpenCodeInstallation(
   }
 }
 
-function permissionConfig(mode: OpenCodeMode): Record<string, unknown> {
+function permissionConfig(mode: OpenCodeMode, accessMode: TaskAccessMode): Record<string, unknown> {
   if (mode === "candidate") {
     return {
       permission: {
@@ -572,12 +575,24 @@ function permissionConfig(mode: OpenCodeMode): Record<string, unknown> {
     };
   }
 
+  if (accessMode === "full") return { permission: "allow" };
+  if (accessMode === "auto") {
+    return {
+      permission: {
+        "*": "allow",
+        external_directory: "ask",
+        doom_loop: "ask",
+      },
+    };
+  }
   return {
     permission: {
-      edit: "allow",
-      bash: "ask",
-      task: "deny",
-      external_directory: "deny",
+      "*": "ask",
+      read: "allow",
+      glob: "allow",
+      grep: "allow",
+      list: "allow",
+      lsp: "allow",
     },
   };
 }
@@ -725,6 +740,19 @@ function spawnOpenCodeServer(
     env: options.env,
     stdio: ["pipe", "pipe", "pipe"],
   });
+}
+
+function captureStartupOutput(child: ChildProcessPort): () => string {
+  let output = "";
+  const append = (label: string) => (chunk: unknown) => {
+    const text = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
+    output = `${output}${output ? " " : ""}${label}: ${text}`.replace(/\s+/g, " ").trim().slice(-2_000);
+  };
+  child.stdout.on("data", append("stdout"));
+  child.stderr.on("data", append("stderr"));
+  child.stdout.resume();
+  child.stderr.resume();
+  return () => output;
 }
 
 function waitForExit(child: ChildProcessPort): Promise<void> {

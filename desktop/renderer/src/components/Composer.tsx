@@ -1,6 +1,7 @@
+import { useRef } from "react";
 import type { KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, ChevronDown, Folder, GitBranch, Laptop, LoaderCircle, Mic, Plus, ShieldCheck, Square } from "lucide-react";
-import type { OpenCodeModelOption } from "../../../shared/ipc.js";
+import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square } from "lucide-react";
+import type { OpenCodeModelOption, TaskAccessMode } from "../../../shared/ipc.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
 
 interface ComposerProps {
@@ -11,9 +12,8 @@ interface ComposerProps {
   disabled?: boolean;
   busy?: boolean;
   canStop?: boolean;
-  memoryState: "unavailable" | "optional" | "active" | "attention";
-  memorySelected?: boolean;
-  memoryDisabled?: boolean;
+  accessMode: TaskAccessMode;
+  accessDisabled?: boolean;
   selectedModelKey: string;
   modelOptions: OpenCodeModelOption[];
   modelDisabled?: boolean;
@@ -24,7 +24,7 @@ interface ComposerProps {
   onSubmit(): void;
   onStop(): void;
   onOpenProject(): void;
-  onMemoryClick(): void;
+  onAccessModeChange(value: TaskAccessMode): void;
   onModelChange(value: string): void;
   onVoiceClick(): void;
 }
@@ -32,6 +32,7 @@ interface ComposerProps {
 const DEFAULT_MODEL_KEY = "__opencode_default__";
 
 export function Composer(props: ComposerProps): ReactElement {
+  const accessMenuRef = useRef<HTMLDetailsElement>(null);
   const groups = groupModelsByProvider(props.modelOptions);
   const canSubmit = !props.disabled && !props.busy && props.voiceStatus === "idle" && props.value.trim() !== "";
   const showStop = Boolean(props.canStop && props.value.trim() === "");
@@ -64,15 +65,36 @@ export function Composer(props: ComposerProps): ReactElement {
             <button className="composer-icon-button" type="button" onClick={props.onOpenProject} aria-label="Open another project">
               <Plus size={20} />
             </button>
-            <button
-              className={`memory-toggle state-${props.memoryState}${props.memorySelected ? " is-selected" : ""}`}
-              type="button"
-              onClick={props.onMemoryClick}
-              disabled={props.memoryState === "unavailable" || props.memoryDisabled}
-            >
-              <ShieldCheck size={17} />
-              <span>{memoryLabel(props.memoryState)}</span>
-            </button>
+            <details className={`access-picker access-${props.accessMode}${props.accessDisabled ? " is-disabled" : ""}`} ref={accessMenuRef}>
+              <summary
+                aria-label="OpenCode access permissions"
+                onClick={(event) => { if (props.accessDisabled) event.preventDefault(); }}
+              >
+                {accessIcon(props.accessMode)}
+                <span>{accessLabel(props.accessMode)}</span>
+                <ChevronDown size={14} />
+              </summary>
+              <div className="access-menu" role="menu" aria-label="How should OpenCode actions be approved?">
+                <div className="access-menu-heading">How should OpenCode actions be approved?</div>
+                {ACCESS_OPTIONS.map((option) => (
+                  <button
+                    className={option.value === props.accessMode ? "is-selected" : ""}
+                    key={option.value}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={option.value === props.accessMode}
+                    onClick={() => {
+                      props.onAccessModeChange(option.value);
+                      accessMenuRef.current?.removeAttribute("open");
+                    }}
+                  >
+                    {accessIcon(option.value)}
+                    <span><strong>{option.label}</strong><small>{option.detail}</small></span>
+                    {option.value === props.accessMode ? <Check size={17} /> : null}
+                  </button>
+                ))}
+              </div>
+            </details>
           </div>
 
           <div className="composer-toolbar-right">
@@ -130,11 +152,20 @@ export function Composer(props: ComposerProps): ReactElement {
   );
 }
 
-function memoryLabel(state: ComposerProps["memoryState"]): string {
-  if (state === "active") return "ctx memory on";
-  if (state === "attention") return "ctx attention";
-  if (state === "optional") return "Project kickoff";
-  return "ctx unavailable";
+const ACCESS_OPTIONS: Array<{ value: TaskAccessMode; label: string; detail: string }> = [
+  { value: "ask", label: "Ask for approval", detail: "Ask before edits, commands, internet, and external files" },
+  { value: "auto", label: "Approve for me", detail: "Allow project work; ask for external files or unsafe loops" },
+  { value: "full", label: "Full access", detail: "Unrestricted access to the internet and any file" },
+];
+
+function accessLabel(mode: TaskAccessMode): string {
+  return ACCESS_OPTIONS.find((option) => option.value === mode)?.label ?? "Ask for approval";
+}
+
+function accessIcon(mode: TaskAccessMode): ReactElement {
+  if (mode === "ask") return <Hand size={17} />;
+  if (mode === "auto") return <Shield size={17} />;
+  return <ShieldAlert size={17} />;
 }
 
 function modelKey(model: Pick<OpenCodeModelOption, "providerId" | "modelId">): string {

@@ -3,15 +3,20 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import {
   DESKTOP_IPC,
+  type AnswerProjectMemoryInterviewInput,
   type AnswerMemoryInterviewInput,
   type CreateTaskInput,
   type CompleteMemoryInterviewInput,
+  type CompleteProjectMemoryInterviewInput,
   type GenerateCandidatesInput,
   type StartMemoryInterviewInput,
+  type StartProjectMemoryInterviewInput,
+  type SynthesizeSpeechInput,
   type TaskFollowupInput,
   type TaskPermissionResponseInput,
   type TranscribeSpeechInput,
   type UpdateTaskModelInput,
+  type UpdateTaskAccessModeInput,
   type VerifyImpactedClaimInput,
 } from "../shared/ipc.js";
 import { inspectOpenCodeInstallation } from "./opencode-service.js";
@@ -49,6 +54,12 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.transcribeSpeech, async (event, input: unknown) => {
     assertTrustedSender(event);
     return speechService.transcribe(assertTranscribeSpeechInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.synthesizeSpeech, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertSynthesizeSpeechInput(input);
+    return speechService.synthesize(parsed.text, parsed.language);
   });
 
   ipcMain.handle(DESKTOP_IPC.chooseProject, async (event) => {
@@ -90,6 +101,58 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.updateTaskModel, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.updateTaskModel(assertUpdateTaskModelInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateTaskAccessMode, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertUpdateTaskAccessModeInput(input);
+    return projectService.setTaskAccessMode(parsed.taskId, parsed.accessMode);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.discoverProjectSources, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    return projectService.discoverProjectSources(repoId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.startProjectMemoryInterview, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertStartProjectMemoryInterviewInput(input);
+    return projectService.startProjectMemoryInterview(
+      parsed.repoId,
+      parsed.inventoryHash,
+      parsed.previewToken,
+      parsed.model ?? null,
+      parsed.locale ?? "en-US",
+    );
+  });
+
+  ipcMain.handle(DESKTOP_IPC.answerProjectMemoryInterview, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertAnswerProjectMemoryInterviewInput(input);
+    return projectService.answerProjectMemoryInterview(
+      parsed.repoId,
+      parsed.inventoryHash,
+      parsed.previewToken,
+      parsed.questionId,
+      parsed.answer,
+    );
+  });
+
+  ipcMain.handle(DESKTOP_IPC.completeProjectMemoryInterview, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertCompleteProjectMemoryInterviewInput(input);
+    return projectService.completeProjectMemoryInterview(
+      parsed.repoId,
+      parsed.inventoryHash,
+      parsed.previewToken,
+    );
+  });
+
+  ipcMain.handle(DESKTOP_IPC.listProjectCandidates, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    return projectService.listProjectCandidates(repoId);
   });
 
   ipcMain.handle(DESKTOP_IPC.discoverSources, async (event, taskId: unknown) => {
@@ -234,7 +297,16 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
     repoId: input.repoId,
     title: input.title,
     model: assertOptionalModelRef(input.model),
+    accessMode: assertTaskAccessMode(input.accessMode),
   };
+}
+
+function assertTaskAccessMode(value: unknown): NonNullable<CreateTaskInput["accessMode"]> {
+  if (value === undefined) return "ask";
+  if (value !== "ask" && value !== "auto" && value !== "full") {
+    throw new Error("accessMode must be ask, auto, or full.");
+  }
+  return value;
 }
 
 function assertOptionalModelRef(value: unknown): NonNullable<CreateTaskInput["model"]> | null {
@@ -267,6 +339,15 @@ function assertUpdateTaskModelInput(value: unknown): UpdateTaskModelInput {
   return { taskId: input.taskId, model: assertOptionalModelRef(input.model) };
 }
 
+function assertUpdateTaskAccessModeInput(value: unknown): UpdateTaskAccessModeInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task access input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  return { taskId: input.taskId, accessMode: assertTaskAccessMode(input.accessMode) ?? "ask" };
+}
+
 function assertTranscribeSpeechInput(value: unknown): TranscribeSpeechInput {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error("Speech transcription input must be an object.");
@@ -283,6 +364,23 @@ function assertTranscribeSpeechInput(value: unknown): TranscribeSpeechInput {
     audio: input.audio,
     mimeType: input.mimeType,
     ...(typeof input.language === "string" ? { language: input.language.slice(0, 24) } : {}),
+  };
+}
+
+function assertSynthesizeSpeechInput(value: unknown): SynthesizeSpeechInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Speech synthesis input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.text, "text");
+  const text = input.text.trim();
+  if (text.length > 1_200) throw new Error("Speech synthesis text exceeds the 1,200 character limit.");
+  if (input.language !== undefined && typeof input.language !== "string") {
+    throw new Error("language must be a string when provided.");
+  }
+  return {
+    text,
+    ...(typeof input.language === "string" ? { language: input.language.trim().slice(0, 24) } : {}),
   };
 }
 
@@ -319,6 +417,45 @@ function assertAnswerMemoryInterviewInput(value: unknown): AnswerMemoryInterview
   if (typeof input.answer !== "string") throw new Error("answer must be a string.");
   if (input.answer.length > 4_000) throw new Error("answer is too long.");
   return { ...base, questionId: input.questionId, answer: input.answer };
+}
+
+function assertProjectMemoryInput(value: unknown): {
+  repoId: string;
+  inventoryHash: string;
+  previewToken: string;
+} {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Project kickoff input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  assertString(input.inventoryHash, "inventoryHash");
+  assertString(input.previewToken, "previewToken");
+  return { repoId: input.repoId, inventoryHash: input.inventoryHash, previewToken: input.previewToken };
+}
+
+function assertStartProjectMemoryInterviewInput(value: unknown): StartProjectMemoryInterviewInput {
+  const base = assertProjectMemoryInput(value);
+  const input = value as Record<string, unknown>;
+  if (input.locale !== undefined && typeof input.locale !== "string") throw new Error("locale must be a string when provided.");
+  return {
+    ...base,
+    model: assertOptionalModelRef(input.model),
+    ...(typeof input.locale === "string" ? { locale: input.locale.trim().slice(0, 32) } : {}),
+  };
+}
+
+function assertAnswerProjectMemoryInterviewInput(value: unknown): AnswerProjectMemoryInterviewInput {
+  const base = assertProjectMemoryInput(value);
+  const input = value as Record<string, unknown>;
+  assertString(input.questionId, "questionId");
+  if (typeof input.answer !== "string") throw new Error("answer must be a string.");
+  if (input.answer.length > 4_000) throw new Error("answer is too long.");
+  return { ...base, questionId: input.questionId, answer: input.answer };
+}
+
+function assertCompleteProjectMemoryInterviewInput(value: unknown): CompleteProjectMemoryInterviewInput {
+  return assertProjectMemoryInput(value);
 }
 
 function assertTaskPermissionResponseInput(value: unknown): TaskPermissionResponseInput {

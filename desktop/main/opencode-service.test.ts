@@ -293,10 +293,12 @@ test("starts official serve mode with loopback auth and implementation permissio
 
   const config = JSON.parse(String(spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
   assert.deepEqual(config.permission, {
-    edit: "allow",
-    bash: "ask",
-    task: "deny",
-    external_directory: "deny",
+    "*": "ask",
+    read: "allow",
+    glob: "allow",
+    grep: "allow",
+    list: "allow",
+    lsp: "allow",
   });
   assert.deepEqual(clientOptions[0], {
     baseUrl: "http://127.0.0.1:41025",
@@ -310,6 +312,24 @@ test("starts official serve mode with loopback auth and implementation permissio
   assert.equal(client.disposed, true);
   assert.deepEqual(child.killedWith, ["SIGTERM"]);
   assert.equal(service.status, "stopped");
+});
+
+test("maps auto and full conversation access to OpenCode permissions", async () => {
+  const automatic = createHarness();
+  await automatic.service.start({ cwd: process.cwd(), mode: "implementation", accessMode: "auto" });
+  const automaticConfig = JSON.parse(String(automatic.spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
+  assert.deepEqual(automaticConfig.permission, {
+    "*": "allow",
+    external_directory: "ask",
+    doom_loop: "ask",
+  });
+  await automatic.service.stop();
+
+  const full = createHarness();
+  await full.service.start({ cwd: process.cwd(), mode: "implementation", accessMode: "full" });
+  const fullConfig = JSON.parse(String(full.spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
+  assert.equal(fullConfig.permission, "allow");
+  await full.service.stop();
 });
 
 test("candidate mode denies mutating and broad-access permissions", async () => {

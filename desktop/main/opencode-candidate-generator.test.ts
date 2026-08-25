@@ -16,6 +16,8 @@ class FakeOpenCodeForCandidates {
   constructor(
     private readonly crashInsteadOfCompleting = false,
     private readonly rejectStructuredOutput = false,
+    private readonly promptDelayMs = 0,
+    private readonly activityEveryMs = 0,
   ) {}
 
   subscribe(listener: (event: OpenCodeServiceEvent) => void): () => void {
@@ -58,6 +60,7 @@ class FakeOpenCodeForCandidates {
       });
       throw new OpenCodeStructuredOutputError("tool_choice required is incompatible with thinking");
     }
+    await this.delayWithActivity(sessionId);
     const properties = schema.properties as Record<string, unknown> | undefined;
     if (properties?.opening) {
       return {
@@ -128,6 +131,18 @@ class FakeOpenCodeForCandidates {
   private emit(event: OpenCodeServiceEvent): void {
     for (const listener of this.listeners) listener(event);
   }
+
+  private async delayWithActivity(sessionId: string): Promise<void> {
+    if (this.promptDelayMs <= 0) return;
+    const interval = this.activityEveryMs > 0
+      ? setInterval(() => this.emit({ kind: "session-status", sessionId, status: "working" }), this.activityEveryMs)
+      : null;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, this.promptDelayMs));
+    } finally {
+      if (interval) clearInterval(interval);
+    }
+  }
 }
 
 test("OpenCode candidate generator uses native structured output with a final-text fallback", async () => {
@@ -149,6 +164,7 @@ test("OpenCode candidate generator uses native structured output with a final-te
     model: { providerId: "openai", modelId: "gpt-5" },
   };
   const inventory: SourceInventory = {
+    repoId: task.repoId,
     taskId: task.id,
     worktreePath: task.worktreePath,
     inventoryHash: sha256Text(JSON.stringify([{ path: "AGENTS.md", sha256: sha256Text("# Rules\nNever auto-verify claims.\n") }])),
@@ -200,7 +216,7 @@ test("OpenCode candidate generator uses native structured output with a final-te
     task,
     inventory,
     sources: [{ ...inventory.sources[0]!, content: "# Rules\nNever auto-verify claims.\n" }],
-    overview: { entries: ["AGENTS.md"], sourceCount: 1, excerptChars: 39, limits: { maxSources: 10, maxExcerptCharsPerSource: 2_400, maxQuestions: 8 } },
+    overview: { entries: ["AGENTS.md"], sourceCount: 1, excerptChars: 39, limits: { maxSources: 10, maxExcerptCharsPerSource: 2_400, maxQuestions: 6 } },
   };
   const plan = await interviewGenerator.planInterview(interviewInput);
   assert.equal(plan.outline[0]?.id, "recovery");
@@ -212,6 +228,43 @@ test("OpenCode candidate generator uses native structured output with a final-te
   });
   assert.equal(step.question?.kind, "follow_up");
   assert.equal(step.question?.question, "What must survive restart?");
+  assert.equal(interviewFake.starts.length, 1);
+  assert.equal(interviewFake.stopped, false);
+  assert.doesNotMatch(interviewFake.prompts[1]?.prompt ?? "", /Never auto-verify claims/);
+  const interviewDrafts = await interviewGenerator.synthesize({
+    ...interviewInput,
+    outline: plan.outline,
+    turns: [{ ...plan.firstQuestion!, answer: "The player store." }],
+  });
+  assert.equal(interviewDrafts.length, 1);
+  assert.equal(interviewFake.starts.length, 1);
+  assert.equal(interviewFake.stopped, true);
+
+  const activeSlowProvider = new FakeOpenCodeForCandidates(false, false, 70, 10);
+  const activeSlowDrafts = await new OpenCodeCandidateGenerator(
+    () => activeSlowProvider as unknown as OpenCodeService,
+    25,
+    250,
+  ).generate({
+    task,
+    inventory,
+    sources: [{ ...inventory.sources[0]!, content: "# Rules\nNever auto-verify claims.\n" }],
+  });
+  assert.equal(activeSlowDrafts.length, 1);
+
+  const silentSlowProvider = new FakeOpenCodeForCandidates(false, false, 70);
+  await assert.rejects(
+    new OpenCodeCandidateGenerator(
+      () => silentSlowProvider as unknown as OpenCodeService,
+      20,
+      250,
+    ).generate({
+      task,
+      inventory,
+      sources: [{ ...inventory.sources[0]!, content: "# Rules\nNever auto-verify claims.\n" }],
+    }),
+    /no provider activity for 20 ms/,
+  );
 });
 
 test("OpenCode candidate generator sends K2.7 directly through text mode", async () => {
@@ -238,6 +291,7 @@ test("OpenCode candidate generator sends K2.7 directly through text mode", async
     model,
   };
   const inventory: SourceInventory = {
+    repoId: task.repoId,
     taskId: task.id,
     worktreePath: task.worktreePath,
     inventoryHash: sha256Text(JSON.stringify([{ path: "AGENTS.md", sha256: sha256Text(sourceText) }])),
@@ -290,6 +344,7 @@ test("OpenCode candidate generator fails immediately when its server crashes", a
   };
   const sourceText = "# Rules\nNever auto-verify claims.\n";
   const inventory: SourceInventory = {
+    repoId: task.repoId,
     taskId: task.id,
     worktreePath: task.worktreePath,
     inventoryHash: sha256Text(JSON.stringify([{ path: "AGENTS.md", sha256: sha256Text(sourceText) }])),

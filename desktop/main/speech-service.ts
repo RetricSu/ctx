@@ -1,7 +1,10 @@
+import { access } from "node:fs/promises";
+import path from "node:path";
 import { Worker } from "node:worker_threads";
 import type {
   SpeechCapability,
   SpeechInspection,
+  SpeechSynthesis,
   SpeechTranscription,
   TranscribeSpeechInput,
 } from "../shared/ipc.js";
@@ -9,7 +12,10 @@ import type {
 const DEFAULT_WHISPER_ENDPOINT = "http://127.0.0.1:8080/inference";
 const INSPECTION_TIMEOUT_MS = 1_200;
 const TRANSCRIPTION_TIMEOUT_MS = 120_000;
+const SYNTHESIS_TIMEOUT_MS = 300_000;
 const LOCAL_WHISPER_MODEL = "onnx-community/whisper-base";
+export const LOCAL_KOKORO_MODEL = "sherpa-onnx/kokoro-int8-multi-lang-v1_1";
+const LOCAL_KOKORO_DIRECTORY = "kokoro-int8-multi-lang-v1_1";
 
 export interface SpeechToTextProvider {
   inspect(): Promise<SpeechCapability>;
@@ -19,7 +25,7 @@ export interface SpeechToTextProvider {
 
 export interface TextToSpeechProvider {
   inspect(): Promise<SpeechCapability>;
-  synthesize(text: string): Promise<{ audio: Uint8Array; mimeType: "audio/wav" }>;
+  synthesize(text: string, language?: string): Promise<SpeechSynthesis>;
   stop?(): Promise<void>;
 }
 
@@ -41,6 +47,11 @@ export class LocalSpeechService {
     return this.transcription.transcribe(input);
   }
 
+  synthesize(text: string, language?: string): Promise<SpeechSynthesis> {
+    if (!this.synthesis) throw new Error("Local speech synthesis is not configured.");
+    return this.synthesis.synthesize(text, language);
+  }
+
   async stop(): Promise<void> {
     await Promise.all([
       this.transcription.stop?.(),
@@ -49,7 +60,7 @@ export class LocalSpeechService {
   }
 }
 
-interface SpeechWorkerRequest {
+interface TranscriptionWorkerRequest {
   id: number;
   type: "transcribe";
   audio: ArrayBuffer;
@@ -57,9 +68,21 @@ interface SpeechWorkerRequest {
   language: string;
 }
 
+interface SynthesisWorkerRequest {
+  id: number;
+  type: "synthesize";
+  text: string;
+  cacheDir: string;
+  language: string;
+}
+
+type SpeechWorkerRequest = TranscriptionWorkerRequest | SynthesisWorkerRequest;
+
 interface SpeechWorkerResponse {
   id: number;
   text?: string;
+  audio?: ArrayBuffer;
+  mimeType?: "audio/wav";
   error?: string;
 }
 
@@ -76,6 +99,11 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
   private nextRequestId = 1;
   private readonly pending = new Map<number, {
     resolve(value: SpeechTranscription): void;
+    reject(error: Error): void;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
+  private readonly pendingSynthesis = new Map<number, {
+    resolve(value: SpeechSynthesis): void;
     reject(error: Error): void;
     timer: ReturnType<typeof setTimeout>;
   }>();
@@ -116,6 +144,39 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     });
   }
 
+  async inspectSynthesis(): Promise<SpeechCapability> {
+    const modelPath = path.join(this.options.cacheDir, LOCAL_KOKORO_DIRECTORY, "model.int8.onnx");
+    const installed = await access(modelPath).then(() => true, () => false);
+    return {
+      ready: true,
+      provider: "sherpa-onnx",
+      model: LOCAL_KOKORO_MODEL,
+      detail: installed
+        ? "Local Kokoro Chinese-English speech synthesis is ready and runs offline."
+        : "Kokoro Chinese-English speech synthesis will download about 147 MB on first playback, then run locally and offline.",
+    };
+  }
+
+  synthesize(text: string, language = "auto"): Promise<SpeechSynthesis> {
+    const worker = this.requireWorker();
+    const id = this.nextRequestId++;
+    return new Promise<SpeechSynthesis>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingSynthesis.delete(id);
+        reject(new Error("Local speech synthesis timed out."));
+      }, SYNTHESIS_TIMEOUT_MS);
+      timer.unref?.();
+      this.pendingSynthesis.set(id, { resolve, reject, timer });
+      worker.postMessage({
+        id,
+        type: "synthesize",
+        text,
+        cacheDir: this.options.cacheDir,
+        language: language.trim() || "auto",
+      });
+    });
+  }
+
   async stop(): Promise<void> {
     const worker = this.worker;
     this.worker = null;
@@ -128,6 +189,20 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     const worker = this.options.createWorker?.(this.options.workerPath)
       ?? new Worker(this.options.workerPath);
     worker.on("message", (response) => {
+      const synthesis = this.pendingSynthesis.get(response.id);
+      if (synthesis) {
+        clearTimeout(synthesis.timer);
+        this.pendingSynthesis.delete(response.id);
+        if (response.error) synthesis.reject(new Error(response.error));
+        else if (response.audio && response.mimeType === "audio/wav") synthesis.resolve({
+          audio: new Uint8Array(response.audio),
+          mimeType: response.mimeType,
+          provider: "sherpa-onnx",
+          model: LOCAL_KOKORO_MODEL,
+        });
+        else synthesis.reject(new Error("Local speech synthesis returned no audio."));
+        return;
+      }
       const pending = this.pending.get(response.id);
       if (!pending) return;
       clearTimeout(pending.timer);
@@ -158,6 +233,27 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
       pending.reject(error);
     }
     this.pending.clear();
+    for (const pending of this.pendingSynthesis.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pendingSynthesis.clear();
+  }
+}
+
+export class KokoroSpeechProvider implements TextToSpeechProvider {
+  constructor(private readonly workerProvider: TransformersJsSpeechProvider) {}
+
+  inspect(): Promise<SpeechCapability> {
+    return this.workerProvider.inspectSynthesis();
+  }
+
+  synthesize(text: string, language?: string): Promise<SpeechSynthesis> {
+    return this.workerProvider.synthesize(text, language);
+  }
+
+  stop(): Promise<void> {
+    return this.workerProvider.stop();
   }
 }
 

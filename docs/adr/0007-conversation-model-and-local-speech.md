@@ -40,13 +40,23 @@ provider contracts.
   user-data cache on first use, then inference runs locally and offline.
 - Setting `CTX_STT_ENDPOINT` switches STT to a user-hosted whisper.cpp
   `/inference` endpoint. Only loopback HTTP(S) URLs are accepted.
+- The default TTS provider runs the int8 Chinese-English Kokoro v1.1 model
+  through sherpa-onnx in the same isolated speech worker. Its roughly 147 MB
+  package downloads into the app user-data cache on first playback; subsequent
+  synthesis is local and offline.
+- The worker returns PCM WAV bytes over IPC. The renderer owns only a temporary
+  Blob URL and an `Audio` element, so model loading and native inference remain
+  outside the sandboxed renderer.
+- Kokoro uses the archive's bilingual dictionaries and Chinese phone/date/number
+  FSTs. Synthesis calls sherpa's synchronous API inside the worker to avoid the
+  native async binding's intermittent settlement failure; this cannot block the
+  Electron main thread. External native buffers are disabled because Electron
+  workers cannot safely expose them; the worker transfers its own WAV buffer
+  instead. Derived cached token and Chinese lexicon files repair the archive's
+  missing rhotic-schwa token and invalid question-mark mapping without modifying
+  the downloaded model files.
 - Electron grants only audio media requests from the trusted application
   renderer. Camera and other permissions remain denied.
-
-TTS is intentionally a separate provider capability. ADR 0008 adds opt-in
-kickoff playback through the local operating-system speech service without a
-synthesis IPC. A future fully bundled provider can use sherpa-onnx with the
-bilingual Kokoro model behind the existing synthesis contract.
 
 ## Guided ctx interview
 
@@ -67,8 +77,8 @@ boundary or writes project memory directly.
 
 - Users can change models inside an existing worktree conversation without
   losing session history.
-- Voice input works without a cloud speech API. First use may take longer while
-  the local model downloads.
+- Voice input and playback work without a cloud speech API. Each model's first
+  use may take longer while it downloads and warms up.
 - Speech model files live outside repositories and never enter Git state.
 - Inference failures are isolated from the Electron UI and can be retried without
   restarting the task or OpenCode session.

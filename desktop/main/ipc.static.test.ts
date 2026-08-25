@@ -43,6 +43,8 @@ test("local speech audio stays behind validated size, type, and sender checks", 
   assert.match(ipcSource, /return speechService\.transcribe\(assertTranscribeSpeechInput\(input\)\);/);
   assert.match(ipcSource, /input\.audio\.byteLength > 16 \* 1024 \* 1024/);
   assert.match(ipcSource, /input\.mimeType !== "audio\/wav"/);
+  assert.match(ipcSource, /speechService\.synthesize\(parsed\.text, parsed\.language\)/);
+  assert.match(ipcSource, /text\.length > 1_200/);
 });
 
 test("saved project navigation is exposed through a narrow read-only IPC", () => {

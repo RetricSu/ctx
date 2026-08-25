@@ -27,6 +27,7 @@ const task: TaskRecord = {
   issue: null,
 };
 const inventory: SourceInventory = {
+  repoId: task.repoId,
   taskId: task.id,
   worktreePath: task.worktreePath,
   inventoryHash: "inventory",
@@ -46,7 +47,7 @@ const overview: ProjectOverview = {
   entries: ["AGENTS.md", "src/", "src/player.ts"],
   sourceCount: 1,
   excerptChars: sourceText.length,
-  limits: { maxSources: 10, maxExcerptCharsPerSource: 2_400, maxQuestions: 8 },
+  limits: { maxSources: 10, maxExcerptCharsPerSource: 2_400, maxQuestions: 6 },
 };
 const input = { task, inventory, overview, sources: [{ ...inventory.sources[0]!, content: sourceText }] };
 
@@ -60,7 +61,7 @@ test("kickoff planning is bounded, de-duplicates topics, and emits one opening q
     ],
     next: { decision: "ask", topic_id: "ownership", question: "Who owns playback recovery?", why: "It sets the state boundary." },
   }));
-  assert.equal(plan.outline.length, 5);
+  assert.equal(plan.outline.length, 4);
   assert.equal(plan.outline.filter((topic) => topic.id === "ownership").length, 1);
   assert.equal(plan.firstQuestion?.id, "q1");
   assert.equal(plan.firstQuestion?.topicId, "ownership");
@@ -77,6 +78,9 @@ test("kickoff planning is bounded, de-duplicates topics, and emits one opening q
 test("kickoff prompts expose locale, bounded overview, transcript, and allow a signal-driven claim count", () => {
   const questionPrompt = renderMemoryInterviewPlanPrompt({ ...input, locale: "zh-CN" });
   assert.match(questionPrompt, /single most valuable opening question/);
+  assert.match(questionPrompt, /primary user and problem/);
+  assert.doesNotMatch(questionPrompt, /current task is|Improve playback/i);
+  assert.match(questionPrompt, /key code excerpts/);
   assert.match(questionPrompt, /in zh-CN/);
   assert.match(questionPrompt, /src\/player\.ts/);
   assert.match(questionPrompt, /Playback state must stay serializable/);

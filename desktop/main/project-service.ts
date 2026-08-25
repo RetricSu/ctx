@@ -71,7 +71,8 @@ interface DesktopState {
 }
 
 interface MemoryInterviewSession {
-  taskId: string;
+  repoId: string;
+  taskId: string | null;
   inventoryHash: string;
   opening: string;
   outline: MemoryInterviewOutlineItem[];
@@ -98,7 +99,12 @@ export class ProjectService {
   private readonly idGenerator: () => string;
   private readonly candidateGenerator: CandidateGeneratorPort | null;
   private readonly checkTimeoutMs: number;
-  private readonly candidatePreviews = new Map<string, { taskId: string; inventoryHash: string; overviewHash: string }>();
+  private readonly candidatePreviews = new Map<string, {
+    repoId: string;
+    taskId: string | null;
+    inventoryHash: string;
+    overviewHash: string;
+  }>();
   private readonly memoryInterviews = new Map<string, MemoryInterviewSession>();
 
   constructor(options: ProjectServiceOptions) {
@@ -222,6 +228,23 @@ export class ProjectService {
     return updated;
   }
 
+  async setTaskAccessMode(taskId: string, accessMode: TaskRecord["accessMode"]): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (!["ready_to_run", "needs_attention", "context_review"].includes(task.status)) {
+      throw new Error(`Task access cannot be changed while the task is ${task.status}.`);
+    }
+    const updated: TaskRecord = {
+      ...task,
+      accessMode: accessMode ?? "ask",
+      updatedAt: this.isoNow(),
+    };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
   async createTask(input: CreateTaskInput): Promise<TaskRecord> {
     const state = await this.loadState();
     const repo = state.repos[input.repoId];
@@ -261,6 +284,7 @@ export class ProjectService {
       title,
       checkCommand: input.checkCommand?.trim() ?? "",
       model: input.model ?? null,
+      accessMode: input.accessMode ?? "ask",
       status,
       ctxInit,
       branchName,
@@ -327,11 +351,26 @@ export class ProjectService {
     const overview = await buildProjectOverview(task.worktreePath, inventory);
     const previewToken = randomBytes(24).toString("hex");
     this.candidatePreviews.set(previewToken, {
+      repoId: task.repoId,
       taskId,
       inventoryHash: inventory.inventoryHash,
       overviewHash: projectOverviewHash(overview),
     });
     return { ...inventory, previewToken, overview };
+  }
+
+  async discoverProjectSources(repoId: string): Promise<SourceInventory> {
+    const subject = await this.projectMemorySubject(repoId, true);
+    const inventory = await discoverHighSignalSources(subject);
+    const overview = await buildProjectOverview(subject.worktreePath, inventory);
+    const previewToken = randomBytes(24).toString("hex");
+    this.candidatePreviews.set(previewToken, {
+      repoId,
+      taskId: null,
+      inventoryHash: inventory.inventoryHash,
+      overviewHash: projectOverviewHash(overview),
+    });
+    return { ...inventory, taskId: null, previewToken, overview };
   }
 
   async startMemoryInterview(
@@ -341,10 +380,32 @@ export class ProjectService {
     model: OpenCodeModelRef | null = null,
     locale = "en-US",
   ): Promise<MemoryInterview> {
+    const task = await this.requireCandidatePreview(taskId, approvedInventoryHash, previewToken);
+    return this.startInterview(task, taskId, approvedInventoryHash, previewToken, model, locale);
+  }
+
+  async startProjectMemoryInterview(
+    repoId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+    model: OpenCodeModelRef | null = null,
+    locale = "en-US",
+  ): Promise<MemoryInterview> {
+    const subject = await this.requireProjectCandidatePreview(repoId, approvedInventoryHash, previewToken);
+    return this.startInterview(subject, null, approvedInventoryHash, previewToken, model, locale);
+  }
+
+  private async startInterview(
+    task: TaskRecord,
+    taskId: string | null,
+    approvedInventoryHash: string,
+    previewToken: string,
+    model: OpenCodeModelRef | null,
+    locale: string,
+  ): Promise<MemoryInterview> {
     if (!this.candidateGenerator?.planInterview) {
       throw new Error("Project-memory interview is not configured.");
     }
-    const task = await this.requireCandidatePreview(taskId, approvedInventoryHash, previewToken);
     const inventory = await discoverHighSignalSources(task);
     if (inventory.inventoryHash !== approvedInventoryHash) {
       throw new Error("Project sources changed since preview. Scan the project again before continuing.");
@@ -365,14 +426,12 @@ export class ProjectService {
       model,
       locale,
     });
-    const latest = await this.requireTask(taskId);
-    if (!canGenerateCandidates(latest)) {
-      throw new Error(`Task status changed to ${latest.status} during the project interview; results were discarded.`);
-    }
+    await this.assertInterviewTargetStillValid(task.repoId, taskId);
     const turns: MemoryInterviewTurn[] = plan.firstQuestion
       ? [{ ...plan.firstQuestion, answer: null }]
       : [];
     const session: MemoryInterviewSession = {
+      repoId: task.repoId,
       taskId,
       inventoryHash: approvedInventoryHash,
       opening: plan.opening,
@@ -395,10 +454,31 @@ export class ProjectService {
     questionId: string,
     answer: string,
   ): Promise<MemoryInterview> {
+    return this.answerInterview(taskId, null, approvedInventoryHash, previewToken, questionId, answer);
+  }
+
+  async answerProjectMemoryInterview(
+    repoId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+    questionId: string,
+    answer: string,
+  ): Promise<MemoryInterview> {
+    return this.answerInterview(null, repoId, approvedInventoryHash, previewToken, questionId, answer);
+  }
+
+  private async answerInterview(
+    taskId: string | null,
+    repoId: string | null,
+    approvedInventoryHash: string,
+    previewToken: string,
+    questionId: string,
+    answer: string,
+  ): Promise<MemoryInterview> {
     if (!this.candidateGenerator?.continueInterview) {
       throw new Error("Adaptive project-memory interview is not configured.");
     }
-    const session = this.requireMemoryInterview(taskId, approvedInventoryHash, previewToken);
+    const session = this.requireMemoryInterview(taskId, repoId, approvedInventoryHash, previewToken);
     if (session.pending) throw new Error("The kickoff meeting is already processing an answer.");
     const current = session.turns.at(-1);
     if (!current || current.answer !== null) throw new Error("The kickoff meeting has no question waiting for an answer.");
@@ -409,7 +489,7 @@ export class ProjectService {
       : turn);
     try {
       const { task, inventory, sources, overview } = await this.reloadInterviewContext(
-        taskId,
+        session,
         approvedInventoryHash,
         previewToken,
         "during the interview",
@@ -430,10 +510,7 @@ export class ProjectService {
           turns = [...turns, { id: `q${turns.length + 1}`, ...step.question, answer: null }];
         }
       }
-      const latest = await this.requireTask(taskId);
-      if (!canGenerateCandidates(latest)) {
-        throw new Error(`Task status changed to ${latest.status} during the project interview; results were discarded.`);
-      }
+      await this.assertInterviewTargetStillValid(session.repoId, session.taskId);
       session.turns = turns;
       session.overview = overview;
       return memoryInterviewView(session, previewToken);
@@ -447,16 +524,33 @@ export class ProjectService {
     approvedInventoryHash: string,
     previewToken: string,
   ): Promise<CandidateGenerationResult> {
+    return this.completeInterview(taskId, null, approvedInventoryHash, previewToken);
+  }
+
+  async completeProjectMemoryInterview(
+    repoId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+  ): Promise<CandidateGenerationResult> {
+    return this.completeInterview(null, repoId, approvedInventoryHash, previewToken);
+  }
+
+  private async completeInterview(
+    taskId: string | null,
+    repoId: string | null,
+    approvedInventoryHash: string,
+    previewToken: string,
+  ): Promise<CandidateGenerationResult> {
     if (!this.candidateGenerator?.synthesize) {
       throw new Error("Project-memory synthesis is not configured.");
     }
-    const session = this.requireMemoryInterview(taskId, approvedInventoryHash, previewToken);
+    const session = this.requireMemoryInterview(taskId, repoId, approvedInventoryHash, previewToken);
     if (session.pending) throw new Error("Wait for the current kickoff answer before wrapping up.");
     session.pending = true;
     try {
       const completedTurns = session.turns.filter((turn) => turn.answer !== null);
       const { task, inventory, sources, overview } = await this.reloadInterviewContext(
-        taskId,
+        session,
         approvedInventoryHash,
         previewToken,
         "during the interview",
@@ -491,12 +585,19 @@ export class ProjectService {
         locale: session.locale,
       });
       const latestState = await this.loadState();
-      const latestTask = latestState.tasks[taskId];
-      if (!latestTask || !canGenerateCandidates(latestTask)) {
-        throw new Error(`Task status changed during memory synthesis; results were discarded.`);
-      }
+      await this.assertInterviewTargetStillValid(session.repoId, session.taskId, latestState);
+      const latestTask = session.taskId ? latestState.tasks[session.taskId] : task;
+      if (!latestTask) throw new Error("Project kickoff target disappeared during memory synthesis.");
+      if (session.taskId === null) initializeProject(task.worktreePath);
       if (meeting) await writeKickoffMeeting(task.worktreePath, meeting.item.path, meeting.content);
-      const result = await this.recordCandidateDrafts(latestState, latestTask, drafts, "opencode", approvedInventory);
+      const result = await this.recordCandidateDrafts(
+        latestState,
+        latestTask,
+        drafts,
+        "opencode",
+        approvedInventory,
+        session.taskId,
+      );
       this.memoryInterviews.delete(previewToken);
       return result;
     } finally {
@@ -505,19 +606,25 @@ export class ProjectService {
   }
 
   private requireMemoryInterview(
-    taskId: string,
+    taskId: string | null,
+    repoId: string | null,
     approvedInventoryHash: string,
     previewToken: string,
   ): MemoryInterviewSession {
     const session = this.memoryInterviews.get(previewToken);
-    if (!session || session.taskId !== taskId || session.inventoryHash !== approvedInventoryHash) {
-      throw new Error("Project-memory interview is missing, stale, or belongs to another task. Start again.");
+    if (
+      !session ||
+      session.taskId !== taskId ||
+      (repoId !== null && session.repoId !== repoId) ||
+      session.inventoryHash !== approvedInventoryHash
+    ) {
+      throw new Error("Project-memory interview is missing, stale, or belongs to another project. Start again.");
     }
     return session;
   }
 
   private async reloadInterviewContext(
-    taskId: string,
+    session: MemoryInterviewSession,
     approvedInventoryHash: string,
     previewToken: string,
     timing: string,
@@ -527,7 +634,9 @@ export class ProjectService {
     sources: Array<SourceInventoryItem & { content: string }>;
     overview: ProjectOverview;
   }> {
-    const task = await this.requireCandidatePreview(taskId, approvedInventoryHash, previewToken);
+    const task = session.taskId
+      ? await this.requireCandidatePreview(session.taskId, approvedInventoryHash, previewToken)
+      : await this.requireProjectCandidatePreview(session.repoId, approvedInventoryHash, previewToken);
     const inventory = await discoverHighSignalSources(task);
     if (inventory.inventoryHash !== approvedInventoryHash) {
       throw new Error(`Project sources changed ${timing}. Start again with a fresh scan.`);
@@ -539,7 +648,7 @@ export class ProjectService {
     if (this.candidatePreviews.get(previewToken)?.overviewHash !== projectOverviewHash(overview)) {
       throw new Error(`Project structure changed ${timing}. Start again with a fresh scan.`);
     }
-    return { task, inventory: { ...inventory, previewToken }, sources, overview };
+    return { task, inventory: { ...inventory, taskId: session.taskId, previewToken }, sources, overview };
   }
 
   async generateCandidates(
@@ -605,21 +714,30 @@ export class ProjectService {
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   }
 
+  async listProjectCandidates(repoId: string): Promise<CandidateRecord[]> {
+    await this.projectMemorySubject(repoId);
+    const state = await this.loadState();
+    return Object.values(state.candidates)
+      .filter((candidate) => candidate.repoId === repoId && candidate.taskId === null)
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  }
+
   async protectCandidate(candidateId: string): Promise<CandidateRecord> {
     const state = await this.loadState();
     const candidate = state.candidates[candidateId];
     if (!candidate) throw new Error(`Unknown candidate: ${candidateId}`);
     if (candidate.decision !== "pending") throw new Error(`Candidate is already ${candidate.decision}.`);
-    const task = state.tasks[candidate.taskId];
-    if (!task) throw new Error(`Unknown task: ${candidate.taskId}`);
-    assertTaskContextMutable(task, "protect a candidate");
-    const inventory = inventoryFromCandidate(task, candidate);
-    const validation = validateCandidateDraft(task.worktreePath, candidate, inventory);
+    const task = candidate.taskId ? state.tasks[candidate.taskId] : null;
+    if (candidate.taskId && !task) throw new Error(`Unknown task: ${candidate.taskId}`);
+    if (task) assertTaskContextMutable(task, "protect a candidate");
+    const subject = task ?? await this.projectMemorySubject(candidate.repoId);
+    const inventory = inventoryFromCandidate(subject, candidate);
+    const validation = validateCandidateDraft(subject.worktreePath, candidate, inventory);
     if (!validation.ok) {
       throw new Error(`Candidate evidence is stale or invalid: ${validation.issue}`);
     }
-    if (task.ctxInit === "pending") initializeProject(task.worktreePath);
-    const acceptedClaimId = acceptCandidateAsClaim(task.worktreePath, candidate);
+    if (!task || task.ctxInit === "pending") initializeProject(subject.worktreePath);
+    const acceptedClaimId = acceptCandidateAsClaim(subject.worktreePath, candidate);
     const updated: CandidateRecord = {
       ...candidate,
       decision: "protected",
@@ -627,7 +745,7 @@ export class ProjectService {
       updatedAt: this.isoNow(),
     };
     state.candidates[candidateId] = updated;
-    if (task.ctxInit === "pending") {
+    if (task?.ctxInit === "pending") {
       state.tasks[task.id] = { ...task, ctxInit: "initialized", updatedAt: this.isoNow() };
     }
     await this.saveState(state);
@@ -635,6 +753,10 @@ export class ProjectService {
   }
 
   async useCandidateForTask(candidateId: string): Promise<CandidateRecord> {
+    const state = await this.loadState();
+    const candidate = state.candidates[candidateId];
+    if (!candidate) throw new Error(`Unknown candidate: ${candidateId}`);
+    if (candidate.taskId === null) throw new Error("Project kickoff memory cannot be limited to a task.");
     return this.updateCandidateDecision(candidateId, "task_only", { revalidate: true });
   }
 
@@ -903,6 +1025,69 @@ export class ProjectService {
     return task;
   }
 
+  private async projectMemorySubject(repoId: string, requireClean = false): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    const preflight = requireClean ? await this.inspectRepository(repo.repoRoot) : repo.lastPreflight;
+    if (requireClean && (!preflight.hasCommit || preflight.dirty || preflight.ctxStatus === "needs_attention")) {
+      throw new Error(preflight.issue ?? "Commit or stash project changes before starting the kickoff meeting.");
+    }
+    const now = this.isoNow();
+    return {
+      id: `project_${repoId}`,
+      repoId,
+      title: `Project kickoff for ${repo.name}`,
+      checkCommand: "",
+      model: null,
+      accessMode: "ask",
+      status: "ready_to_run",
+      ctxInit: preflight.ctxStatus === "uninitialized" ? "pending" : "not_needed",
+      branchName: preflight.branch ?? "current",
+      baseHead: preflight.head ?? "",
+      worktreePath: repo.repoRoot,
+      createdAt: now,
+      updatedAt: now,
+      issue: null,
+    };
+  }
+
+  private async requireProjectCandidatePreview(
+    repoId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+  ): Promise<TaskRecord> {
+    if (!approvedInventoryHash?.trim() || !previewToken?.trim()) {
+      throw new Error("Scan and preview project sources before continuing.");
+    }
+    const subject = await this.projectMemorySubject(repoId, true);
+    const approvedPreview = this.candidatePreviews.get(previewToken);
+    if (
+      !approvedPreview ||
+      approvedPreview.repoId !== repoId ||
+      approvedPreview.taskId !== null ||
+      approvedPreview.inventoryHash !== approvedInventoryHash
+    ) {
+      throw new Error("Project source preview is missing, stale, or belongs to another project. Scan again.");
+    }
+    return subject;
+  }
+
+  private async assertInterviewTargetStillValid(
+    repoId: string,
+    taskId: string | null,
+    state?: DesktopState,
+  ): Promise<void> {
+    if (taskId) {
+      const task = state?.tasks[taskId] ?? await this.requireTask(taskId);
+      if (!task || !canGenerateCandidates(task)) {
+        throw new Error(`Task status changed during the project interview; results were discarded.`);
+      }
+      return;
+    }
+    await this.projectMemorySubject(repoId, true);
+  }
+
   private async requireCandidatePreview(
     taskId: string,
     approvedInventoryHash: string,
@@ -918,6 +1103,7 @@ export class ProjectService {
     const approvedPreview = this.candidatePreviews.get(previewToken);
     if (
       !approvedPreview ||
+      approvedPreview.repoId !== task.repoId ||
       approvedPreview.taskId !== taskId ||
       approvedPreview.inventoryHash !== approvedInventoryHash
     ) {
@@ -931,9 +1117,18 @@ export class ProjectService {
     try {
       const raw = JSON.parse(await readFile(this.statePath, "utf8")) as unknown;
       if (!isDesktopState(raw)) throw new Error("Invalid desktop state.");
+      const tasks = Object.fromEntries(Object.entries(raw.tasks).map(([id, task]) => [id, {
+        ...task,
+        accessMode: task.accessMode ?? "ask",
+      }]));
+      const candidates = Object.fromEntries(Object.entries(raw.candidates ?? {}).map(([id, candidate]) => [id, {
+        ...candidate,
+        repoId: candidate.repoId ?? (candidate.taskId ? tasks[candidate.taskId]?.repoId : undefined) ?? "",
+      }]));
       return {
         ...raw,
-        candidates: raw.candidates ?? {},
+        tasks,
+        candidates,
         briefings: raw.briefings ?? {},
         deliveryReviews: raw.deliveryReviews ?? {},
         deliveryReceipts: raw.deliveryReceipts ?? {},
@@ -961,11 +1156,12 @@ export class ProjectService {
     drafts: CandidateDraft[],
     origin: "opencode" | "imported",
     inventory: SourceInventory,
+    taskId: string | null = task.id,
   ): Promise<CandidateGenerationResult> {
     const now = this.isoNow();
     const existing = new Set(
       Object.values(state.candidates)
-        .filter((candidate) => candidate.taskId === task.id)
+        .filter((candidate) => candidate.repoId === task.repoId && candidate.taskId === taskId)
         .map((candidate) => candidateSignature(candidate)),
     );
     const candidates: CandidateRecord[] = [];
@@ -984,7 +1180,8 @@ export class ProjectService {
       const record: CandidateRecord = {
         ...validation.draft,
         id,
-        taskId: task.id,
+        repoId: task.repoId,
+        taskId,
         inventoryHash: inventory.inventoryHash,
         inventorySources: inventory.sources.map((source) => ({ path: source.path, sha256: source.sha256 })),
         decision: "pending",
@@ -998,7 +1195,7 @@ export class ProjectService {
     }
 
     await this.saveState(state);
-    return { taskId: task.id, sourceCount: inventory.sources.length, candidates, rejected };
+    return { repoId: task.repoId, taskId, sourceCount: inventory.sources.length, candidates, rejected };
   }
 
   private async updateCandidateDecision(
@@ -1011,6 +1208,7 @@ export class ProjectService {
     if (!candidate) throw new Error(`Unknown candidate: ${candidateId}`);
     if (candidate.decision !== "pending") throw new Error(`Candidate is already ${candidate.decision}.`);
     if (options.revalidate) {
+      if (!candidate.taskId) throw new Error("Project kickoff candidates cannot be task-only.");
       const task = state.tasks[candidate.taskId];
       if (!task) throw new Error(`Unknown task: ${candidate.taskId}`);
       assertTaskContextMutable(task, "use a candidate for the task");
@@ -1033,6 +1231,7 @@ export class ProjectService {
 function memoryInterviewView(session: MemoryInterviewSession, previewToken: string): MemoryInterview {
   const current = session.turns.at(-1);
   return {
+    repoId: session.repoId,
     taskId: session.taskId,
     inventoryHash: session.inventoryHash,
     previewToken,
@@ -1050,8 +1249,12 @@ function kickoffMeetingSource(
   session: MemoryInterviewSession,
   turns: MemoryInterviewTurn[],
 ): { item: SourceInventoryItem; content: string } {
-  const safeTaskId = task.id.replace(/[^a-zA-Z0-9._-]+/g, "-");
-  const meetingPath = ".ctx/meetings/" + safeTaskId + "-kickoff.md";
+  const meetingId = session.taskId
+    ? session.taskId.replace(/[^a-zA-Z0-9._-]+/g, "-")
+    : session.startedAt.replace(/[^0-9]+/g, "-").replace(/^-|-$/g, "");
+  const meetingPath = session.taskId
+    ? `.ctx/meetings/${meetingId}-kickoff.md`
+    : `.ctx/meetings/project-kickoff-${meetingId}.md`;
   const agenda = session.outline.map((item) => "- **" + singleLine(item.title) + "**: " + singleLine(item.uncertainty));
   const transcript = turns.flatMap((turn, index) => [
     "## " + (index + 1) + ". " + singleLine(turn.question),
@@ -1066,7 +1269,7 @@ function kickoffMeetingSource(
   const content = [
     "# Project kickoff",
     "",
-    "Task: " + singleLine(task.title),
+    ...(session.taskId ? ["Task: " + singleLine(task.title)] : []),
     "Started: " + session.startedAt,
     "",
     "## Agenda",
@@ -1177,7 +1380,8 @@ function inventoryFromCandidate(task: TaskRecord, candidate: CandidateRecord): S
     throw new Error(`Candidate inventory snapshot is invalid for ${candidate.id}.`);
   }
   return {
-    taskId: task.id,
+    repoId: task.repoId,
+    taskId: candidate.taskId,
     worktreePath: task.worktreePath,
     inventoryHash,
     previewToken: "",

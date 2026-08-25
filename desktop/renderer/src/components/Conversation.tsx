@@ -57,6 +57,7 @@ export function CandidateCard(props: {
   candidate: CandidateRecord;
   busy: boolean;
   mutable: boolean;
+  allowTaskDecision?: boolean;
   onDecision(decision: "protect" | "task" | "ignore"): void;
 }): ReactElement {
   const decision = props.candidate.decision;
@@ -75,7 +76,9 @@ export function CandidateCard(props: {
       {decision === "pending" ? (
         <div className="inline-actions">
           <button className="button-primary" type="button" onClick={() => props.onDecision("protect")} disabled={props.busy || !props.mutable}>Remember</button>
-          <button className="button-secondary" type="button" onClick={() => props.onDecision("task")} disabled={props.busy || !props.mutable}>This task only</button>
+          {props.allowTaskDecision !== false ? (
+            <button className="button-secondary" type="button" onClick={() => props.onDecision("task")} disabled={props.busy || !props.mutable}>This task only</button>
+          ) : null}
           <button className="button-quiet" type="button" onClick={() => props.onDecision("ignore")} disabled={props.busy}>Ignore</button>
         </div>
       ) : (

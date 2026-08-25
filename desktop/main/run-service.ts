@@ -101,7 +101,11 @@ export class TaskRunService {
     this.active = active;
 
     try {
-      await service.start({ cwd: task.worktreePath, mode: "implementation" });
+      await service.start({
+        cwd: task.worktreePath,
+        mode: "implementation",
+        accessMode: task.accessMode ?? "ask",
+      });
       const sessionId = await service.createSession(task.title.split(/\r?\n/, 1)[0]?.slice(0, 120) || "ctx task");
       active.sessionId = sessionId;
       const updated = await this.projectService.setTaskStatus(taskId, "running");

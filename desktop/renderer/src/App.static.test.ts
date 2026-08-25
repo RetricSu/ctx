@@ -30,10 +30,11 @@ test("saved projects and tasks drive the sidebar instead of a single transient p
   assert.match(appSource, /ctx-desktop:last-project/);
 });
 
-test("normal task submission starts OpenCode immediately while memory learning remains opt-in", () => {
-  assert.match(appSource, /if \(learnBeforeRun\) \{[\s\S]*?await beginMemoryLearning\(task\);[\s\S]*?\} else \{[\s\S]*?await startTask\(task\);/);
-  assert.match(appSource, /Let ctx learn this project first/);
-  assert.match(appSource, /Start without ctx|Skip and start/);
+test("normal task submission starts OpenCode immediately while project kickoff is independent", () => {
+  assert.match(appSource, /const task = await api\.createTask\([\s\S]*?await startTask\(task\);/);
+  assert.match(appSource, /Start a project kickoff to initialize ctx/);
+  assert.match(appSource, /api\.discoverProjectSources\(project\.repoId\)/);
+  assert.doesNotMatch(appSource, /learnBeforeRun/);
   assert.doesNotMatch(appSource, /Setup required|Initialize ctx in worktree/);
 });
 
@@ -44,12 +45,12 @@ test("the one-active-task v0 boundary is enforced before a second worktree is cr
 });
 
 test("project kickoff is bounded, visible, adaptive, sequential, and skippable", () => {
-  assert.match(appSource, /api\.startMemoryInterview\(\{/);
+  assert.match(appSource, /api\.startProjectMemoryInterview\(\{/);
   assert.match(appSource, /locale: navigator\.languages\.find\(Boolean\)/);
-  assert.match(appSource, /api\.answerMemoryInterview\(\{/);
-  assert.match(appSource, /api\.completeMemoryInterview\(\{/);
+  assert.match(appSource, /api\.answerProjectMemoryInterview\(\{/);
+  assert.match(appSource, /api\.completeProjectMemoryInterview\(\{/);
   assert.match(appSource, /Review exactly what will be sent/);
-  assert.match(appSource, /I will not browse the source tree/);
+  assert.match(appSource, /selected manifests and key entrypoints/);
   assert.match(appSource, /Kickoff outline/);
   assert.match(appSource, /one at a time/);
   assert.match(appSource, /Follow-up/);
@@ -57,8 +58,9 @@ test("project kickoff is bounded, visible, adaptive, sequential, and skippable",
   assert.match(appSource, /onFinishInterview/);
   assert.match(appSource, /Read questions aloud/);
   assert.match(appSource, /speakKickoffQuestion\(question\.question\)/);
-  assert.match(speechPlaybackSource, /voice\.localService/);
-  assert.match(speechPlaybackSource, /window\.speechSynthesis\.cancel\(\)/);
+  assert.match(speechPlaybackSource, /api\.synthesizeSpeech/);
+  assert.match(speechPlaybackSource, /new Audio\(url\)/);
+  assert.doesNotMatch(speechPlaybackSource, /speechSynthesis/);
 });
 
 test("candidate decisions remain explicit and immutable after the task starts", () => {
@@ -67,7 +69,15 @@ test("candidate decisions remain explicit and immutable after the task starts", 
   assert.match(conversationSource, />This task only</);
   assert.match(conversationSource, />Ignore</);
   assert.match(conversationSource, /disabled=\{props\.busy \|\| !props\.mutable\}/);
-  assert.match(appSource, /mutable=\{props\.canStartTask\}/);
+  assert.match(appSource, /mutable=\{props\.projectKickoff \|\| props\.canStartTask\}/);
+});
+
+test("composer access control is persisted per task and maps to three permission levels", () => {
+  assert.match(composerSource, /Ask for approval/);
+  assert.match(composerSource, /Approve for me/);
+  assert.match(composerSource, /Full access/);
+  assert.match(appSource, /accessMode: selectedAccessMode/);
+  assert.match(appSource, /api\.updateTaskAccessMode/);
 });
 
 test("permission, stop, and follow-up remain part of the conversation loop", () => {

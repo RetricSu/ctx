@@ -1,51 +1,76 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type SpeechPlaybackStatus = "idle" | "speaking" | "unavailable";
+export type SpeechPlaybackStatus = "idle" | "preparing" | "speaking" | "unavailable";
 
 export function useSpeechPlayback(onError: (message: string) => void): {
   status: SpeechPlaybackStatus;
   speak(text: string): void;
   stop(): void;
 } {
-  const [status, setStatus] = useState<SpeechPlaybackStatus>(() => "speechSynthesis" in window ? "idle" : "unavailable");
-  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const [status, setStatus] = useState<SpeechPlaybackStatus>(() => window.ctxDesktop ? "idle" : "unavailable");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const requestRef = useRef(0);
 
-  const stop = useCallback(() => {
-    if (!("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    utteranceRef.current = null;
-    setStatus("idle");
+  const releaseAudio = useCallback(() => {
+    const audio = audioRef.current;
+    audioRef.current = null;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    }
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    audioUrlRef.current = null;
   }, []);
 
+  const stop = useCallback(() => {
+    requestRef.current += 1;
+    releaseAudio();
+    setStatus(window.ctxDesktop ? "idle" : "unavailable");
+  }, [releaseAudio]);
+
   const speak = useCallback((text: string) => {
-    if (!("speechSynthesis" in window)) {
+    const api = window.ctxDesktop;
+    if (!api) {
       setStatus("unavailable");
-      onError("Local speech playback is unavailable on this system.");
+      onError("Local speech playback is unavailable in this app session.");
       return;
     }
     const content = text.trim();
     if (!content) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(content);
-    utterance.rate = 0.96;
-    utterance.pitch = 1;
-    utterance.lang = preferredLocale(content);
-    const voice = preferredLocalVoice(window.speechSynthesis.getVoices(), utterance.lang);
-    if (voice) utterance.voice = voice;
-    utterance.addEventListener("start", () => setStatus("speaking"), { once: true });
-    utterance.addEventListener("end", () => {
-      if (utteranceRef.current === utterance) utteranceRef.current = null;
+    const requestId = ++requestRef.current;
+    releaseAudio();
+    setStatus("preparing");
+    void api.synthesizeSpeech({ text: content, language: preferredLocale(content) }).then(async (result) => {
+      if (requestRef.current !== requestId) return;
+      const bytes = Uint8Array.from(result.audio);
+      const url = URL.createObjectURL(new Blob([bytes.buffer], { type: result.mimeType }));
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audioUrlRef.current = url;
+      audio.addEventListener("playing", () => {
+        if (requestRef.current === requestId) setStatus("speaking");
+      }, { once: true });
+      audio.addEventListener("ended", () => {
+        if (requestRef.current !== requestId) return;
+        releaseAudio();
+        setStatus("idle");
+      }, { once: true });
+      audio.addEventListener("error", () => {
+        if (requestRef.current !== requestId) return;
+        releaseAudio();
+        setStatus("idle");
+        onError("Could not play the locally generated kickoff question.");
+      }, { once: true });
+      await audio.play();
+    }).catch((error) => {
+      if (requestRef.current !== requestId) return;
+      releaseAudio();
       setStatus("idle");
-    }, { once: true });
-    utterance.addEventListener("error", (event) => {
-      if (event.error === "canceled" || event.error === "interrupted") return;
-      if (utteranceRef.current === utterance) utteranceRef.current = null;
-      setStatus("idle");
-      onError("Could not play the kickoff question with the local system voice.");
-    }, { once: true });
-    utteranceRef.current = utterance;
-    window.speechSynthesis.speak(utterance);
-  }, [onError]);
+      onError(errorMessage(error));
+    });
+  }, [onError, releaseAudio]);
 
   useEffect(() => stop, [stop]);
 
@@ -59,10 +84,6 @@ function preferredLocale(text: string): string {
     ?? (requestedLanguage === "zh" ? "zh-CN" : "en-US");
 }
 
-function preferredLocalVoice(voices: SpeechSynthesisVoice[], locale: string): SpeechSynthesisVoice | null {
-  const language = locale.toLowerCase().split("-", 1)[0];
-  return voices.find((voice) => voice.localService && voice.lang.toLowerCase() === locale.toLowerCase())
-    ?? voices.find((voice) => voice.localService && voice.lang.toLowerCase().startsWith(`${language}-`))
-    ?? voices.find((voice) => voice.localService)
-    ?? null;
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

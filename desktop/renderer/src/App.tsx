@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import {
   BrainCircuit,
   Check,
+  LoaderCircle,
   PanelLeft,
   RefreshCw,
   ShieldCheck,
@@ -22,6 +23,7 @@ import type {
   RuntimeInspection,
   SavedProject,
   SourceInventory,
+  TaskAccessMode,
   TaskRecord,
   TaskRunEvent,
 } from "../../shared/ipc.js";
@@ -76,7 +78,7 @@ export function App(): ReactElement {
   const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [selectedModelKey, setSelectedModelKey] = useState(DEFAULT_MODEL_KEY);
   const [composerValue, setComposerValue] = useState("");
-  const [learnBeforeRun, setLearnBeforeRun] = useState(false);
+  const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>("ask");
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
   const [memoryStage, setMemoryStage] = useState<MemoryStage>("idle");
@@ -95,9 +97,9 @@ export function App(): ReactElement {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const commandInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const selectedTaskRef = useRef<string | null>(null);
   const memoryRequestRef = useRef(0);
-  const memoryTargetTaskRef = useRef<string | null>(null);
+  const memoryTargetRepoRef = useRef<string | null>(null);
+  const activeRepoRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
 
   const appendVoiceTranscript = useCallback((text: string) => {
@@ -131,7 +133,7 @@ export function App(): ReactElement {
       .map((event) => event.requestId),
   ), [selectedEvents]);
 
-  selectedTaskRef.current = selectedTaskId;
+  activeRepoRef.current = activeRepoId;
 
   const refreshWorkspace = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -221,12 +223,22 @@ export function App(): ReactElement {
     }
   }, []);
 
-  const beginMemoryLearning = useCallback(async (task: TaskRecord) => {
+  const loadProjectCandidates = useCallback(async (repoId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      setCandidates(await api.listProjectCandidates(repoId));
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, []);
+
+  const beginMemoryLearning = useCallback(async (project: SavedProject) => {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++memoryRequestRef.current;
-    memoryTargetTaskRef.current = task.id;
-    setSelectedTaskId(task.id);
+    memoryTargetRepoRef.current = project.repoId;
+    setSelectedTaskId(null);
     setMemoryStage("discovering");
     setSourceInventory(null);
     setMemoryInterview(null);
@@ -236,8 +248,8 @@ export function App(): ReactElement {
     setBusyAction("discover-sources");
     setNotice(null);
     try {
-      const inventory = await api.discoverSources(task.id);
-      if (requestId !== memoryRequestRef.current || selectedTaskRef.current !== task.id) return;
+      const inventory = await api.discoverProjectSources(project.repoId);
+      if (requestId !== memoryRequestRef.current || activeRepoRef.current !== project.repoId) return;
       setSourceInventory(inventory);
       setMemoryStage("preview");
     } catch (error) {
@@ -258,13 +270,14 @@ export function App(): ReactElement {
     setMemoryStage("synthesizing");
     setBusyAction("complete-memory");
     try {
-      const result = await api.completeMemoryInterview({
-        taskId: interview.taskId,
+      const result = await api.completeProjectMemoryInterview({
+        repoId: interview.repoId,
         inventoryHash: interview.inventoryHash,
         previewToken: interview.previewToken,
       });
       setCandidates(result.candidates);
       setMemoryStage("candidates");
+      await refreshProjectById(interview.repoId);
       setNotice(result.candidates.length > 0
         ? `${result.candidates.length} project-memory suggestion${result.candidates.length === 1 ? "" : "s"} ready.`
         : "No durable project memory was suggested. You can start normally.");
@@ -274,20 +287,20 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, []);
+  }, [refreshProjectById]);
 
   const startMemoryInterview = useCallback(async () => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || !sourceInventory) return;
+    if (!api || !activeProject || !sourceInventory) return;
     setMemoryStage("planning");
     setBusyAction("start-memory");
     setNotice(null);
     try {
-      const interview = await api.startMemoryInterview({
-        taskId: selectedTask.id,
+      const interview = await api.startProjectMemoryInterview({
+        repoId: activeProject.repoId,
         inventoryHash: sourceInventory.inventoryHash,
         previewToken: sourceInventory.previewToken,
-        model: selectedTask.model ?? null,
+        model: modelRefFromKey(selectedModelKey),
         locale: navigator.languages.find(Boolean) ?? navigator.language ?? "en-US",
       });
       setMemoryInterview(interview);
@@ -302,7 +315,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction((current) => current === "start-memory" ? null : current);
     }
-  }, [completeMemoryInterview, selectedTask, sourceInventory]);
+  }, [activeProject, completeMemoryInterview, selectedModelKey, sourceInventory]);
 
   const submitMemoryAnswer = useCallback(async (answer: string) => {
     const api = window.ctxDesktop;
@@ -322,8 +335,8 @@ export function App(): ReactElement {
     setBusyAction("memory-answer");
     setNotice(null);
     try {
-      const updated = await api.answerMemoryInterview({
-        taskId: memoryInterview.taskId,
+      const updated = await api.answerProjectMemoryInterview({
+        repoId: memoryInterview.repoId,
         inventoryHash: memoryInterview.inventoryHash,
         previewToken: memoryInterview.previewToken,
         questionId: question.id,
@@ -368,22 +381,40 @@ export function App(): ReactElement {
     });
   }, [speechPlaybackStatus, stopSpeechPlayback]);
 
+  const cancelMemoryLearning = useCallback(() => {
+    memoryRequestRef.current += 1;
+    memoryTargetRepoRef.current = null;
+    setMemoryStage("idle");
+    setSourceInventory(null);
+    setMemoryInterview(null);
+    setCandidates([]);
+    setComposerValue("");
+    stopSpeechPlayback();
+  }, [stopSpeechPlayback]);
+
   const decideCandidate = useCallback(async (candidateId: string, decision: "protect" | "task" | "ignore") => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask) return;
+    if (!api || !activeProject) return;
     setBusyAction(candidateId);
     setNotice(null);
     try {
       if (decision === "protect") await api.protectCandidate(candidateId);
-      if (decision === "task") await api.useCandidateForTask(candidateId);
+      if (decision === "task") throw new Error("Project kickoff memory cannot be limited to one task.");
       if (decision === "ignore") await api.ignoreCandidate(candidateId);
-      await Promise.all([loadCandidates(selectedTask.id), refreshWorkspace()]);
+      await Promise.all([
+        loadProjectCandidates(activeProject.repoId),
+        refreshWorkspace(),
+        refreshProjectById(activeProject.repoId),
+      ]);
+      if (decision === "protect") {
+        setNotice("Remembered in .ctx. Review and commit the kickoff changes before starting a task.");
+      }
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
     }
-  }, [loadCandidates, refreshWorkspace, selectedTask]);
+  }, [activeProject, loadProjectCandidates, refreshProjectById, refreshWorkspace]);
 
   const startTask = useCallback(async (task: TaskRecord, extraInstruction = "") => {
     const api = window.ctxDesktop;
@@ -422,22 +453,18 @@ export function App(): ReactElement {
         repoId: activeProject.repoId,
         title: prompt,
         model: modelRefFromKey(selectedModelKey),
+        accessMode: selectedAccessMode,
       });
       setSelectedTaskId(task.id);
       setComposerValue("");
       setTasks((current) => [task, ...current]);
-      if (learnBeforeRun) {
-        setLearnBeforeRun(false);
-        await beginMemoryLearning(task);
-      } else {
-        await startTask(task);
-      }
+      await startTask(task);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, beginMemoryLearning, composerValue, learnBeforeRun, selectedModelKey, startTask]);
+  }, [activeProject, composerValue, selectedAccessMode, selectedModelKey, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -479,6 +506,25 @@ export function App(): ReactElement {
     setNotice(null);
     try {
       const updated = await api.updateTaskModel({ taskId: selectedTask.id, model });
+      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [selectedTask]);
+
+  const changeAccessMode = useCallback(async (accessMode: TaskAccessMode) => {
+    if (!selectedTask) {
+      setSelectedAccessMode(accessMode);
+      return;
+    }
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setBusyAction("update-access");
+    setNotice(null);
+    try {
+      const updated = await api.updateTaskAccessMode({ taskId: selectedTask.id, accessMode });
       setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
     } catch (error) {
       setNotice(errorMessage(error));
@@ -584,9 +630,9 @@ export function App(): ReactElement {
   }, [activeRepoId, refreshProjectById]);
 
   useEffect(() => {
-    const preserveMemoryRequest = memoryTargetTaskRef.current === selectedTaskId;
+    const preserveMemoryRequest = selectedTaskId === null && memoryTargetRepoRef.current === activeRepoId;
     if (preserveMemoryRequest) {
-      memoryTargetTaskRef.current = null;
+      memoryTargetRepoRef.current = null;
     } else {
       memoryRequestRef.current += 1;
       setMemoryStage("idle");
@@ -597,7 +643,7 @@ export function App(): ReactElement {
     setDeliveryReview(null);
     setComposerValue("");
     if (selectedTaskId) void loadCandidates(selectedTaskId);
-  }, [loadCandidates, selectedTaskId]);
+  }, [activeRepoId, loadCandidates, selectedTaskId]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -693,8 +739,8 @@ export function App(): ReactElement {
       id: "learn-project",
       label: "Start project kickoff",
       detail: "Let ctx ask one adaptive question at a time",
-      disabled: !selectedTask || !canStartTask,
-      action: () => { setPaletteOpen(false); if (selectedTask) void beginMemoryLearning(selectedTask); },
+      disabled: !activeProject || !activeProject.canCreateTask || Boolean(activeRunTask),
+      action: () => { setPaletteOpen(false); if (activeProject) void beginMemoryLearning(activeProject); },
     },
     {
       id: "runtime",
@@ -702,10 +748,9 @@ export function App(): ReactElement {
       detail: runtime.message,
       action: () => { setPaletteOpen(false); void inspectRuntime(); },
     },
-  ], [activeProject, activeRunTask, beginMemoryLearning, canStartTask, chooseProject, inspectRuntime, runtime.message, selectTask, selectedTask]);
+  ], [activeProject, activeRunTask, beginMemoryLearning, chooseProject, inspectRuntime, runtime.message, selectTask]);
 
   const filteredCommands = commands.filter((command) => `${command.label} ${command.detail}`.toLowerCase().includes(commandQuery.toLowerCase()));
-  const memoryState = getMemoryState(activeProject, selectedTask);
   const composerMode = getComposerMode(activeProject, selectedTask, memoryStage);
   const currentQuestion = currentMemoryQuestion(memoryInterview);
 
@@ -763,6 +808,7 @@ export function App(): ReactElement {
           ) : selectedTask ? (
             <TaskThread
               task={selectedTask}
+              projectKickoff={false}
               events={selectedEvents}
               localMessages={selectedLocalMessages}
               sourceInventory={sourceInventory}
@@ -776,7 +822,6 @@ export function App(): ReactElement {
               busyAction={busyAction}
               canStartTask={canStartTask}
               canResolveDelivery={canResolveDelivery}
-              onBeginMemory={() => void beginMemoryLearning(selectedTask)}
               onStartInterview={() => void startMemoryInterview()}
               onSkipQuestion={() => void submitMemoryAnswer("")}
               onFinishInterview={() => void finishMemoryInterview()}
@@ -787,14 +832,40 @@ export function App(): ReactElement {
               onVerifyImpact={(claimId) => void verifyImpact(claimId)}
               onFinish={() => void finishTask()}
             />
+          ) : memoryStage !== "idle" ? (
+            <TaskThread
+              task={projectKickoffTask(activeProject, selectedAccessMode)}
+              projectKickoff
+              events={[]}
+              localMessages={[]}
+              sourceInventory={sourceInventory}
+              memoryInterview={memoryInterview}
+              memoryStage={memoryStage}
+              kickoffVoiceEnabled={kickoffVoiceEnabled}
+              speechPlaybackStatus={speechPlaybackStatus}
+              candidates={candidates}
+              deliveryReview={null}
+              repliedPermissionIds={new Set()}
+              busyAction={busyAction}
+              canStartTask={false}
+              canResolveDelivery={false}
+              onStartInterview={() => void startMemoryInterview()}
+              onSkipQuestion={() => void submitMemoryAnswer("")}
+              onFinishInterview={() => void finishMemoryInterview()}
+              onToggleKickoffVoice={toggleKickoffVoice}
+              onCandidateDecision={(id, decision) => void decideCandidate(id, decision)}
+              onStartTask={cancelMemoryLearning}
+              onPermission={() => undefined}
+              onVerifyImpact={() => undefined}
+              onFinish={() => undefined}
+            />
           ) : (
             <ProjectHome
               project={activeProject}
               tasks={projectTasks}
-              learnBeforeRun={learnBeforeRun}
               runtime={runtime}
               activeTask={activeRunTask}
-              onToggleLearn={() => setLearnBeforeRun((current) => !current)}
+              onStartKickoff={() => void beginMemoryLearning(activeProject)}
               onUsePrompt={(prompt) => setComposerValue(prompt)}
               onSelectTask={selectTask}
             />
@@ -819,9 +890,10 @@ export function App(): ReactElement {
             disabled={composerDisabled}
             busy={busyAction !== null}
             canStop={canStopTask}
-            memoryState={memoryState}
-            memorySelected={learnBeforeRun || memoryStage !== "idle"}
-            memoryDisabled={Boolean(selectedTask && !canStartTask)}
+            accessMode={selectedTask?.accessMode ?? selectedAccessMode}
+            accessDisabled={busyAction !== null
+              || memoryStage !== "idle"
+              || Boolean(selectedTask && !["ready_to_run", "needs_attention", "context_review"].includes(selectedTask.status))}
             selectedModelKey={selectedTask ? modelKeyOrDefault(selectedTask.model) : selectedModelKey}
             modelOptions={modelCatalog?.models ?? []}
             modelDisabled={modelCatalogState !== "ready"
@@ -834,11 +906,7 @@ export function App(): ReactElement {
             onSubmit={submitComposer}
             onStop={() => void stopTask()}
             onOpenProject={() => void chooseProject()}
-            onMemoryClick={() => {
-              if (!activeProject) return;
-              if (selectedTask && canStartTask) void beginMemoryLearning(selectedTask);
-              if (!selectedTask) setLearnBeforeRun((current) => !current);
-            }}
+            onAccessModeChange={(mode) => void changeAccessMode(mode)}
             onModelChange={(key) => void changeConversationModel(key)}
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
           />
@@ -900,10 +968,9 @@ function EmptyProject(props: { busy: boolean; onOpen(): void }): ReactElement {
 function ProjectHome(props: {
   project: SavedProject;
   tasks: TaskRecord[];
-  learnBeforeRun: boolean;
   runtime: RuntimeState;
   activeTask: TaskRecord | null;
-  onToggleLearn(): void;
+  onStartKickoff(): void;
   onUsePrompt(prompt: string): void;
   onSelectTask(task: TaskRecord): void;
 }): ReactElement {
@@ -917,10 +984,9 @@ function ProjectHome(props: {
 
       <div className="home-suggestions">
         {props.project.ctxStatus === "uninitialized" ? (
-          <button className={props.learnBeforeRun ? "is-selected" : ""} type="button" onClick={props.onToggleLearn}>
+          <button type="button" onClick={props.onStartKickoff} disabled={!props.project.canCreateTask || Boolean(props.activeTask)}>
             <ShieldCheck size={17} />
-            <span>{props.learnBeforeRun ? "ctx will learn the project before starting" : "Let ctx learn this project first"}</span>
-            {props.learnBeforeRun ? <Check size={16} /> : null}
+            <span>Start a project kickoff to initialize ctx</span>
           </button>
         ) : (
           <button type="button" onClick={() => props.onUsePrompt("Review the current project context, then suggest the most useful next improvement.")}>
@@ -954,6 +1020,7 @@ function ProjectHome(props: {
 
 function TaskThread(props: {
   task: TaskRecord;
+  projectKickoff: boolean;
   events: TaskRunEvent[];
   localMessages: LocalMessage[];
   sourceInventory: SourceInventory | null;
@@ -967,7 +1034,6 @@ function TaskThread(props: {
   busyAction: string | null;
   canStartTask: boolean;
   canResolveDelivery: boolean;
-  onBeginMemory(): void;
   onStartInterview(): void;
   onSkipQuestion(): void;
   onFinishInterview(): void;
@@ -984,8 +1050,8 @@ function TaskThread(props: {
   const showReadyPrompt = props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0;
 
   return (
-    <section className="thread" aria-label={`Task ${props.task.title}`}>
-      <ThreadMessage role="user"><p>{props.task.title}</p></ThreadMessage>
+    <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
+      {!props.projectKickoff ? <ThreadMessage role="user"><p>{props.task.title}</p></ThreadMessage> : null}
 
       {props.task.issue ? (
         <ThreadMessage role="system" icon="warning"><p>{props.task.issue}</p></ThreadMessage>
@@ -993,10 +1059,9 @@ function TaskThread(props: {
 
       {showReadyPrompt ? (
         <ThreadMessage role="system">
-          <p>The task worktree is ready. Start OpenCode now, or hold a short project kickoff so ctx can learn what the source files do not explain.</p>
+          <p>The task worktree is ready. Start OpenCode when you are ready.</p>
           <div className="message-actions">
-            <button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>Start OpenCode</button>
-            <button className="button-secondary" type="button" onClick={props.onBeginMemory} disabled={props.busyAction !== null}>Start project kickoff</button>
+            <button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : "Start OpenCode"}</button>
           </div>
         </ThreadMessage>
       ) : null}
@@ -1007,7 +1072,7 @@ function TaskThread(props: {
 
       {props.memoryStage !== "idle" && props.sourceInventory ? (
         <ThreadMessage role="system">
-          <p>I found {props.sourceInventory.sources.length} high-signal document excerpt{props.sourceInventory.sources.length === 1 ? "" : "s"} and a shallow directory outline. I will not browse the source tree.</p>
+          <p>I found {props.sourceInventory.sources.length} bounded project source excerpt{props.sourceInventory.sources.length === 1 ? "" : "s"}, including only selected manifests and key entrypoints, plus a shallow directory outline.</p>
           <details className="source-preview">
             <summary>Review exactly what will be sent</summary>
             {props.sourceInventory.overview ? <pre>{props.sourceInventory.overview.entries.join("\n") || "(empty project)"}</pre> : null}
@@ -1021,7 +1086,7 @@ function TaskThread(props: {
           {props.memoryStage === "preview" ? (
             <div className="message-actions">
               <button className="button-primary" type="button" onClick={props.onStartInterview} disabled={props.busyAction !== null}>Begin kickoff</button>
-              <button className="button-secondary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>Skip and start</button>
+              <button className="button-secondary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.projectKickoff ? "Cancel" : "Skip and start"}</button>
             </div>
           ) : null}
         </ThreadMessage>
@@ -1075,8 +1140,12 @@ function TaskThread(props: {
                 onClick={props.onToggleKickoffVoice}
                 disabled={props.speechPlaybackStatus === "unavailable"}
               >
-                {props.kickoffVoiceEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                {props.kickoffVoiceEnabled ? "Voice on" : "Read questions aloud"}
+                {props.speechPlaybackStatus === "preparing"
+                  ? <LoaderCircle className="voice-spinner" size={15} />
+                  : props.kickoffVoiceEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                {props.speechPlaybackStatus === "preparing"
+                  ? "Preparing local voice…"
+                  : props.kickoffVoiceEnabled ? "Voice on" : "Read questions aloud"}
               </button>
               <button className="button-quiet" type="button" onClick={props.onSkipQuestion}>Skip question</button>
               <button className="button-quiet" type="button" onClick={props.onFinishInterview}>Wrap up now</button>
@@ -1093,28 +1162,35 @@ function TaskThread(props: {
         <ThreadMessage role="system"><p className="thinking-line"><i />Turning the reviewed evidence into memory suggestions…</p></ThreadMessage>
       ) : null}
 
+      {props.busyAction === "run-task" && props.canStartTask ? (
+        <ThreadMessage role="assistant"><p className="thinking-line"><i />Starting OpenCode and connecting this task…</p></ThreadMessage>
+      ) : null}
+
       {props.candidates.length > 0 ? (
         <ThreadMessage role="system">
-          <p>These are suggestions, not project truth. Decide what should survive beyond this task.</p>
+          <p>These are suggestions, not project truth. Remember only the decisions future tasks should inherit.</p>
           <div className="inline-card-stack">
             {props.candidates.map((candidate) => (
               <CandidateCard
                 key={candidate.id}
                 candidate={candidate}
                 busy={props.busyAction === candidate.id}
-                mutable={props.canStartTask}
+                mutable={props.projectKickoff || props.canStartTask}
+                allowTaskDecision={!props.projectKickoff}
                 onDecision={(decision) => props.onCandidateDecision(candidate.id, decision)}
               />
             ))}
           </div>
-          {props.canStartTask ? (
-            <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>Start OpenCode</button></div>
+          {props.canStartTask && !props.projectKickoff ? (
+            <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : "Start OpenCode"}</button></div>
           ) : null}
         </ThreadMessage>
       ) : props.memoryStage === "candidates" ? (
         <ThreadMessage role="system" icon="success">
-          <p>No durable memory was suggested. That is a valid result; the task can start normally.</p>
-          <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>Start OpenCode</button></div>
+          <p>No durable memory was suggested. That is a valid result.</p>
+          {props.projectKickoff
+            ? <div className="message-actions"><button className="button-secondary" type="button" onClick={props.onStartTask}>Back to project</button></div>
+            : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : "Start OpenCode"}</button></div>}
         </ThreadMessage>
       ) : null}
 
@@ -1222,13 +1298,6 @@ function renderRunEvents(props: Parameters<typeof TaskThread>[0]): ReactElement[
   return rendered;
 }
 
-function getMemoryState(project: SavedProject | null, task: TaskRecord | null): "unavailable" | "optional" | "active" | "attention" {
-  if (!project) return "unavailable";
-  if (project.ctxStatus === "needs_attention") return "attention";
-  if (task?.ctxInit === "initialized" || project.ctxStatus === "empty" || project.ctxStatus === "clean") return "active";
-  return "optional";
-}
-
 function currentMemoryQuestion(interview: MemoryInterview | null): MemoryInterview["turns"][number] | null {
   const current = interview?.turns.at(-1);
   return current?.answer === null ? current : null;
@@ -1236,8 +1305,8 @@ function currentMemoryQuestion(interview: MemoryInterview | null): MemoryIntervi
 
 function getComposerMode(project: SavedProject | null, task: TaskRecord | null, memoryStage: MemoryStage): "new-task" | "memory-answer" | "follow-up" | "restart" | "disabled" {
   if (!project) return "disabled";
-  if (!task) return "new-task";
   if (memoryStage === "asking") return "memory-answer";
+  if (!task) return memoryStage === "idle" ? "new-task" : "disabled";
   if (["running", "delivery_review"].includes(task.status)) return "follow-up";
   if (["ready_to_run", "needs_attention"].includes(task.status)) return "restart";
   return "disabled";
@@ -1267,6 +1336,26 @@ function modelRefFromKey(key: string): { providerId: string; modelId: string } |
 
 function modelKeyOrDefault(model: TaskRecord["model"]): string {
   return model ? modelKey(model) : DEFAULT_MODEL_KEY;
+}
+
+function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode): TaskRecord {
+  const now = new Date().toISOString();
+  return {
+    id: `project_${project.repoId}`,
+    repoId: project.repoId,
+    title: `Project kickoff for ${project.name}`,
+    checkCommand: "",
+    model: null,
+    accessMode,
+    status: "ready_to_run",
+    ctxInit: project.ctxStatus === "uninitialized" ? "pending" : "not_needed",
+    branchName: project.branch ?? "current",
+    baseHead: project.head ?? "",
+    worktreePath: project.repoRoot,
+    createdAt: now,
+    updatedAt: now,
+    issue: null,
+  };
 }
 
 function errorMessage(error: unknown): string {

@@ -8,6 +8,7 @@ import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
 import {
   LocalSpeechService,
+  KokoroSpeechProvider,
   TransformersJsSpeechProvider,
   WhisperCppHttpProvider,
 } from "./speech-service.js";
@@ -79,13 +80,17 @@ app.whenReady().then(async () => {
   });
   await projectService.recoverTransientTasksAfterRestart();
   runService = new TaskRunService(projectService, () => openCodeSupervisor.createService());
-  const speechProvider = process.env.CTX_STT_ENDPOINT
+  const workerSpeechProvider = new TransformersJsSpeechProvider({
+    workerPath: path.join(__dirname, "speech-worker.js"),
+    cacheDir: path.join(app.getPath("userData"), "speech-models"),
+  });
+  const transcriptionProvider = process.env.CTX_STT_ENDPOINT
     ? new WhisperCppHttpProvider()
-    : new TransformersJsSpeechProvider({
-        workerPath: path.join(__dirname, "speech-worker.js"),
-        cacheDir: path.join(app.getPath("userData"), "speech-models"),
-      });
-  speechService = new LocalSpeechService(speechProvider);
+    : workerSpeechProvider;
+  speechService = new LocalSpeechService(
+    transcriptionProvider,
+    new KokoroSpeechProvider(workerSpeechProvider),
+  );
   unregisterIpc = registerDesktopIpc(projectService, runService, speechService);
   await createWindow();
 

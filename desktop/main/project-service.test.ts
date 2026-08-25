@@ -160,6 +160,22 @@ test("updates and persists the model as a mutable conversation default", async (
   });
 });
 
+test("persists the task access mode used to start OpenCode", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
+  const service = makeService(stateRoot);
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Permission boundary",
+    accessMode: "full",
+  });
+
+  await service.setTaskAccessMode(task.id, "auto");
+  const freshService = new ProjectService({ stateRoot });
+  assert.equal((await freshService.getTask(task.id)).accessMode, "auto");
+});
+
 test("recovers transient task states conservatively after restart", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
@@ -188,8 +204,10 @@ test("discovers only high-signal sources for a task worktree", async () => {
   fs.mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "AGENTS.md"), "# Rules\nUse worktrees.\n");
   writeFileSync(path.join(repo, "docs", "architecture.md"), "# Architecture\nKeep core deterministic.\n");
+  writeFileSync(path.join(repo, "package.json"), '{"name":"sample","main":"src/index.ts"}\n');
+  writeFileSync(path.join(repo, "src", "index.ts"), "export { hidden } from './implementation.js';\n");
   writeFileSync(path.join(repo, "src", "implementation.ts"), "export const hidden = true;\n");
-  git(repo, "add", "AGENTS.md", "docs/architecture.md", "src/implementation.ts");
+  git(repo, "add", "AGENTS.md", "docs/architecture.md", "package.json", "src/index.ts", "src/implementation.ts");
   git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "docs");
   const service = makeService();
   const preflight = await service.selectRepository(repo);
@@ -198,7 +216,7 @@ test("discovers only high-signal sources for a task worktree", async () => {
   const inventory = await service.discoverSources(task.id);
   const paths = inventory.sources.map((source) => source.path);
 
-  assert.deepEqual(paths, ["AGENTS.md", "docs/architecture.md", "README.md"]);
+  assert.deepEqual(paths, ["AGENTS.md", "docs/architecture.md", "package.json", "README.md", "src/index.ts"]);
   assert.equal(paths.includes("src/implementation.ts"), false);
 });
 
@@ -337,6 +355,63 @@ test("project kickoff adapts one question at a time, records human evidence, and
   const acceptedClaims = inspectProject(task.worktreePath).claims;
   assert.equal(acceptedClaims.length, 1);
   assert.equal(acceptedClaims[0]?.claim.anchors[0]?.path, `.ctx/meetings/${task.id}-kickoff.md`);
+});
+
+test("project kickoff runs against the primary project without creating or reading a task prompt", async () => {
+  const repo = makeRepo();
+  const readme = "# repo\n";
+  let receivedSubjectTitle = "";
+  const service = makeService(undefined, {
+    candidateGenerator: {
+      generate: async () => [],
+      planInterview: async (input) => {
+        receivedSubjectTitle = input.task.title;
+        return {
+          opening: "The project sources already answer the durable questions.",
+          outline: [],
+          firstQuestion: null,
+        };
+      },
+      continueInterview: async () => ({ decision: "finish", question: null }),
+      synthesize: async () => [{
+        claim: "The repository is the project root.",
+        risk: "Agents could operate in the wrong directory.",
+        type: "architecture_fact",
+        policy: "advisory",
+        evidence: {
+          path: "README.md",
+          lineStart: 1,
+          lineEnd: 1,
+          quote: "# repo",
+          fileSha256: sha256Text(readme),
+        },
+      }],
+    },
+  });
+  const project = await service.selectRepository(repo);
+
+  const inventory = await service.discoverProjectSources(project.repoId);
+  assert.equal(inventory.repoId, project.repoId);
+  assert.equal(inventory.taskId, null);
+  const interview = await service.startProjectMemoryInterview(
+    project.repoId,
+    inventory.inventoryHash,
+    inventory.previewToken,
+  );
+  assert.equal(interview.taskId, null);
+  const result = await service.completeProjectMemoryInterview(
+    project.repoId,
+    inventory.inventoryHash,
+    inventory.previewToken,
+  );
+
+  assert.equal((await service.listTasks()).length, 0);
+  assert.equal(receivedSubjectTitle, `Project kickoff for ${project.name}`);
+  assert.equal(result.taskId, null);
+  assert.equal(result.candidates[0]?.taskId, null);
+  assert.equal(fs.existsSync(path.join(repo, ".ctx", "config.json")), true);
+  await service.protectCandidate(result.candidates[0]!.id);
+  assert.equal(fs.existsSync(path.join(repo, ".ctx", "config.json")), true);
 });
 
 test("candidate generation requires the exact source inventory preview before calling the provider", async () => {

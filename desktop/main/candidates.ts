@@ -32,8 +32,8 @@ import type {
 export const MAX_SOURCES = 10;
 const MAX_SOURCE_BYTES = 120_000;
 export const SOURCE_EXCERPT_CHARS = 2_400;
-export const MAX_MEMORY_TOPICS = 5;
-export const MAX_MEMORY_QUESTIONS = 8;
+export const MAX_MEMORY_TOPICS = 4;
+export const MAX_MEMORY_QUESTIONS = 6;
 const MAX_INTERVIEW_CANDIDATES = 12;
 const MAX_OVERVIEW_ENTRIES = 80;
 const MAX_DISCOVERY_ENTRIES = 2_000;
@@ -199,11 +199,11 @@ export async function discoverHighSignalSources(task: TaskRecord): Promise<Sourc
   const deduped = new Map<string, { absolute: string; relative: string; kind: SourceKind; reason: string }>();
   for (const item of discovered.sort(compareSourceCandidates)) {
     if (!deduped.has(item.relative)) deduped.set(item.relative, item);
-    if (deduped.size >= MAX_SOURCES) break;
   }
+  const selected = selectSourceCandidates([...deduped.values()]);
 
   const sources: SourceInventoryItem[] = [];
-  for (const item of deduped.values()) {
+  for (const item of selected) {
     const entry = await stat(item.absolute).catch(() => null);
     if (!entry?.isFile() || entry.size > MAX_SOURCE_BYTES) continue;
     const content = await readFile(item.absolute, "utf8").catch(() => null);
@@ -222,12 +222,34 @@ export async function discoverHighSignalSources(task: TaskRecord): Promise<Sourc
 
   const sortedSources = sources.sort((left, right) => left.path.localeCompare(right.path));
   return {
+    repoId: task.repoId,
     taskId: task.id,
     worktreePath: task.worktreePath,
     inventoryHash: sourceInventoryHash(sortedSources),
     previewToken: "",
     sources: sortedSources,
   };
+}
+
+function selectSourceCandidates<T extends { relative: string; kind: SourceKind }>(candidates: T[]): T[] {
+  const selected = new Map<string, T>();
+  const add = (kinds: SourceKind[], limit: number) => {
+    for (const candidate of candidates) {
+      if (selected.size >= MAX_SOURCES || limit <= 0) break;
+      if (!kinds.includes(candidate.kind) || selected.has(candidate.relative)) continue;
+      selected.set(candidate.relative, candidate);
+      limit -= 1;
+    }
+  };
+
+  add(["agent_rules", "assistant_rules"], 2);
+  add(["readme"], 1);
+  add(["project_manifest"], 1);
+  add(["architecture_code"], 3);
+  add(["adr", "rfc", "architecture", "design_doc"], 3);
+  add(["contributing", "user_selected"], 1);
+  add(candidates.map((candidate) => candidate.kind), MAX_SOURCES - selected.size);
+  return [...selected.values()];
 }
 
 export function sourceInventoryHash(sources: SourceInventoryItem[]): string {
@@ -413,12 +435,15 @@ export function renderMemoryInterviewPlanPrompt(
   input: CandidateGeneratorInput & { overview: ProjectOverview },
 ): string {
   return [
-    "You are preparing a short project kickoff meeting so ctx can learn durable intent without reading the whole repository.",
-    "Use only the shallow structure and bounded source excerpts below.",
-    `Write the opening, agenda, question, and rationale in ${input.locale?.trim() || "the language used by the task title"}.`,
+    "You are preparing the first product kickoff meeting for a software project so ctx can learn durable intent.",
+    "Use the shallow structure plus the bounded project documents, manifest, and key code excerpts below. Never assume you saw the whole repository.",
+    `Write the opening, agenda, question, and rationale in ${input.locale?.trim() || "the language used by the project sources"}.`,
     `First create an outline of at most ${MAX_MEMORY_TOPICS} uncertainties. This is a meeting agenda, not a list of questions.`,
     "Then choose only the single most valuable opening question.",
-    "The answer must be capable of changing a durable project decision, constraint, or architectural boundary.",
+    "Rank uncertainties like a strong product lead: primary user and problem, desired outcome and success boundary, scope and non-goals, critical workflow or invariant, then major architectural tradeoffs.",
+    "The answer must be capable of changing product direction, a durable project decision, a non-negotiable constraint, or a major architectural boundary.",
+    "Do not ask about libraries, file formats, APIs, tag operations, naming, tests, or low-level implementation unless the answer would materially change product behavior or the system boundary.",
+    "Code excerpts are orientation, not an invitation to conduct a code review. Ask for the intent that code cannot establish.",
     "Do not ask about facts already answered by the excerpts. Do not ask broad prompts such as 'tell me about the project'.",
     "If no high-value uncertainty remains, return decision 'finish' with empty topic_id, question, and why.",
     "Return strict JSON only:",
@@ -437,11 +462,13 @@ export function renderMemoryInterviewStepPrompt(
 ): string {
   const answeredTurns = input.turns.filter((turn) => turn.answer !== null);
   return [
-    "You are chairing a short project kickoff meeting for ctx.",
+    "You are chairing a short product kickoff meeting for ctx.",
     "Review the agenda and transcript, then make exactly one decision: ask one next question or finish the meeting.",
     `Write the next question and rationale in ${input.locale?.trim() || "the language already used in the meeting"}.`,
     "A follow-up is preferred when the latest answer introduces an important ambiguity, tradeoff, exception, owner, or failure boundary.",
     "Otherwise move to the highest-value unresolved agenda topic. Do not mechanically cover every topic.",
+    "Prefer product outcome, user value, scope, non-goals, critical behavior, and major tradeoffs over implementation detail.",
+    "Do not ask about libraries, file formats, APIs, tag operations, naming, tests, or local code mechanics unless they define a durable product or architecture boundary.",
     "Never repeat or paraphrase an already answered question. Do not ask for facts already present in the supplied sources.",
     `The complete meeting may contain at most ${MAX_MEMORY_QUESTIONS} questions. This transcript already contains ${answeredTurns.length}.`,
     "If the remaining uncertainty is not durable or worth interrupting the user for, finish.",
@@ -458,6 +485,31 @@ export function renderMemoryInterviewStepPrompt(
     ].join("\n")).join("\n\n") || "(none)",
     "",
     renderOverviewAndSources(input),
+  ].join("\n");
+}
+
+export function renderMemoryInterviewContinuationPrompt(
+  input: CandidateGeneratorInput & {
+    overview: ProjectOverview;
+    outline: MemoryInterviewOutlineItem[];
+    turns: MemoryInterviewTurn[];
+  },
+): string {
+  const latest = input.turns.filter((turn) => turn.answer !== null).at(-1);
+  return [
+    "Continue the same product kickoff. Use the agenda, sources, and prior answers already in this session.",
+    "Decide whether the owner's newest answer deserves one important follow-up, whether to move to the highest-value unresolved product topic, or whether to finish.",
+    "Only interrupt for information that could change product direction, scope, a durable constraint, critical behavior, or a major architecture boundary.",
+    "Avoid low-level implementation questions, libraries, file formats, APIs, tag operations, naming, and tests.",
+    `The complete meeting may contain at most ${MAX_MEMORY_QUESTIONS} questions.`,
+    `Write in ${input.locale?.trim() || "the language already used in the meeting"}.`,
+    "Return strict JSON only:",
+    '{"next":{"decision":"ask|finish","topic_id":"an agenda id or empty","question":"one concrete question or empty","why":"why it matters now or empty"}}',
+    "",
+    "NEWEST TURN",
+    latest
+      ? `${latest.id} [${latest.topicId}, ${latest.kind}]: ${latest.question}\nANSWER: ${latest.answer?.trim() || "(skipped)"}`
+      : "(none)",
   ].join("\n");
 }
 
@@ -494,6 +546,34 @@ export function renderMemorySynthesisPrompt(
     interview,
     "",
     renderOverviewAndSources(input),
+  ].join("\n");
+}
+
+export function renderMemorySynthesisContinuationPrompt(
+  input: CandidateGeneratorInput & {
+    overview: ProjectOverview;
+    outline: MemoryInterviewOutlineItem[];
+    turns: MemoryInterviewTurn[];
+  },
+): string {
+  const meeting = input.sources.find((source) => source.kind === "kickoff_meeting");
+  return [
+    "Finish the same kickoff by turning only high-value durable intent into candidate ctx memories.",
+    "The original project excerpts and the complete conversation are already in this session.",
+    "There is no target count. Omit weak, obvious, task-local, or cheaply rediscoverable implementation facts.",
+    "Prefer product intent, non-goals, invariants, major boundaries, and counterintuitive decisions.",
+    "Every candidate needs exact evidence. Owner statements should cite the kickoff record below.",
+    `Write in ${input.locale?.trim() || "the language already used in the meeting"}.`,
+    "Return strict JSON only:",
+    '{"candidates":[{"claim":"atomic statement","why":"why this matters","risk":"risk if violated","type":"decision|constraint|architecture_fact","policy":"advisory","evidence":{"path":"repo-relative path","line_start":1,"line_end":1,"quote":"exact line text or exact multi-line text","file_sha256":"sha256:..."}}]}',
+    "",
+    meeting ? [
+      `SOURCE ${meeting.path}`,
+      `kind: ${meeting.kind}`,
+      `sha256: ${meeting.sha256}`,
+      "content with 1-based line numbers:",
+      numberLines(meeting.content),
+    ].join("\n") : "No owner answer supplied durable evidence. Return zero candidates unless the earlier project sources clearly support one.",
   ].join("\n");
 }
 
@@ -635,6 +715,7 @@ function classifySource(relative: string): { kind: SourceKind; reason: string } 
   const segments = lower.split("/");
   const ext = path.posix.extname(lower);
   const docExt = new Set([".md", ".mdx", ".txt", ".rst", ".adoc"]);
+  const codeExt = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".kt", ".swift"]);
 
   if (base === "agents.md") return { kind: "agent_rules", reason: "AGENTS.md is an explicit agent rule source." };
   if (base === "claude.md") return { kind: "assistant_rules", reason: "CLAUDE.md is an explicit assistant rule source." };
@@ -652,7 +733,22 @@ function classifySource(relative: string): { kind: SourceKind; reason: string } 
   if (docExt.has(ext) && /(^|[-_.])(design|technical-design|system-design)([-_.]|$)/.test(base)) {
     return { kind: "design_doc", reason: "Design documents may contain durable constraints." };
   }
+  if (["package.json", "pyproject.toml", "cargo.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts"].includes(base)) {
+    return { kind: "project_manifest", reason: "The project manifest exposes runtime boundaries, entry points, and major dependencies." };
+  }
+  if (codeExt.has(ext) && isArchitectureEntrypoint(relative)) {
+    return { kind: "architecture_code", reason: "A bounded key entrypoint helps orient the kickoff without browsing the full source tree." };
+  }
   return null;
+}
+
+function isArchitectureEntrypoint(relative: string): boolean {
+  const lower = relative.toLowerCase();
+  if (/\.(test|spec)\.[^.]+$|\.d\.ts$/.test(lower)) return false;
+  const segments = lower.split("/");
+  if (segments.length > 5) return false;
+  const base = segments.at(-1) ?? "";
+  return /^(app|main|index|server|cli|core)\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift)$/.test(base);
 }
 
 function compareSourceCandidates(
@@ -666,10 +762,12 @@ function compareSourceCandidates(
     rfc: 3,
     architecture: 4,
     design_doc: 5,
-    contributing: 6,
-    readme: 7,
-    kickoff_meeting: 8,
-    user_selected: 9,
+    project_manifest: 6,
+    architecture_code: 7,
+    contributing: 8,
+    readme: 9,
+    kickoff_meeting: 10,
+    user_selected: 11,
   })[kind];
   return priority(left.kind) - priority(right.kind) || left.relative.localeCompare(right.relative);
 }
@@ -700,6 +798,7 @@ function normalizeEvidence(value: unknown): CandidateEvidence | null {
 }
 
 function candidateToClaim(candidate: CandidateRecord, claimId: string): ContextClaim {
+  const ownerTag = candidate.taskId ?? `project_${candidate.repoId}`;
   return {
     schema_version: 1,
     id: claimId,
@@ -717,12 +816,13 @@ function candidateToClaim(candidate: CandidateRecord, claimId: string): ContextC
       note: `Accepted from Desktop candidate ${candidate.id}.`,
     }],
     edges: [],
-    tags: ["desktop-candidate", candidate.taskId],
+    tags: ["desktop-candidate", ownerTag],
   };
 }
 
 function acceptedClaimId(candidate: CandidateRecord): string {
-  const compactTask = candidate.taskId.replace(/^task_/, "").replace(/[^a-z0-9._-]/g, "-");
+  const owner = candidate.taskId ?? `project_${candidate.repoId}`;
+  const compactTask = owner.replace(/^task_/, "").replace(/[^a-z0-9._-]/g, "-");
   const compactCandidate = candidate.id.replace(/^cand_/, "").replace(/[^a-z0-9._-]/g, "-");
   return `desktop.${compactTask}.${compactCandidate}`;
 }

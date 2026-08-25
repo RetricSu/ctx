@@ -14,6 +14,7 @@ export function rendererContentSecurityPolicy(development: boolean): string {
     scriptSource,
     styleSource,
     "img-src 'self' data:",
+    "media-src 'self' blob:",
     "font-src 'self' data:",
     connectSource,
   ].join("; ");
