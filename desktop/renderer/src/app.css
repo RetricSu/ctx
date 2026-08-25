@@ -31,6 +31,15 @@ button {
   color: inherit;
 }
 
+.lucide {
+  flex: 0 0 auto;
+  stroke-width: 1.75;
+}
+
+.ctx-mark {
+  stroke-width: 1.6;
+}
+
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,

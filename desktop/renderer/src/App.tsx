@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
+import {
+  BrainCircuit,
+  Check,
+  PanelLeft,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import type {
   CandidateRecord,
   DeliveryReview,
@@ -21,16 +31,6 @@ import {
   ThreadMessage,
   ToolEvent,
 } from "./components/Conversation.js";
-import {
-  AlertIcon,
-  CheckIcon,
-  CloseIcon,
-  CtxMark,
-  RefreshIcon,
-  ShieldIcon,
-  SidebarIcon,
-  SparkIcon,
-} from "./components/Icons.js";
 import { Sidebar } from "./components/Sidebar.js";
 
 type RuntimeState =
@@ -646,17 +646,17 @@ export function App(): ReactElement {
         <header className="main-titlebar">
           {sidebarCollapsed ? (
             <button className="icon-button" type="button" onClick={() => setSidebarCollapsed(false)} aria-label="Show sidebar">
-              <SidebarIcon size={19} />
+              <PanelLeft size={19} />
             </button>
           ) : <span />}
           <div className="main-titlebar-actions">
             {activeProject ? (
               <button className="icon-button" type="button" onClick={() => void refreshProjectById(activeProject.repoId)} aria-label="Refresh project">
-                <RefreshIcon size={18} />
+                <RefreshCw size={18} />
               </button>
             ) : null}
             <button className="icon-button" type="button" onClick={() => setPaletteOpen(true)} aria-label="Find action">
-              <SparkIcon size={18} />
+              <Sparkles size={18} />
             </button>
           </div>
         </header>
@@ -707,7 +707,7 @@ export function App(): ReactElement {
           <div className="toast" role="status">
             <span>{notice}</span>
             <button className="icon-button compact" type="button" onClick={() => setNotice(null)} aria-label="Dismiss">
-              <CloseIcon size={15} />
+              <X size={15} />
             </button>
           </div>
         ) : null}
@@ -783,7 +783,7 @@ export function App(): ReactElement {
 function EmptyProject(props: { busy: boolean; onOpen(): void }): ReactElement {
   return (
     <section className="empty-project-view">
-      <CtxMark />
+      <BrainCircuit className="ctx-mark" size={58} />
       <h1>Open a local project</h1>
       <p>Choose a Git repository to start a task with OpenCode.</p>
       <button className="button-primary" type="button" onClick={props.onOpen} disabled={props.busy}>
@@ -807,42 +807,42 @@ function ProjectHome(props: {
   return (
     <section className="project-home">
       <div className="home-heading">
-        <CtxMark />
+        <BrainCircuit className="ctx-mark" size={58} />
         <h1>What should we build in <span>{props.project.name}</span>?</h1>
       </div>
 
       <div className="home-suggestions">
         {props.project.ctxStatus === "uninitialized" ? (
           <button className={props.learnBeforeRun ? "is-selected" : ""} type="button" onClick={props.onToggleLearn}>
-            <ShieldIcon size={17} />
+            <ShieldCheck size={17} />
             <span>{props.learnBeforeRun ? "ctx will learn the project before starting" : "Let ctx learn this project first"}</span>
-            {props.learnBeforeRun ? <CheckIcon size={16} /> : null}
+            {props.learnBeforeRun ? <Check size={16} /> : null}
           </button>
         ) : (
           <button type="button" onClick={() => props.onUsePrompt("Review the current project context, then suggest the most useful next improvement.")}>
-            <SparkIcon size={17} />
+            <Sparkles size={17} />
             <span>Ask OpenCode for the most useful next improvement</span>
           </button>
         )}
         {recent ? (
           <button type="button" onClick={() => props.onSelectTask(recent)}>
-            <RefreshIcon size={17} />
+            <RefreshCw size={17} />
             <span>Continue “{recent.title}”</span>
           </button>
         ) : (
           <button type="button" onClick={() => props.onUsePrompt("Inspect the repository and explain the smallest useful change we should make next.")}>
-            <SparkIcon size={17} />
+            <Sparkles size={17} />
             <span>Inspect the repository and suggest a small next task</span>
           </button>
         )}
       </div>
 
       {!props.project.canCreateTask ? (
-        <div className="home-warning"><AlertIcon size={18} /><span>{props.project.issue ?? props.project.ctxSummary}</span></div>
+        <div className="home-warning"><TriangleAlert size={18} /><span>{props.project.issue ?? props.project.ctxSummary}</span></div>
       ) : props.activeTask ? (
-        <div className="home-warning"><AlertIcon size={18} /><span>Finish or stop “{props.activeTask.title}” before starting another task.</span></div>
+        <div className="home-warning"><TriangleAlert size={18} /><span>Finish or stop “{props.activeTask.title}” before starting another task.</span></div>
       ) : props.runtime.status === "blocked" ? (
-        <div className="home-warning"><AlertIcon size={18} /><span>{props.runtime.message}</span></div>
+        <div className="home-warning"><TriangleAlert size={18} /><span>{props.runtime.message}</span></div>
       ) : null}
     </section>
   );
@@ -978,7 +978,7 @@ function TaskThread(props: {
             <span><strong>{props.deliveryReview.impacts.length}</strong> ctx impacts</span>
           </div>
           {props.deliveryReview.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
-            <div className="diagnostic-warning"><AlertIcon size={16} />ctx found an invalid memory record. Ask OpenCode to fix it.</div>
+            <div className="diagnostic-warning"><TriangleAlert size={16} />ctx found an invalid memory record. Ask OpenCode to fix it.</div>
           ) : null}
           {props.deliveryReview.impacts.length > 0 ? (
             <div className="inline-card-stack">

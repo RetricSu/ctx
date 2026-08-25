@@ -1,15 +1,6 @@
 import type { KeyboardEvent, ReactElement } from "react";
+import { ArrowUp, ChevronDown, Folder, GitBranch, Laptop, Plus, ShieldCheck, Square } from "lucide-react";
 import type { OpenCodeModelOption } from "../../../shared/ipc.js";
-import {
-  ArrowUpIcon,
-  BranchIcon,
-  ChevronDownIcon,
-  FolderIcon,
-  LaptopIcon,
-  PlusIcon,
-  ShieldIcon,
-  StopIcon,
-} from "./Icons.js";
 
 interface ComposerProps {
   projectName: string | null;
@@ -49,9 +40,9 @@ export function Composer(props: ComposerProps): ReactElement {
   return (
     <div className="composer-wrap">
       <div className="composer-context" aria-label="Task context">
-        <span><FolderIcon size={17} />{props.projectName ?? "No project"}</span>
-        <span><LaptopIcon size={17} />Local</span>
-        <span><BranchIcon size={17} />{props.branch ?? "current branch"}</span>
+        <span><Folder size={17} />{props.projectName ?? "No project"}</span>
+        <span><Laptop size={17} />Local</span>
+        <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
       </div>
       <div className="composer-card">
         <textarea
@@ -66,7 +57,7 @@ export function Composer(props: ComposerProps): ReactElement {
         <div className="composer-toolbar">
           <div className="composer-toolbar-left">
             <button className="composer-icon-button" type="button" onClick={props.onOpenProject} aria-label="Open another project">
-              <PlusIcon size={20} />
+              <Plus size={20} />
             </button>
             <button
               className={`memory-toggle state-${props.memoryState}${props.memorySelected ? " is-selected" : ""}`}
@@ -74,7 +65,7 @@ export function Composer(props: ComposerProps): ReactElement {
               onClick={props.onMemoryClick}
               disabled={props.memoryState === "unavailable" || props.memoryDisabled}
             >
-              <ShieldIcon size={17} />
+              <ShieldCheck size={17} />
               <span>{memoryLabel(props.memoryState)}</span>
             </button>
           </div>
@@ -93,7 +84,7 @@ export function Composer(props: ComposerProps): ReactElement {
                     </optgroup>
                   ))}
                 </select>
-                <ChevronDownIcon size={15} />
+                <ChevronDown size={15} />
               </label>
             ) : (
               <span className="selected-model">{modelLabel(props.selectedModelKey, props.modelOptions)}</span>
@@ -105,7 +96,7 @@ export function Composer(props: ComposerProps): ReactElement {
               onClick={showStop ? props.onStop : props.onSubmit}
               disabled={showStop ? props.busy : !canSubmit}
             >
-              {showStop ? <StopIcon size={18} /> : <ArrowUpIcon size={19} />}
+              {showStop ? <Square size={18} fill="currentColor" /> : <ArrowUp size={19} />}
             </button>
           </div>
         </div>

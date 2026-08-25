@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
+import { Check, ChevronRight, ShieldCheck, Sparkles, TriangleAlert } from "lucide-react";
 import type { CandidateRecord, DeliveryImpactCard, TaskPermissionRequest } from "../../../shared/ipc.js";
-import { AlertIcon, CheckIcon, ChevronRightIcon, ShieldIcon, SparkIcon } from "./Icons.js";
 
 export function ThreadMessage(props: {
   role?: "user" | "assistant" | "system";
@@ -11,7 +11,7 @@ export function ThreadMessage(props: {
     <article className={`thread-message role-${props.role ?? "assistant"}`}>
       {props.role !== "user" ? (
         <div className={`message-avatar avatar-${props.icon ?? "ctx"}`}>
-          {props.icon === "success" ? <CheckIcon size={15} /> : props.icon === "warning" ? <AlertIcon size={15} /> : <SparkIcon size={15} />}
+          {props.icon === "success" ? <Check size={15} /> : props.icon === "warning" ? <TriangleAlert size={15} /> : <Sparkles size={15} />}
         </div>
       ) : null}
       <div className="message-body">{props.children}</div>
@@ -23,7 +23,7 @@ export function ToolEvent(props: { title: string; detail: string; status?: strin
   return (
     <details className="tool-event">
       <summary>
-        <ChevronRightIcon size={15} />
+        <ChevronRight size={15} />
         <span>{props.title}</span>
         {props.status ? <small>{props.status}</small> : null}
       </summary>
@@ -41,7 +41,7 @@ export function PermissionPrompt(props: {
   return (
     <div className="inline-card permission-prompt">
       <div className="inline-card-heading">
-        <AlertIcon size={18} />
+        <TriangleAlert size={18} />
         <div><strong>Permission requested</strong><small>{props.request.action}</small></div>
       </div>
       <code>{props.request.resources.join(" · ") || "OpenCode requested permission"}</code>
@@ -63,7 +63,7 @@ export function CandidateCard(props: {
   return (
     <div className={`inline-card candidate-card decision-${decision}`}>
       <div className="inline-card-heading">
-        <ShieldIcon size={18} />
+        <ShieldCheck size={18} />
         <div>
           <strong>{props.candidate.claim}</strong>
           <small>{props.candidate.evidence.path}:{props.candidate.evidence.lineStart}-{props.candidate.evidence.lineEnd}</small>
@@ -79,7 +79,7 @@ export function CandidateCard(props: {
           <button className="button-quiet" type="button" onClick={() => props.onDecision("ignore")} disabled={props.busy}>Ignore</button>
         </div>
       ) : (
-        <div className="decision-label"><CheckIcon size={15} />{decision === "protected" ? "Remembered across tasks" : decision === "task_only" ? "Using for this task" : "Ignored"}</div>
+        <div className="decision-label"><Check size={15} />{decision === "protected" ? "Remembered across tasks" : decision === "task_only" ? "Using for this task" : "Ignored"}</div>
       )}
     </div>
   );
@@ -94,7 +94,7 @@ export function ImpactCard(props: {
   return (
     <div className={`inline-card impact-card policy-${props.impact.policy}`}>
       <div className="inline-card-heading">
-        <ShieldIcon size={18} />
+        <ShieldCheck size={18} />
         <div><strong>{props.impact.claim ?? "Missing ctx memory"}</strong><small>{props.impact.policy} · {props.impact.claimId}</small></div>
       </div>
       {props.impact.why ? <p>{props.impact.why}</p> : null}

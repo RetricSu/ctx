@@ -1,14 +1,6 @@
 import type { ReactElement } from "react";
+import { Bell, ChevronDown, Folder, PanelLeft, Plus, Search, SquarePen } from "lucide-react";
 import type { RuntimeInspection, SavedProject, TaskRecord } from "../../../shared/ipc.js";
-import {
-  BellIcon,
-  ChevronDownIcon,
-  EditIcon,
-  FolderIcon,
-  PlusIcon,
-  SearchIcon,
-  SidebarIcon,
-} from "./Icons.js";
 
 interface SidebarProps {
   projects: SavedProject[];
@@ -33,35 +25,35 @@ export function Sidebar(props: SidebarProps): ReactElement {
     <aside className={`sidebar${props.collapsed ? " is-collapsed" : ""}`} aria-label="Workspace navigation">
       <div className="sidebar-titlebar">
         <button className="icon-button sidebar-toggle" type="button" onClick={props.onToggle} aria-label="Hide sidebar">
-          <SidebarIcon size={19} />
+          <PanelLeft size={19} />
         </button>
       </div>
 
       <div className="sidebar-brand-row">
         <button className="brand-button" type="button" onClick={props.onNewTask}>
           <span>ctx</span>
-          <ChevronDownIcon size={16} />
+          <ChevronDown size={16} />
         </button>
         <div className="sidebar-brand-actions">
           <button className="icon-button" type="button" onClick={props.onOpenCommands} aria-label="Search actions">
-            <SearchIcon size={20} />
+            <Search size={20} />
           </button>
           <button className="icon-button" type="button" onClick={props.onInspectRuntime} aria-label="Check OpenCode runtime">
-            <BellIcon size={20} />
+            <Bell size={20} />
           </button>
         </div>
       </div>
 
       <nav className="sidebar-scroll">
         <button className="sidebar-action" type="button" onClick={props.onNewTask}>
-          <EditIcon size={19} />
+          <SquarePen size={19} />
           <span>New task</span>
         </button>
 
         <div className="sidebar-section-heading">
           <span>Projects</span>
           <button className="icon-button compact" type="button" onClick={props.onOpenProject} aria-label="Open project">
-            <PlusIcon size={16} />
+            <Plus size={16} />
           </button>
         </div>
 
@@ -76,7 +68,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                   type="button"
                   onClick={() => props.onSelectProject(project.repoId)}
                 >
-                  <FolderIcon size={19} />
+                  <Folder size={19} />
                   <span>{project.name}</span>
                   {project.ctxStatus === "needs_attention" ? <i className="project-attention" aria-label="ctx needs attention" /> : null}
                 </button>
@@ -101,7 +93,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
 
           {props.projects.length === 0 ? (
             <button className="project-row empty-project" type="button" onClick={props.onOpenProject}>
-              <FolderIcon size={19} />
+              <Folder size={19} />
               <span>Open a project</span>
             </button>
           ) : null}
@@ -115,7 +107,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
             <strong>OpenCode</strong>
             <small>{props.runtime.status === "checking" ? "Checking…" : inspection?.version ?? inspection?.expectedVersion ?? "Not found"}</small>
           </span>
-          <ChevronDownIcon size={16} />
+          <ChevronDown size={16} />
         </button>
       </div>
     </aside>
