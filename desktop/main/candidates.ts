@@ -17,6 +17,10 @@ import type {
   CandidateDraft,
   CandidateEvidence,
   CandidateRecord,
+  MemoryInterviewAnswer,
+  MemoryInterviewQuestion,
+  OpenCodeModelRef,
+  ProjectOverview,
   SourceInventory,
   SourceInventoryItem,
   SourceKind,
@@ -24,9 +28,14 @@ import type {
   TaskRecord,
 } from "../shared/ipc.js";
 
-const MAX_SOURCES = 10;
+export const MAX_SOURCES = 10;
 const MAX_SOURCE_BYTES = 120_000;
-const SOURCE_EXCERPT_CHARS = 2_400;
+export const SOURCE_EXCERPT_CHARS = 2_400;
+export const MAX_MEMORY_QUESTIONS = 5;
+const MAX_INTERVIEW_CANDIDATES = 12;
+const MAX_OVERVIEW_ENTRIES = 80;
+const MAX_DISCOVERY_ENTRIES = 2_000;
+const MAX_DISCOVERY_DEPTH = 4;
 const SKIP_DIRS = new Set([
   ".git",
   ".ctx",
@@ -42,15 +51,109 @@ export interface CandidateGeneratorInput {
   task: TaskRecord;
   inventory: SourceInventory;
   sources: Array<SourceInventoryItem & { content: string }>;
+  model?: OpenCodeModelRef | null;
 }
 
 export interface CandidateGeneratorPort {
   generate(input: CandidateGeneratorInput): Promise<CandidateDraft[]>;
+  askQuestions?(input: CandidateGeneratorInput & { overview: ProjectOverview }): Promise<MemoryInterviewQuestion[]>;
+  synthesize?(input: CandidateGeneratorInput & {
+    overview: ProjectOverview;
+    questions: MemoryInterviewQuestion[];
+    answers: MemoryInterviewAnswer[];
+  }): Promise<CandidateDraft[]>;
+}
+
+export const MEMORY_QUESTIONS_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["questions"],
+  properties: {
+    questions: {
+      type: "array",
+      maxItems: MAX_MEMORY_QUESTIONS,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "question", "why"],
+        properties: {
+          id: { type: "string" },
+          question: { type: "string" },
+          why: { type: "string" },
+        },
+      },
+    },
+  },
+} as const;
+
+export const CANDIDATE_DRAFTS_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["candidates"],
+  properties: {
+    candidates: {
+      type: "array",
+      maxItems: MAX_INTERVIEW_CANDIDATES,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["claim", "why", "risk", "type", "evidence"],
+        properties: {
+          claim: { type: "string" },
+          why: { type: "string" },
+          risk: { type: "string" },
+          type: { type: "string", enum: ["decision", "architecture_fact", "constraint"] },
+          evidence: {
+            type: "object",
+            additionalProperties: false,
+            required: ["path", "line_start", "line_end", "quote", "file_sha256"],
+            properties: {
+              path: { type: "string" },
+              line_start: { type: "integer", minimum: 1 },
+              line_end: { type: "integer", minimum: 1 },
+              quote: { type: "string" },
+              file_sha256: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+export async function buildProjectOverview(
+  worktreePath: string,
+  inventory: SourceInventory,
+): Promise<ProjectOverview> {
+  const entries: string[] = [];
+  const topLevel = await readdir(worktreePath, { withFileTypes: true }).catch(() => []);
+  for (const entry of topLevel.sort((left, right) => left.name.localeCompare(right.name))) {
+    if (SKIP_DIRS.has(entry.name)) continue;
+    entries.push(entry.isDirectory() ? `${entry.name}/` : entry.name);
+    if (!entry.isDirectory() || entries.length >= MAX_OVERVIEW_ENTRIES) continue;
+    const children = await readdir(path.join(worktreePath, entry.name), { withFileTypes: true }).catch(() => []);
+    for (const child of children.sort((left, right) => left.name.localeCompare(right.name))) {
+      if (SKIP_DIRS.has(child.name)) continue;
+      entries.push(`${entry.name}/${child.name}${child.isDirectory() ? "/" : ""}`);
+      if (entries.length >= MAX_OVERVIEW_ENTRIES) break;
+    }
+    if (entries.length >= MAX_OVERVIEW_ENTRIES) break;
+  }
+  return {
+    entries,
+    sourceCount: inventory.sources.length,
+    excerptChars: inventory.sources.reduce((total, source) => total + source.excerpt.length, 0),
+    limits: {
+      maxSources: MAX_SOURCES,
+      maxExcerptCharsPerSource: SOURCE_EXCERPT_CHARS,
+      maxQuestions: MAX_MEMORY_QUESTIONS,
+    },
+  };
 }
 
 export async function discoverHighSignalSources(task: TaskRecord): Promise<SourceInventory> {
   const discovered: Array<{ absolute: string; relative: string; kind: SourceKind; reason: string }> = [];
-  await walkSources(task.worktreePath, "", discovered);
+  await walkSources(task.worktreePath, "", discovered, { visited: 0 }, 0);
 
   const deduped = new Map<string, { absolute: string; relative: string; kind: SourceKind; reason: string }>();
   for (const item of discovered.sort(compareSourceCandidates)) {
@@ -227,14 +330,92 @@ export function buildBriefing(task: TaskRecord, candidates: CandidateRecord[]): 
   };
 }
 
-export function parseCandidateDrafts(raw: string): CandidateDraft[] {
-  const parsed = JSON.parse(extractJson(raw)) as unknown;
+export function parseCandidateDrafts(raw: string | unknown): CandidateDraft[] {
+  const parsed = typeof raw === "string" ? JSON.parse(extractJson(raw)) as unknown : raw;
   const values = Array.isArray(parsed)
     ? parsed
     : isRecord(parsed) && Array.isArray(parsed.candidates)
       ? parsed.candidates
       : [];
-  return values.map(normalizeCandidateObject).filter((value): value is CandidateDraft => value !== null).slice(0, 3);
+  return values
+    .map(normalizeCandidateObject)
+    .filter((value): value is CandidateDraft => value !== null)
+    .slice(0, MAX_INTERVIEW_CANDIDATES);
+}
+
+export function parseMemoryQuestions(raw: string | unknown): MemoryInterviewQuestion[] {
+  const parsed = typeof raw === "string" ? JSON.parse(extractJson(raw)) as unknown : raw;
+  const values = Array.isArray(parsed)
+    ? parsed
+    : isRecord(parsed) && Array.isArray(parsed.questions)
+      ? parsed.questions
+      : [];
+  const questions: MemoryInterviewQuestion[] = [];
+  const ids = new Set<string>();
+  for (const [index, value] of values.entries()) {
+    if (!isRecord(value) || typeof value.question !== "string" || !value.question.trim()) continue;
+    const id = typeof value.id === "string" && value.id.trim() ? value.id.trim() : `q${index + 1}`;
+    if (ids.has(id)) continue;
+    ids.add(id);
+    questions.push({
+      id,
+      question: value.question.trim(),
+      why: typeof value.why === "string" ? value.why.trim() : "",
+    });
+    if (questions.length >= MAX_MEMORY_QUESTIONS) break;
+  }
+  return questions;
+}
+
+export function renderMemoryQuestionsPrompt(
+  input: CandidateGeneratorInput & { overview: ProjectOverview },
+): string {
+  return [
+    "You are helping ctx learn a software project without reading the whole repository.",
+    "Use only the shallow structure and bounded source excerpts below.",
+    "Ask only questions whose answers could change a durable project decision, constraint, or architectural boundary.",
+    "Do not ask about facts already answered by the excerpts. Do not ask broad onboarding questions.",
+    `Return between 0 and ${MAX_MEMORY_QUESTIONS} questions. Zero is correct when nothing important is unclear.`,
+    "Return strict JSON only:",
+    '{"questions":[{"id":"q1","question":"one concrete question","why":"why this uncertainty matters to future coding agents"}]}',
+    "",
+    renderOverviewAndSources(input),
+  ].join("\n");
+}
+
+export function renderMemorySynthesisPrompt(
+  input: CandidateGeneratorInput & {
+    overview: ProjectOverview;
+    questions: MemoryInterviewQuestion[];
+    answers: MemoryInterviewAnswer[];
+  },
+): string {
+  const answerById = new Map(input.answers.map((answer) => [answer.questionId, answer.answer.trim()]));
+  const interview = input.questions.length === 0
+    ? "No clarification questions were necessary."
+    : input.questions.map((question) => [
+      `QUESTION ${question.id}: ${question.question}`,
+      `ANSWER: ${answerById.get(question.id) || "(skipped)"}`,
+    ].join("\n")).join("\n\n");
+  return [
+    "You are turning a bounded project overview and owner interview into candidate ctx memories.",
+    "There is no target count. Return every high-value durable candidate supported by the supplied project sources, and omit weak or obvious facts.",
+    "The owner's answers may clarify meaning, but every candidate must still cite exact evidence from one supplied source.",
+    "A candidate is not accepted context. The user will review every item.",
+    "Return strict JSON only:",
+    '{"candidates":[{"claim":"atomic statement","why":"why this matters","risk":"risk if violated","type":"decision|constraint|architecture_fact","policy":"advisory","evidence":{"path":"repo-relative path","line_start":1,"line_end":1,"quote":"exact line text or exact multi-line text","file_sha256":"sha256:..."}}]}',
+    "Rules:",
+    "- Return 0 candidates when the overview and answers do not support durable project memory.",
+    "- Prefer intent, invariants, architectural boundaries, and counterintuitive decisions.",
+    "- Omit implementation facts a coding agent can cheaply rediscover.",
+    "- Do not invent paths, ranges, quotes, policies, dependencies, or edges.",
+    "- Default policy to advisory.",
+    "",
+    "OWNER INTERVIEW",
+    interview,
+    "",
+    renderOverviewAndSources(input),
+  ].join("\n");
 }
 
 export function renderCandidatePrompt(input: CandidateGeneratorInput): string {
@@ -267,17 +448,41 @@ export function renderCandidatePrompt(input: CandidateGeneratorInput): string {
   ].join("\n");
 }
 
+function renderOverviewAndSources(input: CandidateGeneratorInput & { overview: ProjectOverview }): string {
+  const sources = input.sources
+    .map((source) => [
+      `SOURCE ${source.path}`,
+      `kind: ${source.kind}`,
+      `sha256: ${source.sha256}`,
+      "bounded excerpt with 1-based line numbers:",
+      numberLines(source.content),
+    ].join("\n"))
+    .join("\n\n---\n\n");
+  return [
+    "SHALLOW PROJECT STRUCTURE",
+    input.overview.entries.join("\n") || "(empty)",
+    "",
+    `BOUNDED SOURCES (${input.overview.sourceCount} files, ${input.overview.excerptChars} excerpt characters total)`,
+    sources || "(none)",
+  ].join("\n");
+}
+
 async function walkSources(
   root: string,
   relativeDir: string,
   output: Array<{ absolute: string; relative: string; kind: SourceKind; reason: string }>,
+  budget: { visited: number },
+  depth: number,
 ): Promise<void> {
+  if (depth > MAX_DISCOVERY_DEPTH || budget.visited >= MAX_DISCOVERY_ENTRIES) return;
   const absoluteDir = path.join(root, relativeDir);
   const entries = await readdir(absoluteDir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
+    budget.visited += 1;
+    if (budget.visited > MAX_DISCOVERY_ENTRIES) return;
     if (entry.isDirectory()) {
       if (!SKIP_DIRS.has(entry.name)) {
-        await walkSources(root, path.join(relativeDir, entry.name), output);
+        await walkSources(root, path.join(relativeDir, entry.name), output, budget, depth + 1);
       }
       continue;
     }

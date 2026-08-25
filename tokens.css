@@ -21,7 +21,7 @@
   --color-graphite: oklch(30% 0.022 255);
   --color-graphite-ink: oklch(97% 0.008 255);
   --color-backdrop: oklch(18% 0.025 255 / 54%);
-  --color-transparent: oklch(100% 0 0 / 0%);
+  --color-transparent: oklch(100% 0.005 255 / 0%);
 
   --space-3xs: 0.125rem;
   --space-2xs: 0.25rem;

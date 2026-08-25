@@ -19,13 +19,19 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
   assert.doesNotMatch(appSource, /deliveryReview\.diffText|deliveryReview\.diffStat|deliveryReview\.check\./);
 });
 
-test("candidate generation is bound to a visible OpenCode source preview", () => {
-  assert.match(appSource, /api\.generateCandidates\(\{ taskId, inventoryHash, previewToken \}\)/);
+test("project memory interview is bounded, optional, and bound to a visible source preview", () => {
+  assert.match(appSource, /api\.startMemoryInterview\(\{[\s\S]*?model: modelRefFromKey\(memoryModelKey\)/);
+  assert.match(appSource, /api\.completeMemoryInterview\(\{/);
   assert.match(appSource, /sourceInventory\?\.taskId === selectedTask\?\.id \? sourceInventory : null/);
   assert.match(appSource, /selectedTaskIdentityRef\.current !== taskId/);
-  assert.match(appSource, /disabled=\{busyAction === "generate-candidates" \|\| !canStartTask \|\| !currentSourceInventory\}/);
-  assert.match(appSource, /Provider: OpenCode\. Candidate generation sends only the exact excerpts shown below\./);
+  assert.match(appSource, /Review exactly what will be sent/);
+  assert.match(appSource, /It will not browse the source tree/);
+  assert.match(appSource, /Let ctx learn this project/);
+  assert.match(appSource, /Improve project memory/);
+  assert.match(appSource, /Skipping a question is allowed/);
+  assert.match(appSource, /Model for project memory/);
   assert.match(appSource, /source-card__excerpt/);
+  assert.doesNotMatch(appSource, /Initialize ctx in worktree|Setup required/);
 });
 
 test("terminal and active task states keep start and finish actions gated", () => {

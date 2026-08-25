@@ -7,9 +7,9 @@ export const DESKTOP_IPC = {
   refreshProject: "ctx-desktop:project:refresh",
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
-  previewCtxInit: "ctx-desktop:task:preview-ctx-init",
-  confirmCtxInit: "ctx-desktop:task:confirm-ctx-init",
   discoverSources: "ctx-desktop:task:discover-sources",
+  startMemoryInterview: "ctx-desktop:task:start-memory-interview",
+  completeMemoryInterview: "ctx-desktop:task:complete-memory-interview",
   generateCandidates: "ctx-desktop:task:generate-candidates",
   listCandidates: "ctx-desktop:task:list-candidates",
   protectCandidate: "ctx-desktop:candidate:protect",
@@ -41,9 +41,9 @@ export interface DesktopApi {
   refreshProject(repoId: string): Promise<ProjectPreflight>;
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
-  previewCtxInit(taskId: string): Promise<CtxInitPreview>;
-  confirmCtxInit(taskId: string): Promise<TaskRecord>;
   discoverSources(taskId: string): Promise<SourceInventory>;
+  startMemoryInterview(input: StartMemoryInterviewInput): Promise<MemoryInterview>;
+  completeMemoryInterview(input: CompleteMemoryInterviewInput): Promise<CandidateGenerationResult>;
   generateCandidates(input: GenerateCandidatesInput): Promise<CandidateGenerationResult>;
   listCandidates(taskId: string): Promise<CandidateRecord[]>;
   protectCandidate(candidateId: string): Promise<CandidateRecord>;
@@ -173,6 +173,7 @@ export interface SourceInventory {
   worktreePath: string;
   inventoryHash: string;
   previewToken: string;
+  overview?: ProjectOverview;
   sources: SourceInventoryItem[];
 }
 
@@ -180,6 +181,44 @@ export interface GenerateCandidatesInput {
   taskId: string;
   inventoryHash: string;
   previewToken: string;
+}
+
+export interface ProjectOverview {
+  entries: string[];
+  sourceCount: number;
+  excerptChars: number;
+  limits: {
+    maxSources: number;
+    maxExcerptCharsPerSource: number;
+    maxQuestions: number;
+  };
+}
+
+export interface MemoryInterviewQuestion {
+  id: string;
+  question: string;
+  why: string;
+}
+
+export interface MemoryInterview {
+  taskId: string;
+  inventoryHash: string;
+  previewToken: string;
+  overview: ProjectOverview;
+  questions: MemoryInterviewQuestion[];
+}
+
+export interface StartMemoryInterviewInput extends GenerateCandidatesInput {
+  model?: OpenCodeModelRef | null;
+}
+
+export interface MemoryInterviewAnswer {
+  questionId: string;
+  answer: string;
+}
+
+export interface CompleteMemoryInterviewInput extends GenerateCandidatesInput {
+  answers: MemoryInterviewAnswer[];
 }
 
 export type CandidateDecision = "pending" | "protected" | "task_only" | "ignored";

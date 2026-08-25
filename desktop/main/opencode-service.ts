@@ -23,6 +23,8 @@ export type OpenCodeMode = "candidate" | "implementation";
 export type PermissionReply = "once" | "reject";
 export type ServiceStatus = "stopped" | "starting" | "running" | "stopping" | "crashed";
 
+export class OpenCodeStructuredOutputError extends Error {}
+
 export interface PermissionRequest {
   requestId: string;
   sessionId: string;
@@ -68,6 +70,8 @@ export interface OpenCodeClientPort {
   createSession(title: string): Promise<SessionInfo>;
   listModels(): Promise<OpenCodeModelCatalog>;
   promptAsync(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void>;
+  promptText(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<string>;
+  promptStructured(sessionId: string, prompt: string, schema: Record<string, unknown>, system?: string, model?: OpenCodeModelRef): Promise<unknown>;
   replyPermission(requestId: string, reply: PermissionReply): Promise<boolean>;
   abort(sessionId: string): Promise<boolean>;
   dispose(): Promise<boolean>;
@@ -287,6 +291,20 @@ export class OpenCodeService {
 
   async prompt(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void> {
     await this.requireClient().promptAsync(sessionId, prompt, system, model);
+  }
+
+  async promptText(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<string> {
+    return this.requireClient().promptText(sessionId, prompt, system, model);
+  }
+
+  async promptStructured(
+    sessionId: string,
+    prompt: string,
+    schema: Record<string, unknown>,
+    system?: string,
+    model?: OpenCodeModelRef,
+  ): Promise<unknown> {
+    return this.requireClient().promptStructured(sessionId, prompt, schema, system, model);
   }
 
   async respondPermission(
@@ -533,7 +551,10 @@ export async function inspectOpenCodeInstallation(
 function permissionConfig(mode: OpenCodeMode): Record<string, unknown> {
   if (mode === "candidate") {
     return {
-      permission: "deny",
+      permission: {
+        "*": "deny",
+        StructuredOutput: "allow",
+      },
       tools: {
         read: false,
         edit: false,
@@ -616,6 +637,39 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
       };
       await client.session.promptAsync(parameters, { throwOnError: true });
     },
+    async promptText(sessionId, prompt, system, model) {
+      const result = await client.session.prompt({
+        sessionID: sessionId,
+        parts: [{ type: "text", text: prompt }],
+        ...(system ? { system } : {}),
+        ...(model ? { model: { providerID: model.providerId, modelID: model.modelId } } : {}),
+      }, { throwOnError: true });
+      if (result.data.info.error) {
+        const detail = structuredOutputErrorDetail(result.data.info.error);
+        throw new Error(`OpenCode response failed${detail ? `: ${detail}` : "."}`);
+      }
+      return result.data.parts
+        .filter((part): part is typeof part & { type: "text"; text: string } => part.type === "text" && typeof part.text === "string")
+        .map((part) => part.text)
+        .join("\n");
+    },
+    async promptStructured(sessionId, prompt, schema, system, model) {
+      const result = await client.session.prompt({
+        sessionID: sessionId,
+        parts: [{ type: "text", text: prompt }],
+        format: { type: "json_schema", schema },
+        ...(system ? { system } : {}),
+        ...(model ? { model: { providerID: model.providerId, modelID: model.modelId } } : {}),
+      }, { throwOnError: true });
+      if (result.data.info.error) {
+        const detail = structuredOutputErrorDetail(result.data.info.error);
+        throw new OpenCodeStructuredOutputError(detail ?? "The model did not produce structured output.");
+      }
+      if (result.data.info.structured === undefined) {
+        throw new Error("OpenCode returned no structured output.");
+      }
+      return result.data.info.structured;
+    },
     async replyPermission(requestId, reply) {
       const result = await client.permission.reply(
         { requestID: requestId, reply },
@@ -635,6 +689,12 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
       return result.data;
     },
   };
+}
+
+function structuredOutputErrorDetail(error: unknown): string | null {
+  if (!isRecord(error)) return null;
+  const data = isRecord(error.data) ? error.data : null;
+  return stringValue(data?.message) ?? stringValue(error.message) ?? null;
 }
 
 async function reserveLoopbackPort(): Promise<number> {

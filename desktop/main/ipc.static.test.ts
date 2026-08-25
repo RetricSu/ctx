@@ -11,6 +11,15 @@ test("candidate generation IPC requires a preview inventory hash", () => {
   assert.match(ipcSource, /assertString\(input\.previewToken, "previewToken"\);/);
 });
 
+test("project memory interview keeps preview and answer validation in main", () => {
+  assert.match(ipcSource, /projectService\.startMemoryInterview\(parsed\.taskId, parsed\.inventoryHash, parsed\.previewToken, parsed\.model \?\? null\)/);
+  assert.match(ipcSource, /function assertStartMemoryInterviewInput/);
+  assert.match(ipcSource, /const parsed = assertCompleteMemoryInterviewInput\(input\);/);
+  assert.match(ipcSource, /projectService\.completeMemoryInterview\(/);
+  assert.match(ipcSource, /assertString\(answer\.questionId,/);
+  assert.match(ipcSource, /typeof answer\.answer !== "string"/);
+});
+
 test("task result IPC transitions are owned by TaskRunService", () => {
   assert.match(ipcSource, /return runService\.runDeliveryReview\(taskId\);/);
   assert.match(ipcSource, /return runService\.verifyImpactedClaim\(parsed\.taskId, parsed\.claimId\);/);

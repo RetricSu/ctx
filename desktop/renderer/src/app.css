@@ -1,4 +1,4 @@
-/* Hallmark v1.1 · genre: modern-minimal · macrostructure: Agent Loop · nav: N4 · footer: none · audience: developers · tone: quiet-focused · physical scene: sustained desktop coding with ctx appearing only when memory needs attention · pre-emit critique: P5 H5 E5 S5 R5 V5 · contrast: pass (40–41) · slop: pass (42–49) · mobile: pass (34, 49–57). */
+/* Hallmark v1.1 · genre: modern-minimal · macrostructure: Agent Loop · nav: N4 · footer: none · audience: developers · tone: quiet-focused · physical scene: sustained desktop coding with an optional inline project-memory interview · pre-emit critique: P5 H5 E5 S5 R5 V5 · contrast: pass (40–41) · slop: pass (42–49) · mobile: pass (34, 49–57). */
 @import "../../../tokens.css";
 
 * {
@@ -555,6 +555,101 @@ kbd {
   font-weight: 630;
 }
 
+.memory-entry {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-lg);
+}
+
+.memory-entry h3 {
+  margin: var(--space-2xs) 0 0;
+  font-size: var(--text-md);
+  font-weight: 630;
+}
+
+.memory-entry p,
+.memory-scope p,
+.memory-questions > p {
+  max-width: 68ch;
+  margin: var(--space-xs) 0 0;
+  color: var(--color-muted);
+}
+
+.memory-entry .quiet-action {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.memory-interview,
+.memory-questions {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.memory-interview {
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+  background: var(--color-paper-2);
+}
+
+.memory-actions {
+  display: grid;
+  grid-template-columns: minmax(12rem, 22rem) auto;
+  align-items: end;
+  gap: var(--space-xs);
+}
+
+.memory-actions .secondary-action {
+  min-height: 2.75rem;
+  white-space: nowrap;
+}
+
+.memory-scope details {
+  margin-top: var(--space-sm);
+}
+
+.memory-scope summary {
+  width: fit-content;
+  color: var(--color-ink-2);
+  cursor: pointer;
+  font-size: var(--text-xs);
+}
+
+.memory-scope .source-stack {
+  margin-top: var(--space-sm);
+}
+
+.memory-questions label {
+  display: grid;
+  gap: var(--space-2xs);
+  color: var(--color-ink-2);
+  font-weight: 560;
+}
+
+.memory-questions label small {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+
+.memory-questions textarea {
+  width: 100%;
+  min-height: 4.5rem;
+  border: var(--rule-thin) solid var(--color-rule);
+  border-radius: var(--radius-md);
+  padding: var(--space-sm);
+  resize: vertical;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-weight: 400;
+  line-height: var(--leading-copy);
+}
+
+.memory-questions textarea:hover,
+.memory-questions textarea:focus-visible {
+  border-color: var(--color-rule-strong);
+}
+
 .ctx-preview ul {
   display: grid;
   gap: var(--space-xs);
@@ -656,8 +751,9 @@ kbd {
 
 .candidate-card blockquote {
   margin: 0;
-  border-left: var(--rule-heavy) solid var(--color-rule-strong);
-  padding-left: var(--space-sm);
+  border: var(--rule-thin) solid var(--color-rule);
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm);
   color: var(--color-ink-2);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -753,7 +849,7 @@ kbd {
   border-radius: var(--radius-md);
   padding: var(--space-xs);
   background: color-mix(in oklch, var(--color-paper) 94%, transparent);
-  box-shadow: 0 0.35rem 1rem oklch(20% 0.02 255 / 8%);
+  box-shadow: var(--shadow-panel);
   color: var(--color-ink-2);
   backdrop-filter: blur(14px);
 }
@@ -858,6 +954,14 @@ kbd {
 
   .project-heading {
     align-items: center;
+  }
+
+  .memory-entry {
+    flex-direction: column;
+  }
+
+  .memory-actions {
+    grid-template-columns: 1fr;
   }
 
   .project-heading h1 {

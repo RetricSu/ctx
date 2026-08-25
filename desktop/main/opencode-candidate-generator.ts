@@ -1,11 +1,25 @@
-import { OpenCodeService, type OpenCodeServiceEvent } from "./opencode-service.js";
 import {
+  OpenCodeService,
+  OpenCodeStructuredOutputError,
+  type OpenCodeServiceEvent,
+} from "./opencode-service.js";
+import {
+  CANDIDATE_DRAFTS_SCHEMA,
+  MEMORY_QUESTIONS_SCHEMA,
   parseCandidateDrafts,
+  parseMemoryQuestions,
   renderCandidatePrompt,
+  renderMemoryQuestionsPrompt,
+  renderMemorySynthesisPrompt,
   type CandidateGeneratorInput,
   type CandidateGeneratorPort,
 } from "./candidates.js";
-import type { CandidateDraft } from "../shared/ipc.js";
+import type {
+  CandidateDraft,
+  MemoryInterviewAnswer,
+  MemoryInterviewQuestion,
+  ProjectOverview,
+} from "../shared/ipc.js";
 
 export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
   constructor(
@@ -15,74 +29,147 @@ export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
 
   async generate(input: CandidateGeneratorInput): Promise<CandidateDraft[]> {
     if (input.sources.length === 0) return [];
+    return parseCandidateDrafts(await this.runStructuredPrompt(
+      input,
+      renderCandidatePrompt(input),
+      `ctx candidates: ${input.task.title}`,
+      CANDIDATE_DRAFTS_SCHEMA,
+    ));
+  }
 
+  async askQuestions(
+    input: CandidateGeneratorInput & { overview: ProjectOverview },
+  ): Promise<MemoryInterviewQuestion[]> {
+    if (input.sources.length === 0) return [];
+    return parseMemoryQuestions(await this.runStructuredPrompt(
+      input,
+      renderMemoryQuestionsPrompt(input),
+      `ctx project interview: ${input.task.title}`,
+      MEMORY_QUESTIONS_SCHEMA,
+    ));
+  }
+
+  async synthesize(input: CandidateGeneratorInput & {
+    overview: ProjectOverview;
+    questions: MemoryInterviewQuestion[];
+    answers: MemoryInterviewAnswer[];
+  }): Promise<CandidateDraft[]> {
+    if (input.sources.length === 0) return [];
+    return parseCandidateDrafts(await this.runStructuredPrompt(
+      input,
+      renderMemorySynthesisPrompt(input),
+      `ctx memory synthesis: ${input.task.title}`,
+      CANDIDATE_DRAFTS_SCHEMA,
+    ));
+  }
+
+  private async runStructuredPrompt(
+    input: CandidateGeneratorInput,
+    prompt: string,
+    title: string,
+    schema: Record<string, unknown>,
+  ): Promise<unknown> {
+    const selectedModel = Object.prototype.hasOwnProperty.call(input, "model")
+      ? input.model ?? undefined
+      : input.task.model ?? undefined;
     const service = this.createService();
     let sessionId: string | null = null;
-    let output = "";
-    let resolveIdle: (() => void) | null = null;
-    let rejectIdle: ((error: Error) => void) | null = null;
-    const idle = new Promise<void>((resolve, reject) => {
-      resolveIdle = resolve;
-      rejectIdle = reject;
+    let rejectCrash: ((error: Error) => void) | null = null;
+    const crashed = new Promise<never>((_, reject) => {
+      rejectCrash = reject;
     });
-    // A crash can arrive before prompt() completes; attach a handler immediately.
-    void idle.catch(() => undefined);
+    void crashed.catch(() => undefined);
     const unsubscribe = service.subscribe((event) => {
-      collectCandidateEvent(event, sessionId, (text) => {
-        output += text;
-      }, resolveIdle, rejectIdle);
+      rejectOnCandidateFailure(event, rejectCrash);
     });
-    let timeout: NodeJS.Timeout | null = null;
 
     try {
       await service.start({ cwd: input.task.worktreePath, mode: "candidate" });
-      sessionId = await service.createSession(`ctx candidates: ${input.task.title}`);
-      await service.prompt(
-        sessionId,
-        renderCandidatePrompt(input),
-        "You are a read-only ctx candidate generator. Return strict JSON only.",
-      );
-      await Promise.race([
-        idle,
-        new Promise<never>((_, reject) => {
-          timeout = setTimeout(
-            () => reject(new Error("OpenCode candidate generation timed out.")),
-            this.idleTimeoutMs,
-          );
-          timeout.unref();
-        }),
-      ]);
-      return parseCandidateDrafts(output);
+      sessionId = await service.createSession(title);
+      if (requiresTextFallback(selectedModel)) {
+        return await raceCandidateOperation(
+          service.promptText(
+            sessionId,
+            `${prompt}\n\nReturn only the requested JSON object. Do not use markdown or commentary.`,
+            "You are a read-only ctx project-memory assistant. Return only the requested JSON object.",
+            selectedModel,
+          ),
+          crashed,
+          this.idleTimeoutMs,
+        );
+      }
+      const structured = service.promptStructured(
+          sessionId,
+          prompt,
+          schema,
+          "You are a read-only ctx project-memory assistant. Follow the requested output schema.",
+          selectedModel,
+        );
+      try {
+        return await raceCandidateOperation(structured, crashed, this.idleTimeoutMs);
+      } catch (error) {
+        if (!(error instanceof OpenCodeStructuredOutputError)) throw error;
+        return await raceCandidateOperation(
+          service.promptText(
+            sessionId,
+            `${prompt}\n\nReturn only the requested JSON object. Do not use markdown or commentary.`,
+            "You are a read-only ctx project-memory assistant. Return only the requested JSON object.",
+            selectedModel,
+          ),
+          crashed,
+          this.idleTimeoutMs,
+        );
+      }
     } finally {
-      if (timeout) clearTimeout(timeout);
       unsubscribe();
       await service.stop().catch(() => undefined);
     }
   }
 }
 
-function collectCandidateEvent(
+function requiresTextFallback(model: CandidateGeneratorInput["model"]): boolean {
+  // OpenCode's configured default may also be K2.7, but the SDK does not expose
+  // that resolved model here. Text mode works across providers and avoids the
+  // json_schema/tool_choice conflict in thinking models.
+  return model == null || (model.providerId === "kimi-for-coding" && model.modelId === "k2p7");
+}
+
+async function raceCandidateOperation<T>(
+  operation: Promise<T>,
+  crashed: Promise<never>,
+  timeoutMs: number,
+): Promise<T> {
+  let timeout: NodeJS.Timeout | null = null;
+  try {
+    return await Promise.race([
+      operation,
+      crashed,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(
+          () => reject(new Error("OpenCode candidate generation timed out.")),
+          timeoutMs,
+        );
+        timeout.unref();
+      }),
+    ]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
+function rejectOnCandidateFailure(
   event: OpenCodeServiceEvent,
-  sessionId: string | null,
-  append: (text: string) => void,
-  resolveIdle: (() => void) | null,
-  rejectIdle: ((error: Error) => void) | null,
+  reject: ((error: Error) => void) | null,
 ): void {
   if (event.kind === "server" && event.status === "crashed") {
-    rejectIdle?.(new Error(event.detail ?? "OpenCode candidate server crashed."));
+    reject?.(new Error(event.detail ?? "OpenCode candidate server crashed."));
     return;
   }
-  if (event.kind === "error" && (!event.sessionId || event.sessionId === sessionId)) {
-    rejectIdle?.(new Error(event.message));
-    return;
-  }
-  if (!sessionId) return;
-  if (event.kind === "text" && event.sessionId === sessionId) {
-    append(event.delta ?? event.text);
-    return;
-  }
-  if (event.kind === "idle" && event.sessionId === sessionId) {
-    resolveIdle?.();
+  // Synchronous promptText/promptStructured owns session-scoped provider errors.
+  // The same failure is also broadcast over SSE, often first; rejecting this
+  // shared promise would permanently poison the structured-output fallback.
+  if (event.kind === "error" && !event.sessionId) {
+    reject?.(new Error(event.message));
     return;
   }
 }

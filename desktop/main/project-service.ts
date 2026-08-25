@@ -20,7 +20,12 @@ import {
   type DeliveryReceipt,
   type DeliveryResolution,
   type DeliveryReview,
+  type MemoryInterview,
+  type MemoryInterviewAnswer,
+  type MemoryInterviewQuestion,
+  type OpenCodeModelRef,
   type ProjectPreflight,
+  type ProjectOverview,
   type ProvisionalDecision,
   type SourceInventory,
   type SourceInventoryItem,
@@ -31,6 +36,8 @@ import {
 import { initializeProject, inspectProject, verifyClaims } from "../../src/core.js";
 import {
   acceptCandidateAsClaim,
+  buildProjectOverview,
+  MAX_MEMORY_QUESTIONS,
   buildBriefing,
   type CandidateGeneratorPort,
   discoverHighSignalSources,
@@ -41,6 +48,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 const STATE_SCHEMA_VERSION = 1;
+const MAX_RECORDED_CANDIDATES = 12;
 
 interface ProjectRecord {
   id: string;
@@ -76,7 +84,13 @@ export class ProjectService {
   private readonly idGenerator: () => string;
   private readonly candidateGenerator: CandidateGeneratorPort | null;
   private readonly checkTimeoutMs: number;
-  private readonly candidatePreviews = new Map<string, { taskId: string; inventoryHash: string }>();
+  private readonly candidatePreviews = new Map<string, { taskId: string; inventoryHash: string; overviewHash: string }>();
+  private readonly memoryInterviews = new Map<string, {
+    taskId: string;
+    inventoryHash: string;
+    questions: MemoryInterviewQuestion[];
+    model: OpenCodeModelRef | null;
+  }>();
 
   constructor(options: ProjectServiceOptions) {
     this.stateRoot = options.stateRoot;
@@ -127,6 +141,17 @@ export class ProjectService {
     const state = await this.loadState();
     const recovered: TaskRecord[] = [];
     for (const task of Object.values(state.tasks)) {
+      if (task.status === "context_review" && task.ctxInit === "pending") {
+        const updated: TaskRecord = {
+          ...task,
+          status: "ready_to_run",
+          issue: null,
+          updatedAt: this.isoNow(),
+        };
+        state.tasks[task.id] = updated;
+        recovered.push(updated);
+        continue;
+      }
       if (!["running", "needs_permission", "checking"].includes(task.status)) continue;
       const updated: TaskRecord = {
         ...task,
@@ -198,7 +223,7 @@ export class ProjectService {
 
     const ctxInit: CtxInitState =
       preflight.ctxStatus === "uninitialized" ? "pending" : "not_needed";
-    const status: TaskStatus = ctxInit === "pending" ? "context_review" : "ready_to_run";
+    const status: TaskStatus = "ready_to_run";
     const now = this.isoNow();
     const task: TaskRecord = {
       id: taskId,
@@ -269,9 +294,100 @@ export class ProjectService {
   async discoverSources(taskId: string): Promise<SourceInventory> {
     const task = await this.requireTask(taskId);
     const inventory = await discoverHighSignalSources(task);
+    const overview = await buildProjectOverview(task.worktreePath, inventory);
     const previewToken = randomBytes(24).toString("hex");
-    this.candidatePreviews.set(previewToken, { taskId, inventoryHash: inventory.inventoryHash });
-    return { ...inventory, previewToken };
+    this.candidatePreviews.set(previewToken, {
+      taskId,
+      inventoryHash: inventory.inventoryHash,
+      overviewHash: projectOverviewHash(overview),
+    });
+    return { ...inventory, previewToken, overview };
+  }
+
+  async startMemoryInterview(
+    taskId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+    model: OpenCodeModelRef | null = null,
+  ): Promise<MemoryInterview> {
+    if (!this.candidateGenerator?.askQuestions) {
+      throw new Error("Project-memory interview is not configured.");
+    }
+    const task = await this.requireCandidatePreview(taskId, approvedInventoryHash, previewToken);
+    const inventory = await discoverHighSignalSources(task);
+    if (inventory.inventoryHash !== approvedInventoryHash) {
+      throw new Error("Project sources changed since preview. Scan the project again before continuing.");
+    }
+    const approvedInventory = { ...inventory, previewToken };
+    const [sources, overview] = await Promise.all([
+      readInventorySourceContents(task.worktreePath, inventory),
+      buildProjectOverview(task.worktreePath, inventory),
+    ]);
+    if (this.candidatePreviews.get(previewToken)?.overviewHash !== projectOverviewHash(overview)) {
+      throw new Error("Project structure changed since preview. Scan the project again before continuing.");
+    }
+    const generatedQuestions = await this.candidateGenerator.askQuestions({
+      task,
+      inventory: approvedInventory,
+      sources,
+      overview,
+      model,
+    });
+    const questions = generatedQuestions.slice(0, MAX_MEMORY_QUESTIONS);
+    const latest = await this.requireTask(taskId);
+    if (!canGenerateCandidates(latest)) {
+      throw new Error(`Task status changed to ${latest.status} during the project interview; results were discarded.`);
+    }
+    this.memoryInterviews.set(previewToken, { taskId, inventoryHash: approvedInventoryHash, questions, model });
+    return { taskId, inventoryHash: approvedInventoryHash, previewToken, overview, questions };
+  }
+
+  async completeMemoryInterview(
+    taskId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+    answers: MemoryInterviewAnswer[],
+  ): Promise<CandidateGenerationResult> {
+    if (!this.candidateGenerator?.synthesize) {
+      throw new Error("Project-memory synthesis is not configured.");
+    }
+    const session = this.memoryInterviews.get(previewToken);
+    if (!session || session.taskId !== taskId || session.inventoryHash !== approvedInventoryHash) {
+      throw new Error("Project-memory interview is missing, stale, or belongs to another task. Start again.");
+    }
+    const questionIds = new Set(session.questions.map((question) => question.id));
+    if (answers.some((answer) => !questionIds.has(answer.questionId))) {
+      throw new Error("Project-memory answers contain an unknown question.");
+    }
+    const task = await this.requireCandidatePreview(taskId, approvedInventoryHash, previewToken);
+    const inventory = await discoverHighSignalSources(task);
+    if (inventory.inventoryHash !== approvedInventoryHash) {
+      throw new Error("Project sources changed during the interview. Start again with a fresh scan.");
+    }
+    const approvedInventory = { ...inventory, previewToken };
+    const [sources, overview] = await Promise.all([
+      readInventorySourceContents(task.worktreePath, inventory),
+      buildProjectOverview(task.worktreePath, inventory),
+    ]);
+    if (this.candidatePreviews.get(previewToken)?.overviewHash !== projectOverviewHash(overview)) {
+      throw new Error("Project structure changed during the interview. Start again with a fresh scan.");
+    }
+    const drafts = await this.candidateGenerator.synthesize({
+      task,
+      inventory: approvedInventory,
+      sources,
+      overview,
+      questions: session.questions,
+      answers,
+      model: session.model,
+    });
+    const latestState = await this.loadState();
+    const latestTask = latestState.tasks[taskId];
+    if (!latestTask || !canGenerateCandidates(latestTask)) {
+      throw new Error(`Task status changed during memory synthesis; results were discarded.`);
+    }
+    this.memoryInterviews.delete(previewToken);
+    return this.recordCandidateDrafts(latestState, latestTask, drafts, "opencode", approvedInventory);
   }
 
   async generateCandidates(
@@ -345,15 +461,12 @@ export class ProjectService {
     const task = state.tasks[candidate.taskId];
     if (!task) throw new Error(`Unknown task: ${candidate.taskId}`);
     assertTaskContextMutable(task, "protect a candidate");
-    if (task.status === "context_review" || task.ctxInit === "pending") {
-      throw new Error("Confirm ctx init before protecting a candidate.");
-    }
-
     const inventory = inventoryFromCandidate(task, candidate);
     const validation = validateCandidateDraft(task.worktreePath, candidate, inventory);
     if (!validation.ok) {
       throw new Error(`Candidate evidence is stale or invalid: ${validation.issue}`);
     }
+    if (task.ctxInit === "pending") initializeProject(task.worktreePath);
     const acceptedClaimId = acceptCandidateAsClaim(task.worktreePath, candidate);
     const updated: CandidateRecord = {
       ...candidate,
@@ -362,6 +475,9 @@ export class ProjectService {
       updatedAt: this.isoNow(),
     };
     state.candidates[candidateId] = updated;
+    if (task.ctxInit === "pending") {
+      state.tasks[task.id] = { ...task, ctxInit: "initialized", updatedAt: this.isoNow() };
+    }
     await this.saveState(state);
     return updated;
   }
@@ -379,9 +495,6 @@ export class ProjectService {
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
     assertTaskContextMutable(task, "build a task briefing");
-    if (task.status === "context_review" || task.ctxInit === "pending") {
-      throw new Error("Confirm ctx init before building a task briefing.");
-    }
     const candidates = Object.values(state.candidates).filter((candidate) => candidate.taskId === taskId);
     for (const candidate of candidates.filter((item) => item.decision === "task_only")) {
       const validation = validateCandidateDraft(task.worktreePath, candidate, inventoryFromCandidate(task, candidate));
@@ -402,9 +515,6 @@ export class ProjectService {
     if (!task) throw new Error(`Unknown task: ${taskId}`);
     if (task.status === "accepted" || task.status === "abandoned") {
       throw new Error(`Task is ${task.status} and cannot enter delivery review again.`);
-    }
-    if (task.ctxInit === "pending" || task.status === "context_review") {
-      throw new Error("Confirm ctx init before running delivery review.");
     }
     await assertDirectory(task.worktreePath);
 
@@ -641,6 +751,29 @@ export class ProjectService {
     return task;
   }
 
+  private async requireCandidatePreview(
+    taskId: string,
+    approvedInventoryHash: string,
+    previewToken: string,
+  ): Promise<TaskRecord> {
+    if (!approvedInventoryHash?.trim() || !previewToken?.trim()) {
+      throw new Error("Scan and preview project sources before continuing.");
+    }
+    const task = await this.requireTask(taskId);
+    if (!canGenerateCandidates(task)) {
+      throw new Error(`Task status ${task.status} does not allow project-memory changes.`);
+    }
+    const approvedPreview = this.candidatePreviews.get(previewToken);
+    if (
+      !approvedPreview ||
+      approvedPreview.taskId !== taskId ||
+      approvedPreview.inventoryHash !== approvedInventoryHash
+    ) {
+      throw new Error("Project source preview is missing, stale, or belongs to another task. Scan again.");
+    }
+    return task;
+  }
+
   private async loadState(): Promise<DesktopState> {
     await mkdir(this.stateRoot, { recursive: true });
     try {
@@ -686,7 +819,7 @@ export class ProjectService {
     const candidates: CandidateRecord[] = [];
     const rejected: CandidateGenerationResult["rejected"] = [];
 
-    for (const draft of drafts.slice(0, 3)) {
+    for (const draft of drafts.slice(0, MAX_RECORDED_CANDIDATES)) {
       const validation = validateCandidateDraft(task.worktreePath, draft, inventory);
       if (!validation.ok) {
         rejected.push({ claim: typeof draft.claim === "string" ? draft.claim : null, issue: validation.issue });
@@ -798,6 +931,10 @@ function candidateSignature(candidate: Pick<CandidateRecord | CandidateDraft, "c
   ].join("\0");
 }
 
+function projectOverviewHash(overview: ProjectOverview): string {
+  return createHash("sha256").update(JSON.stringify(overview.entries)).digest("hex");
+}
+
 function inventoryFromCandidate(task: TaskRecord, candidate: CandidateRecord): SourceInventory {
   const sources: SourceInventoryItem[] = candidate.inventorySources.map((source) => ({
     path: source.path,
@@ -823,7 +960,7 @@ function inventoryFromCandidate(task: TaskRecord, candidate: CandidateRecord): S
 }
 
 function canGenerateCandidates(task: TaskRecord): boolean {
-  return task.ctxInit !== "pending" && ["ready_to_run", "needs_attention"].includes(task.status);
+  return ["ready_to_run", "needs_attention"].includes(task.status);
 }
 
 function assertTaskContextMutable(task: TaskRecord, action: string): void {

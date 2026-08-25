@@ -1,5 +1,23 @@
 [
   {
+    "date": "2026-08-24",
+    "entry": "Bounded project-memory interview",
+    "genre": "modern-minimal",
+    "macrostructure": "Agent Loop",
+    "theme": "quiet neutral",
+    "brief": "Let ctx learn an unfamiliar repository without blocking normal coding or reading the whole project",
+    "navigation": "N4 command palette",
+    "footer": "none",
+    "enrichment": "none",
+    "materialChanges": [
+      "made ctx initialization optional and delayed it until the first remembered claim",
+      "added a subtle project-memory entry beside the normal OpenCode workflow",
+      "previewed the exact shallow outline and bounded excerpts before provider use",
+      "added a short high-value question pass before memory suggestions",
+      "kept every suggested claim reviewable as remember, use once, or ignore"
+    ]
+  },
+  {
     "date": "2026-08-23",
     "entry": "Desktop UI pass for ctx M0-M5",
     "genre": "modern-minimal",

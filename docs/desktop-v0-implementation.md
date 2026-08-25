@@ -38,7 +38,8 @@ OpenCode session、模型输出和 UI 状态都不是 repo truth。
 
 ### 2.3 Candidate 不是事实
 
-模型最多提出 3 个带原文证据的 candidate。它在用户接受前：
+模型在限额概览和一次项目访谈后提出带原文证据的 candidate。candidate 没有固定
+数量目标，只有安全上限；没有高价值信息时返回 0 条。它在用户接受前：
 
 - 不进入 `.ctx/claims/`；
 - 不参与 relevant、impact、graph 或 CI；
@@ -63,7 +64,7 @@ Git diff、fingerprint 和 receipt 可以作为实现细节帮助 ctx 判断影�
 - 一个 repo、一个 active task、一个 Git worktree；
 - OpenCode 一个 runtime；
 - 创建任务时选择 OpenCode 已连接的模型；
-- 最多 3 个 cold-start candidates；
+- 可选、限额的 project-memory interview；
 - OpenCode 实时输出、tool 状态、权限请求与 stop；
 - 粗粒度改动数量和轻量 `ctx impact` 提醒；
 - 对受影响 claim 的明确人工确认；
@@ -98,23 +99,37 @@ Git diff、fingerprint 和 receipt 可以作为实现细节帮助 ctx 判断影�
 v0 要求 repo 已有 commit 且 primary checkout clean；dirty 时解释原因，不自动
 stash。OpenCode 缺失或版本不兼容时给出可执行提示。
 
-### 4.2 Prepare task / Context checkpoint
+### 4.2 Prepare task / Optional project memory
 
 用户输入任务后：
 
 1. 以当前 HEAD 创建 `ctx/task-<id>` branch 和 app-local worktree；
-2. repo 未启用 ctx 时，预览 `.ctx` 变更，用户确认后只在 worktree 中 init；
-3. 确定性发现少量高信号文档；
-4. OpenCode 的只读 candidate session 生成 `0..3` 个建议；
-5. 用户对每个建议选择：
+2. 即使 repo 未启用 ctx，也允许用户直接开始 OpenCode 任务；
+3. 用户可随时点击 `Let ctx learn this project`，已有 memory 时文案变为
+   `Improve project memory`；
+4. Desktop 本地生成浅层目录概览，并确定性发现少量高信号文档；
+5. UI 在调用 provider 前展示准确的目录概览和 bounded excerpts；
+6. 用户可为 project memory 单独选择 OpenCode 模型；默认继承当前任务模型；
+7. OpenCode 只基于这些内容提出 `0..5` 个会改变长期理解的具体问题；
+8. 用户回答、跳过部分问题，OpenCode 再整理 candidate claims；
+9. 用户对每个建议选择：
    - `Protect & establish baseline`
    - `Use for this task`
    - `Ignore`
-6. 用户也可以全部跳过，直接开始任务。
+10. 用户也可以全部跳过，直接开始任务。
 
-首批来源只看 `AGENTS.md`、`CLAUDE.md`、ADR/RFC、architecture/design 文档、
+不存在“先初始化 ctx 才能编码”的 gate。只有用户第一次选择跨任务 Remember 时，
+Desktop 才在 task worktree 中创建 `.ctx`、写入接受的 claim 并建立 baseline。
+
+首批来源只看浅层目录名称，以及 `AGENTS.md`、`CLAUDE.md`、ADR/RFC、architecture/design 文档、
 README/CONTRIBUTING 中明确的项目规则，以及用户主动选择的文档。不要扫描全量
-源码后从“当前实现”推断“长期意图”。
+源码内容后从“当前实现”推断“长期意图”。默认限制为最多 10 个文档、每个最多
+2400 个字符、浅层目录最多 80 个名称、问题最多 5 个。限制的是读取成本和问题数，
+不是为了凑数而固定 claim 数量。
+
+问题必须满足：答案会改变一个可能长期保存的 decision、constraint 或 architecture
+boundary；已有 excerpt 能回答的问题不再问；禁止“介绍一下项目”这类宽泛问题。
+用户回答用于消除歧义，v0 candidate 仍必须锚定到本次明确展示过的 repo evidence。
 
 每个 candidate 必须展示 claim、why（若来源有写）、违反后的风险、path、line
 range 和 exact quote。本地代码重新校验 path、文件 hash、lines 与 quote；校验
@@ -202,7 +217,10 @@ electron.vite.config.ts
 - app 退出或 server crash 时，running task 进入 `needs_attention`。
 
 Candidate generation 使用独立的短命只读 server/session，明确 deny edit、bash、
-task 与 external-directory。Implementation session 允许 worktree 内 edit，bash
+task 与 external-directory，只允许 OpenCode 内部 `StructuredOutput` 工具，并通过
+SDK `json_schema` 优先取得已校验对象。若所选模型不兼容 schema tool（例如 thinking
+模型拒绝 required tool choice），则读取 SDK 返回的最终 assistant 文本并严格解析、
+校验；不得拼接 SSE 增量。Implementation session 允许 worktree 内 edit，bash
 设为 ask，external-directory 与 subagent task 设为 deny。
 
 OpenCode `1.17.15` 是本机已验证目标；SDK 也精确 pin 同版本。版本不一致先报错，
@@ -243,13 +261,15 @@ health、创建 session、SSE 流、一次真实 permission 的 allow/reject、a
 
 ### M2：Project / task / worktree
 
-完成 repo preflight、本地 task state、基于精确 HEAD 的 worktree、ctx init 预览
-与确认、restart 后重新列出 task。不要实现自动 worktree cleanup。
+完成 repo preflight、本地 task state、基于精确 HEAD 的 worktree、无 ctx 时也能直接
+运行任务、首次 Remember 时延迟初始化、restart 后重新列出 task。不要实现自动
+worktree cleanup。
 
 ### M3：Cold start / briefing
 
-完成高信号 source discovery、candidate structured output 与证据校验、三种人类
-决策、安全接受与 baseline、只包含 accepted/task-only 内容的 briefing。
+完成 bounded source discovery、provider 前精确预览、一次高价值问题访谈、candidate
+structured output 与证据校验、三种人类决策、安全接受与 baseline、只包含
+accepted/task-only 内容的 briefing。
 
 需要重点测试：0 candidates 能继续；非法 candidate 对 repo 零修改；未接受
 candidate 不影响 core；接受后的 anchor 变化能产生 impact。

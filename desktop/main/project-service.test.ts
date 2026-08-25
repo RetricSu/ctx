@@ -84,8 +84,9 @@ test("creates an app-local worktree from the exact primary HEAD", async () => {
 
   assert.equal(task.baseHead, preflight.head);
   assert.equal(task.branchName, "ctx/task-id1");
-  assert.equal(task.status, "context_review");
+  assert.equal(task.status, "ready_to_run");
   assert.equal(task.ctxInit, "pending");
+  assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx")), false);
   assert.ok(task.worktreePath.includes("worktrees"));
   assert.equal(readFileSync(path.join(task.worktreePath, "README.md"), "utf8"), "# repo\n");
   assert.equal(gitStatus(repo), primaryStatusBefore);
@@ -173,6 +174,88 @@ test("discovers only high-signal sources for a task worktree", async () => {
 
   assert.deepEqual(paths, ["AGENTS.md", "docs/architecture.md", "README.md"]);
   assert.equal(paths.includes("src/implementation.ts"), false);
+});
+
+test("project memory interview is bounded and initializes ctx only after Remember", async () => {
+  const repo = makeRepo();
+  fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+  const source = "# Project rules\nPlayback state must stay serializable.\n";
+  writeFileSync(path.join(repo, "AGENTS.md"), source);
+  writeFileSync(path.join(repo, "src", "player.ts"), "export const player = {};\n");
+  git(repo, "add", "AGENTS.md", "src/player.ts");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  let receivedAnswers: unknown = null;
+  let receivedModel: unknown = null;
+  const sourceHash = sha256Text(source);
+  const drafts: CandidateDraft[] = Array.from({ length: 4 }, (_, index) => ({
+    claim: `Playback memory ${index + 1} must stay serializable.`,
+    why: "The owner confirmed this boundary.",
+    risk: "Playback recovery would become unreliable.",
+    type: "constraint",
+    policy: "advisory",
+    evidence: {
+      path: "AGENTS.md",
+      lineStart: 2,
+      lineEnd: 2,
+      quote: "Playback state must stay serializable.",
+      fileSha256: sourceHash,
+    },
+  }));
+  const service = makeService(undefined, {
+    candidateGenerator: {
+      generate: async () => [],
+      askQuestions: async (input) => {
+        receivedModel = input.model;
+        assert.equal(input.sources.some((item) => item.path === "src/player.ts"), false);
+        assert.equal(input.overview.limits.maxSources, 10);
+        assert.equal(input.overview.limits.maxExcerptCharsPerSource, 2_400);
+        assert.equal(input.overview.entries.includes("src/player.ts"), true);
+        return [{ id: "q1", question: "What owns playback recovery?", why: "It changes the state boundary." }];
+      },
+      synthesize: async (input) => {
+        receivedAnswers = input.answers;
+        receivedModel = input.model;
+        return drafts;
+      },
+    },
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Improve playback" });
+  const inventory = await service.discoverSources(task.id);
+
+  const memoryModel = { providerId: "anthropic", modelId: "claude-sonnet-4" };
+  const interview = await service.startMemoryInterview(task.id, inventory.inventoryHash, inventory.previewToken, memoryModel);
+  assert.equal(interview.questions.length, 1);
+  assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx")), false);
+
+  writeFileSync(path.join(task.worktreePath, "new-unpreviewed-file.txt"), "not previewed\n");
+  await assert.rejects(
+    () => service.completeMemoryInterview(
+      task.id,
+      inventory.inventoryHash,
+      inventory.previewToken,
+      [{ questionId: "q1", answer: "The serialized player store owns it." }],
+    ),
+    /structure changed.*fresh scan/i,
+  );
+  fs.rmSync(path.join(task.worktreePath, "new-unpreviewed-file.txt"));
+  const freshInventory = await service.discoverSources(task.id);
+  await service.startMemoryInterview(task.id, freshInventory.inventoryHash, freshInventory.previewToken, memoryModel);
+  const result = await service.completeMemoryInterview(
+    task.id,
+    freshInventory.inventoryHash,
+    freshInventory.previewToken,
+    [{ questionId: "q1", answer: "The serialized player store owns it." }],
+  );
+  assert.equal(result.candidates.length, 4);
+  assert.deepEqual(receivedAnswers, [{ questionId: "q1", answer: "The serialized player store owns it." }]);
+  assert.deepEqual(receivedModel, memoryModel);
+  assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx")), false);
+
+  await service.protectCandidate(result.candidates[0]!.id);
+  assert.equal((await service.getTask(task.id)).ctxInit, "initialized");
+  assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx", "config.json")), true);
+  assert.equal(inspectProject(task.worktreePath).claims.length, 1);
 });
 
 test("candidate generation requires the exact source inventory preview before calling the provider", async () => {

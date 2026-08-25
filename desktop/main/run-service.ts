@@ -79,9 +79,6 @@ export class TaskRunService {
       };
     }
 
-    if (task.ctxInit === "pending" || task.status === "context_review") {
-      throw new Error("Confirm ctx init before starting OpenCode.");
-    }
     if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
       throw new Error(`Task must be ready_to_run or needs_attention before starting OpenCode; found ${task.status}.`);
     }

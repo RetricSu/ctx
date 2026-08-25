@@ -41,6 +41,8 @@ class FakeClient implements OpenCodeClientPort {
   disposed = false;
   createdTitles: string[] = [];
   prompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef }> = [];
+  textPrompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef }> = [];
+  structuredPrompts: Array<{ sessionId: string; prompt: string; schema: Record<string, unknown>; system?: string; model?: OpenCodeModelRef }> = [];
   replies: Array<{ requestId: string; reply: string }> = [];
   aborts: string[] = [];
 
@@ -74,6 +76,22 @@ class FakeClient implements OpenCodeClientPort {
 
   async promptAsync(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void> {
     this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+  }
+
+  async promptText(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<string> {
+    this.textPrompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+    return "final text";
+  }
+
+  async promptStructured(
+    sessionId: string,
+    prompt: string,
+    schema: Record<string, unknown>,
+    system?: string,
+    model?: OpenCodeModelRef,
+  ): Promise<unknown> {
+    this.structuredPrompts.push({ sessionId, prompt, schema, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+    return { ok: true };
   }
 
   async replyPermission(requestId: string, reply: "once" | "reject"): Promise<boolean> {
@@ -301,7 +319,7 @@ test("candidate mode denies mutating and broad-access permissions", async () => 
 
   assert.deepEqual(spawns[0]?.args, ["serve", "--pure", "--hostname", "127.0.0.1", "--port", "41025"]);
   const config = JSON.parse(String(spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
-  assert.equal(config.permission, "deny");
+  assert.deepEqual(config.permission, { "*": "deny", StructuredOutput: "allow" });
   assert.equal(Object.values(config.tools).every((enabled) => enabled === false), true);
 
   await service.stop();
@@ -369,6 +387,17 @@ test("routes session prompts, permission replies, and aborts through the SDK por
   const sessionId = await service.createSession("M1 smoke");
   assert.deepEqual(await service.listModels(), { models: [] });
   await service.prompt(sessionId, "run pwd", "stay brief", { providerId: "openai", modelId: "gpt-5" });
+  assert.equal(await service.promptText(sessionId, "final answer"), "final text");
+  assert.deepEqual(
+    await service.promptStructured(
+      sessionId,
+      "return status",
+      { type: "object", properties: { ok: { type: "boolean" } } },
+      "follow schema",
+      { providerId: "openai", modelId: "gpt-5" },
+    ),
+    { ok: true },
+  );
   assert.equal(await service.respondPermission(sessionId, "p1", "reject"), true);
   assert.equal(await service.abort(sessionId), true);
 
@@ -377,6 +406,14 @@ test("routes session prompts, permission replies, and aborts through the SDK por
     sessionId,
     prompt: "run pwd",
     system: "stay brief",
+    model: { providerId: "openai", modelId: "gpt-5" },
+  }]);
+  assert.deepEqual(client.textPrompts, [{ sessionId, prompt: "final answer" }]);
+  assert.deepEqual(client.structuredPrompts, [{
+    sessionId,
+    prompt: "return status",
+    schema: { type: "object", properties: { ok: { type: "boolean" } } },
+    system: "follow schema",
     model: { providerId: "openai", modelId: "gpt-5" },
   }]);
   assert.deepEqual(client.replies, [{ requestId: "p1", reply: "reject" }]);

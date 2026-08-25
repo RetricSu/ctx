@@ -4,7 +4,9 @@ import path from "node:path";
 import {
   DESKTOP_IPC,
   type CreateTaskInput,
+  type CompleteMemoryInterviewInput,
   type GenerateCandidatesInput,
+  type StartMemoryInterviewInput,
   type TaskFollowupInput,
   type TaskPermissionResponseInput,
   type VerifyImpactedClaimInput,
@@ -62,22 +64,27 @@ export function registerDesktopIpc(projectService: ProjectService, runService: T
     return projectService.createTask(assertCreateTaskInput(input));
   });
 
-  ipcMain.handle(DESKTOP_IPC.previewCtxInit, async (event, taskId: unknown) => {
-    assertTrustedSender(event);
-    assertString(taskId, "taskId");
-    return projectService.previewCtxInit(taskId);
-  });
-
-  ipcMain.handle(DESKTOP_IPC.confirmCtxInit, async (event, taskId: unknown) => {
-    assertTrustedSender(event);
-    assertString(taskId, "taskId");
-    return projectService.confirmCtxInit(taskId);
-  });
-
   ipcMain.handle(DESKTOP_IPC.discoverSources, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
     return projectService.discoverSources(taskId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.startMemoryInterview, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertStartMemoryInterviewInput(input);
+    return projectService.startMemoryInterview(parsed.taskId, parsed.inventoryHash, parsed.previewToken, parsed.model ?? null);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.completeMemoryInterview, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertCompleteMemoryInterviewInput(input);
+    return projectService.completeMemoryInterview(
+      parsed.taskId,
+      parsed.inventoryHash,
+      parsed.previewToken,
+      parsed.answers,
+    );
   });
 
   ipcMain.handle(DESKTOP_IPC.generateCandidates, async (event, input: unknown) => {
@@ -215,6 +222,30 @@ function assertGenerateCandidatesInput(value: unknown): GenerateCandidatesInput 
   assertString(input.inventoryHash, "inventoryHash");
   assertString(input.previewToken, "previewToken");
   return { taskId: input.taskId, inventoryHash: input.inventoryHash, previewToken: input.previewToken };
+}
+
+function assertStartMemoryInterviewInput(value: unknown): StartMemoryInterviewInput {
+  const base = assertGenerateCandidatesInput(value);
+  const input = value as Record<string, unknown>;
+  return { ...base, model: assertOptionalModelRef(input.model) };
+}
+
+function assertCompleteMemoryInterviewInput(value: unknown): CompleteMemoryInterviewInput {
+  const base = assertGenerateCandidatesInput(value);
+  const input = value as Record<string, unknown>;
+  if (!Array.isArray(input.answers)) throw new Error("answers must be an array.");
+  if (input.answers.length > 5) throw new Error("answers may contain at most 5 items.");
+  const answers = input.answers.map((value, index) => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      throw new Error(`answers[${index}] must be an object.`);
+    }
+    const answer = value as Record<string, unknown>;
+    assertString(answer.questionId, `answers[${index}].questionId`);
+    if (typeof answer.answer !== "string") throw new Error(`answers[${index}].answer must be a string.`);
+    if (answer.answer.length > 4_000) throw new Error(`answers[${index}].answer is too long.`);
+    return { questionId: answer.questionId, answer: answer.answer };
+  });
+  return { ...base, answers };
 }
 
 function assertTaskPermissionResponseInput(value: unknown): TaskPermissionResponseInput {

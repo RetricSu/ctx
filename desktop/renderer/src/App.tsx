@@ -4,8 +4,8 @@ import type {
   CandidateRecord,
   SourceInventory,
   TaskRunEvent,
-  CtxInitPreview,
   DeliveryReview,
+  MemoryInterview,
   OpenCodeModelCatalog,
   OpenCodeModelOption,
   ProjectPreflight,
@@ -50,6 +50,13 @@ function taskStatusLabel(status: TaskRecord["status"]): string {
   }
 }
 
+function projectMemoryLabel(status: ProjectPreflight["ctxStatus"], task?: TaskRecord | null): string {
+  if (status === "needs_attention") return "memory needs attention";
+  if (task?.ctxInit === "initialized") return "memory active";
+  if (status === "uninitialized" || task?.ctxInit === "pending") return "memory optional";
+  return "memory active";
+}
+
 export function App(): ReactElement {
   const [runtime, setRuntime] = useState<RuntimeState>({
     status: "checking",
@@ -59,8 +66,11 @@ export function App(): ReactElement {
   const [project, setProject] = useState<ProjectPreflight | null>(null);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [ctxPreview, setCtxPreview] = useState<CtxInitPreview | null>(null);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
+  const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
+  const [memoryAnswers, setMemoryAnswers] = useState<Record<string, string>>({});
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryModelKey, setMemoryModelKey] = useState(DEFAULT_MODEL_KEY);
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [runEvents, setRunEvents] = useState<TaskRunEvent[]>([]);
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
@@ -162,7 +172,6 @@ export function App(): ReactElement {
     if (!api || !project) return;
     setBusyAction("create-task");
     setMessage(null);
-    setCtxPreview(null);
     try {
       const task = await api.createTask({
         repoId: project.repoId,
@@ -173,47 +182,12 @@ export function App(): ReactElement {
       setSelectedTaskId(task.id);
       setTaskTitle("");
       setMessage("Task worktree created from the selected HEAD.");
-      if (task.ctxInit === "pending") {
-        setCtxPreview(await api.previewCtxInit(task.id));
-      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBusyAction(null);
     }
   }, [project, refreshTasks, selectedModelKey, taskTitle]);
-
-  const previewCtxInit = useCallback(async (taskId: string) => {
-    const api = window.ctxDesktop;
-    if (!api) return;
-    setBusyAction("preview-ctx");
-    setMessage(null);
-    try {
-      setCtxPreview(await api.previewCtxInit(taskId));
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusyAction(null);
-    }
-  }, []);
-
-  const confirmCtxInit = useCallback(async (taskId: string) => {
-    const api = window.ctxDesktop;
-    if (!api) return;
-    setBusyAction("confirm-ctx");
-    setMessage(null);
-    try {
-      const task = await api.confirmCtxInit(taskId);
-      await refreshTasks();
-      setSelectedTaskId(task.id);
-      setCtxPreview(null);
-      setMessage("ctx initialized inside the task worktree.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusyAction(null);
-    }
-  }, [refreshTasks]);
 
   const loadCandidates = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
@@ -247,21 +221,65 @@ export function App(): ReactElement {
     }
   }, []);
 
-  const generateCandidates = useCallback(async (taskId: string, inventoryHash: string, previewToken: string) => {
+  const openMemoryLearning = useCallback((task: TaskRecord) => {
+    setMemoryOpen(true);
+    setMemoryInterview(null);
+    setMemoryAnswers({});
+    setMemoryModelKey(task.model ? modelKey(task.model) : DEFAULT_MODEL_KEY);
+    void discoverSources(task.id);
+  }, [discoverSources]);
+
+  const startMemoryInterview = useCallback(async (taskId: string, inventoryHash: string, previewToken: string) => {
     const api = window.ctxDesktop;
     if (!api) return;
-    setBusyAction("generate-candidates");
+    setBusyAction("start-memory-interview");
     setMessage(null);
     try {
-      const result = await api.generateCandidates({ taskId, inventoryHash, previewToken });
-      await loadCandidates(taskId);
-      setMessage(`Candidate pass complete: ${result.candidates.length} valid, ${result.rejected.length} rejected.`);
+      const interview = await api.startMemoryInterview({
+        taskId,
+        inventoryHash,
+        previewToken,
+        model: modelRefFromKey(memoryModelKey),
+      });
+      setMemoryInterview(interview);
+      setMemoryAnswers(Object.fromEntries(interview.questions.map((question) => [question.id, ""])));
+      setMessage(interview.questions.length > 0
+        ? "OpenCode found a few project questions that could improve ctx memory."
+        : "OpenCode has enough evidence to suggest project memories without questions.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBusyAction(null);
     }
-  }, [loadCandidates]);
+  }, [memoryModelKey]);
+
+  const completeMemoryInterview = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api || !memoryInterview) return;
+    setBusyAction("complete-memory-interview");
+    setMessage(null);
+    try {
+      const result = await api.completeMemoryInterview({
+        taskId: memoryInterview.taskId,
+        inventoryHash: memoryInterview.inventoryHash,
+        previewToken: memoryInterview.previewToken,
+        answers: memoryInterview.questions.map((question) => ({
+          questionId: question.id,
+          answer: memoryAnswers[question.id] ?? "",
+        })),
+      });
+      await loadCandidates(memoryInterview.taskId);
+      setMemoryInterview(null);
+      setMemoryAnswers({});
+      setMessage(result.candidates.length > 0
+        ? `${result.candidates.length} suggested project memories are ready for review.`
+        : "No durable project memory was suggested. That is a valid result.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [loadCandidates, memoryAnswers, memoryInterview]);
 
   const decideCandidate = useCallback(async (
     candidateId: string,
@@ -276,13 +294,14 @@ export function App(): ReactElement {
       if (decision === "task") await api.useCandidateForTask(candidateId);
       if (decision === "ignore") await api.ignoreCandidate(candidateId);
       await loadCandidates(selectedTask.id);
+      if (decision === "protect") await refreshTasks();
       setMessage("Candidate decision recorded.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBusyAction(null);
     }
-  }, [loadCandidates, selectedTask]);
+  }, [loadCandidates, refreshTasks, selectedTask]);
 
   const runTask = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
@@ -417,19 +436,12 @@ export function App(): ReactElement {
   }, [project?.repoId, runtime.status]);
 
   const selectedTaskIdentity = selectedTask?.id ?? null;
-  const selectedTaskCtxInit = selectedTask?.ctxInit ?? null;
-
-  useEffect(() => {
-    if (!selectedTask || selectedTaskCtxInit !== "pending") {
-      setCtxPreview(null);
-      return;
-    }
-    void previewCtxInit(selectedTask.id);
-  }, [previewCtxInit, selectedTaskIdentity, selectedTaskCtxInit]);
-
   useEffect(() => {
     sourceDiscoveryRequestRef.current += 1;
     setSourceInventory(null);
+    setMemoryInterview(null);
+    setMemoryAnswers({});
+    setMemoryOpen(false);
     setRunEvents([]);
     setDeliveryReview(null);
     if (selectedTask) {
@@ -503,35 +515,19 @@ export function App(): ReactElement {
       },
       {
         id: "sources",
-        label: "Scan project memory",
-        detail: "Find high-signal project documents for ctx.",
-        disabled: !selectedTask,
+        label: selectedTask?.ctxInit === "pending" ? "Let ctx learn this project" : "Improve project memory",
+        detail: "Run a bounded project overview, then answer only high-value questions.",
+        disabled: !selectedTask || !canStartTask,
         action: () => {
           setPaletteOpen(false);
-          if (selectedTask) void discoverSources(selectedTask.id);
-        },
-      },
-      {
-        id: "candidates",
-        label: "Suggest memories",
-        detail: "Ask OpenCode for a small set of reusable project facts.",
-        disabled: !selectedTask || !canStartTask || !currentSourceInventory,
-        action: () => {
-          setPaletteOpen(false);
-          if (selectedTask && currentSourceInventory) {
-            void generateCandidates(
-              selectedTask.id,
-              currentSourceInventory.inventoryHash,
-              currentSourceInventory.previewToken,
-            );
-          }
+          if (selectedTask) openMemoryLearning(selectedTask);
         },
       },
       {
         id: "run",
         label: "Start OpenCode",
         detail: "Start the agent with the relevant ctx memory.",
-        disabled: !selectedTask || selectedTask.ctxInit === "pending" || !canStartTask,
+        disabled: !selectedTask || !canStartTask,
         action: () => {
           setPaletteOpen(false);
           if (selectedTask) void runTask(selectedTask.id);
@@ -541,13 +537,11 @@ export function App(): ReactElement {
     [
       chooseProject,
       createTask,
-      discoverSources,
-      generateCandidates,
       inspectRuntime,
+      openMemoryLearning,
       project?.canCreateTask,
       runTask,
       selectedTask,
-      currentSourceInventory,
       taskTitle,
     ],
   );
@@ -615,7 +609,7 @@ export function App(): ReactElement {
               <div>
                 <span className="section-kicker">Current project</span>
                 <h1 id="project-title">{project.name}</h1>
-                <p>{project.branch ?? "detached"} · {project.head?.slice(0, 8) ?? "no HEAD"} · {project.ctxStatus}</p>
+                <p>{project.branch ?? "detached"} · {project.head?.slice(0, 8) ?? "no HEAD"} · {projectMemoryLabel(project.ctxStatus, selectedTask)}</p>
               </div>
               <button
                 className="quiet-action"
@@ -738,7 +732,7 @@ export function App(): ReactElement {
                     <dl className="spec-sheet">
                       <div>
                         <dt>Memory</dt>
-                        <dd>{selectedTask.ctxInit === "pending" ? "Setup required" : "ctx ready"}</dd>
+                        <dd>{selectedTask.ctxInit === "pending" ? "Optional" : "Active"}</dd>
                       </div>
                       <div>
                         <dt>Model</dt>
@@ -746,85 +740,138 @@ export function App(): ReactElement {
                       </div>
                     </dl>
 
-                    {selectedTask.ctxInit === "pending" && ctxPreview?.required ? (
-                      <div className="ctx-preview">
-                        <h3>ctx init preview</h3>
-                        <ul>
-                          {ctxPreview.files.slice(0, 8).map((file) => (
-                            <li key={file.path}>
-                              <span>{file.kind}</span>
-                              <code>{file.path}</code>
-                            </li>
-                          ))}
-                        </ul>
+                    <div className="context-checkpoint">
+                      <div className="memory-entry">
+                        <div>
+                          <div className="section-kicker">Project memory</div>
+                          <h3>{selectedTask.ctxInit === "pending" ? "ctx has not learned this project yet" : "Keep project memory useful"}</h3>
+                          <p>
+                            OpenCode can inspect a shallow, token-limited overview, ask what it cannot infer, then suggest memories for you to review.
+                          </p>
+                        </div>
                         <button
-                          className="secondary-action"
+                          className="quiet-action"
                           type="button"
-                          onClick={() => void confirmCtxInit(selectedTask.id)}
-                          disabled={busyAction === "confirm-ctx"}
+                          onClick={() => memoryOpen ? setMemoryOpen(false) : openMemoryLearning(selectedTask)}
+                          disabled={busyAction === "discover-sources" || !canStartTask}
+                          aria-expanded={memoryOpen}
                         >
-                          {busyAction === "confirm-ctx" ? "Initializing..." : "Initialize ctx in worktree"}
+                          {busyAction === "discover-sources"
+                            ? "Scanning…"
+                            : selectedTask.ctxInit === "pending"
+                              ? "Let ctx learn this project"
+                              : "Improve project memory"}
                         </button>
                       </div>
-                    ) : null}
 
-                    {selectedTask.ctxInit !== "pending" ? (
-                      <div className="context-checkpoint">
-                        <div className="checkpoint-head">
-                          <div>
-                            <div className="section-kicker">Project memory</div>
-                            <h3>What should ctx remember?</h3>
-                          </div>
+                      {memoryOpen ? (
+                        <div className="memory-interview" aria-label="Project memory interview">
+                          {!currentSourceInventory ? (
+                            <p className="runtime-message">Building a bounded project overview…</p>
+                          ) : !memoryInterview ? (
+                            <>
+                              <div className="memory-scope">
+                                <p>
+                                  OpenCode will receive {currentSourceInventory.sources.length} bounded document excerpt{currentSourceInventory.sources.length === 1 ? "" : "s"} plus a shallow directory outline. It will not browse the source tree.
+                                </p>
+                                <details>
+                                  <summary>Review exactly what will be sent</summary>
+                                  <div className="source-stack" aria-label="High-signal sources">
+                                    {currentSourceInventory.overview ? (
+                                      <article className="source-card">
+                                        <div><span>shallow structure</span></div>
+                                        <pre className="source-card__excerpt">
+                                          {currentSourceInventory.overview.entries.join("\n") || "(empty project)"}
+                                        </pre>
+                                        <small>{currentSourceInventory.overview.entries.length} names, file contents not read</small>
+                                      </article>
+                                    ) : null}
+                                    {currentSourceInventory.sources.length === 0 ? (
+                                      <p className="runtime-message">No high-signal project documents were found.</p>
+                                    ) : currentSourceInventory.sources.map((source) => (
+                                      <article className="source-card" key={source.path}>
+                                        <div>
+                                          <span>{source.kind}</span>
+                                          <code>{source.path}</code>
+                                        </div>
+                                        <pre className="source-card__excerpt">{source.excerpt || "(empty source)"}</pre>
+                                        <small>{source.excerpt.length} characters sent{source.excerptTruncated ? " · excerpt capped" : ""}</small>
+                                      </article>
+                                    ))}
+                                  </div>
+                                </details>
+                              </div>
+                              <div className="memory-actions">
+                                <label className="composer-select">
+                                  <span>Model for project memory</span>
+                                  <select
+                                    value={memoryModelKey}
+                                    onChange={(event) => setMemoryModelKey(event.target.value)}
+                                    disabled={modelCatalogState === "loading" || busyAction === "start-memory-interview"}
+                                  >
+                                    <option value={DEFAULT_MODEL_KEY}>{modelCatalogState === "loading" ? "Loading models…" : "OpenCode default"}</option>
+                                    {modelsByProvider.map(([providerName, models]) => (
+                                      <optgroup key={providerName} label={providerName}>
+                                        {models.map((model) => (
+                                          <option key={modelKey(model)} value={modelKey(model)}>
+                                            {model.modelName}{model.status !== "active" ? ` · ${model.status}` : ""}
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    ))}
+                                  </select>
+                                </label>
+                                <button
+                                  className="secondary-action"
+                                  type="button"
+                                  onClick={() => void startMemoryInterview(
+                                    selectedTask.id,
+                                    currentSourceInventory.inventoryHash,
+                                    currentSourceInventory.previewToken,
+                                  )}
+                                  disabled={busyAction === "start-memory-interview" || !canStartTask}
+                                >
+                                  {busyAction === "start-memory-interview" ? "Thinking…" : "Ask what matters"}
+                                </button>
+                              </div>
+                            </>
+                          ) : (
+                            <div className="memory-questions">
+                              {memoryInterview.questions.length === 0 ? (
+                                <p>OpenCode found no high-value ambiguity. It can form suggestions from the reviewed evidence.</p>
+                              ) : (
+                                <>
+                                  <p>Answer what you know. Skipping a question is allowed.</p>
+                                  {memoryInterview.questions.map((question, index) => (
+                                    <label key={question.id}>
+                                      <span>{index + 1}. {question.question}</span>
+                                      {question.why ? <small>{question.why}</small> : null}
+                                      <textarea
+                                        value={memoryAnswers[question.id] ?? ""}
+                                        onChange={(event) => setMemoryAnswers((current) => ({
+                                          ...current,
+                                          [question.id]: event.target.value,
+                                        }))}
+                                        placeholder="Your answer (optional)"
+                                        maxLength={4_000}
+                                        rows={2}
+                                      />
+                                    </label>
+                                  ))}
+                                </>
+                              )}
+                              <button
+                                className="secondary-action"
+                                type="button"
+                                onClick={() => void completeMemoryInterview()}
+                                disabled={busyAction === "complete-memory-interview" || !canStartTask}
+                              >
+                                {busyAction === "complete-memory-interview" ? "Organizing…" : "Create memory suggestions"}
+                              </button>
+                            </div>
+                          )}
                         </div>
-
-                        <div className="action-row">
-                          <button
-                            className="secondary-action"
-                            type="button"
-                            onClick={() => void discoverSources(selectedTask.id)}
-                            disabled={busyAction === "discover-sources"}
-                          >
-                            {busyAction === "discover-sources" ? "Scanning…" : "Scan project docs"}
-                          </button>
-                          <button
-                            className="secondary-action"
-                            type="button"
-                            onClick={() => currentSourceInventory
-                              ? void generateCandidates(
-                                selectedTask.id,
-                                currentSourceInventory.inventoryHash,
-                                currentSourceInventory.previewToken,
-                              )
-                              : undefined}
-                            disabled={busyAction === "generate-candidates" || !canStartTask || !currentSourceInventory}
-                          >
-                            {busyAction === "generate-candidates" ? "Thinking…" : "Suggest memories"}
-                          </button>
-                        </div>
-
-                        {currentSourceInventory ? (
-                          <div className="source-stack" aria-label="High-signal sources">
-                            <p className="runtime-message">
-                              Provider: OpenCode. Candidate generation sends only the exact excerpts shown below.
-                            </p>
-                            {currentSourceInventory.sources.length === 0 ? (
-                              <p className="runtime-message">No high-signal docs found. Zero candidates is allowed.</p>
-                            ) : currentSourceInventory.sources.map((source) => (
-                              <article className="source-card" key={source.path}>
-                                <div>
-                                  <span>{source.kind}</span>
-                                  <code>{source.path}</code>
-                                </div>
-                                <p>{source.reason}</p>
-                                <pre className="source-card__excerpt">{source.excerpt || "(empty source)"}</pre>
-                                <small>
-                                  {source.lineCount} lines · {source.sha256.slice(0, 18)}
-                                  {source.excerptTruncated ? " · preview truncated" : ""}
-                                </small>
-                              </article>
-                            ))}
-                          </div>
-                        ) : null}
+                      ) : null}
 
                         <div className="candidate-stack" aria-label="Candidate decisions">
                           {candidates.length === 0 ? (
@@ -1026,8 +1073,7 @@ export function App(): ReactElement {
                           <p className="runtime-message">Summarizing changes and checking ctx…</p>
                         ) : null}
                       </div>
-                    ) : null}
-                  </div>
+                    </div>
                 ) : null}
               </div>
             ) : (
