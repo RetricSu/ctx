@@ -200,6 +200,20 @@ export class ProjectService {
     return updated;
   }
 
+  async setTaskModel(taskId: string, model: OpenCodeModelRef | null): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    const updated: TaskRecord = {
+      ...task,
+      model,
+      updatedAt: this.isoNow(),
+    };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
   async createTask(input: CreateTaskInput): Promise<TaskRecord> {
     const state = await this.loadState();
     const repo = state.repos[input.repoId];

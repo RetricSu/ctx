@@ -9,13 +9,20 @@ import {
   type StartMemoryInterviewInput,
   type TaskFollowupInput,
   type TaskPermissionResponseInput,
+  type TranscribeSpeechInput,
+  type UpdateTaskModelInput,
   type VerifyImpactedClaimInput,
 } from "../shared/ipc.js";
 import { inspectOpenCodeInstallation } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
+import { LocalSpeechService } from "./speech-service.js";
 
-export function registerDesktopIpc(projectService: ProjectService, runService: TaskRunService): () => void {
+export function registerDesktopIpc(
+  projectService: ProjectService,
+  runService: TaskRunService,
+  speechService: LocalSpeechService,
+): () => void {
   const unsubscribeRunEvents = runService.subscribe((event) => {
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.taskEvent, event);
@@ -31,6 +38,16 @@ export function registerDesktopIpc(projectService: ProjectService, runService: T
     assertTrustedSender(event);
     assertString(repoId, "repoId");
     return runService.listModels(repoId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.inspectSpeech, async (event) => {
+    assertTrustedSender(event);
+    return speechService.inspect();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.transcribeSpeech, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return speechService.transcribe(assertTranscribeSpeechInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.chooseProject, async (event) => {
@@ -67,6 +84,11 @@ export function registerDesktopIpc(projectService: ProjectService, runService: T
   ipcMain.handle(DESKTOP_IPC.createTask, async (event, input: unknown) => {
     assertTrustedSender(event);
     return projectService.createTask(assertCreateTaskInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateTaskModel, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.updateTaskModel(assertUpdateTaskModelInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.discoverSources, async (event, taskId: unknown) => {
@@ -216,6 +238,34 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
   assertString(input.taskId, "taskId");
   assertString(input.message, "message");
   return { taskId: input.taskId, message: input.message };
+}
+
+function assertUpdateTaskModelInput(value: unknown): UpdateTaskModelInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task model input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  return { taskId: input.taskId, model: assertOptionalModelRef(input.model) };
+}
+
+function assertTranscribeSpeechInput(value: unknown): TranscribeSpeechInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Speech transcription input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  if (!(input.audio instanceof Uint8Array)) throw new Error("audio must be a byte array.");
+  if (input.audio.byteLength < 44) throw new Error("audio must contain a WAV header and samples.");
+  if (input.audio.byteLength > 16 * 1024 * 1024) throw new Error("audio exceeds the 16 MiB limit.");
+  if (input.mimeType !== "audio/wav") throw new Error("Only 16 kHz WAV audio is accepted.");
+  if (input.language !== undefined && typeof input.language !== "string") {
+    throw new Error("language must be a string when provided.");
+  }
+  return {
+    audio: input.audio,
+    mimeType: input.mimeType,
+    ...(typeof input.language === "string" ? { language: input.language.slice(0, 24) } : {}),
+  };
 }
 
 function assertGenerateCandidatesInput(value: unknown): GenerateCandidatesInput {

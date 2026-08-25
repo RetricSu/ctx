@@ -7,7 +7,10 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     build: {
       rollupOptions: {
-        input: resolve("desktop/main/index.ts"),
+        input: {
+          index: resolve("desktop/main/index.ts"),
+          "speech-worker": resolve("desktop/main/speech-worker.ts"),
+        },
       },
     },
   },

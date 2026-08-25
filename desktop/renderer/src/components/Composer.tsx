@@ -1,6 +1,7 @@
 import type { KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, ChevronDown, Folder, GitBranch, Laptop, Plus, ShieldCheck, Square } from "lucide-react";
+import { ArrowUp, ChevronDown, Folder, GitBranch, Laptop, LoaderCircle, Mic, Plus, ShieldCheck, Square } from "lucide-react";
 import type { OpenCodeModelOption } from "../../../shared/ipc.js";
+import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
 
 interface ComposerProps {
   projectName: string | null;
@@ -15,20 +16,24 @@ interface ComposerProps {
   memoryDisabled?: boolean;
   selectedModelKey: string;
   modelOptions: OpenCodeModelOption[];
-  showModelPicker: boolean;
+  modelDisabled?: boolean;
+  voiceStatus: VoiceInputStatus;
+  voiceElapsedSeconds: number;
+  voiceDisabled?: boolean;
   onChange(value: string): void;
   onSubmit(): void;
   onStop(): void;
   onOpenProject(): void;
   onMemoryClick(): void;
   onModelChange(value: string): void;
+  onVoiceClick(): void;
 }
 
 const DEFAULT_MODEL_KEY = "__opencode_default__";
 
 export function Composer(props: ComposerProps): ReactElement {
   const groups = groupModelsByProvider(props.modelOptions);
-  const canSubmit = !props.disabled && !props.busy && props.value.trim() !== "";
+  const canSubmit = !props.disabled && !props.busy && props.voiceStatus === "idle" && props.value.trim() !== "";
   const showStop = Boolean(props.canStop && props.value.trim() === "");
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -71,24 +76,44 @@ export function Composer(props: ComposerProps): ReactElement {
           </div>
 
           <div className="composer-toolbar-right">
-            {props.showModelPicker ? (
-              <label className="model-picker">
-                <span className="sr-only">Model</span>
-                <select value={props.selectedModelKey} onChange={(event) => props.onModelChange(event.target.value)}>
-                  <option value={DEFAULT_MODEL_KEY}>OpenCode default</option>
-                  {groups.map(([providerName, models]) => (
-                    <optgroup key={providerName} label={providerName}>
-                      {models.map((model) => (
-                        <option key={modelKey(model)} value={modelKey(model)}>{model.modelName}</option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <ChevronDown size={15} />
-              </label>
-            ) : (
-              <span className="selected-model">{modelLabel(props.selectedModelKey, props.modelOptions)}</span>
-            )}
+            <label className="model-picker">
+              <span className="sr-only">Model for this conversation</span>
+              <select
+                aria-label="Model for this conversation"
+                disabled={props.modelDisabled}
+                value={props.selectedModelKey}
+                onChange={(event) => props.onModelChange(event.target.value)}
+              >
+                <option value={DEFAULT_MODEL_KEY}>OpenCode default</option>
+                {groups.map(([providerName, models]) => (
+                  <optgroup key={providerName} label={providerName}>
+                    {models.map((model) => (
+                      <option key={modelKey(model)} value={modelKey(model)}>{model.modelName}</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <ChevronDown size={15} />
+            </label>
+            {props.voiceStatus === "recording" ? (
+              <span className="voice-elapsed" aria-hidden="true">{formatDuration(props.voiceElapsedSeconds)}</span>
+            ) : null}
+            <button
+              className={`voice-input-button state-${props.voiceStatus}`}
+              type="button"
+              aria-label={voiceLabel(props.voiceStatus, props.voiceElapsedSeconds)}
+              title={voiceLabel(props.voiceStatus, props.voiceElapsedSeconds)}
+              onClick={props.onVoiceClick}
+              disabled={props.voiceDisabled || props.voiceStatus === "checking" || props.voiceStatus === "transcribing"}
+            >
+              {props.voiceStatus === "recording" ? (
+                <Square size={13} fill="currentColor" />
+              ) : props.voiceStatus === "idle" ? (
+                <Mic size={20} />
+              ) : (
+                <LoaderCircle className="voice-spinner" size={19} />
+              )}
+            </button>
             <button
               className={`composer-submit${showStop ? " is-stop" : ""}`}
               type="button"
@@ -116,11 +141,6 @@ function modelKey(model: Pick<OpenCodeModelOption, "providerId" | "modelId">): s
   return `${model.providerId}/${model.modelId}`;
 }
 
-function modelLabel(key: string, models: OpenCodeModelOption[]): string {
-  if (key === DEFAULT_MODEL_KEY) return "OpenCode default";
-  return models.find((model) => modelKey(model) === key)?.modelName ?? key;
-}
-
 function groupModelsByProvider(models: OpenCodeModelOption[]): Array<[string, OpenCodeModelOption[]]> {
   const groups = new Map<string, OpenCodeModelOption[]>();
   for (const model of models) {
@@ -129,4 +149,17 @@ function groupModelsByProvider(models: OpenCodeModelOption[]): Array<[string, Op
     groups.set(model.providerName, current);
   }
   return [...groups.entries()];
+}
+
+function voiceLabel(status: VoiceInputStatus, elapsedSeconds: number): string {
+  if (status === "recording") return `Stop recording, ${formatDuration(elapsedSeconds)}`;
+  if (status === "checking") return "Checking local speech recognition";
+  if (status === "transcribing") return "Transcribing locally";
+  return "Dictate with local speech recognition";
+}
+
+function formatDuration(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }

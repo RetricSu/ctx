@@ -8,6 +8,7 @@ const appSource = readFileSync(path.join(rendererRoot, "App.tsx"), "utf8");
 const composerSource = readFileSync(path.join(rendererRoot, "components", "Composer.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
+const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 
 test("Codex-style shell is project-first and keeps one composer for tasks and follow-ups", () => {
   assert.match(appSource, /<Sidebar/);
@@ -76,8 +77,19 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
   assert.doesNotMatch(appSource, /Run delivery review|Accept delivery/);
 });
 
-test("model catalog remains project-scoped and selected model reaches task creation", () => {
+test("model catalog remains project-scoped and the conversation model stays switchable", () => {
   assert.match(appSource, /api\.listRuntimeModels\(activeRepoId\)/);
   assert.match(appSource, /model: modelRefFromKey\(selectedModelKey\)/);
+  assert.match(appSource, /api\.updateTaskModel\(\{ taskId: selectedTask\.id, model \}\)/);
+  assert.match(composerSource, /aria-label="Model for this conversation"/);
+  assert.doesNotMatch(composerSource, /selected-model/);
   assert.match(composerSource, /<optgroup key=\{providerName\} label=\{providerName\}>/);
+});
+
+test("voice input records locally, normalizes audio, and uses the speech IPC boundary", () => {
+  assert.match(composerSource, /Dictate with local speech recognition/);
+  assert.match(voiceSource, /navigator\.mediaDevices\.getUserMedia/);
+  assert.match(voiceSource, /new OfflineAudioContext\(1, frameCount, TARGET_SAMPLE_RATE\)/);
+  assert.match(voiceSource, /api\.transcribeSpeech\(\{/);
+  assert.match(voiceSource, /language: preferredSpeechLanguage\(\)/);
 });

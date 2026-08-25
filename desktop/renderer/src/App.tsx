@@ -32,6 +32,7 @@ import {
   ToolEvent,
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
+import { useVoiceInput } from "./hooks/useVoiceInput.js";
 
 type RuntimeState =
   | { status: "checking"; inspection: null; message: string }
@@ -95,6 +96,12 @@ export function App(): ReactElement {
   const selectedTaskRef = useRef<string | null>(null);
   const memoryRequestRef = useRef(0);
   const memoryTargetTaskRef = useRef<string | null>(null);
+
+  const appendVoiceTranscript = useCallback((text: string) => {
+    setComposerValue((current) => current.trim() ? `${current.trimEnd()} ${text}` : text);
+  }, []);
+  const reportVoiceError = useCallback((message: string) => setNotice(message), []);
+  const voiceInput = useVoiceInput({ onTranscript: appendVoiceTranscript, onError: reportVoiceError });
 
   const activeProject = projects.find((project) => project.repoId === activeRepoId) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
@@ -405,6 +412,26 @@ export function App(): ReactElement {
       setBusyAction(null);
     }
   }, [canSendFollowup, canStartTask, composerValue, refreshWorkspace, selectedEvents.length, selectedTask, startTask]);
+
+  const changeConversationModel = useCallback(async (key: string) => {
+    const model = modelRefFromKey(key);
+    if (!selectedTask) {
+      setSelectedModelKey(key);
+      return;
+    }
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setBusyAction("update-model");
+    setNotice(null);
+    try {
+      const updated = await api.updateTaskModel({ taskId: selectedTask.id, model });
+      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [selectedTask]);
 
   const stopTask = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -724,9 +751,14 @@ export function App(): ReactElement {
             memoryState={memoryState}
             memorySelected={learnBeforeRun || memoryStage !== "idle"}
             memoryDisabled={Boolean(selectedTask && !canStartTask)}
-            selectedModelKey={selectedTask?.model ? modelKey(selectedTask.model) : selectedModelKey}
+            selectedModelKey={selectedTask ? modelKeyOrDefault(selectedTask.model) : selectedModelKey}
             modelOptions={modelCatalog?.models ?? []}
-            showModelPicker={!selectedTask}
+            modelDisabled={modelCatalogState !== "ready"
+              || busyAction !== null
+              || Boolean(selectedTask && ["running", "needs_permission", "checking", "accepted", "abandoned"].includes(selectedTask.status))}
+            voiceStatus={voiceInput.status}
+            voiceElapsedSeconds={voiceInput.elapsedSeconds}
+            voiceDisabled={composerDisabled || busyAction !== null}
             onChange={setComposerValue}
             onSubmit={submitComposer}
             onStop={() => void stopTask()}
@@ -736,7 +768,8 @@ export function App(): ReactElement {
               if (selectedTask && canStartTask) void beginMemoryLearning(selectedTask);
               if (!selectedTask) setLearnBeforeRun((current) => !current);
             }}
-            onModelChange={setSelectedModelKey}
+            onModelChange={(key) => void changeConversationModel(key)}
+            onVoiceClick={() => void voiceInput.toggle()}
           />
         </div>
       </main>
@@ -1104,6 +1137,10 @@ function modelRefFromKey(key: string): { providerId: string; modelId: string } |
   const separator = key.indexOf("/");
   if (separator < 1 || separator === key.length - 1) return null;
   return { providerId: key.slice(0, separator), modelId: key.slice(separator + 1) };
+}
+
+function modelKeyOrDefault(model: TaskRecord["model"]): string {
+  return model ? modelKey(model) : DEFAULT_MODEL_KEY;
 }
 
 function errorMessage(error: unknown): string {

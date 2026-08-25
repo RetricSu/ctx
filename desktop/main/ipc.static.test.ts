@@ -30,9 +30,16 @@ test("task result IPC transitions are owned by TaskRunService", () => {
 
 test("model catalog and selected model stay behind validated IPC", () => {
   assert.match(ipcSource, /return runService\.listModels\(repoId\);/);
+  assert.match(ipcSource, /return runService\.updateTaskModel\(assertUpdateTaskModelInput\(input\)\);/);
   assert.match(ipcSource, /model: assertOptionalModelRef\(input\.model\)/);
   assert.match(ipcSource, /assertString\(model\.providerId, "model\.providerId"\);/);
   assert.match(ipcSource, /assertString\(model\.modelId, "model\.modelId"\);/);
+});
+
+test("local speech audio stays behind validated size, type, and sender checks", () => {
+  assert.match(ipcSource, /return speechService\.transcribe\(assertTranscribeSpeechInput\(input\)\);/);
+  assert.match(ipcSource, /input\.audio\.byteLength > 16 \* 1024 \* 1024/);
+  assert.match(ipcSource, /input\.mimeType !== "audio\/wav"/);
 });
 
 test("saved project navigation is exposed through a narrow read-only IPC", () => {

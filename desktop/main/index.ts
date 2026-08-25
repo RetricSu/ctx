@@ -6,6 +6,11 @@ import { OpenCodeCandidateGenerator } from "./opencode-candidate-generator.js";
 import { OpenCodeServiceSupervisor } from "./opencode-service-supervisor.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
+import {
+  LocalSpeechService,
+  TransformersJsSpeechProvider,
+  WhisperCppHttpProvider,
+} from "./speech-service.js";
 
 let mainWindow: BrowserWindow | null = null;
 let unregisterIpc: (() => void) | null = null;
@@ -13,6 +18,7 @@ let quittingAfterCleanup = false;
 const openCodeSupervisor = new OpenCodeServiceSupervisor();
 let projectService: ProjectService | null = null;
 let runService: TaskRunService | null = null;
+let speechService: LocalSpeechService | null = null;
 
 async function createWindow(): Promise<void> {
   mainWindow = new BrowserWindow({
@@ -55,8 +61,17 @@ app.whenReady().then(async () => {
       },
     });
   });
-  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
-    callback(false);
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, _requestingOrigin, details) => {
+    return permission === "media"
+      && details.mediaType === "audio"
+      && Boolean(webContents && isTrustedRenderer(webContents.getURL()));
+  });
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const audioOnly = "mediaTypes" in details
+      && Array.isArray(details.mediaTypes)
+      && details.mediaTypes.length > 0
+      && details.mediaTypes.every((mediaType) => mediaType === "audio");
+    callback(permission === "media" && audioOnly && isTrustedRenderer(webContents.getURL()));
   });
   projectService = new ProjectService({
     stateRoot: path.join(app.getPath("userData"), "ctx-desktop-v0"),
@@ -64,7 +79,14 @@ app.whenReady().then(async () => {
   });
   await projectService.recoverTransientTasksAfterRestart();
   runService = new TaskRunService(projectService, () => openCodeSupervisor.createService());
-  unregisterIpc = registerDesktopIpc(projectService, runService);
+  const speechProvider = process.env.CTX_STT_ENDPOINT
+    ? new WhisperCppHttpProvider()
+    : new TransformersJsSpeechProvider({
+        workerPath: path.join(__dirname, "speech-worker.js"),
+        cacheDir: path.join(app.getPath("userData"), "speech-models"),
+      });
+  speechService = new LocalSpeechService(speechProvider);
+  unregisterIpc = registerDesktopIpc(projectService, runService, speechService);
   await createWindow();
 
   app.on("activate", () => {
@@ -80,6 +102,7 @@ app.on("window-all-closed", () => {
   void Promise.allSettled([
     runService?.shutdown() ?? Promise.resolve(),
     openCodeSupervisor.stopAll(),
+    speechService?.stop() ?? Promise.resolve(),
   ]);
 });
 
@@ -90,6 +113,7 @@ app.on("before-quit", (event) => {
   void Promise.allSettled([
     runService?.shutdown() ?? Promise.resolve(),
     openCodeSupervisor.shutdown(),
+    speechService?.stop() ?? Promise.resolve(),
   ]).finally(() => app.quit());
 });
 
@@ -97,3 +121,19 @@ app.on("will-quit", () => {
   unregisterIpc?.();
   unregisterIpc = null;
 });
+
+function isTrustedRenderer(value: string): boolean {
+  const developmentUrl = process.env.ELECTRON_RENDERER_URL;
+  if (!app.isPackaged && developmentUrl) {
+    try {
+      return new URL(value).origin === new URL(developmentUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    return new URL(value).protocol === "file:";
+  } catch {
+    return false;
+  }
+}

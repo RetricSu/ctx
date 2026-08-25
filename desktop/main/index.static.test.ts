@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+const mainSource = readFileSync(path.join(process.cwd(), "desktop", "main", "index.ts"), "utf8");
+
+test("Electron permits only trusted audio capture and keeps other media denied", () => {
+  assert.match(mainSource, /setPermissionCheckHandler/);
+  assert.match(mainSource, /permission === "media"/);
+  assert.match(mainSource, /details\.mediaType === "audio"/);
+  assert.match(mainSource, /details\.mediaTypes\.every\(\(mediaType\) => mediaType === "audio"\)/);
+  assert.match(mainSource, /isTrustedRenderer\(webContents\.getURL\(\)\)/);
+  assert.doesNotMatch(mainSource, /callback\(true\)/);
+});
+
+test("local speech inference is isolated in a worker and stops with the app", () => {
+  assert.match(mainSource, /workerPath: path\.join\(__dirname, "speech-worker\.js"\)/);
+  assert.match(mainSource, /cacheDir: path\.join\(app\.getPath\("userData"\), "speech-models"\)/);
+  assert.match(mainSource, /speechService\?\.stop\(\)/);
+});

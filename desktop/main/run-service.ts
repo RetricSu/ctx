@@ -15,6 +15,7 @@ import type {
   TaskRecord,
   TaskRunEvent,
   TaskRunResult,
+  UpdateTaskModelInput,
 } from "../shared/ipc.js";
 
 interface ActiveRun {
@@ -122,6 +123,16 @@ export class TaskRunService {
     await this.projectService.setTaskStatus(input.taskId, "running");
     this.emit({ taskId: input.taskId, kind: "status", status: "running", message: "Follow-up sent to the same OpenCode session." });
     await active.service.prompt(active.sessionId, message, undefined, active.model ?? undefined);
+  }
+
+  async updateTaskModel(input: UpdateTaskModelInput): Promise<TaskRecord> {
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.status === "accepted" || task.status === "abandoned") {
+      throw new Error(`Task is ${task.status} and its conversation model can no longer be changed.`);
+    }
+    const updated = await this.projectService.setTaskModel(input.taskId, input.model);
+    if (this.active?.taskId === input.taskId) this.active.model = input.model;
+    return updated;
   }
 
   async respondPermission(input: TaskPermissionResponseInput): Promise<boolean> {

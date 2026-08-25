@@ -103,9 +103,16 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.deepEqual(fake.replies, [{ requestId: "permission-one", reply: "once" }]);
   assert.equal((await projectService.getTask(task.id)).status, "running");
 
+  const changedModel = await runService.updateTaskModel({
+    taskId: task.id,
+    model: { providerId: "anthropic", modelId: "claude-sonnet" },
+  });
+  assert.deepEqual(changedModel.model, { providerId: "anthropic", modelId: "claude-sonnet" });
+  assert.deepEqual((await projectService.getTask(task.id)).model, { providerId: "anthropic", modelId: "claude-sonnet" });
+
   await runService.sendFollowup({ taskId: task.id, message: "Please adjust the README." });
   assert.equal(fake.prompts.at(-1)?.prompt, "Please adjust the README.");
-  assert.deepEqual(fake.prompts.at(-1)?.model, { providerId: "openai", modelId: "gpt-5" });
+  assert.deepEqual(fake.prompts.at(-1)?.model, { providerId: "anthropic", modelId: "claude-sonnet" });
 
   const stopped = await runService.stopTask(task.id);
   assert.equal(stopped.status, "needs_attention");

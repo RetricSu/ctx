@@ -140,6 +140,26 @@ test("re-lists tasks after constructing a fresh service", async () => {
   assert.equal(tasks[0]?.worktreePath, task.worktreePath);
 });
 
+test("updates and persists the model as a mutable conversation default", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
+  const service = makeService(stateRoot);
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Switch models",
+    model: { providerId: "openai", modelId: "gpt-5" },
+  });
+
+  await service.setTaskModel(task.id, { providerId: "anthropic", modelId: "claude-sonnet" });
+
+  const freshService = new ProjectService({ stateRoot });
+  assert.deepEqual((await freshService.getTask(task.id)).model, {
+    providerId: "anthropic",
+    modelId: "claude-sonnet",
+  });
+});
+
 test("recovers transient task states conservatively after restart", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));

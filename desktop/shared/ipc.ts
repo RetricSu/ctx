@@ -3,11 +3,14 @@ export const EXPECTED_OPENCODE_VERSION = "1.17.15";
 export const DESKTOP_IPC = {
   inspectRuntime: "ctx-desktop:runtime:inspect",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
+  inspectSpeech: "ctx-desktop:speech:inspect",
+  transcribeSpeech: "ctx-desktop:speech:transcribe",
   chooseProject: "ctx-desktop:project:choose",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
+  updateTaskModel: "ctx-desktop:task:update-model",
   discoverSources: "ctx-desktop:task:discover-sources",
   startMemoryInterview: "ctx-desktop:task:start-memory-interview",
   completeMemoryInterview: "ctx-desktop:task:complete-memory-interview",
@@ -35,14 +38,41 @@ export interface RuntimeInspection {
   issue: string | null;
 }
 
+export interface SpeechCapability {
+  ready: boolean;
+  provider: string;
+  model: string | null;
+  detail: string;
+}
+
+export interface SpeechInspection {
+  transcription: SpeechCapability;
+  synthesis: SpeechCapability;
+}
+
+export interface TranscribeSpeechInput {
+  audio: Uint8Array;
+  mimeType: "audio/wav";
+  language?: string;
+}
+
+export interface SpeechTranscription {
+  text: string;
+  provider: string;
+  model: string | null;
+}
+
 export interface DesktopApi {
   inspectRuntime(): Promise<RuntimeInspection>;
   listRuntimeModels(repoId: string): Promise<OpenCodeModelCatalog>;
+  inspectSpeech(): Promise<SpeechInspection>;
+  transcribeSpeech(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
   chooseProject(): Promise<ProjectSelectionResult>;
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
+  updateTaskModel(input: UpdateTaskModelInput): Promise<TaskRecord>;
   discoverSources(taskId: string): Promise<SourceInventory>;
   startMemoryInterview(input: StartMemoryInterviewInput): Promise<MemoryInterview>;
   completeMemoryInterview(input: CompleteMemoryInterviewInput): Promise<CandidateGenerationResult>;
@@ -136,6 +166,11 @@ export interface CreateTaskInput {
   title: string;
   checkCommand?: string;
   model?: OpenCodeModelRef | null;
+}
+
+export interface UpdateTaskModelInput {
+  taskId: string;
+  model: OpenCodeModelRef | null;
 }
 
 export interface CtxInitPreviewFile {
