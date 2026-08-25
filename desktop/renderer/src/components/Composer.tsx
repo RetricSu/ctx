@@ -1,7 +1,14 @@
 import { useRef } from "react";
 import type { KeyboardEvent, ReactElement } from "react";
 import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square } from "lucide-react";
-import type { OpenCodeModelOption, TaskAccessMode } from "../../../shared/ipc.js";
+import type {
+  RuntimeDescriptor,
+  RuntimeInventory,
+  RuntimeModelCatalog,
+  RuntimeModelOption,
+  RuntimeTarget,
+  TaskAccessMode,
+} from "../../../shared/ipc.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
 
 interface ComposerProps {
@@ -14,9 +21,10 @@ interface ComposerProps {
   canStop?: boolean;
   accessMode: TaskAccessMode;
   accessDisabled?: boolean;
-  selectedModelKey: string;
-  modelOptions: OpenCodeModelOption[];
-  modelDisabled?: boolean;
+  runtimeInventory: RuntimeInventory | null;
+  runtimeTarget: RuntimeTarget;
+  modelCatalog: RuntimeModelCatalog | null;
+  runtimeDisabled?: boolean;
   voiceStatus: VoiceInputStatus;
   voiceElapsedSeconds: number;
   voiceDisabled?: boolean;
@@ -25,7 +33,7 @@ interface ComposerProps {
   onStop(): void;
   onOpenProject(): void;
   onAccessModeChange(value: TaskAccessMode): void;
-  onModelChange(value: string): void;
+  onRuntimeTargetChange(value: RuntimeTarget): void;
   onVoiceClick(): void;
 }
 
@@ -33,7 +41,10 @@ const DEFAULT_MODEL_KEY = "__opencode_default__";
 
 export function Composer(props: ComposerProps): ReactElement {
   const accessMenuRef = useRef<HTMLDetailsElement>(null);
-  const groups = groupModelsByProvider(props.modelOptions);
+  const runtimeMenuRef = useRef<HTMLDetailsElement>(null);
+  const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
+  const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;
+  const runtimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
   const canSubmit = !props.disabled && !props.busy && props.voiceStatus === "idle" && props.value.trim() !== "";
   const showStop = Boolean(props.canStop && props.value.trim() === "");
 
@@ -67,15 +78,15 @@ export function Composer(props: ComposerProps): ReactElement {
             </button>
             <details className={`access-picker access-${props.accessMode}${props.accessDisabled ? " is-disabled" : ""}`} ref={accessMenuRef}>
               <summary
-                aria-label="OpenCode access permissions"
+                aria-label="Agent access permissions"
                 onClick={(event) => { if (props.accessDisabled) event.preventDefault(); }}
               >
                 {accessIcon(props.accessMode)}
                 <span>{accessLabel(props.accessMode)}</span>
                 <ChevronDown size={14} />
               </summary>
-              <div className="access-menu" role="menu" aria-label="How should OpenCode actions be approved?">
-                <div className="access-menu-heading">How should OpenCode actions be approved?</div>
+              <div className="access-menu" role="menu" aria-label="How should agent actions be approved?">
+                <div className="access-menu-heading">How should agent actions be approved?</div>
                 {ACCESS_OPTIONS.map((option) => (
                   <button
                     className={option.value === props.accessMode ? "is-selected" : ""}
@@ -98,25 +109,85 @@ export function Composer(props: ComposerProps): ReactElement {
           </div>
 
           <div className="composer-toolbar-right">
-            <label className="model-picker">
-              <span className="sr-only">Model for this conversation</span>
-              <select
-                aria-label="Model for this conversation"
-                disabled={props.modelDisabled}
-                value={props.selectedModelKey}
-                onChange={(event) => props.onModelChange(event.target.value)}
+            <details className={`runtime-picker${props.runtimeDisabled ? " is-disabled" : ""}`} ref={runtimeMenuRef}>
+              <summary
+                aria-label="Runtime, profile, and model"
+                title={runtimeLabel}
+                onClick={(event) => { if (props.runtimeDisabled) event.preventDefault(); }}
               >
-                <option value={DEFAULT_MODEL_KEY}>OpenCode default</option>
-                {groups.map(([providerName, models]) => (
-                  <optgroup key={providerName} label={providerName}>
-                    {models.map((model) => (
-                      <option key={modelKey(model)} value={modelKey(model)}>{model.modelName}</option>
+                <span>{runtimeLabel}</span><ChevronDown size={15} />
+              </summary>
+              <div className="runtime-menu">
+                <label>
+                  <span>Runtime</span>
+                  <select
+                    value={props.runtimeTarget.runtimeId}
+                    onChange={(event) => {
+                      const runtime = props.runtimeInventory?.runtimes.find((candidate) => candidate.id === event.target.value);
+                      if (!runtime) return;
+                      props.onRuntimeTargetChange({
+                        runtimeId: runtime.id,
+                        profileId: runtime.profiles.find((profile) => profile.isDefault)?.id || null,
+                        model: null,
+                        reasoningEffort: null,
+                      });
+                    }}
+                  >
+                    {(props.runtimeInventory?.runtimes ?? []).map((runtime) => (
+                      <option key={runtime.id} value={runtime.id} disabled={!runtime.compatible}>{runtime.label}</option>
                     ))}
-                  </optgroup>
-                ))}
-              </select>
-              <ChevronDown size={15} />
-            </label>
+                  </select>
+                </label>
+                {selectedRuntime && selectedRuntime.profiles.length > 1 ? (
+                  <label>
+                    <span>Profile</span>
+                    <select
+                      value={props.runtimeTarget.profileId ?? ""}
+                      onChange={(event) => props.onRuntimeTargetChange({
+                        ...props.runtimeTarget,
+                        profileId: event.target.value || null,
+                        model: null,
+                        reasoningEffort: null,
+                      })}
+                    >
+                      {selectedRuntime.profiles.map((profile) => <option key={profile.id || "default"} value={profile.id}>{profile.label}</option>)}
+                    </select>
+                  </label>
+                ) : null}
+                <label>
+                  <span>Model</span>
+                  <select
+                    value={modelRefKey(props.runtimeTarget.model)}
+                    onChange={(event) => {
+                      const model = props.modelCatalog?.models.find((candidate) => modelKey(candidate) === event.target.value) ?? null;
+                      props.onRuntimeTargetChange({
+                        ...props.runtimeTarget,
+                        model: model ? { providerId: model.providerId, modelId: model.modelId } : null,
+                        reasoningEffort: model?.defaultReasoningEffort ?? null,
+                      });
+                    }}
+                  >
+                    <option value={DEFAULT_MODEL_KEY}>Runtime default</option>
+                    {groupModelsByProvider(props.modelCatalog?.models ?? []).map(([providerName, models]) => (
+                      <optgroup key={providerName} label={providerName}>
+                        {models.map((model) => <option key={modelKey(model)} value={modelKey(model)}>{model.modelName}</option>)}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
+                {selectedModel && selectedModel.reasoningEfforts.length > 0 ? (
+                  <label>
+                    <span>Reasoning</span>
+                    <select
+                      value={props.runtimeTarget.reasoningEffort ?? selectedModel.defaultReasoningEffort ?? ""}
+                      onChange={(event) => props.onRuntimeTargetChange({ ...props.runtimeTarget, reasoningEffort: event.target.value || null })}
+                    >
+                      {selectedModel.reasoningEfforts.map((effort) => <option key={effort} value={effort}>{titleCase(effort)}</option>)}
+                    </select>
+                  </label>
+                ) : null}
+              </div>
+            </details>
             {props.voiceStatus === "recording" ? (
               <span className="voice-elapsed" aria-hidden="true">{formatDuration(props.voiceElapsedSeconds)}</span>
             ) : null}
@@ -168,18 +239,33 @@ function accessIcon(mode: TaskAccessMode): ReactElement {
   return <ShieldAlert size={17} />;
 }
 
-function modelKey(model: Pick<OpenCodeModelOption, "providerId" | "modelId">): string {
-  return `${model.providerId}/${model.modelId}`;
+function modelKey(model: Pick<RuntimeModelOption, "providerId" | "modelId">): string {
+  return `${model.providerId ?? ""}/${model.modelId}`;
 }
 
-function groupModelsByProvider(models: OpenCodeModelOption[]): Array<[string, OpenCodeModelOption[]]> {
-  const groups = new Map<string, OpenCodeModelOption[]>();
+function modelRefKey(model: RuntimeTarget["model"]): string {
+  return model ? `${model.providerId ?? ""}/${model.modelId}` : DEFAULT_MODEL_KEY;
+}
+
+function groupModelsByProvider(models: RuntimeModelOption[]): Array<[string, RuntimeModelOption[]]> {
+  const groups = new Map<string, RuntimeModelOption[]>();
   for (const model of models) {
-    const current = groups.get(model.providerName) ?? [];
+    const name = model.providerName ?? "Models";
+    const current = groups.get(name) ?? [];
     current.push(model);
-    groups.set(model.providerName, current);
+    groups.set(name, current);
   }
   return [...groups.entries()];
+}
+
+function targetLabel(runtime: RuntimeDescriptor | null, target: RuntimeTarget, model: RuntimeModelOption | null): string {
+  const profile = runtime?.profiles.find((candidate) => candidate.id === target.profileId)?.label;
+  const parts = [runtime?.label ?? target.runtimeId, profile && !runtime?.profiles.find((candidate) => candidate.id === target.profileId)?.isDefault ? profile : null, model?.modelName ?? target.model?.modelId ?? "Default"];
+  return parts.filter(Boolean).join(" · ");
+}
+
+function titleCase(value: string): string {
+  return value.replaceAll("_", " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 function voiceLabel(status: VoiceInputStatus, elapsedSeconds: number): string {

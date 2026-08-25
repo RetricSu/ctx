@@ -291,6 +291,63 @@ export function addClaimObject(repoRoot: string, claim: ContextClaim): string {
   return destination;
 }
 
+export function upsertClaimObject(
+  repoRoot: string,
+  claim: ContextClaim,
+  previousId: string | null,
+): string {
+  initializeProject(repoRoot);
+  const loaded = loadClaims(repoRoot);
+  const previous = previousId === null
+    ? null
+    : loaded.claims.find((candidate) => candidate.claim.id === previousId) ?? null;
+  if (previousId !== null && !previous) {
+    throw new Error(`Claim no longer exists: ${previousId}`);
+  }
+
+  const collision = loaded.claims.find((candidate) => candidate.claim.id === claim.id);
+  if (collision && collision.claim.id !== previousId) {
+    throw new Error(`Claim already exists: ${claim.id}`);
+  }
+
+  const destination = path.join(claimsDir(repoRoot), `${claim.id}.json`);
+  const nextClaims: LoadedClaim[] = previous
+    ? loaded.claims.map((candidate) => candidate === previous
+      ? { claim, file_path: destination }
+      : candidate)
+    : [...loaded.claims, { claim, file_path: destination }];
+  const diagnostics = [...loaded.diagnostics];
+  for (const loadedClaim of nextClaims) {
+    diagnostics.push(...validateClaimShape(loadedClaim.claim, loadedClaim.file_path));
+    diagnostics.push(...validateAnchors(repoRoot, loadedClaim));
+  }
+  diagnostics.push(...validateGraph(nextClaims));
+  const errors = diagnostics.filter((diagnostic) => diagnostic.level === "error");
+  if (errors.length > 0) {
+    throw new Error(`Cannot save claim: ${errors.map((diagnostic) => diagnostic.message).join(" ")}`);
+  }
+
+  const temporary = `${destination}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify(claim, null, 2)}\n`, "utf8");
+  if (!previous || previous.file_path === destination) {
+    fs.renameSync(temporary, destination);
+    return destination;
+  }
+
+  const backup = `${previous.file_path}.${process.pid}.bak`;
+  fs.renameSync(previous.file_path, backup);
+  try {
+    fs.renameSync(temporary, destination);
+    fs.unlinkSync(backup);
+  } catch (writeError) {
+    if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+    if (fs.existsSync(destination)) fs.unlinkSync(destination);
+    if (fs.existsSync(backup)) fs.renameSync(backup, previous.file_path);
+    throw writeError;
+  }
+  return destination;
+}
+
 export function verifyClaims(repoRoot: string, claimIds: string[]): string[] {
   if (claimIds.length === 0) {
     throw new Error("At least one claim id is required.");

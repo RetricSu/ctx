@@ -17,15 +17,19 @@ import {
   type CtxInitPreviewFile,
   type CtxInitState,
   type CtxStatus,
+  type ContextClaimDraft,
+  type ContextGraphNode,
   type DeliveryImpactCard,
   type DeliveryReceipt,
   type DeliveryResolution,
   type DeliveryReview,
   type MemoryInterview,
   type MemoryInterviewTurn,
-  type OpenCodeModelRef,
+  type RuntimeId,
+  type RuntimeTarget,
   type ProjectPreflight,
   type ProjectOverview,
+  type ProjectContextSnapshot,
   type ProvisionalDecision,
   type SavedProject,
   type SourceInventory,
@@ -34,7 +38,8 @@ import {
   type TaskRecord,
   type TaskStatus,
 } from "../shared/ipc.js";
-import { initializeProject, inspectProject, verifyClaims } from "../../src/core.js";
+import { initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
+import type { ContextClaim } from "../../src/types.js";
 import {
   acceptCandidateAsClaim,
   buildProjectOverview,
@@ -46,6 +51,7 @@ import {
   sourceInventoryHash,
   validateCandidateDraft,
 } from "./candidates.js";
+import { defaultRuntimeTarget } from "./agent-runtime.js";
 
 const execFileAsync = promisify(execFile);
 const STATE_SCHEMA_VERSION = 1;
@@ -78,7 +84,7 @@ interface MemoryInterviewSession {
   outline: MemoryInterviewOutlineItem[];
   turns: MemoryInterviewTurn[];
   overview: ProjectOverview;
-  model: OpenCodeModelRef | null;
+  runtimeTarget: RuntimeTarget;
   locale: string;
   startedAt: string;
   pending: boolean;
@@ -214,13 +220,13 @@ export class ProjectService {
     return updated;
   }
 
-  async setTaskModel(taskId: string, model: OpenCodeModelRef | null): Promise<TaskRecord> {
+  async setTaskRuntimeTarget(taskId: string, runtimeTarget: RuntimeTarget): Promise<TaskRecord> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
     const updated: TaskRecord = {
       ...task,
-      model,
+      runtimeTarget,
       updatedAt: this.isoNow(),
     };
     state.tasks[taskId] = updated;
@@ -283,7 +289,7 @@ export class ProjectService {
       repoId: preflight.repoId,
       title,
       checkCommand: input.checkCommand?.trim() ?? "",
-      model: input.model ?? null,
+      runtimeTarget: input.runtimeTarget ?? defaultRuntimeTarget(),
       accessMode: input.accessMode ?? "ask",
       status,
       ctxInit,
@@ -377,22 +383,22 @@ export class ProjectService {
     taskId: string,
     approvedInventoryHash: string,
     previewToken: string,
-    model: OpenCodeModelRef | null = null,
+    runtimeTarget: RuntimeTarget | null = null,
     locale = "en-US",
   ): Promise<MemoryInterview> {
     const task = await this.requireCandidatePreview(taskId, approvedInventoryHash, previewToken);
-    return this.startInterview(task, taskId, approvedInventoryHash, previewToken, model, locale);
+    return this.startInterview(task, taskId, approvedInventoryHash, previewToken, runtimeTarget ?? taskRuntimeTarget(task), locale);
   }
 
   async startProjectMemoryInterview(
     repoId: string,
     approvedInventoryHash: string,
     previewToken: string,
-    model: OpenCodeModelRef | null = null,
+    runtimeTarget: RuntimeTarget = defaultRuntimeTarget(),
     locale = "en-US",
   ): Promise<MemoryInterview> {
     const subject = await this.requireProjectCandidatePreview(repoId, approvedInventoryHash, previewToken);
-    return this.startInterview(subject, null, approvedInventoryHash, previewToken, model, locale);
+    return this.startInterview(subject, null, approvedInventoryHash, previewToken, runtimeTarget, locale);
   }
 
   private async startInterview(
@@ -400,7 +406,7 @@ export class ProjectService {
     taskId: string | null,
     approvedInventoryHash: string,
     previewToken: string,
-    model: OpenCodeModelRef | null,
+    runtimeTarget: RuntimeTarget,
     locale: string,
   ): Promise<MemoryInterview> {
     if (!this.candidateGenerator?.planInterview) {
@@ -423,7 +429,7 @@ export class ProjectService {
       inventory: approvedInventory,
       sources,
       overview,
-      model,
+      runtimeTarget,
       locale,
     });
     await this.assertInterviewTargetStillValid(task.repoId, taskId);
@@ -438,7 +444,7 @@ export class ProjectService {
       outline: plan.outline,
       turns,
       overview,
-      model,
+      runtimeTarget,
       locale,
       startedAt: this.isoNow(),
       pending: false,
@@ -503,7 +509,7 @@ export class ProjectService {
           overview,
           outline: session.outline,
           turns,
-          model: session.model,
+          runtimeTarget: session.runtimeTarget,
           locale: session.locale,
         });
         if (step.decision === "ask" && step.question) {
@@ -581,7 +587,7 @@ export class ProjectService {
         overview: synthesisOverview,
         outline: session.outline,
         turns: completedTurns,
-        model: session.model,
+        runtimeTarget: session.runtimeTarget,
         locale: session.locale,
       });
       const latestState = await this.loadState();
@@ -594,7 +600,7 @@ export class ProjectService {
         latestState,
         latestTask,
         drafts,
-        "opencode",
+        session.runtimeTarget.runtimeId,
         approvedInventory,
         session.taskId,
       );
@@ -694,10 +700,10 @@ export class ProjectService {
     if (!canGenerateCandidates(latestTask)) {
       throw new Error(`Task status changed to ${latestTask.status} during candidate generation; results were discarded.`);
     }
-    return this.recordCandidateDrafts(latestState, latestTask, drafts, "opencode", approvedInventory);
+    return this.recordCandidateDrafts(latestState, latestTask, drafts, taskRuntimeTarget(latestTask).runtimeId, approvedInventory);
   }
 
-  async importCandidateDrafts(taskId: string, drafts: CandidateDraft[], origin: "opencode" | "imported" = "imported"): Promise<CandidateGenerationResult> {
+  async importCandidateDrafts(taskId: string, drafts: CandidateDraft[], origin: RuntimeId | "imported" = "imported"): Promise<CandidateGenerationResult> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
@@ -983,6 +989,50 @@ export class ProjectService {
     return receipt;
   }
 
+  async getProjectContext(repoId: string): Promise<ProjectContextSnapshot> {
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    return projectContextSnapshot(repoId, repo.repoRoot, this.isoNow());
+  }
+
+  async saveProjectClaim(
+    repoId: string,
+    previousId: string | null,
+    expectedFileHash: string | null,
+    draft: ContextClaimDraft,
+  ): Promise<ProjectContextSnapshot> {
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    assertProjectContextIdle(state, repoId);
+
+    const current = inspectProject(repo.repoRoot).claims.find((loaded) => loaded.claim.id === previousId);
+    if (previousId !== null) {
+      if (!current) throw new Error(`Claim no longer exists: ${previousId}`);
+      const currentHash = hashFile(current.file_path);
+      if (expectedFileHash === null || currentHash !== expectedFileHash) {
+        throw new Error("This claim changed on disk. Reload Context before saving your edits.");
+      }
+    } else if (expectedFileHash !== null) {
+      throw new Error("New claims cannot include an existing file hash.");
+    }
+
+    upsertClaimObject(repo.repoRoot, contextClaimFromDraft(draft), previousId);
+    await this.refreshRepository(repoId);
+    return this.getProjectContext(repoId);
+  }
+
+  async verifyProjectClaim(repoId: string, claimId: string): Promise<ProjectContextSnapshot> {
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    assertProjectContextIdle(state, repoId);
+    verifyClaims(repo.repoRoot, [claimId]);
+    await this.refreshRepository(repoId);
+    return this.getProjectContext(repoId);
+  }
+
   async inspectRepository(repoRoot: string): Promise<ProjectPreflight> {
     const resolvedRoot = await resolveGitRoot(repoRoot);
     const [head, branch, dirtySummary] = await Promise.all([
@@ -1039,7 +1089,7 @@ export class ProjectService {
       repoId,
       title: `Project kickoff for ${repo.name}`,
       checkCommand: "",
-      model: null,
+      runtimeTarget: defaultRuntimeTarget(),
       accessMode: "ask",
       status: "ready_to_run",
       ctxInit: preflight.ctxStatus === "uninitialized" ? "pending" : "not_needed",
@@ -1117,10 +1167,17 @@ export class ProjectService {
     try {
       const raw = JSON.parse(await readFile(this.statePath, "utf8")) as unknown;
       if (!isDesktopState(raw)) throw new Error("Invalid desktop state.");
-      const tasks = Object.fromEntries(Object.entries(raw.tasks).map(([id, task]) => [id, {
-        ...task,
-        accessMode: task.accessMode ?? "ask",
-      }]));
+      const tasks = Object.fromEntries(Object.entries(raw.tasks).map(([id, task]) => {
+        const { model: legacyModel, ...current } = task;
+        return [id, {
+          ...current,
+          runtimeTarget: task.runtimeTarget ?? {
+            ...defaultRuntimeTarget(),
+            model: legacyModel ? { providerId: legacyModel.providerId, modelId: legacyModel.modelId } : null,
+          },
+          accessMode: task.accessMode ?? "ask",
+        }];
+      }));
       const candidates = Object.fromEntries(Object.entries(raw.candidates ?? {}).map(([id, candidate]) => [id, {
         ...candidate,
         repoId: candidate.repoId ?? (candidate.taskId ? tasks[candidate.taskId]?.repoId : undefined) ?? "",
@@ -1154,7 +1211,7 @@ export class ProjectService {
     state: DesktopState,
     task: TaskRecord,
     drafts: CandidateDraft[],
-    origin: "opencode" | "imported",
+    origin: RuntimeId | "imported",
     inventory: SourceInventory,
     taskId: string | null = task.id,
   ): Promise<CandidateGenerationResult> {
@@ -1391,6 +1448,14 @@ function inventoryFromCandidate(task: TaskRecord, candidate: CandidateRecord): S
 
 function canGenerateCandidates(task: TaskRecord): boolean {
   return ["ready_to_run", "needs_attention"].includes(task.status);
+}
+
+function taskRuntimeTarget(task: TaskRecord): RuntimeTarget {
+  if (task.runtimeTarget) return task.runtimeTarget;
+  return {
+    ...defaultRuntimeTarget(),
+    model: task.model ? { providerId: task.model.providerId, modelId: task.model.modelId } : null,
+  };
 }
 
 function assertTaskContextMutable(task: TaskRecord, action: string): void {
@@ -1756,6 +1821,144 @@ function inspectCtx(repoRoot: string): { status: CtxStatus; summary: string } {
     return { status: "empty", summary: "ctx is initialized with zero claims." };
   }
   return { status: "clean", summary: "ctx graph is clean." };
+}
+
+function projectContextSnapshot(repoId: string, repoRoot: string, loadedAt: string): ProjectContextSnapshot {
+  const state = inspectProject(repoRoot);
+  const contextStatus = inspectCtx(repoRoot);
+  const impactsById = new Map(state.impacts.map((impact) => [impact.claim_id, impact]));
+  const invalidIds = new Set(
+    state.diagnostics
+      .filter((diagnostic) => diagnostic.level === "error" && diagnostic.claim_id)
+      .map((diagnostic) => diagnostic.claim_id as string),
+  );
+  const nodes = state.claims.flatMap((loaded): ContextGraphNode[] => {
+    const raw = loaded.claim as unknown;
+    if (!isRecordValue(raw) || typeof raw.id !== "string" || typeof raw.claim !== "string") return [];
+    const type: ContextGraphNode["type"] = raw.type === "decision" || raw.type === "constraint" || raw.type === "architecture_fact"
+      ? raw.type
+      : "architecture_fact";
+    const lifecycle: ContextGraphNode["lifecycle"] = raw.lifecycle === "active" || raw.lifecycle === "superseded" || raw.lifecycle === "revoked"
+      ? raw.lifecycle
+      : "active";
+    const policy: ContextGraphNode["policy"] = raw.policy === "blocking" || raw.policy === "advisory" ? raw.policy : "advisory";
+    const impact = impactsById.get(raw.id);
+    const health: ContextGraphNode["health"] = lifecycle !== "active"
+      ? "inactive"
+      : invalidIds.has(raw.id)
+        ? "invalid"
+        : impact
+          ? "impacted"
+          : "clean";
+    const anchors = Array.isArray(raw.anchors) ? raw.anchors.flatMap((anchor) => {
+      if (!isRecordValue(anchor) || typeof anchor.path !== "string") return [];
+      const watch: ContextGraphNode["anchors"][number]["watch"] = anchor.watch === "none" || anchor.watch === "file" || anchor.watch === "lines" ? anchor.watch : "none";
+      return [{
+        path: anchor.path,
+        watch,
+        lineStart: typeof anchor.line_start === "number" ? anchor.line_start : null,
+        lineEnd: typeof anchor.line_end === "number" ? anchor.line_end : null,
+        note: typeof anchor.note === "string" ? anchor.note : null,
+      }];
+    }) : [];
+    const edgeTypes = new Set(["depends_on", "derived_from", "supersedes", "implements", "constrains", "relates_to", "contradicts"]);
+    const edges = Array.isArray(raw.edges) ? raw.edges.flatMap((edge) => {
+      if (!isRecordValue(edge) || typeof edge.type !== "string" || !edgeTypes.has(edge.type) || typeof edge.target !== "string") return [];
+      return [{
+        type: edge.type as ContextGraphNode["edges"][number]["type"],
+        target: edge.target,
+        note: typeof edge.note === "string" ? edge.note : null,
+      }];
+    }) : [];
+    return [{
+      id: raw.id,
+      type,
+      lifecycle,
+      policy,
+      claim: raw.claim,
+      why: typeof raw.why === "string" ? raw.why : null,
+      owner: typeof raw.owner === "string" ? raw.owner : null,
+      anchors,
+      edges,
+      tags: Array.isArray(raw.tags) ? raw.tags.filter((tag): tag is string => typeof tag === "string") : [],
+      health,
+      causes: (impact?.causes ?? []).map((cause) => ({
+        reason: cause.reason,
+        anchor: cause.anchor ?? null,
+        via: cause.via ?? null,
+      })),
+      filePath: path.relative(repoRoot, loaded.file_path),
+      fileHash: hashFile(loaded.file_path),
+    }];
+  });
+  const impacted = nodes.filter((node) => node.health === "impacted");
+  return {
+    repoId,
+    repoRoot,
+    status: contextStatus.status,
+    summary: contextStatus.summary,
+    nodes,
+    edges: nodes.flatMap((node) => node.edges.map((edge) => ({ ...edge, source: node.id }))),
+    diagnostics: state.diagnostics.map((diagnostic) => ({
+      level: diagnostic.level,
+      code: diagnostic.code,
+      message: diagnostic.message,
+      claimId: diagnostic.claim_id ?? null,
+      filePath: diagnostic.file_path ? path.relative(repoRoot, diagnostic.file_path) : null,
+    })),
+    counts: {
+      total: nodes.length,
+      active: nodes.filter((node) => node.lifecycle === "active").length,
+      impacted: impacted.length,
+      blockingImpacted: impacted.filter((node) => node.policy === "blocking").length,
+    },
+    loadedAt,
+  };
+}
+
+function contextClaimFromDraft(draft: ContextClaimDraft): ContextClaim {
+  return {
+    schema_version: 1,
+    id: draft.id.trim(),
+    type: draft.type,
+    lifecycle: draft.lifecycle,
+    policy: draft.policy,
+    claim: draft.claim.trim(),
+    ...(draft.why?.trim() ? { why: draft.why.trim() } : {}),
+    ...(draft.owner?.trim() ? { owner: draft.owner.trim() } : {}),
+    anchors: draft.anchors.map((anchor) => ({
+      kind: "file" as const,
+      path: anchor.path.trim(),
+      watch: anchor.watch,
+      ...(anchor.lineStart !== null ? { line_start: anchor.lineStart } : {}),
+      ...(anchor.lineEnd !== null ? { line_end: anchor.lineEnd } : {}),
+      ...(anchor.note?.trim() ? { note: anchor.note.trim() } : {}),
+    })),
+    ...(draft.edges.length > 0 ? {
+      edges: draft.edges.map((edge) => ({
+        type: edge.type,
+        target: edge.target.trim(),
+        ...(edge.note?.trim() ? { note: edge.note.trim() } : {}),
+      })),
+    } : {}),
+    ...(draft.tags.length > 0 ? { tags: draft.tags.map((tag) => tag.trim()).filter(Boolean) } : {}),
+  };
+}
+
+function hashFile(filePath: string): string {
+  return `sha256:${createHash("sha256").update(fs.readFileSync(filePath)).digest("hex")}`;
+}
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function assertProjectContextIdle(state: DesktopState, repoId: string): void {
+  const active = Object.values(state.tasks).find((task) => task.repoId === repoId
+    && ["running", "needs_permission", "checking", "delivery_review"].includes(task.status));
+  if (active) {
+    throw new Error(`Context is read-only while “${active.title}” is ${active.status.replaceAll("_", " ")}.`);
+  }
 }
 
 function repoIdForRoot(repoRoot: string): string {

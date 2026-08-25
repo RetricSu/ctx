@@ -161,7 +161,12 @@ test("OpenCode candidate generator uses native structured output with a final-te
     createdAt: "2026-08-23T00:00:00.000Z",
     updatedAt: "2026-08-23T00:00:00.000Z",
     issue: null,
-    model: { providerId: "openai", modelId: "gpt-5" },
+    runtimeTarget: {
+      runtimeId: "opencode",
+      profileId: null,
+      model: { providerId: "openai", modelId: "gpt-5" },
+      reasoningEffort: null,
+    },
   };
   const inventory: SourceInventory = {
     repoId: task.repoId,
@@ -187,7 +192,7 @@ test("OpenCode candidate generator uses native structured output with a final-te
     sources: [{ ...inventory.sources[0]!, content: "# Rules\nNever auto-verify claims.\n" }],
   });
 
-  assert.deepEqual(fake.starts, [{ cwd: "/tmp/worktree", mode: "candidate" }]);
+  assert.deepEqual(fake.starts, [{ cwd: "/tmp/worktree", mode: "candidate", target: task.runtimeTarget }]);
   assert.equal(fake.prompts[0]?.prompt.includes("file_sha256"), true);
   assert.equal(fake.prompts[0]?.schema.type, "object");
   assert.deepEqual(fake.prompts[0]?.model, { providerId: "openai", modelId: "gpt-5" });
@@ -288,7 +293,7 @@ test("OpenCode candidate generator sends K2.7 directly through text mode", async
     createdAt: "2026-08-23T00:00:00.000Z",
     updatedAt: "2026-08-23T00:00:00.000Z",
     issue: null,
-    model,
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model, reasoningEffort: null },
   };
   const inventory: SourceInventory = {
     repoId: task.repoId,
@@ -312,7 +317,7 @@ test("OpenCode candidate generator sends K2.7 directly through text mode", async
     task,
     inventory,
     sources: [{ ...inventory.sources[0]!, content: sourceText }],
-    model,
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model, reasoningEffort: null },
   });
 
   assert.equal(drafts.length, 1);

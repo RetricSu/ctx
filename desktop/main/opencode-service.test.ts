@@ -405,7 +405,7 @@ test("routes session prompts, permission replies, and aborts through the SDK por
 
   await service.start({ cwd: process.cwd(), mode: "implementation" });
   const sessionId = await service.createSession("M1 smoke");
-  assert.deepEqual(await service.listModels(), { models: [] });
+  assert.deepEqual(await service.listModels(), { runtimeId: "opencode", profileId: null, models: [] });
   await service.prompt(sessionId, "run pwd", "stay brief", { providerId: "openai", modelId: "gpt-5" });
   assert.equal(await service.promptText(sessionId, "final answer"), "final text");
   assert.deepEqual(

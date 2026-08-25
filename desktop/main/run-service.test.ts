@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { initializeProject } from "../../src/core.js";
-import type { DeliveryReview, OpenCodeModelRef, TaskRecord } from "../shared/ipc.js";
-import { OpenCodeService, type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
+import type { DeliveryReview, OpenCodeModelRef, RuntimeTarget, TaskRecord } from "../shared/ipc.js";
+import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
+import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
 
@@ -55,6 +56,20 @@ class FakeOpenCodeRun {
   }
 }
 
+const DEFAULT_TARGET: RuntimeTarget = {
+  runtimeId: "opencode",
+  profileId: null,
+  model: null,
+  reasoningEffort: null,
+};
+
+function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
+  return {
+    inspectAll: async () => ({ runtimes: [] }),
+    createService: () => create() as unknown as AgentRuntimeService,
+  };
+}
+
 test("TaskRunService starts implementation mode, handles permissions, follow-up, and stop", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
@@ -64,19 +79,19 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
     repoId: preflight.repoId,
     title: "Run task",
     checkCommand: "pnpm test",
-    model: { providerId: "openai", modelId: "gpt-5" },
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
     accessMode: "auto",
   });
   const fake = new FakeOpenCodeRun();
   const events: OpenCodeServiceEvent[] = [];
   const runEvents: unknown[] = [];
-  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
   runService.subscribe((event) => runEvents.push(event));
 
   const result = await runService.runTask(task.id);
 
   assert.equal(result.sessionId, "session-run");
-  assert.deepEqual(fake.starts, [{ cwd: task.worktreePath, mode: "implementation", accessMode: "auto" }]);
+  assert.deepEqual(fake.starts, [{ cwd: task.worktreePath, mode: "implementation", accessMode: "auto", target: task.runtimeTarget }]);
   assert.equal(fake.prompts[0]?.sessionId, "session-run");
   assert.equal(fake.prompts[0]?.prompt.includes("Accepted ctx claims"), true);
   assert.deepEqual(fake.prompts[0]?.model, { providerId: "openai", modelId: "gpt-5" });
@@ -104,12 +119,12 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.deepEqual(fake.replies, [{ requestId: "permission-one", reply: "once" }]);
   assert.equal((await projectService.getTask(task.id)).status, "running");
 
-  const changedModel = await runService.updateTaskModel({
+  const changedModel = await runService.updateTaskRuntimeTarget({
     taskId: task.id,
-    model: { providerId: "anthropic", modelId: "claude-sonnet" },
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "anthropic", modelId: "claude-sonnet" } },
   });
-  assert.deepEqual(changedModel.model, { providerId: "anthropic", modelId: "claude-sonnet" });
-  assert.deepEqual((await projectService.getTask(task.id)).model, { providerId: "anthropic", modelId: "claude-sonnet" });
+  assert.deepEqual(changedModel.runtimeTarget?.model, { providerId: "anthropic", modelId: "claude-sonnet" });
+  assert.deepEqual((await projectService.getTask(task.id)).runtimeTarget?.model, { providerId: "anthropic", modelId: "claude-sonnet" });
 
   await runService.sendFollowup({ taskId: task.id, message: "Please adjust the README." });
   assert.equal(fake.prompts.at(-1)?.prompt, "Please adjust the README.");
@@ -133,7 +148,7 @@ test("TaskRunService keeps idle delivery sessions for follow-up and releases the
   const firstFake = new FakeOpenCodeRun();
   const secondFake = new FakeOpenCodeRun();
   const fakes = [firstFake, secondFake];
-  const runService = new TaskRunService(projectService, () => fakes.shift() as unknown as OpenCodeService);
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fakes.shift()!));
 
   await runService.runTask(first.id);
   firstFake.emit({ kind: "idle", sessionId: "session-run" });
@@ -175,7 +190,7 @@ test("TaskRunService leaves a permission request pending when OpenCode rejects t
   const fake = new FakeOpenCodeRun();
   fake.permissionResult = false;
   const runEvents: unknown[] = [];
-  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
   runService.subscribe((event) => runEvents.push(event));
 
   await runService.runTask(task.id);
@@ -211,7 +226,7 @@ test("TaskRunService does not start or review an abandoned task", async () => {
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Abandoned task", checkCommand: "" });
   await projectService.setTaskStatus(task.id, "abandoned");
   const fake = new FakeOpenCodeRun();
-  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
 
   await assert.rejects(() => runService.runTask(task.id), /abandoned.*cannot be started again/i);
   await assert.rejects(() => runService.runDeliveryReview(task.id), /abandoned.*cannot enter delivery review again/i);
@@ -226,7 +241,7 @@ test("TaskRunService can resume a needs_attention task after inspection", async 
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Resume task", checkCommand: "" });
   await projectService.setTaskStatus(task.id, "needs_attention", "Inspect before resuming.");
   const fake = new FakeOpenCodeRun();
-  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
 
   const result = await runService.runTask(task.id);
 
@@ -241,7 +256,7 @@ test("TaskRunService rejects delivery acceptance while the active session is not
   const preflight = await projectService.selectRepository(repo);
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Active accept", checkCommand: "" });
   const fake = new FakeOpenCodeRun();
-  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
 
   await runService.runTask(task.id);
   await projectService.runDeliveryReview(task.id);
@@ -259,7 +274,7 @@ test("TaskRunService ignores events from non-active sessions", async () => {
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ignore stale events", checkCommand: "" });
   const fake = new FakeOpenCodeRun();
   const runEvents: unknown[] = [];
-  const runService = new TaskRunService(projectService, () => fake as unknown as OpenCodeService);
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
   runService.subscribe((event) => runEvents.push(event));
 
   await runService.runTask(task.id);
@@ -284,7 +299,7 @@ test("TaskRunService stop aborts an in-flight delivery review check", async () =
   const task = fakeTask("checking-task", "ready_to_run");
   const projectService = new AbortableProjectService(task);
   const fake = new FakeOpenCodeRun();
-  const runService = new TaskRunService(projectService as unknown as ProjectService, () => fake as unknown as OpenCodeService);
+  const runService = new TaskRunService(projectService as unknown as ProjectService, fakeRuntimeFactory(() => fake));
 
   await runService.runTask(task.id);
   fake.emit({ kind: "idle", sessionId: "session-run" });

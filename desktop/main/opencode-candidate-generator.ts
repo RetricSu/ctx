@@ -1,8 +1,10 @@
 import {
-  OpenCodeService,
-  OpenCodeStructuredOutputError,
-  type OpenCodeServiceEvent,
-} from "./opencode-service.js";
+  RuntimeStructuredOutputError,
+  defaultRuntimeTarget,
+  runtimeTargetKey,
+  type AgentRuntimeEvent,
+  type AgentRuntimeService,
+} from "./agent-runtime.js";
 import {
   CANDIDATE_DRAFTS_SCHEMA,
   MEMORY_INTERVIEW_PLAN_SCHEMA,
@@ -25,25 +27,27 @@ import type {
   CandidateDraft,
   MemoryInterviewOutlineItem,
   MemoryInterviewTurn,
-  OpenCodeModelRef,
+  RuntimeModelRef,
+  RuntimeTarget,
   ProjectOverview,
 } from "../shared/ipc.js";
 
 interface CandidatePromptSession {
   key: string;
-  service: OpenCodeService;
+  service: AgentRuntimeService;
   sessionId: string;
-  selectedModel: OpenCodeModelRef | undefined;
+  selectedModel: RuntimeModelRef | undefined;
+  selectedTarget: RuntimeTarget;
   crashed: Promise<never>;
   unsubscribe: () => void;
   resetIdleTimeout: (() => void) | null;
 }
 
-export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
+export class RuntimeCandidateGenerator implements CandidateGeneratorPort {
   private interviewSession: CandidatePromptSession | null = null;
 
   constructor(
-    private readonly createService: () => OpenCodeService = () => new OpenCodeService(),
+    private readonly createService: (target: RuntimeTarget) => AgentRuntimeService,
     private readonly idleTimeoutMs = 180_000,
     private readonly operationTimeoutMs = Math.max(600_000, idleTimeoutMs * 3),
   ) {}
@@ -149,10 +153,9 @@ export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
     input: CandidateGeneratorInput,
     title: string,
   ): Promise<CandidatePromptSession> {
-    const selectedModel = Object.prototype.hasOwnProperty.call(input, "model")
-      ? input.model ?? undefined
-      : input.task.model ?? undefined;
-    const service = this.createService();
+    const selectedTarget = input.runtimeTarget ?? input.task.runtimeTarget ?? defaultRuntimeTarget();
+    const selectedModel = selectedTarget.model ?? undefined;
+    const service = this.createService(selectedTarget);
     let rejectCrash: ((error: Error) => void) | null = null;
     const crashed = new Promise<never>((_, reject) => {
       rejectCrash = reject;
@@ -160,13 +163,14 @@ export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
     void crashed.catch(() => undefined);
     let unsubscribe: () => void = () => undefined;
     try {
-      await service.start({ cwd: input.task.worktreePath, mode: "candidate" });
+      await service.start({ cwd: input.task.worktreePath, mode: "candidate", target: selectedTarget });
       const sessionId = await service.createSession(title);
       const session: CandidatePromptSession = {
         key: interviewKey(input),
         service,
         sessionId,
         selectedModel,
+        selectedTarget,
         crashed,
         unsubscribe,
         resetIdleTimeout: null,
@@ -215,7 +219,7 @@ export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
         title,
       );
     } catch (error) {
-      if (!(error instanceof OpenCodeStructuredOutputError)) throw error;
+      if (!(error instanceof RuntimeStructuredOutputError)) throw error;
       return this.raceSessionOperation(
         session,
         session.service.promptText(
@@ -271,14 +275,14 @@ export class OpenCodeCandidateGenerator implements CandidateGeneratorPort {
 }
 
 function interviewKey(input: CandidateGeneratorInput): string {
-  const model = Object.prototype.hasOwnProperty.call(input, "model") ? input.model : input.task.model;
+  const target = input.runtimeTarget ?? input.task.runtimeTarget ?? defaultRuntimeTarget();
   // The evidence inventory hash changes when the deterministic kickoff record is
   // appended before synthesis. The preview token identifies the approved source
   // boundary for the whole meeting and stays stable across that final append.
-  return `${input.task.id}:${input.inventory.previewToken}:${model?.providerId ?? "default"}/${model?.modelId ?? "default"}`;
+  return `${input.task.id}:${input.inventory.previewToken}:${runtimeTargetKey(target)}`;
 }
 
-function requiresTextFallback(model: CandidateGeneratorInput["model"]): boolean {
+function requiresTextFallback(model: RuntimeModelRef | undefined): boolean {
   // OpenCode's configured default may also be K2.7, but the SDK does not expose
   // that resolved model here. Text mode works across providers and avoids the
   // json_schema/tool_choice conflict in thinking models.
@@ -328,7 +332,7 @@ async function raceCandidateOperation<T>(
   }
 }
 
-function isCandidateActivity(event: OpenCodeServiceEvent, sessionId: string): boolean {
+function isCandidateActivity(event: AgentRuntimeEvent, sessionId: string): boolean {
   if (!("sessionId" in event) || event.sessionId !== sessionId) return false;
   return event.kind === "text"
     || event.kind === "tool"
@@ -342,11 +346,11 @@ function formatDuration(milliseconds: number): string {
 }
 
 function rejectOnCandidateFailure(
-  event: OpenCodeServiceEvent,
+  event: AgentRuntimeEvent,
   reject: ((error: Error) => void) | null,
 ): void {
   if (event.kind === "server" && event.status === "crashed") {
-    reject?.(new Error(event.detail ?? "OpenCode candidate server crashed."));
+    reject?.(new Error(event.detail ?? "Candidate runtime crashed."));
     return;
   }
   // Synchronous promptText/promptStructured owns session-scoped provider errors.
@@ -357,3 +361,6 @@ function rejectOnCandidateFailure(
     return;
   }
 }
+
+/** @deprecated Use RuntimeCandidateGenerator. */
+export { RuntimeCandidateGenerator as OpenCodeCandidateGenerator };

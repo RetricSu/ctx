@@ -31,12 +31,20 @@ test("task result IPC transitions are owned by TaskRunService", () => {
   assert.doesNotMatch(ipcSource, /recordProvisionalDecision/);
 });
 
-test("model catalog and selected model stay behind validated IPC", () => {
-  assert.match(ipcSource, /return runService\.listModels\(repoId\);/);
-  assert.match(ipcSource, /return runService\.updateTaskModel\(assertUpdateTaskModelInput\(input\)\);/);
-  assert.match(ipcSource, /model: assertOptionalModelRef\(input\.model\)/);
-  assert.match(ipcSource, /assertString\(model\.providerId, "model\.providerId"\);/);
-  assert.match(ipcSource, /assertString\(model\.modelId, "model\.modelId"\);/);
+test("runtime catalog and selected target stay behind validated IPC", () => {
+  assert.match(ipcSource, /const parsed = assertListRuntimeModelsInput\(input\);/);
+  assert.match(ipcSource, /return runService\.listModels\(parsed\.repoId, parsed\.target\);/);
+  assert.match(ipcSource, /return runService\.updateTaskRuntimeTarget\(assertUpdateTaskRuntimeTargetInput\(input\)\);/);
+  assert.match(ipcSource, /runtimeTarget: assertRuntimeTarget\(input\.runtimeTarget\)/);
+  assert.match(ipcSource, /runtimeTarget\.model\.modelId/);
+  assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex"/);
+});
+
+test("context writes validate claim shape and keep project service as the mutation boundary", () => {
+  assert.match(ipcSource, /const parsed = assertSaveProjectClaimInput\(input\);/);
+  assert.match(ipcSource, /return projectService\.saveProjectClaim\(/);
+  assert.match(ipcSource, /claim\.id has an invalid format/);
+  assert.match(ipcSource, /return projectService\.verifyProjectClaim\(parsed\.repoId, parsed\.claimId\);/);
 });
 
 test("local speech audio stays behind validated size, type, and sender checks", () => {

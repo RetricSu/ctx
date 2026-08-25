@@ -2,9 +2,9 @@ import { app, BrowserWindow, session } from "electron";
 import path from "node:path";
 import { rendererContentSecurityPolicy } from "./content-security-policy.js";
 import { registerDesktopIpc } from "./ipc.js";
-import { OpenCodeCandidateGenerator } from "./opencode-candidate-generator.js";
-import { OpenCodeServiceSupervisor } from "./opencode-service-supervisor.js";
+import { RuntimeCandidateGenerator } from "./opencode-candidate-generator.js";
 import { ProjectService } from "./project-service.js";
+import { RuntimeRegistry } from "./runtime-registry.js";
 import { TaskRunService } from "./run-service.js";
 import {
   LocalSpeechService,
@@ -16,7 +16,7 @@ import {
 let mainWindow: BrowserWindow | null = null;
 let unregisterIpc: (() => void) | null = null;
 let quittingAfterCleanup = false;
-const openCodeSupervisor = new OpenCodeServiceSupervisor();
+const runtimeRegistry = new RuntimeRegistry();
 let projectService: ProjectService | null = null;
 let runService: TaskRunService | null = null;
 let speechService: LocalSpeechService | null = null;
@@ -76,10 +76,10 @@ app.whenReady().then(async () => {
   });
   projectService = new ProjectService({
     stateRoot: path.join(app.getPath("userData"), "ctx-desktop-v0"),
-    candidateGenerator: new OpenCodeCandidateGenerator(() => openCodeSupervisor.createService()),
+    candidateGenerator: new RuntimeCandidateGenerator((target) => runtimeRegistry.createService(target)),
   });
   await projectService.recoverTransientTasksAfterRestart();
-  runService = new TaskRunService(projectService, () => openCodeSupervisor.createService());
+  runService = new TaskRunService(projectService, runtimeRegistry);
   const workerSpeechProvider = new TransformersJsSpeechProvider({
     workerPath: path.join(__dirname, "speech-worker.js"),
     cacheDir: path.join(app.getPath("userData"), "speech-models"),
@@ -106,7 +106,7 @@ app.on("window-all-closed", () => {
   }
   void Promise.allSettled([
     runService?.shutdown() ?? Promise.resolve(),
-    openCodeSupervisor.stopAll(),
+    runtimeRegistry.stopAll(),
     speechService?.stop() ?? Promise.resolve(),
   ]);
 });
@@ -117,7 +117,7 @@ app.on("before-quit", (event) => {
   quittingAfterCleanup = true;
   void Promise.allSettled([
     runService?.shutdown() ?? Promise.resolve(),
-    openCodeSupervisor.shutdown(),
+    runtimeRegistry.shutdown(),
     speechService?.stop() ?? Promise.resolve(),
   ]).finally(() => app.quit());
 });

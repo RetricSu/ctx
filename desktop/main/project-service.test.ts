@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { addClaimObject, inspectProject, sha256Text, verifyClaims } from "../../src/core.js";
+import { addClaimObject, initializeProject, inspectProject, sha256Text, verifyClaims } from "../../src/core.js";
 import type { ContextClaim } from "../../src/types.js";
 import type { CandidateDraft } from "../shared/ipc.js";
 import { discoverHighSignalSources, readInventorySourceContents } from "./candidates.js";
@@ -60,6 +60,82 @@ test("preflights a clean initialized repo and persists it", async () => {
   assert.equal(projects[0]?.repoId, preflight.repoId);
   assert.equal(projects[0]?.repoRoot, fs.realpathSync(repo));
   assert.equal(projects[0]?.updatedAt, "2026-08-23T12:00:00.000Z");
+});
+
+test("project context snapshots support validated edits, optimistic hashes, and explicit verification", async () => {
+  const repo = makeRepo();
+  initializeProject(repo);
+  const original: ContextClaim = {
+    schema_version: 1,
+    id: "readme-contract",
+    type: "architecture_fact",
+    lifecycle: "active",
+    policy: "blocking",
+    claim: "README is the project entry point.",
+    why: "Agents need a stable first document.",
+    anchors: [{ kind: "file", path: "README.md", watch: "file" }],
+    tags: ["docs"],
+  };
+  addClaimObject(repo, original);
+  verifyClaims(repo, [original.id]);
+  git(repo, "add", ".ctx");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "add context");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  const before = await service.getProjectContext(preflight.repoId);
+  assert.equal(before.status, "clean");
+  assert.equal(before.nodes[0]?.health, "clean");
+  const node = before.nodes[0]!;
+  const editedClaim = "README remains the project entry point.";
+  const afterEdit = await service.saveProjectClaim(preflight.repoId, node.id, node.fileHash, {
+    id: node.id,
+    type: node.type,
+    lifecycle: node.lifecycle,
+    policy: node.policy,
+    claim: editedClaim,
+    why: node.why,
+    owner: node.owner,
+    anchors: node.anchors,
+    edges: node.edges,
+    tags: node.tags,
+  });
+
+  assert.equal(afterEdit.nodes[0]?.claim, editedClaim);
+  assert.equal(afterEdit.nodes[0]?.health, "impacted");
+  await assert.rejects(
+    () => service.saveProjectClaim(preflight.repoId, node.id, node.fileHash, { ...afterEdit.nodes[0]!, claim: "Stale edit" }),
+    /changed on disk/i,
+  );
+  const verified = await service.verifyProjectClaim(preflight.repoId, node.id);
+  assert.equal(verified.nodes[0]?.health, "clean");
+  assert.equal(verified.counts.impacted, 0);
+});
+
+test("project context snapshots keep malformed claims visible through diagnostics", async () => {
+  const repo = makeRepo();
+  initializeProject(repo);
+  writeFileSync(path.join(repo, ".ctx", "claims", "broken.json"), JSON.stringify({
+    schema_version: 1,
+    id: "broken",
+    type: "decision",
+    lifecycle: "active",
+    policy: "blocking",
+    claim: "This malformed claim should remain inspectable.",
+    anchors: "not-an-array",
+  }));
+  git(repo, "add", ".ctx");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "add malformed context");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  const snapshot = await service.getProjectContext(preflight.repoId);
+
+  assert.equal(snapshot.status, "needs_attention");
+  assert.equal(snapshot.nodes[0]?.id, "broken");
+  assert.equal(snapshot.nodes[0]?.health, "invalid");
+  assert.deepEqual(snapshot.nodes[0]?.anchors, []);
+  assert.equal(snapshot.diagnostics.some((diagnostic) => diagnostic.level === "error"), true);
 });
 
 test("blocks task creation when the primary checkout is dirty", async () => {
@@ -148,15 +224,17 @@ test("updates and persists the model as a mutable conversation default", async (
   const task = await service.createTask({
     repoId: preflight.repoId,
     title: "Switch models",
-    model: { providerId: "openai", modelId: "gpt-5" },
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null },
   });
 
-  await service.setTaskModel(task.id, { providerId: "anthropic", modelId: "claude-sonnet" });
+  await service.setTaskRuntimeTarget(task.id, { runtimeId: "opencode", profileId: null, model: { providerId: "anthropic", modelId: "claude-sonnet" }, reasoningEffort: null });
 
   const freshService = new ProjectService({ stateRoot });
-  assert.deepEqual((await freshService.getTask(task.id)).model, {
-    providerId: "anthropic",
-    modelId: "claude-sonnet",
+  assert.deepEqual((await freshService.getTask(task.id)).runtimeTarget, {
+    runtimeId: "opencode",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-sonnet" },
+    reasoningEffort: null,
   });
 });
 
@@ -250,7 +328,7 @@ test("project kickoff adapts one question at a time, records human evidence, and
     candidateGenerator: {
       generate: async () => [],
       planInterview: async (input) => {
-        receivedModel = input.model;
+        receivedModel = input.runtimeTarget?.model;
         assert.equal(input.locale, "zh-CN");
         assert.equal(input.sources.some((item) => item.path === "src/player.ts"), false);
         assert.equal(input.overview.limits.maxSources, 10);
@@ -275,7 +353,7 @@ test("project kickoff adapts one question at a time, records human evidence, and
       },
       synthesize: async (input) => {
         receivedTurns = input.turns;
-        receivedModel = input.model;
+        receivedModel = input.runtimeTarget?.model;
         const meeting = input.sources.find((item) => item.kind === "kickoff_meeting");
         assert.ok(meeting);
         const quote = "> The queue and current position must survive.";
@@ -299,7 +377,7 @@ test("project kickoff adapts one question at a time, records human evidence, and
   const task = await service.createTask({ repoId: preflight.repoId, title: "Improve playback" });
   const inventory = await service.discoverSources(task.id);
 
-  const memoryModel = { providerId: "anthropic", modelId: "claude-sonnet-4" };
+  const memoryModel = { runtimeId: "opencode", profileId: null, model: { providerId: "anthropic", modelId: "claude-sonnet-4" }, reasoningEffort: null } as const;
   const interview = await service.startMemoryInterview(task.id, inventory.inventoryHash, inventory.previewToken, memoryModel, "zh-CN");
   assert.equal(interview.turns.length, 1);
   assert.equal(interview.outline[0]?.title, "Recovery boundary");
@@ -343,7 +421,7 @@ test("project kickoff adapts one question at a time, records human evidence, and
   );
   assert.equal(result.candidates.length, 4);
   assert.equal(Array.isArray(receivedTurns) && receivedTurns.length, 2);
-  assert.deepEqual(receivedModel, memoryModel);
+  assert.deepEqual(receivedModel, memoryModel.model);
   const meetingPath = path.join(task.worktreePath, ".ctx", "meetings", `${task.id}-kickoff.md`);
   assert.equal(fs.existsSync(meetingPath), true);
   assert.match(readFileSync(meetingPath, "utf8"), /The queue and current position must survive\./);

@@ -96,13 +96,26 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
   assert.doesNotMatch(appSource, /Run delivery review|Accept delivery/);
 });
 
-test("model catalog remains project-scoped and the conversation model stays switchable", () => {
-  assert.match(appSource, /api\.listRuntimeModels\(activeRepoId\)/);
-  assert.match(appSource, /model: modelRefFromKey\(selectedModelKey\)/);
-  assert.match(appSource, /api\.updateTaskModel\(\{ taskId: selectedTask\.id, model \}\)/);
-  assert.match(composerSource, /aria-label="Model for this conversation"/);
+test("runtime target remains project-scoped and runtime, profile, model stay switchable", () => {
+  assert.match(appSource, /api\.listRuntimeModels\(\{ repoId: activeRepoId, target: effectiveRuntimeTarget \}\)/);
+  assert.match(appSource, /runtimeTarget: selectedRuntimeTarget/);
+  assert.match(appSource, /api\.updateTaskRuntimeTarget\(\{ taskId: selectedTask\.id, runtimeTarget: target \}\)/);
+  assert.match(composerSource, /aria-label="Runtime, profile, and model"/);
+  assert.match(composerSource, />Profile</);
   assert.doesNotMatch(composerSource, /selected-model/);
   assert.match(composerSource, /<optgroup key=\{providerName\} label=\{providerName\}>/);
+});
+
+test("project context has sidebar and home entry points with graph, list, and inspector management", () => {
+  const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
+  assert.match(sidebarSource, />Context</);
+  assert.match(appSource, /<ContextWorkspace/);
+  assert.match(appSource, /api\.saveProjectClaim/);
+  assert.match(appSource, /api\.verifyProjectClaim/);
+  assert.match(contextSource, /Claims and evidence/);
+  assert.match(contextSource, /ContextGraph/);
+  assert.match(contextSource, /ContextList/);
+  assert.match(contextSource, /ClaimInspector/);
 });
 
 test("voice input records locally, normalizes audio, and uses the speech IPC boundary", () => {

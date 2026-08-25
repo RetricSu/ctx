@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { AgentRuntimeEvent } from "./agent-runtime.js";
+import { CodexCliService, discoverCodexProfiles, inspectCodexInstallation } from "./codex-cli-service.js";
+
+test("Codex CLI discovers named profiles and applies the selected profile through app-server config", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-runtime-"));
+  const codexHome = path.join(root, "codex-home");
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-codex");
+  await import("node:fs/promises").then(({ mkdir }) => mkdir(codexHome, { recursive: true }));
+  writeFileSync(path.join(codexHome, "relay.config.toml"), [
+    'model = "gpt-5.5"',
+    'model_provider = "tokenapi"',
+    'model_reasoning_effort = "high"',
+    "[model_providers.tokenapi]",
+    'name = "Token API"',
+    'base_url = "https://example.invalid/v1"',
+  ].join("\n"));
+  writeFileSync(binaryPath, fakeCodexBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousHome = process.env.CODEX_HOME;
+  const previousLog = process.env.FAKE_CODEX_LOG;
+  process.env.CODEX_HOME = codexHome;
+  process.env.FAKE_CODEX_LOG = logPath;
+
+  const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    const profiles = await discoverCodexProfiles();
+    assert.deepEqual(profiles.map((profile) => profile.id), ["", "relay"]);
+    const inspection = await inspectCodexInstallation(binaryPath);
+    assert.equal(inspection.compatible, true);
+
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      target: { runtimeId: "codex", profileId: "relay", model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Relay task");
+    const catalog = await service.listModels();
+    const text = await service.promptText(sessionId, "Say done.");
+
+    assert.equal(sessionId, "thread-relay");
+    assert.equal(text, "done");
+    assert.equal(catalog.profileId, "relay");
+    assert.equal(catalog.models[0]?.modelId, "gpt-5.5");
+    assert.equal(catalog.models[0]?.providerId, "tokenapi");
+    assert.equal(events.some((event) => event.kind === "idle"), true);
+
+    const requests = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+    const start = requests.find((request) => request.method === "thread/start");
+    assert.deepEqual(start?.params.config, {
+      model: "gpt-5.5",
+      model_provider: "tokenapi",
+      model_reasoning_effort: "high",
+      model_providers: { tokenapi: { name: "Token API", base_url: "https://example.invalid/v1" } },
+    });
+    assert.equal(start?.params.cwd, root);
+    assert.equal(start?.params.sandbox, "workspace-write");
+  } finally {
+    await service.stop();
+    if (previousHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousHome;
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
+  }
+});
+
+function fakeCodexBinary(): string {
+  return `#!/usr/bin/env node
+const fs = require("node:fs");
+const readline = require("node:readline");
+if (process.argv.includes("--version")) {
+  process.stdout.write("codex-cli 0.149.0\\n");
+  process.exit(0);
+}
+const reply = (id, result) => process.stdout.write(JSON.stringify({ id, result }) + "\\n");
+const notify = (method, params) => process.stdout.write(JSON.stringify({ method, params }) + "\\n");
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (process.env.FAKE_CODEX_LOG) fs.appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify(message) + "\\n");
+  if (message.method === "initialize") return reply(message.id, { capabilities: {} });
+  if (message.method === "thread/start") return reply(message.id, { thread: { id: "thread-relay" } });
+  if (message.method === "thread/name/set") return reply(message.id, {});
+  if (message.method === "model/list") return reply(message.id, { data: [{ model: "gpt-5.5", displayName: "GPT-5.5", isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: "high" }] }] });
+  if (message.method === "turn/start") {
+    reply(message.id, { turn: { id: "turn-one" } });
+    setTimeout(() => {
+      notify("item/agentMessage/delta", { threadId: "thread-relay", turnId: "turn-one", delta: "done" });
+      notify("turn/completed", { threadId: "thread-relay", turnId: "turn-one", turn: { id: "turn-one", status: "completed" } });
+    }, 10);
+    return;
+  }
+  if (message.id !== undefined) reply(message.id, {});
+});
+`;
+}

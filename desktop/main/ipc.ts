@@ -9,17 +9,20 @@ import {
   type CompleteMemoryInterviewInput,
   type CompleteProjectMemoryInterviewInput,
   type GenerateCandidatesInput,
+  type ListRuntimeModelsInput,
+  type RuntimeTarget,
+  type SaveProjectClaimInput,
   type StartMemoryInterviewInput,
   type StartProjectMemoryInterviewInput,
   type SynthesizeSpeechInput,
   type TaskFollowupInput,
   type TaskPermissionResponseInput,
   type TranscribeSpeechInput,
-  type UpdateTaskModelInput,
+  type UpdateTaskRuntimeTargetInput,
   type UpdateTaskAccessModeInput,
   type VerifyImpactedClaimInput,
+  type VerifyProjectClaimInput,
 } from "../shared/ipc.js";
-import { inspectOpenCodeInstallation } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
 import { LocalSpeechService } from "./speech-service.js";
@@ -35,15 +38,15 @@ export function registerDesktopIpc(
     }
   });
 
-  ipcMain.handle(DESKTOP_IPC.inspectRuntime, async (event) => {
+  ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event) => {
     assertTrustedSender(event);
-    return inspectOpenCodeInstallation();
+    return runService.inspectRuntimes();
   });
 
-  ipcMain.handle(DESKTOP_IPC.listRuntimeModels, async (event, repoId: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.listRuntimeModels, async (event, input: unknown) => {
     assertTrustedSender(event);
-    assertString(repoId, "repoId");
-    return runService.listModels(repoId);
+    const parsed = assertListRuntimeModelsInput(input);
+    return runService.listModels(parsed.repoId, parsed.target);
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectSpeech, async (event) => {
@@ -98,9 +101,9 @@ export function registerDesktopIpc(
     return projectService.createTask(assertCreateTaskInput(input));
   });
 
-  ipcMain.handle(DESKTOP_IPC.updateTaskModel, async (event, input: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.updateTaskRuntimeTarget, async (event, input: unknown) => {
     assertTrustedSender(event);
-    return runService.updateTaskModel(assertUpdateTaskModelInput(input));
+    return runService.updateTaskRuntimeTarget(assertUpdateTaskRuntimeTargetInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.updateTaskAccessMode, async (event, input: unknown) => {
@@ -122,7 +125,7 @@ export function registerDesktopIpc(
       parsed.repoId,
       parsed.inventoryHash,
       parsed.previewToken,
-      parsed.model ?? null,
+      parsed.runtimeTarget ?? undefined,
       parsed.locale ?? "en-US",
     );
   });
@@ -168,7 +171,7 @@ export function registerDesktopIpc(
       parsed.taskId,
       parsed.inventoryHash,
       parsed.previewToken,
-      parsed.model ?? null,
+      parsed.runtimeTarget ?? undefined,
       parsed.locale ?? "en-US",
     );
   });
@@ -265,6 +268,29 @@ export function registerDesktopIpc(
     return runService.acceptDelivery(taskId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.getProjectContext, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    return projectService.getProjectContext(repoId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.saveProjectClaim, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertSaveProjectClaimInput(input);
+    return projectService.saveProjectClaim(
+      parsed.repoId,
+      parsed.previousId,
+      parsed.expectedFileHash,
+      parsed.claim,
+    );
+  });
+
+  ipcMain.handle(DESKTOP_IPC.verifyProjectClaim, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertVerifyProjectClaimInput(input);
+    return projectService.verifyProjectClaim(parsed.repoId, parsed.claimId);
+  });
+
   return () => {
     unsubscribeRunEvents();
     for (const channel of Object.values(DESKTOP_IPC)) {
@@ -296,7 +322,7 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
   return {
     repoId: input.repoId,
     title: input.title,
-    model: assertOptionalModelRef(input.model),
+    runtimeTarget: assertRuntimeTarget(input.runtimeTarget),
     accessMode: assertTaskAccessMode(input.accessMode),
   };
 }
@@ -309,15 +335,50 @@ function assertTaskAccessMode(value: unknown): NonNullable<CreateTaskInput["acce
   return value;
 }
 
-function assertOptionalModelRef(value: unknown): NonNullable<CreateTaskInput["model"]> | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("model must be an object or null.");
+function assertRuntimeTarget(value: unknown): RuntimeTarget {
+  if (value === undefined || value === null) {
+    return { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
   }
-  const model = value as Record<string, unknown>;
-  assertString(model.providerId, "model.providerId");
-  assertString(model.modelId, "model.modelId");
-  return { providerId: model.providerId, modelId: model.modelId };
+  if (typeof value !== "object" || Array.isArray(value)) throw new Error("runtimeTarget must be an object.");
+  const target = value as Record<string, unknown>;
+  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex") {
+    throw new Error("runtimeTarget.runtimeId must be opencode or codex.");
+  }
+  if (target.profileId !== null && target.profileId !== undefined && typeof target.profileId !== "string") {
+    throw new Error("runtimeTarget.profileId must be a string or null.");
+  }
+  if (target.runtimeId === "opencode" && target.profileId) {
+    throw new Error("OpenCode does not support Codex CLI profiles.");
+  }
+  let model: RuntimeTarget["model"] = null;
+  if (target.model !== null && target.model !== undefined) {
+    if (typeof target.model !== "object" || Array.isArray(target.model)) throw new Error("runtimeTarget.model must be an object or null.");
+    const rawModel = target.model as Record<string, unknown>;
+    assertString(rawModel.modelId, "runtimeTarget.model.modelId");
+    if (rawModel.providerId !== null && rawModel.providerId !== undefined && typeof rawModel.providerId !== "string") {
+      throw new Error("runtimeTarget.model.providerId must be a string or null.");
+    }
+    if (target.runtimeId === "opencode" && typeof rawModel.providerId !== "string") {
+      throw new Error("OpenCode models require a provider id.");
+    }
+    model = { providerId: typeof rawModel.providerId === "string" ? rawModel.providerId : null, modelId: rawModel.modelId };
+  }
+  if (target.reasoningEffort !== null && target.reasoningEffort !== undefined && typeof target.reasoningEffort !== "string") {
+    throw new Error("runtimeTarget.reasoningEffort must be a string or null.");
+  }
+  return {
+    runtimeId: target.runtimeId,
+    profileId: typeof target.profileId === "string" && target.profileId.trim() ? target.profileId.trim() : null,
+    model,
+    reasoningEffort: typeof target.reasoningEffort === "string" && target.reasoningEffort.trim() ? target.reasoningEffort.trim() : null,
+  };
+}
+
+function assertListRuntimeModelsInput(value: unknown): ListRuntimeModelsInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("Runtime model input must be an object.");
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  return { repoId: input.repoId, target: assertRuntimeTarget(input.target) };
 }
 
 function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
@@ -330,13 +391,13 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
   return { taskId: input.taskId, message: input.message };
 }
 
-function assertUpdateTaskModelInput(value: unknown): UpdateTaskModelInput {
+function assertUpdateTaskRuntimeTargetInput(value: unknown): UpdateTaskRuntimeTargetInput {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error("Task model input must be an object.");
   }
   const input = value as Record<string, unknown>;
   assertString(input.taskId, "taskId");
-  return { taskId: input.taskId, model: assertOptionalModelRef(input.model) };
+  return { taskId: input.taskId, runtimeTarget: assertRuntimeTarget(input.runtimeTarget) };
 }
 
 function assertUpdateTaskAccessModeInput(value: unknown): UpdateTaskAccessModeInput {
@@ -401,7 +462,7 @@ function assertStartMemoryInterviewInput(value: unknown): StartMemoryInterviewIn
   if (input.locale !== undefined && typeof input.locale !== "string") throw new Error("locale must be a string when provided.");
   return {
     ...base,
-    model: assertOptionalModelRef(input.model),
+    runtimeTarget: assertRuntimeTarget(input.runtimeTarget),
     ...(typeof input.locale === "string" ? { locale: input.locale.trim().slice(0, 32) } : {}),
   };
 }
@@ -440,7 +501,7 @@ function assertStartProjectMemoryInterviewInput(value: unknown): StartProjectMem
   if (input.locale !== undefined && typeof input.locale !== "string") throw new Error("locale must be a string when provided.");
   return {
     ...base,
-    model: assertOptionalModelRef(input.model),
+    runtimeTarget: assertRuntimeTarget(input.runtimeTarget),
     ...(typeof input.locale === "string" ? { locale: input.locale.trim().slice(0, 32) } : {}),
   };
 }
@@ -485,6 +546,101 @@ function assertVerifyImpactedClaimInput(value: unknown): VerifyImpactedClaimInpu
   assertString(input.taskId, "taskId");
   assertString(input.claimId, "claimId");
   return { taskId: input.taskId, claimId: input.claimId };
+}
+
+function assertVerifyProjectClaimInput(value: unknown): VerifyProjectClaimInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Verify project claim input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  assertString(input.claimId, "claimId");
+  return { repoId: input.repoId, claimId: input.claimId };
+}
+
+function assertSaveProjectClaimInput(value: unknown): SaveProjectClaimInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Save project claim input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  if (input.previousId !== null && typeof input.previousId !== "string") {
+    throw new Error("previousId must be a string or null.");
+  }
+  if (input.expectedFileHash !== null && typeof input.expectedFileHash !== "string") {
+    throw new Error("expectedFileHash must be a string or null.");
+  }
+  if (typeof input.claim !== "object" || input.claim === null || Array.isArray(input.claim)) {
+    throw new Error("claim must be an object.");
+  }
+  const claim = input.claim as Record<string, unknown>;
+  assertString(claim.id, "claim.id");
+  assertString(claim.claim, "claim.claim");
+  if (!/^[a-z0-9][a-z0-9._-]*$/.test(claim.id)) throw new Error("claim.id has an invalid format.");
+  if (claim.claim.length > 8_000) throw new Error("claim.claim is too long.");
+  if (claim.type !== "decision" && claim.type !== "constraint" && claim.type !== "architecture_fact") {
+    throw new Error("claim.type is invalid.");
+  }
+  if (claim.lifecycle !== "active" && claim.lifecycle !== "superseded" && claim.lifecycle !== "revoked") {
+    throw new Error("claim.lifecycle is invalid.");
+  }
+  if (claim.policy !== "blocking" && claim.policy !== "advisory") throw new Error("claim.policy is invalid.");
+  const optionalText = (field: string): string | null => {
+    const raw = claim[field];
+    if (raw === null || raw === undefined) return null;
+    if (typeof raw !== "string" || raw.length > 4_000) throw new Error(`claim.${field} is invalid.`);
+    return raw;
+  };
+  if (!Array.isArray(claim.anchors) || claim.anchors.length > 100) throw new Error("claim.anchors is invalid.");
+  const anchors = claim.anchors.map((raw, index) => {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`claim.anchors[${index}] is invalid.`);
+    const anchor = raw as Record<string, unknown>;
+    assertString(anchor.path, `claim.anchors[${index}].path`);
+    if (anchor.watch !== "none" && anchor.watch !== "file" && anchor.watch !== "lines") throw new Error(`claim.anchors[${index}].watch is invalid.`);
+    for (const field of ["lineStart", "lineEnd"] as const) {
+      if (anchor[field] !== null && (!Number.isInteger(anchor[field]) || Number(anchor[field]) < 1)) {
+        throw new Error(`claim.anchors[${index}].${field} is invalid.`);
+      }
+    }
+    if (anchor.note !== null && typeof anchor.note !== "string") throw new Error(`claim.anchors[${index}].note is invalid.`);
+    return {
+      path: anchor.path,
+      watch: anchor.watch as SaveProjectClaimInput["claim"]["anchors"][number]["watch"],
+      lineStart: anchor.lineStart as number | null,
+      lineEnd: anchor.lineEnd as number | null,
+      note: anchor.note as string | null,
+    };
+  });
+  if (!Array.isArray(claim.edges) || claim.edges.length > 100) throw new Error("claim.edges is invalid.");
+  const edgeTypes = new Set(["depends_on", "derived_from", "supersedes", "implements", "constrains", "relates_to", "contradicts"]);
+  const edges = claim.edges.map((raw, index) => {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`claim.edges[${index}] is invalid.`);
+    const edge = raw as Record<string, unknown>;
+    assertString(edge.target, `claim.edges[${index}].target`);
+    if (typeof edge.type !== "string" || !edgeTypes.has(edge.type)) throw new Error(`claim.edges[${index}].type is invalid.`);
+    if (edge.note !== null && typeof edge.note !== "string") throw new Error(`claim.edges[${index}].note is invalid.`);
+    return { type: edge.type as SaveProjectClaimInput["claim"]["edges"][number]["type"], target: edge.target, note: edge.note as string | null };
+  });
+  if (!Array.isArray(claim.tags) || claim.tags.some((tag) => typeof tag !== "string") || claim.tags.length > 100) {
+    throw new Error("claim.tags is invalid.");
+  }
+  return {
+    repoId: input.repoId,
+    previousId: input.previousId as string | null,
+    expectedFileHash: input.expectedFileHash as string | null,
+    claim: {
+      id: claim.id,
+      type: claim.type,
+      lifecycle: claim.lifecycle,
+      policy: claim.policy,
+      claim: claim.claim,
+      why: optionalText("why"),
+      owner: optionalText("owner"),
+      anchors,
+      edges,
+      tags: claim.tags as string[],
+    },
+  };
 }
 
 function isTrustedRendererUrl(senderUrl: string): boolean {

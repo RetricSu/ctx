@@ -1,42 +1,45 @@
 import {
-  OpenCodeService,
-  type OpenCodeServiceEvent,
-  type PermissionReply,
-} from "./opencode-service.js";
+  defaultRuntimeTarget,
+  runtimeTargetKey,
+  type AgentRuntimeEvent,
+  type AgentRuntimeFactory,
+  type AgentRuntimePermissionReply,
+  type AgentRuntimeService,
+} from "./agent-runtime.js";
 import { ProjectService } from "./project-service.js";
 import type {
   DeliveryReceipt,
   DeliveryReview,
-  OpenCodeModelCatalog,
-  OpenCodeModelRef,
+  RuntimeModelCatalog,
+  RuntimeTarget,
   ProvisionalDecision,
   TaskFollowupInput,
   TaskPermissionResponseInput,
   TaskRecord,
   TaskRunEvent,
   TaskRunResult,
-  UpdateTaskModelInput,
+  UpdateTaskRuntimeTargetInput,
 } from "../shared/ipc.js";
 
 interface ActiveRun {
   taskId: string;
   sessionId: string | null;
-  service: OpenCodeService;
+  service: AgentRuntimeService;
   unsubscribe: () => void;
   checkAbort: AbortController | null;
   sessionIdle: boolean;
   stopping: boolean;
-  model: OpenCodeModelRef | null;
+  target: RuntimeTarget;
 }
 
 export class TaskRunService {
   private active: ActiveRun | null = null;
   private readonly listeners = new Set<(event: TaskRunEvent) => void>();
-  private readonly modelCatalogRequests = new Map<string, Promise<OpenCodeModelCatalog>>();
+  private readonly modelCatalogRequests = new Map<string, Promise<RuntimeModelCatalog>>();
 
   constructor(
     private readonly projectService: ProjectService,
-    private readonly createOpenCodeService: () => OpenCodeService = () => new OpenCodeService(),
+    private readonly runtimeFactory: AgentRuntimeFactory,
   ) {}
 
   subscribe(listener: (event: TaskRunEvent) => void): () => void {
@@ -44,21 +47,26 @@ export class TaskRunService {
     return () => this.listeners.delete(listener);
   }
 
-  async listModels(repoId: string): Promise<OpenCodeModelCatalog> {
-    const current = this.modelCatalogRequests.get(repoId);
+  inspectRuntimes() {
+    return this.runtimeFactory.inspectAll();
+  }
+
+  async listModels(repoId: string, target: RuntimeTarget): Promise<RuntimeModelCatalog> {
+    const key = `${repoId}:${runtimeTargetKey(target)}`;
+    const current = this.modelCatalogRequests.get(key);
     if (current) return current;
-    const request = this.loadModels(repoId).finally(() => {
-      if (this.modelCatalogRequests.get(repoId) === request) this.modelCatalogRequests.delete(repoId);
+    const request = this.loadModels(repoId, target).finally(() => {
+      if (this.modelCatalogRequests.get(key) === request) this.modelCatalogRequests.delete(key);
     });
-    this.modelCatalogRequests.set(repoId, request);
+    this.modelCatalogRequests.set(key, request);
     return request;
   }
 
-  private async loadModels(repoId: string): Promise<OpenCodeModelCatalog> {
+  private async loadModels(repoId: string, target: RuntimeTarget): Promise<RuntimeModelCatalog> {
     const cwd = await this.projectService.getRepositoryRoot(repoId);
-    const service = this.createOpenCodeService();
+    const service = this.runtimeFactory.createService(target);
     try {
-      await service.start({ cwd, mode: "implementation" });
+      await service.start({ cwd, mode: "implementation", target });
       return await service.listModels();
     } finally {
       await service.stop().catch(() => undefined);
@@ -67,7 +75,7 @@ export class TaskRunService {
 
   async runTask(taskId: string): Promise<TaskRunResult> {
     if (this.active && this.active.taskId !== taskId) {
-      throw new Error("Desktop v0 supports one active task at a time.");
+      throw new Error("Ctx supports one active task at a time.");
     }
     const task = await this.projectService.getTask(taskId);
     if (task.status === "accepted" || task.status === "abandoned") {
@@ -81,10 +89,11 @@ export class TaskRunService {
     }
 
     if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
-      throw new Error(`Task must be ready_to_run or needs_attention before starting OpenCode; found ${task.status}.`);
+      throw new Error(`Task must be ready_to_run or needs_attention before starting an agent; found ${task.status}.`);
     }
     const briefing = await this.projectService.buildTaskBriefing(taskId);
-    const service = this.createOpenCodeService();
+    const target = task.runtimeTarget ?? defaultRuntimeTarget();
+    const service = this.runtimeFactory.createService(target);
     const active: ActiveRun = {
       taskId,
       sessionId: null,
@@ -93,7 +102,7 @@ export class TaskRunService {
       checkAbort: null,
       sessionIdle: false,
       stopping: false,
-      model: task.model ?? null,
+      target,
     };
     active.unsubscribe = service.subscribe((event) => {
       void this.handleServiceEvent(taskId, event);
@@ -105,12 +114,13 @@ export class TaskRunService {
         cwd: task.worktreePath,
         mode: "implementation",
         accessMode: task.accessMode ?? "ask",
+        target,
       });
       const sessionId = await service.createSession(task.title.split(/\r?\n/, 1)[0]?.slice(0, 120) || "ctx task");
       active.sessionId = sessionId;
       const updated = await this.projectService.setTaskStatus(taskId, "running");
-      this.emit({ taskId, kind: "status", status: "running", message: "OpenCode implementation session started." });
-      await service.prompt(sessionId, briefing.prompt, undefined, active.model ?? undefined);
+      this.emit({ taskId, kind: "status", status: "running", message: `${runtimeLabel(target)} implementation session started.` });
+      await service.prompt(sessionId, briefing.prompt, undefined, active.target.model ?? undefined);
       return { task: updated, sessionId };
     } catch (error) {
       await this.failActiveTask(taskId, error);
@@ -122,20 +132,27 @@ export class TaskRunService {
     const message = input.message.trim();
     if (!message) throw new Error("Follow-up message is required.");
     const active = this.requireActive(input.taskId);
-    if (!active.sessionId) throw new Error("OpenCode session is not ready.");
+    if (!active.sessionId) throw new Error("Agent session is not ready.");
     active.sessionIdle = false;
     await this.projectService.setTaskStatus(input.taskId, "running");
-    this.emit({ taskId: input.taskId, kind: "status", status: "running", message: "Follow-up sent to the same OpenCode session." });
-    await active.service.prompt(active.sessionId, message, undefined, active.model ?? undefined);
+    this.emit({ taskId: input.taskId, kind: "status", status: "running", message: "Follow-up sent to the same agent session." });
+    await active.service.prompt(active.sessionId, message, undefined, active.target.model ?? undefined);
   }
 
-  async updateTaskModel(input: UpdateTaskModelInput): Promise<TaskRecord> {
+  async updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord> {
     const task = await this.projectService.getTask(input.taskId);
     if (task.status === "accepted" || task.status === "abandoned") {
       throw new Error(`Task is ${task.status} and its conversation model can no longer be changed.`);
     }
-    const updated = await this.projectService.setTaskModel(input.taskId, input.model);
-    if (this.active?.taskId === input.taskId) this.active.model = input.model;
+    const active = this.active?.taskId === input.taskId ? this.active : null;
+    if (active && active.target.runtimeId !== input.runtimeTarget.runtimeId) {
+      throw new Error("Runtime cannot be changed after an agent session has started.");
+    }
+    if (active && active.target.profileId !== input.runtimeTarget.profileId) {
+      throw new Error("Codex profile cannot be changed after an agent session has started.");
+    }
+    const updated = await this.projectService.setTaskRuntimeTarget(input.taskId, input.runtimeTarget);
+    if (active) active.target = input.runtimeTarget;
     return updated;
   }
 
@@ -144,7 +161,7 @@ export class TaskRunService {
     if (active.sessionId !== input.sessionId) {
       throw new Error("Permission response does not match the active task session.");
     }
-    const reply = input.reply satisfies PermissionReply;
+    const reply = input.reply satisfies AgentRuntimePermissionReply;
     const result = await active.service.respondPermission(input.sessionId, input.requestId, reply);
     if (result) {
       await this.projectService.setTaskStatus(input.taskId, "running");
@@ -155,13 +172,13 @@ export class TaskRunService {
   async runDeliveryReview(taskId: string): Promise<DeliveryReview> {
     const active = this.active;
     if (active) {
-      if (active.taskId !== taskId) throw new Error("Another OpenCode session is active.");
-      if (!active.sessionIdle) throw new Error("OpenCode session is not idle; wait for idle or stop before reviewing delivery.");
+      if (active.taskId !== taskId) throw new Error("Another agent session is active.");
+      if (!active.sessionIdle) throw new Error("Agent session is not idle; wait for idle or stop before reviewing delivery.");
       return this.reviewActiveRun(active);
     }
     const task = await this.projectService.getTask(taskId);
     if (["running", "needs_permission", "checking"].includes(task.status)) {
-      throw new Error(`Task is ${task.status}; delivery review must be owned by the active OpenCode session.`);
+      throw new Error(`Task is ${task.status}; delivery review must be owned by the active agent session.`);
     }
     return this.projectService.runDeliveryReview(taskId);
   }
@@ -195,7 +212,7 @@ export class TaskRunService {
     await active.service.stop();
     active.unsubscribe();
     this.active = null;
-    const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "OpenCode session was stopped by the user.");
+    const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "Agent session was stopped by the user.");
     this.emit({ taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
     return task;
   }
@@ -207,18 +224,18 @@ export class TaskRunService {
     active.checkAbort?.abort();
     await active.service.stop().catch(() => undefined);
     active.unsubscribe();
-    await this.projectService.setTaskStatus(active.taskId, "needs_attention", "App shut down while the OpenCode session was active. Re-run or inspect before continuing.").catch(() => undefined);
+    await this.projectService.setTaskStatus(active.taskId, "needs_attention", "App shut down while the agent session was active. Re-run or inspect before continuing.").catch(() => undefined);
     this.active = null;
   }
 
   private requireActive(taskId: string): ActiveRun {
     if (!this.active || this.active.taskId !== taskId) {
-      throw new Error("No active OpenCode session for this task.");
+      throw new Error("No active agent session for this task.");
     }
     return this.active;
   }
 
-  private async handleServiceEvent(taskId: string, event: OpenCodeServiceEvent): Promise<void> {
+  private async handleServiceEvent(taskId: string, event: AgentRuntimeEvent): Promise<void> {
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(taskId, event.sessionId)) return;
       this.emit({ taskId, kind: "text", sessionId: event.sessionId, text: event.delta ?? event.text });
@@ -248,7 +265,7 @@ export class TaskRunService {
       const active = this.active?.taskId === taskId ? this.active : null;
       if (active) active.sessionIdle = true;
       this.emit({ taskId, kind: "idle", sessionId: event.sessionId });
-      this.emit({ taskId, kind: "status", status: "checking", message: "OpenCode is idle. Summarizing changes and checking ctx." });
+      this.emit({ taskId, kind: "status", status: "checking", message: "Agent is idle. Summarizing changes and checking ctx." });
       try {
         const review = active
           ? await this.reviewActiveRun(active)
@@ -271,7 +288,7 @@ export class TaskRunService {
     }
     if (event.kind === "error" || (event.kind === "server" && event.status === "crashed")) {
       if (event.kind === "error" && event.sessionId && !this.isActiveSessionEvent(taskId, event.sessionId)) return;
-      await this.failActiveTask(taskId, event.kind === "error" ? event.message : event.detail ?? "OpenCode server crashed.");
+      await this.failActiveTask(taskId, event.kind === "error" ? event.message : event.detail ?? "Agent runtime crashed.");
     }
   }
 
@@ -288,8 +305,8 @@ export class TaskRunService {
   private assertDeliveryInspectionAllowed(taskId: string): void {
     const active = this.active;
     if (!active) return;
-    if (active.taskId !== taskId) throw new Error("Another OpenCode session is active.");
-    if (!active.sessionIdle) throw new Error("OpenCode session is not idle; delivery inspection is not available yet.");
+    if (active.taskId !== taskId) throw new Error("Another agent session is active.");
+    if (!active.sessionIdle) throw new Error("Agent session is not idle; delivery inspection is not available yet.");
   }
 
   private isActiveSessionEvent(taskId: string, sessionId: string): boolean {
@@ -320,4 +337,11 @@ export class TaskRunService {
   private emit(event: TaskRunEvent): void {
     for (const listener of this.listeners) listener(event);
   }
+}
+
+function runtimeLabel(target: RuntimeTarget): string {
+  if (target.runtimeId === "codex") {
+    return target.profileId ? `Codex (${target.profileId})` : "Codex";
+  }
+  return "OpenCode";
 }

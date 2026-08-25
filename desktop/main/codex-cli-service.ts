@@ -1,0 +1,702 @@
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { access, readFile, readdir } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { parse } from "smol-toml";
+import type {
+  RuntimeDescriptor,
+  RuntimeModelCatalog,
+  RuntimeModelOption,
+  RuntimeModelRef,
+  RuntimeTarget,
+  TaskPermissionRequest,
+} from "../shared/ipc.js";
+import {
+  RuntimeStructuredOutputError,
+  type AgentRuntimeEvent,
+  type AgentRuntimePermissionReply,
+  type AgentRuntimeService,
+  type AgentRuntimeStartOptions,
+  type AgentRuntimeStatus,
+} from "./agent-runtime.js";
+
+const execFileAsync = promisify(execFile);
+export const EXPECTED_CODEX_VERSION = "0.149.0";
+
+interface JsonRpcResponse {
+  id: number | string;
+  result?: unknown;
+  error?: { code?: number; message?: string; data?: unknown };
+}
+
+interface JsonRpcNotification {
+  method: string;
+  params?: unknown;
+}
+
+interface JsonRpcServerRequest extends JsonRpcNotification {
+  id: number | string;
+}
+
+interface PendingRequest {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+  timeout: NodeJS.Timeout;
+}
+
+interface PendingApproval {
+  rpcId: number | string;
+  method: string;
+  sessionId: string;
+  params: Record<string, unknown>;
+}
+
+interface SynchronousTurn {
+  sessionId: string;
+  text: string;
+  resolve(value: string): void;
+  reject(error: Error): void;
+  timeout: NodeJS.Timeout;
+}
+
+interface ThreadStartResult {
+  thread: { id: string };
+}
+
+interface TurnStartResult {
+  turn: { id: string };
+}
+
+export interface CodexCliServiceOptions {
+  binaryPath?: string;
+  expectedVersion?: string;
+  requestTimeoutMs?: number;
+  turnTimeoutMs?: number;
+}
+
+export class CodexCliService implements AgentRuntimeService {
+  readonly runtimeId = "codex" as const;
+  private readonly binaryPath: string;
+  private readonly expectedVersion: string;
+  private readonly requestTimeoutMs: number;
+  private readonly turnTimeoutMs: number;
+  private readonly listeners = new Set<(event: AgentRuntimeEvent) => void>();
+  private readonly pending = new Map<number, PendingRequest>();
+  private readonly approvals = new Map<string, PendingApproval>();
+  private readonly synchronousTurns = new Map<string, SynchronousTurn>();
+  private readonly activeTurns = new Map<string, string>();
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private stdoutBuffer = "";
+  private stderrTail = "";
+  private requestId = 0;
+  private startOptions: AgentRuntimeStartOptions | null = null;
+  private profileConfig: Record<string, unknown> = {};
+  private stopping = false;
+  private _status: AgentRuntimeStatus = "stopped";
+
+  constructor(options: CodexCliServiceOptions = {}) {
+    this.binaryPath = options.binaryPath ?? "codex";
+    this.expectedVersion = options.expectedVersion ?? EXPECTED_CODEX_VERSION;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
+    this.turnTimeoutMs = options.turnTimeoutMs ?? 600_000;
+  }
+
+  get status(): AgentRuntimeStatus {
+    return this._status;
+  }
+
+  subscribe(listener: (event: AgentRuntimeEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  async start(options: AgentRuntimeStartOptions): Promise<void> {
+    if (this._status !== "stopped" && this._status !== "crashed") {
+      throw new Error(`Codex app-server cannot start while ${this._status}.`);
+    }
+    if (options.target.runtimeId !== "codex") {
+      throw new Error(`Codex received a ${options.target.runtimeId} runtime target.`);
+    }
+    const inspection = await inspectCodexInstallation(this.binaryPath, this.expectedVersion);
+    if (!inspection.compatible || !inspection.binaryPath) {
+      throw new Error(inspection.issue ?? `Codex CLI ${this.expectedVersion} is required.`);
+    }
+    this.profileConfig = await readCodexProfileConfig(options.target.profileId);
+    this.startOptions = options;
+    this.stopping = false;
+    this.setStatus("starting");
+    const child = spawn(inspection.binaryPath, ["app-server", "--listen", "stdio://"], {
+      cwd: options.cwd,
+      env: process.env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.child = child;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => this.consumeStdout(chunk));
+    child.stderr.on("data", (chunk: string) => {
+      this.stderrTail = `${this.stderrTail}${chunk}`.slice(-8_000);
+    });
+    child.once("error", (error) => this.handleCrash(error.message));
+    child.once("exit", (code, signal) => {
+      if (!this.stopping && this._status !== "stopped") {
+        this.handleCrash(`Codex app-server exited (${signal ?? code ?? "unknown"}).`);
+      }
+    });
+
+    try {
+      await this.request("initialize", {
+        clientInfo: { name: "ctx", title: "Ctx Desktop", version: "0.1.0" },
+        capabilities: { experimentalApi: true, requestAttestation: false },
+      });
+      this.notify("initialized");
+      this.setStatus("running");
+      this.emit({ kind: "connected" });
+    } catch (error) {
+      await this.stop();
+      throw error;
+    }
+  }
+
+  async createSession(title: string): Promise<string> {
+    const options = this.requireStartOptions();
+    const config = mergeTargetConfig(this.profileConfig, options.target);
+    const access = codexAccess(options);
+    const model = options.target.model;
+    const result = await this.request("thread/start", {
+      cwd: options.cwd,
+      runtimeWorkspaceRoots: [options.cwd],
+      approvalPolicy: access.approvalPolicy,
+      approvalsReviewer: access.approvalsReviewer,
+      sandbox: access.sandbox,
+      config,
+      ...(model ? { model: model.modelId } : {}),
+      ...(model?.providerId ? { modelProvider: model.providerId } : {}),
+      ephemeral: options.mode === "candidate",
+    }) as ThreadStartResult;
+    const sessionId = result.thread.id;
+    await this.request("thread/name/set", { threadId: sessionId, name: title.slice(0, 120) }).catch(() => undefined);
+    return sessionId;
+  }
+
+  async listModels(): Promise<RuntimeModelCatalog> {
+    const options = this.requireStartOptions();
+    const response = await this.request("model/list", { limit: 100, includeHidden: false }) as {
+      data?: unknown[];
+    };
+    const profileModel = stringField(this.profileConfig, "model");
+    const providerId = stringField(this.profileConfig, "model_provider");
+    const profileEffort = stringField(this.profileConfig, "model_reasoning_effort");
+    const models = (response.data ?? []).flatMap((value): RuntimeModelOption[] => {
+      if (!isRecord(value)) return [];
+      const modelId = stringValue(value.model) ?? stringValue(value.id);
+      if (!modelId) return [];
+      const efforts = Array.isArray(value.supportedReasoningEfforts)
+        ? value.supportedReasoningEfforts.flatMap((entry) => isRecord(entry) && typeof entry.reasoningEffort === "string" ? [entry.reasoningEffort] : [])
+        : [];
+      return [{
+        runtimeId: "codex",
+        profileId: options.target.profileId,
+        providerId,
+        modelId,
+        providerName: providerId,
+        modelName: stringValue(value.displayName) ?? modelId,
+        status: value.hidden === true ? "deprecated" : "active",
+        variants: [],
+        reasoningEfforts: efforts,
+        defaultReasoningEffort: stringValue(value.defaultReasoningEffort) ?? profileEffort,
+        isDefault: value.isDefault === true || modelId === profileModel,
+      }];
+    });
+    if (profileModel && !models.some((model) => model.modelId === profileModel)) {
+      models.unshift({
+        runtimeId: "codex",
+        profileId: options.target.profileId,
+        providerId,
+        modelId: profileModel,
+        providerName: providerId,
+        modelName: profileModel,
+        status: "active",
+        variants: [],
+        reasoningEfforts: profileEffort ? [profileEffort] : [],
+        defaultReasoningEffort: profileEffort,
+        isDefault: true,
+      });
+    }
+    return { runtimeId: "codex", profileId: options.target.profileId, models };
+  }
+
+  async prompt(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<void> {
+    await this.startTurn(sessionId, prompt, system, model);
+  }
+
+  async promptText(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<string> {
+    const turnId = await this.startTurn(sessionId, prompt, system, model);
+    return this.waitForTurn(sessionId, turnId);
+  }
+
+  async promptStructured(
+    sessionId: string,
+    prompt: string,
+    schema: Record<string, unknown>,
+    system?: string,
+    model?: RuntimeModelRef,
+  ): Promise<unknown> {
+    const turnId = await this.startTurn(sessionId, prompt, system, model, schema);
+    const text = await this.waitForTurn(sessionId, turnId);
+    try {
+      return JSON.parse(text) as unknown;
+    } catch (error) {
+      throw new RuntimeStructuredOutputError(`Codex returned invalid structured output: ${errorMessage(error)}`);
+    }
+  }
+
+  async respondPermission(
+    sessionId: string,
+    requestId: string,
+    reply: AgentRuntimePermissionReply,
+  ): Promise<boolean> {
+    const approval = this.approvals.get(requestId);
+    if (!approval || approval.sessionId !== sessionId) return false;
+    this.approvals.delete(requestId);
+    const result = approvalResponse(approval, reply);
+    this.write({ id: approval.rpcId, result });
+    this.emit({ kind: "permission-replied", sessionId, requestId, reply });
+    return true;
+  }
+
+  async abort(sessionId: string): Promise<boolean> {
+    const turnId = this.activeTurns.get(sessionId);
+    if (!turnId) return false;
+    await this.request("turn/interrupt", { threadId: sessionId, turnId });
+    return true;
+  }
+
+  async stop(): Promise<void> {
+    if (this._status === "stopped" && !this.child) return;
+    this.stopping = true;
+    this.setStatus("stopping");
+    const child = this.child;
+    this.child = null;
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(new Error("Codex app-server stopped before the request completed."));
+    }
+    this.pending.clear();
+    for (const turn of this.synchronousTurns.values()) {
+      clearTimeout(turn.timeout);
+      turn.reject(new Error("Codex app-server stopped before the turn completed."));
+    }
+    this.synchronousTurns.clear();
+    this.activeTurns.clear();
+    this.approvals.clear();
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+      child.kill("SIGTERM");
+      const graceful = await Promise.race([
+        exited.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2_000)),
+      ]);
+      if (!graceful && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }
+    this.startOptions = null;
+    this.profileConfig = {};
+    this.stdoutBuffer = "";
+    this.stopping = false;
+    this.setStatus("stopped");
+  }
+
+  private async startTurn(
+    sessionId: string,
+    prompt: string,
+    system?: string,
+    model?: RuntimeModelRef,
+    outputSchema?: Record<string, unknown>,
+  ): Promise<string> {
+    const options = this.requireStartOptions();
+    const selectedModel = model ?? options.target.model ?? undefined;
+    const text = system?.trim() ? `${system.trim()}\n\n${prompt}` : prompt;
+    const result = await this.request("turn/start", {
+      threadId: sessionId,
+      input: [{ type: "text", text, text_elements: [] }],
+      ...(selectedModel ? { model: selectedModel.modelId } : {}),
+      ...(options.target.reasoningEffort ? { effort: options.target.reasoningEffort } : {}),
+      ...(outputSchema ? { outputSchema } : {}),
+    }) as TurnStartResult;
+    this.activeTurns.set(sessionId, result.turn.id);
+    return result.turn.id;
+  }
+
+  private waitForTurn(sessionId: string, turnId: string): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.synchronousTurns.delete(turnId);
+        reject(new Error(`Codex turn exceeded ${Math.round(this.turnTimeoutMs / 1_000)} seconds.`));
+      }, this.turnTimeoutMs);
+      timeout.unref();
+      this.synchronousTurns.set(turnId, { sessionId, text: "", resolve, reject, timeout });
+    });
+  }
+
+  private request(method: string, params?: unknown): Promise<unknown> {
+    this.requireChild();
+    const id = ++this.requestId;
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Codex ${method} request timed out.`));
+      }, this.requestTimeoutMs);
+      timeout.unref();
+      this.pending.set(id, { resolve, reject, timeout });
+      this.write({ method, id, ...(params === undefined ? {} : { params }) });
+    });
+  }
+
+  private notify(method: string, params?: unknown): void {
+    this.write({ method, ...(params === undefined ? {} : { params }) });
+  }
+
+  private write(message: Record<string, unknown>): void {
+    const child = this.requireChild();
+    child.stdin.write(`${JSON.stringify(message)}\n`);
+  }
+
+  private consumeStdout(chunk: string): void {
+    this.stdoutBuffer += chunk;
+    for (;;) {
+      const newline = this.stdoutBuffer.indexOf("\n");
+      if (newline < 0) return;
+      const line = this.stdoutBuffer.slice(0, newline).trim();
+      this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
+      if (!line) continue;
+      try {
+        this.handleMessage(JSON.parse(line) as unknown);
+      } catch {
+        this.stderrTail = `${this.stderrTail}\n${line}`.slice(-8_000);
+      }
+    }
+  }
+
+  private handleMessage(value: unknown): void {
+    if (!isRecord(value)) return;
+    if ((typeof value.id === "number" || typeof value.id === "string") && typeof value.method !== "string") {
+      this.handleResponse(value as unknown as JsonRpcResponse);
+      return;
+    }
+    if (typeof value.method !== "string") return;
+    if (typeof value.id === "number" || typeof value.id === "string") {
+      this.handleServerRequest(value as unknown as JsonRpcServerRequest);
+      return;
+    }
+    this.handleNotification(value as unknown as JsonRpcNotification);
+  }
+
+  private handleResponse(response: JsonRpcResponse): void {
+    if (typeof response.id !== "number") return;
+    const pending = this.pending.get(response.id);
+    if (!pending) return;
+    this.pending.delete(response.id);
+    clearTimeout(pending.timeout);
+    if (response.error) {
+      pending.reject(new Error(response.error.message ?? `Codex request ${response.id} failed.`));
+    } else {
+      pending.resolve(response.result);
+    }
+  }
+
+  private handleServerRequest(request: JsonRpcServerRequest): void {
+    const params = isRecord(request.params) ? request.params : {};
+    const sessionId = stringValue(params.threadId) ?? "unknown";
+    if (request.method === "item/commandExecution/requestApproval"
+      || request.method === "item/fileChange/requestApproval"
+      || request.method === "item/permissions/requestApproval") {
+      const requestId = `codex:${String(request.id)}`;
+      this.approvals.set(requestId, { rpcId: request.id, method: request.method, sessionId, params });
+      this.emit({ kind: "permission", request: permissionRequest(requestId, sessionId, request.method, params) });
+      return;
+    }
+    if (request.method === "item/tool/requestUserInput") {
+      this.write({ id: request.id, result: { answers: {} } });
+      this.emit({ kind: "error", sessionId, message: "Codex requested structured user input. Send the answer as a normal follow-up." });
+      return;
+    }
+    this.write({ id: request.id, error: { code: -32601, message: `Ctx does not implement ${request.method}.` } });
+  }
+
+  private handleNotification(notification: JsonRpcNotification): void {
+    const params = isRecord(notification.params) ? notification.params : {};
+    const sessionId = stringValue(params.threadId);
+    const turnId = stringValue(params.turnId) ?? (isRecord(params.turn) ? stringValue(params.turn.id) : undefined);
+    if (notification.method === "item/agentMessage/delta" && sessionId && turnId) {
+      const delta = stringValue(params.delta) ?? "";
+      const synchronous = this.synchronousTurns.get(turnId);
+      if (synchronous) synchronous.text += delta;
+      this.emit({ kind: "text", sessionId, text: delta, delta });
+      return;
+    }
+    if ((notification.method === "item/started" || notification.method === "item/completed") && sessionId) {
+      const item = isRecord(params.item) ? params.item : {};
+      const mapped = runtimeTool(item, notification.method === "item/completed");
+      if (mapped) this.emit({ kind: "tool", sessionId, ...mapped });
+      if (notification.method === "item/completed" && turnId && item.type === "agentMessage") {
+        const synchronous = this.synchronousTurns.get(turnId);
+        if (synchronous && !synchronous.text && typeof item.text === "string") synchronous.text = item.text;
+      }
+      return;
+    }
+    if (notification.method === "turn/completed" && sessionId && turnId) {
+      this.activeTurns.delete(sessionId);
+      const turn = isRecord(params.turn) ? params.turn : {};
+      const status = stringValue(turn.status) ?? "completed";
+      const synchronous = this.synchronousTurns.get(turnId);
+      if (synchronous) {
+        this.synchronousTurns.delete(turnId);
+        clearTimeout(synchronous.timeout);
+        if (status === "failed") synchronous.reject(new Error(turnFailure(turn)));
+        else synchronous.resolve(synchronous.text);
+      }
+      if (status === "failed") this.emit({ kind: "error", sessionId, message: turnFailure(turn) });
+      else this.emit({ kind: "idle", sessionId });
+      return;
+    }
+    if (notification.method === "error") {
+      this.emit({ kind: "error", ...(sessionId ? { sessionId } : {}), message: stringValue(params.message) ?? "Codex reported an error." });
+      return;
+    }
+    this.emit({ kind: "raw", type: notification.method, ...(sessionId ? { sessionId } : {}) });
+  }
+
+  private requireChild(): ChildProcessWithoutNullStreams {
+    if (!this.child) throw new Error("Codex app-server is not running.");
+    return this.child;
+  }
+
+  private requireStartOptions(): AgentRuntimeStartOptions {
+    if (this._status !== "running" || !this.startOptions) throw new Error("Codex app-server is not ready.");
+    return this.startOptions;
+  }
+
+  private handleCrash(message: string): void {
+    if (this.stopping || this._status === "crashed") return;
+    this.child = null;
+    this._status = "crashed";
+    const detail = this.stderrTail.trim();
+    const full = detail ? `${message} ${detail.slice(-1_500)}` : message;
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(new Error(full));
+    }
+    this.pending.clear();
+    for (const turn of this.synchronousTurns.values()) {
+      clearTimeout(turn.timeout);
+      turn.reject(new Error(full));
+    }
+    this.synchronousTurns.clear();
+    this.activeTurns.clear();
+    this.approvals.clear();
+    this.emit({ kind: "server", status: "crashed", detail: full });
+  }
+
+  private setStatus(status: AgentRuntimeStatus): void {
+    this._status = status;
+    this.emit({ kind: "server", status });
+  }
+
+  private emit(event: AgentRuntimeEvent): void {
+    for (const listener of this.listeners) listener(event);
+  }
+}
+
+export async function inspectCodexInstallation(
+  binaryPath = "codex",
+  expectedVersion = EXPECTED_CODEX_VERSION,
+): Promise<RuntimeDescriptor> {
+  let resolvedPath: string | null = null;
+  try {
+    if (path.isAbsolute(binaryPath)) {
+      await access(binaryPath);
+      resolvedPath = binaryPath;
+    } else {
+      const located = await execFileAsync("/usr/bin/which", [binaryPath], { encoding: "utf8" });
+      resolvedPath = located.stdout.trim().split(/\r?\n/)[0] ?? null;
+    }
+    if (!resolvedPath) throw new Error("Codex CLI was not found on PATH.");
+    const result = await execFileAsync(resolvedPath, ["--version"], { encoding: "utf8" });
+    const match = result.stdout.trim().match(/codex-cli\s+([^\s]+)/i);
+    const version = match?.[1] ?? result.stdout.trim();
+    const profiles = await discoverCodexProfiles();
+    const compatible = version === expectedVersion;
+    return {
+      id: "codex",
+      label: "Codex CLI",
+      installed: true,
+      compatible,
+      expectedVersion,
+      binaryPath: resolvedPath,
+      version,
+      issue: compatible ? null : `Codex CLI ${expectedVersion} is required; found ${version}.`,
+      profiles,
+    };
+  } catch (error) {
+    return {
+      id: "codex",
+      label: "Codex CLI",
+      installed: false,
+      compatible: false,
+      expectedVersion,
+      binaryPath: resolvedPath,
+      version: null,
+      issue: errorMessage(error),
+      profiles: [],
+    };
+  }
+}
+
+export async function discoverCodexProfiles(): Promise<RuntimeDescriptor["profiles"]> {
+  const codexHome = process.env.CODEX_HOME?.trim() || path.join(os.homedir(), ".codex");
+  const entries = await readdir(codexHome, { withFileTypes: true }).catch(() => []);
+  const profiles = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".config.toml") && entry.name !== "config.toml")
+    .map((entry) => entry.name.slice(0, -".config.toml".length))
+    .filter((name) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name))
+    .sort((left, right) => left.localeCompare(right))
+    .map((id) => ({ id, label: id, isDefault: false }));
+  return [{ id: "", label: "Default", isDefault: true }, ...profiles];
+}
+
+async function readCodexProfileConfig(profileId: string | null): Promise<Record<string, unknown>> {
+  if (!profileId) return {};
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(profileId)) throw new Error("Codex profile name is invalid.");
+  const codexHome = process.env.CODEX_HOME?.trim() || path.join(os.homedir(), ".codex");
+  const profilePath = path.join(codexHome, `${profileId}.config.toml`);
+  const raw = await readFile(profilePath, "utf8").catch(() => {
+    throw new Error(`Codex profile ${profileId} was not found.`);
+  });
+  const parsed = parse(raw);
+  return jsonSafeRecord(parsed);
+}
+
+function mergeTargetConfig(config: Record<string, unknown>, target: RuntimeTarget): Record<string, unknown> {
+  return {
+    ...config,
+    ...(target.model ? { model: target.model.modelId } : {}),
+    ...(target.model?.providerId ? { model_provider: target.model.providerId } : {}),
+    ...(target.reasoningEffort ? { model_reasoning_effort: target.reasoningEffort } : {}),
+  };
+}
+
+function codexAccess(options: AgentRuntimeStartOptions): {
+  approvalPolicy: "on-request" | "never";
+  approvalsReviewer: "user" | "auto_review";
+  sandbox: "read-only" | "workspace-write" | "danger-full-access";
+} {
+  if (options.mode === "candidate") {
+    return { approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only" };
+  }
+  if (options.accessMode === "full") {
+    return { approvalPolicy: "never", approvalsReviewer: "user", sandbox: "danger-full-access" };
+  }
+  if (options.accessMode === "auto") {
+    return { approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandbox: "workspace-write" };
+  }
+  return { approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: "workspace-write" };
+}
+
+function permissionRequest(
+  requestId: string,
+  sessionId: string,
+  method: string,
+  params: Record<string, unknown>,
+): TaskPermissionRequest {
+  if (method === "item/commandExecution/requestApproval") {
+    return {
+      requestId,
+      sessionId,
+      action: "command",
+      resources: [stringValue(params.command), stringValue(params.cwd)].filter((value): value is string => Boolean(value)),
+      metadata: params,
+    };
+  }
+  if (method === "item/fileChange/requestApproval") {
+    return {
+      requestId,
+      sessionId,
+      action: "file change",
+      resources: [stringValue(params.grantRoot), stringValue(params.reason)].filter((value): value is string => Boolean(value)),
+      metadata: params,
+    };
+  }
+  return {
+    requestId,
+    sessionId,
+    action: "additional permissions",
+    resources: [JSON.stringify(params.permissions ?? {})],
+    metadata: params,
+  };
+}
+
+function approvalResponse(approval: PendingApproval, reply: AgentRuntimePermissionReply): Record<string, unknown> {
+  if (approval.method === "item/permissions/requestApproval") {
+    const requested = isRecord(approval.params.permissions) ? approval.params.permissions : {};
+    return {
+      permissions: reply === "once" ? {
+        ...(requested.network ? { network: requested.network } : {}),
+        ...(requested.fileSystem ? { fileSystem: requested.fileSystem } : {}),
+      } : {},
+      scope: "turn",
+    };
+  }
+  return { decision: reply === "once" ? "accept" : "decline" };
+}
+
+function runtimeTool(item: Record<string, unknown>, completed: boolean): {
+  tool: string;
+  status: "pending" | "running" | "completed" | "error";
+  title?: string;
+} | null {
+  const type = stringValue(item.type);
+  if (!type || type === "agentMessage" || type === "userMessage" || type === "reasoning" || type === "plan") return null;
+  const status = stringValue(item.status);
+  return {
+    tool: type,
+    status: status === "failed" || status === "error"
+      ? "error"
+      : completed ? "completed" : "running",
+    ...(typeof item.command === "string" ? { title: item.command } : typeof item.tool === "string" ? { title: item.tool } : {}),
+  };
+}
+
+function turnFailure(turn: Record<string, unknown>): string {
+  const error = isRecord(turn.error) ? turn.error : {};
+  return stringValue(error.message) ?? "Codex turn failed.";
+}
+
+function jsonSafeRecord(value: unknown): Record<string, unknown> {
+  const safe = jsonSafeValue(value);
+  return isRecord(safe) ? safe : {};
+}
+
+function jsonSafeValue(value: unknown): unknown {
+  if (typeof value === "bigint") return Number(value);
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.map(jsonSafeValue);
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, jsonSafeValue(item)]));
+  return value;
+}
+
+function stringField(value: Record<string, unknown>, key: string): string | null {
+  return typeof value[key] === "string" ? value[key] : null;
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

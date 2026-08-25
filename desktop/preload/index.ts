@@ -8,21 +8,24 @@ import {
   type CompleteProjectMemoryInterviewInput,
   type DesktopApi,
   type GenerateCandidatesInput,
+  type ListRuntimeModelsInput,
+  type SaveProjectClaimInput,
   type StartMemoryInterviewInput,
   type StartProjectMemoryInterviewInput,
   type SynthesizeSpeechInput,
   type TranscribeSpeechInput,
   type TaskFollowupInput,
-  type UpdateTaskModelInput,
+  type UpdateTaskRuntimeTargetInput,
   type UpdateTaskAccessModeInput,
   type TaskPermissionResponseInput,
   type TaskRunEvent,
+  type VerifyProjectClaimInput,
   type VerifyImpactedClaimInput,
 } from "../shared/ipc.js";
 
 const api: DesktopApi = Object.freeze({
-  inspectRuntime: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntime),
-  listRuntimeModels: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, repoId),
+  inspectRuntimes: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntimes),
+  listRuntimeModels: (input: ListRuntimeModelsInput) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, input),
   inspectSpeech: () => ipcRenderer.invoke(DESKTOP_IPC.inspectSpeech),
   transcribeSpeech: (input: TranscribeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.transcribeSpeech, input),
   synthesizeSpeech: (input: SynthesizeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.synthesizeSpeech, input),
@@ -31,7 +34,7 @@ const api: DesktopApi = Object.freeze({
   refreshProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.refreshProject, repoId),
   listTasks: () => ipcRenderer.invoke(DESKTOP_IPC.listTasks),
   createTask: (input: CreateTaskInput) => ipcRenderer.invoke(DESKTOP_IPC.createTask, input),
-  updateTaskModel: (input: UpdateTaskModelInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskModel, input),
+  updateTaskRuntimeTarget: (input: UpdateTaskRuntimeTargetInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskRuntimeTarget, input),
   updateTaskAccessMode: (input: UpdateTaskAccessModeInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskAccessMode, input),
   discoverProjectSources: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.discoverProjectSources, repoId),
   startProjectMemoryInterview: (input: StartProjectMemoryInterviewInput) => ipcRenderer.invoke(DESKTOP_IPC.startProjectMemoryInterview, input),
@@ -59,6 +62,9 @@ const api: DesktopApi = Object.freeze({
   runDeliveryReview: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.runDeliveryReview, taskId),
   verifyImpactedClaim: (input: VerifyImpactedClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.verifyImpactedClaim, input),
   acceptDelivery: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.acceptDelivery, taskId),
+  getProjectContext: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.getProjectContext, repoId),
+  saveProjectClaim: (input: SaveProjectClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.saveProjectClaim, input),
+  verifyProjectClaim: (input: VerifyProjectClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.verifyProjectClaim, input),
 });
 
 contextBridge.exposeInMainWorld("ctxDesktop", api);

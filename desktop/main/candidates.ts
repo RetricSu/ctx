@@ -20,7 +20,7 @@ import type {
   MemoryInterviewOutlineItem,
   MemoryInterviewQuestion,
   MemoryInterviewTurn,
-  OpenCodeModelRef,
+  RuntimeTarget,
   ProjectOverview,
   SourceInventory,
   SourceInventoryItem,
@@ -53,7 +53,7 @@ export interface CandidateGeneratorInput {
   task: TaskRecord;
   inventory: SourceInventory;
   sources: Array<SourceInventoryItem & { content: string }>;
-  model?: OpenCodeModelRef | null;
+  runtimeTarget?: RuntimeTarget;
   locale?: string;
 }
 

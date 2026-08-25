@@ -1,0 +1,56 @@
+import type { RuntimeInventory, RuntimeTarget } from "../shared/ipc.js";
+import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
+import { CodexCliService, inspectCodexInstallation } from "./codex-cli-service.js";
+import { inspectOpenCodeInstallation, OpenCodeService } from "./opencode-service.js";
+
+export class RuntimeRegistry implements AgentRuntimeFactory {
+  private readonly services = new Set<AgentRuntimeService>();
+  private closing = false;
+  private shutdownPromise: Promise<void> | null = null;
+
+  async inspectAll(): Promise<RuntimeInventory> {
+    const [openCode, codex] = await Promise.all([
+      inspectOpenCodeInstallation(),
+      inspectCodexInstallation(),
+    ]);
+    return {
+      runtimes: [
+        {
+          id: "opencode",
+          label: "OpenCode",
+          ...openCode,
+          profiles: [{ id: "", label: "Default", isDefault: true }],
+        },
+        codex,
+      ],
+    };
+  }
+
+  createService(target: RuntimeTarget): AgentRuntimeService {
+    if (this.closing) throw new Error("Agent runtimes are shutting down.");
+    const service: AgentRuntimeService = target.runtimeId === "codex"
+      ? new CodexCliService()
+      : new OpenCodeService();
+    this.services.add(service);
+    const stop = service.stop.bind(service);
+    service.stop = async () => {
+      try {
+        await stop();
+      } finally {
+        this.services.delete(service);
+      }
+    };
+    return service;
+  }
+
+  async stopAll(): Promise<void> {
+    await Promise.allSettled([...this.services].map((service) => service.stop()));
+  }
+
+  shutdown(): Promise<void> {
+    if (this.shutdownPromise) return this.shutdownPromise;
+    this.closing = true;
+    this.shutdownPromise = this.stopAll().finally(() => this.services.clear());
+    return this.shutdownPromise;
+  }
+}

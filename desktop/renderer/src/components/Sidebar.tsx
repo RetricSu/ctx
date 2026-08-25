@@ -1,25 +1,27 @@
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, Folder, PanelLeft, Plus, Search, SquarePen } from "lucide-react";
-import type { RuntimeInspection, SavedProject, TaskRecord } from "../../../shared/ipc.js";
+import { Bell, ChevronDown, Folder, Network, PanelLeft, Plus, Search, SquarePen } from "lucide-react";
+import type { RuntimeInventory, SavedProject, TaskRecord } from "../../../shared/ipc.js";
 
 interface SidebarProps {
   projects: SavedProject[];
   tasks: TaskRecord[];
   activeRepoId: string | null;
   selectedTaskId: string | null;
-  runtime: { status: "checking" | "ready" | "blocked"; inspection: RuntimeInspection | null };
+  projectView: "home" | "context";
+  runtime: { status: "checking" | "ready" | "blocked"; inspection: RuntimeInventory | null };
   collapsed: boolean;
   onToggle(): void;
   onNewTask(): void;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
+  onOpenContext(repoId: string): void;
   onOpenCommands(): void;
   onInspectRuntime(): void;
 }
 
 export function Sidebar(props: SidebarProps): ReactElement {
-  const inspection = props.runtime.inspection;
+  const availableRuntimes = props.runtime.inspection?.runtimes.filter((runtime) => runtime.compatible) ?? [];
 
   return (
     <aside className={`sidebar${props.collapsed ? " is-collapsed" : ""}`} aria-label="Workspace navigation">
@@ -38,7 +40,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
           <button className="icon-button" type="button" onClick={props.onOpenCommands} aria-label="Search actions">
             <Search size={20} />
           </button>
-          <button className="icon-button" type="button" onClick={props.onInspectRuntime} aria-label="Check OpenCode runtime">
+          <button className="icon-button" type="button" onClick={props.onInspectRuntime} aria-label="Check agent runtimes">
             <Bell size={20} />
           </button>
         </div>
@@ -64,7 +66,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
             return (
               <div className="project-group" key={project.repoId}>
                 <button
-                  className={`project-row${active && props.selectedTaskId === null ? " is-selected" : ""}`}
+                  className={`project-row${active && props.selectedTaskId === null && props.projectView === "home" ? " is-selected" : ""}`}
                   type="button"
                   onClick={() => props.onSelectProject(project.repoId)}
                 >
@@ -72,8 +74,17 @@ export function Sidebar(props: SidebarProps): ReactElement {
                   <span>{project.name}</span>
                   {project.ctxStatus === "needs_attention" ? <i className="project-attention" aria-label="ctx needs attention" /> : null}
                 </button>
-                {active && projectTasks.length > 0 ? (
+                {active ? (
                   <div className="project-tasks">
+                    <button
+                      className={`task-link context-link${props.selectedTaskId === null && props.projectView === "context" ? " is-selected" : ""}`}
+                      type="button"
+                      onClick={() => props.onOpenContext(project.repoId)}
+                    >
+                      <Network size={14} />
+                      <span>Context</span>
+                      {project.ctxStatus === "needs_attention" ? <i className="task-state state-needs_attention" aria-hidden="true" /> : null}
+                    </button>
                     {projectTasks.map((task) => (
                       <button
                         className={`task-link${props.selectedTaskId === task.id ? " is-selected" : ""}`}
@@ -104,8 +115,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
         <button className="runtime-row" type="button" onClick={props.onInspectRuntime}>
           <span className={`runtime-dot ${props.runtime.status}`} aria-hidden="true" />
           <span className="runtime-copy">
-            <strong>OpenCode</strong>
-            <small>{props.runtime.status === "checking" ? "Checking…" : inspection?.version ?? inspection?.expectedVersion ?? "Not found"}</small>
+            <strong>Runtimes</strong>
+            <small>{props.runtime.status === "checking" ? "Checking…" : availableRuntimes.length > 0 ? availableRuntimes.map((runtime) => runtime.label).join(" + ") : "Not found"}</small>
           </span>
           <ChevronDown size={16} />
         </button>

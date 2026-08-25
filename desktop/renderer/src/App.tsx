@@ -4,6 +4,7 @@ import {
   BrainCircuit,
   Check,
   LoaderCircle,
+  Network,
   PanelLeft,
   RefreshCw,
   ShieldCheck,
@@ -17,10 +18,11 @@ import type {
   CandidateRecord,
   DeliveryReview,
   MemoryInterview,
-  OpenCodeModelCatalog,
-  OpenCodeModelOption,
-  ProjectPreflight,
-  RuntimeInspection,
+  ProjectContextSnapshot,
+  RuntimeInventory,
+  RuntimeModelCatalog,
+  RuntimeTarget,
+  SaveProjectClaimInput,
   SavedProject,
   SourceInventory,
   TaskAccessMode,
@@ -28,6 +30,7 @@ import type {
   TaskRunEvent,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
+import { ContextWorkspace } from "./components/ContextWorkspace.js";
 import {
   CandidateCard,
   ImpactCard,
@@ -41,8 +44,8 @@ import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechP
 
 type RuntimeState =
   | { status: "checking"; inspection: null; message: string }
-  | { status: "ready"; inspection: RuntimeInspection; message: string }
-  | { status: "blocked"; inspection: RuntimeInspection | null; message: string };
+  | { status: "ready"; inspection: RuntimeInventory; message: string }
+  | { status: "blocked"; inspection: RuntimeInventory | null; message: string };
 
 type MemoryStage = "idle" | "discovering" | "preview" | "planning" | "asking" | "thinking" | "synthesizing" | "candidates";
 
@@ -61,22 +64,26 @@ interface CommandItem {
   action(): void;
 }
 
-const DEFAULT_MODEL_KEY = "__opencode_default__";
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
+const LAST_RUNTIME_TARGET_KEY = "ctx-desktop:last-runtime-target";
+const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
 
 export function App(): ReactElement {
   const [runtime, setRuntime] = useState<RuntimeState>({
     status: "checking",
     inspection: null,
-    message: "Checking OpenCode runtime…",
+    message: "Checking agent runtimes…",
   });
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [modelCatalog, setModelCatalog] = useState<OpenCodeModelCatalog | null>(null);
+  const [modelCatalog, setModelCatalog] = useState<RuntimeModelCatalog | null>(null);
   const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const [selectedModelKey, setSelectedModelKey] = useState(DEFAULT_MODEL_KEY);
+  const [selectedRuntimeTarget, setSelectedRuntimeTarget] = useState<RuntimeTarget>(() => loadRuntimeTarget());
+  const [projectView, setProjectView] = useState<"home" | "context">("home");
+  const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
+  const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
   const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>("ask");
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
@@ -115,8 +122,12 @@ export function App(): ReactElement {
 
   const activeProject = projects.find((project) => project.repoId === activeRepoId) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
+  const effectiveRuntimeTarget = taskRuntimeTarget(selectedTask) ?? selectedRuntimeTarget;
   const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
   const activeRunTask = tasks.find((task) => ["running", "needs_permission", "checking", "delivery_review"].includes(task.status)) ?? null;
+  const contextReadOnly = Boolean(activeProject && tasks.some((task) => task.repoId === activeProject.repoId
+    && ["running", "needs_permission", "checking", "delivery_review"].includes(task.status)));
+  const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
   const selectedEvents = selectedTask ? runEvents.filter((event) => event.taskId === selectedTask.id) : [];
   const selectedLocalMessages = selectedTask ? localMessages.filter((message) => message.taskId === selectedTask.id) : [];
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
@@ -151,15 +162,23 @@ export function App(): ReactElement {
   }, []);
 
   const inspectRuntime = useCallback(async () => {
-    setRuntime({ status: "checking", inspection: null, message: "Checking OpenCode runtime…" });
+    setRuntime({ status: "checking", inspection: null, message: "Checking agent runtimes…" });
     try {
       const api = window.ctxDesktop;
       if (!api) throw new Error("Desktop preload API is unavailable.");
-      const inspection = await api.inspectRuntime();
+      const inspection = await api.inspectRuntimes();
+      const compatible = inspection.runtimes.filter((candidate) => candidate.compatible);
       setRuntime({
-        status: inspection.compatible ? "ready" : "blocked",
+        status: compatible.length > 0 ? "ready" : "blocked",
         inspection,
-        message: inspection.compatible ? "OpenCode is ready." : inspection.issue ?? "OpenCode is not ready.",
+        message: compatible.length > 0
+          ? `${compatible.map((candidate) => candidate.label).join(" and ")} ready.`
+          : inspection.runtimes.map((candidate) => candidate.issue).filter(Boolean).join(" ") || "No compatible agent runtime was found.",
+      });
+      setSelectedRuntimeTarget((current) => {
+        if (inspection.runtimes.some((candidate) => candidate.id === current.runtimeId && candidate.compatible)) return current;
+        const fallback = compatible[0];
+        return fallback ? { runtimeId: fallback.id, profileId: null, model: null, reasoningEffort: null } : current;
       });
     } catch (error) {
       setRuntime({ status: "blocked", inspection: null, message: errorMessage(error) });
@@ -176,6 +195,7 @@ export function App(): ReactElement {
       if (!result.cancelled && result.project) {
         setActiveRepoId(result.project.repoId);
         setSelectedTaskId(null);
+        setProjectView("home");
         window.localStorage.setItem(LAST_PROJECT_KEY, result.project.repoId);
         await refreshWorkspace();
         setActiveRepoId(result.project.repoId);
@@ -203,6 +223,7 @@ export function App(): ReactElement {
   const selectProject = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
     setSelectedTaskId(null);
+    setProjectView("home");
     window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
     setNotice(null);
   }, []);
@@ -210,8 +231,71 @@ export function App(): ReactElement {
   const selectTask = useCallback((task: TaskRecord) => {
     setActiveRepoId(task.repoId);
     setSelectedTaskId(task.id);
+    setProjectView("home");
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
+
+  const openContext = useCallback((repoId: string) => {
+    memoryRequestRef.current += 1;
+    setActiveRepoId(repoId);
+    setSelectedTaskId(null);
+    setProjectView("context");
+    setMemoryStage("idle");
+    setSourceInventory(null);
+    setMemoryInterview(null);
+    setCandidates([]);
+    stopSpeechPlayback();
+    window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
+    setNotice(null);
+  }, [stopSpeechPlayback]);
+
+  const loadProjectContext = useCallback(async (repoId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setContextLoading(true);
+    try {
+      setProjectContext(await api.getProjectContext(repoId));
+    } catch (error) {
+      setProjectContext(null);
+      setNotice(errorMessage(error));
+    } finally {
+      setContextLoading(false);
+    }
+  }, []);
+
+  const saveProjectClaim = useCallback(async (input: SaveProjectClaimInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setBusyAction("save-context-claim");
+    setNotice(null);
+    try {
+      setProjectContext(await api.saveProjectClaim(input));
+      await refreshWorkspace();
+      setNotice(`Saved ${input.claim.id}.`);
+    } catch (error) {
+      setNotice(errorMessage(error));
+      throw error;
+    } finally {
+      setBusyAction(null);
+    }
+  }, [refreshWorkspace]);
+
+  const verifyProjectClaim = useCallback(async (claimId: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !activeRepoId) return;
+    setBusyAction(`verify-context-${claimId}`);
+    setNotice(null);
+    try {
+      setProjectContext(await api.verifyProjectClaim({ repoId: activeRepoId, claimId }));
+      await refreshWorkspace();
+      setNotice(`Verified ${claimId} against current evidence.`);
+    } catch (error) {
+      setNotice(errorMessage(error));
+      throw error;
+    } finally {
+      setBusyAction(null);
+    }
+  }, [activeRepoId, refreshWorkspace]);
 
   const loadCandidates = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
@@ -239,6 +323,7 @@ export function App(): ReactElement {
     const requestId = ++memoryRequestRef.current;
     memoryTargetRepoRef.current = project.repoId;
     setSelectedTaskId(null);
+    setProjectView("home");
     setMemoryStage("discovering");
     setSourceInventory(null);
     setMemoryInterview(null);
@@ -300,7 +385,7 @@ export function App(): ReactElement {
         repoId: activeProject.repoId,
         inventoryHash: sourceInventory.inventoryHash,
         previewToken: sourceInventory.previewToken,
-        model: modelRefFromKey(selectedModelKey),
+        runtimeTarget: selectedRuntimeTarget,
         locale: navigator.languages.find(Boolean) ?? navigator.language ?? "en-US",
       });
       setMemoryInterview(interview);
@@ -315,7 +400,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction((current) => current === "start-memory" ? null : current);
     }
-  }, [activeProject, completeMemoryInterview, selectedModelKey, sourceInventory]);
+  }, [activeProject, completeMemoryInterview, selectedRuntimeTarget, sourceInventory]);
 
   const submitMemoryAnswer = useCallback(async (answer: string) => {
     const api = window.ctxDesktop;
@@ -452,7 +537,7 @@ export function App(): ReactElement {
       const task = await api.createTask({
         repoId: activeProject.repoId,
         title: prompt,
-        model: modelRefFromKey(selectedModelKey),
+        runtimeTarget: selectedRuntimeTarget,
         accessMode: selectedAccessMode,
       });
       setSelectedTaskId(task.id);
@@ -464,7 +549,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerValue, selectedAccessMode, selectedModelKey, startTask]);
+  }, [activeProject, composerValue, selectedAccessMode, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -494,18 +579,18 @@ export function App(): ReactElement {
     }
   }, [canSendFollowup, canStartTask, composerValue, refreshWorkspace, selectedEvents.length, selectedTask, startTask]);
 
-  const changeConversationModel = useCallback(async (key: string) => {
-    const model = modelRefFromKey(key);
+  const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
     if (!selectedTask) {
-      setSelectedModelKey(key);
+      setSelectedRuntimeTarget(target);
+      window.localStorage.setItem(LAST_RUNTIME_TARGET_KEY, JSON.stringify(target));
       return;
     }
     const api = window.ctxDesktop;
     if (!api) return;
-    setBusyAction("update-model");
+    setBusyAction("update-runtime-target");
     setNotice(null);
     try {
-      const updated = await api.updateTaskModel({ taskId: selectedTask.id, model });
+      const updated = await api.updateTaskRuntimeTarget({ taskId: selectedTask.id, runtimeTarget: target });
       setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
     } catch (error) {
       setNotice(errorMessage(error));
@@ -610,24 +695,29 @@ export function App(): ReactElement {
     }
     let cancelled = false;
     setModelCatalogState("loading");
-    void api.listRuntimeModels(activeRepoId).then((catalog) => {
+    void api.listRuntimeModels({ repoId: activeRepoId, target: effectiveRuntimeTarget }).then((catalog) => {
       if (cancelled) return;
       setModelCatalog(catalog);
       setModelCatalogState("ready");
-      setSelectedModelKey((current) => current === DEFAULT_MODEL_KEY || catalog.models.some((model) => modelKey(model) === current)
-        ? current
-        : DEFAULT_MODEL_KEY);
     }).catch(() => {
       if (cancelled) return;
       setModelCatalog(null);
       setModelCatalogState("error");
     });
     return () => { cancelled = true; };
-  }, [activeRepoId, runtime.status]);
+  }, [activeRepoId, effectiveRuntimeTarget.profileId, effectiveRuntimeTarget.runtimeId, runtime.status]);
 
   useEffect(() => {
     if (activeRepoId) void refreshProjectById(activeRepoId);
   }, [activeRepoId, refreshProjectById]);
+
+  useEffect(() => {
+    if (!activeRepoId) {
+      setProjectContext(null);
+      return;
+    }
+    void loadProjectContext(activeRepoId);
+  }, [activeRepoId, loadProjectContext]);
 
   useEffect(() => {
     const preserveMemoryRequest = selectedTaskId === null && memoryTargetRepoRef.current === activeRepoId;
@@ -644,6 +734,10 @@ export function App(): ReactElement {
     setComposerValue("");
     if (selectedTaskId) void loadCandidates(selectedTaskId);
   }, [activeRepoId, loadCandidates, selectedTaskId]);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [activeRepoId, projectView, selectedTaskId]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -713,7 +807,7 @@ export function App(): ReactElement {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
         if (activeRunTask) selectTask(activeRunTask);
-        else setSelectedTaskId(null);
+        else { setSelectedTaskId(null); setProjectView("home"); }
       }
       if (event.key === "Escape") setPaletteOpen(false);
     };
@@ -727,7 +821,14 @@ export function App(): ReactElement {
       label: activeRunTask ? "Go to active task" : "New task",
       detail: activeRunTask ? activeRunTask.title : activeProject ? `Start in ${activeProject.name}` : "Select a project first",
       disabled: !activeProject,
-      action: () => { if (activeRunTask) selectTask(activeRunTask); else setSelectedTaskId(null); setPaletteOpen(false); },
+      action: () => { if (activeRunTask) selectTask(activeRunTask); else { setSelectedTaskId(null); setProjectView("home"); } setPaletteOpen(false); },
+    },
+    {
+      id: "context",
+      label: "Open project context",
+      detail: activeProject ? `Claims and evidence in ${activeProject.name}` : "Select a project first",
+      disabled: !activeProject,
+      action: () => { setPaletteOpen(false); if (activeProject) openContext(activeProject.repoId); },
     },
     {
       id: "open-project",
@@ -744,11 +845,11 @@ export function App(): ReactElement {
     },
     {
       id: "runtime",
-      label: "Check OpenCode",
+      label: "Check runtimes",
       detail: runtime.message,
       action: () => { setPaletteOpen(false); void inspectRuntime(); },
     },
-  ], [activeProject, activeRunTask, beginMemoryLearning, chooseProject, inspectRuntime, runtime.message, selectTask]);
+  ], [activeProject, activeRunTask, beginMemoryLearning, chooseProject, inspectRuntime, openContext, runtime.message, selectTask]);
 
   const filteredCommands = commands.filter((command) => `${command.label} ${command.detail}`.toLowerCase().includes(commandQuery.toLowerCase()));
   const composerMode = getComposerMode(activeProject, selectedTask, memoryStage);
@@ -761,7 +862,7 @@ export function App(): ReactElement {
   };
 
   const composerDisabled = composerMode === "disabled"
-    || runtime.status !== "ready"
+    || !effectiveRuntimeReady
     || Boolean(!selectedTask && activeRunTask)
     || Boolean(activeProject && !activeProject.canCreateTask && !selectedTask);
 
@@ -772,13 +873,15 @@ export function App(): ReactElement {
         tasks={tasks}
         activeRepoId={activeRepoId}
         selectedTaskId={selectedTaskId}
+        projectView={projectView}
         runtime={runtime}
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(true)}
-        onNewTask={() => { if (activeRunTask) selectTask(activeRunTask); else setSelectedTaskId(null); }}
+        onNewTask={() => { if (activeRunTask) selectTask(activeRunTask); else { setSelectedTaskId(null); setProjectView("home"); } }}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onSelectTask={selectTask}
+        onOpenContext={openContext}
         onOpenCommands={() => setPaletteOpen(true)}
         onInspectRuntime={() => void inspectRuntime()}
       />
@@ -832,9 +935,19 @@ export function App(): ReactElement {
               onVerifyImpact={(claimId) => void verifyImpact(claimId)}
               onFinish={() => void finishTask()}
             />
+          ) : projectView === "context" ? (
+            <ContextWorkspace
+              snapshot={projectContext}
+              loading={contextLoading}
+              busy={busyAction !== null}
+              readOnly={contextReadOnly}
+              onReload={() => { if (activeProject) void loadProjectContext(activeProject.repoId); }}
+              onSave={saveProjectClaim}
+              onVerify={verifyProjectClaim}
+            />
           ) : memoryStage !== "idle" ? (
             <TaskThread
-              task={projectKickoffTask(activeProject, selectedAccessMode)}
+              task={projectKickoffTask(activeProject, selectedAccessMode, selectedRuntimeTarget)}
               projectKickoff
               events={[]}
               localMessages={[]}
@@ -864,10 +977,12 @@ export function App(): ReactElement {
               project={activeProject}
               tasks={projectTasks}
               runtime={runtime}
+              context={projectContext}
               activeTask={activeRunTask}
               onStartKickoff={() => void beginMemoryLearning(activeProject)}
               onUsePrompt={(prompt) => setComposerValue(prompt)}
               onSelectTask={selectTask}
+              onOpenContext={() => openContext(activeProject.repoId)}
             />
           )}
         </div>
@@ -881,7 +996,7 @@ export function App(): ReactElement {
           </div>
         ) : null}
 
-        <div className="composer-dock">
+        {projectView !== "context" ? <div className="composer-dock">
           <Composer
             projectName={activeProject?.name ?? null}
             branch={selectedTask?.branchName ?? activeProject?.branch ?? null}
@@ -894,9 +1009,10 @@ export function App(): ReactElement {
             accessDisabled={busyAction !== null
               || memoryStage !== "idle"
               || Boolean(selectedTask && !["ready_to_run", "needs_attention", "context_review"].includes(selectedTask.status))}
-            selectedModelKey={selectedTask ? modelKeyOrDefault(selectedTask.model) : selectedModelKey}
-            modelOptions={modelCatalog?.models ?? []}
-            modelDisabled={modelCatalogState !== "ready"
+            runtimeInventory={runtime.inspection}
+            runtimeTarget={effectiveRuntimeTarget}
+            modelCatalog={modelCatalog}
+            runtimeDisabled={modelCatalogState !== "ready"
               || busyAction !== null
               || Boolean(selectedTask && ["running", "needs_permission", "checking", "accepted", "abandoned"].includes(selectedTask.status))}
             voiceStatus={voiceInput.status}
@@ -907,10 +1023,10 @@ export function App(): ReactElement {
             onStop={() => void stopTask()}
             onOpenProject={() => void chooseProject()}
             onAccessModeChange={(mode) => void changeAccessMode(mode)}
-            onModelChange={(key) => void changeConversationModel(key)}
+            onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
           />
-        </div>
+        </div> : null}
       </main>
 
       <dialog
@@ -957,7 +1073,7 @@ function EmptyProject(props: { busy: boolean; onOpen(): void }): ReactElement {
     <section className="empty-project-view">
       <BrainCircuit className="ctx-mark" size={58} />
       <h1>Open a local project</h1>
-      <p>Choose a Git repository to start a task with OpenCode.</p>
+      <p>Choose a Git repository to start a task with an agent runtime.</p>
       <button className="button-primary" type="button" onClick={props.onOpen} disabled={props.busy}>
         {props.busy ? "Opening…" : "Open project"}
       </button>
@@ -969,10 +1085,12 @@ function ProjectHome(props: {
   project: SavedProject;
   tasks: TaskRecord[];
   runtime: RuntimeState;
+  context: ProjectContextSnapshot | null;
   activeTask: TaskRecord | null;
   onStartKickoff(): void;
   onUsePrompt(prompt: string): void;
   onSelectTask(task: TaskRecord): void;
+  onOpenContext(): void;
 }): ReactElement {
   const recent = props.tasks[0];
   return (
@@ -983,6 +1101,12 @@ function ProjectHome(props: {
       </div>
 
       <div className="home-suggestions">
+        {props.project.ctxStatus !== "uninitialized" ? (
+          <button type="button" onClick={props.onOpenContext}>
+            <Network size={17} />
+            <span>{props.context ? `${props.context.counts.total} claims · ${props.context.counts.impacted} need review` : props.project.ctxSummary}</span>
+          </button>
+        ) : null}
         {props.project.ctxStatus === "uninitialized" ? (
           <button type="button" onClick={props.onStartKickoff} disabled={!props.project.canCreateTask || Boolean(props.activeTask)}>
             <ShieldCheck size={17} />
@@ -991,7 +1115,7 @@ function ProjectHome(props: {
         ) : (
           <button type="button" onClick={() => props.onUsePrompt("Review the current project context, then suggest the most useful next improvement.")}>
             <Sparkles size={17} />
-            <span>Ask OpenCode for the most useful next improvement</span>
+            <span>Ask an agent for the most useful next improvement</span>
           </button>
         )}
         {recent ? (
@@ -1048,6 +1172,7 @@ function TaskThread(props: {
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
   const currentTopicId = currentQuestion?.topicId ?? null;
   const showReadyPrompt = props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0;
+  const runtimeName = taskRuntimeTarget(props.task)?.runtimeId === "codex" ? "Codex" : "OpenCode";
 
   return (
     <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
@@ -1059,9 +1184,9 @@ function TaskThread(props: {
 
       {showReadyPrompt ? (
         <ThreadMessage role="system">
-          <p>The task worktree is ready. Start OpenCode when you are ready.</p>
+          <p>The task worktree is ready. Start {runtimeName} when you are ready.</p>
           <div className="message-actions">
-            <button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : "Start OpenCode"}</button>
+            <button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button>
           </div>
         </ThreadMessage>
       ) : null}
@@ -1163,7 +1288,7 @@ function TaskThread(props: {
       ) : null}
 
       {props.busyAction === "run-task" && props.canStartTask ? (
-        <ThreadMessage role="assistant"><p className="thinking-line"><i />Starting OpenCode and connecting this task…</p></ThreadMessage>
+        <ThreadMessage role="assistant"><p className="thinking-line"><i />Starting {runtimeName} and connecting this task…</p></ThreadMessage>
       ) : null}
 
       {props.candidates.length > 0 ? (
@@ -1182,7 +1307,7 @@ function TaskThread(props: {
             ))}
           </div>
           {props.canStartTask && !props.projectKickoff ? (
-            <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : "Start OpenCode"}</button></div>
+            <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>
           ) : null}
         </ThreadMessage>
       ) : props.memoryStage === "candidates" ? (
@@ -1190,25 +1315,25 @@ function TaskThread(props: {
           <p>No durable memory was suggested. That is a valid result.</p>
           {props.projectKickoff
             ? <div className="message-actions"><button className="button-secondary" type="button" onClick={props.onStartTask}>Back to project</button></div>
-            : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : "Start OpenCode"}</button></div>}
+            : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
         </ThreadMessage>
       ) : null}
 
       {renderRunEvents(props)}
 
       {props.task.status === "running" ? (
-        <ThreadMessage role="system"><p className="thinking-line"><i />OpenCode is working…</p></ThreadMessage>
+        <ThreadMessage role="system"><p className="thinking-line"><i />{runtimeName} is working…</p></ThreadMessage>
       ) : null}
 
       {props.deliveryReview ? (
         <ThreadMessage role="system" icon={props.deliveryReview.canAccept ? "success" : "warning"}>
-          <p>{props.deliveryReview.impacts.length > 0 ? "ctx needs a quick look before this task is finished." : "OpenCode finished and no protected project memory was affected."}</p>
+          <p>{props.deliveryReview.impacts.length > 0 ? "ctx needs a quick look before this task is finished." : `${runtimeName} finished and no protected project memory was affected.`}</p>
           <div className="result-summary">
             <span><strong>{props.deliveryReview.changedFiles.length}</strong> files changed</span>
             <span><strong>{props.deliveryReview.impacts.length}</strong> ctx impacts</span>
           </div>
           {props.deliveryReview.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
-            <div className="diagnostic-warning"><TriangleAlert size={16} />ctx found an invalid memory record. Ask OpenCode to fix it.</div>
+            <div className="diagnostic-warning"><TriangleAlert size={16} />ctx found an invalid memory record. Ask the agent to fix it.</div>
           ) : null}
           {props.deliveryReview.impacts.length > 0 ? (
             <div className="inline-card-stack">
@@ -1320,32 +1445,43 @@ function composerPlaceholder(
   if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
   if (mode === "follow-up") return "Ask for a change or send a follow-up";
-  if (mode === "restart") return "Add an instruction, or use Start OpenCode above";
+  if (mode === "restart") return "Add an instruction, or use Start agent above";
   return "This task is not accepting messages";
 }
 
-function modelKey(model: Pick<OpenCodeModelOption, "providerId" | "modelId">): string {
-  return `${model.providerId}/${model.modelId}`;
+function taskRuntimeTarget(task: TaskRecord | null): RuntimeTarget | null {
+  if (!task) return null;
+  if (task.runtimeTarget) return task.runtimeTarget;
+  return { ...DEFAULT_RUNTIME_TARGET, model: task.model ?? null };
 }
 
-function modelRefFromKey(key: string): { providerId: string; modelId: string } | null {
-  const separator = key.indexOf("/");
-  if (separator < 1 || separator === key.length - 1) return null;
-  return { providerId: key.slice(0, separator), modelId: key.slice(separator + 1) };
+function loadRuntimeTarget(): RuntimeTarget {
+  try {
+    const raw = window.localStorage.getItem(LAST_RUNTIME_TARGET_KEY);
+    if (!raw) return DEFAULT_RUNTIME_TARGET;
+    const parsed = JSON.parse(raw) as Partial<RuntimeTarget>;
+    if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex") return DEFAULT_RUNTIME_TARGET;
+    return {
+      runtimeId: parsed.runtimeId,
+      profileId: typeof parsed.profileId === "string" && parsed.profileId ? parsed.profileId : null,
+      model: parsed.model && typeof parsed.model.modelId === "string"
+        ? { providerId: typeof parsed.model.providerId === "string" ? parsed.model.providerId : null, modelId: parsed.model.modelId }
+        : null,
+      reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : null,
+    };
+  } catch {
+    return DEFAULT_RUNTIME_TARGET;
+  }
 }
 
-function modelKeyOrDefault(model: TaskRecord["model"]): string {
-  return model ? modelKey(model) : DEFAULT_MODEL_KEY;
-}
-
-function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode): TaskRecord {
+function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, runtimeTarget: RuntimeTarget): TaskRecord {
   const now = new Date().toISOString();
   return {
     id: `project_${project.repoId}`,
     repoId: project.repoId,
     title: `Project kickoff for ${project.name}`,
     checkCommand: "",
-    model: null,
+    runtimeTarget,
     accessMode,
     status: "ready_to_run",
     ctxInit: project.ctxStatus === "uninitialized" ? "pending" : "not_needed",

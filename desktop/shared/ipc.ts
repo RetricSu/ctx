@@ -1,7 +1,7 @@
 export const EXPECTED_OPENCODE_VERSION = "1.17.15";
 
 export const DESKTOP_IPC = {
-  inspectRuntime: "ctx-desktop:runtime:inspect",
+  inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectSpeech: "ctx-desktop:speech:inspect",
   transcribeSpeech: "ctx-desktop:speech:transcribe",
@@ -11,7 +11,7 @@ export const DESKTOP_IPC = {
   refreshProject: "ctx-desktop:project:refresh",
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
-  updateTaskModel: "ctx-desktop:task:update-model",
+  updateTaskRuntimeTarget: "ctx-desktop:task:update-runtime-target",
   updateTaskAccessMode: "ctx-desktop:task:update-access-mode",
   discoverProjectSources: "ctx-desktop:project:discover-sources",
   startProjectMemoryInterview: "ctx-desktop:project:start-memory-interview",
@@ -35,6 +35,9 @@ export const DESKTOP_IPC = {
   runDeliveryReview: "ctx-desktop:delivery:run-review",
   verifyImpactedClaim: "ctx-desktop:delivery:verify-claim",
   acceptDelivery: "ctx-desktop:delivery:accept",
+  getProjectContext: "ctx-desktop:context:get",
+  saveProjectClaim: "ctx-desktop:context:save-claim",
+  verifyProjectClaim: "ctx-desktop:context:verify-claim",
 } as const;
 
 export interface RuntimeInspection {
@@ -44,6 +47,59 @@ export interface RuntimeInspection {
   binaryPath: string | null;
   version: string | null;
   issue: string | null;
+}
+
+export type RuntimeId = "opencode" | "codex";
+
+export interface RuntimeProfileOption {
+  id: string;
+  label: string;
+  isDefault: boolean;
+}
+
+export interface RuntimeDescriptor extends RuntimeInspection {
+  id: RuntimeId;
+  label: string;
+  profiles: RuntimeProfileOption[];
+}
+
+export interface RuntimeInventory {
+  runtimes: RuntimeDescriptor[];
+}
+
+export interface RuntimeModelRef {
+  providerId: string | null;
+  modelId: string;
+}
+
+export interface RuntimeTarget {
+  runtimeId: RuntimeId;
+  profileId: string | null;
+  model: RuntimeModelRef | null;
+  reasoningEffort: string | null;
+}
+
+export interface RuntimeModelOption extends RuntimeModelRef {
+  runtimeId: RuntimeId;
+  profileId: string | null;
+  providerName: string | null;
+  modelName: string;
+  status: "alpha" | "beta" | "deprecated" | "active";
+  variants: string[];
+  reasoningEfforts: string[];
+  defaultReasoningEffort: string | null;
+  isDefault: boolean;
+}
+
+export interface RuntimeModelCatalog {
+  runtimeId: RuntimeId;
+  profileId: string | null;
+  models: RuntimeModelOption[];
+}
+
+export interface ListRuntimeModelsInput {
+  repoId: string;
+  target: RuntimeTarget;
 }
 
 export interface SpeechCapability {
@@ -83,8 +139,8 @@ export interface SpeechSynthesis {
 }
 
 export interface DesktopApi {
-  inspectRuntime(): Promise<RuntimeInspection>;
-  listRuntimeModels(repoId: string): Promise<OpenCodeModelCatalog>;
+  inspectRuntimes(): Promise<RuntimeInventory>;
+  listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectSpeech(): Promise<SpeechInspection>;
   transcribeSpeech(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
   synthesizeSpeech(input: SynthesizeSpeechInput): Promise<SpeechSynthesis>;
@@ -93,7 +149,7 @@ export interface DesktopApi {
   refreshProject(repoId: string): Promise<ProjectPreflight>;
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
-  updateTaskModel(input: UpdateTaskModelInput): Promise<TaskRecord>;
+  updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord>;
   updateTaskAccessMode(input: UpdateTaskAccessModeInput): Promise<TaskRecord>;
   discoverProjectSources(repoId: string): Promise<SourceInventory>;
   startProjectMemoryInterview(input: StartProjectMemoryInterviewInput): Promise<MemoryInterview>;
@@ -117,6 +173,9 @@ export interface DesktopApi {
   runDeliveryReview(taskId: string): Promise<DeliveryReview>;
   verifyImpactedClaim(input: VerifyImpactedClaimInput): Promise<DeliveryReview>;
   acceptDelivery(taskId: string): Promise<DeliveryReceipt>;
+  getProjectContext(repoId: string): Promise<ProjectContextSnapshot>;
+  saveProjectClaim(input: SaveProjectClaimInput): Promise<ProjectContextSnapshot>;
+  verifyProjectClaim(input: VerifyProjectClaimInput): Promise<ProjectContextSnapshot>;
 }
 
 export type CtxStatus = "uninitialized" | "empty" | "clean" | "needs_attention";
@@ -179,6 +238,8 @@ export interface TaskRecord {
   repoId: string;
   title: string;
   checkCommand: string;
+  runtimeTarget?: RuntimeTarget;
+  /** Legacy state read during the schema-one migration. */
   model?: OpenCodeModelRef | null;
   accessMode?: TaskAccessMode;
   status: TaskStatus;
@@ -195,13 +256,13 @@ export interface CreateTaskInput {
   repoId: string;
   title: string;
   checkCommand?: string;
-  model?: OpenCodeModelRef | null;
+  runtimeTarget?: RuntimeTarget;
   accessMode?: TaskAccessMode;
 }
 
-export interface UpdateTaskModelInput {
+export interface UpdateTaskRuntimeTargetInput {
   taskId: string;
-  model: OpenCodeModelRef | null;
+  runtimeTarget: RuntimeTarget;
 }
 
 export interface UpdateTaskAccessModeInput {
@@ -308,7 +369,7 @@ export interface MemoryInterview {
 }
 
 export interface StartMemoryInterviewInput extends GenerateCandidatesInput {
-  model?: OpenCodeModelRef | null;
+  runtimeTarget?: RuntimeTarget;
   locale?: string;
 }
 
@@ -329,7 +390,7 @@ export interface ProjectMemoryInput {
 }
 
 export interface StartProjectMemoryInterviewInput extends ProjectMemoryInput {
-  model?: OpenCodeModelRef | null;
+  runtimeTarget?: RuntimeTarget;
   locale?: string;
 }
 
@@ -363,7 +424,7 @@ export interface CandidateRecord extends CandidateDraft {
   inventoryHash: string;
   inventorySources: Array<{ path: string; sha256: string }>;
   decision: CandidateDecision;
-  origin: "opencode" | "imported";
+  origin: RuntimeId | "imported";
   acceptedClaimId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -525,4 +586,89 @@ export interface DeliveryReceipt {
   resolutions: DeliveryResolution[];
   provisionalDecision: ProvisionalDecision | null;
   finalDecision: "accepted";
+}
+
+export type ContextClaimType = "decision" | "constraint" | "architecture_fact";
+export type ContextClaimLifecycle = "active" | "superseded" | "revoked";
+export type ContextClaimPolicy = "blocking" | "advisory";
+export type ContextEdgeType =
+  | "depends_on"
+  | "derived_from"
+  | "supersedes"
+  | "implements"
+  | "constrains"
+  | "relates_to"
+  | "contradicts";
+
+export interface ContextAnchorDraft {
+  path: string;
+  watch: "none" | "file" | "lines";
+  lineStart: number | null;
+  lineEnd: number | null;
+  note: string | null;
+}
+
+export interface ContextEdgeDraft {
+  type: ContextEdgeType;
+  target: string;
+  note: string | null;
+}
+
+export interface ContextClaimDraft {
+  id: string;
+  type: ContextClaimType;
+  lifecycle: ContextClaimLifecycle;
+  policy: ContextClaimPolicy;
+  claim: string;
+  why: string | null;
+  owner: string | null;
+  anchors: ContextAnchorDraft[];
+  edges: ContextEdgeDraft[];
+  tags: string[];
+}
+
+export interface ContextImpactCause {
+  reason: string;
+  anchor: string | null;
+  via: string | null;
+}
+
+export interface ContextGraphNode extends ContextClaimDraft {
+  health: "clean" | "impacted" | "invalid" | "inactive";
+  causes: ContextImpactCause[];
+  filePath: string;
+  fileHash: string;
+}
+
+export interface ContextGraphEdge extends ContextEdgeDraft {
+  source: string;
+}
+
+export interface ProjectContextSnapshot {
+  repoId: string;
+  repoRoot: string;
+  status: CtxStatus;
+  summary: string;
+  nodes: ContextGraphNode[];
+  edges: ContextGraphEdge[];
+  diagnostics: CtxDiagnosticCard[];
+  counts: {
+    total: number;
+    active: number;
+    impacted: number;
+    blockingImpacted: number;
+  };
+  loadedAt: string;
+}
+
+export interface SaveProjectClaimInput {
+  repoId: string;
+  previousId: string | null;
+  expectedFileHash: string | null;
+  claim: ContextClaimDraft;
+}
+
+export interface VerifyProjectClaimInput {
+  repoId: string;
+  claimId: string;
 }

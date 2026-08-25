@@ -13,18 +13,29 @@ import {
   EXPECTED_OPENCODE_VERSION,
   type OpenCodeModelCatalog,
   type OpenCodeModelRef,
+  type RuntimeModelCatalog,
+  type RuntimeModelRef,
+  type RuntimeTarget,
   type RuntimeInspection,
 } from "../shared/ipc.js";
 import type { TaskAccessMode } from "../shared/ipc.js";
+import {
+  RuntimeStructuredOutputError,
+  type AgentRuntimeEvent,
+  type AgentRuntimeMode,
+  type AgentRuntimePermissionReply,
+  type AgentRuntimeService,
+  type AgentRuntimeStatus,
+} from "./agent-runtime.js";
 
 const execFileAsync = promisify(execFile);
 const LOOPBACK_HOST = "127.0.0.1";
 
-export type OpenCodeMode = "candidate" | "implementation";
-export type PermissionReply = "once" | "reject";
-export type ServiceStatus = "stopped" | "starting" | "running" | "stopping" | "crashed";
+export type OpenCodeMode = AgentRuntimeMode;
+export type PermissionReply = AgentRuntimePermissionReply;
+export type ServiceStatus = AgentRuntimeStatus;
 
-export class OpenCodeStructuredOutputError extends Error {}
+export class OpenCodeStructuredOutputError extends RuntimeStructuredOutputError {}
 
 export interface PermissionRequest {
   requestId: string;
@@ -34,23 +45,7 @@ export interface PermissionRequest {
   metadata: Record<string, unknown>;
 }
 
-export type OpenCodeServiceEvent =
-  | { kind: "server"; status: ServiceStatus; detail?: string }
-  | { kind: "connected" }
-  | { kind: "text"; sessionId: string; text: string; delta?: string }
-  | {
-      kind: "tool";
-      sessionId: string;
-      tool: string;
-      status: "pending" | "running" | "completed" | "error";
-      title?: string;
-    }
-  | { kind: "permission"; request: PermissionRequest }
-  | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
-  | { kind: "session-status"; sessionId: string; status: string }
-  | { kind: "idle"; sessionId: string }
-  | { kind: "error"; sessionId?: string; message: string }
-  | { kind: "raw"; type: string; sessionId?: string };
+export type OpenCodeServiceEvent = AgentRuntimeEvent;
 
 interface SessionInfo {
   id: string;
@@ -123,9 +118,11 @@ export interface StartOptions {
   cwd: string;
   mode: OpenCodeMode;
   accessMode?: TaskAccessMode;
+  target?: RuntimeTarget;
 }
 
-export class OpenCodeService {
+export class OpenCodeService implements AgentRuntimeService {
+  readonly runtimeId = "opencode" as const;
   private readonly binaryPath: string;
   private readonly expectedVersion: string;
   private readonly startupTimeoutMs: number;
@@ -286,16 +283,30 @@ export class OpenCodeService {
     return session.id;
   }
 
-  async listModels(): Promise<OpenCodeModelCatalog> {
-    return this.requireClient().listModels();
+  async listModels(): Promise<RuntimeModelCatalog> {
+    const catalog = await this.requireClient().listModels();
+    return {
+      runtimeId: "opencode",
+      profileId: null,
+      models: catalog.models.map((model) => ({
+        ...model,
+        runtimeId: "opencode",
+        profileId: null,
+        providerId: model.providerId,
+        providerName: model.providerName,
+        reasoningEfforts: [],
+        defaultReasoningEffort: null,
+        isDefault: false,
+      })),
+    };
   }
 
-  async prompt(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void> {
-    await this.requireClient().promptAsync(sessionId, prompt, system, model);
+  async prompt(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<void> {
+    await this.requireClient().promptAsync(sessionId, prompt, system, asOpenCodeModel(model));
   }
 
-  async promptText(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<string> {
-    return this.requireClient().promptText(sessionId, prompt, system, model);
+  async promptText(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<string> {
+    return this.requireClient().promptText(sessionId, prompt, system, asOpenCodeModel(model));
   }
 
   async promptStructured(
@@ -303,9 +314,9 @@ export class OpenCodeService {
     prompt: string,
     schema: Record<string, unknown>,
     system?: string,
-    model?: OpenCodeModelRef,
+    model?: RuntimeModelRef,
   ): Promise<unknown> {
-    return this.requireClient().promptStructured(sessionId, prompt, schema, system, model);
+    return this.requireClient().promptStructured(sessionId, prompt, schema, system, asOpenCodeModel(model));
   }
 
   async respondPermission(
@@ -911,6 +922,14 @@ function arrayOfStrings(value: unknown): string[] | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asOpenCodeModel(model: RuntimeModelRef | undefined): OpenCodeModelRef | undefined {
+  if (!model) return undefined;
+  if (!model.providerId) {
+    throw new Error("OpenCode models require both a provider id and model id.");
+  }
+  return { providerId: model.providerId, modelId: model.modelId };
 }
 
 const defaultDependencies: OpenCodeServiceDependencies = {
