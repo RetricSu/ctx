@@ -5,6 +5,8 @@ import {
   DESKTOP_IPC,
   type AnswerProjectMemoryInterviewInput,
   type AnswerMemoryInterviewInput,
+  type AgentEditableFields,
+  type CreateAgentInput,
   type CreateTaskInput,
   type CompleteMemoryInterviewInput,
   type CompleteProjectMemoryInterviewInput,
@@ -19,16 +21,20 @@ import {
   type TaskPermissionResponseInput,
   type TranscribeSpeechInput,
   type UpdateTaskRuntimeTargetInput,
+  type UpdateTaskRuntimeSelectionInput,
+  type UpdateAgentInput,
   type UpdateTaskAccessModeInput,
   type VerifyImpactedClaimInput,
   type VerifyProjectClaimInput,
 } from "../shared/ipc.js";
 import { ProjectService } from "./project-service.js";
+import { AgentService } from "./agent-service.js";
 import { TaskRunService } from "./run-service.js";
 import { LocalSpeechService } from "./speech-service.js";
 
 export function registerDesktopIpc(
   projectService: ProjectService,
+  agentService: AgentService,
   runService: TaskRunService,
   speechService: LocalSpeechService,
 ): () => void {
@@ -101,9 +107,46 @@ export function registerDesktopIpc(
     return projectService.createTask(assertCreateTaskInput(input));
   });
 
+  ipcMain.handle(DESKTOP_IPC.listAgents, async (event) => {
+    assertTrustedSender(event);
+    return agentService.listAgents();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.getAgentPreferences, async (event) => {
+    assertTrustedSender(event);
+    return agentService.getPreferences();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.createAgent, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return agentService.createAgent(assertCreateAgentInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateAgent, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return agentService.updateAgent(assertUpdateAgentInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.archiveAgent, async (event, agentId: unknown) => {
+    assertTrustedSender(event);
+    assertString(agentId, "agentId");
+    return agentService.archiveAgent(agentId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.setDefaultAgent, async (event, agentId: unknown) => {
+    assertTrustedSender(event);
+    assertString(agentId, "agentId");
+    return agentService.setDefaultAgent(agentId);
+  });
+
   ipcMain.handle(DESKTOP_IPC.updateTaskRuntimeTarget, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.updateTaskRuntimeTarget(assertUpdateTaskRuntimeTargetInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateTaskRuntimeSelection, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.updateTaskRuntimeSelection(assertUpdateTaskRuntimeSelectionInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.updateTaskAccessMode, async (event, input: unknown) => {
@@ -319,11 +362,73 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
   const input = value as Record<string, unknown>;
   assertString(input.repoId, "repoId");
   assertString(input.title, "title");
+  if (input.checkCommand !== undefined && typeof input.checkCommand !== "string") {
+    throw new Error("checkCommand must be a string when provided.");
+  }
+  if (input.ownerAgentId !== undefined) assertString(input.ownerAgentId, "ownerAgentId");
   return {
     repoId: input.repoId,
     title: input.title,
-    runtimeTarget: assertRuntimeTarget(input.runtimeTarget),
+    ...(typeof input.checkCommand === "string" ? { checkCommand: input.checkCommand } : {}),
+    ...(input.runtimeTarget === undefined ? {} : { runtimeTarget: assertRuntimeTarget(input.runtimeTarget) }),
     accessMode: assertTaskAccessMode(input.accessMode),
+    ...(typeof input.ownerAgentId === "string" ? { ownerAgentId: input.ownerAgentId } : {}),
+  };
+}
+
+function assertCreateAgentInput(value: unknown): CreateAgentInput {
+  return assertAgentFields(value, false) as CreateAgentInput;
+}
+
+function assertUpdateAgentInput(value: unknown): UpdateAgentInput {
+  const fields = assertAgentFields(value, true);
+  return fields as UpdateAgentInput;
+}
+
+function assertAgentFields(value: unknown, updating: boolean): AgentEditableFields & { id?: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Agent input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  const allowed = new Set([
+    ...(updating ? ["id"] : []),
+    "name",
+    "description",
+    "role",
+    "instructions",
+    "outputContract",
+    "icon",
+    "color",
+    "workspaceMode",
+    "accessCeiling",
+    "runtimeDefaults",
+  ]);
+  const unknown = Object.keys(input).find((key) => !allowed.has(key));
+  if (unknown) throw new Error(`Unknown Agent field: ${unknown}`);
+  if (updating) assertString(input.id, "id");
+  for (const field of ["name", "description", "instructions", "outputContract", "icon", "color"] as const) {
+    if (typeof input[field] !== "string") throw new Error(`${field} must be a string.`);
+  }
+  if (!["generalist", "builder", "reviewer", "qa", "custom"].includes(String(input.role))) {
+    throw new Error("role is invalid.");
+  }
+  if (input.workspaceMode !== "read_only" && input.workspaceMode !== "read_write") {
+    throw new Error("workspaceMode is invalid.");
+  }
+  const accessCeiling = assertTaskAccessMode(input.accessCeiling);
+  const runtimeDefaults = input.runtimeDefaults === null ? null : assertRuntimeTarget(input.runtimeDefaults);
+  return {
+    ...(updating ? { id: input.id as string } : {}),
+    name: input.name as string,
+    description: input.description as string,
+    role: input.role as AgentEditableFields["role"],
+    instructions: input.instructions as string,
+    outputContract: input.outputContract as string,
+    icon: input.icon as string,
+    color: input.color as string,
+    workspaceMode: input.workspaceMode,
+    accessCeiling,
+    runtimeDefaults,
   };
 }
 
@@ -398,6 +503,27 @@ function assertUpdateTaskRuntimeTargetInput(value: unknown): UpdateTaskRuntimeTa
   const input = value as Record<string, unknown>;
   assertString(input.taskId, "taskId");
   return { taskId: input.taskId, runtimeTarget: assertRuntimeTarget(input.runtimeTarget) };
+}
+
+function assertUpdateTaskRuntimeSelectionInput(value: unknown): UpdateTaskRuntimeSelectionInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task runtime selection input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  if (typeof input.runtimeSelection !== "object" || input.runtimeSelection === null || Array.isArray(input.runtimeSelection)) {
+    throw new Error("runtimeSelection must be an object.");
+  }
+  const selection = input.runtimeSelection as Record<string, unknown>;
+  if (selection.mode === "inherit") {
+    if (selection.target !== null) throw new Error("Inherited runtime selection must have a null target.");
+    return { taskId: input.taskId, runtimeSelection: { mode: "inherit", target: null } };
+  }
+  if (selection.mode !== "override") throw new Error("runtimeSelection.mode must be inherit or override.");
+  return {
+    taskId: input.taskId,
+    runtimeSelection: { mode: "override", target: assertRuntimeTarget(selection.target) },
+  };
 }
 
 function assertUpdateTaskAccessModeInput(value: unknown): UpdateTaskAccessModeInput {

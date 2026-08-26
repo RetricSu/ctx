@@ -59,3 +59,13 @@ test("saved project navigation is exposed through a narrow read-only IPC", () =>
   assert.match(ipcSource, /DESKTOP_IPC\.listProjects/);
   assert.match(ipcSource, /return projectService\.listProjects\(\);/);
 });
+
+test("Agent roster writes use explicit validated IPC without renderer authority fields", () => {
+  assert.match(ipcSource, /return agentService\.createAgent\(assertCreateAgentInput\(input\)\)/);
+  assert.match(ipcSource, /return agentService\.updateAgent\(assertUpdateAgentInput\(input\)\)/);
+  assert.match(ipcSource, /return agentService\.archiveAgent\(agentId\)/);
+  assert.match(ipcSource, /return agentService\.setDefaultAgent\(agentId\)/);
+  assert.match(ipcSource, /Unknown Agent field/);
+  assert.match(ipcSource, /workspaceMode !== "read_only"/);
+  assert.doesNotMatch(ipcSource, /input\.(repoRoot|worktreePath|serverUrl|command)/);
+});

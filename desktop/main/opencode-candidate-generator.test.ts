@@ -167,6 +167,10 @@ test("OpenCode candidate generator uses native structured output with a final-te
       model: { providerId: "openai", modelId: "gpt-5" },
       reasoningEffort: null,
     },
+    runtimeSelection: { mode: "override", target: { runtimeId: "opencode", profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null } },
+    ownerAgentId: "agent_generalist",
+    workflowRunId: null,
+    agentSnapshot: null,
   };
   const inventory: SourceInventory = {
     repoId: task.repoId,
@@ -294,6 +298,10 @@ test("OpenCode candidate generator sends K2.7 directly through text mode", async
     updatedAt: "2026-08-23T00:00:00.000Z",
     issue: null,
     runtimeTarget: { runtimeId: "opencode", profileId: null, model, reasoningEffort: null },
+    runtimeSelection: { mode: "override", target: { runtimeId: "opencode", profileId: null, model, reasoningEffort: null } },
+    ownerAgentId: "agent_generalist",
+    workflowRunId: null,
+    agentSnapshot: null,
   };
   const inventory: SourceInventory = {
     repoId: task.repoId,
@@ -346,6 +354,10 @@ test("OpenCode candidate generator fails immediately when its server crashes", a
     createdAt: "2026-08-23T00:00:00.000Z",
     updatedAt: "2026-08-23T00:00:00.000Z",
     issue: null,
+    runtimeSelection: { mode: "inherit", target: null },
+    ownerAgentId: "agent_generalist",
+    workflowRunId: null,
+    agentSnapshot: null,
   };
   const sourceText = "# Rules\nNever auto-verify claims.\n";
   const inventory: SourceInventory = {

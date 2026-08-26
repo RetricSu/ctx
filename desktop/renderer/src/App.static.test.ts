@@ -8,6 +8,7 @@ const appSource = readFileSync(path.join(rendererRoot, "App.tsx"), "utf8");
 const appStyles = readFileSync(path.join(rendererRoot, "app.css"), "utf8");
 const composerSource = readFileSync(path.join(rendererRoot, "components", "Composer.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
+const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
@@ -33,10 +34,40 @@ test("the otter brand mark replaces the generic brain icon throughout the shell"
 });
 
 test("saved projects and tasks drive the sidebar instead of a single transient project", () => {
-  assert.match(appSource, /Promise\.all\(\[api\.listProjects\(\), api\.listTasks\(\)\]\)/);
+  assert.match(appSource, /api\.listProjects\(\)/);
+  assert.match(appSource, /api\.listTasks\(\)/);
+  assert.match(appSource, /api\.listAgents\(\)/);
   assert.match(sidebarSource, /props\.projects\.map/);
   assert.match(sidebarSource, /props\.tasks\.filter\(\(task\) => task\.repoId === project\.repoId\)/);
   assert.match(appSource, /ctx-desktop:last-project/);
+});
+
+test("Agent Dock separates the new-task default from task ownership and runtime health", () => {
+  assert.match(sidebarSource, /Agent team/);
+  assert.match(sidebarSource, /Default for new tasks/);
+  assert.match(sidebarSource, /Runtime needs attention/);
+  assert.match(appSource, /ownerAgentId: selectedDraftAgent\.id/);
+  assert.match(appSource, /if \(!selectedTaskId\) setSelectedAgentId\(agentId\)/);
+  assert.match(composerSource, /Responsible Agent/);
+  assert.match(agentManagerSource, /Create Agent/);
+  assert.match(agentManagerSource, /Archive size=\{15\}/);
+  assert.match(appSource, /api\.updateTaskRuntimeTarget/);
+  assert.doesNotMatch(appSource, /updateTaskRuntimeTarget[\s\S]{0,160}setSelectedAgentId/);
+});
+
+test("Agent Dock popover stays inside the sidebar and keeps its controls visible", () => {
+  assert.match(appStyles, /\.agent-dock-panel \{[^}]*right: 0;[^}]*left: 0;/);
+  assert.doesNotMatch(appStyles, /\.agent-dock-panel \{[^}]*width: 272px;/);
+  assert.match(sidebarSource, /Read only/);
+  assert.match(sidebarSource, /title="Manage Agents"/);
+});
+
+test("new project language uses Context rather than project memory", () => {
+  assert.doesNotMatch(appSource, /project memory|durable memory|protected project memory|invalid memory/i);
+  assert.doesNotMatch(conversationSource, /ctx memory|Remembered across tasks/i);
+  for (const source of [appSource, composerSource, sidebarSource, agentManagerSource, conversationSource]) {
+    assert.doesNotMatch(source, /project[- ]memory|durable memory|protected project memory|invalid memory|ctx memory/i);
+  }
 });
 
 test("normal task submission starts OpenCode immediately while project kickoff is independent", () => {
@@ -74,7 +105,7 @@ test("project kickoff is bounded, visible, adaptive, sequential, and skippable",
 
 test("candidate decisions remain explicit and immutable after the task starts", () => {
   assert.match(conversationSource, /"protect" \| "task" \| "ignore"/);
-  assert.match(conversationSource, />Remember</);
+  assert.match(conversationSource, />Protect claim</);
   assert.match(conversationSource, />This task only</);
   assert.match(conversationSource, />Ignore</);
   assert.match(conversationSource, /disabled=\{props\.busy \|\| !props\.mutable\}/);

@@ -118,6 +118,7 @@ export interface StartOptions {
   cwd: string;
   mode: OpenCodeMode;
   accessMode?: TaskAccessMode;
+  workspaceMode?: "read_only" | "read_write";
   target?: RuntimeTarget;
 }
 
@@ -209,7 +210,7 @@ export class OpenCodeService implements AgentRuntimeService {
       );
       const password = this.dependencies.randomPassword();
       const baseUrl = `http://${LOOPBACK_HOST}:${port}`;
-      const config = permissionConfig(options.mode, options.accessMode ?? "ask");
+      const config = permissionConfig(options.mode, options.accessMode ?? "ask", options.workspaceMode ?? "read_write");
       const serveArgs = [
         "serve",
         ...(options.mode === "candidate" ? ["--pure"] : []),
@@ -562,7 +563,11 @@ export async function inspectOpenCodeInstallation(
   }
 }
 
-function permissionConfig(mode: OpenCodeMode, accessMode: TaskAccessMode): Record<string, unknown> {
+function permissionConfig(
+  mode: OpenCodeMode,
+  accessMode: TaskAccessMode,
+  workspaceMode: "read_only" | "read_write",
+): Record<string, unknown> {
   if (mode === "candidate") {
     return {
       permission: {
@@ -581,6 +586,26 @@ function permissionConfig(mode: OpenCodeMode, accessMode: TaskAccessMode): Recor
         websearch: false,
         todowrite: false,
         lsp: false,
+        skill: false,
+      },
+    };
+  }
+
+  if (workspaceMode === "read_only") {
+    return {
+      permission: {
+        "*": "deny",
+        read: "allow",
+        glob: "allow",
+        grep: "allow",
+        list: "allow",
+        lsp: "allow",
+      },
+      tools: {
+        edit: false,
+        bash: false,
+        task: false,
+        todowrite: false,
         skill: false,
       },
     };

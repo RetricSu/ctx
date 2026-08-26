@@ -120,14 +120,14 @@ export class RuntimeCandidateGenerator implements CandidateGeneratorPort {
         return parseCandidateDrafts(await this.runPromptInSession(
           active,
           renderMemorySynthesisContinuationPrompt(input),
-          `ctx memory synthesis: ${input.task.title}`,
+          `Context synthesis: ${input.task.title}`,
           CANDIDATE_DRAFTS_SCHEMA,
         ));
       }
       return parseCandidateDrafts(await this.runStructuredPrompt(
         input,
         renderMemorySynthesisPrompt(input),
-        `ctx memory synthesis: ${input.task.title}`,
+        `Context synthesis: ${input.task.title}`,
         CANDIDATE_DRAFTS_SCHEMA,
       ));
     } finally {
@@ -200,7 +200,7 @@ export class RuntimeCandidateGenerator implements CandidateGeneratorPort {
         session.service.promptText(
           session.sessionId,
           `${prompt}\n\nReturn only the requested JSON object. Do not use markdown or commentary.`,
-          "You are a read-only ctx project-memory assistant. Return only the requested JSON object.",
+          "You are a read-only Context assistant. Return only the requested JSON object.",
           session.selectedModel,
         ),
         title,
@@ -213,7 +213,7 @@ export class RuntimeCandidateGenerator implements CandidateGeneratorPort {
           session.sessionId,
           prompt,
           schema,
-          "You are a read-only ctx project-memory assistant. Follow the requested output schema.",
+          "You are a read-only Context assistant. Follow the requested output schema.",
           session.selectedModel,
         ),
         title,
@@ -225,7 +225,7 @@ export class RuntimeCandidateGenerator implements CandidateGeneratorPort {
         session.service.promptText(
           session.sessionId,
           `${prompt}\n\nReturn only the requested JSON object. Do not use markdown or commentary.`,
-          "You are a read-only ctx project-memory assistant. Return only the requested JSON object.",
+          "You are a read-only Context assistant. Return only the requested JSON object.",
           session.selectedModel,
         ),
         title,

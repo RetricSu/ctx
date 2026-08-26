@@ -52,29 +52,10 @@ import {
   validateCandidateDraft,
 } from "./candidates.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
+import { DesktopStateStore, type DesktopStateV2 } from "./desktop-state-store.js";
 
 const execFileAsync = promisify(execFile);
-const STATE_SCHEMA_VERSION = 1;
 const MAX_RECORDED_CANDIDATES = 12;
-
-interface ProjectRecord {
-  id: string;
-  repoRoot: string;
-  name: string;
-  createdAt: string;
-  updatedAt: string;
-  lastPreflight: ProjectPreflight;
-}
-
-interface DesktopState {
-  schemaVersion: 1;
-  repos: Record<string, ProjectRecord>;
-  tasks: Record<string, TaskRecord>;
-  candidates: Record<string, CandidateRecord>;
-  briefings: Record<string, TaskBriefing>;
-  deliveryReviews: Record<string, DeliveryReview>;
-  deliveryReceipts: Record<string, DeliveryReceipt>;
-}
 
 interface MemoryInterviewSession {
   repoId: string;
@@ -92,6 +73,7 @@ interface MemoryInterviewSession {
 
 export interface ProjectServiceOptions {
   stateRoot: string;
+  store?: DesktopStateStore;
   now?: () => Date;
   idGenerator?: () => string;
   candidateGenerator?: CandidateGeneratorPort;
@@ -100,7 +82,7 @@ export interface ProjectServiceOptions {
 
 export class ProjectService {
   private readonly stateRoot: string;
-  private readonly statePath: string;
+  private readonly store: DesktopStateStore;
   private readonly now: () => Date;
   private readonly idGenerator: () => string;
   private readonly candidateGenerator: CandidateGeneratorPort | null;
@@ -115,8 +97,8 @@ export class ProjectService {
 
   constructor(options: ProjectServiceOptions) {
     this.stateRoot = options.stateRoot;
-    this.statePath = path.join(this.stateRoot, "desktop-state.json");
     this.now = options.now ?? (() => new Date());
+    this.store = options.store ?? new DesktopStateStore({ stateRoot: options.stateRoot, now: this.now });
     this.idGenerator = options.idGenerator ?? (() => randomBytes(5).toString("hex"));
     this.candidateGenerator = options.candidateGenerator ?? null;
     this.checkTimeoutMs = options.checkTimeoutMs ?? 120_000;
@@ -198,6 +180,10 @@ export class ProjectService {
     return this.requireTask(taskId);
   }
 
+  getStateStore(): DesktopStateStore {
+    return this.store;
+  }
+
   async getRepositoryRoot(repoId: string): Promise<string> {
     const state = await this.loadState();
     const repo = state.repos[repoId];
@@ -227,6 +213,31 @@ export class ProjectService {
     const updated: TaskRecord = {
       ...task,
       runtimeTarget,
+      runtimeSelection: { mode: "override", target: runtimeTarget },
+      updatedAt: this.isoNow(),
+    };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
+  async setTaskRuntimeSelection(taskId: string, runtimeSelection: TaskRecord["runtimeSelection"]): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (!["ready_to_run", "needs_attention", "context_review"].includes(task.status)) {
+      throw new Error(`Task runtime cannot be changed while the task is ${task.status}.`);
+    }
+    const owner = state.agents[task.ownerAgentId];
+    if (!owner) throw new Error(`Task Agent no longer exists: ${task.ownerAgentId}`);
+    const resolved = runtimeSelection.mode === "override"
+      ? runtimeSelection.target
+      : owner.runtimeDefaults ?? defaultRuntimeTarget();
+    if (!resolved) throw new Error("An overridden runtime target is required.");
+    const updated: TaskRecord = {
+      ...task,
+      runtimeTarget: resolved,
+      runtimeSelection,
       updatedAt: this.isoNow(),
     };
     state.tasks[taskId] = updated;
@@ -263,6 +274,11 @@ export class ProjectService {
 
     const title = input.title.trim();
     if (!title) throw new Error("Task title is required.");
+    const ownerAgentId = input.ownerAgentId ?? state.preferences.defaultAgentId;
+    const ownerAgent = state.agents[ownerAgentId];
+    if (!ownerAgent || ownerAgent.status !== "active") {
+      throw new Error(`New tasks require an active Agent: ${ownerAgentId}`);
+    }
 
     const taskId = `task_${this.idGenerator()}`;
     const branchName = `ctx/task-${taskId.replace(/^task_/, "")}`;
@@ -289,8 +305,14 @@ export class ProjectService {
       repoId: preflight.repoId,
       title,
       checkCommand: input.checkCommand?.trim() ?? "",
-      runtimeTarget: input.runtimeTarget ?? defaultRuntimeTarget(),
+      runtimeTarget: input.runtimeTarget ?? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget(),
+      runtimeSelection: input.runtimeTarget
+        ? { mode: "override", target: input.runtimeTarget }
+        : { mode: "inherit", target: null },
       accessMode: input.accessMode ?? "ask",
+      ownerAgentId,
+      workflowRunId: null,
+      agentSnapshot: null,
       status,
       ctxInit,
       branchName,
@@ -410,7 +432,7 @@ export class ProjectService {
     locale: string,
   ): Promise<MemoryInterview> {
     if (!this.candidateGenerator?.planInterview) {
-      throw new Error("Project-memory interview is not configured.");
+      throw new Error("Project Context interview is not configured.");
     }
     const inventory = await discoverHighSignalSources(task);
     if (inventory.inventoryHash !== approvedInventoryHash) {
@@ -482,7 +504,7 @@ export class ProjectService {
     answer: string,
   ): Promise<MemoryInterview> {
     if (!this.candidateGenerator?.continueInterview) {
-      throw new Error("Adaptive project-memory interview is not configured.");
+      throw new Error("Adaptive project Context interview is not configured.");
     }
     const session = this.requireMemoryInterview(taskId, repoId, approvedInventoryHash, previewToken);
     if (session.pending) throw new Error("The kickoff meeting is already processing an answer.");
@@ -548,7 +570,7 @@ export class ProjectService {
     previewToken: string,
   ): Promise<CandidateGenerationResult> {
     if (!this.candidateGenerator?.synthesize) {
-      throw new Error("Project-memory synthesis is not configured.");
+      throw new Error("Project Context synthesis is not configured.");
     }
     const session = this.requireMemoryInterview(taskId, repoId, approvedInventoryHash, previewToken);
     if (session.pending) throw new Error("Wait for the current kickoff answer before wrapping up.");
@@ -624,7 +646,7 @@ export class ProjectService {
       (repoId !== null && session.repoId !== repoId) ||
       session.inventoryHash !== approvedInventoryHash
     ) {
-      throw new Error("Project-memory interview is missing, stale, or belongs to another project. Start again.");
+      throw new Error("Project Context interview is missing, stale, or belongs to another project. Start again.");
     }
     return session;
   }
@@ -1094,7 +1116,11 @@ export class ProjectService {
       title: `Project kickoff for ${repo.name}`,
       checkCommand: "",
       runtimeTarget: defaultRuntimeTarget(),
+      runtimeSelection: { mode: "override", target: defaultRuntimeTarget() },
       accessMode: "ask",
+      ownerAgentId: state.preferences.defaultAgentId,
+      workflowRunId: null,
+      agentSnapshot: null,
       status: "ready_to_run",
       ctxInit: preflight.ctxStatus === "uninitialized" ? "pending" : "not_needed",
       branchName: preflight.branch ?? "current",
@@ -1130,7 +1156,7 @@ export class ProjectService {
   private async assertInterviewTargetStillValid(
     repoId: string,
     taskId: string | null,
-    state?: DesktopState,
+    state?: DesktopStateV2,
   ): Promise<void> {
     if (taskId) {
       const task = state?.tasks[taskId] ?? await this.requireTask(taskId);
@@ -1152,7 +1178,7 @@ export class ProjectService {
     }
     const task = await this.requireTask(taskId);
     if (!canGenerateCandidates(task)) {
-      throw new Error(`Task status ${task.status} does not allow project-memory changes.`);
+      throw new Error(`Task status ${task.status} does not allow project Context changes.`);
     }
     const approvedPreview = this.candidatePreviews.get(previewToken);
     if (
@@ -1166,45 +1192,12 @@ export class ProjectService {
     return task;
   }
 
-  private async loadState(): Promise<DesktopState> {
-    await mkdir(this.stateRoot, { recursive: true });
-    try {
-      const raw = JSON.parse(await readFile(this.statePath, "utf8")) as unknown;
-      if (!isDesktopState(raw)) throw new Error("Invalid desktop state.");
-      const tasks = Object.fromEntries(Object.entries(raw.tasks).map(([id, task]) => {
-        const { model: legacyModel, ...current } = task;
-        return [id, {
-          ...current,
-          runtimeTarget: task.runtimeTarget ?? {
-            ...defaultRuntimeTarget(),
-            model: legacyModel ? { providerId: legacyModel.providerId, modelId: legacyModel.modelId } : null,
-          },
-          accessMode: task.accessMode ?? "ask",
-        }];
-      }));
-      const candidates = Object.fromEntries(Object.entries(raw.candidates ?? {}).map(([id, candidate]) => [id, {
-        ...candidate,
-        repoId: candidate.repoId ?? (candidate.taskId ? tasks[candidate.taskId]?.repoId : undefined) ?? "",
-      }]));
-      return {
-        ...raw,
-        tasks,
-        candidates,
-        briefings: raw.briefings ?? {},
-        deliveryReviews: raw.deliveryReviews ?? {},
-        deliveryReceipts: raw.deliveryReceipts ?? {},
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyState();
-      throw error;
-    }
+  private async loadState(): Promise<DesktopStateV2> {
+    return this.store.read();
   }
 
-  private async saveState(state: DesktopState): Promise<void> {
-    await mkdir(this.stateRoot, { recursive: true });
-    const tmp = `${this.statePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(sortState(state), null, 2)}\n`, "utf8");
-    await rename(tmp, this.statePath);
+  private async saveState(state: DesktopStateV2): Promise<void> {
+    await this.store.commit(state);
   }
 
   private isoNow(): string {
@@ -1212,7 +1205,7 @@ export class ProjectService {
   }
 
   private async recordCandidateDrafts(
-    state: DesktopState,
+    state: DesktopStateV2,
     task: TaskRecord,
     drafts: CandidateDraft[],
     origin: RuntimeId | "imported",
@@ -1366,49 +1359,6 @@ async function writeKickoffMeeting(worktreePath: string, meetingPath: string, co
 
 function singleLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
-}
-
-function emptyState(): DesktopState {
-  return {
-    schemaVersion: STATE_SCHEMA_VERSION,
-    repos: {},
-    tasks: {},
-    candidates: {},
-    briefings: {},
-    deliveryReviews: {},
-    deliveryReceipts: {},
-  };
-}
-
-function isDesktopState(value: unknown): value is DesktopState {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    (value as { schemaVersion?: unknown }).schemaVersion === STATE_SCHEMA_VERSION &&
-    typeof (value as { repos?: unknown }).repos === "object" &&
-    typeof (value as { tasks?: unknown }).tasks === "object" &&
-    ((value as { candidates?: unknown }).candidates === undefined ||
-      typeof (value as { candidates?: unknown }).candidates === "object") &&
-    ((value as { briefings?: unknown }).briefings === undefined ||
-      typeof (value as { briefings?: unknown }).briefings === "object") &&
-    ((value as { deliveryReviews?: unknown }).deliveryReviews === undefined ||
-      typeof (value as { deliveryReviews?: unknown }).deliveryReviews === "object") &&
-    ((value as { deliveryReceipts?: unknown }).deliveryReceipts === undefined ||
-      typeof (value as { deliveryReceipts?: unknown }).deliveryReceipts === "object")
-  );
-}
-
-function sortState(state: DesktopState): DesktopState {
-  return {
-    schemaVersion: STATE_SCHEMA_VERSION,
-    repos: Object.fromEntries(Object.entries(state.repos).sort(([left], [right]) => left.localeCompare(right))),
-    tasks: Object.fromEntries(Object.entries(state.tasks).sort(([left], [right]) => left.localeCompare(right))),
-    candidates: Object.fromEntries(Object.entries(state.candidates).sort(([left], [right]) => left.localeCompare(right))),
-    briefings: Object.fromEntries(Object.entries(state.briefings).sort(([left], [right]) => left.localeCompare(right))),
-    deliveryReviews: Object.fromEntries(Object.entries(state.deliveryReviews).sort(([left], [right]) => left.localeCompare(right))),
-    deliveryReceipts: Object.fromEntries(Object.entries(state.deliveryReceipts).sort(([left], [right]) => left.localeCompare(right))),
-  };
 }
 
 function candidateSignature(candidate: Pick<CandidateRecord | CandidateDraft, "claim" | "evidence">): string {
@@ -1964,7 +1914,7 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function assertProjectContextIdle(state: DesktopState, repoId: string): void {
+function assertProjectContextIdle(state: DesktopStateV2, repoId: string): void {
   const active = Object.values(state.tasks).find((task) => task.repoId === repoId
     && ["running", "needs_permission", "checking", "delivery_review"].includes(task.status));
   if (active) {

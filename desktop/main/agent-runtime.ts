@@ -4,6 +4,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeModelRef,
   RuntimeTarget,
+  AgentWorkspaceMode,
   TaskAccessMode,
   TaskPermissionRequest,
 } from "../shared/ipc.js";
@@ -34,6 +35,7 @@ export interface AgentRuntimeStartOptions {
   cwd: string;
   mode: AgentRuntimeMode;
   accessMode?: TaskAccessMode;
+  workspaceMode?: AgentWorkspaceMode;
   target: RuntimeTarget;
 }
 

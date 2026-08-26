@@ -1,0 +1,229 @@
+import { randomBytes } from "node:crypto";
+import type {
+  AgentDefinition,
+  AgentEditableFields,
+  AgentPreferences,
+  AgentSnapshot,
+  CreateAgentInput,
+  RuntimeInventory,
+  RuntimeTarget,
+  TaskAccessMode,
+  TaskRecord,
+  UpdateAgentInput,
+} from "../shared/ipc.js";
+import { defaultRuntimeTarget } from "./agent-runtime.js";
+import { DesktopStateStore } from "./desktop-state-store.js";
+
+export interface AgentServiceOptions {
+  store: DesktopStateStore;
+  now?: () => Date;
+  idGenerator?: () => string;
+}
+
+export interface PreparedAgentRun {
+  task: TaskRecord;
+  agent: AgentDefinition;
+  snapshot: AgentSnapshot;
+  runtimeTarget: RuntimeTarget;
+  effectiveAccessMode: TaskAccessMode;
+}
+
+export class AgentService {
+  private readonly now: () => Date;
+  private readonly idGenerator: () => string;
+
+  constructor(
+    private readonly store: DesktopStateStore,
+    options: Omit<AgentServiceOptions, "store"> = {},
+  ) {
+    this.now = options.now ?? (() => new Date());
+    this.idGenerator = options.idGenerator ?? (() => randomBytes(5).toString("hex"));
+  }
+
+  async listAgents(): Promise<AgentDefinition[]> {
+    const state = await this.store.read();
+    return Object.values(state.agents)
+      .sort((left, right) => {
+        if (left.status !== right.status) return left.status === "active" ? -1 : 1;
+        return left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id);
+      });
+  }
+
+  async getPreferences(): Promise<AgentPreferences> {
+    const state = await this.store.read();
+    return { ...state.preferences };
+  }
+
+  async createAgent(input: CreateAgentInput): Promise<AgentDefinition> {
+    const fields = validateAgentFields(input);
+    return this.store.update((state) => {
+      let id = `agent_${this.idGenerator().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+      while (state.agents[id]) id = `agent_${this.idGenerator().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+      const now = this.isoNow();
+      const agent: AgentDefinition = {
+        id,
+        ...fields,
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.agents[id] = agent;
+      return structuredClone(agent);
+    });
+  }
+
+  async updateAgent(input: UpdateAgentInput): Promise<AgentDefinition> {
+    const fields = validateAgentFields(input);
+    return this.store.update((state) => {
+      const current = state.agents[input.id];
+      if (!current) throw new Error(`Unknown Agent: ${input.id}`);
+      const updated: AgentDefinition = {
+        ...current,
+        ...fields,
+        updatedAt: this.isoNow(),
+      };
+      state.agents[input.id] = updated;
+      return structuredClone(updated);
+    });
+  }
+
+  async archiveAgent(agentId: string): Promise<AgentDefinition> {
+    return this.store.update((state) => {
+      const current = state.agents[agentId];
+      if (!current) throw new Error(`Unknown Agent: ${agentId}`);
+      if (current.status === "archived") return structuredClone(current);
+      const remaining = Object.values(state.agents)
+        .filter((agent) => agent.status === "active" && agent.id !== agentId)
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+      const replacement = remaining[0];
+      if (!replacement) throw new Error("At least one active Agent must remain.");
+      const updated: AgentDefinition = { ...current, status: "archived", updatedAt: this.isoNow() };
+      state.agents[agentId] = updated;
+      if (state.preferences.defaultAgentId === agentId) {
+        state.preferences.defaultAgentId = replacement.id;
+      }
+      return structuredClone(updated);
+    });
+  }
+
+  async setDefaultAgent(agentId: string): Promise<AgentPreferences> {
+    return this.store.update((state) => {
+      const agent = state.agents[agentId];
+      if (!agent || agent.status !== "active") throw new Error(`Default Agent must be active: ${agentId}`);
+      state.preferences.defaultAgentId = agentId;
+      return { ...state.preferences };
+    });
+  }
+
+  async prepareTaskRun(taskId: string, inventory: RuntimeInventory): Promise<PreparedAgentRun> {
+    return this.store.update((state) => {
+      const task = state.tasks[taskId];
+      if (!task) throw new Error(`Unknown task: ${taskId}`);
+      const agent = state.agents[task.ownerAgentId];
+      if (!agent) throw new Error(`Task references an unknown Agent: ${task.ownerAgentId}`);
+      if (agent.status !== "active") {
+        throw new Error(`Agent ${agent.name} is archived. Choose an active Agent for a new task.`);
+      }
+      const runtimeTarget = resolveRuntimeTarget({
+        task,
+        agent,
+        workspaceDefault: defaultRuntimeTarget(),
+      }, inventory);
+      const snapshot = task.agentSnapshot ?? snapshotAgent(agent, this.isoNow());
+      const effectiveAccessMode = intersectAccessModes(task.accessMode ?? "ask", snapshot.accessCeiling);
+      const updatedTask: TaskRecord = {
+        ...task,
+        runtimeTarget,
+        agentSnapshot: snapshot,
+        updatedAt: this.isoNow(),
+      };
+      state.tasks[taskId] = updatedTask;
+      return {
+        task: structuredClone(updatedTask),
+        agent: structuredClone(agent),
+        snapshot: structuredClone(snapshot),
+        runtimeTarget: structuredClone(runtimeTarget),
+        effectiveAccessMode,
+      };
+    });
+  }
+
+  private isoNow(): string {
+    return this.now().toISOString();
+  }
+}
+
+export function snapshotAgent(agent: AgentDefinition, capturedAt: string): AgentSnapshot {
+  return {
+    agentId: agent.id,
+    name: agent.name,
+    role: agent.role,
+    instructions: agent.instructions,
+    outputContract: agent.outputContract,
+    workspaceMode: agent.workspaceMode,
+    accessCeiling: agent.accessCeiling,
+    continuity: [],
+    capturedAt,
+  };
+}
+
+export function resolveRuntimeTarget(
+  input: { task: TaskRecord; agent: AgentDefinition; workspaceDefault: RuntimeTarget },
+  inventory: RuntimeInventory,
+): RuntimeTarget {
+  const target = input.task.runtimeSelection.mode === "override"
+    ? input.task.runtimeSelection.target
+    : input.agent.runtimeDefaults ?? input.workspaceDefault;
+  if (!target) throw new Error("Task runtime override is missing a target.");
+  const runtime = inventory.runtimes.find((candidate) => candidate.id === target.runtimeId);
+  if (!runtime) throw new Error(`Runtime ${target.runtimeId} is not available in the current inventory.`);
+  if (!runtime.compatible) {
+    throw new Error(runtime.issue ?? `Runtime ${runtime.label} is incompatible with this task.`);
+  }
+  if (target.profileId !== null && !runtime.profiles.some((profile) => profile.id === target.profileId)) {
+    throw new Error(`Runtime profile ${target.profileId} is unavailable for ${runtime.label}.`);
+  }
+  return structuredClone(target);
+}
+
+export function intersectAccessModes(taskMode: TaskAccessMode, ceiling: TaskAccessMode): TaskAccessMode {
+  const order: TaskAccessMode[] = ["ask", "auto", "full"];
+  return order[Math.min(order.indexOf(taskMode), order.indexOf(ceiling))] ?? "ask";
+}
+
+function validateAgentFields(input: AgentEditableFields): AgentEditableFields {
+  const name = boundedText(input.name, "Agent name", 80, true);
+  const description = boundedText(input.description, "Agent description", 600, false);
+  const instructions = boundedText(input.instructions, "Agent instructions", 12_000, true);
+  const outputContract = boundedText(input.outputContract, "Agent output contract", 4_000, true);
+  const icon = boundedText(input.icon, "Agent icon", 40, true);
+  if (!/^[a-zA-Z0-9_-]+$/.test(icon)) throw new Error("Agent icon has an invalid format.");
+  if (!/^#[0-9a-fA-F]{6}$/.test(input.color)) throw new Error("Agent color must be a six-digit hex color.");
+  if (!["generalist", "builder", "reviewer", "qa", "custom"].includes(input.role)) {
+    throw new Error("Agent role is invalid.");
+  }
+  if (input.workspaceMode !== "read_only" && input.workspaceMode !== "read_write") {
+    throw new Error("Agent workspace mode is invalid.");
+  }
+  if (!["ask", "auto", "full"].includes(input.accessCeiling)) throw new Error("Agent access ceiling is invalid.");
+  return {
+    name,
+    description,
+    role: input.role,
+    instructions,
+    outputContract,
+    icon,
+    color: input.color.toLowerCase(),
+    workspaceMode: input.workspaceMode,
+    accessCeiling: input.accessCeiling,
+    runtimeDefaults: input.runtimeDefaults ? structuredClone(input.runtimeDefaults) : null,
+  };
+}
+
+function boundedText(value: string, label: string, limit: number, required: boolean): string {
+  if (typeof value !== "string") throw new Error(`${label} must be text.`);
+  const normalized = value.trim();
+  if (required && !normalized) throw new Error(`${label} is required.`);
+  if (normalized.length > limit) throw new Error(`${label} exceeds ${limit} characters.`);
+  return normalized;
+}

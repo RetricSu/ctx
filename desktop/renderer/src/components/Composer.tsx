@@ -1,7 +1,8 @@
 import { useRef } from "react";
 import type { KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square } from "lucide-react";
+import { ArrowUp, Bot, Check, ChevronDown, Folder, GitBranch, Hand, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square } from "lucide-react";
 import type {
+  AgentDefinition,
   RuntimeDescriptor,
   RuntimeInventory,
   RuntimeModelCatalog,
@@ -21,8 +22,12 @@ interface ComposerProps {
   canStop?: boolean;
   accessMode: TaskAccessMode;
   accessDisabled?: boolean;
+  agents: AgentDefinition[];
+  agentId: string | null;
+  agentDisabled?: boolean;
   runtimeInventory: RuntimeInventory | null;
   runtimeTarget: RuntimeTarget;
+  runtimeInherited?: boolean;
   modelCatalog: RuntimeModelCatalog | null;
   runtimeDisabled?: boolean;
   voiceStatus: VoiceInputStatus;
@@ -33,7 +38,9 @@ interface ComposerProps {
   onStop(): void;
   onOpenProject(): void;
   onAccessModeChange(value: TaskAccessMode): void;
+  onAgentChange(agentId: string): void;
   onRuntimeTargetChange(value: RuntimeTarget): void;
+  onUseInheritedRuntime(): void;
   onVoiceClick(): void;
 }
 
@@ -41,10 +48,13 @@ const DEFAULT_MODEL_KEY = "__opencode_default__";
 
 export function Composer(props: ComposerProps): ReactElement {
   const accessMenuRef = useRef<HTMLDetailsElement>(null);
+  const agentMenuRef = useRef<HTMLDetailsElement>(null);
   const runtimeMenuRef = useRef<HTMLDetailsElement>(null);
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
+  const selectedAgent = props.agents.find((agent) => agent.id === props.agentId) ?? null;
   const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;
-  const runtimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
+  const resolvedRuntimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
+  const runtimeLabel = props.runtimeInherited ? `Agent default · ${resolvedRuntimeLabel}` : resolvedRuntimeLabel;
   const canSubmit = !props.disabled && !props.busy && props.voiceStatus === "idle" && props.value.trim() !== "";
   const showStop = Boolean(props.canStop && props.value.trim() === "");
 
@@ -60,6 +70,7 @@ export function Composer(props: ComposerProps): ReactElement {
         <span><Folder size={17} />{props.projectName ?? "No project"}</span>
         <span><Laptop size={17} />Local</span>
         <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
+        <span><Bot size={17} />{selectedAgent?.name ?? "Agent"}</span>
       </div>
       <div className="composer-card">
         <textarea
@@ -106,6 +117,30 @@ export function Composer(props: ComposerProps): ReactElement {
                 ))}
               </div>
             </details>
+            <details className={`agent-picker${props.agentDisabled ? " is-disabled" : ""}`} ref={agentMenuRef}>
+              <summary aria-label="Responsible Agent" onClick={(event) => { if (props.agentDisabled) event.preventDefault(); }}>
+                <span className="agent-picker-dot" style={{ background: selectedAgent?.color ?? "#5b6ee1" }} />
+                <span>{selectedAgent?.name ?? "Choose Agent"}</span>
+                <ChevronDown size={14} />
+              </summary>
+              <div className="agent-picker-menu" role="menu" aria-label="Choose the Agent for this new task">
+                <div className="access-menu-heading">Responsible Agent</div>
+                {props.agents.filter((agent) => agent.status === "active").map((agent) => (
+                  <button
+                    className={agent.id === props.agentId ? "is-selected" : ""}
+                    key={agent.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={agent.id === props.agentId}
+                    onClick={() => { props.onAgentChange(agent.id); agentMenuRef.current?.removeAttribute("open"); }}
+                  >
+                    <i style={{ background: agent.color }}>{agent.name.slice(0, 1).toUpperCase()}</i>
+                    <span><strong>{agent.name}</strong><small>{agent.description || agent.role}</small></span>
+                    {agent.id === props.agentId ? <Check size={17} /> : null}
+                  </button>
+                ))}
+              </div>
+            </details>
           </div>
 
           <div className="composer-toolbar-right">
@@ -118,6 +153,11 @@ export function Composer(props: ComposerProps): ReactElement {
                 <span>{runtimeLabel}</span><ChevronDown size={15} />
               </summary>
               <div className="runtime-menu">
+                {props.runtimeInherited ? (
+                  <div className="runtime-inherited-note">Using the Agent or workspace runtime default.</div>
+                ) : (
+                  <button className="runtime-inherit-button" type="button" onClick={() => { props.onUseInheritedRuntime(); runtimeMenuRef.current?.removeAttribute("open"); }}>Use Agent default</button>
+                )}
                 <label>
                   <span>Runtime</span>
                   <select

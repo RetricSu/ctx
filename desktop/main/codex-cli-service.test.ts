@@ -63,6 +63,26 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
     });
     assert.equal(start?.params.cwd, root);
     assert.equal(start?.params.sandbox, "workspace-write");
+
+    await service.stop();
+    writeFileSync(logPath, "");
+    const readOnlyService = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+    try {
+      await readOnlyService.start({
+        cwd: root,
+        mode: "implementation",
+        accessMode: "full",
+        workspaceMode: "read_only",
+        target: { runtimeId: "codex", profileId: "relay", model: null, reasoningEffort: null },
+      });
+      await readOnlyService.createSession("Read-only review");
+    } finally {
+      await readOnlyService.stop();
+    }
+    const readOnlyRequests = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+    const readOnlyStart = readOnlyRequests.find((request) => request.method === "thread/start");
+    assert.equal(readOnlyStart?.params.approvalPolicy, "never");
+    assert.equal(readOnlyStart?.params.sandbox, "read-only");
   } finally {
     await service.stop();
     if (previousHome === undefined) delete process.env.CODEX_HOME;

@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { AgentEditableFields, RuntimeInventory, TaskRecord } from "../shared/ipc.js";
+import { AgentService } from "./agent-service.js";
+import { DesktopStateStore, GENERALIST_AGENT_ID } from "./desktop-state-store.js";
+
+const NOW = "2026-08-26T08:00:00.000Z";
+const OPENCODE_INVENTORY: RuntimeInventory = { runtimes: [{
+  id: "opencode",
+  label: "OpenCode",
+  installed: true,
+  compatible: true,
+  expectedVersion: "1.17.15",
+  binaryPath: "/fake/opencode",
+  version: "1.17.15",
+  issue: null,
+  profiles: [{ id: "", label: "Default", isDefault: true }],
+}] };
+
+test("AgentService creates, edits, archives, and replaces an archived default atomically", async () => {
+  const store = makeStore();
+  const service = new AgentService(store, { now: () => new Date(NOW), idGenerator: () => "custom" });
+  const created = await service.createAgent(agentFields("Researcher"));
+  assert.equal(created.id, "agent_custom");
+  await service.setDefaultAgent(created.id);
+  const updated = await service.updateAgent({ ...agentFields("Research partner"), id: created.id });
+  assert.equal(updated.name, "Research partner");
+
+  const archived = await service.archiveAgent(created.id);
+  assert.equal(archived.status, "archived");
+  assert.notEqual((await service.getPreferences()).defaultAgentId, created.id);
+  assert.equal((await service.listAgents()).some((agent) => agent.id === created.id && agent.status === "archived"), true);
+});
+
+test("AgentService snapshots identity, intersects access, and rejects incompatible runtimes", async () => {
+  const store = makeStore();
+  const service = new AgentService(store, { now: () => new Date(NOW) });
+  const task = fakeTask();
+  await store.update((state) => { state.tasks[task.id] = task; });
+
+  const prepared = await service.prepareTaskRun(task.id, OPENCODE_INVENTORY);
+  assert.equal(prepared.snapshot.agentId, GENERALIST_AGENT_ID);
+  assert.equal(prepared.effectiveAccessMode, "full");
+  assert.equal(prepared.task.agentSnapshot?.capturedAt, NOW);
+
+  const generalist = (await service.listAgents()).find((agent) => agent.id === GENERALIST_AGENT_ID)!;
+  await service.updateAgent({ ...generalist, instructions: "Changed after the first run." });
+  const preparedAgain = await service.prepareTaskRun(task.id, OPENCODE_INVENTORY);
+  assert.equal(preparedAgain.snapshot.instructions, prepared.snapshot.instructions);
+
+  await store.update((state) => {
+    state.tasks[task.id] = {
+      ...state.tasks[task.id]!,
+      agentSnapshot: null,
+      runtimeSelection: { mode: "override", target: { runtimeId: "codex", profileId: null, model: null, reasoningEffort: null } },
+    };
+  });
+  await assert.rejects(() => service.prepareTaskRun(task.id, OPENCODE_INVENTORY), /Runtime codex is not available/);
+});
+
+function makeStore(): DesktopStateStore {
+  return new DesktopStateStore({
+    stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-agent-service-")),
+    now: () => new Date(NOW),
+  });
+}
+
+function agentFields(name: string): AgentEditableFields {
+  return {
+    name,
+    description: "A custom teammate.",
+    role: "custom",
+    instructions: "Inspect evidence and report clearly.",
+    outputContract: "Return evidence and risks.",
+    icon: "sparkles",
+    color: "#123456",
+    workspaceMode: "read_only",
+    accessCeiling: "ask",
+    runtimeDefaults: null,
+  };
+}
+
+function fakeTask(): TaskRecord {
+  return {
+    id: "task_agent",
+    repoId: "repo_agent",
+    title: "Agent task",
+    checkCommand: "",
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null },
+    runtimeSelection: { mode: "inherit", target: null },
+    accessMode: "full",
+    ownerAgentId: GENERALIST_AGENT_ID,
+    workflowRunId: null,
+    agentSnapshot: null,
+    status: "ready_to_run",
+    ctxInit: "not_needed",
+    branchName: "ctx/task-agent",
+    baseHead: "abc",
+    worktreePath: "/tmp/worktree",
+    createdAt: NOW,
+    updatedAt: NOW,
+    issue: null,
+  };
+}

@@ -6,6 +6,8 @@ import { RuntimeCandidateGenerator } from "./opencode-candidate-generator.js";
 import { ProjectService } from "./project-service.js";
 import { RuntimeRegistry } from "./runtime-registry.js";
 import { TaskRunService } from "./run-service.js";
+import { DesktopStateStore } from "./desktop-state-store.js";
+import { AgentService } from "./agent-service.js";
 import {
   LocalSpeechService,
   KokoroSpeechProvider,
@@ -18,6 +20,7 @@ let unregisterIpc: (() => void) | null = null;
 let quittingAfterCleanup = false;
 const runtimeRegistry = new RuntimeRegistry();
 let projectService: ProjectService | null = null;
+let agentService: AgentService | null = null;
 let runService: TaskRunService | null = null;
 let speechService: LocalSpeechService | null = null;
 
@@ -78,12 +81,16 @@ app.whenReady().then(async () => {
       && details.mediaTypes.every((mediaType) => mediaType === "audio");
     callback(permission === "media" && audioOnly && isTrustedRenderer(webContents.getURL()));
   });
+  const stateRoot = path.join(app.getPath("userData"), "ctx-desktop-v0");
+  const stateStore = new DesktopStateStore({ stateRoot });
+  agentService = new AgentService(stateStore);
   projectService = new ProjectService({
-    stateRoot: path.join(app.getPath("userData"), "ctx-desktop-v0"),
+    stateRoot,
+    store: stateStore,
     candidateGenerator: new RuntimeCandidateGenerator((target) => runtimeRegistry.createService(target)),
   });
   await projectService.recoverTransientTasksAfterRestart();
-  runService = new TaskRunService(projectService, runtimeRegistry);
+  runService = new TaskRunService(projectService, runtimeRegistry, agentService);
   const workerSpeechProvider = new TransformersJsSpeechProvider({
     workerPath: path.join(__dirname, "speech-worker.js"),
     cacheDir: path.join(app.getPath("userData"), "speech-models"),
@@ -95,7 +102,7 @@ app.whenReady().then(async () => {
     transcriptionProvider,
     new KokoroSpeechProvider(workerSpeechProvider),
   );
-  unregisterIpc = registerDesktopIpc(projectService, runService, speechService);
+  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService);
   await createWindow();
 
   app.on("activate", () => {

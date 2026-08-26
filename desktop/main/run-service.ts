@@ -1,5 +1,4 @@
 import {
-  defaultRuntimeTarget,
   runtimeTargetKey,
   type AgentRuntimeEvent,
   type AgentRuntimeFactory,
@@ -7,6 +6,8 @@ import {
   type AgentRuntimeService,
 } from "./agent-runtime.js";
 import { ProjectService } from "./project-service.js";
+import { AgentService } from "./agent-service.js";
+import { AgentPromptBuilder } from "./agent-prompt-builder.js";
 import type {
   DeliveryReceipt,
   DeliveryReview,
@@ -19,6 +20,7 @@ import type {
   TaskRunEvent,
   TaskRunResult,
   UpdateTaskRuntimeTargetInput,
+  UpdateTaskRuntimeSelectionInput,
 } from "../shared/ipc.js";
 
 interface ActiveRun {
@@ -36,11 +38,16 @@ export class TaskRunService {
   private active: ActiveRun | null = null;
   private readonly listeners = new Set<(event: TaskRunEvent) => void>();
   private readonly modelCatalogRequests = new Map<string, Promise<RuntimeModelCatalog>>();
+  private readonly agentService: AgentService;
+  private readonly promptBuilder = new AgentPromptBuilder();
 
   constructor(
     private readonly projectService: ProjectService,
     private readonly runtimeFactory: AgentRuntimeFactory,
-  ) {}
+    agentService?: AgentService,
+  ) {
+    this.agentService = agentService ?? new AgentService(projectService.getStateStore());
+  }
 
   subscribe(listener: (event: TaskRunEvent) => void): () => void {
     this.listeners.add(listener);
@@ -92,7 +99,10 @@ export class TaskRunService {
       throw new Error(`Task must be ready_to_run or needs_attention before starting an agent; found ${task.status}.`);
     }
     const briefing = await this.projectService.buildTaskBriefing(taskId);
-    const target = task.runtimeTarget ?? defaultRuntimeTarget();
+    const inventory = await this.runtimeFactory.inspectAll();
+    const prepared = await this.agentService.prepareTaskRun(taskId, inventory);
+    const target = prepared.runtimeTarget;
+    const prompt = this.promptBuilder.build({ task: prepared.task, briefing, agent: prepared.snapshot });
     const service = this.runtimeFactory.createService(target);
     const active: ActiveRun = {
       taskId,
@@ -113,14 +123,15 @@ export class TaskRunService {
       await service.start({
         cwd: task.worktreePath,
         mode: "implementation",
-        accessMode: task.accessMode ?? "ask",
+        accessMode: prepared.effectiveAccessMode,
+        workspaceMode: prepared.snapshot.workspaceMode,
         target,
       });
       const sessionId = await service.createSession(task.title.split(/\r?\n/, 1)[0]?.slice(0, 120) || "ctx task");
       active.sessionId = sessionId;
       const updated = await this.projectService.setTaskStatus(taskId, "running");
-      this.emit({ taskId, kind: "status", status: "running", message: `${runtimeLabel(target)} implementation session started.` });
-      await service.prompt(sessionId, briefing.prompt, undefined, active.target.model ?? undefined);
+      this.emit({ taskId, kind: "status", status: "running", message: `${prepared.snapshot.name} started with ${runtimeLabel(target)}.` });
+      await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined);
       return { task: updated, sessionId };
     } catch (error) {
       await this.failActiveTask(taskId, error);
@@ -154,6 +165,17 @@ export class TaskRunService {
     const updated = await this.projectService.setTaskRuntimeTarget(input.taskId, input.runtimeTarget);
     if (active) active.target = input.runtimeTarget;
     return updated;
+  }
+
+  async updateTaskRuntimeSelection(input: UpdateTaskRuntimeSelectionInput): Promise<TaskRecord> {
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.status === "accepted" || task.status === "abandoned") {
+      throw new Error(`Task is ${task.status} and its runtime can no longer be changed.`);
+    }
+    if (this.active?.taskId === input.taskId) {
+      throw new Error("Runtime inheritance cannot be changed after an Agent session has started.");
+    }
+    return this.projectService.setTaskRuntimeSelection(input.taskId, input.runtimeSelection);
   }
 
   async respondPermission(input: TaskPermissionResponseInput): Promise<boolean> {
@@ -280,7 +302,7 @@ export class TaskRunService {
           status: "delivery_review",
           message: review.impacts.length > 0
             ? `${review.changedFiles.length} file(s) changed. ${review.impacts.length} ctx item(s) may need attention.`
-            : `${review.changedFiles.length} file(s) changed. No ctx memory was affected.`,
+            : `${review.changedFiles.length} file(s) changed. No accepted Context claim was affected.`,
         });
       } catch (error) {
         if (active?.stopping) return;

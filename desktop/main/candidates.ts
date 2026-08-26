@@ -536,7 +536,7 @@ export function renderMemorySynthesisPrompt(
     "Return strict JSON only:",
     '{"candidates":[{"claim":"atomic statement","why":"why this matters","risk":"risk if violated","type":"decision|constraint|architecture_fact","policy":"advisory","evidence":{"path":"repo-relative path","line_start":1,"line_end":1,"quote":"exact line text or exact multi-line text","file_sha256":"sha256:..."}}]}',
     "Rules:",
-    "- Return 0 candidates when the overview and answers do not support durable project memory.",
+    "- Return 0 candidates when the overview and answers do not support durable project Context.",
     "- Prefer intent, invariants, architectural boundaries, and counterintuitive decisions.",
     "- Omit implementation facts a coding agent can cheaply rediscover.",
     "- Do not invent paths, ranges, quotes, policies, dependencies, or edges.",

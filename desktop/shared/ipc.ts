@@ -12,7 +12,14 @@ export const DESKTOP_IPC = {
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
   updateTaskRuntimeTarget: "ctx-desktop:task:update-runtime-target",
+  updateTaskRuntimeSelection: "ctx-desktop:task:update-runtime-selection",
   updateTaskAccessMode: "ctx-desktop:task:update-access-mode",
+  listAgents: "ctx-desktop:agent:list",
+  getAgentPreferences: "ctx-desktop:agent:get-preferences",
+  createAgent: "ctx-desktop:agent:create",
+  updateAgent: "ctx-desktop:agent:update",
+  archiveAgent: "ctx-desktop:agent:archive",
+  setDefaultAgent: "ctx-desktop:agent:set-default",
   discoverProjectSources: "ctx-desktop:project:discover-sources",
   startProjectMemoryInterview: "ctx-desktop:project:start-memory-interview",
   answerProjectMemoryInterview: "ctx-desktop:project:answer-memory-interview",
@@ -150,7 +157,14 @@ export interface DesktopApi {
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
   updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord>;
+  updateTaskRuntimeSelection(input: UpdateTaskRuntimeSelectionInput): Promise<TaskRecord>;
   updateTaskAccessMode(input: UpdateTaskAccessModeInput): Promise<TaskRecord>;
+  listAgents(): Promise<AgentDefinition[]>;
+  getAgentPreferences(): Promise<AgentPreferences>;
+  createAgent(input: CreateAgentInput): Promise<AgentDefinition>;
+  updateAgent(input: UpdateAgentInput): Promise<AgentDefinition>;
+  archiveAgent(agentId: string): Promise<AgentDefinition>;
+  setDefaultAgent(agentId: string): Promise<AgentPreferences>;
   discoverProjectSources(repoId: string): Promise<SourceInventory>;
   startProjectMemoryInterview(input: StartProjectMemoryInterviewInput): Promise<MemoryInterview>;
   answerProjectMemoryInterview(input: AnswerProjectMemoryInterviewInput): Promise<MemoryInterview>;
@@ -208,6 +222,72 @@ export type TaskStatus =
 export type CtxInitState = "not_needed" | "pending" | "initialized";
 export type TaskAccessMode = "ask" | "auto" | "full";
 
+export type AgentStatus = "active" | "archived";
+export type AgentWorkspaceMode = "read_only" | "read_write";
+export type AgentRole = "generalist" | "builder" | "reviewer" | "qa" | "custom";
+
+export interface AgentDefinition {
+  id: string;
+  name: string;
+  description: string;
+  role: AgentRole;
+  instructions: string;
+  outputContract: string;
+  icon: string;
+  color: string;
+  status: AgentStatus;
+  workspaceMode: AgentWorkspaceMode;
+  accessCeiling: TaskAccessMode;
+  runtimeDefaults: RuntimeTarget | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentSnapshot {
+  agentId: string;
+  name: string;
+  role: AgentRole;
+  instructions: string;
+  outputContract: string;
+  workspaceMode: AgentWorkspaceMode;
+  accessCeiling: TaskAccessMode;
+  continuity: Array<{
+    id: string;
+    kind: "collaboration_preference" | "working_pattern" | "role_lesson";
+    text: string;
+  }>;
+  capturedAt: string;
+}
+
+export interface AgentPreferences {
+  defaultAgentId: string;
+  defaultWorkflowId: string | null;
+}
+
+export interface AgentEditableFields {
+  name: string;
+  description: string;
+  role: AgentRole;
+  instructions: string;
+  outputContract: string;
+  icon: string;
+  color: string;
+  workspaceMode: AgentWorkspaceMode;
+  accessCeiling: TaskAccessMode;
+  runtimeDefaults: RuntimeTarget | null;
+}
+
+export type CreateAgentInput = AgentEditableFields;
+
+export interface UpdateAgentInput extends AgentEditableFields {
+  id: string;
+}
+
+export interface RuntimeSelection {
+  mode: "inherit" | "override";
+  target: RuntimeTarget | null;
+}
+
 export interface ProjectPreflight {
   repoId: string;
   repoRoot: string;
@@ -239,9 +319,13 @@ export interface TaskRecord {
   title: string;
   checkCommand: string;
   runtimeTarget?: RuntimeTarget;
+  runtimeSelection: RuntimeSelection;
   /** Legacy state read during the schema-one migration. */
   model?: OpenCodeModelRef | null;
   accessMode?: TaskAccessMode;
+  ownerAgentId: string;
+  workflowRunId: string | null;
+  agentSnapshot: AgentSnapshot | null;
   status: TaskStatus;
   ctxInit: CtxInitState;
   branchName: string;
@@ -258,11 +342,17 @@ export interface CreateTaskInput {
   checkCommand?: string;
   runtimeTarget?: RuntimeTarget;
   accessMode?: TaskAccessMode;
+  ownerAgentId?: string;
 }
 
 export interface UpdateTaskRuntimeTargetInput {
   taskId: string;
   runtimeTarget: RuntimeTarget;
+}
+
+export interface UpdateTaskRuntimeSelectionInput {
+  taskId: string;
+  runtimeSelection: RuntimeSelection;
 }
 
 export interface UpdateTaskAccessModeInput {

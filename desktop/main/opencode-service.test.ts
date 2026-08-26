@@ -332,6 +332,24 @@ test("maps auto and full conversation access to OpenCode permissions", async () 
   await full.service.stop();
 });
 
+test("read-only Agent workspace policy disables edits, shell, and subagents", async () => {
+  const readOnly = createHarness();
+  await readOnly.service.start({
+    cwd: process.cwd(),
+    mode: "implementation",
+    accessMode: "full",
+    workspaceMode: "read_only",
+  });
+  const config = JSON.parse(String(readOnly.spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
+  assert.equal(config.permission.edit, undefined);
+  assert.equal(config.permission.bash, undefined);
+  assert.equal(config.tools.edit, false);
+  assert.equal(config.tools.bash, false);
+  assert.equal(config.tools.task, false);
+  assert.equal(config.permission.read, "allow");
+  await readOnly.service.stop();
+});
+
 test("candidate mode denies mutating and broad-access permissions", async () => {
   const { service, spawns } = createHarness();
 

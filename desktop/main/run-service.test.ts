@@ -10,10 +10,11 @@ import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.j
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
+import { AgentService } from "./agent-service.js";
 
 class FakeOpenCodeRun {
   starts: StartOptions[] = [];
-  prompts: Array<{ sessionId: string; prompt: string; model?: OpenCodeModelRef }> = [];
+  prompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef }> = [];
   replies: Array<{ requestId: string; reply: string }> = [];
   aborts: string[] = [];
   stopped = false;
@@ -33,8 +34,8 @@ class FakeOpenCodeRun {
     return "session-run";
   }
 
-  async prompt(sessionId: string, prompt: string, _system?: string, model?: OpenCodeModelRef): Promise<void> {
-    this.prompts.push({ sessionId, prompt, ...(model ? { model } : {}) });
+  async prompt(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void> {
+    this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}) });
   }
 
   async respondPermission(_sessionId: string, requestId: string, reply: "once" | "reject"): Promise<boolean> {
@@ -65,7 +66,17 @@ const DEFAULT_TARGET: RuntimeTarget = {
 
 function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
   return {
-    inspectAll: async () => ({ runtimes: [] }),
+    inspectAll: async () => ({ runtimes: [{
+      id: "opencode",
+      label: "OpenCode",
+      installed: true,
+      compatible: true,
+      expectedVersion: "1.17.15",
+      binaryPath: "/fake/opencode",
+      version: "1.17.15",
+      issue: null,
+      profiles: [{ id: "", label: "Default", isDefault: true }],
+    }] }),
     createService: () => create() as unknown as AgentRuntimeService,
   };
 }
@@ -91,9 +102,11 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   const result = await runService.runTask(task.id);
 
   assert.equal(result.sessionId, "session-run");
-  assert.deepEqual(fake.starts, [{ cwd: task.worktreePath, mode: "implementation", accessMode: "auto", target: task.runtimeTarget }]);
+  assert.deepEqual(fake.starts, [{ cwd: task.worktreePath, mode: "implementation", accessMode: "auto", workspaceMode: "read_write", target: task.runtimeTarget }]);
   assert.equal(fake.prompts[0]?.sessionId, "session-run");
   assert.equal(fake.prompts[0]?.prompt.includes("Accepted ctx claims"), true);
+  assert.equal(fake.prompts[0]?.system?.includes("Name: Generalist"), true);
+  assert.equal(fake.prompts[0]?.prompt.includes("Required output contract"), true);
   assert.deepEqual(fake.prompts[0]?.model, { providerId: "openai", modelId: "gpt-5" });
   assert.equal((await projectService.getTask(task.id)).status, "running");
 
@@ -306,7 +319,11 @@ test("TaskRunService stop aborts an in-flight delivery review check", async () =
   const task = fakeTask("checking-task", "ready_to_run");
   const projectService = new AbortableProjectService(task);
   const fake = new FakeOpenCodeRun();
-  const runService = new TaskRunService(projectService as unknown as ProjectService, fakeRuntimeFactory(() => fake));
+  const runService = new TaskRunService(
+    projectService as unknown as ProjectService,
+    fakeRuntimeFactory(() => fake),
+    fakeAgentService(task),
+  );
 
   await runService.runTask(task.id);
   fake.emit({ kind: "idle", sessionId: "session-run" });
@@ -359,6 +376,45 @@ class AbortableProjectService {
   }
 }
 
+function fakeAgentService(task: TaskRecord): AgentService {
+  const target: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
+  const snapshot = {
+    agentId: "agent_generalist",
+    name: "Generalist",
+    role: "generalist" as const,
+    instructions: "Work carefully.",
+    outputContract: "Return results.",
+    workspaceMode: "read_write" as const,
+    accessCeiling: "full" as const,
+    continuity: [],
+    capturedAt: new Date().toISOString(),
+  };
+  return {
+    prepareTaskRun: async () => ({
+      task: { ...task, runtimeTarget: target, agentSnapshot: snapshot },
+      agent: {
+        id: snapshot.agentId,
+        name: snapshot.name,
+        description: "",
+        role: snapshot.role,
+        instructions: snapshot.instructions,
+        outputContract: snapshot.outputContract,
+        icon: "sparkles",
+        color: "#5b6ee1",
+        status: "active" as const,
+        workspaceMode: snapshot.workspaceMode,
+        accessCeiling: snapshot.accessCeiling,
+        runtimeDefaults: null,
+        createdAt: snapshot.capturedAt,
+        updatedAt: snapshot.capturedAt,
+      },
+      snapshot,
+      runtimeTarget: target,
+      effectiveAccessMode: "ask" as const,
+    }),
+  } as unknown as AgentService;
+}
+
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-run-repo-"));
   git(repo, "init");
@@ -375,6 +431,10 @@ function fakeTask(id: string, status: TaskRecord["status"]): TaskRecord {
     repoId: "repo_fake",
     title: "Fake task",
     checkCommand: "",
+    runtimeSelection: { mode: "inherit", target: null },
+    ownerAgentId: "agent_generalist",
+    workflowRunId: null,
+    agentSnapshot: null,
     status,
     ctxInit: "initialized",
     branchName: "ctx/task-fake",

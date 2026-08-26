@@ -10,6 +10,8 @@ import type { ContextClaim } from "../../src/types.js";
 import type { CandidateDraft } from "../shared/ipc.js";
 import { discoverHighSignalSources, readInventorySourceContents } from "./candidates.js";
 import { ProjectService, type ProjectServiceOptions } from "./project-service.js";
+import { DesktopStateStore } from "./desktop-state-store.js";
+import { AgentService } from "./agent-service.js";
 
 function makeRepo(prefix = "ctx-desktop-repo-"): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -172,6 +174,23 @@ test("creates an app-local worktree from the exact primary HEAD", async () => {
   assert.ok(task.worktreePath.includes("worktrees"));
   assert.equal(readFileSync(path.join(task.worktreePath, "README.md"), "utf8"), "# repo\n");
   assert.equal(gitStatus(repo), primaryStatusBefore);
+});
+
+test("the default Agent applies only when a task is created", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-agent-owner-state-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date("2026-08-26T08:00:00.000Z") });
+  const agents = new AgentService(store);
+  const service = new ProjectService({ stateRoot, store, idGenerator: deterministicIdsForOwnership() });
+  const preflight = await service.selectRepository(repo);
+  await agents.setDefaultAgent("agent_builder");
+
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Builder-owned task" });
+  await agents.setDefaultAgent("agent_reviewer");
+
+  assert.equal(task.ownerAgentId, "agent_builder");
+  assert.equal((await service.getTask(task.id)).ownerAgentId, "agent_builder");
+  assert.equal((await agents.getPreferences()).defaultAgentId, "agent_reviewer");
 });
 
 test("previews and confirms ctx init only inside the task worktree", async () => {
@@ -1160,5 +1179,13 @@ function validDraft(source: string): CandidateDraft {
       quote: "Never auto-verify claims.",
       fileSha256: sha256Text(source),
     },
+  };
+}
+
+function deterministicIdsForOwnership(): () => string {
+  let counter = 0;
+  return () => {
+    counter += 1;
+    return `owner${counter}`;
   };
 }

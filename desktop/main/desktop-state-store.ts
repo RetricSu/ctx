@@ -1,0 +1,439 @@
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  AgentDefinition,
+  AgentPreferences,
+  CandidateRecord,
+  DeliveryReceipt,
+  DeliveryReview,
+  ProjectPreflight,
+  RuntimeTarget,
+  TaskBriefing,
+  TaskRecord,
+} from "../shared/ipc.js";
+import { defaultRuntimeTarget } from "./agent-runtime.js";
+
+export const DESKTOP_STATE_SCHEMA_VERSION = 2;
+export const GENERALIST_AGENT_ID = "agent_generalist";
+
+export interface ProjectRecord {
+  id: string;
+  repoRoot: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  lastPreflight: ProjectPreflight;
+}
+
+export interface DesktopStateV2 {
+  schemaVersion: 2;
+  repos: Record<string, ProjectRecord>;
+  tasks: Record<string, TaskRecord>;
+  candidates: Record<string, CandidateRecord>;
+  briefings: Record<string, TaskBriefing>;
+  deliveryReviews: Record<string, DeliveryReview>;
+  deliveryReceipts: Record<string, DeliveryReceipt>;
+  agents: Record<string, AgentDefinition>;
+  agentContinuity: Record<string, unknown>;
+  workflows: Record<string, unknown>;
+  workflowRuns: Record<string, unknown>;
+  agentRuns: Record<string, unknown>;
+  handoffs: Record<string, unknown>;
+  preferences: AgentPreferences;
+}
+
+export interface DesktopStateStoreOptions {
+  stateRoot: string;
+  now?: () => Date;
+  writeFile?: typeof writeFile;
+  rename?: typeof rename;
+}
+
+export class DesktopStateStore {
+  readonly stateRoot: string;
+  readonly statePath: string;
+  private readonly now: () => Date;
+  private readonly writeFileImpl: typeof writeFile;
+  private readonly renameImpl: typeof rename;
+  private readonly baselines = new WeakMap<object, DesktopStateV2>();
+  private tail: Promise<void> = Promise.resolve();
+
+  constructor(options: DesktopStateStoreOptions) {
+    this.stateRoot = options.stateRoot;
+    this.statePath = path.join(options.stateRoot, "desktop-state.json");
+    this.now = options.now ?? (() => new Date());
+    this.writeFileImpl = options.writeFile ?? writeFile;
+    this.renameImpl = options.rename ?? rename;
+  }
+
+  read(): Promise<DesktopStateV2> {
+    return this.serialized(async () => {
+      const { state, needsWrite } = await this.load();
+      if (needsWrite) await this.write(state);
+      const snapshot = structuredClone(state);
+      this.baselines.set(snapshot, structuredClone(state));
+      return snapshot;
+    });
+  }
+
+  update<T>(mutator: (state: DesktopStateV2) => T | Promise<T>): Promise<T> {
+    return this.serialized(async () => {
+      const { state } = await this.load();
+      const draft = structuredClone(state);
+      const result = await mutator(draft);
+      assertDesktopStateV2(draft);
+      await this.write(draft);
+      return result;
+    });
+  }
+
+  /**
+   * Commits only fields changed since read(). This compatibility bridge lets the
+   * existing ProjectService keep its load/mutate/save shape while other services
+   * use update(), without a stale snapshot overwriting concurrent mutations.
+   */
+  commit(state: DesktopStateV2): Promise<void> {
+    const baseline = this.baselines.get(state);
+    if (!baseline) throw new Error("Desktop state must be read from this store before it can be committed.");
+    return this.serialized(async () => {
+      const { state: current } = await this.load();
+      const merged = mergeChangedFields(baseline, state, current) as DesktopStateV2;
+      assertDesktopStateV2(merged);
+      await this.write(merged);
+      replaceObjectContents(state as unknown as Record<string, unknown>, structuredClone(merged) as unknown as Record<string, unknown>);
+      this.baselines.set(state, structuredClone(merged));
+    });
+  }
+
+  private serialized<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(operation, operation);
+    this.tail = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  private async load(): Promise<{ state: DesktopStateV2; needsWrite: boolean }> {
+    await mkdir(this.stateRoot, { recursive: true });
+    try {
+      const raw = JSON.parse(await readFile(this.statePath, "utf8")) as unknown;
+      if (isRecord(raw) && raw.schemaVersion === DESKTOP_STATE_SCHEMA_VERSION) {
+        assertDesktopStateV2(raw);
+        return { state: structuredClone(raw), needsWrite: false };
+      }
+      const migrated = migrateDesktopState(raw, this.now().toISOString());
+      assertDesktopStateV2(migrated);
+      return { state: migrated, needsWrite: true };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      const state = emptyDesktopState(this.now().toISOString());
+      assertDesktopStateV2(state);
+      return { state, needsWrite: true };
+    }
+  }
+
+  private async write(state: DesktopStateV2): Promise<void> {
+    await mkdir(this.stateRoot, { recursive: true });
+    const sorted = sortDesktopState(state);
+    assertDesktopStateV2(sorted);
+    const temporary = `${this.statePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    try {
+      await this.writeFileImpl(temporary, `${JSON.stringify(sorted, null, 2)}\n`, "utf8");
+      await this.renameImpl(temporary, this.statePath);
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+}
+
+export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
+  const definitions: AgentDefinition[] = [
+    {
+      id: GENERALIST_AGENT_ID,
+      name: "Generalist",
+      description: "A flexible collaborator for planning, implementation, and everyday repository work.",
+      role: "generalist",
+      instructions: "Work as a pragmatic generalist. Inspect current evidence, keep changes scoped, and surface uncertainty clearly.",
+      outputContract: "Return a concise summary of the work, changed files, checks run, and any unresolved risks.",
+      icon: "sparkles",
+      color: "#5b6ee1",
+      status: "active",
+      workspaceMode: "read_write",
+      accessCeiling: "full",
+      runtimeDefaults: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "agent_builder",
+      name: "Builder",
+      description: "Implementation-focused teammate for making bounded, verified code changes.",
+      role: "builder",
+      instructions: "Implement the requested outcome against current repository evidence. Prefer focused changes and verify them proportionally.",
+      outputContract: "Return the implementation result, exact changed files, checks run, and remaining delivery risks.",
+      icon: "hammer",
+      color: "#e07a3f",
+      status: "active",
+      workspaceMode: "read_write",
+      accessCeiling: "full",
+      runtimeDefaults: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "agent_reviewer",
+      name: "Reviewer",
+      description: "Independent reviewer focused on correctness, regressions, and Context alignment.",
+      role: "reviewer",
+      instructions: "Review independently from exact repository evidence. Do not modify the worktree or make delivery decisions.",
+      outputContract: "Return prioritized findings with concrete evidence, followed by checks and residual risks.",
+      icon: "search",
+      color: "#8a63d2",
+      status: "active",
+      workspaceMode: "read_only",
+      accessCeiling: "ask",
+      runtimeDefaults: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "agent_qa",
+      name: "QA",
+      description: "Verification-focused teammate for interpreting trusted checks and testing evidence.",
+      role: "qa",
+      instructions: "Evaluate behavior and stored check evidence. Stay read-only and distinguish observed results from assumptions.",
+      outputContract: "Return tested scenarios, observed results, failures, and gaps that still need human attention.",
+      icon: "check",
+      color: "#27856f",
+      status: "active",
+      workspaceMode: "read_only",
+      accessCeiling: "ask",
+      runtimeDefaults: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  return Object.fromEntries(definitions.map((definition) => [definition.id, definition]));
+}
+
+export function emptyDesktopState(now: string): DesktopStateV2 {
+  return {
+    schemaVersion: DESKTOP_STATE_SCHEMA_VERSION,
+    repos: {},
+    tasks: {},
+    candidates: {},
+    briefings: {},
+    deliveryReviews: {},
+    deliveryReceipts: {},
+    agents: seedAgentRoster(now),
+    agentContinuity: {},
+    workflows: {},
+    workflowRuns: {},
+    agentRuns: {},
+    handoffs: {},
+    preferences: { defaultAgentId: GENERALIST_AGENT_ID, defaultWorkflowId: null },
+  };
+}
+
+export function migrateDesktopState(value: unknown, now: string): DesktopStateV2 {
+  if (!isRecord(value) || value.schemaVersion !== 1) {
+    throw new Error("Invalid desktop state.");
+  }
+  for (const key of ["repos", "tasks"] as const) {
+    if (!isRecord(value[key])) throw new Error(`Invalid desktop state ${key}.`);
+  }
+  const agents = seedAgentRoster(now);
+  const rawTasks = value.tasks as Record<string, unknown>;
+  const tasks = Object.fromEntries(Object.entries(rawTasks).map(([id, rawTask]) => {
+    if (!isRecord(rawTask)) throw new Error(`Invalid desktop task: ${id}`);
+    const runtimeTarget = normalizeLegacyRuntimeTarget(rawTask);
+    return [id, {
+      ...rawTask,
+      runtimeTarget,
+      runtimeSelection: { mode: "override", target: runtimeTarget },
+      accessMode: isTaskAccessMode(rawTask.accessMode) ? rawTask.accessMode : "ask",
+      ownerAgentId: GENERALIST_AGENT_ID,
+      workflowRunId: null,
+      agentSnapshot: null,
+    } as unknown as TaskRecord];
+  }));
+  const candidates = isRecord(value.candidates) ? value.candidates : {};
+  const normalizedCandidates = Object.fromEntries(Object.entries(candidates).map(([id, rawCandidate]) => {
+    if (!isRecord(rawCandidate)) throw new Error(`Invalid desktop candidate: ${id}`);
+    const taskId = typeof rawCandidate.taskId === "string" ? rawCandidate.taskId : null;
+    return [id, {
+      ...rawCandidate,
+      repoId: typeof rawCandidate.repoId === "string"
+        ? rawCandidate.repoId
+        : taskId
+          ? tasks[taskId]?.repoId ?? ""
+          : "",
+    } as unknown as CandidateRecord];
+  }));
+  return {
+    schemaVersion: DESKTOP_STATE_SCHEMA_VERSION,
+    repos: value.repos as unknown as Record<string, ProjectRecord>,
+    tasks,
+    candidates: normalizedCandidates,
+    briefings: recordOrEmpty(value.briefings) as unknown as Record<string, TaskBriefing>,
+    deliveryReviews: recordOrEmpty(value.deliveryReviews) as unknown as Record<string, DeliveryReview>,
+    deliveryReceipts: recordOrEmpty(value.deliveryReceipts) as unknown as Record<string, DeliveryReceipt>,
+    agents,
+    agentContinuity: {},
+    workflows: {},
+    workflowRuns: {},
+    agentRuns: {},
+    handoffs: {},
+    preferences: { defaultAgentId: GENERALIST_AGENT_ID, defaultWorkflowId: null },
+  };
+}
+
+export function assertDesktopStateV2(value: unknown): asserts value is DesktopStateV2 {
+  if (!isRecord(value) || value.schemaVersion !== DESKTOP_STATE_SCHEMA_VERSION) {
+    throw new Error("Invalid desktop state schema.");
+  }
+  for (const key of [
+    "repos",
+    "tasks",
+    "candidates",
+    "briefings",
+    "deliveryReviews",
+    "deliveryReceipts",
+    "agents",
+    "agentContinuity",
+    "workflows",
+    "workflowRuns",
+    "agentRuns",
+    "handoffs",
+  ] as const) {
+    if (!isRecord(value[key])) throw new Error(`Invalid desktop state ${key}.`);
+  }
+  if (!isRecord(value.preferences) || typeof value.preferences.defaultAgentId !== "string") {
+    throw new Error("Invalid desktop Agent preferences.");
+  }
+  if (value.preferences.defaultWorkflowId !== null && typeof value.preferences.defaultWorkflowId !== "string") {
+    throw new Error("Invalid default workflow preference.");
+  }
+  const agents = value.agents as Record<string, unknown>;
+  const activeAgents = Object.values(agents).filter((agent) => isAgentDefinition(agent) && agent.status === "active");
+  if (activeAgents.length === 0) throw new Error("Desktop state must contain at least one active Agent.");
+  const defaultAgent = agents[value.preferences.defaultAgentId];
+  if (!isAgentDefinition(defaultAgent) || defaultAgent.status !== "active") {
+    throw new Error("The default Agent must reference an active Agent.");
+  }
+  for (const [id, rawAgent] of Object.entries(agents)) {
+    if (!isAgentDefinition(rawAgent) || rawAgent.id !== id) throw new Error(`Invalid Agent definition: ${id}`);
+  }
+  for (const [id, rawTask] of Object.entries(value.tasks as Record<string, unknown>)) {
+    if (!isRecord(rawTask) || typeof rawTask.ownerAgentId !== "string" || !agents[rawTask.ownerAgentId]) {
+      throw new Error(`Task ${id} references an unknown Agent.`);
+    }
+    if (!isRuntimeSelection(rawTask.runtimeSelection)) throw new Error(`Task ${id} has an invalid runtime selection.`);
+    if (rawTask.workflowRunId !== null && typeof rawTask.workflowRunId !== "string") {
+      throw new Error(`Task ${id} has an invalid workflow run reference.`);
+    }
+  }
+}
+
+function sortDesktopState(state: DesktopStateV2): DesktopStateV2 {
+  const sort = <T>(records: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(records).sort(([left], [right]) => left.localeCompare(right)));
+  return {
+    schemaVersion: DESKTOP_STATE_SCHEMA_VERSION,
+    repos: sort(state.repos),
+    tasks: sort(state.tasks),
+    candidates: sort(state.candidates),
+    briefings: sort(state.briefings),
+    deliveryReviews: sort(state.deliveryReviews),
+    deliveryReceipts: sort(state.deliveryReceipts),
+    agents: sort(state.agents),
+    agentContinuity: sort(state.agentContinuity),
+    workflows: sort(state.workflows),
+    workflowRuns: sort(state.workflowRuns),
+    agentRuns: sort(state.agentRuns),
+    handoffs: sort(state.handoffs),
+    preferences: { ...state.preferences },
+  };
+}
+
+function normalizeLegacyRuntimeTarget(task: Record<string, unknown>): RuntimeTarget {
+  if (isRuntimeTarget(task.runtimeTarget)) return structuredClone(task.runtimeTarget);
+  const target = defaultRuntimeTarget();
+  if (isRecord(task.model) && typeof task.model.providerId === "string" && typeof task.model.modelId === "string") {
+    target.model = { providerId: task.model.providerId, modelId: task.model.modelId };
+  }
+  return target;
+}
+
+function isAgentDefinition(value: unknown): value is AgentDefinition {
+  if (!isRecord(value)) return false;
+  return typeof value.id === "string"
+    && typeof value.name === "string"
+    && typeof value.description === "string"
+    && ["generalist", "builder", "reviewer", "qa", "custom"].includes(String(value.role))
+    && typeof value.instructions === "string"
+    && typeof value.outputContract === "string"
+    && typeof value.icon === "string"
+    && typeof value.color === "string"
+    && (value.status === "active" || value.status === "archived")
+    && (value.workspaceMode === "read_only" || value.workspaceMode === "read_write")
+    && isTaskAccessMode(value.accessCeiling)
+    && (value.runtimeDefaults === null || isRuntimeTarget(value.runtimeDefaults))
+    && typeof value.createdAt === "string"
+    && typeof value.updatedAt === "string";
+}
+
+function isRuntimeSelection(value: unknown): boolean {
+  if (!isRecord(value) || (value.mode !== "inherit" && value.mode !== "override")) return false;
+  return value.mode === "inherit" ? value.target === null : isRuntimeTarget(value.target);
+}
+
+function isRuntimeTarget(value: unknown): value is RuntimeTarget {
+  if (!isRecord(value) || (value.runtimeId !== "opencode" && value.runtimeId !== "codex")) return false;
+  if (value.profileId !== null && typeof value.profileId !== "string") return false;
+  if (value.reasoningEffort !== null && typeof value.reasoningEffort !== "string") return false;
+  return value.model === null || (isRecord(value.model)
+    && (value.model.providerId === null || typeof value.model.providerId === "string")
+    && typeof value.model.modelId === "string");
+}
+
+function isTaskAccessMode(value: unknown): value is "ask" | "auto" | "full" {
+  return value === "ask" || value === "auto" || value === "full";
+}
+
+function recordOrEmpty(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function mergeChangedFields(base: unknown, next: unknown, current: unknown): unknown {
+  if (isDeepStrictEqual(base, next)) return structuredClone(current);
+  if (isRecord(base) && isRecord(next)) {
+    const output: Record<string, unknown> = isRecord(current) ? structuredClone(current) : {};
+    const keys = new Set([...Object.keys(base), ...Object.keys(next)]);
+    for (const key of keys) {
+      if (!(key in next)) {
+        delete output[key];
+        continue;
+      }
+      if (!(key in base)) {
+        output[key] = structuredClone(next[key]);
+        continue;
+      }
+      output[key] = mergeChangedFields(base[key], next[key], isRecord(current) ? current[key] : undefined);
+    }
+    return output;
+  }
+  return structuredClone(next);
+}
+
+function replaceObjectContents(target: Record<string, unknown>, source: Record<string, unknown>): void {
+  for (const key of Object.keys(target)) {
+    if (!(key in source)) delete target[key];
+  }
+  Object.assign(target, source);
+}

@@ -14,6 +14,9 @@ import {
   X,
 } from "lucide-react";
 import type {
+  AgentDefinition,
+  AgentEditableFields,
+  AgentPreferences,
   CandidateRecord,
   DeliveryReview,
   MemoryInterview,
@@ -38,6 +41,7 @@ import {
   ToolEvent,
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
+import { AgentManager } from "./components/AgentManager.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import {
@@ -74,11 +78,16 @@ export function App(): ReactElement {
   });
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
+  const [agents, setAgents] = useState<AgentDefinition[]>([]);
+  const [agentPreferences, setAgentPreferences] = useState<AgentPreferences | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [agentManagerOpen, setAgentManagerOpen] = useState(false);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [modelCatalog, setModelCatalog] = useState<RuntimeModelCatalog | null>(null);
   const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [selectedRuntimeTarget, setSelectedRuntimeTarget] = useState<RuntimeTarget>(() => loadRuntimeTarget());
+  const [newTaskRuntimeOverride, setNewTaskRuntimeOverride] = useState(false);
   const [projectView, setProjectView] = useState<"home" | "context">("home");
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
@@ -121,7 +130,15 @@ export function App(): ReactElement {
 
   const activeProject = projects.find((project) => project.repoId === activeRepoId) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
-  const effectiveRuntimeTarget = taskRuntimeTarget(selectedTask) ?? selectedRuntimeTarget;
+  const selectedDraftAgent = agents.find((agent) => agent.id === selectedAgentId && agent.status === "active")
+    ?? agents.find((agent) => agent.id === agentPreferences?.defaultAgentId && agent.status === "active")
+    ?? agents.find((agent) => agent.status === "active")
+    ?? null;
+  const taskAgent = selectedTask ? agents.find((agent) => agent.id === selectedTask.ownerAgentId) ?? null : null;
+  const currentAgent = taskAgent ?? selectedDraftAgent;
+  const inheritedRuntimeTarget = selectedDraftAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
+  const effectiveRuntimeTarget = taskRuntimeTarget(selectedTask)
+    ?? (newTaskRuntimeOverride ? selectedRuntimeTarget : inheritedRuntimeTarget);
   const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
   const activeRunTask = tasks.find((task) => ["running", "needs_permission", "checking", "delivery_review"].includes(task.status)) ?? null;
   const contextReadOnly = Boolean(activeProject && tasks.some((task) => task.repoId === activeProject.repoId
@@ -148,10 +165,20 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++workspaceRequestRef.current;
-    const [nextProjects, nextTasks] = await Promise.all([api.listProjects(), api.listTasks()]);
+    const [nextProjects, nextTasks, nextAgents, nextAgentPreferences] = await Promise.all([
+      api.listProjects(),
+      api.listTasks(),
+      api.listAgents(),
+      api.getAgentPreferences(),
+    ]);
     if (requestId !== workspaceRequestRef.current) return;
     setProjects(nextProjects);
     setTasks(nextTasks);
+    setAgents(nextAgents);
+    setAgentPreferences(nextAgentPreferences);
+    setSelectedAgentId((current) => current && nextAgents.some((agent) => agent.id === current && agent.status === "active")
+      ? current
+      : nextAgentPreferences.defaultAgentId);
     setActiveRepoId((current) => {
       if (current && nextProjects.some((project) => project.repoId === current)) return current;
       const remembered = window.localStorage.getItem(LAST_PROJECT_KEY);
@@ -234,6 +261,53 @@ export function App(): ReactElement {
     setProjectView("home");
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
+
+  const startNewTaskWithAgent = useCallback((agentId: string) => {
+    setSelectedAgentId(agentId);
+    setSelectedTaskId(null);
+    setProjectView("home");
+    setNotice(null);
+  }, []);
+
+  const setDefaultAgent = useCallback(async (agentId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setBusyAction("set-default-agent");
+    setNotice(null);
+    try {
+      const preferences = await api.setDefaultAgent(agentId);
+      setAgentPreferences(preferences);
+      if (!selectedTaskId) setSelectedAgentId(agentId);
+      await refreshWorkspace();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [refreshWorkspace, selectedTaskId]);
+
+  const createAgent = useCallback(async (input: AgentEditableFields) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    const created = await api.createAgent(input);
+    await refreshWorkspace();
+    setSelectedAgentId(created.id);
+  }, [refreshWorkspace]);
+
+  const updateAgent = useCallback(async (input: AgentDefinition) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    const { id, name, description, role, instructions, outputContract, icon, color, workspaceMode, accessCeiling, runtimeDefaults } = input;
+    await api.updateAgent({ id, name, description, role, instructions, outputContract, icon, color, workspaceMode, accessCeiling, runtimeDefaults });
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const archiveAgent = useCallback(async (agentId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    await api.archiveAgent(agentId);
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
 
   const openContext = useCallback((repoId: string) => {
     memoryRequestRef.current += 1;
@@ -364,8 +438,8 @@ export function App(): ReactElement {
       setMemoryStage("candidates");
       await refreshProjectById(interview.repoId);
       setNotice(result.candidates.length > 0
-        ? `${result.candidates.length} project-memory suggestion${result.candidates.length === 1 ? "" : "s"} ready.`
-        : "No durable project memory was suggested. You can start normally.");
+        ? `${result.candidates.length} Context suggestion${result.candidates.length === 1 ? "" : "s"} ready.`
+        : "No durable Context claim was suggested. You can start normally.");
     } catch (error) {
       setMemoryStage("preview");
       setNotice(errorMessage(error));
@@ -484,7 +558,7 @@ export function App(): ReactElement {
     setNotice(null);
     try {
       if (decision === "protect") await api.protectCandidate(candidateId);
-      if (decision === "task") throw new Error("Project kickoff memory cannot be limited to one task.");
+      if (decision === "task") throw new Error("A project kickoff Context candidate cannot be limited to one task.");
       if (decision === "ignore") await api.ignoreCandidate(candidateId);
       await Promise.all([
         loadProjectCandidates(activeProject.repoId),
@@ -529,7 +603,7 @@ export function App(): ReactElement {
 
   const createTask = useCallback(async () => {
     const api = window.ctxDesktop;
-    if (!api || !activeProject || !composerValue.trim()) return;
+    if (!api || !activeProject || !composerValue.trim() || !selectedDraftAgent) return;
     const prompt = composerValue.trim();
     setBusyAction("create-task");
     setNotice(null);
@@ -537,8 +611,9 @@ export function App(): ReactElement {
       const task = await api.createTask({
         repoId: activeProject.repoId,
         title: prompt,
-        runtimeTarget: selectedRuntimeTarget,
+        ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
         accessMode: selectedAccessMode,
+        ownerAgentId: selectedDraftAgent.id,
       });
       setSelectedTaskId(task.id);
       setComposerValue("");
@@ -549,7 +624,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerValue, selectedAccessMode, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerValue, newTaskRuntimeOverride, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -582,6 +657,7 @@ export function App(): ReactElement {
   const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
     if (!selectedTask) {
       setSelectedRuntimeTarget(target);
+      setNewTaskRuntimeOverride(true);
       window.localStorage.setItem(LAST_RUNTIME_TARGET_KEY, JSON.stringify(target));
       return;
     }
@@ -591,6 +667,28 @@ export function App(): ReactElement {
     setNotice(null);
     try {
       const updated = await api.updateTaskRuntimeTarget({ taskId: selectedTask.id, runtimeTarget: target });
+      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [selectedTask]);
+
+  const useInheritedRuntime = useCallback(async () => {
+    if (!selectedTask) {
+      setNewTaskRuntimeOverride(false);
+      return;
+    }
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setBusyAction("inherit-runtime");
+    setNotice(null);
+    try {
+      const updated = await api.updateTaskRuntimeSelection({
+        taskId: selectedTask.id,
+        runtimeSelection: { mode: "inherit", target: null },
+      });
       setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
     } catch (error) {
       setNotice(errorMessage(error));
@@ -905,15 +1003,20 @@ export function App(): ReactElement {
         selectedTaskId={selectedTaskId}
         projectView={projectView}
         runtime={runtime}
+        agents={agents}
+        defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(true)}
-        onNewTask={() => { if (activeRunTask) selectTask(activeRunTask); else { setSelectedTaskId(null); setProjectView("home"); } }}
+        onNewTask={() => { if (activeRunTask) selectTask(activeRunTask); else { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setProjectView("home"); } }}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onSelectTask={selectTask}
         onOpenContext={openContext}
         onOpenCommands={() => setPaletteOpen(true)}
         onInspectRuntime={() => void inspectRuntime()}
+        onStartWithAgent={startNewTaskWithAgent}
+        onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
+        onManageAgents={() => setAgentManagerOpen(true)}
       />
 
       <main className="main-surface">
@@ -976,7 +1079,7 @@ export function App(): ReactElement {
             />
           ) : memoryStage !== "idle" ? (
             <TaskThread
-              task={projectKickoffTask(activeProject, selectedAccessMode, selectedRuntimeTarget)}
+              task={projectKickoffTask(activeProject, selectedAccessMode, selectedRuntimeTarget, selectedDraftAgent?.id ?? agentPreferences?.defaultAgentId ?? "agent_generalist")}
               projectKickoff
               timeline={[]}
               sourceInventory={sourceInventory}
@@ -1037,8 +1140,12 @@ export function App(): ReactElement {
             accessDisabled={busyAction !== null
               || memoryStage !== "idle"
               || Boolean(selectedTask && !["ready_to_run", "needs_attention", "context_review"].includes(selectedTask.status))}
+            agents={agents}
+            agentId={currentAgent?.id ?? null}
+            agentDisabled={Boolean(selectedTask) || busyAction !== null || memoryStage !== "idle"}
             runtimeInventory={runtime.inspection}
             runtimeTarget={effectiveRuntimeTarget}
+            runtimeInherited={selectedTask ? selectedTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
             modelCatalog={modelCatalog}
             runtimeDisabled={modelCatalogState !== "ready"
               || busyAction !== null
@@ -1051,11 +1158,25 @@ export function App(): ReactElement {
             onStop={() => void stopTask()}
             onOpenProject={() => void chooseProject()}
             onAccessModeChange={(mode) => void changeAccessMode(mode)}
+            onAgentChange={setSelectedAgentId}
             onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
+            onUseInheritedRuntime={() => void useInheritedRuntime()}
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
           />
         </div> : null}
       </main>
+
+      <AgentManager
+        open={agentManagerOpen}
+        agents={agents}
+        defaultAgentId={agentPreferences?.defaultAgentId ?? null}
+        runtimeInventory={runtime.inspection}
+        onClose={() => setAgentManagerOpen(false)}
+        onCreate={createAgent}
+        onUpdate={updateAgent}
+        onArchive={archiveAgent}
+        onSetDefault={setDefaultAgent}
+      />
 
       <dialog
         className="command-dialog"
@@ -1311,7 +1432,7 @@ function TaskThread(props: {
       ) : null}
 
       {props.memoryStage === "synthesizing" ? (
-        <ThreadMessage role="system"><p className="thinking-line">Turning the reviewed evidence into memory suggestions…</p></ThreadMessage>
+        <ThreadMessage role="system"><p className="thinking-line">Turning the reviewed evidence into Context suggestions…</p></ThreadMessage>
       ) : null}
 
       {props.busyAction === "run-task" && props.canStartTask ? (
@@ -1339,7 +1460,7 @@ function TaskThread(props: {
         </ThreadMessage>
       ) : props.memoryStage === "candidates" ? (
         <ThreadMessage role="system" icon="success">
-          <p>No durable memory was suggested. That is a valid result.</p>
+          <p>No durable Context claim was suggested. That is a valid result.</p>
           {props.projectKickoff
             ? <div className="message-actions"><button className="button-secondary" type="button" onClick={props.onStartTask}>Back to project</button></div>
             : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
@@ -1354,13 +1475,13 @@ function TaskThread(props: {
 
       {props.deliveryReview ? (
         <ThreadMessage role="system" icon={props.deliveryReview.canAccept ? "success" : "warning"}>
-          <p>{props.deliveryReview.impacts.length > 0 ? "ctx needs a quick look before this task is finished." : `${runtimeName} finished and no protected project memory was affected.`}</p>
+          <p>{props.deliveryReview.impacts.length > 0 ? "Context needs a quick look before this task is finished." : `${runtimeName} finished and no protected project Context was affected.`}</p>
           <div className="result-summary">
             <span><strong>{props.deliveryReview.changedFiles.length}</strong> files changed</span>
             <span><strong>{props.deliveryReview.impacts.length}</strong> ctx impacts</span>
           </div>
           {props.deliveryReview.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
-            <div className="diagnostic-warning"><TriangleAlert size={16} />ctx found an invalid memory record. Ask the agent to fix it.</div>
+            <div className="diagnostic-warning"><TriangleAlert size={16} />ctx found an invalid Context claim. Ask the Agent to fix it.</div>
           ) : null}
           {props.deliveryReview.impacts.length > 0 ? (
             <div className="inline-card-stack">
@@ -1494,7 +1615,7 @@ function loadRuntimeTarget(): RuntimeTarget {
   }
 }
 
-function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, runtimeTarget: RuntimeTarget): TaskRecord {
+function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, runtimeTarget: RuntimeTarget, ownerAgentId: string): TaskRecord {
   const now = new Date().toISOString();
   return {
     id: `project_${project.repoId}`,
@@ -1502,7 +1623,11 @@ function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, r
     title: `Project kickoff for ${project.name}`,
     checkCommand: "",
     runtimeTarget,
+    runtimeSelection: { mode: "override", target: runtimeTarget },
     accessMode,
+    ownerAgentId,
+    workflowRunId: null,
+    agentSnapshot: null,
     status: "ready_to_run",
     ctxInit: project.ctxStatus === "uninitialized" ? "pending" : "not_needed",
     branchName: project.branch ?? "current",

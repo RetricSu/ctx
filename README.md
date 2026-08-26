@@ -20,6 +20,9 @@ agents with ctx are recorded in
 [`docs/agent-team-product-principles.md`](docs/agent-team-product-principles.md).
 They are discussion material rather than accepted project context.
 
+The proposed technical design and bounded implementation milestones are in
+[`docs/agent-team-implementation-design.md`](docs/agent-team-implementation-design.md).
+
 The bounded OpenCode-first Desktop v0 is specified in
 [`docs/desktop-v0-implementation.md`](docs/desktop-v0-implementation.md). It is
 an implementation brief for one repo, one worktree, one task, and one human

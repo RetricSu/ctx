@@ -75,14 +75,14 @@ export function CandidateCard(props: {
       <p className="candidate-risk"><span>Risk</span>{props.candidate.risk}</p>
       {decision === "pending" ? (
         <div className="inline-actions">
-          <button className="button-primary" type="button" onClick={() => props.onDecision("protect")} disabled={props.busy || !props.mutable}>Remember</button>
+          <button className="button-primary" type="button" onClick={() => props.onDecision("protect")} disabled={props.busy || !props.mutable}>Protect claim</button>
           {props.allowTaskDecision !== false ? (
             <button className="button-secondary" type="button" onClick={() => props.onDecision("task")} disabled={props.busy || !props.mutable}>This task only</button>
           ) : null}
           <button className="button-quiet" type="button" onClick={() => props.onDecision("ignore")} disabled={props.busy}>Ignore</button>
         </div>
       ) : (
-        <div className="decision-label"><Check size={15} />{decision === "protected" ? "Remembered across tasks" : decision === "task_only" ? "Using for this task" : "Ignored"}</div>
+        <div className="decision-label"><Check size={15} />{decision === "protected" ? "Protected across tasks" : decision === "task_only" ? "Using for this task" : "Ignored"}</div>
       )}
     </div>
   );
@@ -98,7 +98,7 @@ export function ImpactCard(props: {
     <div className={`inline-card impact-card policy-${props.impact.policy}`}>
       <div className="inline-card-heading">
         <ShieldCheck size={18} />
-        <div><strong>{props.impact.claim ?? "Missing ctx memory"}</strong><small>{props.impact.policy} · {props.impact.claimId}</small></div>
+        <div><strong>{props.impact.claim ?? "Missing Context claim"}</strong><small>{props.impact.policy} · {props.impact.claimId}</small></div>
       </div>
       {props.impact.why ? <p>{props.impact.why}</p> : null}
       <p className="impact-reason">{props.impact.causes.map((cause) => cause.reason).join(" · ")}</p>
