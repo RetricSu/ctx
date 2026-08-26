@@ -1219,7 +1219,7 @@ function TaskThread(props: {
       ) : null}
 
       {props.memoryStage === "discovering" ? (
-        <ThreadMessage role="system"><p className="thinking-line"><i />Finding high-signal project documents…</p></ThreadMessage>
+        <ThreadMessage role="system"><p className="thinking-line">Finding high-signal project documents…</p></ThreadMessage>
       ) : null}
 
       {props.memoryStage !== "idle" && props.sourceInventory ? (
@@ -1245,7 +1245,7 @@ function TaskThread(props: {
       ) : null}
 
       {props.memoryStage === "planning" ? (
-        <ThreadMessage role="assistant"><p className="thinking-line"><i />Preparing a short kickoff outline and the first question…</p></ThreadMessage>
+        <ThreadMessage role="assistant"><p className="thinking-line">Preparing a short kickoff outline and the first question…</p></ThreadMessage>
       ) : null}
 
       {props.memoryInterview ? (
@@ -1307,15 +1307,15 @@ function TaskThread(props: {
       ) : null}
 
       {props.memoryStage === "thinking" ? (
-        <ThreadMessage role="assistant"><p className="thinking-line"><i />Checking whether your answer needs a follow-up…</p></ThreadMessage>
+        <ThreadMessage role="assistant"><p className="thinking-line">Checking whether your answer needs a follow-up…</p></ThreadMessage>
       ) : null}
 
       {props.memoryStage === "synthesizing" ? (
-        <ThreadMessage role="system"><p className="thinking-line"><i />Turning the reviewed evidence into memory suggestions…</p></ThreadMessage>
+        <ThreadMessage role="system"><p className="thinking-line">Turning the reviewed evidence into memory suggestions…</p></ThreadMessage>
       ) : null}
 
       {props.busyAction === "run-task" && props.canStartTask ? (
-        <ThreadMessage role="assistant"><p className="thinking-line"><i />Starting {runtimeName} and connecting this task…</p></ThreadMessage>
+        <ThreadMessage role="assistant"><p className="thinking-line">Starting {runtimeName} and connecting this task…</p></ThreadMessage>
       ) : null}
 
       {props.candidates.length > 0 ? (
@@ -1349,7 +1349,7 @@ function TaskThread(props: {
       {renderTimeline(props)}
 
       {props.task.status === "running" ? (
-        <ThreadMessage role="system"><p className="thinking-line"><i />{runtimeName} is working…</p></ThreadMessage>
+        <ThreadMessage role="system"><p className="thinking-line">{runtimeName} is working…</p></ThreadMessage>
       ) : null}
 
       {props.deliveryReview ? (
@@ -1381,7 +1381,7 @@ function TaskThread(props: {
           </div>
         </ThreadMessage>
       ) : props.task.status === "checking" || props.task.status === "delivery_review" ? (
-        <ThreadMessage role="system"><p className="thinking-line"><i />Summarizing changes and checking ctx…</p></ThreadMessage>
+        <ThreadMessage role="system"><p className="thinking-line">Summarizing changes and checking ctx…</p></ThreadMessage>
       ) : null}
 
       {props.task.status === "accepted" ? (

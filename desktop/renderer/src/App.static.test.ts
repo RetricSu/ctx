@@ -5,6 +5,7 @@ import test from "node:test";
 
 const rendererRoot = path.join(process.cwd(), "desktop", "renderer", "src");
 const appSource = readFileSync(path.join(rendererRoot, "App.tsx"), "utf8");
+const appStyles = readFileSync(path.join(rendererRoot, "app.css"), "utf8");
 const composerSource = readFileSync(path.join(rendererRoot, "components", "Composer.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
@@ -86,6 +87,13 @@ test("permission, stop, and follow-up remain part of the conversation loop", () 
   assert.match(appSource, /api\.sendTaskFollowup/);
   assert.match(appSource, /<PermissionPrompt/);
   assert.match(composerSource, /showStop \? props\.onStop : props\.onSubmit/);
+});
+
+test("in-progress messages animate the text without a separate dot indicator", () => {
+  assert.doesNotMatch(appSource, /className="thinking-line"><i/);
+  assert.match(appStyles, /\.thinking-line[\s\S]*?background-clip: text/);
+  assert.match(appStyles, /animation: thinking-text/);
+  assert.match(appStyles, /prefers-reduced-motion[\s\S]*?\.thinking-line[\s\S]*?-webkit-text-fill-color: currentColor/);
 });
 
 test("task result exposes only change counts and actionable ctx impacts", () => {
