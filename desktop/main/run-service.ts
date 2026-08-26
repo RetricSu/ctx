@@ -264,9 +264,11 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(taskId, event.sessionId)) return;
       const active = this.active?.taskId === taskId ? this.active : null;
       if (active) active.sessionIdle = true;
-      this.emit({ taskId, kind: "idle", sessionId: event.sessionId });
-      this.emit({ taskId, kind: "status", status: "checking", message: "Agent is idle. Summarizing changes and checking ctx." });
       try {
+        await this.projectService.setTaskStatus(taskId, "checking");
+        if (active?.stopping) return;
+        this.emit({ taskId, kind: "idle", sessionId: event.sessionId });
+        this.emit({ taskId, kind: "status", status: "checking", message: "Agent is idle. Summarizing changes and checking ctx." });
         const review = active
           ? await this.reviewActiveRun(active)
           : await this.projectService.runDeliveryReview(taskId);

@@ -149,11 +149,18 @@ test("TaskRunService keeps idle delivery sessions for follow-up and releases the
   const secondFake = new FakeOpenCodeRun();
   const fakes = [firstFake, secondFake];
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fakes.shift()!));
+  const persistedStatusesAtCheckingEvent: Array<Promise<TaskRecord["status"]>> = [];
+  runService.subscribe((event) => {
+    if (event.kind === "status" && event.status === "checking") {
+      persistedStatusesAtCheckingEvent.push(projectService.getTask(event.taskId).then((current) => current.status));
+    }
+  });
 
   await runService.runTask(first.id);
   firstFake.emit({ kind: "idle", sessionId: "session-run" });
   await waitForStatus(projectService, first.id, "delivery_review");
   assert.equal(firstFake.stopped, false);
+  assert.equal(await persistedStatusesAtCheckingEvent[0], "checking");
 
   await assert.rejects(() => runService.runTask(second.id), /one active task|Another OpenCode session/i);
   await runService.sendFollowup({ taskId: first.id, message: "Please fix the review blockers." });

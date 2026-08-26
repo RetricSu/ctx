@@ -935,6 +935,24 @@ test("delivery review blocks acceptance when the saved check command fails", asy
   await assert.rejects(() => service.acceptDelivery(ready.id), /exited 7/);
 });
 
+test("delivery review treats a deliberately uninitialized ctx worktree as empty memory", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "No memory yet", checkCommand: "" });
+
+  assert.equal(task.ctxInit, "pending");
+  assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx")), false);
+
+  const review = await service.runDeliveryReview(task.id);
+
+  assert.deepEqual(review.ctxDiagnostics, []);
+  assert.deepEqual(review.impacts, []);
+  assert.equal(review.canAccept, true);
+  assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx")), false);
+  assert.equal((await service.getTask(task.id)).status, "delivery_review");
+});
+
 test("delivery review reports tracked and untracked changes from the task worktree/base", async () => {
   const repo = makeRepo();
   const service = makeService();

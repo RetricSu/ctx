@@ -828,7 +828,11 @@ export class ProjectService {
       await this.setTaskStatus(taskId, "needs_attention", "Delivery review was cancelled.");
       throw new Error("Delivery review was cancelled.");
     }
-    const snapshot = await collectDeliverySnapshot(task.worktreePath, task.baseHead);
+    const snapshot = await collectDeliverySnapshot(
+      task.worktreePath,
+      task.baseHead,
+      task.ctxInit === "pending",
+    );
     const provisionalDecision = previous?.provisionalDecision ?? null;
     const acceptBlockers = deliveryAcceptBlockers(
       check,
@@ -1644,6 +1648,7 @@ async function listChangedFiles(worktreePath: string, baseHead: string): Promise
 async function collectDeliverySnapshot(
   worktreePath: string,
   baseHead: string,
+  allowMissingCtx: boolean,
 ): Promise<{
   changedFiles: ChangedFileSummary[];
   diffStat: string;
@@ -1659,7 +1664,7 @@ async function collectDeliverySnapshot(
     const diffText = await git(worktreePath, ["diff", "--no-ext-diff", "--no-color", "--find-renames", baseHead, "--"])
       .then(truncateText)
       .catch((error) => String(error));
-    const ctx = await deliveryCtxState(worktreePath);
+    const ctx = await deliveryCtxState(worktreePath, allowMissingCtx);
     const after = await computeWorktreeFingerprint(worktreePath, baseHead);
     if (before === after) {
       return { changedFiles, diffStat, diffText, ctx, fingerprint: after, stable: true };
@@ -1674,13 +1679,19 @@ async function collectDeliverySnapshot(
     diffText: await git(worktreePath, ["diff", "--no-ext-diff", "--no-color", "--find-renames", baseHead, "--"])
       .then(truncateText)
       .catch((error) => String(error)),
-    ctx: await deliveryCtxState(worktreePath),
+    ctx: await deliveryCtxState(worktreePath, allowMissingCtx),
     fingerprint,
     stable: false,
   };
 }
 
-async function deliveryCtxState(worktreePath: string): Promise<{ impacts: DeliveryImpactCard[]; diagnostics: CtxDiagnosticCard[] }> {
+async function deliveryCtxState(
+  worktreePath: string,
+  allowMissingCtx: boolean,
+): Promise<{ impacts: DeliveryImpactCard[]; diagnostics: CtxDiagnosticCard[] }> {
+  if (allowMissingCtx && !fs.existsSync(path.join(worktreePath, ".ctx"))) {
+    return { impacts: [], diagnostics: [] };
+  }
   const state = inspectProject(worktreePath);
   const claimsById = new Map(state.claims.map((loaded) => [loaded.claim.id, loaded.claim]));
   return {

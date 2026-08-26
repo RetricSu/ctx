@@ -41,6 +41,11 @@ import {
 import { Sidebar } from "./components/Sidebar.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
+import {
+  appendLocalMessage,
+  appendRunEvent,
+  type TaskTimelineItem,
+} from "./task-timeline.js";
 
 type RuntimeState =
   | { status: "checking"; inspection: null; message: string }
@@ -48,13 +53,6 @@ type RuntimeState =
   | { status: "blocked"; inspection: RuntimeInventory | null; message: string };
 
 type MemoryStage = "idle" | "discovering" | "preview" | "planning" | "asking" | "thinking" | "synthesizing" | "candidates";
-
-interface LocalMessage {
-  id: string;
-  taskId: string;
-  text: string;
-  afterEventCount: number;
-}
 
 interface CommandItem {
   id: string;
@@ -91,8 +89,7 @@ export function App(): ReactElement {
   const [memoryStage, setMemoryStage] = useState<MemoryStage>("idle");
   const [kickoffVoiceEnabled, setKickoffVoiceEnabled] = useState(false);
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
-  const [runEvents, setRunEvents] = useState<TaskRunEvent[]>([]);
-  const [localMessages, setLocalMessages] = useState<LocalMessage[]>([]);
+  const [taskTimeline, setTaskTimeline] = useState<TaskTimelineItem[]>([]);
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -105,6 +102,8 @@ export function App(): ReactElement {
   const commandInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const memoryRequestRef = useRef(0);
+  const workspaceRequestRef = useRef(0);
+  const timelineIdRef = useRef(0);
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
@@ -128,8 +127,8 @@ export function App(): ReactElement {
   const contextReadOnly = Boolean(activeProject && tasks.some((task) => task.repoId === activeProject.repoId
     && ["running", "needs_permission", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
-  const selectedEvents = selectedTask ? runEvents.filter((event) => event.taskId === selectedTask.id) : [];
-  const selectedLocalMessages = selectedTask ? localMessages.filter((message) => message.taskId === selectedTask.id) : [];
+  const selectedTimeline = selectedTask ? taskTimeline.filter((item) => item.taskId === selectedTask.id) : [];
+  const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
   const canResolveDelivery = selectedTask?.status === "delivery_review";
   const canStopTask = selectedTask
@@ -139,17 +138,18 @@ export function App(): ReactElement {
     ? ["running", "delivery_review"].includes(selectedTask.status)
     : false;
   const repliedPermissionIds = useMemo(() => new Set(
-    selectedEvents
-      .filter((event): event is Extract<TaskRunEvent, { kind: "permission-replied" }> => event.kind === "permission-replied")
-      .map((event) => event.requestId),
-  ), [selectedEvents]);
+    selectedTimeline
+      .flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []),
+  ), [selectedTimeline]);
 
   activeRepoRef.current = activeRepoId;
 
   const refreshWorkspace = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api) return;
+    const requestId = ++workspaceRequestRef.current;
     const [nextProjects, nextTasks] = await Promise.all([api.listProjects(), api.listTasks()]);
+    if (requestId !== workspaceRequestRef.current) return;
     setProjects(nextProjects);
     setTasks(nextTasks);
     setActiveRepoId((current) => {
@@ -510,12 +510,12 @@ export function App(): ReactElement {
       await api.runTask(task.id);
       if (extraInstruction.trim()) {
         const text = extraInstruction.trim();
-        setLocalMessages((current) => [...current, {
-          id: `local-${Date.now()}`,
-          taskId: task.id,
+        setTaskTimeline((current) => appendLocalMessage(
+          current,
+          task.id,
           text,
-          afterEventCount: runEvents.filter((event) => event.taskId === task.id).length,
-        }]);
+          `local-${++timelineIdRef.current}`,
+        ));
         await api.sendTaskFollowup({ taskId: task.id, message: text });
       }
       setComposerValue("");
@@ -525,7 +525,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [refreshWorkspace, runEvents]);
+  }, [refreshWorkspace]);
 
   const createTask = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -563,12 +563,12 @@ export function App(): ReactElement {
     setBusyAction("follow-up");
     setNotice(null);
     setComposerValue("");
-    setLocalMessages((current) => [...current, {
-      id: `local-${Date.now()}`,
-      taskId: selectedTask.id,
+    setTaskTimeline((current) => appendLocalMessage(
+      current,
+      selectedTask.id,
       text,
-      afterEventCount: selectedEvents.length,
-    }]);
+      `local-${++timelineIdRef.current}`,
+    ));
     try {
       await api.sendTaskFollowup({ taskId: selectedTask.id, message: text });
       await refreshWorkspace();
@@ -577,7 +577,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [canSendFollowup, canStartTask, composerValue, refreshWorkspace, selectedEvents.length, selectedTask, startTask]);
+  }, [canSendFollowup, canStartTask, composerValue, refreshWorkspace, selectedTask, startTask]);
 
   const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
     if (!selectedTask) {
@@ -755,8 +755,38 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     return api.onTaskEvent((event) => {
-      setRunEvents((current) => [...current.slice(-260), event]);
-      if (event.kind === "delivery-review") setDeliveryReview(event.review);
+      setTaskTimeline((current) => appendRunEvent(current, event, `run-${++timelineIdRef.current}`));
+      if (event.kind === "status") {
+        setTasks((current) => current.map((task) => task.id === event.taskId ? {
+          ...task,
+          status: event.status,
+          issue: event.status === "needs_attention"
+            ? event.message
+            : event.status === "running" || event.status === "checking"
+              ? null
+              : task.issue,
+          updatedAt: new Date().toISOString(),
+        } : task));
+      }
+      if (event.kind === "permission") {
+        setTasks((current) => current.map((task) => task.id === event.taskId
+          ? { ...task, status: "needs_permission", updatedAt: new Date().toISOString() }
+          : task));
+      }
+      if (event.kind === "permission-replied") {
+        setTasks((current) => current.map((task) => task.id === event.taskId
+          ? { ...task, status: "running", issue: null, updatedAt: new Date().toISOString() }
+          : task));
+      }
+      if (event.kind === "delivery-review") {
+        setDeliveryReview(event.review);
+        setTasks((current) => current.map((task) => task.id === event.taskId ? {
+          ...task,
+          status: "delivery_review",
+          issue: event.review.acceptBlockers.length > 0 ? event.review.acceptBlockers.join(" ") : null,
+          updatedAt: event.review.updatedAt,
+        } : task));
+      }
       if (["status", "permission", "permission-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
       }
@@ -785,7 +815,7 @@ export function App(): ReactElement {
     if (!scroller) return;
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     if (distanceFromBottom < 180) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }));
-  }, [selectedEvents.length, selectedLocalMessages.length, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview]);
+  }, [selectedTimeline.length, selectedTimelineTail, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -912,8 +942,7 @@ export function App(): ReactElement {
             <TaskThread
               task={selectedTask}
               projectKickoff={false}
-              events={selectedEvents}
-              localMessages={selectedLocalMessages}
+              timeline={selectedTimeline}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
               memoryStage={memoryStage}
@@ -949,8 +978,7 @@ export function App(): ReactElement {
             <TaskThread
               task={projectKickoffTask(activeProject, selectedAccessMode, selectedRuntimeTarget)}
               projectKickoff
-              events={[]}
-              localMessages={[]}
+              timeline={[]}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
               memoryStage={memoryStage}
@@ -1145,8 +1173,7 @@ function ProjectHome(props: {
 function TaskThread(props: {
   task: TaskRecord;
   projectKickoff: boolean;
-  events: TaskRunEvent[];
-  localMessages: LocalMessage[];
+  timeline: TaskTimelineItem[];
   sourceInventory: SourceInventory | null;
   memoryInterview: MemoryInterview | null;
   memoryStage: MemoryStage;
@@ -1319,7 +1346,7 @@ function TaskThread(props: {
         </ThreadMessage>
       ) : null}
 
-      {renderRunEvents(props)}
+      {renderTimeline(props)}
 
       {props.task.status === "running" ? (
         <ThreadMessage role="system"><p className="thinking-line"><i />{runtimeName} is working…</p></ThreadMessage>
@@ -1366,7 +1393,7 @@ function TaskThread(props: {
   );
 }
 
-function renderRunEvents(props: Parameters<typeof TaskThread>[0]): ReactElement[] {
+function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[] {
   const rendered: ReactElement[] = [];
   let textBuffer = "";
   let textKey = "";
@@ -1374,27 +1401,24 @@ function renderRunEvents(props: Parameters<typeof TaskThread>[0]): ReactElement[
     if (!textBuffer.trim()) return;
     rendered.push(<ThreadMessage role="assistant" key={`text-${textKey}`}><p className="assistant-copy">{textBuffer}</p></ThreadMessage>);
     textBuffer = "";
+    textKey = "";
   };
 
-  for (let index = 0; index <= props.events.length; index += 1) {
-    const localMessages = props.localMessages.filter((message) => message.afterEventCount === index);
-    if (localMessages.length > 0) {
+  for (const item of props.timeline) {
+    if (item.kind === "local") {
       flushText();
-      for (const message of localMessages) {
-        rendered.push(<ThreadMessage role="user" key={message.id}><p>{message.text}</p></ThreadMessage>);
-      }
+      rendered.push(<ThreadMessage role="user" key={item.id}><p>{item.text}</p></ThreadMessage>);
+      continue;
     }
-    if (index === props.events.length) break;
-    const event = props.events[index];
-    if (!event) continue;
+    const event = item.event;
     if (event.kind === "text") {
+      if (!textKey) textKey = item.id;
       textBuffer += event.text;
-      textKey = `${index}`;
       continue;
     }
     flushText();
     if (event.kind === "tool") {
-      rendered.push(<ToolEvent key={`tool-${index}`} title={event.title ?? event.tool} detail={event.tool} status={event.status} />);
+      rendered.push(<ToolEvent key={item.id} title={event.title ?? event.tool} detail={event.tool} status={event.status} />);
     }
     if (event.kind === "permission" && !props.repliedPermissionIds.has(event.request.requestId)) {
       rendered.push(
@@ -1412,12 +1436,8 @@ function renderRunEvents(props: Parameters<typeof TaskThread>[0]): ReactElement[
       rendered.push(<ToolEvent key={`reply-${event.requestId}`} title={`Permission ${event.reply === "once" ? "allowed once" : "rejected"}`} detail={event.requestId} status="resolved" />);
     }
     if (event.kind === "error") {
-      rendered.push(<ThreadMessage role="system" icon="warning" key={`error-${index}`}><p>{event.message}</p></ThreadMessage>);
+      rendered.push(<ThreadMessage role="system" icon="warning" key={item.id}><p>{event.message}</p></ThreadMessage>);
     }
-  }
-  for (const message of props.localMessages.filter((message) => message.afterEventCount > props.events.length)) {
-    flushText();
-    rendered.push(<ThreadMessage role="user" key={message.id}><p>{message.text}</p></ThreadMessage>);
   }
   flushText();
   return rendered;
