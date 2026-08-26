@@ -24,6 +24,14 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(sidebarSource, /Projects/);
 });
 
+test("the otter brand mark replaces the generic brain icon throughout the shell", () => {
+  assert.match(appSource, /ctx-otter-logo\.png/);
+  assert.match(sidebarSource, /ctx-otter-logo\.png/);
+  assert.match(appSource, /className="ctx-mark"/);
+  assert.match(sidebarSource, /className="brand-logo"/);
+  assert.doesNotMatch(appSource, /BrainCircuit/);
+});
+
 test("saved projects and tasks drive the sidebar instead of a single transient project", () => {
   assert.match(appSource, /Promise\.all\(\[api\.listProjects\(\), api\.listTasks\(\)\]\)/);
   assert.match(sidebarSource, /props\.projects\.map/);

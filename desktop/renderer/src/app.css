@@ -37,7 +37,10 @@ button {
 }
 
 .ctx-mark {
-  stroke-width: 1.6;
+  display: block;
+  width: 78px;
+  height: 78px;
+  object-fit: contain;
 }
 
 button:focus-visible,
@@ -153,7 +156,7 @@ select:disabled {
 .brand-button {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   border: 0;
   border-radius: var(--radius-sm);
   padding: 5px 6px;
@@ -163,6 +166,13 @@ select:disabled {
   font-weight: 650;
   letter-spacing: -0.025em;
   cursor: pointer;
+}
+
+.brand-logo {
+  display: block;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
 }
 
 .brand-button:hover {
@@ -458,11 +468,6 @@ select:disabled {
   justify-content: center;
   padding: 34px 28px 18px;
   text-align: center;
-}
-
-.empty-project-view > svg,
-.home-heading > svg {
-  color: #c8c9ca;
 }
 
 .empty-project-view h1,

@@ -22,12 +22,14 @@ let runService: TaskRunService | null = null;
 let speechService: LocalSpeechService | null = null;
 
 async function createWindow(): Promise<void> {
+  const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-otter-logo.png");
   mainWindow = new BrowserWindow({
     width: 1138,
     height: 637,
     minWidth: 760,
     minHeight: 560,
     show: false,
+    icon: appIconPath,
     backgroundColor: "#ffffff",
     titleBarStyle: "hiddenInset",
     webPreferences: {
@@ -52,6 +54,8 @@ async function createWindow(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
+  const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-otter-logo.png");
+  if (process.platform === "darwin") app.dock?.setIcon(appIconPath);
   const developmentRenderer = Boolean(process.env.ELECTRON_RENDERER_URL);
   const contentSecurityPolicy = rendererContentSecurityPolicy(developmentRenderer);
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {

@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { Bell, ChevronDown, Folder, Network, PanelLeft, Plus, Search, SquarePen } from "lucide-react";
 import type { RuntimeInventory, SavedProject, TaskRecord } from "../../../shared/ipc.js";
+import otterLogoUrl from "../assets/ctx-otter-logo.png";
 
 interface SidebarProps {
   projects: SavedProject[];
@@ -33,6 +34,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
 
       <div className="sidebar-brand-row">
         <button className="brand-button" type="button" onClick={props.onNewTask}>
+          <img className="brand-logo" src={otterLogoUrl} alt="" aria-hidden="true" />
           <span>ctx</span>
           <ChevronDown size={16} />
         </button>
