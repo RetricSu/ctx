@@ -55,7 +55,7 @@ import {
   appendRunEvent,
   type TaskTimelineItem,
 } from "./task-timeline.js";
-import otterLogoUrl from "./assets/ctx-otter-logo.png";
+import ctxLogoUrl from "./assets/ctx-logo.png";
 
 type RuntimeState =
   | { status: "checking"; inspection: null; message: string }
@@ -1390,7 +1390,7 @@ export function App(): ReactElement {
 function EmptyProject(props: { busy: boolean; onOpen(): void }): ReactElement {
   return (
     <section className="empty-project-view">
-      <img className="ctx-mark" src={otterLogoUrl} alt="" aria-hidden="true" />
+      <img className="ctx-mark" src={ctxLogoUrl} alt="" aria-hidden="true" />
       <h1>Open a local project</h1>
       <p>Choose a Git repository to start a task with an agent runtime.</p>
       <button className="button-primary" type="button" onClick={props.onOpen} disabled={props.busy}>
@@ -1415,7 +1415,7 @@ function ProjectHome(props: {
   return (
     <section className="project-home">
       <div className="home-heading">
-        <img className="ctx-mark" src={otterLogoUrl} alt="" aria-hidden="true" />
+        <img className="ctx-mark" src={ctxLogoUrl} alt="" aria-hidden="true" />
         <h1>What should we build in <span>{props.project.name}</span>?</h1>
       </div>
 

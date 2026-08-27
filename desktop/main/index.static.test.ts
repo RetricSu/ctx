@@ -21,8 +21,8 @@ test("local speech inference is isolated in a worker and stops with the app", ()
   assert.match(mainSource, /speechService\?\.stop\(\)/);
 });
 
-test("the otter brand mark is used for native window and macOS Dock icons", () => {
-  assert.match(mainSource, /ctx-otter-logo\.png/);
+test("the ctx brand mark is used for native window and macOS Dock icons", () => {
+  assert.match(mainSource, /ctx-logo\.png/);
   assert.match(mainSource, /icon: appIconPath/);
   assert.match(mainSource, /app\.dock\?\.setIcon\(appIconPath\)/);
 });

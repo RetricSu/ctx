@@ -25,7 +25,7 @@ let runService: TaskRunService | null = null;
 let speechService: LocalSpeechService | null = null;
 
 async function createWindow(): Promise<void> {
-  const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-otter-logo.png");
+  const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png");
   mainWindow = new BrowserWindow({
     width: 1138,
     height: 637,
@@ -57,7 +57,7 @@ async function createWindow(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
-  const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-otter-logo.png");
+  const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png");
   if (process.platform === "darwin") app.dock?.setIcon(appIconPath);
   const developmentRenderer = Boolean(process.env.ELECTRON_RENDERER_URL);
   const contentSecurityPolicy = rendererContentSecurityPolicy(developmentRenderer);
