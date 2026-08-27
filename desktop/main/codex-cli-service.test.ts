@@ -6,6 +6,30 @@ import test from "node:test";
 import type { AgentRuntimeEvent } from "./agent-runtime.js";
 import { CodexCliService, discoverCodexProfiles, inspectCodexInstallation } from "./codex-cli-service.js";
 
+test("Codex CLI accepts the minimum version and newer releases", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-version-"));
+  const binaryPath = path.join(root, "fake-codex");
+
+  for (const version of ["0.149.0", "0.150.0", "1.0.0"]) {
+    writeFileSync(binaryPath, versionOnlyCodexBinary(version));
+    chmodSync(binaryPath, 0o755);
+    const inspection = await inspectCodexInstallation(binaryPath);
+    assert.equal(inspection.compatible, true, version);
+    assert.equal(inspection.issue, null, version);
+  }
+});
+
+test("Codex CLI rejects releases older than the minimum version", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-version-"));
+  const binaryPath = path.join(root, "fake-codex");
+  writeFileSync(binaryPath, versionOnlyCodexBinary("0.148.9"));
+  chmodSync(binaryPath, 0o755);
+
+  const inspection = await inspectCodexInstallation(binaryPath);
+  assert.equal(inspection.compatible, false);
+  assert.equal(inspection.issue, "Codex CLI 0.149.0 or newer is required; found 0.148.9.");
+});
+
 test("Codex CLI discovers named profiles and applies the selected profile through app-server config", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-runtime-"));
   const codexHome = path.join(root, "codex-home");
@@ -119,5 +143,11 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (message.id !== undefined) reply(message.id, {});
 });
+`;
+}
+
+function versionOnlyCodexBinary(version: string): string {
+  return `#!/usr/bin/env node
+process.stdout.write(${JSON.stringify(`codex-cli ${version}\n`)});
 `;
 }
