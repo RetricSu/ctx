@@ -69,3 +69,20 @@ test("Agent roster writes use explicit validated IPC without renderer authority 
   assert.match(ipcSource, /workspaceMode !== "read_only"/);
   assert.doesNotMatch(ipcSource, /input\.(repoRoot|worktreePath|serverUrl|command)/);
 });
+
+test("Agent continuity stays explicit, bounded, and behind main-process validation", () => {
+  assert.match(ipcSource, /return agentService\.listContinuity\(agentId\)/);
+  assert.match(ipcSource, /return agentService\.retainContinuity\(id\)/);
+  assert.match(ipcSource, /return agentService\.dismissContinuity\(id\)/);
+  assert.match(ipcSource, /return agentService\.updateContinuity\(assertUpdateAgentContinuityInput\(input\)\)/);
+  assert.match(ipcSource, /input\.text\.length > 600/);
+});
+
+test("workflow, consultation, handoff, and gates use narrow validated IPC", () => {
+  assert.match(ipcSource, /return runService\.startWorkflow\(assertStartWorkflowInput\(input\)\)/);
+  assert.match(ipcSource, /return runService\.consultAgent\(assertAgentActionInput\(input\)\)/);
+  assert.match(ipcSource, /return runService\.handoffTask\(assertAgentActionInput\(input\)\)/);
+  assert.match(ipcSource, /return runService\.respondWorkflowGate\(assertWorkflowGateResponseInput\(input\)\)/);
+  assert.match(ipcSource, /instructions\.length > 4_000/);
+  assert.match(ipcSource, /decision must be approve, reject, or retry/);
+});

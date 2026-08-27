@@ -9,6 +9,7 @@ import {
   type CandidateGenerationResult,
   type CandidateRecord,
   type CandidateDraft,
+  type CheckResult,
   type MemoryInterviewOutlineItem,
   type ChangedFileSummary,
   type CreateTaskInput,
@@ -78,6 +79,20 @@ export interface ProjectServiceOptions {
   idGenerator?: () => string;
   candidateGenerator?: CandidateGeneratorPort;
   checkTimeoutMs?: number;
+}
+
+export interface CapturedDeliverySnapshot {
+  taskId: string;
+  baseHead: string;
+  repositoryHead: string | null;
+  changedFiles: ChangedFileSummary[];
+  diffStat: string;
+  diffText: string;
+  impacts: DeliveryImpactCard[];
+  ctxDiagnostics: CtxDiagnosticCard[];
+  worktreeFingerprint: string;
+  snapshotStable: boolean;
+  capturedAt: string;
 }
 
 export class ProjectService {
@@ -811,6 +826,106 @@ export class ProjectService {
     return saved;
   }
 
+  async getTaskBriefing(taskId: string): Promise<TaskBriefing | null> {
+    const state = await this.loadState();
+    if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
+    return structuredClone(state.briefings[taskId] ?? null);
+  }
+
+  async getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null> {
+    const state = await this.loadState();
+    if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
+    return structuredClone(state.deliveryReviews[taskId] ?? null);
+  }
+
+  async getWorktreeFingerprint(taskId: string): Promise<string> {
+    const task = await this.requireTask(taskId);
+    await assertDirectory(task.worktreePath);
+    return computeWorktreeFingerprint(task.worktreePath, task.baseHead);
+  }
+
+  async captureDeliverySnapshot(taskId: string): Promise<CapturedDeliverySnapshot> {
+    const task = await this.requireTask(taskId);
+    if (task.status === "accepted" || task.status === "abandoned") {
+      throw new Error(`Task is ${task.status} and cannot capture delivery evidence.`);
+    }
+    await assertDirectory(task.worktreePath);
+    const snapshot = await collectDeliverySnapshot(task.worktreePath, task.baseHead, task.ctxInit === "pending");
+    return {
+      taskId,
+      baseHead: task.baseHead,
+      repositoryHead: await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => null),
+      changedFiles: snapshot.changedFiles,
+      diffStat: snapshot.diffStat,
+      diffText: snapshot.diffText,
+      impacts: snapshot.ctx.impacts,
+      ctxDiagnostics: snapshot.ctx.diagnostics,
+      worktreeFingerprint: snapshot.fingerprint,
+      snapshotStable: snapshot.stable,
+      capturedAt: this.isoNow(),
+    };
+  }
+
+  async runConfiguredProjectCheck(taskId: string, options: { signal?: AbortSignal } = {}): Promise<CheckResult> {
+    const task = await this.requireTask(taskId);
+    return runCheckCommand(task.worktreePath, task.checkCommand, {
+      timeoutMs: this.checkTimeoutMs,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+  }
+
+  async assembleDeliveryReview(
+    taskId: string,
+    snapshot: CapturedDeliverySnapshot,
+    check: CheckResult,
+  ): Promise<DeliveryReview> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (snapshot.taskId !== taskId || snapshot.baseHead !== task.baseHead) {
+      throw new Error("Delivery snapshot does not belong to this task baseline.");
+    }
+    const previous = state.deliveryReviews[taskId] ?? null;
+    const provisionalDecision = previous?.provisionalDecision ?? null;
+    const acceptBlockers = deliveryAcceptBlockers(
+      check,
+      snapshot.impacts,
+      snapshot.ctxDiagnostics,
+      provisionalDecision,
+      snapshot.snapshotStable,
+    );
+    const now = this.isoNow();
+    const review: DeliveryReview = {
+      id: previous?.id ?? `review_${this.idGenerator()}`,
+      taskId,
+      baseHead: task.baseHead,
+      worktreePath: task.worktreePath,
+      check,
+      changedFiles: snapshot.changedFiles,
+      diffStat: snapshot.diffStat,
+      diffText: snapshot.diffText,
+      impacts: snapshot.impacts,
+      ctxDiagnostics: snapshot.ctxDiagnostics,
+      worktreeFingerprint: snapshot.worktreeFingerprint,
+      snapshotStable: snapshot.snapshotStable,
+      resolutions: previous?.resolutions ?? [],
+      provisionalDecision,
+      canAccept: acceptBlockers.length === 0,
+      acceptBlockers,
+      createdAt: previous?.createdAt ?? now,
+      updatedAt: now,
+    };
+    state.deliveryReviews[taskId] = review;
+    state.tasks[taskId] = {
+      ...task,
+      status: "delivery_review",
+      issue: acceptBlockers.length > 0 ? acceptBlockers.join(" ") : null,
+      updatedAt: now,
+    };
+    await this.saveState(state);
+    return review;
+  }
+
   async runDeliveryReview(taskId: string, options: { signal?: AbortSignal } = {}): Promise<DeliveryReview> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
@@ -828,13 +943,9 @@ export class ProjectService {
     };
     await this.saveState(state);
 
-    const previous = state.deliveryReviews[taskId] ?? null;
-    let check;
+    let check: CheckResult;
     try {
-      check = await runCheckCommand(task.worktreePath, task.checkCommand, {
-        timeoutMs: this.checkTimeoutMs,
-        ...(options.signal ? { signal: options.signal } : {}),
-      });
+      check = await this.runConfiguredProjectCheck(taskId, options);
     } catch (error) {
       if (options.signal?.aborted) {
         await this.setTaskStatus(taskId, "needs_attention", "Delivery review was cancelled.");
@@ -850,51 +961,8 @@ export class ProjectService {
       await this.setTaskStatus(taskId, "needs_attention", "Delivery review was cancelled.");
       throw new Error("Delivery review was cancelled.");
     }
-    const snapshot = await collectDeliverySnapshot(
-      task.worktreePath,
-      task.baseHead,
-      task.ctxInit === "pending",
-    );
-    const provisionalDecision = previous?.provisionalDecision ?? null;
-    const acceptBlockers = deliveryAcceptBlockers(
-      check,
-      snapshot.ctx.impacts,
-      snapshot.ctx.diagnostics,
-      provisionalDecision,
-      snapshot.stable,
-    );
-    const now = this.isoNow();
-    const review: DeliveryReview = {
-      id: previous?.id ?? `review_${this.idGenerator()}`,
-      taskId,
-      baseHead: task.baseHead,
-      worktreePath: task.worktreePath,
-      check,
-      changedFiles: snapshot.changedFiles,
-      diffStat: snapshot.diffStat,
-      diffText: snapshot.diffText,
-      impacts: snapshot.ctx.impacts,
-      ctxDiagnostics: snapshot.ctx.diagnostics,
-      worktreeFingerprint: snapshot.fingerprint,
-      snapshotStable: snapshot.stable,
-      resolutions: previous?.resolutions ?? [],
-      provisionalDecision,
-      canAccept: acceptBlockers.length === 0,
-      acceptBlockers,
-      createdAt: previous?.createdAt ?? now,
-      updatedAt: now,
-    };
-
-    const latest = await this.loadState();
-    latest.deliveryReviews[taskId] = review;
-    latest.tasks[taskId] = {
-      ...(latest.tasks[taskId] ?? task),
-      status: "delivery_review",
-      issue: acceptBlockers.length > 0 ? acceptBlockers.join(" ") : null,
-      updatedAt: now,
-    };
-    await this.saveState(latest);
-    return review;
+    const snapshot = await this.captureDeliverySnapshot(taskId);
+    return this.assembleDeliveryReview(taskId, snapshot, check);
   }
 
   async recordProvisionalDecision(taskId: string, decision: ProvisionalDecision): Promise<DeliveryReview> {
@@ -1611,9 +1679,7 @@ async function collectDeliverySnapshot(
     const before = await computeWorktreeFingerprint(worktreePath, baseHead);
     const changedFiles = await listChangedFiles(worktreePath, baseHead);
     const diffStat = await git(worktreePath, ["diff", "--stat", baseHead, "--"]).catch((error) => String(error));
-    const diffText = await git(worktreePath, ["diff", "--no-ext-diff", "--no-color", "--find-renames", baseHead, "--"])
-      .then(truncateText)
-      .catch((error) => String(error));
+    const diffText = await collectExactDiffText(worktreePath, baseHead, changedFiles);
     const ctx = await deliveryCtxState(worktreePath, allowMissingCtx);
     const after = await computeWorktreeFingerprint(worktreePath, baseHead);
     if (before === after) {
@@ -1626,13 +1692,40 @@ async function collectDeliverySnapshot(
   return {
     changedFiles: await listChangedFiles(worktreePath, baseHead),
     diffStat: await git(worktreePath, ["diff", "--stat", baseHead, "--"]).catch((error) => String(error)),
-    diffText: await git(worktreePath, ["diff", "--no-ext-diff", "--no-color", "--find-renames", baseHead, "--"])
-      .then(truncateText)
-      .catch((error) => String(error)),
+    diffText: await collectExactDiffText(
+      worktreePath,
+      baseHead,
+      await listChangedFiles(worktreePath, baseHead),
+    ),
     ctx: await deliveryCtxState(worktreePath, allowMissingCtx),
     fingerprint,
     stable: false,
   };
+}
+
+async function collectExactDiffText(
+  worktreePath: string,
+  baseHead: string,
+  changedFiles: ChangedFileSummary[],
+): Promise<string> {
+  const trackedDiff = await git(
+    worktreePath,
+    ["diff", "--no-ext-diff", "--no-color", "--find-renames", baseHead, "--"],
+  ).catch((error) => String(error));
+  const untrackedSnapshots: string[] = [];
+
+  for (const file of changedFiles.filter((candidate) => !candidate.tracked)) {
+    const header = `diff --ctx-untracked a/${file.path} b/${file.path}\n--- /dev/null\n+++ b/${file.path}`;
+    if (file.binary) {
+      untrackedSnapshots.push(`${header}\n[untracked binary file: ${file.bytes ?? "unknown"} bytes]`);
+      continue;
+    }
+    const contents = await readFile(path.join(worktreePath, file.path), "utf8")
+      .catch((error) => `[unable to read untracked file: ${String(error)}]`);
+    untrackedSnapshots.push(`${header}\n${contents}`);
+  }
+
+  return truncateText([trackedDiff, ...untrackedSnapshots].filter(Boolean).join("\n"));
 }
 
 async function deliveryCtxState(

@@ -91,6 +91,7 @@ app.whenReady().then(async () => {
   });
   await projectService.recoverTransientTasksAfterRestart();
   runService = new TaskRunService(projectService, runtimeRegistry, agentService);
+  await runService.recoverAfterRestart();
   const workerSpeechProvider = new TransformersJsSpeechProvider({
     workerPath: path.join(__dirname, "speech-worker.js"),
     cacheDir: path.join(app.getPath("userData"), "speech-models"),

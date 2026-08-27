@@ -20,6 +20,23 @@ export const DESKTOP_IPC = {
   updateAgent: "ctx-desktop:agent:update",
   archiveAgent: "ctx-desktop:agent:archive",
   setDefaultAgent: "ctx-desktop:agent:set-default",
+  listAgentContinuity: "ctx-desktop:agent:list-continuity",
+  retainAgentContinuity: "ctx-desktop:agent:retain-continuity",
+  dismissAgentContinuity: "ctx-desktop:agent:dismiss-continuity",
+  updateAgentContinuity: "ctx-desktop:agent:update-continuity",
+  listWorkflows: "ctx-desktop:workflow:list",
+  saveWorkflow: "ctx-desktop:workflow:save",
+  archiveWorkflow: "ctx-desktop:workflow:archive",
+  listTaskAgentRuns: "ctx-desktop:workflow:list-task-runs",
+  getTaskWorkflowRun: "ctx-desktop:workflow:get-task-run",
+  listRunEvents: "ctx-desktop:workflow:list-run-events",
+  startWorkflow: "ctx-desktop:workflow:start",
+  consultAgent: "ctx-desktop:workflow:consult",
+  handoffTask: "ctx-desktop:workflow:handoff",
+  respondWorkflowGate: "ctx-desktop:workflow:respond-gate",
+  retryAgentRun: "ctx-desktop:workflow:retry-run",
+  stopAgentRun: "ctx-desktop:workflow:stop-run",
+  workflowEvent: "ctx-desktop:workflow:event",
   discoverProjectSources: "ctx-desktop:project:discover-sources",
   startProjectMemoryInterview: "ctx-desktop:project:start-memory-interview",
   answerProjectMemoryInterview: "ctx-desktop:project:answer-memory-interview",
@@ -165,6 +182,23 @@ export interface DesktopApi {
   updateAgent(input: UpdateAgentInput): Promise<AgentDefinition>;
   archiveAgent(agentId: string): Promise<AgentDefinition>;
   setDefaultAgent(agentId: string): Promise<AgentPreferences>;
+  listAgentContinuity(agentId: string): Promise<AgentContinuityEntry[]>;
+  retainAgentContinuity(id: string): Promise<AgentContinuityEntry>;
+  dismissAgentContinuity(id: string): Promise<AgentContinuityEntry>;
+  updateAgentContinuity(input: UpdateAgentContinuityInput): Promise<AgentContinuityEntry>;
+  listWorkflows(): Promise<WorkflowDefinition[]>;
+  saveWorkflow(input: SaveWorkflowInput): Promise<WorkflowDefinition>;
+  archiveWorkflow(id: string): Promise<WorkflowDefinition>;
+  listTaskAgentRuns(taskId: string): Promise<AgentRun[]>;
+  getTaskWorkflowRun(taskId: string): Promise<WorkflowRun | null>;
+  listRunEvents(runId: string): Promise<RunEventRecord[]>;
+  startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun>;
+  consultAgent(input: ConsultAgentInput): Promise<AgentRun>;
+  handoffTask(input: HandoffTaskInput): Promise<AgentRun>;
+  respondWorkflowGate(input: WorkflowGateResponseInput): Promise<WorkflowRun>;
+  retryAgentRun(runId: string): Promise<AgentRun>;
+  stopAgentRun(runId: string): Promise<AgentRun>;
+  onWorkflowEvent(listener: (event: WorkflowEvent) => void): () => void;
   discoverProjectSources(repoId: string): Promise<SourceInventory>;
   startProjectMemoryInterview(input: StartProjectMemoryInterviewInput): Promise<MemoryInterview>;
   answerProjectMemoryInterview(input: AnswerProjectMemoryInterviewInput): Promise<MemoryInterview>;
@@ -225,6 +259,8 @@ export type TaskAccessMode = "ask" | "auto" | "full";
 export type AgentStatus = "active" | "archived";
 export type AgentWorkspaceMode = "read_only" | "read_write";
 export type AgentRole = "generalist" | "builder" | "reviewer" | "qa" | "custom";
+export type AgentContinuityKind = "collaboration_preference" | "working_pattern" | "role_lesson";
+export type AgentContinuityStatus = "candidate" | "retained" | "dismissed";
 
 export interface AgentDefinition {
   id: string;
@@ -253,7 +289,7 @@ export interface AgentSnapshot {
   accessCeiling: TaskAccessMode;
   continuity: Array<{
     id: string;
-    kind: "collaboration_preference" | "working_pattern" | "role_lesson";
+    kind: AgentContinuityKind;
     text: string;
   }>;
   capturedAt: string;
@@ -262,6 +298,23 @@ export interface AgentSnapshot {
 export interface AgentPreferences {
   defaultAgentId: string;
   defaultWorkflowId: string | null;
+}
+
+export interface AgentContinuityEntry {
+  id: string;
+  agentId: string;
+  kind: AgentContinuityKind;
+  text: string;
+  sourceTaskId: string | null;
+  sourceRunId: string | null;
+  status: AgentContinuityStatus;
+  createdAt: string;
+  decidedAt: string | null;
+}
+
+export interface UpdateAgentContinuityInput {
+  id: string;
+  text: string;
 }
 
 export interface AgentEditableFields {
@@ -359,6 +412,166 @@ export interface UpdateTaskAccessModeInput {
   taskId: string;
   accessMode: TaskAccessMode;
 }
+
+export type WorkflowStepPurpose = "implement" | "review" | "test" | "custom";
+
+export interface AgentStepDefinition {
+  id: string;
+  kind: "agent";
+  label: string;
+  purpose: WorkflowStepPurpose;
+  agentId: string;
+  runtimeOverride: RuntimeTarget | null;
+  instructions: string;
+  maxAttempts: number;
+}
+
+export interface SystemStepDefinition {
+  id: string;
+  kind: "system";
+  label: string;
+  action: "build_ctx_briefing" | "capture_delivery_snapshot" | "run_project_checks";
+}
+
+export interface HumanGateDefinition {
+  id: string;
+  kind: "human_gate";
+  label: string;
+  action: "approve_handoff" | "resolve_ctx" | "accept_delivery";
+}
+
+export type WorkflowStepDefinition = AgentStepDefinition | SystemStepDefinition | HumanGateDefinition;
+
+export interface WorkflowDefinition {
+  id: string;
+  name: string;
+  description: string;
+  version: number;
+  status: "active" | "archived";
+  trigger: "manual" | "task_implementation_complete";
+  steps: WorkflowStepDefinition[];
+  maxTransitions: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveWorkflowInput {
+  id?: string;
+  name: string;
+  description: string;
+  trigger: WorkflowDefinition["trigger"];
+  steps: WorkflowStepDefinition[];
+  maxTransitions: number;
+}
+
+export type WorkflowRunStatus = "pending" | "running" | "waiting_human" | "needs_attention" | "completed" | "cancelled";
+
+export interface WorkflowRun {
+  id: string;
+  taskId: string;
+  definitionId: string | null;
+  definitionVersion: number | null;
+  definitionSnapshot: {
+    name: string;
+    trigger: WorkflowDefinition["trigger"];
+    steps: WorkflowStepDefinition[];
+    maxTransitions: number;
+  };
+  status: WorkflowRunStatus;
+  currentStepIndex: number;
+  transitionCount: number;
+  startedAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  issue: string | null;
+}
+
+export type AgentRunStatus = "pending" | "starting" | "running" | "needs_permission" | "idle" | "checking" | "completed" | "failed" | "stopped" | "stale" | "needs_attention";
+
+export interface AgentRun {
+  id: string;
+  taskId: string;
+  workflowRunId: string | null;
+  stepId: string | null;
+  attempt: number;
+  purpose: WorkflowStepPurpose;
+  agent: AgentSnapshot;
+  runtimeTarget: RuntimeTarget;
+  effectiveAccessMode: TaskAccessMode;
+  status: AgentRunStatus;
+  sessionId: string | null;
+  baseHead: string;
+  inputFingerprint: string;
+  outputFingerprint: string | null;
+  inputArtifactIds: string[];
+  outputArtifactIds: string[];
+  startedAt: string | null;
+  updatedAt: string;
+  completedAt: string | null;
+  issue: string | null;
+}
+
+export interface HandoffFinding {
+  severity: "info" | "warning" | "blocking";
+  summary: string;
+  evidence: string;
+}
+
+export interface HandoffArtifact {
+  id: string;
+  taskId: string;
+  fromRunId: string;
+  toAgentId: string | null;
+  goal: string;
+  successCriteria: string[];
+  baseHead: string;
+  repositoryHead: string | null;
+  worktreeFingerprint: string;
+  ctxBriefingHash: string;
+  changedFiles: ChangedFileSummary[];
+  checkResultIds: string[];
+  impactedClaimIds: string[];
+  findings: HandoffFinding[];
+  unresolved: string[];
+  /** Bounded exact diff supplied to independent review; never reconstructed from model prose. */
+  exactDiff: string;
+  createdAt: string;
+}
+
+export interface StartWorkflowInput {
+  taskId: string;
+  workflowId: string;
+}
+
+export interface ConsultAgentInput {
+  taskId: string;
+  agentId: string;
+  instructions: string;
+  runtimeOverride?: RuntimeTarget;
+}
+
+export interface HandoffTaskInput extends ConsultAgentInput {}
+
+export interface WorkflowGateResponseInput {
+  workflowRunId: string;
+  stepId: string;
+  decision: "approve" | "reject" | "retry";
+  targetStepId?: string;
+}
+
+export interface RunEventRecord {
+  id: string;
+  runId: string;
+  taskId: string;
+  kind: "status" | "text" | "tool" | "permission" | "permission-replied" | "error" | "terminal";
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export type WorkflowEvent =
+  | { kind: "workflow-run"; taskId: string; workflowRun: WorkflowRun }
+  | { kind: "agent-run"; taskId: string; agentRun: AgentRun }
+  | { kind: "handoff"; taskId: string; handoff: HandoffArtifact };
 
 export interface CtxInitPreviewFile {
   path: string;
@@ -561,19 +774,29 @@ export interface TaskPermissionRequest {
   metadata: Record<string, unknown>;
 }
 
-export type TaskRunEvent =
-  | { taskId: string; kind: "status"; status: TaskStatus; message: string }
-  | { taskId: string; kind: "text"; sessionId: string; text: string }
-  | { taskId: string; kind: "tool"; sessionId: string; tool: string; status: string; title: string | null }
-  | { taskId: string; kind: "permission"; request: TaskPermissionRequest }
-  | { taskId: string; kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
-  | { taskId: string; kind: "idle"; sessionId: string }
-  | { taskId: string; kind: "delivery-review"; review: DeliveryReview }
-  | { taskId: string; kind: "error"; sessionId: string | null; message: string };
+export interface TaskRunEventIdentity {
+  taskId: string;
+  runId?: string;
+  agentId?: string;
+  stepId?: string | null;
+}
+
+export type TaskRunEvent = TaskRunEventIdentity & (
+  | { kind: "status"; status: TaskStatus; message: string }
+  | { kind: "text"; sessionId: string; text: string }
+  | { kind: "tool"; sessionId: string; tool: string; status: string; title: string | null }
+  | { kind: "permission"; request: TaskPermissionRequest }
+  | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
+  | { kind: "idle"; sessionId: string }
+  | { kind: "delivery-review"; review: DeliveryReview }
+  | { kind: "error"; sessionId: string | null; message: string }
+);
 
 export interface TaskRunResult {
   task: TaskRecord;
   sessionId: string;
+  runId?: string;
+  agentId?: string;
 }
 
 export interface TaskFollowupInput {
@@ -583,6 +806,7 @@ export interface TaskFollowupInput {
 
 export interface TaskPermissionResponseInput {
   taskId: string;
+  runId: string;
   sessionId: string;
   requestId: string;
   reply: PermissionReply;

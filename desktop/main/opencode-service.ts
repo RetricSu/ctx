@@ -591,7 +591,7 @@ function permissionConfig(
     };
   }
 
-  if (workspaceMode === "read_only") {
+  if (workspaceMode === "read_only" || mode === "review" || mode === "test") {
     return {
       permission: {
         "*": "deny",

@@ -9,6 +9,8 @@ const appStyles = readFileSync(path.join(rendererRoot, "app.css"), "utf8");
 const composerSource = readFileSync(path.join(rendererRoot, "components", "Composer.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
+const workflowManagerSource = readFileSync(path.join(rendererRoot, "components", "WorkflowManager.tsx"), "utf8");
+const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
@@ -60,6 +62,34 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.doesNotMatch(appStyles, /\.agent-dock-panel \{[^}]*width: 272px;/);
   assert.match(sidebarSource, /Read only/);
   assert.match(sidebarSource, /title="Manage Agents"/);
+});
+
+test("Agent continuity requires an explicit retain or dismiss decision", () => {
+  assert.match(agentManagerSource, /Agent continuity/);
+  assert.match(agentManagerSource, /ctxDesktop[?!]\.listAgentContinuity/);
+  assert.match(agentManagerSource, /ctxDesktop\?\.retainAgentContinuity/);
+  assert.match(agentManagerSource, /ctxDesktop\?\.dismissAgentContinuity/);
+  assert.match(agentManagerSource, /ctxDesktop\?\.updateAgentContinuity/);
+});
+
+test("task Agent actions distinguish consultation from ownership handoff", () => {
+  assert.match(appSource, />Ask Agent</);
+  assert.match(appSource, />Hand off to Agent</);
+  assert.match(appSource, /if \(action === "consult"\) await api\.consultAgent\(input\)/);
+  assert.match(appSource, /else await api\.handoffTask\(input\)/);
+});
+
+test("protected linear playbooks expose snapshots, run history, retries, and human gates", () => {
+  assert.match(sidebarSource, /Playbooks/);
+  assert.match(workflowManagerSource, /Save new version/);
+  assert.match(workflowManagerSource, /Transition limit/);
+  assert.match(workflowRailSource, /Protected task history/);
+  assert.match(workflowRailSource, /Retry run/);
+  assert.match(workflowRailSource, /Stop run/);
+  assert.match(workflowRailSource, /Accept delivery/);
+  assert.match(appSource, /api\.startWorkflow/);
+  assert.match(appSource, /api\.respondWorkflowGate/);
+  assert.match(appSource, /aria-label="Playbook"/);
 });
 
 test("new project language uses Context rather than project memory", () => {

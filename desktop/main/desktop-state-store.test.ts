@@ -61,24 +61,26 @@ test("DesktopStateStore serializes updates and merges commits from concurrent sn
   const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
   await store.read();
   await Promise.all(Array.from({ length: 20 }, (_, index) => store.update((state) => {
-    state.workflows[`workflow_${index}`] = { index };
+    const source = state.agents[GENERALIST_AGENT_ID]!;
+    const id = `agent_concurrent_${index}`;
+    state.agents[id] = { ...source, id, name: `Concurrent ${index}` };
   })));
   const left = await store.read();
   const right = await store.read();
-  left.handoffs.left = { side: "left" };
-  right.agentRuns.right = { side: "right" };
+  left.agents.agent_builder = { ...left.agents.agent_builder!, description: "left" };
+  right.agents.agent_reviewer = { ...right.agents.agent_reviewer!, description: "right" };
   await Promise.all([store.commit(left), store.commit(right)]);
 
   const current = await store.read();
-  assert.equal(Object.keys(current.workflows).length, 20);
-  assert.deepEqual(current.handoffs.left, { side: "left" });
-  assert.deepEqual(current.agentRuns.right, { side: "right" });
+  assert.equal(Object.keys(current.agents).length, 24);
+  assert.equal(current.agents.agent_builder?.description, "left");
+  assert.equal(current.agents.agent_reviewer?.description, "right");
 });
 
 test("DesktopStateStore keeps the previous valid file when an atomic rename fails", async () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-failure-"));
   const healthy = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
-  await healthy.update((state) => { state.workflows.stable = { stable: true }; });
+  await healthy.update((state) => { state.agents.agent_builder = { ...state.agents.agent_builder!, description: "stable" }; });
   const before = readFileSync(path.join(stateRoot, "desktop-state.json"), "utf8");
   const failing = new DesktopStateStore({
     stateRoot,
@@ -86,6 +88,6 @@ test("DesktopStateStore keeps the previous valid file when an atomic rename fail
     rename: async () => { throw new Error("simulated rename failure"); },
   });
 
-  await assert.rejects(() => failing.update((state) => { state.workflows.lost = { lost: true }; }), /rename failure/);
+  await assert.rejects(() => failing.update((state) => { state.agents.agent_builder = { ...state.agents.agent_builder!, description: "lost" }; }), /rename failure/);
   assert.equal(readFileSync(path.join(stateRoot, "desktop-state.json"), "utf8"), before);
 });

@@ -594,7 +594,7 @@ function codexAccess(options: AgentRuntimeStartOptions): {
   if (options.mode === "candidate") {
     return { approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only" };
   }
-  if (options.workspaceMode === "read_only") {
+  if (options.workspaceMode === "read_only" || options.mode === "review" || options.mode === "test") {
     return { approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only" };
   }
   if (options.accessMode === "full") {

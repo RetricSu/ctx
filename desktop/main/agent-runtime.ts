@@ -9,7 +9,7 @@ import type {
   TaskPermissionRequest,
 } from "../shared/ipc.js";
 
-export type AgentRuntimeMode = "candidate" | "implementation";
+export type AgentRuntimeMode = "candidate" | "implementation" | "review" | "test";
 export type AgentRuntimeStatus = "stopped" | "starting" | "running" | "stopping" | "crashed";
 export type AgentRuntimePermissionReply = "once" | "reject";
 

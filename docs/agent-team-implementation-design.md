@@ -1,7 +1,8 @@
 # Personal Agent Team Implementation Design
 
-- Status: Proposed implementation design
+- Status: A0-A4 implemented; A5 intentionally deferred
 - Date: 2026-08-26
+- Implementation completed: 2026-08-27
 - Product principles: [`agent-team-product-principles.md`](agent-team-product-principles.md)
 - Current Desktop baseline: [`desktop-v0-implementation.md`](desktop-v0-implementation.md)
 
@@ -20,6 +21,12 @@ This document is not accepted ctx context. It must not be converted wholesale
 into claims. After the design survives implementation and real use, only the
 few principles whose violation would create an expensive product mistake should
 be proposed as candidate claims.
+
+Implementation note: the A1 and A3 stop points below were product-review gates,
+not technical omissions. Work proceeded through A4 under an explicit follow-up
+instruction. A5 remains out of scope because it requires usage evidence and a
+separate design for external identity, authentication, concurrency, and
+background execution.
 
 ## 2. Product outcome
 

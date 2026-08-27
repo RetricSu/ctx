@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type {
   AgentDefinition,
+  AgentRun,
   AgentEditableFields,
   AgentPreferences,
   CandidateRecord,
@@ -24,12 +25,15 @@ import type {
   RuntimeInventory,
   RuntimeModelCatalog,
   RuntimeTarget,
+  SaveWorkflowInput,
   SaveProjectClaimInput,
   SavedProject,
   SourceInventory,
   TaskAccessMode,
   TaskRecord,
   TaskRunEvent,
+  WorkflowDefinition,
+  WorkflowRun,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
@@ -42,6 +46,8 @@ import {
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
+import { WorkflowManager } from "./components/WorkflowManager.js";
+import { WorkflowRail } from "./components/WorkflowRail.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import {
@@ -82,6 +88,10 @@ export function App(): ReactElement {
   const [agentPreferences, setAgentPreferences] = useState<AgentPreferences | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [agentManagerOpen, setAgentManagerOpen] = useState(false);
+  const [workflowManagerOpen, setWorkflowManagerOpen] = useState(false);
+  const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
+  const [workflowRun, setWorkflowRun] = useState<WorkflowRun | null>(null);
+  const [agentRuns, setAgentRuns] = useState<AgentRun[]>([]);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [modelCatalog, setModelCatalog] = useState<RuntimeModelCatalog | null>(null);
@@ -165,17 +175,19 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++workspaceRequestRef.current;
-    const [nextProjects, nextTasks, nextAgents, nextAgentPreferences] = await Promise.all([
+    const [nextProjects, nextTasks, nextAgents, nextAgentPreferences, nextWorkflows] = await Promise.all([
       api.listProjects(),
       api.listTasks(),
       api.listAgents(),
       api.getAgentPreferences(),
+      api.listWorkflows(),
     ]);
     if (requestId !== workspaceRequestRef.current) return;
     setProjects(nextProjects);
     setTasks(nextTasks);
     setAgents(nextAgents);
     setAgentPreferences(nextAgentPreferences);
+    setWorkflows(nextWorkflows);
     setSelectedAgentId((current) => current && nextAgents.some((agent) => agent.id === current && agent.status === "active")
       ? current
       : nextAgentPreferences.defaultAgentId);
@@ -308,6 +320,31 @@ export function App(): ReactElement {
     await api.archiveAgent(agentId);
     await refreshWorkspace();
   }, [refreshWorkspace]);
+
+  const saveWorkflow = useCallback(async (input: SaveWorkflowInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    await api.saveWorkflow(input);
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const archiveWorkflow = useCallback(async (id: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    await api.archiveWorkflow(id);
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const loadTaskOrchestration = useCallback(async (taskId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    const [runs, workflow] = await Promise.all([
+      api.listTaskAgentRuns(taskId),
+      api.getTaskWorkflowRun(taskId),
+    ]);
+    setAgentRuns(runs);
+    setWorkflowRun(workflow);
+  }, []);
 
   const openContext = useCallback((repoId: string) => {
     memoryRequestRef.current += 1;
@@ -730,16 +767,106 @@ export function App(): ReactElement {
     }
   }, [refreshWorkspace, selectedTask]);
 
+  const runAgentAction = useCallback(async (agentId: string, action: "consult" | "handoff") => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    setBusyAction(`${action}-agent`);
+    setNotice(null);
+    try {
+      const input = {
+        taskId: selectedTask.id,
+        agentId,
+        instructions: action === "consult"
+          ? "Inspect the current task evidence and return an independent consultation without changing task ownership."
+          : "Take responsibility from the structured handoff and complete your role contract.",
+      };
+      if (action === "consult") await api.consultAgent(input);
+      else await api.handoffTask(input);
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+
+  const startProtectedWorkflow = useCallback(async (workflowId: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    setBusyAction("start-workflow");
+    setNotice(null);
+    try {
+      await api.startWorkflow({ taskId: selectedTask.id, workflowId });
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+
+  const respondGate = useCallback(async (decision: "approve" | "reject" | "retry", targetStepId?: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !workflowRun || !selectedTask) return;
+    const step = workflowRun.definitionSnapshot.steps[workflowRun.currentStepIndex];
+    if (!step) return;
+    setBusyAction("workflow-gate");
+    setNotice(null);
+    try {
+      await api.respondWorkflowGate({ workflowRunId: workflowRun.id, stepId: step.id, decision, ...(targetStepId ? { targetStepId } : {}) });
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [loadTaskOrchestration, refreshWorkspace, selectedTask, workflowRun]);
+
+  const retryRun = useCallback(async (runId: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    setBusyAction("retry-run");
+    setNotice(null);
+    try {
+      await api.retryAgentRun(runId);
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+
+  const stopRun = useCallback(async (runId: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    setBusyAction("stop-run");
+    setNotice(null);
+    try {
+      await api.stopAgentRun(runId);
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+
   const respondPermission = useCallback(async (
     event: Extract<TaskRunEvent, { kind: "permission" }>,
     reply: "once" | "reject",
   ) => {
     const api = window.ctxDesktop;
     if (!api) return;
+    if (!event.runId) {
+      setNotice("Permission request is missing its Agent Run identity.");
+      return;
+    }
     setBusyAction(event.request.requestId);
     try {
       await api.respondTaskPermission({
         taskId: event.taskId,
+        runId: event.runId,
         sessionId: event.request.sessionId,
         requestId: event.request.requestId,
         reply,
@@ -829,9 +956,14 @@ export function App(): ReactElement {
     }
     setCandidates([]);
     setDeliveryReview(null);
+    setWorkflowRun(null);
+    setAgentRuns([]);
     setComposerValue("");
-    if (selectedTaskId) void loadCandidates(selectedTaskId);
-  }, [activeRepoId, loadCandidates, selectedTaskId]);
+    if (selectedTaskId) {
+      void loadCandidates(selectedTaskId);
+      void loadTaskOrchestration(selectedTaskId).catch((error) => setNotice(errorMessage(error)));
+    }
+  }, [activeRepoId, loadCandidates, loadTaskOrchestration, selectedTaskId]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
@@ -887,9 +1019,19 @@ export function App(): ReactElement {
       }
       if (["status", "permission", "permission-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
+        if (event.taskId === selectedTaskId) void loadTaskOrchestration(event.taskId);
       }
     });
-  }, [refreshWorkspace]);
+  }, [loadTaskOrchestration, refreshWorkspace, selectedTaskId]);
+
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    return api.onWorkflowEvent((event) => {
+      if (event.taskId === selectedTaskId) void loadTaskOrchestration(event.taskId);
+      void refreshWorkspace();
+    });
+  }, [loadTaskOrchestration, refreshWorkspace, selectedTaskId]);
 
   useEffect(() => {
     const question = currentMemoryQuestion(memoryInterview);
@@ -1017,6 +1159,7 @@ export function App(): ReactElement {
         onStartWithAgent={startNewTaskWithAgent}
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
         onManageAgents={() => setAgentManagerOpen(true)}
+        onManageWorkflows={() => setWorkflowManagerOpen(true)}
       />
 
       <main className="main-surface">
@@ -1057,6 +1200,10 @@ export function App(): ReactElement {
               busyAction={busyAction}
               canStartTask={canStartTask}
               canResolveDelivery={canResolveDelivery}
+              agents={agents}
+              workflows={workflows}
+              workflowRun={workflowRun}
+              agentRuns={agentRuns}
               onStartInterview={() => void startMemoryInterview()}
               onSkipQuestion={() => void submitMemoryAnswer("")}
               onFinishInterview={() => void finishMemoryInterview()}
@@ -1066,6 +1213,11 @@ export function App(): ReactElement {
               onPermission={(event, reply) => void respondPermission(event, reply)}
               onVerifyImpact={(claimId) => void verifyImpact(claimId)}
               onFinish={() => void finishTask()}
+              onAgentAction={(agentId, action) => void runAgentAction(agentId, action)}
+              onStartWorkflow={(workflowId) => void startProtectedWorkflow(workflowId)}
+              onWorkflowGate={(decision, targetStepId) => void respondGate(decision, targetStepId)}
+              onRetryRun={(runId) => void retryRun(runId)}
+              onStopRun={(runId) => void stopRun(runId)}
             />
           ) : projectView === "context" ? (
             <ContextWorkspace
@@ -1093,6 +1245,10 @@ export function App(): ReactElement {
               busyAction={busyAction}
               canStartTask={false}
               canResolveDelivery={false}
+              agents={agents}
+              workflows={[]}
+              workflowRun={null}
+              agentRuns={[]}
               onStartInterview={() => void startMemoryInterview()}
               onSkipQuestion={() => void submitMemoryAnswer("")}
               onFinishInterview={() => void finishMemoryInterview()}
@@ -1102,6 +1258,11 @@ export function App(): ReactElement {
               onPermission={() => undefined}
               onVerifyImpact={() => undefined}
               onFinish={() => undefined}
+              onAgentAction={() => undefined}
+              onStartWorkflow={() => undefined}
+              onWorkflowGate={() => undefined}
+              onRetryRun={() => undefined}
+              onStopRun={() => undefined}
             />
           ) : (
             <ProjectHome
@@ -1176,6 +1337,15 @@ export function App(): ReactElement {
         onUpdate={updateAgent}
         onArchive={archiveAgent}
         onSetDefault={setDefaultAgent}
+      />
+
+      <WorkflowManager
+        open={workflowManagerOpen}
+        workflows={workflows}
+        agents={agents}
+        onClose={() => setWorkflowManagerOpen(false)}
+        onSave={saveWorkflow}
+        onArchive={archiveWorkflow}
       />
 
       <dialog
@@ -1306,6 +1476,10 @@ function TaskThread(props: {
   busyAction: string | null;
   canStartTask: boolean;
   canResolveDelivery: boolean;
+  agents: AgentDefinition[];
+  workflows: WorkflowDefinition[];
+  workflowRun: WorkflowRun | null;
+  agentRuns: AgentRun[];
   onStartInterview(): void;
   onSkipQuestion(): void;
   onFinishInterview(): void;
@@ -1315,16 +1489,47 @@ function TaskThread(props: {
   onPermission(event: Extract<TaskRunEvent, { kind: "permission" }>, reply: "once" | "reject"): void;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
+  onAgentAction(agentId: string, action: "consult" | "handoff"): void;
+  onStartWorkflow(workflowId: string): void;
+  onWorkflowGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
+  onRetryRun(runId: string): void;
+  onStopRun(runId: string): void;
 }): ReactElement {
   const currentQuestion = currentMemoryQuestion(props.memoryInterview);
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
   const currentTopicId = currentQuestion?.topicId ?? null;
   const showReadyPrompt = props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0;
   const runtimeName = taskRuntimeTarget(props.task)?.runtimeId === "codex" ? "Codex" : "OpenCode";
+  const availableAgents = props.agents.filter((agent) => agent.status === "active" && agent.id !== props.task.ownerAgentId);
+  const [actionAgentId, setActionAgentId] = useState<string>(availableAgents[0]?.id ?? "");
+  const activeWorkflows = props.workflows.filter((workflow) => workflow.status === "active");
+  const [actionWorkflowId, setActionWorkflowId] = useState<string>(activeWorkflows[0]?.id ?? "");
+  const activeWorkflow = activeWorkflows.find((workflow) => workflow.id === actionWorkflowId) ?? activeWorkflows[0] ?? null;
+  useEffect(() => {
+    if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(availableAgents[0]?.id ?? "");
+  }, [actionAgentId, availableAgents]);
+  useEffect(() => {
+    if (!activeWorkflows.some((workflow) => workflow.id === actionWorkflowId)) setActionWorkflowId(activeWorkflows[0]?.id ?? "");
+  }, [actionWorkflowId, activeWorkflows]);
 
   return (
     <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
       {!props.projectKickoff ? <ThreadMessage role="user"><p>{props.task.title}</p></ThreadMessage> : null}
+
+      {!props.projectKickoff ? (
+        <div className="task-agent-actions">
+          <span><small>Responsible Agent</small><strong>{props.agents.find((agent) => agent.id === props.task.ownerAgentId)?.name ?? props.task.ownerAgentId}</strong></span>
+          {availableAgents.length > 0 ? <select value={availableAgents.some((agent) => agent.id === actionAgentId) ? actionAgentId : availableAgents[0]?.id} onChange={(event) => setActionAgentId(event.target.value)}>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select> : null}
+          <button className="button-secondary" type="button" disabled={!actionAgentId || props.busyAction !== null} onClick={() => props.onAgentAction(actionAgentId, "consult")}>Ask Agent</button>
+          <button className="button-secondary" type="button" disabled={!actionAgentId || props.busyAction !== null} onClick={() => props.onAgentAction(actionAgentId, "handoff")}>Hand off to Agent</button>
+          {!props.workflowRun && activeWorkflow ? <>
+            {activeWorkflows.length > 1 ? <select aria-label="Playbook" value={activeWorkflow.id} onChange={(event) => setActionWorkflowId(event.target.value)}>{activeWorkflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}</select> : null}
+            <button className="button-secondary" type="button" disabled={props.busyAction !== null || !["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status)} onClick={() => props.onStartWorkflow(activeWorkflow.id)}>Start {activeWorkflow.name}</button>
+          </> : null}
+        </div>
+      ) : null}
+
+      {!props.projectKickoff ? <WorkflowRail workflow={props.workflowRun} runs={props.agentRuns} busy={props.busyAction !== null} onGate={props.onWorkflowGate} onRetry={props.onRetryRun} onStop={props.onStopRun} /> : null}
 
       {props.task.issue ? (
         <ThreadMessage role="system" icon="warning"><p>{props.task.issue}</p></ThreadMessage>

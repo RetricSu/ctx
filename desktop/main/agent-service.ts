@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type {
+  AgentContinuityEntry,
+  AgentContinuityKind,
   AgentDefinition,
   AgentEditableFields,
   AgentPreferences,
@@ -10,6 +12,7 @@ import type {
   TaskAccessMode,
   TaskRecord,
   UpdateAgentInput,
+  UpdateAgentContinuityInput,
 } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
@@ -27,6 +30,21 @@ export interface PreparedAgentRun {
   runtimeTarget: RuntimeTarget;
   effectiveAccessMode: TaskAccessMode;
 }
+
+export interface PrepareAgentRunInput {
+  taskId: string;
+  agentId: string;
+  inventory: RuntimeInventory;
+  runtimeOverride?: RuntimeTarget | null;
+}
+
+export interface ContinuityCandidateDraft {
+  kind: AgentContinuityKind;
+  text: string;
+}
+
+export const MAX_RETAINED_CONTINUITY_ENTRIES = 12;
+export const MAX_RETAINED_CONTINUITY_CHARS = 4_000;
 
 export class AgentService {
   private readonly now: () => Date;
@@ -115,6 +133,105 @@ export class AgentService {
     });
   }
 
+  async listContinuity(agentId: string): Promise<AgentContinuityEntry[]> {
+    const state = await this.store.read();
+    if (!state.agents[agentId]) throw new Error(`Unknown Agent: ${agentId}`);
+    return Object.values(state.agentContinuity)
+      .filter((entry) => entry.agentId === agentId)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id));
+  }
+
+  async proposeContinuityCandidates(
+    agentId: string,
+    sourceTaskId: string,
+    sourceRunId: string,
+    drafts: ContinuityCandidateDraft[],
+  ): Promise<AgentContinuityEntry[]> {
+    return this.store.update((state) => {
+      if (!state.agents[agentId]) throw new Error(`Unknown Agent: ${agentId}`);
+      if (!state.tasks[sourceTaskId]) throw new Error(`Unknown task: ${sourceTaskId}`);
+      const sourceRun = state.agentRuns[sourceRunId];
+      if (!sourceRun || sourceRun.status !== "completed") {
+        throw new Error("Continuity can only be proposed from a completed Agent Run.");
+      }
+      if (sourceRun.taskId !== sourceTaskId || sourceRun.agent.agentId !== agentId) {
+        throw new Error("Continuity provenance does not match the source Agent Run.");
+      }
+      const existing = new Set(Object.values(state.agentContinuity)
+        .filter((entry) => entry.agentId === agentId && entry.status !== "dismissed")
+        .map((entry) => entry.text.toLocaleLowerCase()));
+      const now = this.isoNow();
+      const created: AgentContinuityEntry[] = [];
+      for (const draft of drafts.slice(0, 3)) {
+        const kind = validateContinuityKind(draft.kind);
+        const text = validateContinuityText(draft.text);
+        if (looksProjectSpecific(text) || existing.has(text.toLocaleLowerCase())) continue;
+        const id = this.uniqueId("continuity", state.agentContinuity);
+        const entry: AgentContinuityEntry = {
+          id,
+          agentId,
+          kind,
+          text,
+          sourceTaskId,
+          sourceRunId,
+          status: "candidate",
+          createdAt: now,
+          decidedAt: null,
+        };
+        state.agentContinuity[id] = entry;
+        existing.add(text.toLocaleLowerCase());
+        created.push(structuredClone(entry));
+      }
+      return created;
+    });
+  }
+
+  async retainContinuity(id: string): Promise<AgentContinuityEntry> {
+    return this.decideContinuity(id, "retained");
+  }
+
+  async dismissContinuity(id: string): Promise<AgentContinuityEntry> {
+    return this.decideContinuity(id, "dismissed");
+  }
+
+  async updateContinuity(input: UpdateAgentContinuityInput): Promise<AgentContinuityEntry> {
+    const text = validateContinuityText(input.text);
+    if (looksProjectSpecific(text)) {
+      throw new Error("Project-specific facts belong in task artifacts or ctx candidates, not Agent continuity.");
+    }
+    return this.store.update((state) => {
+      const entry = state.agentContinuity[input.id];
+      if (!entry) throw new Error(`Unknown Agent continuity entry: ${input.id}`);
+      if (entry.status !== "retained") throw new Error("Only retained Agent continuity can be edited.");
+      const updated = { ...entry, text };
+      state.agentContinuity[input.id] = updated;
+      return structuredClone(updated);
+    });
+  }
+
+  async prepareAgentRun(input: PrepareAgentRunInput): Promise<PreparedAgentRun> {
+    const state = await this.store.read();
+    const task = state.tasks[input.taskId];
+    if (!task) throw new Error(`Unknown task: ${input.taskId}`);
+    const agent = state.agents[input.agentId];
+    if (!agent || agent.status !== "active") throw new Error(`Agent must be active: ${input.agentId}`);
+    const runtimeTarget = resolveRuntimeTarget({
+      task,
+      agent,
+      workspaceDefault: defaultRuntimeTarget(),
+      workflowOverride: input.runtimeOverride ?? null,
+    }, input.inventory);
+    const continuity = boundedRetainedContinuity(Object.values(state.agentContinuity), agent.id);
+    const snapshot = snapshotAgent(agent, this.isoNow(), continuity);
+    return {
+      task: structuredClone(task),
+      agent: structuredClone(agent),
+      snapshot,
+      runtimeTarget,
+      effectiveAccessMode: intersectAccessModes(task.accessMode ?? "ask", snapshot.accessCeiling),
+    };
+  }
+
   async prepareTaskRun(taskId: string, inventory: RuntimeInventory): Promise<PreparedAgentRun> {
     return this.store.update((state) => {
       const task = state.tasks[taskId];
@@ -129,7 +246,8 @@ export class AgentService {
         agent,
         workspaceDefault: defaultRuntimeTarget(),
       }, inventory);
-      const snapshot = task.agentSnapshot ?? snapshotAgent(agent, this.isoNow());
+      const continuity = boundedRetainedContinuity(Object.values(state.agentContinuity), agent.id);
+      const snapshot = task.agentSnapshot ?? snapshotAgent(agent, this.isoNow(), continuity);
       const effectiveAccessMode = intersectAccessModes(task.accessMode ?? "ask", snapshot.accessCeiling);
       const updatedTask: TaskRecord = {
         ...task,
@@ -151,9 +269,36 @@ export class AgentService {
   private isoNow(): string {
     return this.now().toISOString();
   }
+
+  private uniqueId(prefix: string, records: Record<string, unknown>): string {
+    let id = `${prefix}_${this.idGenerator().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+    while (records[id]) id = `${prefix}_${this.idGenerator().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+    return id;
+  }
+
+  private decideContinuity(id: string, status: "retained" | "dismissed"): Promise<AgentContinuityEntry> {
+    return this.store.update((state) => {
+      const entry = state.agentContinuity[id];
+      if (!entry) throw new Error(`Unknown Agent continuity entry: ${id}`);
+      if (entry.status === "dismissed" || (status === "retained" && entry.status !== "candidate")) {
+        throw new Error(`Agent continuity is already ${entry.status}.`);
+      }
+      const updated: AgentContinuityEntry = {
+        ...entry,
+        status,
+        decidedAt: this.isoNow(),
+      };
+      state.agentContinuity[id] = updated;
+      return structuredClone(updated);
+    });
+  }
 }
 
-export function snapshotAgent(agent: AgentDefinition, capturedAt: string): AgentSnapshot {
+export function snapshotAgent(
+  agent: AgentDefinition,
+  capturedAt: string,
+  continuity: AgentSnapshot["continuity"] = [],
+): AgentSnapshot {
   return {
     agentId: agent.id,
     name: agent.name,
@@ -162,18 +307,24 @@ export function snapshotAgent(agent: AgentDefinition, capturedAt: string): Agent
     outputContract: agent.outputContract,
     workspaceMode: agent.workspaceMode,
     accessCeiling: agent.accessCeiling,
-    continuity: [],
+    continuity: continuity.map((entry) => ({ ...entry })),
     capturedAt,
   };
 }
 
 export function resolveRuntimeTarget(
-  input: { task: TaskRecord; agent: AgentDefinition; workspaceDefault: RuntimeTarget },
+  input: {
+    task: TaskRecord;
+    agent: AgentDefinition;
+    workspaceDefault: RuntimeTarget;
+    workflowOverride?: RuntimeTarget | null;
+  },
   inventory: RuntimeInventory,
 ): RuntimeTarget {
-  const target = input.task.runtimeSelection.mode === "override"
-    ? input.task.runtimeSelection.target
-    : input.agent.runtimeDefaults ?? input.workspaceDefault;
+  const target = input.workflowOverride
+    ?? (input.task.runtimeSelection.mode === "override"
+      ? input.task.runtimeSelection.target
+      : input.agent.runtimeDefaults ?? input.workspaceDefault);
   if (!target) throw new Error("Task runtime override is missing a target.");
   const runtime = inventory.runtimes.find((candidate) => candidate.id === target.runtimeId);
   if (!runtime) throw new Error(`Runtime ${target.runtimeId} is not available in the current inventory.`);
@@ -184,6 +335,26 @@ export function resolveRuntimeTarget(
     throw new Error(`Runtime profile ${target.profileId} is unavailable for ${runtime.label}.`);
   }
   return structuredClone(target);
+}
+
+export function boundedRetainedContinuity(
+  entries: AgentContinuityEntry[],
+  agentId: string,
+): AgentSnapshot["continuity"] {
+  const output: AgentSnapshot["continuity"] = [];
+  let chars = 0;
+  const retained = entries
+    .filter((entry) => entry.agentId === agentId && entry.status === "retained")
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id));
+  for (const entry of retained) {
+    if (output.length >= MAX_RETAINED_CONTINUITY_ENTRIES) break;
+    const remaining = MAX_RETAINED_CONTINUITY_CHARS - chars;
+    if (remaining <= 0) break;
+    const text = entry.text.slice(0, remaining);
+    output.push({ id: entry.id, kind: entry.kind, text });
+    chars += text.length;
+  }
+  return output;
 }
 
 export function intersectAccessModes(taskMode: TaskAccessMode, ceiling: TaskAccessMode): TaskAccessMode {
@@ -226,4 +397,21 @@ function boundedText(value: string, label: string, limit: number, required: bool
   if (required && !normalized) throw new Error(`${label} is required.`);
   if (normalized.length > limit) throw new Error(`${label} exceeds ${limit} characters.`);
   return normalized;
+}
+
+function validateContinuityKind(value: AgentContinuityKind): AgentContinuityKind {
+  if (!["collaboration_preference", "working_pattern", "role_lesson"].includes(value)) {
+    throw new Error("Agent continuity kind is invalid.");
+  }
+  return value;
+}
+
+function validateContinuityText(value: string): string {
+  return boundedText(value, "Agent continuity", 600, true);
+}
+
+function looksProjectSpecific(text: string): boolean {
+  return /(?:^|\s)(?:\.ctx\/|src\/|desktop\/|docs\/|package\.json\b|[\w.-]+\.(?:ts|tsx|js|json|md|py|rs)\b)/i.test(text)
+    || /\b(?:this|the)\s+(?:repository|repo|project|codebase)\b/i.test(text)
+    || /\bctx\s+(?:claim|context|impact)\b/i.test(text);
 }

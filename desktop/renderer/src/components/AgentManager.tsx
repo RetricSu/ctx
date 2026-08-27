@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
-import { Archive, Plus, X } from "lucide-react";
+import { Archive, Check, Plus, Trash2, X } from "lucide-react";
 import type {
+  AgentContinuityEntry,
   AgentDefinition,
   AgentEditableFields,
   AgentRole,
@@ -39,6 +40,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
   const [draft, setDraft] = useState<AgentEditableFields>(EMPTY_AGENT);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState<string | null>(null);
+  const [continuity, setContinuity] = useState<AgentContinuityEntry[]>([]);
   const selected = props.agents.find((agent) => agent.id === selectedId) ?? null;
 
   useEffect(() => {
@@ -48,6 +50,20 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
     setDraft(next ? editable(next) : EMPTY_AGENT);
     setIssue(null);
   }, [props.open]);
+
+  useEffect(() => {
+    if (!props.open || !selectedId) {
+      setContinuity([]);
+      return;
+    }
+    let cancelled = false;
+    void window.ctxDesktop?.listAgentContinuity(selectedId).then((entries) => {
+      if (!cancelled) setContinuity(entries);
+    }).catch((error) => {
+      if (!cancelled) setIssue(error instanceof Error ? error.message : String(error));
+    });
+    return () => { cancelled = true; };
+  }, [props.open, selectedId]);
 
   if (!props.open) return null;
 
@@ -124,6 +140,41 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
               <label className="span-two"><span>Role instructions</span><textarea rows={5} value={draft.instructions} maxLength={12000} required onChange={(event) => setDraft({ ...draft, instructions: event.target.value })} /></label>
               <label className="span-two"><span>Output contract</span><textarea rows={3} value={draft.outputContract} maxLength={4000} required onChange={(event) => setDraft({ ...draft, outputContract: event.target.value })} /></label>
             </div>
+            {selected ? (
+              <section className="agent-continuity">
+                <div><small>Agent continuity</small><h3>Learned collaboration</h3></div>
+                <p>Run-proposed lessons stay non-authoritative until you retain them. Project facts belong in task artifacts or Context.</p>
+                {continuity.length === 0 ? <small>No continuity candidates yet.</small> : (
+                  <div className="continuity-list">
+                    {continuity.map((entry) => (
+                      <article key={entry.id} className={`continuity-entry is-${entry.status}`}>
+                        <span><strong>{entry.kind.replaceAll("_", " ")}</strong><small>{entry.status} · from {entry.sourceRunId ?? "manual source"}</small></span>
+                        <textarea
+                          rows={2}
+                          value={entry.text}
+                          disabled={busy || entry.status === "dismissed"}
+                          onChange={(event) => setContinuity((current) => current.map((item) => item.id === entry.id ? { ...item, text: event.target.value } : item))}
+                        />
+                        <div>
+                          {entry.status === "candidate" ? <button type="button" className="button-secondary" disabled={busy} onClick={() => void act(async () => {
+                            await window.ctxDesktop?.retainAgentContinuity(entry.id);
+                            setContinuity(await window.ctxDesktop!.listAgentContinuity(selected.id));
+                          })}><Check size={14} />Retain</button> : null}
+                          {entry.status === "retained" ? <button type="button" className="button-secondary" disabled={busy} onClick={() => void act(async () => {
+                            await window.ctxDesktop?.updateAgentContinuity({ id: entry.id, text: entry.text });
+                            setContinuity(await window.ctxDesktop!.listAgentContinuity(selected.id));
+                          })}>Save lesson</button> : null}
+                          {entry.status !== "dismissed" ? <button type="button" className="button-quiet" disabled={busy} onClick={() => void act(async () => {
+                            await window.ctxDesktop?.dismissAgentContinuity(entry.id);
+                            setContinuity(await window.ctxDesktop!.listAgentContinuity(selected.id));
+                          })}><Trash2 size={14} />Dismiss</button> : null}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : null}
             {issue ? <p className="agent-form-issue">{issue}</p> : null}
             <footer>
               <div>

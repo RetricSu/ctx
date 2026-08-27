@@ -1,10 +1,29 @@
-import type { AgentSnapshot, TaskBriefing, TaskRecord } from "../shared/ipc.js";
+import type {
+  AgentContinuityKind,
+  AgentSnapshot,
+  ChangedFileSummary,
+  DeliveryImpactCard,
+  HandoffArtifact,
+  TaskBriefing,
+  TaskRecord,
+  WorkflowStepPurpose,
+} from "../shared/ipc.js";
 
 export interface AgentPromptInput {
   task: TaskRecord;
   briefing: TaskBriefing;
   agent: AgentSnapshot;
   stageInstructions?: string;
+  purpose?: WorkflowStepPurpose;
+  handoff?: HandoffArtifact | null;
+  repositorySnapshot?: ExactRepositorySnapshot | null;
+}
+
+export interface ExactRepositorySnapshot {
+  worktreeFingerprint: string;
+  changedFiles: ChangedFileSummary[];
+  impacts: DeliveryImpactCard[];
+  diffText: string;
 }
 
 export interface AgentPrompt {
@@ -34,16 +53,90 @@ export class AgentPromptBuilder {
       "",
       "Retained Agent continuity (non-authoritative):",
       continuity,
+      ...(input.purpose === "review" || input.purpose === "test" ? [
+        "",
+        "This is an independent read-only stage. Do not edit the worktree, verify Context claims, or accept delivery.",
+      ] : []),
     ].join("\n");
+    const handoff = input.handoff
+      ? formatHandoff(input.handoff)
+      : input.repositorySnapshot
+        ? formatRepositorySnapshot(input.repositorySnapshot)
+        : "No prior Agent handoff or captured repository snapshot was supplied.";
     const prompt = [
       input.briefing.prompt,
+      "",
+      "Structured handoff and exact repository snapshot:",
+      handoff,
       "",
       "Stage instructions:",
       input.stageInstructions?.trim() || "Complete this implementation task within the Agent contract above.",
       "",
       "Required output contract:",
       input.agent.outputContract,
+      "",
+      "Optional Agent continuity proposals:",
+      "You may propose zero to three durable lessons about collaborating with the developer. Never include repository, project, file, code, or Context facts.",
+      "If useful, end with one line: AGENT_CONTINUITY_CANDIDATES: [{\"kind\":\"collaboration_preference|working_pattern|role_lesson\",\"text\":\"...\"}]",
     ].join("\n");
     return { system, prompt };
   }
+}
+
+function formatRepositorySnapshot(snapshot: ExactRepositorySnapshot): string {
+  const changedFiles = snapshot.changedFiles.slice(0, 200)
+    .map((file) => `- ${file.status} ${file.path}${file.binary ? " (binary)" : ""}`)
+    .join("\n") || "- None";
+  return [
+    "Trusted ProjectService snapshot (no prior Agent handoff):",
+    `Worktree fingerprint: ${snapshot.worktreeFingerprint}`,
+    `Impacted claims: ${snapshot.impacts.map((impact) => impact.claimId).join(", ") || "none"}`,
+    "Changed files:",
+    changedFiles,
+    "Exact diff (trusted, bounded):",
+    snapshot.diffText.slice(0, 40_000) || "(empty diff)",
+  ].join("\n");
+}
+
+export function extractContinuityCandidates(text: string): Array<{ kind: AgentContinuityKind; text: string }> {
+  const match = [...text.matchAll(/^AGENT_CONTINUITY_CANDIDATES:\s*(\[[^\n]*\])\s*$/gm)].at(-1);
+  if (!match?.[1]) return [];
+  try {
+    const parsed = JSON.parse(match[1]) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 3).flatMap((value) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+      const candidate = value as Record<string, unknown>;
+      if (!["collaboration_preference", "working_pattern", "role_lesson"].includes(String(candidate.kind))) return [];
+      if (typeof candidate.text !== "string" || !candidate.text.trim()) return [];
+      return [{ kind: candidate.kind as AgentContinuityKind, text: candidate.text.trim().slice(0, 600) }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function formatHandoff(handoff: HandoffArtifact): string {
+  const changedFiles = handoff.changedFiles.slice(0, 200)
+    .map((file) => `- ${file.status} ${file.path}${file.binary ? " (binary)" : ""}`)
+    .join("\n") || "- None";
+  const findings = handoff.findings.slice(0, 50)
+    .map((finding) => `- [${finding.severity}] ${finding.summary} — ${finding.evidence}`)
+    .join("\n") || "- None";
+  return [
+    `Artifact: ${handoff.id}`,
+    `Goal: ${handoff.goal}`,
+    `Base HEAD: ${handoff.baseHead}`,
+    `Repository HEAD: ${handoff.repositoryHead ?? "unavailable"}`,
+    `Worktree fingerprint: ${handoff.worktreeFingerprint}`,
+    `Context briefing hash: ${handoff.ctxBriefingHash}`,
+    `Impacted claims: ${handoff.impactedClaimIds.join(", ") || "none"}`,
+    "Changed files:",
+    changedFiles,
+    "Findings:",
+    findings,
+    `Unresolved: ${handoff.unresolved.join("; ") || "none"}`,
+    "Exact diff (trusted, bounded):",
+    handoff.exactDiff.slice(0, 40_000) || "(empty diff)",
+  ].join("\n");
 }

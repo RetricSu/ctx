@@ -24,6 +24,7 @@ interface SidebarProps {
   onStartWithAgent(agentId: string): void;
   onSetDefaultAgent(agentId: string): void;
   onManageAgents(): void;
+  onManageWorkflows(): void;
 }
 
 export function Sidebar(props: SidebarProps): ReactElement {
@@ -150,6 +151,11 @@ export function Sidebar(props: SidebarProps): ReactElement {
               <span className={`runtime-dot ${props.runtime.status}`} />
               <span><strong>Runtimes</strong><small>{props.runtime.status === "checking" ? "Checking…" : availableRuntimes.length > 0 ? availableRuntimes.map((runtime) => runtime.label).join(" + ") : "Not found"}</small></span>
               <Bell size={15} />
+            </button>
+            <button className="agent-dock-runtime" type="button" onClick={props.onManageWorkflows}>
+              <Network size={15} />
+              <span><strong>Playbooks</strong><small>Protected linear workflows</small></span>
+              <Settings size={15} />
             </button>
           </div>
         </details>

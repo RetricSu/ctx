@@ -350,6 +350,19 @@ test("read-only Agent workspace policy disables edits, shell, and subagents", as
   await readOnly.service.stop();
 });
 
+test("review and test stage policy stays read-only even for a read-write Agent with full task access", async () => {
+  for (const mode of ["review", "test"] as const) {
+    const harness = createHarness();
+    await harness.service.start({ cwd: process.cwd(), mode, accessMode: "full", workspaceMode: "read_write" });
+    const config = JSON.parse(String(harness.spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
+    assert.equal(config.tools.edit, false);
+    assert.equal(config.tools.bash, false);
+    assert.equal(config.tools.task, false);
+    assert.equal(config.permission.read, "allow");
+    await harness.service.stop();
+  }
+});
+
 test("candidate mode denies mutating and broad-access permissions", async () => {
   const { service, spawns } = createHarness();
 

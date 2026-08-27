@@ -3,15 +3,20 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type {
+  AgentContinuityEntry,
   AgentDefinition,
+  AgentRun,
   AgentPreferences,
   CandidateRecord,
   DeliveryReceipt,
   DeliveryReview,
+  HandoffArtifact,
   ProjectPreflight,
   RuntimeTarget,
   TaskBriefing,
   TaskRecord,
+  WorkflowDefinition,
+  WorkflowRun,
 } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 
@@ -36,11 +41,11 @@ export interface DesktopStateV2 {
   deliveryReviews: Record<string, DeliveryReview>;
   deliveryReceipts: Record<string, DeliveryReceipt>;
   agents: Record<string, AgentDefinition>;
-  agentContinuity: Record<string, unknown>;
-  workflows: Record<string, unknown>;
-  workflowRuns: Record<string, unknown>;
-  agentRuns: Record<string, unknown>;
-  handoffs: Record<string, unknown>;
+  agentContinuity: Record<string, AgentContinuityEntry>;
+  workflows: Record<string, WorkflowDefinition>;
+  workflowRuns: Record<string, WorkflowRun>;
+  agentRuns: Record<string, AgentRun>;
+  handoffs: Record<string, HandoffArtifact>;
   preferences: AgentPreferences;
 }
 
@@ -334,6 +339,29 @@ export function assertDesktopStateV2(value: unknown): asserts value is DesktopSt
       throw new Error(`Task ${id} has an invalid workflow run reference.`);
     }
   }
+  for (const [id, entry] of Object.entries(value.agentContinuity as Record<string, unknown>)) {
+    if (!isAgentContinuityEntry(entry) || entry.id !== id || !agents[entry.agentId]) {
+      throw new Error(`Invalid Agent continuity entry: ${id}`);
+    }
+  }
+  for (const [id, workflow] of Object.entries(value.workflows as Record<string, unknown>)) {
+    if (!isWorkflowDefinition(workflow) || workflow.id !== id) throw new Error(`Invalid workflow definition: ${id}`);
+  }
+  for (const [id, run] of Object.entries(value.workflowRuns as Record<string, unknown>)) {
+    if (!isWorkflowRun(run) || run.id !== id || !(value.tasks as Record<string, unknown>)[run.taskId]) {
+      throw new Error(`Invalid workflow run: ${id}`);
+    }
+  }
+  for (const [id, run] of Object.entries(value.agentRuns as Record<string, unknown>)) {
+    if (!isAgentRun(run) || run.id !== id || !(value.tasks as Record<string, unknown>)[run.taskId]) {
+      throw new Error(`Invalid Agent run: ${id}`);
+    }
+  }
+  for (const [id, handoff] of Object.entries(value.handoffs as Record<string, unknown>)) {
+    if (!isHandoffArtifact(handoff) || handoff.id !== id || !(value.tasks as Record<string, unknown>)[handoff.taskId]) {
+      throw new Error(`Invalid handoff artifact: ${id}`);
+    }
+  }
 }
 
 function sortDesktopState(state: DesktopStateV2): DesktopStateV2 {
@@ -396,6 +424,93 @@ function isRuntimeTarget(value: unknown): value is RuntimeTarget {
   return value.model === null || (isRecord(value.model)
     && (value.model.providerId === null || typeof value.model.providerId === "string")
     && typeof value.model.modelId === "string");
+}
+
+function isAgentContinuityEntry(value: unknown): value is AgentContinuityEntry {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.agentId === "string"
+    && ["collaboration_preference", "working_pattern", "role_lesson"].includes(String(value.kind))
+    && typeof value.text === "string"
+    && (value.sourceTaskId === null || typeof value.sourceTaskId === "string")
+    && (value.sourceRunId === null || typeof value.sourceRunId === "string")
+    && ["candidate", "retained", "dismissed"].includes(String(value.status))
+    && typeof value.createdAt === "string"
+    && (value.decidedAt === null || typeof value.decidedAt === "string");
+}
+
+function isWorkflowDefinition(value: unknown): value is WorkflowDefinition {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.name === "string"
+    && typeof value.description === "string"
+    && Number.isInteger(value.version)
+    && (value.status === "active" || value.status === "archived")
+    && (value.trigger === "manual" || value.trigger === "task_implementation_complete")
+    && Array.isArray(value.steps)
+    && Number.isInteger(value.maxTransitions)
+    && typeof value.createdAt === "string"
+    && typeof value.updatedAt === "string";
+}
+
+function isWorkflowRun(value: unknown): value is WorkflowRun {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.taskId === "string"
+    && (value.definitionId === null || typeof value.definitionId === "string")
+    && isRecord(value.definitionSnapshot)
+    && Array.isArray(value.definitionSnapshot.steps)
+    && ["pending", "running", "waiting_human", "needs_attention", "completed", "cancelled"].includes(String(value.status))
+    && Number.isInteger(value.currentStepIndex)
+    && Number.isInteger(value.transitionCount)
+    && typeof value.startedAt === "string"
+    && typeof value.updatedAt === "string"
+    && (value.completedAt === null || typeof value.completedAt === "string")
+    && (value.issue === null || typeof value.issue === "string");
+}
+
+function isAgentRun(value: unknown): value is AgentRun {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.taskId === "string"
+    && (value.workflowRunId === null || typeof value.workflowRunId === "string")
+    && (value.stepId === null || typeof value.stepId === "string")
+    && Number.isInteger(value.attempt)
+    && ["implement", "review", "test", "custom"].includes(String(value.purpose))
+    && isRecord(value.agent)
+    && isRuntimeTarget(value.runtimeTarget)
+    && isTaskAccessMode(value.effectiveAccessMode)
+    && ["pending", "starting", "running", "needs_permission", "idle", "checking", "completed", "failed", "stopped", "stale", "needs_attention"].includes(String(value.status))
+    && (value.sessionId === null || typeof value.sessionId === "string")
+    && typeof value.baseHead === "string"
+    && typeof value.inputFingerprint === "string"
+    && (value.outputFingerprint === null || typeof value.outputFingerprint === "string")
+    && Array.isArray(value.inputArtifactIds)
+    && Array.isArray(value.outputArtifactIds)
+    && (value.startedAt === null || typeof value.startedAt === "string")
+    && typeof value.updatedAt === "string"
+    && (value.completedAt === null || typeof value.completedAt === "string")
+    && (value.issue === null || typeof value.issue === "string");
+}
+
+function isHandoffArtifact(value: unknown): value is HandoffArtifact {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.taskId === "string"
+    && typeof value.fromRunId === "string"
+    && (value.toAgentId === null || typeof value.toAgentId === "string")
+    && typeof value.goal === "string"
+    && Array.isArray(value.successCriteria)
+    && typeof value.baseHead === "string"
+    && typeof value.worktreeFingerprint === "string"
+    && typeof value.ctxBriefingHash === "string"
+    && Array.isArray(value.changedFiles)
+    && Array.isArray(value.checkResultIds)
+    && Array.isArray(value.impactedClaimIds)
+    && Array.isArray(value.findings)
+    && Array.isArray(value.unresolved)
+    && typeof value.exactDiff === "string"
+    && typeof value.createdAt === "string";
 }
 
 function isTaskAccessMode(value: unknown): value is "ask" | "auto" | "full" {

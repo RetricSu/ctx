@@ -11,10 +11,14 @@ import {
   type CompleteMemoryInterviewInput,
   type CompleteProjectMemoryInterviewInput,
   type GenerateCandidatesInput,
+  type ConsultAgentInput,
+  type HandoffTaskInput,
   type ListRuntimeModelsInput,
   type RuntimeTarget,
+  type SaveWorkflowInput,
   type SaveProjectClaimInput,
   type StartMemoryInterviewInput,
+  type StartWorkflowInput,
   type StartProjectMemoryInterviewInput,
   type SynthesizeSpeechInput,
   type TaskFollowupInput,
@@ -23,9 +27,12 @@ import {
   type UpdateTaskRuntimeTargetInput,
   type UpdateTaskRuntimeSelectionInput,
   type UpdateAgentInput,
+  type UpdateAgentContinuityInput,
   type UpdateTaskAccessModeInput,
   type VerifyImpactedClaimInput,
   type VerifyProjectClaimInput,
+  type WorkflowGateResponseInput,
+  type WorkflowStepDefinition,
 } from "../shared/ipc.js";
 import { ProjectService } from "./project-service.js";
 import { AgentService } from "./agent-service.js";
@@ -41,6 +48,11 @@ export function registerDesktopIpc(
   const unsubscribeRunEvents = runService.subscribe((event) => {
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.taskEvent, event);
+    }
+  });
+  const unsubscribeWorkflowEvents = runService.subscribeWorkflow((event) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(DESKTOP_IPC.workflowEvent, event);
     }
   });
 
@@ -137,6 +149,95 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     assertString(agentId, "agentId");
     return agentService.setDefaultAgent(agentId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.listAgentContinuity, async (event, agentId: unknown) => {
+    assertTrustedSender(event);
+    assertString(agentId, "agentId");
+    return agentService.listContinuity(agentId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.retainAgentContinuity, async (event, id: unknown) => {
+    assertTrustedSender(event);
+    assertString(id, "continuityId");
+    return agentService.retainContinuity(id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.dismissAgentContinuity, async (event, id: unknown) => {
+    assertTrustedSender(event);
+    assertString(id, "continuityId");
+    return agentService.dismissContinuity(id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateAgentContinuity, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return agentService.updateContinuity(assertUpdateAgentContinuityInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.listWorkflows, async (event) => {
+    assertTrustedSender(event);
+    return runService.listWorkflows();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.saveWorkflow, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.saveWorkflow(assertSaveWorkflowInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.archiveWorkflow, async (event, id: unknown) => {
+    assertTrustedSender(event);
+    assertString(id, "workflowId");
+    return runService.archiveWorkflow(id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.listTaskAgentRuns, async (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    assertString(taskId, "taskId");
+    return runService.listTaskAgentRuns(taskId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.getTaskWorkflowRun, async (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    assertString(taskId, "taskId");
+    return runService.getTaskWorkflowRun(taskId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.listRunEvents, async (event, runId: unknown) => {
+    assertTrustedSender(event);
+    assertString(runId, "runId");
+    return runService.listRunEvents(runId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.startWorkflow, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.startWorkflow(assertStartWorkflowInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.consultAgent, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.consultAgent(assertAgentActionInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.handoffTask, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.handoffTask(assertAgentActionInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.respondWorkflowGate, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.respondWorkflowGate(assertWorkflowGateResponseInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.retryAgentRun, async (event, runId: unknown) => {
+    assertTrustedSender(event);
+    assertString(runId, "runId");
+    return runService.retryAgentRun(runId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.stopAgentRun, async (event, runId: unknown) => {
+    assertTrustedSender(event);
+    assertString(runId, "runId");
+    return runService.stopAgentRun(runId);
   });
 
   ipcMain.handle(DESKTOP_IPC.updateTaskRuntimeTarget, async (event, input: unknown) => {
@@ -336,8 +437,9 @@ export function registerDesktopIpc(
 
   return () => {
     unsubscribeRunEvents();
+    unsubscribeWorkflowEvents();
     for (const channel of Object.values(DESKTOP_IPC)) {
-      if (channel !== DESKTOP_IPC.taskEvent) ipcMain.removeHandler(channel);
+      if (channel !== DESKTOP_IPC.taskEvent && channel !== DESKTOP_IPC.workflowEvent) ipcMain.removeHandler(channel);
     }
   };
 }
@@ -430,6 +532,121 @@ function assertAgentFields(value: unknown, updating: boolean): AgentEditableFiel
     accessCeiling,
     runtimeDefaults,
   };
+}
+
+function assertUpdateAgentContinuityInput(value: unknown): UpdateAgentContinuityInput {
+  const input = assertObject(value, "Agent continuity input", ["id", "text"]);
+  assertString(input.id, "continuityId");
+  assertString(input.text, "continuityText");
+  if (input.text.length > 600) throw new Error("continuityText is too long.");
+  return { id: input.id, text: input.text };
+}
+
+function assertStartWorkflowInput(value: unknown): StartWorkflowInput {
+  const input = assertObject(value, "Workflow start input", ["taskId", "workflowId"]);
+  assertString(input.taskId, "taskId");
+  assertString(input.workflowId, "workflowId");
+  return { taskId: input.taskId, workflowId: input.workflowId };
+}
+
+function assertAgentActionInput(value: unknown): ConsultAgentInput & HandoffTaskInput {
+  const input = assertObject(value, "Agent action input", ["taskId", "agentId", "instructions", "runtimeOverride"]);
+  assertString(input.taskId, "taskId");
+  assertString(input.agentId, "agentId");
+  if (typeof input.instructions !== "string" || input.instructions.length > 4_000) {
+    throw new Error("instructions must be text no longer than 4,000 characters.");
+  }
+  return {
+    taskId: input.taskId,
+    agentId: input.agentId,
+    instructions: input.instructions.trim(),
+    ...(input.runtimeOverride === undefined ? {} : { runtimeOverride: assertRuntimeTarget(input.runtimeOverride) }),
+  };
+}
+
+function assertWorkflowGateResponseInput(value: unknown): WorkflowGateResponseInput {
+  const input = assertObject(value, "Workflow gate input", ["workflowRunId", "stepId", "decision", "targetStepId"]);
+  assertString(input.workflowRunId, "workflowRunId");
+  assertString(input.stepId, "stepId");
+  if (input.decision !== "approve" && input.decision !== "reject" && input.decision !== "retry") {
+    throw new Error("decision must be approve, reject, or retry.");
+  }
+  if (input.targetStepId !== undefined) assertString(input.targetStepId, "targetStepId");
+  return {
+    workflowRunId: input.workflowRunId,
+    stepId: input.stepId,
+    decision: input.decision,
+    ...(typeof input.targetStepId === "string" ? { targetStepId: input.targetStepId } : {}),
+  };
+}
+
+function assertSaveWorkflowInput(value: unknown): SaveWorkflowInput {
+  const input = assertObject(value, "Workflow input", ["id", "name", "description", "trigger", "steps", "maxTransitions"]);
+  if (input.id !== undefined) assertString(input.id, "workflowId");
+  assertString(input.name, "workflowName");
+  if (typeof input.description !== "string") throw new Error("workflowDescription must be text.");
+  if (input.trigger !== "manual" && input.trigger !== "task_implementation_complete") throw new Error("workflow trigger is invalid.");
+  if (!Array.isArray(input.steps)) throw new Error("workflow steps must be an array.");
+  if (!Number.isInteger(input.maxTransitions)) throw new Error("maxTransitions must be an integer.");
+  return {
+    ...(typeof input.id === "string" ? { id: input.id } : {}),
+    name: input.name,
+    description: input.description,
+    trigger: input.trigger,
+    steps: input.steps.map(assertWorkflowStep),
+    maxTransitions: Number(input.maxTransitions),
+  };
+}
+
+function assertWorkflowStep(value: unknown, index: number): WorkflowStepDefinition {
+  const base = assertObject(value, `Workflow step ${index}`, ["id", "kind", "label", "purpose", "agentId", "runtimeOverride", "instructions", "maxAttempts", "action"]);
+  assertString(base.id, `steps[${index}].id`);
+  assertString(base.label, `steps[${index}].label`);
+  if (base.kind === "system") {
+    if (base.action !== "build_ctx_briefing" && base.action !== "capture_delivery_snapshot" && base.action !== "run_project_checks") {
+      throw new Error(`steps[${index}].action is invalid.`);
+    }
+    assertOnlyFields(base, ["id", "kind", "label", "action"], `Workflow step ${index}`);
+    return { id: base.id, kind: "system", label: base.label, action: base.action };
+  }
+  if (base.kind === "human_gate") {
+    if (base.action !== "approve_handoff" && base.action !== "resolve_ctx" && base.action !== "accept_delivery") {
+      throw new Error(`steps[${index}].action is invalid.`);
+    }
+    assertOnlyFields(base, ["id", "kind", "label", "action"], `Workflow step ${index}`);
+    return { id: base.id, kind: "human_gate", label: base.label, action: base.action };
+  }
+  if (base.kind !== "agent") throw new Error(`steps[${index}].kind is invalid.`);
+  if (base.purpose !== "implement" && base.purpose !== "review" && base.purpose !== "test" && base.purpose !== "custom") {
+    throw new Error(`steps[${index}].purpose is invalid.`);
+  }
+  assertString(base.agentId, `steps[${index}].agentId`);
+  if (typeof base.instructions !== "string") throw new Error(`steps[${index}].instructions must be text.`);
+  if (!Number.isInteger(base.maxAttempts)) throw new Error(`steps[${index}].maxAttempts must be an integer.`);
+  assertOnlyFields(base, ["id", "kind", "label", "purpose", "agentId", "runtimeOverride", "instructions", "maxAttempts"], `Workflow step ${index}`);
+  return {
+    id: base.id,
+    kind: "agent",
+    label: base.label,
+    purpose: base.purpose,
+    agentId: base.agentId,
+    runtimeOverride: base.runtimeOverride === null ? null : assertRuntimeTarget(base.runtimeOverride),
+    instructions: base.instructions,
+    maxAttempts: Number(base.maxAttempts),
+  };
+}
+
+function assertObject(value: unknown, label: string, allowedFields: string[]): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${label} must be an object.`);
+  const input = value as Record<string, unknown>;
+  assertOnlyFields(input, allowedFields, label);
+  return input;
+}
+
+function assertOnlyFields(input: Record<string, unknown>, allowedFields: string[], label: string): void {
+  const allowed = new Set(allowedFields);
+  const unknown = Object.keys(input).find((field) => !allowed.has(field));
+  if (unknown) throw new Error(`${label} contains an unknown field: ${unknown}`);
 }
 
 function assertTaskAccessMode(value: unknown): NonNullable<CreateTaskInput["accessMode"]> {
@@ -651,6 +868,7 @@ function assertTaskPermissionResponseInput(value: unknown): TaskPermissionRespon
   }
   const input = value as Record<string, unknown>;
   assertString(input.taskId, "taskId");
+  assertString(input.runId, "runId");
   assertString(input.sessionId, "sessionId");
   assertString(input.requestId, "requestId");
   if (input.reply !== "once" && input.reply !== "reject") {
@@ -658,6 +876,7 @@ function assertTaskPermissionResponseInput(value: unknown): TaskPermissionRespon
   }
   return {
     taskId: input.taskId,
+    runId: input.runId,
     sessionId: input.sessionId,
     requestId: input.requestId,
     reply: input.reply,

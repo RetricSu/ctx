@@ -11,6 +11,7 @@ import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
 import { AgentService } from "./agent-service.js";
+import { DesktopStateStore } from "./desktop-state-store.js";
 
 class FakeOpenCodeRun {
   starts: StartOptions[] = [];
@@ -123,8 +124,17 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   await waitForStatus(projectService, task.id, "needs_permission");
   assert.equal((await projectService.getTask(task.id)).status, "needs_permission");
 
+  await assert.rejects(() => runService.respondPermission({
+    taskId: task.id,
+    runId: "agent_run_stale",
+    sessionId: "session-run",
+    requestId: "permission-one",
+    reply: "once",
+  }), /does not match the active Agent Run/);
+
   assert.equal(await runService.respondPermission({
     taskId: task.id,
+    runId: result.runId!,
     sessionId: "session-run",
     requestId: "permission-one",
     reply: "once",
@@ -213,7 +223,7 @@ test("TaskRunService leaves a permission request pending when OpenCode rejects t
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
   runService.subscribe((event) => runEvents.push(event));
 
-  await runService.runTask(task.id);
+  const result = await runService.runTask(task.id);
   fake.emit({
     kind: "permission",
     request: {
@@ -229,6 +239,7 @@ test("TaskRunService leaves a permission request pending when OpenCode rejects t
 
   assert.equal(await runService.respondPermission({
     taskId: task.id,
+    runId: result.runId!,
     sessionId: "session-run",
     requestId: "permission-rejected",
     reply: "once",
@@ -335,11 +346,99 @@ test("TaskRunService stop aborts an in-flight delivery review check", async () =
   assert.equal(fake.stopped, true);
 });
 
+test("manual consultation keeps task ownership while handoff changes owner and binds exact evidence", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Review handoff", checkCommand: "" });
+  writeFileSync(path.join(task.worktreePath, "change.ts"), "export const changed = true;\n");
+  const builder = new FakeOpenCodeRun();
+  const reviewer = new FakeOpenCodeRun();
+  const services = [builder, reviewer];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+
+  await runService.runTask(task.id);
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  const handed = await runService.handoffTask({ taskId: task.id, agentId: "agent_reviewer", instructions: "Review the exact diff." });
+
+  assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_reviewer");
+  assert.equal(handed.purpose, "review");
+  assert.equal(reviewer.starts[0]?.mode, "review");
+  assert.equal(reviewer.starts[0]?.workspaceMode, "read_only");
+  const state = await projectService.getStateStore().read();
+  const handoff = state.handoffs[handed.inputArtifactIds[0]!];
+  assert.match(handoff?.exactDiff ?? "", /change\.ts/);
+  assert.equal(handoff?.worktreeFingerprint, handed.inputFingerprint);
+  await runService.stopTask(task.id);
+});
+
+test("manual Ask Agent consultation does not change the responsible Agent", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ask reviewer", checkCommand: "" });
+  writeFileSync(path.join(task.worktreePath, "consultation.ts"), "export const evidence = true;\n");
+  const reviewer = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => reviewer));
+
+  const run = await runService.consultAgent({ taskId: task.id, agentId: "agent_reviewer", instructions: "Inspect only." });
+  assert.equal(run.purpose, "review");
+  assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_generalist");
+  assert.equal(reviewer.starts[0]?.mode, "review");
+  assert.match(reviewer.prompts[0]?.prompt ?? "", /consultation\.ts/);
+  assert.ok(reviewer.prompts[0]?.prompt.includes(run.inputFingerprint));
+  await runService.stopTask(task.id);
+});
+
+test("built-in protected workflow advances Builder, Reviewer, checks, QA, then waits for explicit delivery acceptance", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Protected workflow", checkCommand: "" });
+  const builder = new FakeOpenCodeRun();
+  const reviewer = new FakeOpenCodeRun();
+  const qa = new FakeOpenCodeRun();
+  const services = [builder, reviewer, qa];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const workflow = (await runService.listWorkflows()).find((item) => item.id === "workflow_protected_delivery")!;
+
+  const started = await runService.startWorkflow({ taskId: task.id, workflowId: workflow.id });
+  assert.equal(builder.starts[0]?.mode, "implementation");
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => reviewer.starts.length === 1);
+  assert.equal(reviewer.starts[0]?.mode, "review");
+  reviewer.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => qa.starts.length === 1);
+  assert.equal(qa.starts[0]?.mode, "test");
+  qa.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.getTaskWorkflowRun(task.id))?.status === "waiting_human");
+
+  const waiting = await runService.getTaskWorkflowRun(task.id);
+  const gate = waiting?.definitionSnapshot.steps[waiting.currentStepIndex];
+  assert.equal(gate?.kind, "human_gate");
+  assert.equal(gate && "action" in gate ? gate.action : null, "accept_delivery");
+  assert.notEqual((await projectService.getTask(task.id)).status, "accepted");
+  const completed = await runService.respondWorkflowGate({ workflowRunId: started.id, stepId: gate!.id, decision: "approve" });
+  assert.equal(completed.status, "completed");
+  assert.equal((await projectService.getTask(task.id)).status, "accepted");
+});
+
 class AbortableProjectService {
   reviewStarted = false;
   reviewAborted = false;
+  private readonly store = new DesktopStateStore({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-abortable-run-")) });
 
-  constructor(private task: TaskRecord) {}
+  constructor(private task: TaskRecord) {
+    void this.store.update((state) => { state.tasks[task.id] = task; });
+  }
+
+  getStateStore(): DesktopStateStore {
+    return this.store;
+  }
 
   async getTask(): Promise<TaskRecord> {
     return this.task;
@@ -355,6 +454,14 @@ class AbortableProjectService {
       prompt: "prompt",
       createdAt: new Date().toISOString(),
     };
+  }
+
+  async getTaskBriefing() {
+    return null;
+  }
+
+  async getWorktreeFingerprint() {
+    return "sha256:fake";
   }
 
   async setTaskStatus(taskId: string, status: TaskRecord["status"], issue: string | null = null): Promise<TaskRecord> {
@@ -389,8 +496,7 @@ function fakeAgentService(task: TaskRecord): AgentService {
     continuity: [],
     capturedAt: new Date().toISOString(),
   };
-  return {
-    prepareTaskRun: async () => ({
+  const prepare = async () => ({
       task: { ...task, runtimeTarget: target, agentSnapshot: snapshot },
       agent: {
         id: snapshot.agentId,
@@ -411,7 +517,10 @@ function fakeAgentService(task: TaskRecord): AgentService {
       snapshot,
       runtimeTarget: target,
       effectiveAccessMode: "ask" as const,
-    }),
+    });
+  return {
+    prepareAgentRun: prepare,
+    prepareTaskRun: prepare,
   } as unknown as AgentService;
 }
 
@@ -470,9 +579,9 @@ async function waitForStatus(projectService: ProjectService, taskId: string, sta
   assert.fail(`task did not reach ${status}`);
 }
 
-async function waitForCondition(predicate: () => boolean): Promise<void> {
+async function waitForCondition(predicate: () => boolean | Promise<boolean>): Promise<void> {
   for (let attempt = 0; attempt < 800; attempt += 1) {
-    if (predicate()) return;
+    if (await predicate()) return;
     await pause();
   }
   assert.fail("condition was not met");

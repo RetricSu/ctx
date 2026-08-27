@@ -61,6 +61,72 @@ test("AgentService snapshots identity, intersects access, and rejects incompatib
   await assert.rejects(() => service.prepareTaskRun(task.id, OPENCODE_INVENTORY), /Runtime codex is not available/);
 });
 
+test("Agent continuity stays candidate-only until retained and is bounded in future snapshots", async () => {
+  const store = makeStore();
+  const service = new AgentService(store, { now: () => new Date(NOW), idGenerator: () => "lesson" });
+  const task = fakeTask();
+  await store.update((state) => { state.tasks[task.id] = task; });
+  const prepared = await service.prepareAgentRun({
+    taskId: task.id,
+    agentId: GENERALIST_AGENT_ID,
+    inventory: OPENCODE_INVENTORY,
+  });
+  await store.update((state) => {
+    state.agentRuns.run_complete = {
+      id: "run_complete",
+      taskId: task.id,
+      workflowRunId: null,
+      stepId: null,
+      attempt: 1,
+      purpose: "implement",
+      agent: prepared.snapshot,
+      runtimeTarget: prepared.runtimeTarget,
+      effectiveAccessMode: prepared.effectiveAccessMode,
+      status: "completed",
+      sessionId: "session",
+      baseHead: task.baseHead,
+      inputFingerprint: "sha256:before",
+      outputFingerprint: "sha256:after",
+      inputArtifactIds: [],
+      outputArtifactIds: [],
+      startedAt: NOW,
+      updatedAt: NOW,
+      completedAt: NOW,
+      issue: null,
+    };
+  });
+
+  await assert.rejects(
+    () => service.proposeContinuityCandidates("agent_builder", task.id, "run_complete", [{
+      kind: "working_pattern",
+      text: "Prefer a short verification summary.",
+    }]),
+    /provenance does not match/,
+  );
+
+  const [candidate] = await service.proposeContinuityCandidates(GENERALIST_AGENT_ID, task.id, "run_complete", [{
+    kind: "collaboration_preference",
+    text: "Prefer short progress updates before a risky change.",
+  }]);
+  assert.equal(candidate?.status, "candidate");
+  assert.equal((await service.prepareAgentRun({ taskId: task.id, agentId: GENERALIST_AGENT_ID, inventory: OPENCODE_INVENTORY })).snapshot.continuity.length, 0);
+  await assert.rejects(
+    () => service.updateContinuity({ id: candidate!.id, text: "Prefer concise progress updates." }),
+    /Only retained/,
+  );
+
+  await service.retainContinuity(candidate!.id);
+  await assert.rejects(() => service.retainContinuity(candidate!.id), /already retained/);
+  const future = await service.prepareAgentRun({ taskId: task.id, agentId: GENERALIST_AGENT_ID, inventory: OPENCODE_INVENTORY });
+  assert.deepEqual(future.snapshot.continuity, [{ id: candidate!.id, kind: candidate!.kind, text: candidate!.text }]);
+  assert.equal((await service.listContinuity(GENERALIST_AGENT_ID))[0]?.sourceRunId, "run_complete");
+
+  await assert.rejects(() => service.updateContinuity({ id: candidate!.id, text: "Remember desktop/main/run-service.ts in this repository." }), /Project-specific facts/);
+  await service.dismissContinuity(candidate!.id);
+  await assert.rejects(() => service.retainContinuity(candidate!.id), /already dismissed/);
+  assert.equal((await service.prepareAgentRun({ taskId: task.id, agentId: GENERALIST_AGENT_ID, inventory: OPENCODE_INVENTORY })).snapshot.continuity.length, 0);
+});
+
 function makeStore(): DesktopStateStore {
   return new DesktopStateStore({
     stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-agent-service-")),
