@@ -128,6 +128,7 @@ export function App(): ReactElement {
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [verifyBlocker, setVerifyBlocker] = useState<{ dependencyId: string; claimId: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
@@ -472,9 +473,16 @@ export function App(): ReactElement {
     try {
       setProjectContext(await api.verifyProjectClaim({ repoId: activeRepoId, claimId }));
       await refreshWorkspace();
+      setVerifyBlocker(null);
       setNotice(`Verified ${claimId} against current evidence.`);
     } catch (error) {
-      setNotice(errorMessage(error));
+      const message = errorMessage(error);
+      const blockedBy = /^Verify dependency (\S+) before (\S+)\.$/.exec(message);
+      if (blockedBy?.[1] && blockedBy[2]) {
+        setVerifyBlocker({ dependencyId: blockedBy[1], claimId: blockedBy[2] });
+      } else {
+        setNotice(message);
+      }
       throw error;
     } finally {
       setBusyAction(null);
@@ -1385,6 +1393,31 @@ export function App(): ReactElement {
           </div>
         ) : null}
 
+        {verifyBlocker ? (
+          <div className="toast toast-action" role="alert">
+            <span>
+              {verifyBlocker.claimId} depends on {verifyBlocker.dependencyId}, which needs review first.
+            </span>
+            <button
+              className="button-primary"
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => {
+                const blocker = verifyBlocker;
+                setVerifyBlocker(null);
+                void verifyProjectClaim(blocker.dependencyId)
+                  .then(() => setNotice(`Verified ${blocker.dependencyId}. You can now verify ${blocker.claimId}.`))
+                  .catch(() => undefined);
+              }}
+            >
+              Verify {verifyBlocker.dependencyId}
+            </button>
+            <button className="icon-button compact" type="button" onClick={() => setVerifyBlocker(null)} aria-label="Dismiss">
+              <X size={15} />
+            </button>
+          </div>
+        ) : null}
+
         {projectView !== "context" ? <div className="composer-dock">
           <Composer
             projectName={activeProject?.name ?? null}
@@ -2023,5 +2056,6 @@ function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, r
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "");
 }

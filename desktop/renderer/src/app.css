@@ -2232,6 +2232,16 @@ select:disabled {
   font-size: 12px;
 }
 
+.toast-action {
+  top: 102px;
+}
+
+.toast-action .button-primary {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
 .command-dialog {
   width: min(calc(100vw - 40px), 520px);
   border: 0;
