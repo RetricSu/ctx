@@ -472,17 +472,15 @@ select:disabled {
 }
 
 .titlebar-context-button {
-  display: inline-flex;
+  display: inline-grid;
+  width: 32px;
   height: 32px;
-  align-items: center;
-  gap: 7px;
+  place-items: center;
   border: 0;
   border-radius: var(--radius-sm);
-  padding: 0 9px;
+  padding: 0;
   background: transparent;
   color: #616367;
-  font-size: 13px;
-  font-weight: 540;
   cursor: pointer;
   -webkit-app-region: no-drag;
 }

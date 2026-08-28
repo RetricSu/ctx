@@ -1297,7 +1297,6 @@ export function App(): ReactElement {
                 aria-current={projectView === "context" ? "page" : undefined}
               >
                 <Network size={16} />
-                <span>Context</span>
                 {activeProject.ctxStatus === "needs_attention" ? <i aria-hidden="true" /> : null}
               </button>
             ) : null}

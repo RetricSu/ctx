@@ -224,7 +224,6 @@ test("runtime target remains project-scoped and runtime, profile, model stay swi
 test("project context has titlebar and home entry points with graph, list, and inspector management", () => {
   const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
   assert.match(appSource, /className={`titlebar-context-button/);
-  assert.match(appSource, /<span>Context<\/span>/);
   assert.doesNotMatch(sidebarSource, />Context</);
   assert.doesNotMatch(appSource, /aria-label="Refresh project"/);
   assert.doesNotMatch(appSource, /aria-label="Find action"/);
