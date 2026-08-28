@@ -1,6 +1,7 @@
 import type {
   RuntimeId,
   RuntimeInventory,
+  ImageAttachmentInput,
   RuntimeModelCatalog,
   RuntimeModelRef,
   RuntimeTarget,
@@ -48,7 +49,13 @@ export interface AgentRuntimeService {
   start(options: AgentRuntimeStartOptions): Promise<void>;
   createSession(title: string): Promise<string>;
   listModels(): Promise<RuntimeModelCatalog>;
-  prompt(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<void>;
+  prompt(
+    sessionId: string,
+    prompt: string,
+    system?: string,
+    model?: RuntimeModelRef,
+    attachments?: ImageAttachmentInput[],
+  ): Promise<void>;
   promptText(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<string>;
   promptStructured(
     sessionId: string,

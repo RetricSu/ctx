@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { parse } from "smol-toml";
 import type {
+  ImageAttachmentInput,
   RuntimeDescriptor,
   RuntimeModelCatalog,
   RuntimeModelOption,
@@ -230,8 +231,14 @@ export class CodexCliService implements AgentRuntimeService {
     return { runtimeId: "codex", profileId: options.target.profileId, models };
   }
 
-  async prompt(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<void> {
-    await this.startTurn(sessionId, prompt, system, model);
+  async prompt(
+    sessionId: string,
+    prompt: string,
+    system?: string,
+    model?: RuntimeModelRef,
+    attachments: ImageAttachmentInput[] = [],
+  ): Promise<void> {
+    await this.startTurn(sessionId, prompt, system, model, undefined, attachments);
   }
 
   async promptText(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<string> {
@@ -316,13 +323,20 @@ export class CodexCliService implements AgentRuntimeService {
     system?: string,
     model?: RuntimeModelRef,
     outputSchema?: Record<string, unknown>,
+    attachments: ImageAttachmentInput[] = [],
   ): Promise<string> {
     const options = this.requireStartOptions();
     const selectedModel = model ?? options.target.model ?? undefined;
     const text = system?.trim() ? `${system.trim()}\n\n${prompt}` : prompt;
     const result = await this.request("turn/start", {
       threadId: sessionId,
-      input: [{ type: "text", text, text_elements: [] }],
+      input: [
+        { type: "text", text, text_elements: [] },
+        ...attachments.map((attachment) => ({
+          type: "image",
+          url: imageDataUrl(attachment),
+        })),
+      ],
       ...(selectedModel ? { model: selectedModel.modelId } : {}),
       ...(options.target.reasoningEffort ? { effort: options.target.reasoningEffort } : {}),
       ...(outputSchema ? { outputSchema } : {}),
@@ -751,6 +765,10 @@ function jsonSafeValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(jsonSafeValue);
   if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, jsonSafeValue(item)]));
   return value;
+}
+
+function imageDataUrl(attachment: ImageAttachmentInput): string {
+  return `data:${attachment.mimeType};base64,${Buffer.from(attachment.data).toString("base64")}`;
 }
 
 function stringField(value: Record<string, unknown>, key: string): string | null {

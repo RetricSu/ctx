@@ -111,7 +111,7 @@ test("new project language uses Context rather than project memory", () => {
 });
 
 test("normal task submission starts OpenCode immediately while project kickoff is independent", () => {
-  assert.match(appSource, /const task = await api\.createTask\([\s\S]*?await startTask\(task\);/);
+  assert.match(appSource, /const task = await api\.createTask\([\s\S]*?await startTask\(task, "", attachments, true\);/);
   assert.match(appSource, /Start a project kickoff to initialize ctx/);
   assert.match(appSource, /api\.discoverProjectSources\(project\.repoId\)/);
   assert.doesNotMatch(appSource, /learnBeforeRun/);

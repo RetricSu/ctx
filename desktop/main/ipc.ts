@@ -13,6 +13,7 @@ import {
   type GenerateCandidatesInput,
   type ConsultAgentInput,
   type HandoffTaskInput,
+  type ImageAttachmentInput,
   type ListRuntimeModelsInput,
   type RuntimeTarget,
   type SaveWorkflowInput,
@@ -23,6 +24,7 @@ import {
   type SynthesizeSpeechInput,
   type TaskFollowupInput,
   type TaskPermissionResponseInput,
+  type TaskRunInput,
   type TranscribeSpeechInput,
   type UpdateTaskRuntimeTargetInput,
   type UpdateTaskRuntimeSelectionInput,
@@ -374,8 +376,8 @@ export function registerDesktopIpc(
 
   ipcMain.handle(DESKTOP_IPC.runTask, async (event, taskId: unknown) => {
     assertTrustedSender(event);
-    assertString(taskId, "taskId");
-    return runService.runTask(taskId);
+    const input = assertTaskRunInput(taskId);
+    return runService.runTask(input.taskId, input.attachments);
   });
 
   ipcMain.handle(DESKTOP_IPC.sendTaskFollowup, async (event, input: unknown) => {
@@ -709,8 +711,54 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
   }
   const input = value as Record<string, unknown>;
   assertString(input.taskId, "taskId");
-  assertString(input.message, "message");
-  return { taskId: input.taskId, message: input.message };
+  if (typeof input.message !== "string") throw new Error("message must be text.");
+  const attachments = assertImageAttachments(input.attachments);
+  if (!input.message.trim() && attachments.length === 0) {
+    throw new Error("A follow-up message or image attachment is required.");
+  }
+  return { taskId: input.taskId, message: input.message, ...(attachments.length ? { attachments } : {}) };
+}
+
+function assertTaskRunInput(value: unknown): TaskRunInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task run input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  const attachments = assertImageAttachments(input.attachments);
+  return { taskId: input.taskId, ...(attachments.length ? { attachments } : {}) };
+}
+
+function assertImageAttachments(value: unknown): ImageAttachmentInput[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("attachments must be an array.");
+  if (value.length > 4) throw new Error("No more than 4 image attachments are allowed.");
+  let totalBytes = 0;
+  return value.map((entry, index) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      throw new Error(`attachments[${index}] must be an object.`);
+    }
+    const attachment = entry as Record<string, unknown>;
+    if (typeof attachment.name !== "string" || !attachment.name.trim() || attachment.name.length > 160) {
+      throw new Error(`attachments[${index}].name must be 1 to 160 characters.`);
+    }
+    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(String(attachment.mimeType))) {
+      throw new Error(`attachments[${index}].mimeType is not supported.`);
+    }
+    if (!(attachment.data instanceof Uint8Array) || attachment.data.byteLength === 0) {
+      throw new Error(`attachments[${index}].data must contain image bytes.`);
+    }
+    if (attachment.data.byteLength > 10 * 1024 * 1024) {
+      throw new Error(`attachments[${index}] is larger than 10 MB.`);
+    }
+    totalBytes += attachment.data.byteLength;
+    if (totalBytes > 20 * 1024 * 1024) throw new Error("Image attachments exceed the 20 MB total limit.");
+    return {
+      name: attachment.name.trim(),
+      mimeType: attachment.mimeType as ImageAttachmentInput["mimeType"],
+      data: new Uint8Array(attachment.data),
+    };
+  });
 }
 
 function assertUpdateTaskRuntimeTargetInput(value: unknown): UpdateTaskRuntimeTargetInput {

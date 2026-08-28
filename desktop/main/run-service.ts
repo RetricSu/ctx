@@ -20,6 +20,8 @@ import type {
   HandoffArtifact,
   HandoffFinding,
   HandoffTaskInput,
+  ImageAttachmentInput,
+  ImageAttachmentMetadata,
   ProvisionalDecision,
   RunEventRecord,
   RuntimeModelCatalog,
@@ -62,6 +64,7 @@ interface ActiveRun {
 interface QueuedFollowup {
   id: string;
   message: string;
+  attachments: ImageAttachmentInput[];
 }
 
 export class TaskRunService {
@@ -301,7 +304,7 @@ export class TaskRunService {
     return this.workflowService.getWorkflowRun(workflow.id);
   }
 
-  async runTask(taskId: string): Promise<TaskRunResult> {
+  async runTask(taskId: string, attachments: ImageAttachmentInput[] = []): Promise<TaskRunResult> {
     if (this.active && this.active.taskId !== taskId) throw new Error("Ctx supports one active task at a time.");
     const task = await this.projectService.getTask(taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and cannot be started again.`);
@@ -317,13 +320,22 @@ export class TaskRunService {
       : await this.agentService.prepareAgentRun({ taskId, agentId: task.ownerAgentId, inventory });
     const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
     const run = await this.workflowService.createAgentRun({ taskId, workflowRunId: null, stepId: null, purpose: "implement", prepared, inputFingerprint: fingerprint });
-    return this.executeAgentRun(run, prepared, "Complete this implementation task within the Agent contract above.", null, null);
+    return this.executeAgentRun(
+      run,
+      prepared,
+      "Complete this implementation task within the Agent contract above.",
+      null,
+      null,
+      null,
+      attachments,
+    );
   }
 
   async sendFollowup(input: TaskFollowupInput): Promise<void> {
     const message = input.message.trim();
-    if (!message) throw new Error("Follow-up message is required.");
-    const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message };
+    const attachments = input.attachments ?? [];
+    if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
+    const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
     if (!this.active) {
       const task = await this.projectService.getTask(input.taskId);
       if (task.status !== "delivery_review" && task.status !== "needs_attention") throw new Error("No active Agent session for this task.");
@@ -331,7 +343,15 @@ export class TaskRunService {
       const prepared = await this.agentService.prepareAgentRun({ taskId: task.id, agentId: task.ownerAgentId, inventory });
       const fingerprint = await this.projectService.getWorktreeFingerprint(task.id);
       const run = await this.workflowService.createAgentRun({ taskId: task.id, workflowRunId: null, stepId: null, purpose: "implement", prepared, inputFingerprint: fingerprint });
-      await this.executeAgentRun(run, prepared, message, await this.workflowService.latestHandoff(task.id, task.ownerAgentId), null, followup);
+      await this.executeAgentRun(
+        run,
+        prepared,
+        message || "Review the attached image and continue the task.",
+        await this.workflowService.latestHandoff(task.id, task.ownerAgentId),
+        null,
+        followup,
+        attachments,
+      );
       return;
     }
     const active = this.requireActive(input.taskId);
@@ -342,6 +362,7 @@ export class TaskRunService {
       kind: "followup",
       messageId: followup.id,
       message,
+      attachments: attachmentMetadata(attachments),
       status: "queued",
     });
     if (active.sessionIdle && !active.idleHandling) await this.dispatchNextFollowup(active);
@@ -457,6 +478,7 @@ export class TaskRunService {
     handoff: HandoffArtifact | null,
     repositorySnapshot: CapturedDeliverySnapshot | null,
     visibleFollowup: QueuedFollowup | null = null,
+    initialAttachments: ImageAttachmentInput[] = [],
   ): Promise<TaskRunResult> {
     this.assertNoOtherActive(run.taskId);
     const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
@@ -503,10 +525,11 @@ export class TaskRunService {
           kind: "followup",
           messageId: visibleFollowup.id,
           message: visibleFollowup.message,
+          attachments: attachmentMetadata(visibleFollowup.attachments),
           status: "sent",
         });
       }
-      await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined);
+      await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined, initialAttachments);
       return { task, sessionId, runId: run.id, agentId: run.agent.agentId };
     } catch (error) {
       await this.failActiveRun(active, error);
@@ -609,6 +632,7 @@ export class TaskRunService {
         kind: "followup",
         messageId: followup.id,
         message: followup.message,
+        attachments: attachmentMetadata(followup.attachments),
         status: "sent",
       });
       await this.recordAndEmit(active, {
@@ -619,7 +643,13 @@ export class TaskRunService {
           ? `Follow-up sent. ${active.pendingFollowups.length} more queued.`
           : "Follow-up sent to the same Agent session.",
       });
-      await active.service.prompt(active.sessionId, followup.message, undefined, active.target.model ?? undefined);
+      await active.service.prompt(
+        active.sessionId,
+        followup.message || "Review the attached image and continue the task.",
+        undefined,
+        active.target.model ?? undefined,
+        followup.attachments,
+      );
       return true;
     } finally {
       active.sendingFollowup = false;
@@ -845,6 +875,7 @@ export class TaskRunService {
         kind: "followup",
         messageId: followup.id,
         message: followup.message,
+        attachments: attachmentMetadata(followup.attachments),
         status: "cancelled",
       });
     }
@@ -869,6 +900,14 @@ function hashText(value: string): string {
 function boundedAppend(current: string, next: string, limit: number): string {
   const combined = current + next;
   return combined.length <= limit ? combined : combined.slice(-limit);
+}
+
+function attachmentMetadata(attachments: ImageAttachmentInput[]): ImageAttachmentMetadata[] {
+  return attachments.map((attachment) => ({
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    size: attachment.data.byteLength,
+  }));
 }
 
 function findingsFromOutput(run: AgentRun, events: RunEventRecord[]): HandoffFinding[] {
@@ -904,7 +943,12 @@ function eventPayload(event: TaskRunEvent): Record<string, unknown> {
     callId: event.callId,
     detail: event.detail,
   };
-  if (event.kind === "followup") return { messageId: event.messageId, message: event.message, status: event.status };
+  if (event.kind === "followup") return {
+    messageId: event.messageId,
+    message: event.message,
+    attachments: event.attachments,
+    status: event.status,
+  };
   if (event.kind === "permission") return { request: event.request };
   if (event.kind === "permission-replied") return { sessionId: event.sessionId, requestId: event.requestId, reply: event.reply };
   if (event.kind === "error") return { sessionId: event.sessionId, message: event.message };

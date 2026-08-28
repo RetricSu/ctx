@@ -1,5 +1,23 @@
 export const EXPECTED_OPENCODE_VERSION = "1.17.15";
 
+export const MAX_IMAGE_ATTACHMENTS = 4;
+export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES = 20 * 1024 * 1024;
+
+export type ImageAttachmentMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+
+export interface ImageAttachmentInput {
+  name: string;
+  mimeType: ImageAttachmentMimeType;
+  data: Uint8Array;
+}
+
+export interface ImageAttachmentMetadata {
+  name: string;
+  mimeType: ImageAttachmentMimeType;
+  size: number;
+}
+
 export const DESKTOP_IPC = {
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
@@ -213,7 +231,7 @@ export interface DesktopApi {
   protectCandidate(candidateId: string): Promise<CandidateRecord>;
   useCandidateForTask(candidateId: string): Promise<CandidateRecord>;
   ignoreCandidate(candidateId: string): Promise<CandidateRecord>;
-  runTask(taskId: string): Promise<TaskRunResult>;
+  runTask(input: TaskRunInput): Promise<TaskRunResult>;
   sendTaskFollowup(input: TaskFollowupInput): Promise<void>;
   stopTask(taskId: string): Promise<TaskRecord>;
   respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
@@ -794,7 +812,13 @@ export type TaskRunEvent = TaskRunEventIdentity & (
       callId?: string | null;
       detail?: string | null;
     }
-  | { kind: "followup"; messageId: string; message: string; status: "queued" | "sent" | "cancelled" }
+  | {
+      kind: "followup";
+      messageId: string;
+      message: string;
+      attachments?: ImageAttachmentMetadata[];
+      status: "queued" | "sent" | "cancelled";
+    }
   | { kind: "permission"; request: TaskPermissionRequest }
   | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
   | { kind: "idle"; sessionId: string }
@@ -809,9 +833,15 @@ export interface TaskRunResult {
   agentId?: string;
 }
 
+export interface TaskRunInput {
+  taskId: string;
+  attachments?: ImageAttachmentInput[];
+}
+
 export interface TaskFollowupInput {
   taskId: string;
   message: string;
+  attachments?: ImageAttachmentInput[];
 }
 
 export interface TaskPermissionResponseInput {
