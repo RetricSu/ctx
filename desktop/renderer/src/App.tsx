@@ -63,6 +63,7 @@ import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechP
 import {
   appendRunEventRecords,
   appendRunEvent,
+  stripContinuityCandidates,
   type TaskTimelineItem,
 } from "./task-timeline.js";
 import ctxLogoUrl from "./assets/ctx-logo.png";
@@ -1792,7 +1793,8 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   let textTimingKey = "";
   const flushText = () => {
     if (!textBuffer.trim()) return;
-    const copyText = textBuffer.trim();
+    const copyText = stripContinuityCandidates(textBuffer).trim();
+    if (!copyText) { textBuffer = ""; textKey = ""; textTimingKey = ""; return; }
     rendered.push(
       <ThreadMessage
         role="assistant"
@@ -1804,7 +1806,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       >
         {isAnalysisMessage(copyText)
           ? <AnalysisMessage text={copyText} />
-          : <p className="assistant-copy">{textBuffer}</p>}
+          : <p className="assistant-copy">{copyText}</p>}
       </ThreadMessage>,
     );
     textBuffer = "";

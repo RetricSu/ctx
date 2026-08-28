@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RunEventRecord, TaskRunEvent } from "../../shared/ipc.js";
-import { appendLocalMessage, appendRunEvent, appendRunEventRecords, type TaskTimelineItem } from "./task-timeline.js";
+import { appendLocalMessage, appendRunEvent, appendRunEventRecords, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
 test("task timeline keeps a follow-up between the prior answer and the next streamed answer", () => {
   let timeline: TaskTimelineItem[] = [];
@@ -111,6 +111,20 @@ test("task timeline does not duplicate a run that already has live events", () =
   assert.equal(timeline.length, 1);
   const item = timeline[0];
   assert.equal(item?.kind === "run" && item.event.kind === "text" ? item.event.text : null, "live");
+});
+
+test("stripContinuityCandidates removes the trailing machine-contract line only", () => {
+  const body = "Returned changed files and checks.\n\nDone.";
+  const contract = "AGENT_CONTINUITY_CANDIDATES: [{\"kind\":\"working_pattern\",\"text\":\"Do X\"}]";
+
+  const plain = stripContinuityCandidates(body);
+  assert.equal(plain, body);
+
+  const withContract = stripContinuityCandidates(`${body}\n${contract}\n`);
+  assert.equal(withContract, body);
+
+  const contractOnly = stripContinuityCandidates(`   ${contract}   \n\n`);
+  assert.equal(contractOnly, "");
 });
 
 function textEvent(text: string): TaskRunEvent {

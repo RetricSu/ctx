@@ -6,6 +6,14 @@ export type TaskTimelineItem =
 
 const MAX_TIMELINE_ITEMS = 500;
 
+// Machine-contract line parsed in the main process; display-only strip. Do not strip stored outputText.
+const CONTINUITY_CANDIDATES_LINE = /^[ \t]*AGENT_CONTINUITY_CANDIDATES:\s*\[[^\n]*\][ \t]*$/gm;
+
+export function stripContinuityCandidates(text: string): string {
+  const stripped = text.replace(CONTINUITY_CANDIDATES_LINE, "").replace(/\s+$/u, "");
+  return stripped === text ? text : stripped;
+}
+
 export function appendLocalMessage(
   current: TaskTimelineItem[],
   taskId: string,
