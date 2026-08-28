@@ -10,6 +10,7 @@ import type {
   RuntimeTarget,
   TaskAccessMode,
 } from "../../../shared/ipc.js";
+import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
 
 interface ComposerProps {
@@ -50,6 +51,7 @@ export function Composer(props: ComposerProps): ReactElement {
   const accessMenuRef = useRef<HTMLDetailsElement>(null);
   const agentMenuRef = useRef<HTMLDetailsElement>(null);
   const runtimeMenuRef = useRef<HTMLDetailsElement>(null);
+  useDismissibleDetails(accessMenuRef, agentMenuRef, runtimeMenuRef);
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const selectedAgent = props.agents.find((agent) => agent.id === props.agentId) ?? null;
   const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;

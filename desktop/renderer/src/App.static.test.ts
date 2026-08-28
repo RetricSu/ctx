@@ -14,6 +14,7 @@ const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "W
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
+const dismissibleDetailsSource = readFileSync(path.join(rendererRoot, "hooks", "useDismissibleDetails.ts"), "utf8");
 
 test("Codex-style shell is project-first and keeps one composer for tasks and follow-ups", () => {
   assert.match(appSource, /<Sidebar/);
@@ -62,6 +63,15 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.doesNotMatch(appStyles, /\.agent-dock-panel \{[^}]*width: 272px;/);
   assert.match(sidebarSource, /Read only/);
   assert.match(sidebarSource, /title="Manage Agents"/);
+});
+
+test("menu-like details dismiss on outside interaction and Escape", () => {
+  assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, agentMenuRef, runtimeMenuRef\)/);
+  assert.match(sidebarSource, /useDismissibleDetails\(agentDockRef\)/);
+  assert.match(dismissibleDetailsSource, /addEventListener\("pointerdown"/);
+  assert.match(dismissibleDetailsSource, /addEventListener\("focusin"/);
+  assert.match(dismissibleDetailsSource, /event\.key !== "Escape"/);
+  assert.match(dismissibleDetailsSource, /details\.open = false/);
 });
 
 test("Agent continuity requires an explicit retain or dismiss decision", () => {
