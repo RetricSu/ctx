@@ -1544,49 +1544,6 @@ select:disabled {
   line-height: 1.62;
 }
 
-.task-completion-event {
-  display: grid;
-  min-height: 42px;
-  grid-template-columns: 22px minmax(0, 1fr) 18px;
-  align-items: center;
-  gap: 8px;
-  margin-left: 37px;
-  border: 0;
-  border-radius: 10px;
-  padding: 6px 8px;
-  background: transparent;
-  color: var(--success);
-  cursor: pointer;
-  text-align: left;
-}
-
-.task-completion-event:hover {
-  background: var(--surface-hover);
-}
-
-.task-completion-event.is-attention {
-  color: var(--warning);
-}
-
-.task-completion-event > span {
-  display: grid;
-  min-width: 0;
-}
-
-.task-completion-event strong {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.task-completion-event small {
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .question-pair {
   display: contents;
 }

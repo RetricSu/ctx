@@ -2,9 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
   Check,
-  ChevronRight,
-  CircleAlert,
-  CircleCheck,
   Image as ImageIcon,
   LoaderCircle,
   Network,
@@ -236,7 +233,7 @@ export function App(): ReactElement {
     ? ["running", "needs_permission", "checking"].includes(selectedTask.status)
     : false;
   const canSendFollowup = selectedTask
-    ? ["running", "needs_permission", "checking", "delivery_review"].includes(selectedTask.status)
+    ? ["running", "needs_permission", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
     : false;
   const repliedPermissionIds = useMemo(() => new Set(
     selectedTimeline
@@ -757,10 +754,6 @@ export function App(): ReactElement {
     if (!api || !selectedTask || (!composerValue.trim() && composerImageAttachments.length === 0)) return;
     const text = composerValue.trim();
     const attachments = imageAttachmentInputs(composerImageAttachments);
-    if (canStartTask) {
-      await startTask(selectedTask, text, attachments);
-      return;
-    }
     if (!canSendFollowup) return;
     setNotice(null);
     try {
@@ -772,7 +765,7 @@ export function App(): ReactElement {
       setNotice(errorMessage(error));
       setComposerValue((current) => current.trim() ? current : text);
     }
-  }, [canSendFollowup, canStartTask, clearComposerImageAttachments, composerImageAttachments, composerValue, refreshWorkspace, selectedTask, startTask]);
+  }, [canSendFollowup, clearComposerImageAttachments, composerImageAttachments, composerValue, refreshWorkspace, selectedTask]);
 
   const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
     if (!selectedTask) {
@@ -1317,7 +1310,6 @@ export function App(): ReactElement {
               kickoffVoiceEnabled={kickoffVoiceEnabled}
               speechPlaybackStatus={speechPlaybackStatus}
               candidates={candidates}
-              deliveryReview={deliveryReview}
               repliedPermissionIds={repliedPermissionIds}
               busyAction={busyAction}
               canStartTask={canStartTask}
@@ -1353,7 +1345,6 @@ export function App(): ReactElement {
               kickoffVoiceEnabled={kickoffVoiceEnabled}
               speechPlaybackStatus={speechPlaybackStatus}
               candidates={candidates}
-              deliveryReview={null}
               repliedPermissionIds={new Set()}
               busyAction={busyAction}
               canStartTask={false}
@@ -1422,7 +1413,7 @@ export function App(): ReactElement {
             projectName={activeProject?.name ?? null}
             branch={selectedTask?.branchName ?? activeProject?.branch ?? null}
             value={composerValue}
-            placeholder={composerPlaceholder(composerMode, currentQuestion, modelCatalogState)}
+            placeholder={composerPlaceholder(composerMode, currentQuestion, modelCatalogState, selectedTask)}
             disabled={composerDisabled}
             busy={busyAction !== null}
             canStop={canStopTask}
@@ -1604,7 +1595,6 @@ function TaskThread(props: {
   kickoffVoiceEnabled: boolean;
   speechPlaybackStatus: SpeechPlaybackStatus;
   candidates: CandidateRecord[];
-  deliveryReview: DeliveryReview | null;
   repliedPermissionIds: Set<string>;
   busyAction: string | null;
   canStartTask: boolean;
@@ -1771,32 +1761,7 @@ function TaskThread(props: {
       ) : null}
 
       {renderTimeline(props)}
-
-      <TaskCompletionEvent task={props.task} review={props.deliveryReview} onOpenDetails={props.onOpenAgentDetails} />
     </section>
-  );
-}
-
-function TaskCompletionEvent(props: { task: TaskRecord; review: DeliveryReview | null; onOpenDetails(): void }): ReactElement | null {
-  const accepted = props.task.status === "accepted";
-  const stopped = props.task.status === "abandoned";
-  if (!accepted && !stopped && !props.review) return null;
-  const needsAttention = !accepted && !stopped && Boolean(props.review && (!props.review.canAccept || props.review.impacts.length > 0));
-  const noChanges = props.review?.changedFiles.length === 0 && props.review.impacts.length === 0;
-  const title = accepted ? "Task finished" : stopped ? "Task stopped" : needsAttention ? "Context review needed" : "Delivery ready";
-  const detail = accepted
-    ? "Worktree available locally"
-    : stopped
-      ? "Worktree left untouched"
-      : noChanges
-        ? "No project changes"
-        : `${props.review?.changedFiles.length ?? 0} files · ${props.review?.impacts.length ?? 0} Context impacts`;
-  return (
-    <button className={`task-completion-event${needsAttention || stopped ? " is-attention" : ""}`} type="button" onClick={props.onOpenDetails}>
-      {needsAttention || stopped ? <CircleAlert size={16} /> : <CircleCheck size={16} />}
-      <span><strong>{title}</strong><small>{detail}</small></span>
-      <ChevronRight size={15} />
-    </button>
   );
 }
 
@@ -1981,11 +1946,20 @@ function composerPlaceholder(
   mode: ReturnType<typeof getComposerMode>,
   question: MemoryInterview["turns"][number] | null,
   modelState: "idle" | "loading" | "ready" | "error",
+  task: TaskRecord | null,
 ): string {
   if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
   if (mode === "follow-up") return "Ask for a change or send a follow-up";
-  if (mode === "restart") return "Add an instruction, or use Start agent above";
+  if (mode === "restart") {
+    if (!task) return "Add an instruction, or use Start agent above";
+    const conversation = task.conversation;
+    const effectiveRuntime = taskRuntimeTarget(task)?.runtimeId ?? "opencode";
+    if (!conversation) return "Add an instruction, or use Start agent above";
+    const resumable = conversation.runtimeId === effectiveRuntime && effectiveRuntime === "opencode";
+    if (resumable) return "Continue the conversation — your message goes to the same Agent session";
+    return "Start a new run — the task contract will be rebuilt";
+  }
   return "This task is not accepting messages";
 }
 

@@ -18,8 +18,15 @@ class FakeOpenCodeRun {
   prompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef }> = [];
   replies: Array<{ requestId: string; reply: string }> = [];
   aborts: string[] = [];
+  sessions: string[] = [];
   stopped = false;
   permissionResult = true;
+  throwOnPromptSessionIds: string[] = [];
+
+  setPromptRefusal(sessionIds: string[]): void {
+    this.throwOnPromptSessionIds = sessionIds;
+  }
+
   private listeners = new Set<(event: OpenCodeServiceEvent) => void>();
 
   subscribe(listener: (event: OpenCodeServiceEvent) => void): () => void {
@@ -32,10 +39,14 @@ class FakeOpenCodeRun {
   }
 
   async createSession(): Promise<string> {
+    this.sessions.push("session-run");
     return "session-run";
   }
 
   async prompt(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void> {
+    if (this.throwOnPromptSessionIds.includes(sessionId)) {
+      throw new Error(`Prompt refused for ${sessionId}.`);
+    }
     this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}) });
   }
 
@@ -75,6 +86,23 @@ function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory 
       expectedVersion: "1.17.15",
       binaryPath: "/fake/opencode",
       version: "1.17.15",
+      issue: null,
+      profiles: [{ id: "", label: "Default", isDefault: true }],
+    }] }),
+    createService: () => create() as unknown as AgentRuntimeService,
+  };
+}
+
+function fakeCodexRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
+  return {
+    inspectAll: async () => ({ runtimes: [{
+      id: "codex",
+      label: "Codex",
+      installed: true,
+      compatible: true,
+      expectedVersion: "1.0.0",
+      binaryPath: "/fake/codex",
+      version: "1.0.0",
       issue: null,
       profiles: [{ id: "", label: "Default", isDefault: true }],
     }] }),
@@ -481,6 +509,20 @@ class AbortableProjectService {
     return this.task;
   }
 
+  async setTaskConversation(taskId: string, conversation: { sessionId: string; runtimeId: string; briefingHash: string; updatedAt: string } | null): Promise<TaskRecord> {
+    assert.equal(taskId, this.task.id);
+    this.task = conversation === null
+      ? { ...this.task, updatedAt: new Date().toISOString() }
+      : { ...this.task, conversation, updatedAt: new Date().toISOString() };
+    return this.task;
+  }
+
+  async setTaskConversationOutbox(taskId: string, outbox: { id: string; message: string }[]): Promise<TaskRecord> {
+    assert.equal(taskId, this.task.id);
+    this.task = { ...this.task, conversationOutbox: outbox, updatedAt: new Date().toISOString() };
+    return this.task;
+  }
+
   async runDeliveryReview(_taskId: string, options: { signal?: AbortSignal } = {}): Promise<DeliveryReview> {
     this.reviewStarted = true;
     return new Promise((_resolve, reject) => {
@@ -534,6 +576,163 @@ function fakeAgentService(task: TaskRecord): AgentService {
     prepareTaskRun: prepare,
   } as unknown as AgentService;
 }
+
+test("TaskRunService resumes the same OpenCode session after a failed run", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Resume conversation", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const first = await runService.runTask(task.id);
+  assert.equal(first.sessionId, "session-run");
+  assert.equal(fake.sessions.length, 1);
+
+  fake.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
+  await waitForStatus(projectService, task.id, "needs_attention");
+  assert.equal(fake.stopped, true);
+
+  await runService.sendFollowup({ taskId: task.id, message: "Keep going from where you left off." });
+
+  assert.equal(fake.sessions.length, 1);
+  assert.equal(fake.prompts.at(-1)?.sessionId, "session-run");
+  assert.equal(fake.prompts.at(-1)?.prompt, "Keep going from where you left off.");
+  assert.equal(fake.prompts.at(-1)?.prompt.includes("Accepted ctx claims"), false);
+  assert.equal(fake.prompts.at(-1)?.system, undefined);
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Continuing the same Agent conversation.")));
+  assert.equal((await projectService.getTask(task.id)).conversation?.sessionId, "session-run");
+});
+
+test("TaskRunService starts a fresh run when the Context briefing changed", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Briefing changed", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
+  await waitForStatus(projectService, task.id, "needs_attention");
+
+  const current = await projectService.getTask(task.id);
+  await projectService.setTaskConversation(task.id, { ...current.conversation!, briefingHash: "sha256:changed" });
+
+  await runService.sendFollowup({ taskId: task.id, message: "Keep going." });
+
+  assert.equal(fake.sessions.length, 2);
+  assert.ok(fake.prompts.at(-1)?.prompt.includes("Accepted ctx claims"));
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Context briefing changed")));
+});
+
+test("TaskRunService starts a fresh run for Codex because it cannot resume conversations", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Codex task", checkCommand: "" });
+  await projectService.setTaskRuntimeTarget(task.id, { runtimeId: "codex", profileId: null, model: null, reasoningEffort: null });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, fakeCodexRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
+  await waitForStatus(projectService, task.id, "needs_attention");
+
+  await runService.sendFollowup({ taskId: task.id, message: "Keep going." });
+
+  assert.equal(fake.sessions.length, 2);
+  assert.ok(fake.prompts.at(-1)?.prompt.includes("Accepted ctx claims"));
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Codex cannot resume conversations yet")));
+});
+
+test("TaskRunService falls back to a fresh run when resuming fails and keeps queued outbox messages", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Resume fails", checkCommand: "" });
+  const firstFake = new FakeOpenCodeRun();
+  const secondFake = new FakeOpenCodeRun();
+  let factoryCalls = 0;
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    factoryCalls += 1;
+    if (factoryCalls <= 2) return firstFake;
+    return secondFake;
+  }));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  await runService.sendFollowup({ taskId: task.id, message: "Stranded queued message." });
+  firstFake.setPromptRefusal(["session-run"]);
+  firstFake.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
+  await waitForStatus(projectService, task.id, "needs_attention");
+
+  const afterFailure = await projectService.getTask(task.id);
+  assert.deepEqual(afterFailure.conversationOutbox?.map((entry) => entry.message), ["Stranded queued message."]);
+
+  await runService.sendFollowup({ taskId: task.id, message: "Try again." });
+
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Could not resume the previous conversation")));
+  assert.equal(secondFake.sessions.length, 1);
+  assert.ok(secondFake.prompts.at(-1)?.prompt.includes("Try again."));
+  assert.ok(secondFake.prompts.at(-1)?.prompt.includes("Accepted ctx claims"));
+
+  const afterFallback = await projectService.getTask(task.id);
+  assert.equal(afterFallback.conversationOutbox?.length, 0);
+  secondFake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => secondFake.prompts.length === 2);
+  assert.equal(secondFake.prompts[1]?.prompt, "Stranded queued message.");
+});
+
+test("TaskRunService persists queued text followups to the conversation outbox and flushes them on resume", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Outbox task", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+  assert.equal(fake.prompts.length, 1);
+
+  await runService.sendFollowup({ taskId: task.id, message: "Queued message one." });
+  await runService.sendFollowup({ taskId: task.id, message: "Queued message two." });
+  assert.equal(fake.prompts.length, 1);
+
+  fake.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
+  await waitForStatus(projectService, task.id, "needs_attention");
+
+  const between = await projectService.getTask(task.id);
+  assert.equal(between.conversationOutbox?.length, 2);
+  assert.equal(between.conversationOutbox?.[0]?.message, "Queued message one.");
+  assert.equal(between.conversationOutbox?.[1]?.message, "Queued message two.");
+
+  await runService.sendFollowup({ taskId: task.id, message: "New message three." });
+
+  assert.equal(fake.prompts.length, 2);
+  assert.equal(fake.prompts[1]?.prompt, "Queued message one.");
+  const afterSend = await projectService.getTask(task.id);
+  assert.equal(afterSend.conversationOutbox?.length, 0);
+
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => fake.prompts.length === 3);
+  assert.equal(fake.prompts[2]?.prompt, "Queued message two.");
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => fake.prompts.length === 4);
+  assert.equal(fake.prompts[3]?.prompt, "New message three.");
+});
 
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-run-repo-"));

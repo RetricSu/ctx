@@ -384,6 +384,18 @@ export interface SavedProject extends ProjectPreflight {
   updatedAt: string;
 }
 
+export interface TaskConversationState {
+  sessionId: string;
+  runtimeId: string;
+  briefingHash: string;
+  updatedAt: string;
+}
+
+export interface TaskConversationOutboxMessage {
+  id: string;
+  message: string;
+}
+
 export interface TaskRecord {
   id: string;
   repoId: string;
@@ -405,6 +417,8 @@ export interface TaskRecord {
   createdAt: string;
   updatedAt: string;
   issue: string | null;
+  conversation?: TaskConversationState | null;
+  conversationOutbox?: TaskConversationOutboxMessage[];
 }
 
 export interface CreateTaskInput {

@@ -13,6 +13,38 @@ import { ProjectService, type ProjectServiceOptions } from "./project-service.js
 import { DesktopStateStore } from "./desktop-state-store.js";
 import { AgentService } from "./agent-service.js";
 
+test("persists task conversation and outbox across service restarts", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
+  const service = makeService(stateRoot);
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Conversation persistence",
+    checkCommand: "",
+  });
+
+  const conversation = {
+    sessionId: "session-abc",
+    runtimeId: "opencode" as const,
+    briefingHash: "sha256:1234",
+    updatedAt: "2026-08-23T12:00:00.000Z",
+  };
+  await service.setTaskConversation(task.id, conversation);
+  await service.setTaskConversationOutbox(task.id, [
+    { id: "followup_1", message: "First queued message." },
+    { id: "followup_2", message: "Second queued message." },
+  ]);
+
+  const freshService = new ProjectService({ stateRoot });
+  const loaded = await freshService.getTask(task.id);
+  assert.deepEqual(loaded.conversation, conversation);
+  assert.deepEqual(loaded.conversationOutbox, [
+    { id: "followup_1", message: "First queued message." },
+    { id: "followup_2", message: "Second queued message." },
+  ]);
+});
+
 function makeRepo(prefix = "ctx-desktop-repo-"): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), prefix));
   git(repo, "init");

@@ -168,6 +168,18 @@ test("permission, stop, and follow-up remain part of the conversation loop", () 
   assert.match(composerSource, /showStop \? props\.onStop : props\.onSubmit/);
 });
 
+test("restart-mode typed messages go through sendTaskFollowup, not runTask", () => {
+  assert.match(appSource, /"ready_to_run", "needs_attention".*\.includes\(selectedTask\.status\)/);
+  assert.match(appSource, /const sendFollowup = useCallback\(async \(\) => \{[\s\S]{0,260}if \(!canSendFollowup\) return;/);
+  assert.doesNotMatch(appSource, /if \(canStartTask\) \{\s*await startTask\(selectedTask, text, attachments\);\s*return;\s*\}/);
+});
+
+test("restart composer placeholder reflects whether the conversation can resume", () => {
+  assert.match(appSource, /Continue the conversation — your message goes to the same Agent session/);
+  assert.match(appSource, /Start a new run — the task contract will be rebuilt/);
+  assert.match(appSource, /const effectiveRuntime = taskRuntimeTarget\(task\)\?\.runtimeId/);
+});
+
 test("in-progress messages animate the text without a separate dot indicator", () => {
   assert.doesNotMatch(appSource, /className="thinking-line"><i/);
   assert.match(appStyles, /\.thinking-line[\s\S]*?background-clip: text/);
@@ -180,7 +192,7 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
   assert.match(workflowRailSource, /review\.impacts\.length/);
   assert.match(workflowRailSource, /No project changes/);
   assert.match(workflowRailSource, />Finish task</);
-  assert.match(appSource, /TaskCompletionEvent/);
+  assert.doesNotMatch(appSource, /TaskCompletionEvent/);
   assert.doesNotMatch(appSource, /className="result-summary"/);
   assert.match(conversationSource, /Confirm still true/);
   assert.doesNotMatch(appSource, /deliveryReview\.diffText|deliveryReview\.diffStat|deliveryReview\.check\./);

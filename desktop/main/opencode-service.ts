@@ -480,9 +480,10 @@ export class OpenCodeService implements AgentRuntimeService {
     signal: AbortSignal,
   ): Promise<void> {
     try {
+      const eventState: SdkEventState = { userMessageIds: new Set() };
       for await (const sdkEvent of stream) {
         if (signal.aborted) break;
-        for (const event of normalizeSdkEvent(sdkEvent)) {
+        for (const event of normalizeSdkEvent(sdkEvent, eventState)) {
           this.emit(event);
         }
       }
@@ -834,7 +835,11 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-function normalizeSdkEvent(input: unknown): OpenCodeServiceEvent[] {
+interface SdkEventState {
+  userMessageIds: Set<string>;
+}
+
+function normalizeSdkEvent(input: unknown, state: SdkEventState): OpenCodeServiceEvent[] {
   if (!isRecord(input) || typeof input.type !== "string") return [];
   const type = input.type;
   const properties = isRecord(input.properties)
@@ -877,8 +882,17 @@ function normalizeSdkEvent(input: unknown): OpenCodeServiceEvent[] {
     }];
   }
 
+  if (type === "message.updated") {
+    const info = isRecord(properties.info) ? properties.info : {};
+    const messageId = stringValue(info.id);
+    if (messageId && stringValue(info.role) === "user") state.userMessageIds.add(messageId);
+    return [{ kind: "raw", type }];
+  }
+
   if (type === "message.part.updated") {
     const part = isRecord(properties.part) ? properties.part : {};
+    const messageID = stringValue(part.messageID);
+    if (messageID && state.userMessageIds.has(messageID)) return [{ kind: "raw", type }];
     const partSessionId = stringValue(part.sessionID) ?? sessionId;
     if (!partSessionId) return [{ kind: "raw", type }];
     if (part.type === "text") {

@@ -431,6 +431,37 @@ test("normalizes v2 text, tool, permission, reply, and idle events", async () =>
   await service.stop();
 });
 
+test("suppresses user message part echoes so injected prompts never render as assistant text", async () => {
+  const { service, emitted } = createHarness([
+    { type: "message.updated", data: { info: { id: "msg_user", role: "user", sessionID: "s1" } } },
+    {
+      type: "message.part.updated",
+      data: { part: { type: "text", messageID: "msg_user", sessionID: "s1", text: "You are implementing one ctx Desktop task." } },
+    },
+    {
+      type: "message.part.updated",
+      data: { part: { type: "tool", messageID: "msg_user", sessionID: "s1", tool: "read", state: { status: "completed" } } },
+    },
+    { type: "message.updated", data: { info: { id: "msg_assistant", role: "assistant", sessionID: "s1" } } },
+    {
+      type: "message.part.updated",
+      data: { part: { type: "text", messageID: "msg_assistant", sessionID: "s1", text: "Working on it." } },
+    },
+  ]);
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    emitted.filter((event) => event.kind !== "server" && event.kind !== "raw"),
+    [
+      { kind: "text", sessionId: "s1", text: "Working on it." },
+    ],
+  );
+
+  await service.stop();
+});
+
 test("routes session prompts, permission replies, and aborts through the SDK port", async () => {
   const { service, client } = createHarness();
 

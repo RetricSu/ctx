@@ -36,6 +36,8 @@ import {
   type SourceInventory,
   type SourceInventoryItem,
   type TaskBriefing,
+  type TaskConversationOutboxMessage,
+  type TaskConversationState,
   type TaskRecord,
   type TaskStatus,
 } from "../shared/ipc.js";
@@ -253,6 +255,34 @@ export class ProjectService {
       ...task,
       runtimeTarget: resolved,
       runtimeSelection,
+      updatedAt: this.isoNow(),
+    };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
+  async setTaskConversation(taskId: string, conversation: TaskConversationState | null): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    const updated: TaskRecord = {
+      ...task,
+      conversation,
+      updatedAt: this.isoNow(),
+    };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
+  async setTaskConversationOutbox(taskId: string, outbox: TaskConversationOutboxMessage[]): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    const updated: TaskRecord = {
+      ...task,
+      conversationOutbox: outbox,
       updatedAt: this.isoNow(),
     };
     state.tasks[taskId] = updated;
