@@ -11,6 +11,7 @@ import {
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   EXPECTED_OPENCODE_VERSION,
+  type ImageAttachmentInput,
   type OpenCodeModelCatalog,
   type OpenCodeModelRef,
   type RuntimeModelCatalog,
@@ -66,7 +67,13 @@ export interface OpenCodeClientPort {
   subscribe(signal: AbortSignal): Promise<EventStream>;
   createSession(title: string): Promise<SessionInfo>;
   listModels(): Promise<OpenCodeModelCatalog>;
-  promptAsync(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void>;
+  promptAsync(
+    sessionId: string,
+    prompt: string,
+    system?: string,
+    model?: OpenCodeModelRef,
+    attachments?: ImageAttachmentInput[],
+  ): Promise<void>;
   promptText(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<string>;
   promptStructured(sessionId: string, prompt: string, schema: Record<string, unknown>, system?: string, model?: OpenCodeModelRef): Promise<unknown>;
   replyPermission(requestId: string, reply: PermissionReply): Promise<boolean>;
@@ -303,8 +310,14 @@ export class OpenCodeService implements AgentRuntimeService {
     };
   }
 
-  async prompt(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<void> {
-    await this.requireClient().promptAsync(sessionId, prompt, system, asOpenCodeModel(model));
+  async prompt(
+    sessionId: string,
+    prompt: string,
+    system?: string,
+    model?: RuntimeModelRef,
+    attachments: ImageAttachmentInput[] = [],
+  ): Promise<void> {
+    await this.requireClient().promptAsync(sessionId, prompt, system, asOpenCodeModel(model), attachments);
   }
 
   async promptText(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<string> {
@@ -672,10 +685,18 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
           .sort((left, right) => `${left.providerName}/${left.modelName}`.localeCompare(`${right.providerName}/${right.modelName}`)),
       };
     },
-    async promptAsync(sessionId, prompt, system, model) {
+    async promptAsync(sessionId, prompt, system, model, attachments = []) {
       const parameters = {
         sessionID: sessionId,
-        parts: [{ type: "text" as const, text: prompt }],
+        parts: [
+          { type: "text" as const, text: prompt },
+          ...attachments.map((attachment) => ({
+            type: "file" as const,
+            mime: attachment.mimeType,
+            filename: attachment.name,
+            url: imageDataUrl(attachment),
+          })),
+        ],
         ...(system ? { system } : {}),
         ...(model ? { model: { providerID: model.providerId, modelID: model.modelId } } : {}),
       };
@@ -733,6 +754,10 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
       return result.data;
     },
   };
+}
+
+function imageDataUrl(attachment: ImageAttachmentInput): string {
+  return `data:${attachment.mimeType};base64,${Buffer.from(attachment.data).toString("base64")}`;
 }
 
 function structuredOutputErrorDetail(error: unknown): string | null {

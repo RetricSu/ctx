@@ -1,6 +1,6 @@
 import { useRef } from "react";
-import type { KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square } from "lucide-react";
+import type { ClipboardEvent, KeyboardEvent, ReactElement } from "react";
+import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square, X } from "lucide-react";
 import type {
   AgentDefinition,
   RuntimeDescriptor,
@@ -34,7 +34,11 @@ interface ComposerProps {
   voiceStatus: VoiceInputStatus;
   voiceElapsedSeconds: number;
   voiceDisabled?: boolean;
+  imageAttachments: ComposerImageAttachment[];
+  imageAttachmentsDisabled?: boolean;
   onChange(value: string): void;
+  onPasteImages(files: File[]): void;
+  onRemoveImageAttachment(id: string): void;
   onSubmit(): void;
   onStop(): void;
   onOpenProject(): void;
@@ -43,6 +47,12 @@ interface ComposerProps {
   onRuntimeTargetChange(value: RuntimeTarget): void;
   onUseInheritedRuntime(): void;
   onVoiceClick(): void;
+}
+
+export interface ComposerImageAttachment {
+  id: string;
+  name: string;
+  previewUrl: string;
 }
 
 const DEFAULT_MODEL_KEY = "__opencode_default__";
@@ -57,13 +67,29 @@ export function Composer(props: ComposerProps): ReactElement {
   const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;
   const resolvedRuntimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
   const runtimeLabel = props.runtimeInherited ? `Agent default · ${resolvedRuntimeLabel}` : resolvedRuntimeLabel;
-  const canSubmit = !props.disabled && !props.busy && props.voiceStatus === "idle" && props.value.trim() !== "";
-  const showStop = Boolean(props.canStop && props.value.trim() === "");
+  const canSubmit = !props.disabled
+    && !props.busy
+    && props.voiceStatus === "idle"
+    && (props.value.trim() !== "" || props.imageAttachments.length > 0);
+  const showStop = Boolean(props.canStop && props.value.trim() === "" && props.imageAttachments.length === 0);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (canSubmit) props.onSubmit();
+  };
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (props.imageAttachmentsDisabled) return;
+    const files = Array.from(event.clipboardData.items)
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .flatMap((item) => {
+        const file = item.getAsFile();
+        return file ? [file] : [];
+      });
+    if (files.length === 0) return;
+    event.preventDefault();
+    props.onPasteImages(files);
   };
 
   return (
@@ -79,10 +105,28 @@ export function Composer(props: ComposerProps): ReactElement {
           disabled={props.disabled}
           onChange={(event) => props.onChange(event.target.value)}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           placeholder={props.placeholder}
           rows={3}
           value={props.value}
         />
+        {props.imageAttachments.length > 0 ? (
+          <div className="composer-attachments" aria-label="Image attachments">
+            {props.imageAttachments.map((attachment) => (
+              <figure className="composer-attachment" key={attachment.id}>
+                <img src={attachment.previewUrl} alt={attachment.name} />
+                <button
+                  type="button"
+                  aria-label={`Remove ${attachment.name}`}
+                  title={`Remove ${attachment.name}`}
+                  onClick={() => props.onRemoveImageAttachment(attachment.id)}
+                >
+                  <X size={13} />
+                </button>
+              </figure>
+            ))}
+          </div>
+        ) : null}
         <div className="composer-toolbar">
           <div className="composer-toolbar-left">
             <button className="composer-icon-button" type="button" onClick={props.onOpenProject} aria-label="Open another project">

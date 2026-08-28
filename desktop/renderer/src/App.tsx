@@ -5,6 +5,7 @@ import {
   ChevronRight,
   CircleAlert,
   CircleCheck,
+  Image as ImageIcon,
   LoaderCircle,
   Network,
   PanelLeft,
@@ -23,6 +24,8 @@ import type {
   AgentPreferences,
   CandidateRecord,
   DeliveryReview,
+  ImageAttachmentInput,
+  ImageAttachmentMimeType,
   MemoryInterview,
   ProjectContextSnapshot,
   RuntimeInventory,
@@ -37,6 +40,11 @@ import type {
   TaskRunEvent,
   WorkflowDefinition,
   WorkflowRun,
+} from "../../shared/ipc.js";
+import {
+  MAX_IMAGE_ATTACHMENT_BYTES,
+  MAX_IMAGE_ATTACHMENTS,
+  MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
@@ -74,6 +82,11 @@ interface CommandItem {
   action(): void;
 }
 
+interface ComposerImageAttachment extends ImageAttachmentInput {
+  id: string;
+  previewUrl: string;
+}
+
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
 const LAST_RUNTIME_TARGET_KEY = "ctx-desktop:last-runtime-target";
 const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
@@ -104,6 +117,7 @@ export function App(): ReactElement {
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
+  const [composerImageAttachments, setComposerImageAttachments] = useState<ComposerImageAttachment[]>([]);
   const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>("ask");
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
@@ -129,6 +143,58 @@ export function App(): ReactElement {
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
+  const composerImageAttachmentsRef = useRef<ComposerImageAttachment[]>([]);
+
+  const clearComposerImageAttachments = useCallback(() => {
+    setComposerImageAttachments((current) => {
+      for (const attachment of current) URL.revokeObjectURL(attachment.previewUrl);
+      return [];
+    });
+  }, []);
+
+  const removeComposerImageAttachment = useCallback((id: string) => {
+    setComposerImageAttachments((current) => current.filter((attachment) => {
+      if (attachment.id !== id) return true;
+      URL.revokeObjectURL(attachment.previewUrl);
+      return false;
+    }));
+  }, []);
+
+  const addPastedImages = useCallback(async (files: File[]) => {
+    const current = composerImageAttachmentsRef.current;
+    const availableSlots = Math.max(0, MAX_IMAGE_ATTACHMENTS - current.length);
+    const supported = files.filter((file) => isSupportedImageMimeType(file.type));
+    const withinFileLimit = supported.filter((file) => file.size <= MAX_IMAGE_ATTACHMENT_BYTES);
+    const currentBytes = current.reduce((total, attachment) => total + attachment.data.byteLength, 0);
+    let acceptedBytes = 0;
+    const accepted = withinFileLimit.slice(0, availableSlots).filter((file) => {
+      if (currentBytes + acceptedBytes + file.size > MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES) return false;
+      acceptedBytes += file.size;
+      return true;
+    });
+
+    if (accepted.length === 0) {
+      if (availableSlots === 0) setNotice(`You can attach up to ${MAX_IMAGE_ATTACHMENTS} images.`);
+      else if (supported.length === 0) setNotice("Paste a PNG, JPEG, WebP, or GIF image.");
+      else if (withinFileLimit.length === 0) setNotice("Each image must be 10 MB or smaller.");
+      else setNotice("Image attachments must be 20 MB or smaller in total.");
+      return;
+    }
+
+    try {
+      const additions = await Promise.all(accepted.map(async (file, index) => ({
+        id: `image_${Date.now()}_${index}`,
+        name: clipboardImageName(file, index),
+        mimeType: file.type as ImageAttachmentMimeType,
+        data: new Uint8Array(await file.arrayBuffer()),
+        previewUrl: URL.createObjectURL(file),
+      })));
+      setComposerImageAttachments((latest) => [...latest, ...additions].slice(0, MAX_IMAGE_ATTACHMENTS));
+      setNotice(null);
+    } catch (error) {
+      setNotice(`Could not read the pasted image: ${errorMessage(error)}`);
+    }
+  }, []);
 
   const appendVoiceTranscript = useCallback((text: string) => {
     setComposerValue((current) => current.trim() ? `${current.trimEnd()} ${text}` : text);
@@ -619,36 +685,50 @@ export function App(): ReactElement {
     }
   }, [activeProject, loadProjectCandidates, refreshProjectById, refreshWorkspace]);
 
-  const startTask = useCallback(async (task: TaskRecord, extraInstruction = "") => {
+  const startTask = useCallback(async (
+    task: TaskRecord,
+    extraInstruction = "",
+    attachments: ImageAttachmentInput[] = [],
+    attachToInitialPrompt = false,
+  ) => {
     const api = window.ctxDesktop;
     if (!api) return;
     setBusyAction("run-task");
     setNotice(null);
     try {
-      await api.runTask(task.id);
-      if (extraInstruction.trim()) {
+      await api.runTask({
+        taskId: task.id,
+        ...(attachToInitialPrompt && attachments.length ? { attachments } : {}),
+      });
+      if (extraInstruction.trim() || (!attachToInitialPrompt && attachments.length > 0)) {
         const text = extraInstruction.trim();
-        await api.sendTaskFollowup({ taskId: task.id, message: text });
+        await api.sendTaskFollowup({
+          taskId: task.id,
+          message: text,
+          ...(!attachToInitialPrompt && attachments.length ? { attachments } : {}),
+        });
       }
       setComposerValue("");
+      clearComposerImageAttachments();
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
     }
-  }, [refreshWorkspace]);
+  }, [clearComposerImageAttachments, refreshWorkspace]);
 
   const createTask = useCallback(async () => {
     const api = window.ctxDesktop;
-    if (!api || !activeProject || !composerValue.trim() || !selectedDraftAgent) return;
+    if (!api || !activeProject || (!composerValue.trim() && composerImageAttachments.length === 0) || !selectedDraftAgent) return;
     const prompt = composerValue.trim();
+    const attachments = imageAttachmentInputs(composerImageAttachments);
     setBusyAction("create-task");
     setNotice(null);
     try {
       const task = await api.createTask({
         repoId: activeProject.repoId,
-        title: prompt,
+        title: prompt || "Review the attached image",
         ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
         accessMode: selectedAccessMode,
         ownerAgentId: selectedDraftAgent.id,
@@ -656,33 +736,35 @@ export function App(): ReactElement {
       setSelectedTaskId(task.id);
       setComposerValue("");
       setTasks((current) => [task, ...current]);
-      await startTask(task);
+      await startTask(task, "", attachments, true);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerValue, newTaskRuntimeOverride, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerImageAttachments, composerValue, newTaskRuntimeOverride, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || !composerValue.trim()) return;
+    if (!api || !selectedTask || (!composerValue.trim() && composerImageAttachments.length === 0)) return;
     const text = composerValue.trim();
+    const attachments = imageAttachmentInputs(composerImageAttachments);
     if (canStartTask) {
-      await startTask(selectedTask, text);
+      await startTask(selectedTask, text, attachments);
       return;
     }
     if (!canSendFollowup) return;
     setNotice(null);
-    setComposerValue("");
     try {
-      await api.sendTaskFollowup({ taskId: selectedTask.id, message: text });
+      await api.sendTaskFollowup({ taskId: selectedTask.id, message: text, ...(attachments.length ? { attachments } : {}) });
+      setComposerValue("");
+      clearComposerImageAttachments();
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
       setComposerValue((current) => current.trim() ? current : text);
     }
-  }, [canSendFollowup, canStartTask, composerValue, refreshWorkspace, selectedTask, startTask]);
+  }, [canSendFollowup, canStartTask, clearComposerImageAttachments, composerImageAttachments, composerValue, refreshWorkspace, selectedTask, startTask]);
 
   const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
     if (!selectedTask) {
@@ -905,6 +987,14 @@ export function App(): ReactElement {
   }, [inspectRuntime, refreshWorkspace]);
 
   useEffect(() => {
+    composerImageAttachmentsRef.current = composerImageAttachments;
+  }, [composerImageAttachments]);
+
+  useEffect(() => () => {
+    for (const attachment of composerImageAttachmentsRef.current) URL.revokeObjectURL(attachment.previewUrl);
+  }, []);
+
+  useEffect(() => {
     const api = window.ctxDesktop;
     if (!api || !activeRepoId || runtime.status !== "ready") {
       setModelCatalog(null);
@@ -953,11 +1043,12 @@ export function App(): ReactElement {
     setAgentRuns([]);
     setAgentPanelOpen(false);
     setComposerValue("");
+    clearComposerImageAttachments();
     if (selectedTaskId) {
       void loadCandidates(selectedTaskId);
       void loadTaskOrchestration(selectedTaskId).catch((error) => setNotice(errorMessage(error)));
     }
-  }, [activeRepoId, loadCandidates, loadTaskOrchestration, selectedTaskId]);
+  }, [activeRepoId, clearComposerImageAttachments, loadCandidates, loadTaskOrchestration, selectedTaskId]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
@@ -1320,7 +1411,11 @@ export function App(): ReactElement {
             voiceStatus={voiceInput.status}
             voiceElapsedSeconds={voiceInput.elapsedSeconds}
             voiceDisabled={composerDisabled || busyAction !== null}
+            imageAttachments={composerImageAttachments}
+            imageAttachmentsDisabled={composerMode === "memory-answer" || composerDisabled}
             onChange={setComposerValue}
+            onPasteImages={(files) => { void addPastedImages(files); }}
+            onRemoveImageAttachment={removeComposerImageAttachment}
             onSubmit={submitComposer}
             onStop={() => void stopTask()}
             onOpenProject={() => void chooseProject()}
@@ -1727,7 +1822,17 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (event.kind === "followup") {
       rendered.push(
         <ThreadMessage role="user" key={item.id}>
-          <p>{event.message}</p>
+          {event.message ? <p>{event.message}</p> : null}
+          {event.attachments?.length ? (
+            <div className="message-attachments" aria-label="Image attachments">
+              {event.attachments.map((attachment, index) => (
+                <div className="message-attachment" key={`${attachment.name}-${index}`}>
+                  <ImageIcon size={13} />
+                  <span>{attachment.name}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
           <small className={`followup-status status-${event.status}`}>
             {event.status === "queued"
               ? "Queued, sends when the Agent finishes this turn"
@@ -1875,6 +1980,22 @@ function loadRuntimeTarget(): RuntimeTarget {
   } catch {
     return DEFAULT_RUNTIME_TARGET;
   }
+}
+
+function isSupportedImageMimeType(value: string): value is ImageAttachmentMimeType {
+  return value === "image/png" || value === "image/jpeg" || value === "image/webp" || value === "image/gif";
+}
+
+function clipboardImageName(file: File, index: number): string {
+  const supplied = file.name.trim();
+  if (supplied) return supplied.slice(0, 160);
+  const extension = file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1] ?? "png";
+  const timestamp = new Date().toISOString().replaceAll(":", "-").replace(/\.\d{3}Z$/, "Z");
+  return `Screenshot ${timestamp}${index > 0 ? ` ${index + 1}` : ""}.${extension}`;
+}
+
+function imageAttachmentInputs(attachments: ComposerImageAttachment[]): ImageAttachmentInput[] {
+  return attachments.map(({ name, mimeType, data }) => ({ name, mimeType, data }));
 }
 
 function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, runtimeTarget: RuntimeTarget, ownerAgentId: string): TaskRecord {
