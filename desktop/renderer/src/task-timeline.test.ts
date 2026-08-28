@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { TaskRunEvent } from "../../shared/ipc.js";
-import { appendLocalMessage, appendRunEvent, type TaskTimelineItem } from "./task-timeline.js";
+import type { RunEventRecord, TaskRunEvent } from "../../shared/ipc.js";
+import { appendLocalMessage, appendRunEvent, appendRunEventRecords, type TaskTimelineItem } from "./task-timeline.js";
 
 test("task timeline keeps a follow-up between the prior answer and the next streamed answer", () => {
   let timeline: TaskTimelineItem[] = [];
@@ -91,6 +91,39 @@ test("task timeline updates one queued follow-up when it is sent", () => {
   assert.equal(item?.kind === "run" && item.event.kind === "followup" ? item.event.status : null, "sent");
 });
 
+test("task timeline hydrates retained run events into conversation order", () => {
+  const timeline = appendRunEventRecords([], [
+    persistedText("event-1", "run-1", "task-1", "Hello"),
+    persistedText("event-2", "run-1", "task-1", " world"),
+  ]);
+
+  assert.equal(timeline.length, 1);
+  const item = timeline[0];
+  assert.equal(item?.id, "persisted-event-1");
+  assert.equal(item?.kind === "run" && item.event.kind === "text" ? item.event.text : null, "Hello world");
+  assert.equal(item?.kind === "run" && item.event.runId, "run-1");
+});
+
+test("task timeline does not duplicate a run that already has live events", () => {
+  const live = appendRunEvent([], { ...textEvent("live"), runId: "run-1" }, "live-1");
+  const timeline = appendRunEventRecords(live, [persistedText("event-1", "run-1", "task-1", "persisted")]);
+
+  assert.equal(timeline.length, 1);
+  const item = timeline[0];
+  assert.equal(item?.kind === "run" && item.event.kind === "text" ? item.event.text : null, "live");
+});
+
 function textEvent(text: string): TaskRunEvent {
   return { taskId: "task-1", kind: "text", sessionId: "session-1", text };
+}
+
+function persistedText(id: string, runId: string, taskId: string, text: string): RunEventRecord {
+  return {
+    id,
+    runId,
+    taskId,
+    kind: "text",
+    payload: { sessionId: "session-1", text },
+    createdAt: "2026-08-28T00:00:00.000Z",
+  };
 }

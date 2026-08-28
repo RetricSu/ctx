@@ -201,8 +201,11 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
 
 test("Agent controls stay in the titlebar while the transcript remains conversational", () => {
   assert.match(appSource, /<AgentControlPanel/);
+  assert.match(appSource, /api\.listRunEvents\(run\.id\)/);
+  assert.match(appSource, /appendRunEventRecords/);
   assert.match(workflowRailSource, /className="agent-control"/);
   assert.match(workflowRailSource, /<Bot size=\{18\}/);
+  assert.doesNotMatch(workflowRailSource, /Response transcript|run-response|No retained response text/);
   assert.doesNotMatch(appSource, /className="task-agent-actions"/);
   assert.doesNotMatch(appSource, /<WorkflowRail/);
   assert.doesNotMatch(composerSource, /<Bot size=\{17\}/);

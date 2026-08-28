@@ -1,4 +1,4 @@
-import type { TaskRunEvent } from "../../shared/ipc.js";
+import type { ImageAttachmentMetadata, RunEventRecord, TaskPermissionRequest, TaskRunEvent, TaskStatus } from "../../shared/ipc.js";
 
 export type TaskTimelineItem =
   | { id: string; kind: "local"; taskId: string; text: string; createdAt: string; updatedAt: string }
@@ -71,6 +71,103 @@ export function appendRunEvent(
     createdAt: occurredAt,
     updatedAt: occurredAt,
   }]);
+}
+
+export function appendRunEventRecords(
+  current: TaskTimelineItem[],
+  records: RunEventRecord[],
+): TaskTimelineItem[] {
+  const existingRunIds = new Set(current.flatMap((item) => item.kind === "run" && item.event.runId ? [item.event.runId] : []));
+  let next = current;
+  for (const record of records) {
+    if (existingRunIds.has(record.runId)) continue;
+    const event = taskRunEventFromRecord(record);
+    if (!event) continue;
+    next = appendRunEvent(next, event, `persisted-${record.id}`, record.createdAt);
+  }
+  return next;
+}
+
+function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
+  const base = { taskId: record.taskId, runId: record.runId, occurredAt: record.createdAt };
+  const payload = record.payload;
+  if (record.kind === "status" && isTaskStatus(payload.status) && typeof payload.message === "string") {
+    return { ...base, kind: "status", status: payload.status, message: payload.message };
+  }
+  if (record.kind === "text" && typeof payload.sessionId === "string" && typeof payload.text === "string") {
+    return { ...base, kind: "text", sessionId: payload.sessionId, text: payload.text };
+  }
+  if (record.kind === "tool" && typeof payload.sessionId === "string" && typeof payload.tool === "string" && typeof payload.status === "string") {
+    return {
+      ...base,
+      kind: "tool",
+      sessionId: payload.sessionId,
+      tool: payload.tool,
+      status: payload.status,
+      title: typeof payload.title === "string" ? payload.title : null,
+      callId: typeof payload.callId === "string" ? payload.callId : null,
+      detail: typeof payload.detail === "string" ? payload.detail : null,
+    };
+  }
+  if (record.kind === "followup" && typeof payload.messageId === "string" && typeof payload.message === "string" && isFollowupStatus(payload.status)) {
+    return {
+      ...base,
+      kind: "followup",
+      messageId: payload.messageId,
+      message: payload.message,
+      status: payload.status,
+      ...(isImageAttachments(payload.attachments) ? { attachments: payload.attachments } : {}),
+    };
+  }
+  if (record.kind === "permission" && isPermissionRequest(payload.request)) {
+    return { ...base, kind: "permission", request: payload.request };
+  }
+  if (record.kind === "permission-replied" && typeof payload.sessionId === "string" && typeof payload.requestId === "string" && typeof payload.reply === "string") {
+    return { ...base, kind: "permission-replied", sessionId: payload.sessionId, requestId: payload.requestId, reply: payload.reply };
+  }
+  if (record.kind === "error" && typeof payload.message === "string") {
+    return { ...base, kind: "error", sessionId: typeof payload.sessionId === "string" ? payload.sessionId : null, message: payload.message };
+  }
+  return null;
+}
+
+function isFollowupStatus(value: unknown): value is "queued" | "sent" | "cancelled" {
+  return value === "queued" || value === "sent" || value === "cancelled";
+}
+
+function isTaskStatus(value: unknown): value is TaskStatus {
+  return value === "context_review"
+    || value === "ready_to_run"
+    || value === "running"
+    || value === "needs_permission"
+    || value === "needs_attention"
+    || value === "checking"
+    || value === "delivery_review"
+    || value === "accepted"
+    || value === "abandoned";
+}
+
+function isImageAttachments(value: unknown): value is ImageAttachmentMetadata[] {
+  return Array.isArray(value) && value.every((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    const attachment = entry as Record<string, unknown>;
+    return typeof attachment.name === "string"
+      && typeof attachment.mimeType === "string"
+      && typeof attachment.size === "number";
+  });
+}
+
+function isPermissionRequest(value: unknown): value is TaskPermissionRequest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const request = value as Record<string, unknown>;
+  return typeof request.requestId === "string"
+    && typeof request.sessionId === "string"
+    && typeof request.action === "string"
+    && Array.isArray(request.resources)
+    && request.resources.every((resource) => typeof resource === "string")
+    && typeof request.metadata === "object"
+    && request.metadata !== null
+    && !Array.isArray(request.metadata);
 }
 
 function mergeToolDetail(previous?: string | null, next?: string | null): string | null | undefined {

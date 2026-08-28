@@ -59,6 +59,7 @@ import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import {
+  appendRunEventRecords,
   appendRunEvent,
   type TaskTimelineItem,
 } from "./task-timeline.js";
@@ -227,6 +228,7 @@ export function App(): ReactElement {
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
   const selectedTimeline = selectedTask ? taskTimeline.filter((item) => item.taskId === selectedTask.id) : [];
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
+  const selectedRunIds = useMemo(() => agentRuns.map((run) => run.id).join("\0"), [agentRuns]);
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
   const canResolveDelivery = selectedTask?.status === "delivery_review";
   const canStopTask = selectedTask
@@ -1066,6 +1068,21 @@ export function App(): ReactElement {
     });
     return () => { cancelled = true; };
   }, [deliveryReview?.taskId, selectedTask?.id, selectedTask?.status]);
+
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask || agentRuns.length === 0) return;
+    const runsToHydrate = agentRuns.filter((run) => run.taskId === selectedTask.id);
+    if (runsToHydrate.length === 0) return;
+    let cancelled = false;
+    void Promise.all(runsToHydrate.map(async (run) => api.listRunEvents(run.id))).then((eventGroups) => {
+      if (cancelled) return;
+      setTaskTimeline((current) => appendRunEventRecords(current, eventGroups.flat()));
+    }).catch((error) => {
+      if (!cancelled) setNotice(errorMessage(error));
+    });
+    return () => { cancelled = true; };
+  }, [selectedTask?.id, selectedRunIds]);
 
   useEffect(() => {
     const api = window.ctxDesktop;

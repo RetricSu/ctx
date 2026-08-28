@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import { Bot, Check, CircleCheck, Clock3, RotateCcw, ShieldAlert, TriangleAlert } from "lucide-react";
 import type {
   AgentDefinition,
   AgentRun,
   DeliveryReview,
-  RunEventRecord,
   TaskRecord,
   WorkflowDefinition,
   WorkflowRun,
@@ -177,23 +176,13 @@ function RunHistory(props: {
   onStop(runId: string): void;
 }): ReactElement {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [events, setEvents] = useState<RunEventRecord[]>([]);
   const selectedRun = props.runs.find((run) => run.id === selectedRunId) ?? props.runs.at(-1) ?? null;
 
   useEffect(() => {
-    if (!selectedRun) {
-      setEvents([]);
-      return;
-    }
+    if (!selectedRun) return;
     setSelectedRunId(selectedRun.id);
-    let cancelled = false;
-    void window.ctxDesktop?.listRunEvents(selectedRun.id).then((next) => { if (!cancelled) setEvents(next); });
-    return () => { cancelled = true; };
   }, [selectedRun?.id]);
 
-  const text = useMemo(() => events.filter((event) => event.kind === "text")
-    .map((event) => typeof event.payload.text === "string" ? event.payload.text : "")
-    .join("").trim(), [events]);
   const gate = props.workflow?.definitionSnapshot.steps[props.workflow.currentStepIndex];
   const retryTarget = props.workflow?.definitionSnapshot.steps.find((step) => step.kind === "agent" && step.purpose === "implement");
 
@@ -220,7 +209,6 @@ function RunHistory(props: {
       {selectedRun ? (
         <div className="run-inspector">
           <div><strong>{selectedRun.agent.name} · attempt {selectedRun.attempt}</strong><small>{runDurationLabel(selectedRun, props.reviewEndAt)}</small></div>
-          {text ? <details className="run-response"><summary>Response transcript</summary><pre>{text}</pre></details> : <p>No retained response text for this run.</p>}
           {selectedRun.issue ? <p className="agent-form-issue">{selectedRun.issue}</p> : null}
           <div className="run-inspector-actions">
             {["failed", "stopped", "stale", "needs_attention"].includes(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed") ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
