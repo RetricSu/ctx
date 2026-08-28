@@ -1632,7 +1632,6 @@ function TaskThread(props: {
   const currentQuestion = currentMemoryQuestion(props.memoryInterview);
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
   const currentTopicId = currentQuestion?.topicId ?? null;
-  const showReadyPrompt = props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0;
   const runtimeName = taskRuntimeTarget(props.task)?.runtimeId === "codex" ? "Codex" : "OpenCode";
 
   return (
@@ -1641,15 +1640,6 @@ function TaskThread(props: {
 
       {props.task.issue ? (
         <ThreadMessage role="system" icon="warning"><p>{props.task.issue}</p></ThreadMessage>
-      ) : null}
-
-      {showReadyPrompt ? (
-        <ThreadMessage role="system">
-          <p>The task worktree is ready. Start {runtimeName} when you are ready.</p>
-          <div className="message-actions">
-            <button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button>
-          </div>
-        </ThreadMessage>
       ) : null}
 
       {props.memoryStage === "discovering" ? (
@@ -1975,10 +1965,10 @@ function composerPlaceholder(
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
   if (mode === "follow-up") return "Ask for a change or send a follow-up";
   if (mode === "restart") {
-    if (!task) return "Add an instruction, or use Start agent above";
+    if (!task) return "Add an instruction to continue";
     const conversation = task.conversation;
     const effectiveRuntime = taskRuntimeTarget(task)?.runtimeId ?? "opencode";
-    if (!conversation) return "Add an instruction, or use Start agent above";
+    if (!conversation) return "Add an instruction to continue";
     const resumable = conversation.runtimeId === effectiveRuntime && effectiveRuntime === "opencode";
     if (resumable) return "Continue the conversation — your message goes to the same Agent session";
     return "Start a new run — the task contract will be rebuilt";
