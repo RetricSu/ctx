@@ -1,6 +1,6 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square, X } from "lucide-react";
 import type {
   AgentDefinition,
   RuntimeDescriptor,
@@ -114,7 +114,7 @@ export function Composer(props: ComposerProps): ReactElement {
           <div className="composer-attachments" aria-label="Image attachments">
             {props.imageAttachments.map((attachment) => (
               <figure className="composer-attachment" key={attachment.id}>
-                <img src={attachment.previewUrl} alt={attachment.name} />
+                <AttachmentPreview attachment={attachment} />
                 <button
                   type="button"
                   aria-label={`Remove ${attachment.name}`}
@@ -306,6 +306,19 @@ export function Composer(props: ComposerProps): ReactElement {
       </div>
     </div>
   );
+}
+
+function AttachmentPreview(props: { attachment: ComposerImageAttachment }): ReactElement {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <span className="composer-attachment-fallback" title={props.attachment.name}>
+        <ImageIcon size={17} />
+        <small>Preview unavailable</small>
+      </span>
+    );
+  }
+  return <img src={props.attachment.previewUrl} alt={props.attachment.name} onError={() => setFailed(true)} />;
 }
 
 const ACCESS_OPTIONS: Array<{ value: TaskAccessMode; label: string; detail: string }> = [

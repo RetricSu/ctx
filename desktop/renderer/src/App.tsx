@@ -46,7 +46,9 @@ import {
 import { Composer } from "./components/Composer.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
 import {
+  AnalysisMessage,
   CandidateCard,
+  isAnalysisMessage,
   PermissionPrompt,
   ThreadMessage,
   ToolEvent,
@@ -146,7 +148,7 @@ export function App(): ReactElement {
 
   const clearComposerImageAttachments = useCallback(() => {
     setComposerImageAttachments((current) => {
-      for (const attachment of current) URL.revokeObjectURL(attachment.previewUrl);
+      for (const attachment of current) releasePreviewUrl(attachment.previewUrl);
       return [];
     });
   }, []);
@@ -154,7 +156,7 @@ export function App(): ReactElement {
   const removeComposerImageAttachment = useCallback((id: string) => {
     setComposerImageAttachments((current) => current.filter((attachment) => {
       if (attachment.id !== id) return true;
-      URL.revokeObjectURL(attachment.previewUrl);
+      releasePreviewUrl(attachment.previewUrl);
       return false;
     }));
   }, []);
@@ -994,7 +996,7 @@ export function App(): ReactElement {
   }, [composerImageAttachments]);
 
   useEffect(() => () => {
-    for (const attachment of composerImageAttachmentsRef.current) URL.revokeObjectURL(attachment.previewUrl);
+    for (const attachment of composerImageAttachmentsRef.current) releasePreviewUrl(attachment.previewUrl);
   }, []);
 
   useEffect(() => {
@@ -1800,7 +1802,9 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         onQuote={props.onQuoteMessage}
         onOpenDetails={props.onOpenAgentDetails}
       >
-        <p className="assistant-copy">{textBuffer}</p>
+        {isAnalysisMessage(copyText)
+          ? <AnalysisMessage text={copyText} />
+          : <p className="assistant-copy">{textBuffer}</p>}
       </ThreadMessage>,
     );
     textBuffer = "";
@@ -1851,7 +1855,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
             {event.status === "queued"
               ? "Queued, sends when the Agent finishes this turn"
               : event.status === "sent"
-                ? "Sent"
+                ? <><Check size={12} />Delivered to the Agent</>
                 : "Not sent, the task stopped"}
           </small>
         </ThreadMessage>,
@@ -2019,6 +2023,10 @@ function clipboardImageName(file: File, index: number): string {
 
 function imageAttachmentInputs(attachments: ComposerImageAttachment[]): ImageAttachmentInput[] {
   return attachments.map(({ name, mimeType, data }) => ({ name, mimeType, data }));
+}
+
+function releasePreviewUrl(value: string): void {
+  if (value.startsWith("blob:")) URL.revokeObjectURL(value);
 }
 
 function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, runtimeTarget: RuntimeTarget, ownerAgentId: string): TaskRecord {

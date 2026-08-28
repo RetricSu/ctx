@@ -13,7 +13,9 @@ export function rendererContentSecurityPolicy(development: boolean): string {
     "default-src 'self'",
     scriptSource,
     styleSource,
-    "img-src 'self' data:",
+    // Pasted images use short-lived blob URLs in the renderer. Without blob:
+    // Chromium shows the attachment shell but refuses to decode the preview.
+    "img-src 'self' data: blob:",
     "media-src 'self' blob:",
     "font-src 'self' data:",
     connectSource,

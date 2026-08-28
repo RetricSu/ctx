@@ -83,7 +83,7 @@ test("Agent continuity requires an explicit retain or dismiss decision", () => {
 });
 
 test("task Agent actions distinguish consultation from ownership handoff", () => {
-  assert.match(workflowRailSource, />Ask</);
+  assert.match(workflowRailSource, />Consult</);
   assert.match(workflowRailSource, />Hand off</);
   assert.match(appSource, /if \(action === "consult"\) await api\.consultAgent\(input\)/);
   assert.match(appSource, /else await api\.handoffTask\(input\)/);
@@ -191,12 +191,12 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
   assert.match(workflowRailSource, /review\.changedFiles\.length/);
   assert.match(workflowRailSource, /review\.impacts\.length/);
   assert.match(workflowRailSource, /No project changes/);
-  assert.match(workflowRailSource, />Finish task</);
+  assert.match(workflowRailSource, />Accept delivery</);
   assert.doesNotMatch(appSource, /TaskCompletionEvent/);
   assert.doesNotMatch(appSource, /className="result-summary"/);
   assert.match(conversationSource, /Confirm still true/);
   assert.doesNotMatch(appSource, /deliveryReview\.diffText|deliveryReview\.diffStat|deliveryReview\.check\./);
-  assert.doesNotMatch(appSource, /Run delivery review|Accept delivery/);
+  assert.match(workflowRailSource, /Accept delivery/);
 });
 
 test("Agent controls stay in the titlebar while the transcript remains conversational", () => {

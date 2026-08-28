@@ -81,6 +81,126 @@ export function ThreadMessage(props: {
   );
 }
 
+/**
+ * Runtime analysis instructions are useful as a progress signal, but the raw
+ * prompt is much harder to scan than the actual work plan. Keep the details
+ * available while presenting the important parts as a small, readable card.
+ */
+export function isAnalysisMessage(text: string): boolean {
+  return /^\s*\[analyze-mode\]/i.test(text) || (/\banalysis mode\b/i.test(text) && /context gathering/i.test(text));
+}
+
+export function AnalysisMessage(props: { text: string }): ReactElement {
+  const summary = parseAnalysisSummary(props.text);
+  return (
+    <div className="analysis-message">
+      <header className="analysis-message-heading">
+        <span className="analysis-message-icon"><Search size={15} /></span>
+        <span className="analysis-message-title"><small>Agent plan</small><strong>Analysis mode</strong></span>
+        <span className="analysis-message-status">Planning</span>
+      </header>
+      <p className="analysis-message-intro">{summary.intro}</p>
+      <div className="analysis-message-sections">
+        {summary.sections.map((section) => (
+          <section className="analysis-message-section" key={section.title}>
+            <h3>{section.title}</h3>
+            <ul>
+              {section.items.map((item, index) => <li key={`${section.title}-${index}`}>{item}</li>)}
+            </ul>
+          </section>
+        ))}
+      </div>
+      <details className="analysis-message-details">
+        <summary>Show technical notes</summary>
+        <pre>{props.text.trim()}</pre>
+      </details>
+    </div>
+  );
+}
+
+interface AnalysisSummary {
+  intro: string;
+  sections: Array<{ title: string; items: string[] }>;
+}
+
+function parseAnalysisSummary(text: string): AnalysisSummary {
+  const lines = text.replaceAll("\r", "").split("\n");
+  const sections: Array<{ title: string; items: string[] }> = [];
+  let current: { title: string; items: string[] } | null = null;
+  let intro = "Gathering context before choosing an implementation path.";
+
+  const ensureSection = (title: string) => {
+    const existing = sections.find((section) => section.title === title);
+    if (existing) {
+      current = existing;
+      return existing;
+    }
+    const created = { title, items: [] as string[] };
+    sections.push(created);
+    current = created;
+    return created;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || /^\[analyze-mode\]$/i.test(line) || /^---+$/.test(line)) continue;
+    if (/^analysis mode\b/i.test(line)) {
+      const cleaned = line.replace(/^analysis mode\.?\s*/i, "").replace(/:$/, "").trim();
+      if (cleaned) intro = sentenceCase(cleaned);
+      continue;
+    }
+    if (/^context gathering\b/i.test(line)) {
+      ensureSection("Context gathering");
+      continue;
+    }
+    if (/^(if complex|specialist|consult specialists)/i.test(line)) {
+      ensureSection("Specialist review");
+      continue;
+    }
+    if (/^synthesize\b/i.test(line)) {
+      const section = ensureSection("Synthesis");
+      const cleaned = line.replace(/^synthesize\s*/i, "").replace(/:$/, "").trim();
+      if (cleaned) section.items.push(sentenceCase(cleaned));
+      continue;
+    }
+    if (/^[-*]\s+/.test(line)) {
+      const section = current ?? ensureSection("Working notes");
+      section.items.push(cleanAnalysisBullet(line.replace(/^[-*]\s+/, "")));
+      continue;
+    }
+    if (/^mandatory\b/i.test(line)) continue;
+    if (/^[A-Z][A-Z\s-]{4,}:?$/.test(line)) {
+      ensureSection(humanizeAnalysisHeading(line));
+    }
+  }
+
+  if (sections.length === 0) {
+    sections.push({ title: "Approach", items: ["Review the available context, then synthesize findings before proceeding."] });
+  }
+  return { intro, sections };
+}
+
+function cleanAnalysisBullet(value: string): string {
+  return sentenceCase(value
+    .replaceAll("**", "")
+    .replace(/^1-2\s+/i, "")
+    .replace(/^direct tools:\s*/i, "Use targeted tools: "));
+}
+
+function humanizeAnalysisHeading(value: string): string {
+  return headingCase(value.replace(/:$/, "").replaceAll(/\s+\([^)]*\)/g, ""));
+}
+
+function sentenceCase(value: string): string {
+  const compact = value.replaceAll(/\s+/g, " ").trim();
+  return compact ? compact.charAt(0).toUpperCase() + compact.slice(1) : compact;
+}
+
+function headingCase(value: string): string {
+  const compact = value.replaceAll(/\s+/g, " ").trim().toLowerCase();
+  return compact ? compact.charAt(0).toUpperCase() + compact.slice(1) : compact;
+}
+
 function MessageDuration(props: { timing: MessageTiming; onOpenDetails?(): void }): ReactElement {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

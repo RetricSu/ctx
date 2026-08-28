@@ -62,6 +62,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       onToggle={(event) => props.onOpenChange(event.currentTarget.open)}
     >
       <summary aria-label={`${props.agent?.name ?? "Agent"} controls, ${status.label}`} title={`${props.agent?.name ?? "Agent"} · ${status.label}`}>
+        <span className="agent-control-summary-label">Agent</span>
         <Bot size={18} />
         <span className={`agent-control-status-dot is-${status.tone}`} />
       </summary>
@@ -73,24 +74,36 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         </header>
 
         <section className="agent-control-section">
-          <header><strong>Actions</strong></header>
+          <header>
+            <span className="agent-control-section-title">
+              <strong>Agent actions</strong>
+              <small>Ask for input or transfer ownership</small>
+            </span>
+          </header>
           {availableAgents.length > 0 ? (
             <div className="agent-control-target">
-              <select aria-label="Agent for consultation or handoff" value={availableAgents.some((agent) => agent.id === actionAgentId) ? actionAgentId : availableAgents[0]?.id} onChange={(event) => setActionAgentId(event.target.value)}>
-                {availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-              </select>
-              <button className="button-secondary" type="button" disabled={!actionAgentId || props.busy} onClick={() => props.onAgentAction(actionAgentId, "consult")}>Ask</button>
-              <button className="button-secondary" type="button" disabled={!actionAgentId || props.busy} onClick={() => props.onAgentAction(actionAgentId, "handoff")}>Hand off</button>
+              <div className="agent-control-target-picker">
+                <small>Choose an agent</small>
+                <select aria-label="Agent for consultation or handoff" value={availableAgents.some((agent) => agent.id === actionAgentId) ? actionAgentId : availableAgents[0]?.id} onChange={(event) => setActionAgentId(event.target.value)}>
+                  {availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                </select>
+              </div>
+              <button className="button-secondary" type="button" title="Ask this agent for an independent opinion" disabled={!actionAgentId || props.busy} onClick={() => props.onAgentAction(actionAgentId, "consult")}>Consult</button>
+              <button className="button-secondary" type="button" title="Give this task to the selected agent" disabled={!actionAgentId || props.busy} onClick={() => props.onAgentAction(actionAgentId, "handoff")}>Hand off</button>
             </div>
           ) : <p className="agent-control-empty">No other active Agent is available.</p>}
           {!props.workflow && activeWorkflow ? (
             <div className="agent-control-playbook">
-              {activeWorkflows.length > 1 ? (
-                <select aria-label="Playbook" value={activeWorkflow.id} onChange={(event) => setActionWorkflowId(event.target.value)}>
-                  {activeWorkflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
-                </select>
-              ) : <span><small>Playbook</small><strong>{activeWorkflow.name}</strong></span>}
-              <button className="button-secondary" type="button" disabled={props.busy || !["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status)} onClick={() => props.onStartWorkflow(activeWorkflow.id)}>Start</button>
+              <span className="agent-control-playbook-copy">
+                <small>Optional playbook</small>
+                {activeWorkflows.length > 1 ? (
+                  <select aria-label="Playbook" value={activeWorkflow.id} onChange={(event) => setActionWorkflowId(event.target.value)}>
+                    {activeWorkflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
+                  </select>
+                ) : <strong>{activeWorkflow.name}</strong>}
+                <em>Runs a repeatable sequence with review gates.</em>
+              </span>
+              <button className="button-secondary" type="button" disabled={props.busy || !["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status)} onClick={() => props.onStartWorkflow(activeWorkflow.id)}>Run playbook</button>
             </div>
           ) : null}
         </section>
@@ -129,19 +142,22 @@ function DeliveryControl(props: {
   onFinish(): void;
 }): ReactElement {
   if (props.task.status === "accepted") {
-    return <section className="agent-control-section delivery-control is-complete"><header><strong><CircleCheck size={15} /> Task finished</strong><small>The worktree remains available locally.</small></header></section>;
+    return <section className="agent-control-section delivery-control is-complete"><header><span className="agent-control-section-title"><strong><CircleCheck size={15} /> Task complete</strong><small>The worktree remains available locally.</small></span></header></section>;
   }
   if (props.task.status === "abandoned") {
-    return <section className="agent-control-section delivery-control is-stopped"><header><strong><ShieldAlert size={15} /> Task stopped</strong><small>The worktree was left untouched.</small></header></section>;
+    return <section className="agent-control-section delivery-control is-stopped"><header><span className="agent-control-section-title"><strong><ShieldAlert size={15} /> Task stopped</strong><small>The worktree was left untouched.</small></span></header></section>;
   }
-  if (!props.review) return <section className="agent-control-section delivery-control"><header><strong>Delivery</strong><small>Preparing review…</small></header></section>;
+  if (!props.review) return <section className="agent-control-section delivery-control"><header><span className="agent-control-section-title"><strong>Delivery review</strong><small>Preparing a change and Context check…</small></span></header></section>;
   const noChanges = props.review.changedFiles.length === 0 && props.review.impacts.length === 0;
   return (
     <section className="agent-control-section delivery-control">
       <header>
-        <strong>{props.review.impacts.length > 0 ? "Context review needed" : "Delivery ready"}</strong>
-        <small>{noChanges ? "No project changes" : `${props.review.changedFiles.length} files · ${props.review.impacts.length} Context impacts`}</small>
+        <span className="agent-control-section-title">
+          <strong>{props.review.impacts.length > 0 ? "Context review needed" : "Delivery ready"}</strong>
+          <small>{noChanges ? "No project changes" : `${props.review.changedFiles.length} files · ${props.review.impacts.length} Context impacts`}</small>
+        </span>
       </header>
+      <p className="delivery-control-explainer">Review the summary, then accept to mark the task complete and release the Agent session.</p>
       {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
       ) : null}
@@ -159,8 +175,8 @@ function DeliveryControl(props: {
         </div>
       ) : null}
       <div className="agent-control-finish">
-        <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>Finish task</button>
-        {!props.review.canAccept ? <small>Resolve blocking Context impacts or send a follow-up.</small> : null}
+        <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>Accept delivery</button>
+        <small>{props.review.canAccept ? "This is the final human confirmation." : "Resolve blocking Context impacts or send a follow-up first."}</small>
       </div>
     </section>
   );
@@ -189,7 +205,10 @@ function RunHistory(props: {
   return (
     <section className="agent-control-section run-history">
       <header>
-        <strong>Run history</strong>
+        <span className="agent-control-section-title">
+          <strong>Run history</strong>
+          <small>Track each Agent attempt</small>
+        </span>
         {props.workflow ? <span className={`workflow-status is-${props.workflow.status}`}>{props.workflow.status.replaceAll("_", " ")}</span> : null}
       </header>
       {props.workflow ? (
