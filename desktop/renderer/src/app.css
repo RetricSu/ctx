@@ -316,14 +316,6 @@ select:disabled {
   font-size: 14px;
 }
 
-.task-link.context-link {
-  grid-template-columns: 16px minmax(0, 1fr) 8px;
-}
-
-.task-link.context-link > svg {
-  color: #85878a;
-}
-
 .task-link:hover,
 .task-link.is-selected {
   background: var(--surface-selected);
@@ -477,6 +469,39 @@ select:disabled {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.titlebar-context-button {
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0 9px;
+  background: transparent;
+  color: #616367;
+  font-size: 13px;
+  font-weight: 540;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.titlebar-context-button:hover,
+.titlebar-context-button.is-selected {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.titlebar-context-button.is-selected {
+  font-weight: 620;
+}
+
+.titlebar-context-button > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
 }
 
 .agent-control {

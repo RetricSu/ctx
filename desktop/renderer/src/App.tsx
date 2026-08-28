@@ -1142,7 +1142,6 @@ export function App(): ReactElement {
         tasks={tasks}
         activeRepoId={activeRepoId}
         selectedTaskId={selectedTaskId}
-        projectView={projectView}
         runtime={runtime}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
@@ -1152,7 +1151,6 @@ export function App(): ReactElement {
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onSelectTask={selectTask}
-        onOpenContext={openContext}
         onOpenCommands={() => setPaletteOpen(true)}
         onInspectRuntime={() => void inspectRuntime()}
         onStartWithAgent={startNewTaskWithAgent}
@@ -1192,13 +1190,18 @@ export function App(): ReactElement {
               />
             ) : null}
             {activeProject ? (
-              <button className="icon-button" type="button" onClick={() => void refreshProjectById(activeProject.repoId)} aria-label="Refresh project">
-                <RefreshCw size={18} />
+              <button
+                className={`titlebar-context-button${projectView === "context" ? " is-selected" : ""}`}
+                type="button"
+                onClick={() => openContext(activeProject.repoId)}
+                aria-label={`${activeProject.name} Context${activeProject.ctxStatus === "needs_attention" ? ", needs attention" : ""}`}
+                aria-current={projectView === "context" ? "page" : undefined}
+              >
+                <Network size={16} />
+                <span>Context</span>
+                {activeProject.ctxStatus === "needs_attention" ? <i aria-hidden="true" /> : null}
               </button>
             ) : null}
-            <button className="icon-button" type="button" onClick={() => setPaletteOpen(true)} aria-label="Find action">
-              <Sparkles size={18} />
-            </button>
           </div>
         </header>
 

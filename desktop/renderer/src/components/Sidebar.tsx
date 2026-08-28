@@ -10,7 +10,6 @@ interface SidebarProps {
   tasks: TaskRecord[];
   activeRepoId: string | null;
   selectedTaskId: string | null;
-  projectView: "home" | "context";
   runtime: { status: "checking" | "ready" | "blocked"; inspection: RuntimeInventory | null };
   agents: AgentDefinition[];
   defaultAgentId: string | null;
@@ -20,7 +19,6 @@ interface SidebarProps {
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
-  onOpenContext(repoId: string): void;
   onOpenCommands(): void;
   onInspectRuntime(): void;
   onStartWithAgent(agentId: string): void;
@@ -83,7 +81,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
             return (
               <div className="project-group" key={project.repoId}>
                 <button
-                  className={`project-row${active && props.selectedTaskId === null && props.projectView === "home" ? " is-selected" : ""}`}
+                  className={`project-row${active && props.selectedTaskId === null ? " is-selected" : ""}`}
                   type="button"
                   onClick={() => props.onSelectProject(project.repoId)}
                 >
@@ -93,15 +91,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 </button>
                 {active ? (
                   <div className="project-tasks">
-                    <button
-                      className={`task-link context-link${props.selectedTaskId === null && props.projectView === "context" ? " is-selected" : ""}`}
-                      type="button"
-                      onClick={() => props.onOpenContext(project.repoId)}
-                    >
-                      <Network size={14} />
-                      <span>Context</span>
-                      {project.ctxStatus === "needs_attention" ? <i className="task-state state-needs_attention" aria-hidden="true" /> : null}
-                    </button>
                     {projectTasks.map((task) => (
                       <button
                         className={`task-link${props.selectedTaskId === task.id ? " is-selected" : ""}`}
