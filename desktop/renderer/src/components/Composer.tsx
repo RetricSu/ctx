@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import type { KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Bot, Check, ChevronDown, Folder, GitBranch, Hand, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square } from "lucide-react";
 import type {
   AgentDefinition,
   RuntimeDescriptor,
@@ -72,7 +72,6 @@ export function Composer(props: ComposerProps): ReactElement {
         <span><Folder size={17} />{props.projectName ?? "No project"}</span>
         <span><Laptop size={17} />Local</span>
         <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
-        <span><Bot size={17} />{selectedAgent?.name ?? "Agent"}</span>
       </div>
       <div className="composer-card">
         <textarea
@@ -256,7 +255,7 @@ export function Composer(props: ComposerProps): ReactElement {
               onClick={showStop ? props.onStop : props.onSubmit}
               disabled={showStop ? props.busy : !canSubmit}
             >
-              {showStop ? <Square size={18} fill="currentColor" /> : <ArrowUp size={19} />}
+              {showStop ? <Square size={12} strokeWidth={1.8} fill="currentColor" /> : <ArrowUp size={19} />}
             </button>
           </div>
         </div>

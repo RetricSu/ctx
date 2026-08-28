@@ -1,37 +1,145 @@
+import { useEffect, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import {
+  Bot,
   Check,
   ChevronRight,
   CircleAlert,
   CircleCheck,
+  Copy,
   Clock3,
   FileCode2,
   Globe2,
   LoaderCircle,
+  MessageSquareQuote,
   Search,
   ShieldCheck,
-  Sparkles,
   SquareTerminal,
   TriangleAlert,
   Wrench,
 } from "lucide-react";
 import type { CandidateRecord, DeliveryImpactCard, TaskPermissionRequest } from "../../../shared/ipc.js";
 
+export interface MessageTiming {
+  startedAt: string;
+  completedAt: string | null;
+  state: "working" | "completed" | "stopped";
+}
+
 export function ThreadMessage(props: {
   role?: "user" | "assistant" | "system";
   icon?: "ctx" | "success" | "warning";
   children: ReactNode;
+  copyText?: string;
+  timing?: MessageTiming | null;
+  onQuote?(text: string): void;
+  onOpenDetails?(): void;
 }): ReactElement {
+  const role = props.role ?? "assistant";
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = window.setTimeout(() => setCopied(false), 1_500);
+    return () => window.clearTimeout(timeout);
+  }, [copied]);
+  const actionableText = role === "assistant" ? props.copyText?.trim() : "";
+
+  const copyMessage = async () => {
+    if (!actionableText) return;
+    await copyToClipboard(actionableText);
+    setCopied(true);
+  };
+
   return (
-    <article className={`thread-message role-${props.role ?? "assistant"}`}>
-      {props.role !== "user" ? (
+    <article className={`thread-message role-${role}`}>
+      {role !== "user" ? (
         <div className={`message-avatar avatar-${props.icon ?? "ctx"}`}>
-          {props.icon === "success" ? <Check size={15} /> : props.icon === "warning" ? <TriangleAlert size={15} /> : <Sparkles size={15} />}
+          {props.icon === "success" ? <Check size={15} /> : props.icon === "warning" ? <TriangleAlert size={15} /> : <Bot size={15} />}
         </div>
       ) : null}
-      <div className="message-body">{props.children}</div>
+      <div className="message-body">
+        {props.children}
+        {actionableText || props.timing ? (
+          <footer className="assistant-message-footer">
+            <div className="assistant-message-tools">
+              {actionableText ? (
+                <button type="button" onClick={() => void copyMessage()} aria-label={copied ? "Copied" : "Copy response"} title={copied ? "Copied" : "Copy response"}>
+                  {copied ? <Check size={15} /> : <Copy size={15} />}
+                </button>
+              ) : null}
+              {actionableText && props.onQuote ? (
+                <button type="button" onClick={() => props.onQuote?.(actionableText)} aria-label="Quote in follow-up" title="Quote in follow-up">
+                  <MessageSquareQuote size={15} />
+                </button>
+              ) : null}
+            </div>
+            {props.timing ? <MessageDuration timing={props.timing} {...(props.onOpenDetails ? { onOpenDetails: props.onOpenDetails } : {})} /> : null}
+          </footer>
+        ) : null}
+      </div>
     </article>
   );
+}
+
+function MessageDuration(props: { timing: MessageTiming; onOpenDetails?(): void }): ReactElement {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (props.timing.completedAt) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(interval);
+  }, [props.timing.completedAt]);
+  const startedAt = Date.parse(props.timing.startedAt);
+  const completedAt = props.timing.completedAt ? Date.parse(props.timing.completedAt) : now;
+  const duration = formatDuration(Math.max(0, completedAt - startedAt));
+  const label = props.timing.state === "working"
+    ? `Working · ${duration}`
+    : props.timing.state === "stopped"
+      ? `Stopped after ${duration}`
+      : `Worked for ${duration}`;
+  return (
+    <button
+      className={`message-duration is-${props.timing.state}`}
+      type="button"
+      onClick={props.onOpenDetails}
+      aria-label={`${label}. Open Agent details`}
+      title="Open Agent details"
+    >
+      {props.timing.state === "completed" ? <CircleCheck size={13} /> : props.timing.state === "working" ? <LoaderCircle className="tool-event-spinner" size={13} /> : <CircleAlert size={13} />}
+      <span>{label}</span>
+      <ChevronRight size={13} />
+    </button>
+  );
+}
+
+function formatDuration(durationMs: number): string {
+  const seconds = Math.max(0, Math.round(durationMs / 1_000));
+  if (seconds < 1) return "<1s";
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder ? `${minutes}m ${remainder}s` : `${minutes}m`;
+}
+
+async function copyToClipboard(value: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value);
+    return;
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = value;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.append(textarea);
+  textarea.select();
+  document.execCommand("copy");
+  textarea.remove();
+}
+
+export interface ParsedToolSection {
+  label: string;
+  value: string;
+  data: unknown;
 }
 
 export function ToolEvent(props: {
@@ -40,32 +148,174 @@ export function ToolEvent(props: {
   detail?: string | null;
   status?: string;
 }): ReactElement {
-  const presentation = toolPresentation(props.tool, props.title);
-  const detail = props.detail?.trim() || props.title?.trim() || props.tool;
+  const detail = props.detail?.trim() || "";
+  const sections = parseToolSections(detail);
+  const presentation = toolPresentation(props.tool, props.title, sections);
   const status = toolStatus(props.status);
+  const hasDetails = sections.length > 0 || detail.length > 0;
+  const [open, setOpen] = useState(props.status === "error");
+  useEffect(() => {
+    if (props.status === "error") setOpen(true);
+  }, [props.status]);
   return (
-    <details className={`tool-event status-${props.status ?? "pending"}`}>
+    <details className={`tool-event status-${props.status ?? "pending"}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         <span className="tool-event-icon">{presentation.icon}</span>
         <strong>{presentation.label}</strong>
-        {presentation.subject ? <code title={props.title ?? undefined}>{presentation.subject}</code> : null}
+        {presentation.subject ? <span className="tool-event-subject" title={props.title ?? undefined}>{presentation.subject}</span> : null}
         <small>{status.icon}{status.label}</small>
-        <ChevronRight className="tool-event-chevron" size={14} />
+        {hasDetails ? <ChevronRight className="tool-event-chevron" size={14} /> : <span />}
       </summary>
-      <pre>{detail}</pre>
+      {hasDetails ? (
+        <div className="tool-event-content">
+          {sections.map((section, index) => renderToolSection(section, index))}
+          {detail ? (
+            <details className="tool-event-raw">
+              <summary>View raw input</summary>
+              <pre>{detail}</pre>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
     </details>
   );
 }
 
-function toolPresentation(tool: string, title?: string | null): { label: string; subject: string; icon: ReactElement } {
+function toolPresentation(tool: string, title: string | null | undefined, sections: ParsedToolSection[]): { label: string; subject: string; icon: ReactElement } {
   const normalized = tool.toLowerCase().replaceAll(/[^a-z]/g, "");
+  const todos = todoItems(sections);
+  if (/todo|plan/.test(normalized) || todos.length > 0) return { label: "Updated plan", subject: todos.length ? `${todos.length} tasks` : compactToolTitle(title), icon: <CircleCheck size={14} /> };
   const subject = compactToolTitle(title);
-  if (/bash|shell|command|terminal/.test(normalized)) return { label: "Command", subject, icon: <SquareTerminal size={14} /> };
+  if (/bash|shell|command|terminal|commandexecution/.test(normalized)) return { label: "Ran command", subject, icon: <SquareTerminal size={14} /> };
   if (/read|file/.test(normalized) && !/edit|write|change/.test(normalized)) return { label: "Read", subject, icon: <FileCode2 size={14} /> };
   if (/edit|write|patch|change/.test(normalized)) return { label: "Changed files", subject, icon: <FileCode2 size={14} /> };
-  if (/grep|glob|search|find/.test(normalized)) return { label: "Search", subject, icon: <Search size={14} /> };
-  if (/web|fetch|browser/.test(normalized)) return { label: "Web", subject, icon: <Globe2 size={14} /> };
+  if (/grep|glob|search|find/.test(normalized)) return { label: "Searched", subject, icon: <Search size={14} /> };
+  if (/web|fetch|browser/.test(normalized)) return { label: "Opened web", subject, icon: <Globe2 size={14} /> };
   return { label: titleCaseTool(tool), subject, icon: <Wrench size={14} /> };
+}
+
+export function parseToolSections(detail?: string | null): ParsedToolSection[] {
+  const value = detail?.trim();
+  if (!value) return [];
+  const headings = new Set(["input", "output", "error", "command", "cwd", "path", "changes", "aggregatedoutput", "result"]);
+  const sections: Array<{ label: string; lines: string[] }> = [];
+  let current: { label: string; lines: string[] } | null = null;
+  for (const line of value.split(/\r?\n/)) {
+    const normalized = line.trim().toLowerCase();
+    if (headings.has(normalized)) {
+      if (current) sections.push(current);
+      current = { label: line.trim(), lines: [] };
+      continue;
+    }
+    if (!current) current = { label: "Details", lines: [] };
+    current.lines.push(line);
+  }
+  if (current) sections.push(current);
+
+  const seen = new Set<string>();
+  return sections.flatMap((section) => {
+    const sectionValue = section.lines.join("\n").trim();
+    if (!sectionValue || ["{}", "[]", "null", "undefined"].includes(sectionValue)) return [];
+    const key = `${section.label.toLowerCase()}\0${sectionValue}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ label: section.label, value: sectionValue, data: parseJson(sectionValue) }];
+  });
+}
+
+function renderToolSection(section: ParsedToolSection, index: number): ReactElement {
+  const todos = todosFromData(section.data);
+  if (todos.length > 0) {
+    return (
+      <section className="tool-section tool-plan" key={`${section.label}-${index}`}>
+        <ul>
+          {todos.map((todo, todoIndex) => (
+            <li className={`is-${todo.status}`} key={`${todo.content}-${todoIndex}`}>
+              <span className="tool-plan-state">{todo.status === "completed" ? <Check size={13} /> : todo.status === "in_progress" ? <LoaderCircle className="tool-event-spinner" size={13} /> : <Clock3 size={13} />}</span>
+              <span>{todo.content}</span>
+              {todo.priority && todo.priority !== "medium" ? <small>{todo.priority}</small> : null}
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
+  if (isRecord(section.data)) {
+    const entries = Object.entries(section.data).slice(0, 12);
+    return (
+      <section className="tool-section" key={`${section.label}-${index}`}>
+        <strong>{friendlySectionLabel(section.label)}</strong>
+        <dl className="tool-key-values">
+          {entries.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{compactValue(value)}</dd></div>)}
+        </dl>
+      </section>
+    );
+  }
+  if (Array.isArray(section.data)) {
+    return (
+      <section className="tool-section" key={`${section.label}-${index}`}>
+        <strong>{friendlySectionLabel(section.label)}</strong>
+        <ul className="tool-value-list">{section.data.slice(0, 20).map((entry, entryIndex) => <li key={entryIndex}>{compactValue(entry)}</li>)}</ul>
+      </section>
+    );
+  }
+  const metadata = ["command", "cwd", "path"].includes(section.label.toLowerCase());
+  return (
+    <section className={`tool-section${metadata ? " is-metadata" : ""}`} key={`${section.label}-${index}`}>
+      <strong>{friendlySectionLabel(section.label)}</strong>
+      {metadata ? <code>{section.value}</code> : <pre>{section.value}</pre>}
+    </section>
+  );
+}
+
+interface ToolTodo {
+  content: string;
+  status: string;
+  priority: string | null;
+}
+
+function todoItems(sections: ParsedToolSection[]): ToolTodo[] {
+  return sections.flatMap((section) => todosFromData(section.data));
+}
+
+function todosFromData(value: unknown): ToolTodo[] {
+  if (!isRecord(value) || !Array.isArray(value.todos)) return [];
+  return value.todos.flatMap((todo) => {
+    if (!isRecord(todo) || typeof todo.content !== "string") return [];
+    return [{
+      content: todo.content,
+      status: typeof todo.status === "string" ? todo.status : "pending",
+      priority: typeof todo.priority === "string" ? todo.priority : null,
+    }];
+  });
+}
+
+function parseJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function compactValue(value: unknown): string {
+  if (typeof value === "string") return value.length > 240 ? `${value.slice(0, 239)}…` : value;
+  if (value === null) return "None";
+  try {
+    const rendered = JSON.stringify(value);
+    return rendered.length > 240 ? `${rendered.slice(0, 239)}…` : rendered;
+  } catch {
+    return String(value);
+  }
+}
+
+function friendlySectionLabel(value: string): string {
+  if (value.toLowerCase() === "aggregatedoutput") return "Output";
+  return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 function compactToolTitle(value?: string | null): string {

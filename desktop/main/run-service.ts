@@ -827,9 +827,10 @@ export class TaskRunService {
   }
 
   private async recordAndEmit(active: ActiveRun, event: TaskRunEvent): Promise<void> {
-    const kind = persistedKind(event);
-    if (kind) await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind, payload: eventPayload(event) });
-    this.emit({ runId: active.runId, agentId: active.agentId, stepId: active.stepId, ...event });
+    const stamped = { ...event, occurredAt: event.occurredAt ?? new Date().toISOString() } as TaskRunEvent;
+    const kind = persistedKind(stamped);
+    if (kind) await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind, payload: eventPayload(stamped) });
+    this.emit({ runId: active.runId, agentId: active.agentId, stepId: active.stepId, ...stamped });
   }
 
   private emit(event: TaskRunEvent): void {

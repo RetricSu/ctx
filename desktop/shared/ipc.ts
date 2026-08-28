@@ -779,6 +779,7 @@ export interface TaskRunEventIdentity {
   runId?: string;
   agentId?: string;
   stepId?: string | null;
+  occurredAt?: string;
 }
 
 export type TaskRunEvent = TaskRunEventIdentity & (

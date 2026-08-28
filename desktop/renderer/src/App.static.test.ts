@@ -83,8 +83,8 @@ test("Agent continuity requires an explicit retain or dismiss decision", () => {
 });
 
 test("task Agent actions distinguish consultation from ownership handoff", () => {
-  assert.match(appSource, />Ask Agent</);
-  assert.match(appSource, />Hand off to Agent</);
+  assert.match(workflowRailSource, />Ask</);
+  assert.match(workflowRailSource, />Hand off</);
   assert.match(appSource, /if \(action === "consult"\) await api\.consultAgent\(input\)/);
   assert.match(appSource, /else await api\.handoffTask\(input\)/);
 });
@@ -93,13 +93,13 @@ test("protected linear playbooks expose snapshots, run history, retries, and hum
   assert.match(sidebarSource, /Playbooks/);
   assert.match(workflowManagerSource, /Save new version/);
   assert.match(workflowManagerSource, /Transition limit/);
-  assert.match(workflowRailSource, /Protected task history/);
+  assert.match(workflowRailSource, /Run history/);
   assert.match(workflowRailSource, /Retry run/);
   assert.match(workflowRailSource, /Stop run/);
   assert.match(workflowRailSource, /Accept delivery/);
   assert.match(appSource, /api\.startWorkflow/);
   assert.match(appSource, /api\.respondWorkflowGate/);
-  assert.match(appSource, /aria-label="Playbook"/);
+  assert.match(workflowRailSource, /aria-label="Playbook"/);
 });
 
 test("new project language uses Context rather than project memory", () => {
@@ -176,11 +176,39 @@ test("in-progress messages animate the text without a separate dot indicator", (
 });
 
 test("task result exposes only change counts and actionable ctx impacts", () => {
-  assert.match(appSource, /<strong>\{props\.deliveryReview\.changedFiles\.length\}<\/strong> files changed/);
-  assert.match(appSource, /<strong>\{props\.deliveryReview\.impacts\.length\}<\/strong> ctx impacts/);
+  assert.match(workflowRailSource, /review\.changedFiles\.length/);
+  assert.match(workflowRailSource, /review\.impacts\.length/);
+  assert.match(workflowRailSource, /No project changes/);
+  assert.match(workflowRailSource, />Finish task</);
+  assert.match(appSource, /TaskCompletionEvent/);
+  assert.doesNotMatch(appSource, /className="result-summary"/);
   assert.match(conversationSource, /Confirm still true/);
   assert.doesNotMatch(appSource, /deliveryReview\.diffText|deliveryReview\.diffStat|deliveryReview\.check\./);
   assert.doesNotMatch(appSource, /Run delivery review|Accept delivery/);
+});
+
+test("Agent controls stay in the titlebar while the transcript remains conversational", () => {
+  assert.match(appSource, /<AgentControlPanel/);
+  assert.match(workflowRailSource, /className="agent-control"/);
+  assert.match(workflowRailSource, /<Bot size=\{18\}/);
+  assert.doesNotMatch(appSource, /className="task-agent-actions"/);
+  assert.doesNotMatch(appSource, /<WorkflowRail/);
+  assert.doesNotMatch(composerSource, /<Bot size=\{17\}/);
+});
+
+test("completed assistant messages expose copy, quote, and run duration controls", () => {
+  assert.match(conversationSource, /Copy response/);
+  assert.match(conversationSource, /Quote in follow-up/);
+  assert.match(conversationSource, /Worked for/);
+  assert.match(appSource, /buildMessageTimings/);
+  assert.match(appSource, /copyText=\{copyText\}/);
+});
+
+test("tool events parse known payloads and keep raw data secondary", () => {
+  assert.match(conversationSource, /parseToolSections/);
+  assert.match(conversationSource, /Updated plan/);
+  assert.match(conversationSource, /tool-key-values/);
+  assert.match(conversationSource, /View raw input/);
 });
 
 test("runtime target remains project-scoped and runtime, profile, model stay switchable", () => {

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
   Check,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
   LoaderCircle,
   Network,
   PanelLeft,
@@ -39,15 +42,15 @@ import { Composer } from "./components/Composer.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
 import {
   CandidateCard,
-  ImpactCard,
   PermissionPrompt,
   ThreadMessage,
   ToolEvent,
+  type MessageTiming,
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { WorkflowManager } from "./components/WorkflowManager.js";
-import { WorkflowRail } from "./components/WorkflowRail.js";
+import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import {
@@ -115,6 +118,7 @@ export function App(): ReactElement {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
   const [activeCommand, setActiveCommand] = useState(0);
+  const [agentPanelOpen, setAgentPanelOpen] = useState(false);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const commandInputRef = useRef<HTMLInputElement>(null);
@@ -128,6 +132,10 @@ export function App(): ReactElement {
 
   const appendVoiceTranscript = useCallback((text: string) => {
     setComposerValue((current) => current.trim() ? `${current.trimEnd()} ${text}` : text);
+  }, []);
+  const quoteMessage = useCallback((text: string) => {
+    const quoted = text.split(/\r?\n/).map((line) => `> ${line}`).join("\n");
+    setComposerValue((current) => current.trim() ? `${current.trimEnd()}\n\n${quoted}\n\n` : `${quoted}\n\n`);
   }, []);
   const reportVoiceError = useCallback((message: string) => setNotice(message), []);
   const voiceInput = useVoiceInput({ onTranscript: appendVoiceTranscript, onError: reportVoiceError });
@@ -943,6 +951,7 @@ export function App(): ReactElement {
     setDeliveryReview(null);
     setWorkflowRun(null);
     setAgentRuns([]);
+    setAgentPanelOpen(false);
     setComposerValue("");
     if (selectedTaskId) {
       void loadCandidates(selectedTaskId);
@@ -970,7 +979,12 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     return api.onTaskEvent((event) => {
-      setTaskTimeline((current) => appendRunEvent(current, event, `run-${++timelineIdRef.current}`));
+      setTaskTimeline((current) => appendRunEvent(
+        current,
+        event,
+        `run-${++timelineIdRef.current}`,
+        event.occurredAt,
+      ));
       if (event.kind === "status") {
         setTasks((current) => current.map((task) => task.id === event.taskId ? {
           ...task,
@@ -1155,6 +1169,28 @@ export function App(): ReactElement {
             </button>
           ) : <span />}
           <div className="main-titlebar-actions">
+            {selectedTask ? (
+              <AgentControlPanel
+                task={selectedTask}
+                agent={taskAgent}
+                agents={agents}
+                workflows={workflows}
+                workflow={workflowRun}
+                runs={agentRuns}
+                deliveryReview={deliveryReview}
+                busy={busyAction !== null}
+                canResolveDelivery={canResolveDelivery}
+                open={agentPanelOpen}
+                onOpenChange={setAgentPanelOpen}
+                onAgentAction={(agentId, action) => void runAgentAction(agentId, action)}
+                onStartWorkflow={(workflowId) => void startProtectedWorkflow(workflowId)}
+                onGate={(decision, targetStepId) => void respondGate(decision, targetStepId)}
+                onRetry={(runId) => void retryRun(runId)}
+                onStop={(runId) => void stopRun(runId)}
+                onVerifyImpact={(claimId) => void verifyImpact(claimId)}
+                onFinish={() => void finishTask()}
+              />
+            ) : null}
             {activeProject ? (
               <button className="icon-button" type="button" onClick={() => void refreshProjectById(activeProject.repoId)} aria-label="Refresh project">
                 <RefreshCw size={18} />
@@ -1184,10 +1220,6 @@ export function App(): ReactElement {
               repliedPermissionIds={repliedPermissionIds}
               busyAction={busyAction}
               canStartTask={canStartTask}
-              canResolveDelivery={canResolveDelivery}
-              agents={agents}
-              workflows={workflows}
-              workflowRun={workflowRun}
               agentRuns={agentRuns}
               onStartInterview={() => void startMemoryInterview()}
               onSkipQuestion={() => void submitMemoryAnswer("")}
@@ -1196,13 +1228,8 @@ export function App(): ReactElement {
               onCandidateDecision={(id, decision) => void decideCandidate(id, decision)}
               onStartTask={() => void startTask(selectedTask)}
               onPermission={(event, reply) => void respondPermission(event, reply)}
-              onVerifyImpact={(claimId) => void verifyImpact(claimId)}
-              onFinish={() => void finishTask()}
-              onAgentAction={(agentId, action) => void runAgentAction(agentId, action)}
-              onStartWorkflow={(workflowId) => void startProtectedWorkflow(workflowId)}
-              onWorkflowGate={(decision, targetStepId) => void respondGate(decision, targetStepId)}
-              onRetryRun={(runId) => void retryRun(runId)}
-              onStopRun={(runId) => void stopRun(runId)}
+              onQuoteMessage={quoteMessage}
+              onOpenAgentDetails={() => setAgentPanelOpen(true)}
             />
           ) : projectView === "context" ? (
             <ContextWorkspace
@@ -1229,10 +1256,6 @@ export function App(): ReactElement {
               repliedPermissionIds={new Set()}
               busyAction={busyAction}
               canStartTask={false}
-              canResolveDelivery={false}
-              agents={agents}
-              workflows={[]}
-              workflowRun={null}
               agentRuns={[]}
               onStartInterview={() => void startMemoryInterview()}
               onSkipQuestion={() => void submitMemoryAnswer("")}
@@ -1241,13 +1264,8 @@ export function App(): ReactElement {
               onCandidateDecision={(id, decision) => void decideCandidate(id, decision)}
               onStartTask={cancelMemoryLearning}
               onPermission={() => undefined}
-              onVerifyImpact={() => undefined}
-              onFinish={() => undefined}
-              onAgentAction={() => undefined}
-              onStartWorkflow={() => undefined}
-              onWorkflowGate={() => undefined}
-              onRetryRun={() => undefined}
-              onStopRun={() => undefined}
+              onQuoteMessage={quoteMessage}
+              onOpenAgentDetails={() => undefined}
             />
           ) : (
             <ProjectHome
@@ -1460,10 +1478,6 @@ function TaskThread(props: {
   repliedPermissionIds: Set<string>;
   busyAction: string | null;
   canStartTask: boolean;
-  canResolveDelivery: boolean;
-  agents: AgentDefinition[];
-  workflows: WorkflowDefinition[];
-  workflowRun: WorkflowRun | null;
   agentRuns: AgentRun[];
   onStartInterview(): void;
   onSkipQuestion(): void;
@@ -1472,49 +1486,18 @@ function TaskThread(props: {
   onCandidateDecision(id: string, decision: "protect" | "task" | "ignore"): void;
   onStartTask(): void;
   onPermission(event: Extract<TaskRunEvent, { kind: "permission" }>, reply: "once" | "reject"): void;
-  onVerifyImpact(claimId: string): void;
-  onFinish(): void;
-  onAgentAction(agentId: string, action: "consult" | "handoff"): void;
-  onStartWorkflow(workflowId: string): void;
-  onWorkflowGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
-  onRetryRun(runId: string): void;
-  onStopRun(runId: string): void;
+  onQuoteMessage(text: string): void;
+  onOpenAgentDetails(): void;
 }): ReactElement {
   const currentQuestion = currentMemoryQuestion(props.memoryInterview);
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
   const currentTopicId = currentQuestion?.topicId ?? null;
   const showReadyPrompt = props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0;
   const runtimeName = taskRuntimeTarget(props.task)?.runtimeId === "codex" ? "Codex" : "OpenCode";
-  const availableAgents = props.agents.filter((agent) => agent.status === "active" && agent.id !== props.task.ownerAgentId);
-  const [actionAgentId, setActionAgentId] = useState<string>(availableAgents[0]?.id ?? "");
-  const activeWorkflows = props.workflows.filter((workflow) => workflow.status === "active");
-  const [actionWorkflowId, setActionWorkflowId] = useState<string>(activeWorkflows[0]?.id ?? "");
-  const activeWorkflow = activeWorkflows.find((workflow) => workflow.id === actionWorkflowId) ?? activeWorkflows[0] ?? null;
-  useEffect(() => {
-    if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(availableAgents[0]?.id ?? "");
-  }, [actionAgentId, availableAgents]);
-  useEffect(() => {
-    if (!activeWorkflows.some((workflow) => workflow.id === actionWorkflowId)) setActionWorkflowId(activeWorkflows[0]?.id ?? "");
-  }, [actionWorkflowId, activeWorkflows]);
 
   return (
     <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
       {!props.projectKickoff ? <ThreadMessage role="user"><p>{props.task.title}</p></ThreadMessage> : null}
-
-      {!props.projectKickoff ? (
-        <div className="task-agent-actions">
-          <span><small>Responsible Agent</small><strong>{props.agents.find((agent) => agent.id === props.task.ownerAgentId)?.name ?? props.task.ownerAgentId}</strong></span>
-          {availableAgents.length > 0 ? <select value={availableAgents.some((agent) => agent.id === actionAgentId) ? actionAgentId : availableAgents[0]?.id} onChange={(event) => setActionAgentId(event.target.value)}>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select> : null}
-          <button className="button-secondary" type="button" disabled={!actionAgentId || props.busyAction !== null} onClick={() => props.onAgentAction(actionAgentId, "consult")}>Ask Agent</button>
-          <button className="button-secondary" type="button" disabled={!actionAgentId || props.busyAction !== null} onClick={() => props.onAgentAction(actionAgentId, "handoff")}>Hand off to Agent</button>
-          {!props.workflowRun && activeWorkflow ? <>
-            {activeWorkflows.length > 1 ? <select aria-label="Playbook" value={activeWorkflow.id} onChange={(event) => setActionWorkflowId(event.target.value)}>{activeWorkflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}</select> : null}
-            <button className="button-secondary" type="button" disabled={props.busyAction !== null || !["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status)} onClick={() => props.onStartWorkflow(activeWorkflow.id)}>Start {activeWorkflow.name}</button>
-          </> : null}
-        </div>
-      ) : null}
-
-      {!props.projectKickoff ? <WorkflowRail workflow={props.workflowRun} runs={props.agentRuns} busy={props.busyAction !== null} onGate={props.onWorkflowGate} onRetry={props.onRetryRun} onStop={props.onStopRun} /> : null}
 
       {props.task.issue ? (
         <ThreadMessage role="system" icon="warning"><p>{props.task.issue}</p></ThreadMessage>
@@ -1560,7 +1543,7 @@ function TaskThread(props: {
       ) : null}
 
       {props.memoryInterview ? (
-        <ThreadMessage role="assistant">
+        <ThreadMessage role="assistant" copyText={props.memoryInterview.opening} onQuote={props.onQuoteMessage}>
           <p>{props.memoryInterview.opening}</p>
           <div className="kickoff-outline" aria-label="Project kickoff agenda">
             <div className="kickoff-outline-heading">
@@ -1585,14 +1568,14 @@ function TaskThread(props: {
 
       {answeredTurns.map((turn) => (
         <div className="question-pair" key={turn.id}>
-          <ThreadMessage role="assistant"><p>{turn.question}</p>{turn.why ? <small>{turn.why}</small> : null}</ThreadMessage>
+          <ThreadMessage role="assistant" copyText={[turn.question, turn.why].filter(Boolean).join("\n\n")} onQuote={props.onQuoteMessage}><p>{turn.question}</p>{turn.why ? <small>{turn.why}</small> : null}</ThreadMessage>
           <ThreadMessage role="user"><p className={!turn.answer ? "muted-answer" : ""}>{turn.answer || "Skipped"}</p></ThreadMessage>
         </div>
       ))}
 
       {props.memoryStage === "asking" && currentQuestion ? (
         <div className="kickoff-current-question" data-kickoff-question={currentQuestion.id}>
-          <ThreadMessage role="assistant">
+          <ThreadMessage role="assistant" copyText={[currentQuestion.question, currentQuestion.why].filter(Boolean).join("\n\n")} onQuote={props.onQuoteMessage}>
             <span className="question-progress">{currentQuestion.kind === "follow_up" ? "Follow-up" : "Question"} {answeredTurns.length + 1} · one at a time</span>
             <p>{currentQuestion.question}</p>
             {currentQuestion.why ? <small>{currentQuestion.why}</small> : null}
@@ -1659,60 +1642,58 @@ function TaskThread(props: {
 
       {renderTimeline(props)}
 
-      {props.task.status === "running" ? (
-        <ThreadMessage role="system"><p className="thinking-line">{runtimeName} is working…</p></ThreadMessage>
-      ) : null}
-
-      {props.deliveryReview ? (
-        <ThreadMessage role="system" icon={props.deliveryReview.canAccept ? "success" : "warning"}>
-          <p>{props.deliveryReview.impacts.length > 0 ? "Context needs a quick look before this task is finished." : `${runtimeName} finished and no protected project Context was affected.`}</p>
-          <div className="result-summary">
-            <span><strong>{props.deliveryReview.changedFiles.length}</strong> files changed</span>
-            <span><strong>{props.deliveryReview.impacts.length}</strong> ctx impacts</span>
-          </div>
-          {props.deliveryReview.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
-            <div className="diagnostic-warning"><TriangleAlert size={16} />ctx found an invalid Context claim. Ask the Agent to fix it.</div>
-          ) : null}
-          {props.deliveryReview.impacts.length > 0 ? (
-            <div className="inline-card-stack">
-              {props.deliveryReview.impacts.map((impact) => (
-                <ImpactCard
-                  key={impact.claimId}
-                  impact={impact}
-                  busy={props.busyAction === impact.claimId}
-                  canResolve={props.canResolveDelivery}
-                  onConfirm={() => props.onVerifyImpact(impact.claimId)}
-                />
-              ))}
-            </div>
-          ) : null}
-          <div className="message-actions">
-            <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busyAction !== null || !props.canResolveDelivery || !props.deliveryReview.canAccept}>Finish task</button>
-            {!props.deliveryReview.canAccept ? <span>Resolve blocking ctx impacts or send a follow-up.</span> : null}
-          </div>
-        </ThreadMessage>
-      ) : props.task.status === "checking" || props.task.status === "delivery_review" ? (
-        <ThreadMessage role="system"><p className="thinking-line">Summarizing changes and checking ctx…</p></ThreadMessage>
-      ) : null}
-
-      {props.task.status === "accepted" ? (
-        <ThreadMessage role="system" icon="success"><p>Task finished. The worktree and branch remain available locally.</p></ThreadMessage>
-      ) : props.task.status === "abandoned" ? (
-        <ThreadMessage role="system" icon="warning"><p>This task was stopped. The local worktree has been left untouched.</p></ThreadMessage>
-      ) : null}
+      <TaskCompletionEvent task={props.task} review={props.deliveryReview} onOpenDetails={props.onOpenAgentDetails} />
     </section>
+  );
+}
+
+function TaskCompletionEvent(props: { task: TaskRecord; review: DeliveryReview | null; onOpenDetails(): void }): ReactElement | null {
+  const accepted = props.task.status === "accepted";
+  const stopped = props.task.status === "abandoned";
+  if (!accepted && !stopped && !props.review) return null;
+  const needsAttention = !accepted && !stopped && Boolean(props.review && (!props.review.canAccept || props.review.impacts.length > 0));
+  const noChanges = props.review?.changedFiles.length === 0 && props.review.impacts.length === 0;
+  const title = accepted ? "Task finished" : stopped ? "Task stopped" : needsAttention ? "Context review needed" : "Delivery ready";
+  const detail = accepted
+    ? "Worktree available locally"
+    : stopped
+      ? "Worktree left untouched"
+      : noChanges
+        ? "No project changes"
+        : `${props.review?.changedFiles.length ?? 0} files · ${props.review?.impacts.length ?? 0} Context impacts`;
+  return (
+    <button className={`task-completion-event${needsAttention || stopped ? " is-attention" : ""}`} type="button" onClick={props.onOpenDetails}>
+      {needsAttention || stopped ? <CircleAlert size={16} /> : <CircleCheck size={16} />}
+      <span><strong>{title}</strong><small>{detail}</small></span>
+      <ChevronRight size={15} />
+    </button>
   );
 }
 
 function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[] {
   const rendered: ReactElement[] = [];
+  const timings = buildMessageTimings(props.timeline, props.agentRuns, props.task);
   let textBuffer = "";
   let textKey = "";
+  let textTimingKey = "";
   const flushText = () => {
     if (!textBuffer.trim()) return;
-    rendered.push(<ThreadMessage role="assistant" key={`text-${textKey}`}><p className="assistant-copy">{textBuffer}</p></ThreadMessage>);
+    const copyText = textBuffer.trim();
+    rendered.push(
+      <ThreadMessage
+        role="assistant"
+        key={`text-${textKey}`}
+        copyText={copyText}
+        timing={timings.get(textTimingKey) ?? null}
+        onQuote={props.onQuoteMessage}
+        onOpenDetails={props.onOpenAgentDetails}
+      >
+        <p className="assistant-copy">{textBuffer}</p>
+      </ThreadMessage>,
+    );
     textBuffer = "";
     textKey = "";
+    textTimingKey = "";
   };
 
   for (const item of props.timeline) {
@@ -1724,6 +1705,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     const event = item.event;
     if (event.kind === "text") {
       if (!textKey) textKey = item.id;
+      textTimingKey = item.id;
       textBuffer += event.text;
       continue;
     }
@@ -1782,6 +1764,63 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   }
   flushText();
   return rendered;
+}
+
+function buildMessageTimings(
+  timeline: TaskTimelineItem[],
+  runs: AgentRun[],
+  task: TaskRecord,
+): Map<string, MessageTiming> {
+  const timings = new Map<string, MessageTiming>();
+  const runById = new Map(runs.map((run) => [run.id, run]));
+  const turns = new Map<string, { startedAt: string; lastTextId: string | null }>();
+
+  const turnFor = (runKey: string, fallback: string) => {
+    const existing = turns.get(runKey);
+    if (existing) return existing;
+    const startedAt = runById.get(runKey)?.startedAt ?? fallback;
+    const created = { startedAt, lastTextId: null };
+    turns.set(runKey, created);
+    return created;
+  };
+
+  for (const item of timeline) {
+    if (item.kind !== "run") continue;
+    const event = item.event;
+    const runKey = event.runId ?? ("sessionId" in event && typeof event.sessionId === "string" ? event.sessionId : "task");
+    const turn = turnFor(runKey, item.createdAt);
+    if (event.kind === "followup" && event.status === "sent") {
+      turn.startedAt = item.updatedAt;
+      turn.lastTextId = null;
+      continue;
+    }
+    if (event.kind === "text") {
+      turn.lastTextId = item.id;
+      continue;
+    }
+    if (event.kind === "idle" && turn.lastTextId) {
+      timings.set(turn.lastTextId, { startedAt: turn.startedAt, completedAt: item.createdAt, state: "completed" });
+      turn.lastTextId = null;
+      continue;
+    }
+    if (event.kind === "error" && turn.lastTextId) {
+      timings.set(turn.lastTextId, { startedAt: turn.startedAt, completedAt: item.createdAt, state: "stopped" });
+      turn.lastTextId = null;
+    }
+  }
+
+  for (const [runKey, turn] of turns) {
+    if (!turn.lastTextId || timings.has(turn.lastTextId)) continue;
+    const run = runById.get(runKey);
+    const stopped = run ? ["failed", "stopped", "stale", "needs_attention"].includes(run.status) : ["abandoned", "needs_attention"].includes(task.status);
+    const completedAt = run?.completedAt ?? (stopped || ["accepted", "abandoned"].includes(task.status) ? task.updatedAt : null);
+    timings.set(turn.lastTextId, {
+      startedAt: turn.startedAt,
+      completedAt,
+      state: stopped ? "stopped" : completedAt ? "completed" : "working",
+    });
+  }
+  return timings;
 }
 
 function currentMemoryQuestion(interview: MemoryInterview | null): MemoryInterview["turns"][number] | null {

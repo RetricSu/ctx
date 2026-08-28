@@ -1,8 +1,8 @@
 import type { TaskRunEvent } from "../../shared/ipc.js";
 
 export type TaskTimelineItem =
-  | { id: string; kind: "local"; taskId: string; text: string }
-  | { id: string; kind: "run"; taskId: string; event: TaskRunEvent };
+  | { id: string; kind: "local"; taskId: string; text: string; createdAt: string; updatedAt: string }
+  | { id: string; kind: "run"; taskId: string; event: TaskRunEvent; createdAt: string; updatedAt: string };
 
 const MAX_TIMELINE_ITEMS = 500;
 
@@ -11,14 +11,16 @@ export function appendLocalMessage(
   taskId: string,
   text: string,
   id: string,
+  occurredAt = new Date().toISOString(),
 ): TaskTimelineItem[] {
-  return trimTimeline([...current, { id, kind: "local", taskId, text }]);
+  return trimTimeline([...current, { id, kind: "local", taskId, text, createdAt: occurredAt, updatedAt: occurredAt }]);
 }
 
 export function appendRunEvent(
   current: TaskTimelineItem[],
   event: TaskRunEvent,
   id: string,
+  occurredAt = new Date().toISOString(),
 ): TaskTimelineItem[] {
   if (event.kind === "followup") {
     const existingIndex = current.findIndex((item) => item.kind === "run"
@@ -26,7 +28,7 @@ export function appendRunEvent(
       && item.event.messageId === event.messageId);
     if (existingIndex >= 0) {
       return current.map((item, index) => index === existingIndex
-        ? { id: item.id, kind: "run", taskId: event.taskId, event }
+        ? { ...item, event, updatedAt: occurredAt }
         : item);
     }
   }
@@ -44,7 +46,7 @@ export function appendRunEvent(
         ...(detail !== undefined ? { detail } : {}),
       };
       return current.map((item, index) => index === existingIndex
-        ? { id: item.id, kind: "run", taskId: event.taskId, event: merged }
+        ? { ...item, event: merged, updatedAt: occurredAt }
         : item);
     }
   }
@@ -58,10 +60,17 @@ export function appendRunEvent(
   ) {
     return [
       ...current.slice(0, -1),
-      { ...last, event: { ...last.event, text: last.event.text + event.text } },
+      { ...last, event: { ...last.event, text: last.event.text + event.text }, updatedAt: occurredAt },
     ];
   }
-  return trimTimeline([...current, { id, kind: "run", taskId: event.taskId, event }]);
+  return trimTimeline([...current, {
+    id,
+    kind: "run",
+    taskId: event.taskId,
+    event,
+    createdAt: occurredAt,
+    updatedAt: occurredAt,
+  }]);
 }
 
 function mergeToolDetail(previous?: string | null, next?: string | null): string | null | undefined {
