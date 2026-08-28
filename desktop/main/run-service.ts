@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   runtimeTargetKey,
   type AgentRuntimeEvent,
@@ -54,6 +54,14 @@ interface ActiveRun {
   stopping: boolean;
   target: RuntimeTarget;
   outputText: string;
+  pendingFollowups: QueuedFollowup[];
+  idleHandling: boolean;
+  sendingFollowup: boolean;
+}
+
+interface QueuedFollowup {
+  id: string;
+  message: string;
 }
 
 export class TaskRunService {
@@ -315,6 +323,7 @@ export class TaskRunService {
   async sendFollowup(input: TaskFollowupInput): Promise<void> {
     const message = input.message.trim();
     if (!message) throw new Error("Follow-up message is required.");
+    const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message };
     if (!this.active) {
       const task = await this.projectService.getTask(input.taskId);
       if (task.status !== "delivery_review" && task.status !== "needs_attention") throw new Error("No active Agent session for this task.");
@@ -322,15 +331,20 @@ export class TaskRunService {
       const prepared = await this.agentService.prepareAgentRun({ taskId: task.id, agentId: task.ownerAgentId, inventory });
       const fingerprint = await this.projectService.getWorktreeFingerprint(task.id);
       const run = await this.workflowService.createAgentRun({ taskId: task.id, workflowRunId: null, stepId: null, purpose: "implement", prepared, inputFingerprint: fingerprint });
-      await this.executeAgentRun(run, prepared, message, await this.workflowService.latestHandoff(task.id, task.ownerAgentId), null);
+      await this.executeAgentRun(run, prepared, message, await this.workflowService.latestHandoff(task.id, task.ownerAgentId), null, followup);
       return;
     }
     const active = this.requireActive(input.taskId);
     if (!active.sessionId) throw new Error("Agent session is not ready.");
-    active.sessionIdle = false;
-    await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null, completedAt: null });
-    await this.recordAndEmit(active, { taskId: input.taskId, kind: "status", status: "running", message: "Follow-up sent to the same Agent session." });
-    await active.service.prompt(active.sessionId, message, undefined, active.target.model ?? undefined);
+    active.pendingFollowups.push(followup);
+    await this.recordAndEmit(active, {
+      taskId: input.taskId,
+      kind: "followup",
+      messageId: followup.id,
+      message,
+      status: "queued",
+    });
+    if (active.sessionIdle && !active.idleHandling) await this.dispatchNextFollowup(active);
   }
 
   async updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord> {
@@ -394,6 +408,7 @@ export class TaskRunService {
     const active = this.requireActive(taskId);
     active.stopping = true;
     active.checkAbort?.abort();
+    await this.cancelPendingFollowups(active);
     if (active.sessionId) await active.service.abort(active.sessionId).catch(() => false);
     await active.service.stop();
     active.unsubscribe();
@@ -415,6 +430,7 @@ export class TaskRunService {
     if (!active) return;
     active.stopping = true;
     active.checkAbort?.abort();
+    await this.cancelPendingFollowups(active).catch(() => undefined);
     await active.service.stop().catch(() => undefined);
     active.unsubscribe();
     await this.workflowService.updateAgentRun(active.runId, { status: "needs_attention", completedAt: new Date().toISOString(), issue: "App shut down while this Agent Run was active. Inspect evidence before retrying." }).catch(() => undefined);
@@ -440,6 +456,7 @@ export class TaskRunService {
     stageInstructions: string,
     handoff: HandoffArtifact | null,
     repositorySnapshot: CapturedDeliverySnapshot | null,
+    visibleFollowup: QueuedFollowup | null = null,
   ): Promise<TaskRunResult> {
     this.assertNoOtherActive(run.taskId);
     const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
@@ -460,6 +477,9 @@ export class TaskRunService {
       stopping: false,
       target: run.runtimeTarget,
       outputText: "",
+      pendingFollowups: [],
+      idleHandling: false,
+      sendingFollowup: false,
     };
     active.unsubscribe = service.subscribe((event) => { void this.handleServiceEvent(active, event); });
     this.active = active;
@@ -477,6 +497,15 @@ export class TaskRunService {
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
       const task = await this.projectService.getTask(run.taskId);
       await this.recordAndEmit(active, { taskId: run.taskId, kind: "status", status: "running", message: `${run.agent.name} started with ${runtimeLabel(run.runtimeTarget)}.` });
+      if (visibleFollowup) {
+        await this.recordAndEmit(active, {
+          taskId: run.taskId,
+          kind: "followup",
+          messageId: visibleFollowup.id,
+          message: visibleFollowup.message,
+          status: "sent",
+        });
+      }
       await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined);
       return { task, sessionId, runId: run.id, agentId: run.agent.agentId };
     } catch (error) {
@@ -497,7 +526,16 @@ export class TaskRunService {
     }
     if (event.kind === "tool") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
-      await this.recordAndEmit(active, { ...identity, kind: "tool", sessionId: event.sessionId, tool: event.tool, status: event.status, title: event.title ?? null });
+      await this.recordAndEmit(active, {
+        ...identity,
+        kind: "tool",
+        sessionId: event.sessionId,
+        tool: event.tool,
+        status: event.status,
+        title: event.title ?? null,
+        callId: event.callId ?? null,
+        detail: event.detail ?? null,
+      });
       return;
     }
     if (event.kind === "permission") {
@@ -516,13 +554,22 @@ export class TaskRunService {
     }
     if (event.kind === "idle") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.idleHandling) return;
       active.sessionIdle = true;
-      await this.recordAndEmit(active, { ...identity, kind: "idle", sessionId: event.sessionId });
+      active.idleHandling = true;
       try {
-        if (active.workflowRunId || active.purpose !== "implement") await this.completeWorkflowAgentStage(active);
-        else await this.completeLegacyImplementationIdle(active);
+        await this.recordAndEmit(active, { ...identity, kind: "idle", sessionId: event.sessionId });
+        if (await this.dispatchNextFollowup(active)) return;
+        if (active.workflowRunId || active.purpose !== "implement") {
+          await this.completeWorkflowAgentStage(active);
+        } else {
+          await this.completeLegacyImplementationIdle(active);
+          if (this.active === active) await this.dispatchNextFollowup(active);
+        }
       } catch (error) {
         if (!active.stopping) await this.failActiveRun(active, error);
+      } finally {
+        active.idleHandling = false;
       }
       return;
     }
@@ -547,6 +594,36 @@ export class TaskRunService {
         ? `${review.changedFiles.length} file(s) changed. ${review.impacts.length} Context item(s) may need attention.`
         : `${review.changedFiles.length} file(s) changed. No accepted Context claim was affected.`,
     });
+  }
+
+  private async dispatchNextFollowup(active: ActiveRun): Promise<boolean> {
+    if (this.active !== active || !active.sessionId || !active.sessionIdle || active.sendingFollowup) return false;
+    const followup = active.pendingFollowups.shift();
+    if (!followup) return false;
+    active.sendingFollowup = true;
+    active.sessionIdle = false;
+    try {
+      await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null, completedAt: null });
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "followup",
+        messageId: followup.id,
+        message: followup.message,
+        status: "sent",
+      });
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "status",
+        status: "running",
+        message: active.pendingFollowups.length
+          ? `Follow-up sent. ${active.pendingFollowups.length} more queued.`
+          : "Follow-up sent to the same Agent session.",
+      });
+      await active.service.prompt(active.sessionId, followup.message, undefined, active.target.model ?? undefined);
+      return true;
+    } finally {
+      active.sendingFollowup = false;
+    }
   }
 
   private async completeWorkflowAgentStage(active: ActiveRun): Promise<void> {
@@ -575,6 +652,7 @@ export class TaskRunService {
   }
 
   private async releaseActive(active: ActiveRun): Promise<void> {
+    await this.cancelPendingFollowups(active);
     await active.service.stop().catch(() => undefined);
     active.unsubscribe();
     if (this.active === active) this.active = null;
@@ -739,6 +817,7 @@ export class TaskRunService {
 
   private async failActiveRun(active: ActiveRun, error: unknown): Promise<void> {
     const message = errorMessage(error);
+    await this.cancelPendingFollowups(active).catch(() => undefined);
     await this.workflowService.updateAgentRun(active.runId, { status: "failed", completedAt: new Date().toISOString(), issue: message }).catch(() => undefined);
     if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", message).catch(() => undefined);
     await this.projectService.setTaskStatus(active.taskId, "needs_attention", message).catch(() => undefined);
@@ -755,6 +834,19 @@ export class TaskRunService {
 
   private emit(event: TaskRunEvent): void {
     for (const listener of this.listeners) listener(event);
+  }
+
+  private async cancelPendingFollowups(active: ActiveRun): Promise<void> {
+    const pending = active.pendingFollowups.splice(0);
+    for (const followup of pending) {
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "followup",
+        messageId: followup.id,
+        message: followup.message,
+        status: "cancelled",
+      });
+    }
   }
 }
 
@@ -803,7 +895,15 @@ function persistedKind(event: TaskRunEvent): RunEventRecord["kind"] | null {
 function eventPayload(event: TaskRunEvent): Record<string, unknown> {
   if (event.kind === "status") return { status: event.status, message: event.message };
   if (event.kind === "text") return { sessionId: event.sessionId, text: event.text };
-  if (event.kind === "tool") return { sessionId: event.sessionId, tool: event.tool, status: event.status, title: event.title };
+  if (event.kind === "tool") return {
+    sessionId: event.sessionId,
+    tool: event.tool,
+    status: event.status,
+    title: event.title,
+    callId: event.callId,
+    detail: event.detail,
+  };
+  if (event.kind === "followup") return { messageId: event.messageId, message: event.message, status: event.status };
   if (event.kind === "permission") return { request: event.request };
   if (event.kind === "permission-replied") return { sessionId: event.sessionId, requestId: event.requestId, reply: event.reply };
   if (event.kind === "error") return { sessionId: event.sessionId, message: event.message };
@@ -811,5 +911,8 @@ function eventPayload(event: TaskRunEvent): Record<string, unknown> {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  return /EISDIR|illegal operation on a directory, read/i.test(message)
+    ? "The Agent tried to read a folder as a file. List the folder first, then read an individual file."
+    : message;
 }

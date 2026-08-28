@@ -699,17 +699,42 @@ function runtimeTool(item: Record<string, unknown>, completed: boolean): {
   tool: string;
   status: "pending" | "running" | "completed" | "error";
   title?: string;
+  callId?: string;
+  detail?: string;
 } | null {
   const type = stringValue(item.type);
   if (!type || type === "agentMessage" || type === "userMessage" || type === "reasoning" || type === "plan") return null;
   const status = stringValue(item.status);
+  const callId = stringValue(item.id);
+  const detail = codexToolDetail(item);
   return {
     tool: type,
     status: status === "failed" || status === "error"
       ? "error"
       : completed ? "completed" : "running",
     ...(typeof item.command === "string" ? { title: item.command } : typeof item.tool === "string" ? { title: item.tool } : {}),
+    ...(callId ? { callId } : {}),
+    ...(detail ? { detail } : {}),
   };
+}
+
+function codexToolDetail(item: Record<string, unknown>): string | undefined {
+  const fields = ["command", "cwd", "path", "changes", "output", "aggregatedOutput", "result", "error"];
+  const sections = fields.flatMap((field) => {
+    const value = item[field];
+    if (value === undefined || value === null || value === "") return [];
+    let formatted: string;
+    if (typeof value === "string") formatted = value;
+    else {
+      try {
+        formatted = JSON.stringify(value, null, 2);
+      } catch {
+        formatted = String(value);
+      }
+    }
+    return [`${field}\n${formatted}`];
+  });
+  return sections.length ? sections.join("\n\n").slice(0, 20_000) : undefined;
 }
 
 function turnFailure(turn: Record<string, unknown>): string {

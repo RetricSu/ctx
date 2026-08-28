@@ -136,7 +136,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
               <strong>{defaultAgent?.name ?? "Agent team"}</strong>
               <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>
             </span>
-            <span className={`runtime-dot ${props.runtime.status}`} aria-hidden="true" />
             <ChevronDown size={16} />
           </summary>
           <div className="agent-dock-panel">

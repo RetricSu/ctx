@@ -150,8 +150,18 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.deepEqual((await projectService.getTask(task.id)).runtimeTarget?.model, { providerId: "anthropic", modelId: "claude-sonnet" });
 
   await runService.sendFollowup({ taskId: task.id, message: "Please adjust the README." });
+  await runService.sendFollowup({ taskId: task.id, message: "Then run the focused tests." });
+  assert.equal(fake.prompts.length, 1);
+  assert.equal(runEvents.filter((event) => String(JSON.stringify(event)).includes('"status":"queued"')).length, 2);
+
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => fake.prompts.length === 2);
   assert.equal(fake.prompts.at(-1)?.prompt, "Please adjust the README.");
   assert.deepEqual(fake.prompts.at(-1)?.model, { providerId: "anthropic", modelId: "claude-sonnet" });
+
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => fake.prompts.length === 3);
+  assert.equal(fake.prompts.at(-1)?.prompt, "Then run the focused tests.");
 
   const stopped = await runService.stopTask(task.id);
   assert.equal(stopped.status, "needs_attention");
@@ -187,6 +197,7 @@ test("TaskRunService keeps idle delivery sessions for follow-up and releases the
 
   await assert.rejects(() => runService.runTask(second.id), /one active task|Another OpenCode session/i);
   await runService.sendFollowup({ taskId: first.id, message: "Please fix the review blockers." });
+  await waitForCondition(() => firstFake.prompts.at(-1)?.prompt === "Please fix the review blockers.");
   assert.equal(firstFake.prompts.at(-1)?.prompt, "Please fix the review blockers.");
   assert.equal((await projectService.getTask(first.id)).status, "running");
 
@@ -409,10 +420,10 @@ test("built-in protected workflow advances Builder, Reviewer, checks, QA, then w
   const started = await runService.startWorkflow({ taskId: task.id, workflowId: workflow.id });
   assert.equal(builder.starts[0]?.mode, "implementation");
   builder.emit({ kind: "idle", sessionId: "session-run" });
-  await waitForCondition(() => reviewer.starts.length === 1);
+  await waitForCondition(() => reviewer.prompts.length === 1);
   assert.equal(reviewer.starts[0]?.mode, "review");
   reviewer.emit({ kind: "idle", sessionId: "session-run" });
-  await waitForCondition(() => qa.starts.length === 1);
+  await waitForCondition(() => qa.prompts.length === 1);
   assert.equal(qa.starts[0]?.mode, "test");
   qa.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.getTaskWorkflowRun(task.id))?.status === "waiting_human");
@@ -580,7 +591,7 @@ async function waitForStatus(projectService: ProjectService, taskId: string, sta
 }
 
 async function waitForCondition(predicate: () => boolean | Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 800; attempt += 1) {
+  for (let attempt = 0; attempt < 2_000; attempt += 1) {
     if (await predicate()) return;
     await pause();
   }

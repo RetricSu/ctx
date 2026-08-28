@@ -267,6 +267,10 @@ export async function readInventorySourceContents(
   const output: Array<SourceInventoryItem & { content: string }> = [];
   for (const source of inventory.sources) {
     const absolute = resolveRepoPath(worktreePath, source.path);
+    const entry = await stat(absolute).catch(() => null);
+    if (!entry?.isFile()) {
+      throw new Error(`Context source is no longer a regular file: ${source.path}. Discover sources again.`);
+    }
     const content = await readFile(absolute, "utf8");
     if (sha256Text(content) !== source.sha256) {
       throw new Error(`Context source changed since preview: ${source.path}. Discover sources again.`);
@@ -302,6 +306,9 @@ export function validateCandidateDraft(
   const absolute = resolveRepoPath(repoRoot, evidence.path);
   if (!fs.existsSync(absolute)) {
     return { ok: false, issue: `Candidate evidence file does not exist: ${evidence.path}` };
+  }
+  if (!fs.statSync(absolute).isFile()) {
+    return { ok: false, issue: `Candidate evidence path is not a regular file: ${evidence.path}` };
   }
 
   const content = fs.readFileSync(absolute, "utf8");

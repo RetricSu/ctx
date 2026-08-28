@@ -563,7 +563,7 @@ export interface RunEventRecord {
   id: string;
   runId: string;
   taskId: string;
-  kind: "status" | "text" | "tool" | "permission" | "permission-replied" | "error" | "terminal";
+  kind: "status" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "error" | "terminal";
   payload: Record<string, unknown>;
   createdAt: string;
 }
@@ -784,7 +784,16 @@ export interface TaskRunEventIdentity {
 export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "status"; status: TaskStatus; message: string }
   | { kind: "text"; sessionId: string; text: string }
-  | { kind: "tool"; sessionId: string; tool: string; status: string; title: string | null }
+  | {
+      kind: "tool";
+      sessionId: string;
+      tool: string;
+      status: string;
+      title: string | null;
+      callId?: string | null;
+      detail?: string | null;
+    }
+  | { kind: "followup"; messageId: string; message: string; status: "queued" | "sent" | "cancelled" }
   | { kind: "permission"; request: TaskPermissionRequest }
   | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
   | { kind: "idle"; sessionId: string }

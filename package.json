@@ -14,6 +14,7 @@
     "check": "pnpm run build && pnpm test",
     "dev:desktop": "electron-vite dev",
     "build:desktop": "electron-vite build",
+    "package:desktop": "pnpm run build:desktop && electron-builder --mac dir",
     "typecheck:desktop": "tsc --noEmit -p tsconfig.desktop.json",
     "test:desktop": "tsx --test \"desktop/**/*.test.ts\"",
     "check:desktop": "pnpm run typecheck:desktop && pnpm run test:desktop && pnpm run build:desktop",
@@ -41,6 +42,7 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.2.0",
     "electron": "^43.4.1",
+    "electron-builder": "26.15.3",
     "electron-vite": "^5.0.0",
     "tsx": "^4.23.12",
     "typescript": "^5.9.3",
@@ -48,5 +50,26 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "build": {
+    "appId": "com.ctx.desktop",
+    "productName": "Ctx",
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "desktop/resources/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "target": "dir",
+      "icon": "desktop/resources/ctx-logo.png",
+      "category": "public.app-category.developer-tools"
+    }
   }
 }

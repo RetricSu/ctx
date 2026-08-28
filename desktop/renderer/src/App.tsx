@@ -51,7 +51,6 @@ import { WorkflowRail } from "./components/WorkflowRail.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import {
-  appendLocalMessage,
   appendRunEvent,
   type TaskTimelineItem,
 } from "./task-timeline.js";
@@ -162,7 +161,7 @@ export function App(): ReactElement {
     ? ["running", "needs_permission", "checking"].includes(selectedTask.status)
     : false;
   const canSendFollowup = selectedTask
-    ? ["running", "delivery_review"].includes(selectedTask.status)
+    ? ["running", "needs_permission", "checking", "delivery_review"].includes(selectedTask.status)
     : false;
   const repliedPermissionIds = useMemo(() => new Set(
     selectedTimeline
@@ -621,12 +620,6 @@ export function App(): ReactElement {
       await api.runTask(task.id);
       if (extraInstruction.trim()) {
         const text = extraInstruction.trim();
-        setTaskTimeline((current) => appendLocalMessage(
-          current,
-          task.id,
-          text,
-          `local-${++timelineIdRef.current}`,
-        ));
         await api.sendTaskFollowup({ taskId: task.id, message: text });
       }
       setComposerValue("");
@@ -672,22 +665,14 @@ export function App(): ReactElement {
       return;
     }
     if (!canSendFollowup) return;
-    setBusyAction("follow-up");
     setNotice(null);
     setComposerValue("");
-    setTaskTimeline((current) => appendLocalMessage(
-      current,
-      selectedTask.id,
-      text,
-      `local-${++timelineIdRef.current}`,
-    ));
     try {
       await api.sendTaskFollowup({ taskId: selectedTask.id, message: text });
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
-    } finally {
-      setBusyAction(null);
+      setComposerValue((current) => current.trim() ? current : text);
     }
   }, [canSendFollowup, canStartTask, composerValue, refreshWorkspace, selectedTask, startTask]);
 
@@ -1744,7 +1729,29 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     }
     flushText();
     if (event.kind === "tool") {
-      rendered.push(<ToolEvent key={item.id} title={event.title ?? event.tool} detail={event.tool} status={event.status} />);
+      rendered.push(
+        <ToolEvent
+          key={item.id}
+          tool={event.tool}
+          title={event.title}
+          detail={event.detail ?? null}
+          status={event.status}
+        />,
+      );
+    }
+    if (event.kind === "followup") {
+      rendered.push(
+        <ThreadMessage role="user" key={item.id}>
+          <p>{event.message}</p>
+          <small className={`followup-status status-${event.status}`}>
+            {event.status === "queued"
+              ? "Queued, sends when the Agent finishes this turn"
+              : event.status === "sent"
+                ? "Sent"
+                : "Not sent, the task stopped"}
+          </small>
+        </ThreadMessage>,
+      );
     }
     if (event.kind === "permission" && !props.repliedPermissionIds.has(event.request.requestId)) {
       rendered.push(
@@ -1759,7 +1766,15 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       );
     }
     if (event.kind === "permission-replied") {
-      rendered.push(<ToolEvent key={`reply-${event.requestId}`} title={`Permission ${event.reply === "once" ? "allowed once" : "rejected"}`} detail={event.requestId} status="resolved" />);
+      rendered.push(
+        <ToolEvent
+          key={`reply-${event.requestId}`}
+          tool="permission"
+          title={event.reply === "once" ? "Allowed once" : "Rejected"}
+          detail={event.requestId}
+          status="completed"
+        />,
+      );
     }
     if (event.kind === "error") {
       rendered.push(<ThreadMessage role="system" icon="warning" key={item.id}><p>{event.message}</p></ThreadMessage>);
@@ -1778,7 +1793,7 @@ function getComposerMode(project: SavedProject | null, task: TaskRecord | null, 
   if (!project) return "disabled";
   if (memoryStage === "asking") return "memory-answer";
   if (!task) return memoryStage === "idle" ? "new-task" : "disabled";
-  if (["running", "delivery_review"].includes(task.status)) return "follow-up";
+  if (["running", "needs_permission", "checking", "delivery_review"].includes(task.status)) return "follow-up";
   if (["ready_to_run", "needs_attention"].includes(task.status)) return "restart";
   return "disabled";
 }

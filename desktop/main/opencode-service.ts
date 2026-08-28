@@ -846,12 +846,16 @@ function normalizeSdkEvent(input: unknown): OpenCodeServiceEvent[] {
           : type === "session.next.tool.failed"
             ? "error"
             : "pending";
+    const callId = stringValue(properties.callID) ?? stringValue(properties.id);
+    const detail = toolEventDetail(properties);
     return [{
       kind: "tool",
       sessionId,
       tool,
       status,
       ...(typeof properties.title === "string" ? { title: properties.title } : {}),
+      ...(callId ? { callId } : {}),
+      ...(detail ? { detail } : {}),
     }];
   }
 
@@ -870,12 +874,16 @@ function normalizeSdkEvent(input: unknown): OpenCodeServiceEvent[] {
     if (part.type === "tool") {
       const state = isRecord(part.state) ? part.state : {};
       const status = toolStatus(state.status);
+      const callId = stringValue(part.callID) ?? stringValue(part.id);
+      const detail = toolEventDetail(state);
       return [{
         kind: "tool",
         sessionId: partSessionId,
         tool: stringValue(part.tool) ?? "tool",
         status,
         ...(typeof state.title === "string" ? { title: state.title } : {}),
+        ...(callId ? { callId } : {}),
+        ...(detail ? { detail } : {}),
       }];
     }
   }
@@ -933,6 +941,29 @@ function normalizeSdkEvent(input: unknown): OpenCodeServiceEvent[] {
 
 function toolStatus(value: unknown): "pending" | "running" | "completed" | "error" {
   return value === "running" || value === "completed" || value === "error" ? value : "pending";
+}
+
+function toolEventDetail(value: Record<string, unknown>): string | undefined {
+  const sections = [
+    ["Input", value.input],
+    ["Output", value.output],
+    ["Error", value.error],
+  ] as const;
+  const detail = sections.flatMap(([label, item]) => {
+    const formatted = formatToolValue(item);
+    return formatted ? [`${label}\n${formatted}`] : [];
+  }).join("\n\n");
+  return detail ? detail.slice(0, 20_000) : undefined;
+}
+
+function formatToolValue(value: unknown): string | null {
+  if (typeof value === "string") return value;
+  if (value === undefined || value === null) return null;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
 }
 
 function stringValue(value: unknown): string | undefined {

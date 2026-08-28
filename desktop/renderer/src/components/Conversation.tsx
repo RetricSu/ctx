@@ -1,5 +1,20 @@
 import type { ReactElement, ReactNode } from "react";
-import { Check, ChevronRight, ShieldCheck, Sparkles, TriangleAlert } from "lucide-react";
+import {
+  Check,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  Clock3,
+  FileCode2,
+  Globe2,
+  LoaderCircle,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  SquareTerminal,
+  TriangleAlert,
+  Wrench,
+} from "lucide-react";
 import type { CandidateRecord, DeliveryImpactCard, TaskPermissionRequest } from "../../../shared/ipc.js";
 
 export function ThreadMessage(props: {
@@ -19,17 +34,55 @@ export function ThreadMessage(props: {
   );
 }
 
-export function ToolEvent(props: { title: string; detail: string; status?: string }): ReactElement {
+export function ToolEvent(props: {
+  tool: string;
+  title?: string | null;
+  detail?: string | null;
+  status?: string;
+}): ReactElement {
+  const presentation = toolPresentation(props.tool, props.title);
+  const detail = props.detail?.trim() || props.title?.trim() || props.tool;
+  const status = toolStatus(props.status);
   return (
-    <details className="tool-event">
+    <details className={`tool-event status-${props.status ?? "pending"}`}>
       <summary>
-        <ChevronRight size={15} />
-        <span>{props.title}</span>
-        {props.status ? <small>{props.status}</small> : null}
+        <span className="tool-event-icon">{presentation.icon}</span>
+        <strong>{presentation.label}</strong>
+        {presentation.subject ? <code title={props.title ?? undefined}>{presentation.subject}</code> : null}
+        <small>{status.icon}{status.label}</small>
+        <ChevronRight className="tool-event-chevron" size={14} />
       </summary>
-      <pre>{props.detail}</pre>
+      <pre>{detail}</pre>
     </details>
   );
+}
+
+function toolPresentation(tool: string, title?: string | null): { label: string; subject: string; icon: ReactElement } {
+  const normalized = tool.toLowerCase().replaceAll(/[^a-z]/g, "");
+  const subject = compactToolTitle(title);
+  if (/bash|shell|command|terminal/.test(normalized)) return { label: "Command", subject, icon: <SquareTerminal size={14} /> };
+  if (/read|file/.test(normalized) && !/edit|write|change/.test(normalized)) return { label: "Read", subject, icon: <FileCode2 size={14} /> };
+  if (/edit|write|patch|change/.test(normalized)) return { label: "Changed files", subject, icon: <FileCode2 size={14} /> };
+  if (/grep|glob|search|find/.test(normalized)) return { label: "Search", subject, icon: <Search size={14} /> };
+  if (/web|fetch|browser/.test(normalized)) return { label: "Web", subject, icon: <Globe2 size={14} /> };
+  return { label: titleCaseTool(tool), subject, icon: <Wrench size={14} /> };
+}
+
+function compactToolTitle(value?: string | null): string {
+  if (!value) return "";
+  const compact = value.replaceAll(/\s+/g, " ").trim();
+  return compact.length > 120 ? `${compact.slice(0, 119)}…` : compact;
+}
+
+function titleCaseTool(value: string): string {
+  return value.replaceAll(/[_-]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
+function toolStatus(status?: string): { label: string; icon: ReactElement } {
+  if (status === "completed") return { label: "Done", icon: <CircleCheck size={13} /> };
+  if (status === "error") return { label: "Failed", icon: <CircleAlert size={13} /> };
+  if (status === "running") return { label: "Running", icon: <LoaderCircle className="tool-event-spinner" size={13} /> };
+  return { label: "Queued", icon: <Clock3 size={13} /> };
 }
 
 export function PermissionPrompt(props: {

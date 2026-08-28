@@ -41,6 +41,56 @@ test("task timeline does not merge streamed text across a user message", () => {
   assert.equal(timeline[2]?.id, "answer-2");
 });
 
+test("task timeline coalesces tool lifecycle updates by call id", () => {
+  let timeline = appendRunEvent([], {
+    taskId: "task-1",
+    kind: "tool",
+    sessionId: "session-1",
+    callId: "call-1",
+    tool: "bash",
+    status: "running",
+    title: "pnpm test",
+    detail: "Input\npnpm test",
+  }, "tool-running");
+  timeline = appendRunEvent(timeline, {
+    taskId: "task-1",
+    kind: "tool",
+    sessionId: "session-1",
+    callId: "call-1",
+    tool: "bash",
+    status: "completed",
+    title: null,
+    detail: "Output\n42 passing",
+  }, "tool-completed");
+
+  assert.equal(timeline.length, 1);
+  const item = timeline[0];
+  assert.equal(item?.kind === "run" && item.event.kind === "tool" ? item.event.status : null, "completed");
+  assert.equal(item?.kind === "run" && item.event.kind === "tool" ? item.event.title : null, "pnpm test");
+  assert.match(item?.kind === "run" && item.event.kind === "tool" ? item.event.detail ?? "" : "", /42 passing/);
+});
+
+test("task timeline updates one queued follow-up when it is sent", () => {
+  let timeline = appendRunEvent([], {
+    taskId: "task-1",
+    kind: "followup",
+    messageId: "followup-1",
+    message: "Run the focused tests too.",
+    status: "queued",
+  }, "followup-queued");
+  timeline = appendRunEvent(timeline, {
+    taskId: "task-1",
+    kind: "followup",
+    messageId: "followup-1",
+    message: "Run the focused tests too.",
+    status: "sent",
+  }, "followup-sent");
+
+  assert.equal(timeline.length, 1);
+  const item = timeline[0];
+  assert.equal(item?.kind === "run" && item.event.kind === "followup" ? item.event.status : null, "sent");
+});
+
 function textEvent(text: string): TaskRunEvent {
   return { taskId: "task-1", kind: "text", sessionId: "session-1", text };
 }

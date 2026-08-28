@@ -23,6 +23,8 @@ export type AgentRuntimeEvent =
       tool: string;
       status: "pending" | "running" | "completed" | "error";
       title?: string;
+      callId?: string;
+      detail?: string;
     }
   | { kind: "permission"; request: TaskPermissionRequest }
   | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }

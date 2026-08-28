@@ -572,6 +572,27 @@ test("source reads revalidate every previewed file before provider content is as
   );
 });
 
+test("source reads reject a previewed path that became a directory without leaking EISDIR", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  writeFileSync(path.join(repo, "AGENTS.md"), "# Rules\nPreviewed content.\n");
+  git(repo, "add", "AGENTS.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "rules");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Directory replacement", checkCommand: "" });
+  const inventory = await service.discoverSources(task.id);
+  const sourcePath = path.join(task.worktreePath, "AGENTS.md");
+
+  fs.rmSync(sourcePath);
+  fs.mkdirSync(sourcePath);
+
+  await assert.rejects(
+    () => readInventorySourceContents(task.worktreePath, inventory),
+    /no longer a regular file.*discover/i,
+  );
+});
+
 test("candidate provider receives exactly the displayed excerpt and no unpreviewed tail", async () => {
   const repo = makeRepo();
   initializeCtx(repo);
