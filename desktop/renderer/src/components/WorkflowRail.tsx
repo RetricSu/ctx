@@ -62,7 +62,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       onToggle={(event) => props.onOpenChange(event.currentTarget.open)}
     >
       <summary aria-label={`${props.agent?.name ?? "Agent"} controls, ${status.label}`} title={`${props.agent?.name ?? "Agent"} · ${status.label}`}>
-        <span className="agent-control-summary-label">Agent</span>
         <Bot size={18} />
         <span className={`agent-control-status-dot is-${status.tone}`} />
       </summary>
