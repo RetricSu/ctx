@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { access, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -27,6 +27,7 @@ import {
   type AgentRuntimeService,
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
+import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 
 const execFileAsync = promisify(execFile);
 const LOOPBACK_HOST = "127.0.0.1";
@@ -226,7 +227,7 @@ export class OpenCodeService implements AgentRuntimeService {
         {
           cwd,
           env: {
-            ...process.env,
+            ...await runtimeProcessEnvironment(inspection.binaryPath),
             OPENCODE_SERVER_USERNAME: "opencode",
             OPENCODE_SERVER_PASSWORD: password,
             OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
@@ -517,19 +518,11 @@ export async function inspectOpenCodeInstallation(
 ): Promise<RuntimeInspection> {
   let resolvedPath: string | null = null;
   try {
-    if (path.isAbsolute(binaryPath)) {
-      await access(binaryPath);
-      resolvedPath = binaryPath;
-    } else {
-      const located = await execFileAsync("/usr/bin/which", [binaryPath], {
-        encoding: "utf8",
-      });
-      resolvedPath = located.stdout.trim().split(/\r?\n/)[0] ?? null;
-    }
-
-    if (!resolvedPath) throw new Error("OpenCode binary was not found on PATH.");
+    const resolved = await resolveRuntimeBinary(binaryPath);
+    resolvedPath = resolved.binaryPath;
     const result = await execFileAsync(resolvedPath, ["--version"], {
       encoding: "utf8",
+      env: resolved.env,
     });
     const version = result.stdout.trim().split(/\s+/)[0] ?? null;
     if (version !== expectedVersion) {

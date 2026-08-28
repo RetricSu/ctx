@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { access, readFile, readdir } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -20,6 +20,7 @@ import {
   type AgentRuntimeStartOptions,
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
+import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 
 const execFileAsync = promisify(execFile);
 export const MINIMUM_CODEX_VERSION = "0.149.0";
@@ -130,7 +131,7 @@ export class CodexCliService implements AgentRuntimeService {
     this.setStatus("starting");
     const child = spawn(inspection.binaryPath, ["app-server", "--listen", "stdio://"], {
       cwd: options.cwd,
-      env: process.env,
+      env: await runtimeProcessEnvironment(inspection.binaryPath),
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = child;
@@ -516,15 +517,12 @@ export async function inspectCodexInstallation(
 ): Promise<RuntimeDescriptor> {
   let resolvedPath: string | null = null;
   try {
-    if (path.isAbsolute(binaryPath)) {
-      await access(binaryPath);
-      resolvedPath = binaryPath;
-    } else {
-      const located = await execFileAsync("/usr/bin/which", [binaryPath], { encoding: "utf8" });
-      resolvedPath = located.stdout.trim().split(/\r?\n/)[0] ?? null;
-    }
-    if (!resolvedPath) throw new Error("Codex CLI was not found on PATH.");
-    const result = await execFileAsync(resolvedPath, ["--version"], { encoding: "utf8" });
+    const resolved = await resolveRuntimeBinary(binaryPath);
+    resolvedPath = resolved.binaryPath;
+    const result = await execFileAsync(resolvedPath, ["--version"], {
+      encoding: "utf8",
+      env: resolved.env,
+    });
     const match = result.stdout.trim().match(/codex-cli\s+([^\s]+)/i);
     const version = match?.[1] ?? result.stdout.trim();
     const profiles = await discoverCodexProfiles();
