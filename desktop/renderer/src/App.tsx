@@ -68,6 +68,7 @@ import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechP
 import {
   appendRunEventRecords,
   appendRunEvent,
+  shouldShowAgentWorkingHint,
   stripContinuityCandidates,
   type TaskTimelineItem,
 } from "./task-timeline.js";
@@ -94,8 +95,14 @@ interface ComposerImageAttachment extends ImageAttachmentInput {
 }
 
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
-const LAST_RUNTIME_TARGET_KEY = "ctx-desktop:last-runtime-target";
+const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
 const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
+
+interface ProjectComposerPrefs {
+  accessMode: TaskAccessMode;
+  runtimeOverride: boolean;
+  runtimeTarget: RuntimeTarget;
+}
 
 export function App(): ReactElement {
   const [runtime, setRuntime] = useState<RuntimeState>({
@@ -117,14 +124,14 @@ export function App(): ReactElement {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [modelCatalog, setModelCatalog] = useState<RuntimeModelCatalog | null>(null);
   const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const [selectedRuntimeTarget, setSelectedRuntimeTarget] = useState<RuntimeTarget>(() => loadRuntimeTarget());
-  const [newTaskRuntimeOverride, setNewTaskRuntimeOverride] = useState(false);
+  const [selectedRuntimeTarget, setSelectedRuntimeTarget] = useState<RuntimeTarget>(() => lastProjectComposerPrefs().runtimeTarget);
+  const [newTaskRuntimeOverride, setNewTaskRuntimeOverride] = useState(() => lastProjectComposerPrefs().runtimeOverride);
   const [projectView, setProjectView] = useState<"home" | "context">("home");
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
   const [composerImageAttachments, setComposerImageAttachments] = useState<ComposerImageAttachment[]>([]);
-  const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>("ask");
+  const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>(() => lastProjectComposerPrefs().accessMode);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
   const [memoryStage, setMemoryStage] = useState<MemoryStage>("idle");
@@ -744,6 +751,11 @@ export function App(): ReactElement {
     setBusyAction("create-task");
     setNotice(null);
     try {
+      persistProjectComposerPrefs(activeProject.repoId, {
+        accessMode: selectedAccessMode,
+        runtimeOverride: newTaskRuntimeOverride,
+        runtimeTarget: selectedRuntimeTarget,
+      });
       const task = await api.createTask({
         repoId: activeProject.repoId,
         title: prompt || "Review the attached image",
@@ -784,7 +796,7 @@ export function App(): ReactElement {
     if (!selectedTask) {
       setSelectedRuntimeTarget(target);
       setNewTaskRuntimeOverride(true);
-      window.localStorage.setItem(LAST_RUNTIME_TARGET_KEY, JSON.stringify(target));
+      persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
       return;
     }
     const api = window.ctxDesktop;
@@ -794,16 +806,18 @@ export function App(): ReactElement {
     try {
       const updated = await api.updateTaskRuntimeTarget({ taskId: selectedTask.id, runtimeTarget: target });
       setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
+      persistProjectComposerPrefs(updated.repoId, { runtimeOverride: true, runtimeTarget: target });
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
     }
-  }, [selectedTask]);
+  }, [activeRepoId, selectedTask]);
 
   const useInheritedRuntime = useCallback(async () => {
     if (!selectedTask) {
       setNewTaskRuntimeOverride(false);
+      persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
       return;
     }
     const api = window.ctxDesktop;
@@ -816,16 +830,18 @@ export function App(): ReactElement {
         runtimeSelection: { mode: "inherit", target: null },
       });
       setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
+      persistProjectComposerPrefs(updated.repoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
     }
-  }, [selectedTask]);
+  }, [activeRepoId, selectedRuntimeTarget, selectedTask]);
 
   const changeAccessMode = useCallback(async (accessMode: TaskAccessMode) => {
     if (!selectedTask) {
       setSelectedAccessMode(accessMode);
+      persistProjectComposerPrefs(activeRepoId, { accessMode });
       return;
     }
     const api = window.ctxDesktop;
@@ -835,12 +851,13 @@ export function App(): ReactElement {
     try {
       const updated = await api.updateTaskAccessMode({ taskId: selectedTask.id, accessMode });
       setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
+      persistProjectComposerPrefs(updated.repoId, { accessMode });
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
     }
-  }, [selectedTask]);
+  }, [activeRepoId, selectedTask]);
 
   const stopTask = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1072,6 +1089,14 @@ export function App(): ReactElement {
   useEffect(() => {
     if (activeRepoId) void refreshProjectById(activeRepoId);
   }, [activeRepoId, refreshProjectById]);
+
+  useEffect(() => {
+    if (!activeRepoId || selectedTaskId) return;
+    const prefs = loadProjectComposerPrefs(activeRepoId);
+    setSelectedAccessMode(prefs.accessMode);
+    setNewTaskRuntimeOverride(prefs.runtimeOverride);
+    setSelectedRuntimeTarget(prefs.runtimeTarget);
+  }, [activeRepoId, selectedTaskId]);
 
   useEffect(() => {
     if (!activeRepoId) {
@@ -1392,6 +1417,7 @@ export function App(): ReactElement {
               repliedQuestionIds={repliedQuestionIds}
               busyAction={busyAction}
               canStartTask={canStartTask}
+              agentName={currentAgent?.name ?? "Agent"}
               agentRuns={agentRuns}
               onStartInterview={() => void startMemoryInterview()}
               onSkipQuestion={() => void submitMemoryAnswer("")}
@@ -1430,6 +1456,7 @@ export function App(): ReactElement {
               repliedQuestionIds={new Set()}
               busyAction={busyAction}
               canStartTask={false}
+              agentName={selectedDraftAgent?.name ?? "Agent"}
               agentRuns={[]}
               onStartInterview={() => void startMemoryInterview()}
               onSkipQuestion={() => void submitMemoryAnswer("")}
@@ -1683,6 +1710,7 @@ function TaskThread(props: {
   repliedQuestionIds: Set<string>;
   busyAction: string | null;
   canStartTask: boolean;
+  agentName: string;
   agentRuns: AgentRun[];
   onStartInterview(): void;
   onSkipQuestion(): void;
@@ -1815,10 +1843,6 @@ function TaskThread(props: {
         <ThreadMessage role="system"><p className="thinking-line">Turning the reviewed evidence into Context suggestions…</p></ThreadMessage>
       ) : null}
 
-      {props.busyAction === "run-task" && props.canStartTask ? (
-        <ThreadMessage role="assistant"><p className="thinking-line">Starting {runtimeName} and connecting this task…</p></ThreadMessage>
-      ) : null}
-
       {props.candidates.length > 0 ? (
         <ThreadMessage role="system">
           <p>These are suggestions, not project truth. Remember only the decisions future tasks should inherit.</p>
@@ -1848,6 +1872,17 @@ function TaskThread(props: {
       ) : null}
 
       {renderTimeline(props)}
+
+      {shouldShowAgentWorkingHint({
+        timeline: props.timeline,
+        taskStatus: props.task.status,
+        busyAction: props.busyAction,
+        runStatuses: props.agentRuns.map((run) => run.status),
+        projectKickoff: props.projectKickoff,
+        memoryStage: props.memoryStage,
+      }) ? (
+        <ThreadMessage role="assistant"><p className="thinking-line">{props.agentName} is working</p></ThreadMessage>
+      ) : null}
     </section>
   );
 }
@@ -2086,23 +2121,63 @@ function runtimeDisplayName(runtimeId: RuntimeId | undefined): string {
   return "OpenCode";
 }
 
-function loadRuntimeTarget(): RuntimeTarget {
+function defaultProjectComposerPrefs(): ProjectComposerPrefs {
+  return { accessMode: "ask", runtimeOverride: false, runtimeTarget: DEFAULT_RUNTIME_TARGET };
+}
+
+function projectComposerPrefsKey(repoId: string): string {
+  return `${PROJECT_COMPOSER_PREFS_KEY_PREFIX}${repoId}`;
+}
+
+function parseRuntimeTarget(value: unknown): RuntimeTarget {
+  if (!value || typeof value !== "object") return DEFAULT_RUNTIME_TARGET;
+  const parsed = value as Partial<RuntimeTarget>;
+  if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi") return DEFAULT_RUNTIME_TARGET;
+  return {
+    runtimeId: parsed.runtimeId,
+    profileId: typeof parsed.profileId === "string" && parsed.profileId ? parsed.profileId : null,
+    model: parsed.model && typeof parsed.model === "object" && typeof parsed.model.modelId === "string"
+      ? { providerId: typeof parsed.model.providerId === "string" ? parsed.model.providerId : null, modelId: parsed.model.modelId }
+      : null,
+    reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : null,
+  };
+}
+
+function loadProjectComposerPrefs(repoId: string | null | undefined): ProjectComposerPrefs {
+  if (!repoId) return defaultProjectComposerPrefs();
   try {
-    const raw = window.localStorage.getItem(LAST_RUNTIME_TARGET_KEY);
-    if (!raw) return DEFAULT_RUNTIME_TARGET;
-    const parsed = JSON.parse(raw) as Partial<RuntimeTarget>;
-    if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi") return DEFAULT_RUNTIME_TARGET;
+    const raw = window.localStorage.getItem(projectComposerPrefsKey(repoId));
+    if (!raw) return defaultProjectComposerPrefs();
+    const parsed = JSON.parse(raw) as Partial<ProjectComposerPrefs>;
+    const accessMode = parsed.accessMode === "ask" || parsed.accessMode === "auto" || parsed.accessMode === "full"
+      ? parsed.accessMode
+      : "ask";
     return {
-      runtimeId: parsed.runtimeId,
-      profileId: typeof parsed.profileId === "string" && parsed.profileId ? parsed.profileId : null,
-      model: parsed.model && typeof parsed.model.modelId === "string"
-        ? { providerId: typeof parsed.model.providerId === "string" ? parsed.model.providerId : null, modelId: parsed.model.modelId }
-        : null,
-      reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : null,
+      accessMode,
+      runtimeOverride: parsed.runtimeOverride === true,
+      runtimeTarget: parseRuntimeTarget(parsed.runtimeTarget),
     };
   } catch {
-    return DEFAULT_RUNTIME_TARGET;
+    return defaultProjectComposerPrefs();
   }
+}
+
+function lastProjectComposerPrefs(): ProjectComposerPrefs {
+  try {
+    return loadProjectComposerPrefs(window.localStorage.getItem(LAST_PROJECT_KEY));
+  } catch {
+    return defaultProjectComposerPrefs();
+  }
+}
+
+function persistProjectComposerPrefs(repoId: string | null | undefined, patch: Partial<ProjectComposerPrefs>): void {
+  if (!repoId) return;
+  const current = loadProjectComposerPrefs(repoId);
+  window.localStorage.setItem(projectComposerPrefsKey(repoId), JSON.stringify({
+    accessMode: patch.accessMode ?? current.accessMode,
+    runtimeOverride: patch.runtimeOverride ?? current.runtimeOverride,
+    runtimeTarget: patch.runtimeTarget ?? current.runtimeTarget,
+  } satisfies ProjectComposerPrefs));
 }
 
 function isSupportedImageMimeType(value: string): value is ImageAttachmentMimeType {

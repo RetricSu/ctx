@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RunEventRecord, TaskRunEvent } from "../../shared/ipc.js";
-import { appendLocalMessage, appendRunEvent, appendRunEventRecords, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
+import { appendLocalMessage, appendRunEvent, appendRunEventRecords, shouldShowAgentWorkingHint, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
 test("task timeline keeps a follow-up between the prior answer and the next streamed answer", () => {
   let timeline: TaskTimelineItem[] = [];
@@ -167,6 +167,58 @@ test("stripContinuityCandidates removes the trailing machine-contract line only"
 
   const contractOnly = stripContinuityCandidates(`   ${contract}   \n\n`);
   assert.equal(contractOnly, "");
+});
+
+test("working hint stays until the current turn has visible assistant work", () => {
+  assert.equal(shouldShowAgentWorkingHint({
+    timeline: [],
+    taskStatus: "ready_to_run",
+    busyAction: "create-task",
+    runStatuses: [],
+  }), true);
+  assert.equal(shouldShowAgentWorkingHint({
+    timeline: [],
+    taskStatus: "running",
+    busyAction: null,
+    runStatuses: ["starting"],
+  }), true);
+
+  const withText = appendRunEvent([], textEvent("hello"), "text-1");
+  assert.equal(shouldShowAgentWorkingHint({
+    timeline: withText,
+    taskStatus: "running",
+    busyAction: "run-task",
+    runStatuses: ["running"],
+  }), false);
+
+  const afterFollowup = appendRunEvent(withText, {
+    taskId: "task-1",
+    kind: "followup",
+    messageId: "followup-1",
+    message: "Please continue.",
+    status: "sent",
+    source: "followup",
+  }, "followup-1");
+  assert.equal(shouldShowAgentWorkingHint({
+    timeline: afterFollowup,
+    taskStatus: "running",
+    busyAction: null,
+    runStatuses: ["running"],
+  }), true);
+
+  assert.equal(shouldShowAgentWorkingHint({
+    timeline: [],
+    taskStatus: "running",
+    busyAction: "run-task",
+    runStatuses: ["running"],
+    projectKickoff: true,
+  }), false);
+  assert.equal(shouldShowAgentWorkingHint({
+    timeline: [],
+    taskStatus: "needs_permission",
+    busyAction: null,
+    runStatuses: ["needs_permission"],
+  }), false);
 });
 
 function textEvent(text: string): TaskRunEvent {

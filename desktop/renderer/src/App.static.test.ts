@@ -160,6 +160,17 @@ test("composer access control is persisted per task and maps to three permission
   assert.match(appSource, /api\.updateTaskAccessMode/);
 });
 
+test("new-task composer remembers runtime and access preferences per project", () => {
+  assert.match(appSource, /ctx-desktop:project-composer-prefs:/);
+  assert.match(appSource, /loadProjectComposerPrefs\(activeRepoId\)/);
+  assert.match(appSource, /setNewTaskRuntimeOverride\(prefs\.runtimeOverride\)/);
+  assert.match(appSource, /setSelectedAccessMode\(prefs\.accessMode\)/);
+  assert.match(appSource, /persistProjectComposerPrefs\(activeProject\.repoId/);
+  assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ accessMode \}\)/);
+  assert.doesNotMatch(appSource, /ctx-desktop:last-runtime-target/);
+});
+
 test("permission, stop, and follow-up remain part of the conversation loop", () => {
   assert.match(appSource, /api\.respondTaskPermission/);
   assert.match(appSource, /api\.stopTask/);
@@ -194,6 +205,12 @@ test("in-progress messages animate the text without a separate dot indicator", (
   assert.match(appStyles, /\.thinking-line[\s\S]*?background-clip: text/);
   assert.match(appStyles, /animation: thinking-text/);
   assert.match(appStyles, /prefers-reduced-motion[\s\S]*?\.thinking-line[\s\S]*?-webkit-text-fill-color: currentColor/);
+});
+
+test("a new task keeps a stable working hint until the agent produces visible work", () => {
+  assert.match(appSource, /shouldShowAgentWorkingHint/);
+  assert.match(appSource, /\{props\.agentName\} is working/);
+  assert.doesNotMatch(appSource, /Starting \{runtimeName\} and connecting this task/);
 });
 
 test("task result exposes only change counts and actionable ctx impacts", () => {
