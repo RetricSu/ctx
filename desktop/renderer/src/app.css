@@ -3262,6 +3262,41 @@ button.project-row {
 .context-toolbar { display: flex; min-height: 51px; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
 .context-search { display: flex; width: min(310px, 45%); align-items: center; gap: 7px; color: var(--text-muted); }
 .context-search input { width: 100%; border: 0; padding: 6px 0; outline: 0; background: transparent; }
+.context-view-toggle { display: inline-flex; flex: none; gap: 2px; border: 1px solid var(--border-subtle); border-radius: 8px; padding: 2px; background: var(--surface-subtle); }
+.context-view-toggle button { display: inline-flex; align-items: center; gap: 4px; border: 0; border-radius: 6px; padding: 3px 7px; background: transparent; color: var(--text-muted); font-size: 10.5px; font-weight: 560; cursor: pointer; }
+.context-view-toggle button:hover { color: var(--text-primary); }
+.context-view-toggle button.is-active { background: var(--surface-raised); color: var(--text-primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.context-graph-scroll { padding: 10px 10px 4px; }
+.claim-graph { display: block; width: 100%; height: auto; }
+.claim-graph text { font-family: var(--font-ui); }
+.claim-lane-label { font-size: 8.5px; font-weight: 680; letter-spacing: .08em; }
+.claim-graph-edge path { fill: none; stroke-width: 1.4; opacity: .78; }
+.claim-graph-edge.is-dim { opacity: .12; }
+.claim-graph-edge-label { font-size: 8px; font-weight: 560; paint-order: stroke; stroke: rgba(252, 252, 252, 0.94); stroke-width: 2.5px; }
+.claim-graph-edge-label.is-dim { opacity: .12; }
+.claim-graph-node { cursor: pointer; outline: none; }
+.claim-graph-node .node-card { fill: var(--surface-raised); stroke: var(--border-strong); stroke-width: 1; }
+.claim-graph-node:hover .node-card,
+.claim-graph-node:focus-visible .node-card { stroke: var(--focus); }
+.claim-graph-node.is-review .node-card { fill: var(--warning-soft); stroke: var(--warning); }
+.claim-graph-node.is-invalid .node-card { fill: var(--danger-soft); stroke: var(--danger); }
+.claim-graph-node.is-inactive { opacity: .55; }
+.claim-graph-node.is-dim { opacity: .22; }
+.claim-graph-node .node-title { fill: var(--text-primary); font-size: 10.5px; font-weight: 620; }
+.claim-graph-node .node-claim { fill: var(--text-secondary); font-size: 9px; }
+.claim-graph-node .node-meta { fill: var(--text-muted); font-size: 8px; }
+.claim-graph-node.is-review .node-meta { fill: var(--warning); }
+.claim-graph-node.is-invalid .node-meta { fill: var(--danger); }
+.claim-graph-node .node-policy { fill: var(--text-faint); font-size: 7.5px; font-weight: 640; letter-spacing: .06em; }
+.node-health-dot { fill: var(--success); }
+.node-health-dot.health-impacted { fill: var(--warning); }
+.node-health-dot.health-invalid { fill: var(--danger); }
+.node-health-dot.health-inactive { fill: var(--text-faint); }
+.context-graph-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 12px 12px; }
+.context-graph-legend span { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); font-size: 9.5px; }
+.context-graph-legend .legend-dot { width: 7px; height: 7px; border-radius: 2.5px; }
+.context-graph-legend .legend-line { width: 12px; border-top: 2px solid transparent; }
+.context-graph-legend .legend-hint { color: var(--text-faint); }
 .claim-health { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
 .claim-health.health-impacted { background: var(--warning); }
 .claim-health.health-invalid { background: var(--danger); }

@@ -5,15 +5,19 @@ import {
   ChevronLeft,
   CircleAlert,
   GitFork,
+  List,
   Network,
   Plus,
   RefreshCw,
   Search,
+  Waypoints,
   X,
 } from "lucide-react";
 import type {
   ContextClaimDraft,
+  ContextClaimType,
   ContextEdgeType,
+  ContextGraphEdge,
   ContextGraphNode,
   ProjectContextSnapshot,
   SaveProjectClaimInput,
@@ -35,6 +39,7 @@ interface ContextWorkspaceProps {
 }
 
 type ContextPane = "list" | "detail" | "edit";
+type ContextView = "list" | "graph";
 
 export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
   const panelRef = useRef<HTMLDetailsElement>(null);
@@ -43,6 +48,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ContextClaimDraft | null>(null);
+  const [view, setViewState] = useState<ContextView>(readContextView);
 
   const nodes = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -55,6 +61,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
       .includes(needle));
   }, [props.snapshot?.nodes, query]);
   const groups = useMemo(() => groupClaims(nodes), [nodes]);
+  const highlightIds = useMemo(() => (query.trim() ? new Set(nodes.map((node) => node.id)) : null), [nodes, query]);
   const selected = props.snapshot?.nodes.find((node) => node.id === selectedId) ?? null;
   const status = contextStatus(props.snapshot);
 
@@ -79,6 +86,14 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
     setSelectedId(id);
     setDraft(null);
     setPane("detail");
+  };
+  const setView = (next: ContextView) => {
+    setViewState(next);
+    try {
+      window.localStorage.setItem(CONTEXT_VIEW_KEY, next);
+    } catch {
+      // Storage is best-effort; the toggle still works for the session.
+    }
   };
   const beginCreate = () => {
     setSelectedId(null);
@@ -166,7 +181,10 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
             readOnly={props.readOnly}
             query={query}
             groups={groups}
+            view={view}
+            highlightIds={highlightIds}
             onQuery={setQuery}
+            onView={setView}
             onReload={props.onReload}
             onCreate={beginCreate}
             onSelect={openClaim}
@@ -207,12 +225,17 @@ function ListPane(props: {
   readOnly: boolean;
   query: string;
   groups: ClaimGroups;
+  view: ContextView;
+  highlightIds: ReadonlySet<string> | null;
   onQuery(value: string): void;
+  onView(view: ContextView): void;
   onReload(): void;
   onCreate(): void;
   onSelect(id: string): void;
 }): ReactElement {
   const totalVisible = props.groups.review.length + props.groups.verified.length + props.groups.inactive.length;
+  const hasAnyClaims = (props.snapshot?.nodes.length ?? 0) > 0;
+  const showEmpty = !props.loading && props.snapshot !== null && (props.view === "list" ? totalVisible === 0 : !hasAnyClaims);
   return (
     <>
       {props.snapshot ? (
@@ -243,6 +266,14 @@ function ListPane(props: {
       ) : null}
 
       <div className="context-toolbar">
+        <div className="context-view-toggle" role="group" aria-label="Context view">
+          <button type="button" className={props.view === "list" ? "is-active" : ""} aria-pressed={props.view === "list"} onClick={() => props.onView("list")}>
+            <List size={13} /> List
+          </button>
+          <button type="button" className={props.view === "graph" ? "is-active" : ""} aria-pressed={props.view === "graph"} onClick={() => props.onView("graph")}>
+            <Waypoints size={13} /> Graph
+          </button>
+        </div>
         <label className="context-search">
           <Search size={15} />
           <input value={props.query} onChange={(event) => props.onQuery(event.target.value)} placeholder="Search claims" />
@@ -257,7 +288,7 @@ function ListPane(props: {
 
       <div className="context-control-body">
         {props.loading && !props.snapshot ? <div className="context-empty">Loading context…</div> : null}
-        {!props.loading && props.snapshot && totalVisible === 0 ? (
+        {showEmpty ? (
           <div className="context-empty">
             {props.query.trim()
               ? "No claims match this search."
@@ -271,7 +302,15 @@ function ListPane(props: {
               )}
           </div>
         ) : null}
-        {props.snapshot && totalVisible > 0 ? (
+        {props.view === "graph" && props.snapshot && hasAnyClaims ? (
+          <ClaimGraph
+            nodes={props.snapshot.nodes}
+            edges={props.snapshot.edges}
+            highlightIds={props.highlightIds}
+            onSelect={props.onSelect}
+          />
+        ) : null}
+        {props.view === "list" && props.snapshot && totalVisible > 0 ? (
           <ContextList groups={props.groups} onSelect={props.onSelect} />
         ) : null}
       </div>
@@ -305,6 +344,124 @@ function ClaimGroup(props: { title: string; nodes: ContextGraphNode[]; onSelect(
         </button>
       ))}
     </section>
+  );
+}
+
+function ClaimGraph(props: {
+  nodes: ContextGraphNode[];
+  edges: ContextGraphEdge[];
+  highlightIds: ReadonlySet<string> | null;
+  onSelect(id: string): void;
+}): ReactElement {
+  const layout = useMemo(() => layoutClaimGraph(props.nodes), [props.nodes]);
+  let edgeOrdinal = 0;
+  const drawableEdges = props.edges.flatMap((edge, index) => {
+    if (edge.source === edge.target) return [];
+    const source = layout.placements.get(edge.source);
+    const target = layout.placements.get(edge.target);
+    if (!source || !target) return [];
+    const labelT = 0.5 + ((edgeOrdinal % 3) - 1) * 0.16;
+    edgeOrdinal += 1;
+    return [{ edge, index, geometry: edgeGeometry(source, target, layout, labelT) }];
+  });
+  const edgeTypes = [...new Set(drawableEdges.map((item) => item.edge.type))];
+  return (
+    <div className="context-graph-scroll">
+      <svg className="claim-graph" viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label="Claim relationship graph">
+        <defs>
+          {edgeTypes.map((type) => (
+            <marker key={type} id={`claim-edge-arrow-${type}`} viewBox="0 0 8 8" refX={7} refY={4} markerWidth={6.5} markerHeight={6.5} orient="auto-start-reverse">
+              <path d="M 0 0 L 8 4 L 0 8 z" fill={EDGE_TYPE_COLORS[type]} />
+            </marker>
+          ))}
+        </defs>
+        {layout.lanes.map((lane) => (
+          <g key={lane.type}>
+            <rect x={lane.x + 3} y={GRAPH_HEADER - 2} width={lane.w - 6} height={layout.height - GRAPH_HEADER - 4} rx={9} fill={CLAIM_TYPE_COLORS[lane.type]} fillOpacity={0.035} />
+            <rect x={lane.x + 3} y={4} width={lane.w - 6} height={23} rx={8} fill={CLAIM_TYPE_COLORS[lane.type]} fillOpacity={0.1} />
+            <text className="claim-lane-label" x={lane.x + lane.w / 2} y={19} textAnchor="middle" fill={CLAIM_TYPE_COLORS[lane.type]}>
+              {`${claimTypeLabel(lane.type)} · ${lane.count}`.toUpperCase()}
+            </text>
+          </g>
+        ))}
+        {drawableEdges.map(({ edge, index, geometry }) => {
+          const dimmed = props.highlightIds !== null && (!props.highlightIds.has(edge.source) || !props.highlightIds.has(edge.target));
+          return (
+            <g key={`${edge.source}-${edge.target}-${index}`} className={dimmed ? "claim-graph-edge is-dim" : "claim-graph-edge"}>
+              <title>{`${edge.source} ${edge.type.replaceAll("_", " ")} ${edge.target}${edge.note ? ` — ${edge.note}` : ""}`}</title>
+              <path d={geometry.d} stroke={EDGE_TYPE_COLORS[edge.type]} markerEnd={`url(#claim-edge-arrow-${edge.type})`} />
+            </g>
+          );
+        })}
+        {props.nodes.map((node) => {
+          const place = layout.placements.get(node.id);
+          if (!place) return null;
+          const title = claimTitle(node.id);
+          const titleLines = wrapText(title, Math.max(8, Math.floor((place.w - 26) / 5.6)), 2);
+          const claimLines = wrapText(node.claim, Math.max(10, Math.floor((place.w - 26) / 4.9)), 2);
+          const dimmed = props.highlightIds !== null && !props.highlightIds.has(node.id);
+          const className = [
+            "claim-graph-node",
+            node.health === "impacted" ? "is-review" : "",
+            node.health === "invalid" ? "is-invalid" : "",
+            node.health === "inactive" ? "is-inactive" : "",
+            dimmed ? "is-dim" : "",
+          ].filter(Boolean).join(" ");
+          return (
+            <g
+              key={node.id}
+              className={className}
+              transform={`translate(${place.x} ${place.y})`}
+              role="button"
+              tabIndex={0}
+              aria-label={`${title}. ${node.claim}`}
+              onClick={() => props.onSelect(node.id)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                props.onSelect(node.id);
+              }}
+            >
+              <title>{`${node.id}\n${node.claim}${node.why ? `\nWhy: ${node.why}` : ""}`}</title>
+              <rect className="node-card" width={place.w} height={place.h} rx={9} />
+              <rect width={3.5} height={place.h - 16} x={4.5} y={8} rx={1.75} fill={CLAIM_TYPE_COLORS[node.type]} />
+              <text className="node-title" x={13} y={16}>
+                {titleLines.map((line, lineIndex) => <tspan key={lineIndex} x={13} dy={lineIndex === 0 ? 0 : 11}>{line}</tspan>)}
+              </text>
+              <text className="node-claim" x={13} y={42}>
+                {claimLines.map((line, lineIndex) => <tspan key={lineIndex} x={13} dy={lineIndex === 0 ? 0 : 10}>{line}</tspan>)}
+              </text>
+              <circle className={`node-health-dot health-${node.health}`} cx={16} cy={place.h - 12} r={3} />
+              <text className="node-meta" x={23} y={place.h - 9}>{nodeHealthLabel(node.health)}</text>
+              {node.policy === "blocking" ? <text className="node-policy" x={place.w - 7} y={place.h - 9} textAnchor="end">BLOCKING</text> : null}
+            </g>
+          );
+        })}
+        {drawableEdges.map(({ edge, index, geometry }) => {
+          const dimmed = props.highlightIds !== null && (!props.highlightIds.has(edge.source) || !props.highlightIds.has(edge.target));
+          return (
+            <text
+              key={`label-${edge.source}-${edge.target}-${index}`}
+              className={dimmed ? "claim-graph-edge-label is-dim" : "claim-graph-edge-label"}
+              x={geometry.labelX}
+              y={geometry.labelY}
+              textAnchor="middle"
+              pointerEvents="none"
+              fill={EDGE_TYPE_COLORS[edge.type]}
+            >{edge.type.replaceAll("_", " ")}</text>
+          );
+        })}
+      </svg>
+      <div className="context-graph-legend">
+        {layout.lanes.map((lane) => (
+          <span key={lane.type}><i className="legend-dot" style={{ background: CLAIM_TYPE_COLORS[lane.type] }} />{claimTypeLabel(lane.type)}</span>
+        ))}
+        {edgeTypes.map((type) => (
+          <span key={type}><i className="legend-line" style={{ borderColor: EDGE_TYPE_COLORS[type] }} />{type.replaceAll("_", " ")}</span>
+        ))}
+        {drawableEdges.length === 0 ? <span className="legend-hint">No relationships yet — link claims from the editor.</span> : null}
+      </div>
+    </div>
   );
 }
 
@@ -428,6 +585,161 @@ function groupClaims(nodes: ContextGraphNode[]): ClaimGroups {
   verified.sort((left, right) => left.id.localeCompare(right.id));
   inactive.sort((left, right) => left.id.localeCompare(right.id));
   return { review, verified, inactive };
+}
+
+const CONTEXT_VIEW_KEY = "ctx-desktop:context-view";
+
+function readContextView(): ContextView {
+  try {
+    return window.localStorage.getItem(CONTEXT_VIEW_KEY) === "graph" ? "graph" : "list";
+  } catch {
+    return "list";
+  }
+}
+
+const GRAPH_WIDTH = 420;
+const GRAPH_HEADER = 34;
+const GRAPH_TOP_PAD = 8;
+const GRAPH_BOTTOM_PAD = 14;
+const GRAPH_NODE_H = 74;
+const GRAPH_NODE_GAP = 12;
+const GRAPH_NODE_PAD_X = 10;
+
+const CLAIM_TYPE_COLORS: Record<ContextClaimType, string> = {
+  decision: "#4f46e5",
+  constraint: "#c2410c",
+  architecture_fact: "#0f766e",
+};
+
+const EDGE_TYPE_COLORS: Record<ContextEdgeType, string> = {
+  depends_on: "#4f46e5",
+  derived_from: "#7c3aed",
+  supersedes: "#64748b",
+  implements: "#26835d",
+  constrains: "#b45309",
+  relates_to: "#9a9b9d",
+  contradicts: "#be3e37",
+};
+
+interface ClaimPlacement {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  lane: number;
+}
+
+interface ClaimGraphLayout {
+  width: number;
+  height: number;
+  lanes: { type: ContextClaimType; x: number; w: number; count: number }[];
+  placements: Map<string, ClaimPlacement>;
+}
+
+function layoutClaimGraph(nodes: ContextGraphNode[]): ClaimGraphLayout {
+  const laneTypes = (["decision", "constraint", "architecture_fact"] as ContextClaimType[])
+    .filter((type) => nodes.some((node) => node.type === type));
+  const effectiveLanes = laneTypes.length > 0 ? laneTypes : (["decision"] as ContextClaimType[]);
+  const laneWidth = GRAPH_WIDTH / effectiveLanes.length;
+  const nodeWidth = laneWidth - GRAPH_NODE_PAD_X * 2;
+  const placements = new Map<string, ClaimPlacement>();
+  const lanes = effectiveLanes.map((type, lane) => {
+    const laneNodes = nodes.filter((node) => node.type === type).sort(compareGraphNodes);
+    laneNodes.forEach((node, index) => {
+      placements.set(node.id, {
+        x: lane * laneWidth + GRAPH_NODE_PAD_X,
+        y: GRAPH_HEADER + GRAPH_TOP_PAD + index * (GRAPH_NODE_H + GRAPH_NODE_GAP),
+        w: nodeWidth,
+        h: GRAPH_NODE_H,
+        lane,
+      });
+    });
+    return { type, x: lane * laneWidth, w: laneWidth, count: laneNodes.length };
+  });
+  const maxRows = Math.max(1, ...lanes.map((lane) => lane.count));
+  const height = GRAPH_HEADER + GRAPH_TOP_PAD + maxRows * (GRAPH_NODE_H + GRAPH_NODE_GAP) - GRAPH_NODE_GAP + GRAPH_BOTTOM_PAD;
+  return { width: GRAPH_WIDTH, height, lanes, placements };
+}
+
+function compareGraphNodes(left: ContextGraphNode, right: ContextGraphNode): number {
+  const rank = (node: ContextGraphNode) => (node.health === "impacted" || node.health === "invalid" ? 0 : node.health === "inactive" ? 2 : 1);
+  const rankDiff = rank(left) - rank(right);
+  if (rankDiff !== 0) return rankDiff;
+  if (left.policy !== right.policy) return left.policy === "blocking" ? -1 : 1;
+  return left.id.localeCompare(right.id);
+}
+
+function edgeGeometry(source: ClaimPlacement, target: ClaimPlacement, layout: ClaimGraphLayout, labelT = 0.5): { d: string; labelX: number; labelY: number } {
+  const sy = source.y + source.h / 2;
+  const ty = target.y + target.h / 2;
+  let x1: number;
+  let x2: number;
+  let c1x: number;
+  let c2x: number;
+  if (target.lane > source.lane) {
+    x1 = source.x + source.w;
+    x2 = target.x;
+    const dx = Math.min(90, Math.max(26, (x2 - x1) * 0.5));
+    c1x = x1 + dx;
+    c2x = x2 - dx;
+  } else if (target.lane < source.lane) {
+    x1 = source.x;
+    x2 = target.x + target.w;
+    const dx = Math.min(90, Math.max(26, (x1 - x2) * 0.5));
+    c1x = x1 - dx;
+    c2x = x2 + dx;
+  } else {
+    const rightRoom = layout.width - (source.x + source.w);
+    const leftRoom = source.x;
+    const goRight = rightRoom >= leftRoom;
+    const bulge = Math.min(16, Math.max(5, (goRight ? rightRoom : leftRoom) - 4)) * (goRight ? 1 : -1);
+    x1 = goRight ? source.x + source.w : source.x;
+    x2 = goRight ? target.x + target.w : target.x;
+    c1x = x1 + bulge;
+    c2x = x2 + bulge;
+  }
+  const mt = 1 - labelT;
+  return {
+    d: `M ${x1} ${sy} C ${c1x} ${sy}, ${c2x} ${ty}, ${x2} ${ty}`,
+    labelX: mt * mt * mt * x1 + 3 * mt * mt * labelT * c1x + 3 * mt * labelT * labelT * c2x + labelT * labelT * labelT * x2,
+    labelY: mt * mt * mt * sy + 3 * mt * mt * labelT * sy + 3 * mt * labelT * labelT * ty + labelT * labelT * labelT * ty - 4,
+  };
+}
+
+function nodeHealthLabel(health: ContextGraphNode["health"]): string {
+  if (health === "impacted") return "Review";
+  if (health === "invalid") return "Invalid";
+  if (health === "inactive") return "Inactive";
+  return "Verified";
+}
+
+function claimTitle(id: string): string {
+  const tail = id.split(".").pop() ?? id;
+  const words = tail.split(/[-_]+/).filter(Boolean);
+  if (words.length === 0) return id;
+  return words.map((word) => (word[0] ?? "").toUpperCase() + word.slice(1)).join(" ");
+}
+
+function wrapText(text: string, maxChars: number, maxLines: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = "";
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (candidate.length <= maxChars) {
+      line = candidate;
+      continue;
+    }
+    if (lines.length === maxLines - 1) return [...lines, truncateText(candidate, maxChars)];
+    if (line) lines.push(line);
+    line = truncateText(word, maxChars);
+  }
+  if (line && lines.length < maxLines) lines.push(line);
+  return lines;
+}
+
+function truncateText(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
 }
 
 function emptyClaim(): ContextClaimDraft {

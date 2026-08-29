@@ -316,6 +316,10 @@ test("project context opens as a titlebar card with list-first claim management"
   assert.match(contextSource, /Needs review/);
   assert.match(contextSource, /ContextList/);
   assert.match(contextSource, /ClaimInspector/);
+  assert.match(contextSource, /ClaimGraph/);
+  assert.match(contextSource, /context-view-toggle/);
+  assert.match(contextSource, /ctx-desktop:context-view/);
+  assert.match(appStyles, /\.claim-graph-node \.node-card/);
   assert.doesNotMatch(contextSource, /function ContextGraph/);
   assert.doesNotMatch(contextSource, /Claims and evidence/);
 });
