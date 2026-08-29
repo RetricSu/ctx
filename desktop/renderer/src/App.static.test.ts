@@ -200,6 +200,15 @@ test("new-task composer remembers runtime and access preferences per project", (
   assert.doesNotMatch(appSource, /ctx-desktop:last-runtime-target/);
 });
 
+test("unsent composer drafts and attachments are restored when returning to a project or chat", () => {
+  assert.match(appSource, /composerDraftKey\(activeRepoId, selectedTaskId\)/);
+  assert.match(appSource, /switchComposerDraft/);
+  assert.match(appSource, /useLayoutEffect/);
+  assert.match(appSource, /fromKey: previousKey/);
+  assert.match(appSource, /toKey: nextKey/);
+  assert.match(appSource, /setComposerImageAttachments\(restored\.imageAttachments\)/);
+});
+
 test("permission, stop, and follow-up remain part of the conversation loop", () => {
   assert.match(appSource, /api\.respondTaskPermission/);
   assert.match(appSource, /api\.stopTask/);
