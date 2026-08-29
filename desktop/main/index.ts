@@ -1,6 +1,7 @@
 import { app, BrowserWindow, session } from "electron";
 import path from "node:path";
 import { rendererContentSecurityPolicy } from "./content-security-policy.js";
+import { DESKTOP_IPC } from "../shared/ipc.js";
 import { registerDesktopIpc } from "./ipc.js";
 import { RuntimeCandidateGenerator } from "./opencode-candidate-generator.js";
 import { ProjectService } from "./project-service.js";
@@ -14,6 +15,7 @@ import {
   TransformersJsSpeechProvider,
   WhisperCppHttpProvider,
 } from "./speech-service.js";
+import { TerminalService } from "./terminal-service.js";
 
 let mainWindow: BrowserWindow | null = null;
 let unregisterIpc: (() => void) | null = null;
@@ -23,6 +25,7 @@ let projectService: ProjectService | null = null;
 let agentService: AgentService | null = null;
 let runService: TaskRunService | null = null;
 let speechService: LocalSpeechService | null = null;
+let terminalService: TerminalService | null = null;
 
 async function createWindow(): Promise<void> {
   const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png");
@@ -103,7 +106,14 @@ app.whenReady().then(async () => {
     transcriptionProvider,
     new KokoroSpeechProvider(workerSpeechProvider),
   );
-  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService);
+  terminalService = new TerminalService((webContentsId, payload) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.webContents.id === webContentsId && !window.webContents.isDestroyed()) {
+        window.webContents.send(DESKTOP_IPC.terminalEvent, payload);
+      }
+    }
+  });
+  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService);
   await createWindow();
 
   app.on("activate", () => {
@@ -120,6 +130,7 @@ app.on("window-all-closed", () => {
     runService?.shutdown() ?? Promise.resolve(),
     runtimeRegistry.stopAll(),
     speechService?.stop() ?? Promise.resolve(),
+    terminalService?.stopAll() ?? Promise.resolve(),
   ]);
 });
 
@@ -131,6 +142,7 @@ app.on("before-quit", (event) => {
     runService?.shutdown() ?? Promise.resolve(),
     runtimeRegistry.shutdown(),
     speechService?.stop() ?? Promise.resolve(),
+    terminalService?.stopAll() ?? Promise.resolve(),
   ]).finally(() => app.quit());
 });
 

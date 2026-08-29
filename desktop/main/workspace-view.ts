@@ -1,0 +1,563 @@
+import { execFile } from "node:child_process";
+import { realpath, stat } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import type {
+  FileTreeNode,
+  FileTreeStatus,
+  ProjectFileTree,
+  ProjectWorktree,
+  ProjectWorktreeKind,
+  ProjectWorktreeSnapshot,
+  TaskRecord,
+  TaskStatus,
+} from "../shared/ipc.js";
+
+const execFileAsync = promisify(execFile);
+const MAX_WORKTREES = 50;
+const MAX_TREE_FILES = 4_000;
+const SKIP_SEGMENTS = new Set([".git", "node_modules"]);
+
+interface RawGitWorktree {
+  path: string;
+  head: string | null;
+  branch: string | null;
+  locked: boolean;
+  prunable: boolean;
+}
+
+export async function inspectProjectWorktrees(options: {
+  repoId: string;
+  repoRoot: string;
+  tasks: TaskRecord[];
+  loadedAt: string;
+}): Promise<ProjectWorktreeSnapshot> {
+  const repoRoot = await normalizePath(options.repoRoot);
+  const raw = parseWorktreePorcelain(await git(repoRoot, ["worktree", "list", "--porcelain"]));
+  const primaryHead = (await git(repoRoot, ["rev-parse", "--verify", "HEAD"]).catch(() => "")).trim() || null;
+  const seen = new Set<string>();
+  const worktrees: ProjectWorktree[] = [];
+
+  for (const entry of raw.slice(0, MAX_WORKTREES)) {
+    const normalized = await normalizePath(entry.path);
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    worktrees.push(await describeWorktree({
+      repoRoot,
+      primaryHead,
+      entry: { ...entry, path: normalized },
+      tasks: options.tasks,
+    }));
+  }
+
+  for (const task of options.tasks) {
+    const normalized = await normalizePath(task.worktreePath);
+    if (seen.has(normalized)) continue;
+    const exists = await pathExists(normalized);
+    if (!exists) continue;
+    seen.add(normalized);
+    worktrees.push(await describeWorktree({
+      repoRoot,
+      primaryHead,
+      entry: {
+        path: normalized,
+        head: null,
+        branch: task.branchName,
+        locked: false,
+        prunable: false,
+      },
+      tasks: options.tasks,
+      orphaned: true,
+    }));
+  }
+
+  worktrees.sort(compareWorktrees);
+  const removable = worktrees.filter((worktree) => worktree.canRemove && worktree.aheadCount === 0);
+  return {
+    repoId: options.repoId,
+    repoRoot,
+    worktrees,
+    removableCount: removable.length,
+    removableSizeBytes: removable.reduce((total, worktree) => total + (worktree.sizeBytes ?? 0), 0),
+    loadedAt: options.loadedAt,
+  };
+}
+
+export async function removeInspectedWorktree(options: {
+  repoRoot: string;
+  snapshot: ProjectWorktreeSnapshot;
+  worktreePath: string;
+  force: boolean;
+}): Promise<void> {
+  const requested = await normalizePath(options.worktreePath);
+  const target = options.snapshot.worktrees.find((worktree) => worktree.path === requested)
+    ?? options.snapshot.worktrees.find((worktree) => path.resolve(worktree.path) === path.resolve(options.worktreePath));
+  if (!target) throw new Error("That worktree is not part of this project.");
+  if (target.kind === "primary" || target.path === options.snapshot.repoRoot) {
+    throw new Error("The primary checkout cannot be removed.");
+  }
+  if (!target.canRemove) {
+    throw new Error(target.reason || "This worktree is still in use.");
+  }
+
+  const exists = await pathExists(target.path);
+  if (!exists || target.kind === "prunable") {
+    await git(options.repoRoot, ["worktree", "prune"]).catch(() => "");
+    return;
+  }
+
+  const args = ["worktree", "remove"];
+  if (options.force || target.dirty) args.push("--force");
+  args.push(target.path);
+  await git(options.repoRoot, args);
+  await git(options.repoRoot, ["worktree", "prune"]).catch(() => "");
+  if (target.branch && target.aheadCount === 0 && (target.kind === "merged" || target.kind === "stale")) {
+    await git(options.repoRoot, ["branch", "-d", target.branch]).catch(() => "");
+  }
+}
+
+export function bulkRemovableWorktrees(snapshot: ProjectWorktreeSnapshot): ProjectWorktree[] {
+  return snapshot.worktrees.filter((worktree) => worktree.canRemove && worktree.aheadCount === 0);
+}
+
+export async function inspectProjectFileTree(options: {
+  repoId: string;
+  cwd: string;
+  rootName: string;
+}): Promise<ProjectFileTree> {
+  const cwd = await normalizePath(options.cwd);
+  const listed = (await git(cwd, ["ls-files", "-co", "--exclude-standard", "-z"]).catch(() => ""))
+    .split("\0")
+    .filter(Boolean);
+  const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z"]).catch(() => ""));
+  const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", "HEAD"]).catch(() => ""));
+  const files = new Map<string, { status: FileTreeStatus; additions: number | null; deletions: number | null }>();
+
+  for (const filePath of listed) {
+    if (hasSkippedSegment(filePath)) continue;
+    const status = statusMap.get(filePath);
+    files.set(filePath, {
+      status: status ? statusFromXY(status.xy) : "clean",
+      additions: numstat.get(filePath)?.additions ?? null,
+      deletions: numstat.get(filePath)?.deletions ?? null,
+    });
+  }
+
+  for (const [filePath, status] of statusMap) {
+    if (files.has(filePath) || hasSkippedSegment(filePath)) continue;
+    files.set(filePath, {
+      status: statusFromXY(status.xy),
+      additions: numstat.get(filePath)?.additions ?? null,
+      deletions: numstat.get(filePath)?.deletions ?? null,
+    });
+  }
+
+  const truncated = files.size > MAX_TREE_FILES;
+  const limited = truncated ? new Map([...files.entries()].slice(0, MAX_TREE_FILES)) : files;
+  const entries = buildTree(limited);
+  const stats = summarizeTree(entries);
+  return {
+    repoId: options.repoId,
+    cwd,
+    rootName: options.rootName,
+    truncated,
+    entries,
+    stats,
+  };
+}
+
+async function describeWorktree(options: {
+  repoRoot: string;
+  primaryHead: string | null;
+  entry: RawGitWorktree;
+  tasks: TaskRecord[];
+  orphaned?: boolean;
+}): Promise<ProjectWorktree> {
+  const isPrimary = options.entry.path === options.repoRoot;
+  const task = await matchingTask(options.tasks, options.entry.path);
+  const live = task ? isLiveTask(task.status) : false;
+  const exists = await pathExists(options.entry.path);
+  const dirty = exists ? await worktreeDirty(options.entry.path) : false;
+  const counts = options.primaryHead && options.entry.head
+    ? await countLeftRight(options.repoRoot, options.primaryHead, options.entry.head)
+    : { behind: 0, ahead: 0 };
+  const contained = options.primaryHead && options.entry.head
+    ? await gitSucceeds(options.repoRoot, ["merge-base", "--is-ancestor", options.entry.head, options.primaryHead])
+    : counts.ahead === 0;
+  const sizeBytes = exists ? await directorySizeBytes(options.entry.path) : 0;
+  const kind = classifyWorktree({
+    isPrimary,
+    live,
+    locked: options.entry.locked,
+    prunable: options.entry.prunable || !exists,
+    ahead: counts.ahead,
+    contained,
+    orphaned: options.orphaned === true,
+  });
+  const canRemove = !isPrimary && !options.entry.locked && !live;
+  return {
+    path: options.entry.path,
+    head: options.entry.head,
+    branch: options.entry.branch,
+    kind,
+    reason: worktreeReason({ kind, live, locked: options.entry.locked, dirty, counts, orphaned: options.orphaned === true, task: task ?? null }),
+    locked: options.entry.locked,
+    dirty,
+    taskId: task?.id ?? null,
+    taskTitle: task?.title ?? null,
+    taskStatus: task?.status ?? null,
+    behindCount: counts.behind,
+    aheadCount: counts.ahead,
+    sizeBytes,
+    canRemove,
+  };
+}
+
+function classifyWorktree(input: {
+  isPrimary: boolean;
+  live: boolean;
+  locked: boolean;
+  prunable: boolean;
+  ahead: number;
+  contained: boolean;
+  orphaned: boolean;
+}): ProjectWorktreeKind {
+  if (input.isPrimary) return "primary";
+  if (input.prunable) return "prunable";
+  if (input.live) return "active";
+  if (input.ahead === 0 && input.contained) return "merged";
+  return "stale";
+}
+
+function worktreeReason(input: {
+  kind: ProjectWorktreeKind;
+  live: boolean;
+  locked: boolean;
+  dirty: boolean;
+  counts: { behind: number; ahead: number };
+  orphaned: boolean;
+  task: TaskRecord | null;
+}): string {
+  if (input.kind === "primary") return "Primary project checkout.";
+  if (input.locked) return "Git has locked this worktree.";
+  if (input.kind === "active") return input.task ? `In use by “${input.task.title}”.` : "In use by an active task.";
+  if (input.kind === "prunable") return "Git can prune this missing worktree.";
+  if (input.orphaned) return "Left behind after its task ended.";
+  if (input.kind === "merged") {
+    if (input.task?.status === "accepted") return "Task was accepted and the branch is in the primary checkout.";
+    if (input.counts.behind > 0) return `Merged, ${input.counts.behind} commit${input.counts.behind === 1 ? "" : "s"} behind primary.`;
+    return "No unique commits left; safe to delete.";
+  }
+  if (input.counts.ahead > 0) return `${input.counts.ahead} unmerged commit${input.counts.ahead === 1 ? "" : "s"} still live only here.`;
+  if (input.counts.behind > 0) return `${input.counts.behind} commit${input.counts.behind === 1 ? "" : "s"} behind primary.`;
+  if (input.dirty) return "Has uncommitted local changes.";
+  if (input.task?.status === "abandoned") return "Task was abandoned.";
+  if (input.task?.status === "accepted") return "Task was accepted.";
+  return "No longer needed by an active task.";
+}
+
+function compareWorktrees(left: ProjectWorktree, right: ProjectWorktree): number {
+  const rank: Record<ProjectWorktreeKind, number> = {
+    primary: 0,
+    active: 1,
+    stale: 2,
+    merged: 3,
+    prunable: 4,
+  };
+  return rank[left.kind] - rank[right.kind] || left.path.localeCompare(right.path);
+}
+
+function isLiveTask(status: TaskStatus): boolean {
+  return status !== "accepted" && status !== "abandoned";
+}
+
+async function matchingTask(tasks: TaskRecord[], worktreePath: string): Promise<TaskRecord | undefined> {
+  const live: TaskRecord[] = [];
+  const finished: TaskRecord[] = [];
+  for (const task of tasks) {
+    if (await samePath(task.worktreePath, worktreePath)) {
+      (isLiveTask(task.status) ? live : finished).push(task);
+    }
+  }
+  return live[0] ?? finished[0];
+}
+
+export function parseWorktreePorcelain(output: string): RawGitWorktree[] {
+  const records: RawGitWorktree[] = [];
+  let current: Partial<RawGitWorktree> & { bare?: boolean } | null = null;
+  const flush = () => {
+    if (current?.path && !current.bare) {
+      records.push({
+        path: current.path,
+        head: current.head ?? null,
+        branch: current.branch ?? null,
+        locked: current.locked === true,
+        prunable: current.prunable === true,
+      });
+    }
+    current = null;
+  };
+  for (const line of output.split(/\r?\n/)) {
+    if (line === "") {
+      flush();
+      continue;
+    }
+    if (line.startsWith("worktree ")) {
+      flush();
+      current = { path: line.slice("worktree ".length) };
+      continue;
+    }
+    if (!current) continue;
+    if (line.startsWith("HEAD ")) current.head = line.slice(5).trim();
+    else if (line.startsWith("branch ")) {
+      const ref = line.slice("branch ".length).trim();
+      current.branch = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
+    } else if (line === "detached") current.branch = current.branch ?? null;
+    else if (line === "bare") current.bare = true;
+    else if (line === "locked" || line.startsWith("locked ")) current.locked = true;
+    else if (line === "prunable" || line.startsWith("prunable ")) current.prunable = true;
+  }
+  flush();
+  return records;
+}
+
+export function parseStatusZ(output: string): Map<string, { xy: string }> {
+  const map = new Map<string, { xy: string }>();
+  const parts = output.split("\0").filter(Boolean);
+  let index = 0;
+  while (index < parts.length) {
+    const entry = parts[index]!;
+    const xy = entry.slice(0, 2);
+    const filePath = entry.length > 3 && (entry[2] === " " || entry[2] === "\t")
+      ? entry.slice(3)
+      : entry.slice(2).trim();
+    const renamed = xy.includes("R") || xy.includes("C");
+    if (renamed) {
+      if (filePath) map.set(filePath, { xy });
+      index += 2;
+      continue;
+    }
+    if (filePath) map.set(filePath, { xy });
+    index += 1;
+  }
+  return map;
+}
+
+function parseNumstat(output: string): Map<string, { additions: number | null; deletions: number | null }> {
+  const map = new Map<string, { additions: number | null; deletions: number | null }>();
+  for (const line of output.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const [addedRaw, deletedRaw, ...pathParts] = line.split("\t");
+    const filePath = pathParts.join("\t").trim();
+    if (!filePath || addedRaw === undefined || deletedRaw === undefined) continue;
+    map.set(filePath, {
+      additions: addedRaw === "-" ? null : Number(addedRaw) || 0,
+      deletions: deletedRaw === "-" ? null : Number(deletedRaw) || 0,
+    });
+  }
+  return map;
+}
+
+function statusFromXY(xy: string): FileTreeStatus {
+  if (xy.includes("U") || xy === "AA" || xy === "DD") return "conflict";
+  if (xy === "??") return "untracked";
+  if (xy.includes("R")) return "renamed";
+  if (xy.includes("D") && !xy.includes("A") && !xy.includes("M")) return "deleted";
+  if (xy.includes("A")) return "added";
+  if (xy.includes("M") || xy.includes("T")) return "modified";
+  return "modified";
+}
+
+function hasSkippedSegment(posixPath: string): boolean {
+  return posixPath.split("/").some((segment) => SKIP_SEGMENTS.has(segment));
+}
+
+function buildTree(files: Map<string, { status: FileTreeStatus; additions: number | null; deletions: number | null }>): FileTreeNode[] {
+  interface MutableNode {
+    name: string;
+    path: string;
+    kind: "file" | "directory";
+    status: FileTreeStatus;
+    additions: number | null;
+    deletions: number | null;
+    children: Map<string, MutableNode>;
+  }
+
+  const root: MutableNode = {
+    name: "",
+    path: "",
+    kind: "directory",
+    status: "clean",
+    additions: null,
+    deletions: null,
+    children: new Map(),
+  };
+
+  for (const [posixPath, meta] of files) {
+    const parts = posixPath.split("/").filter(Boolean);
+    let node = root;
+    let acc = "";
+    for (let index = 0; index < parts.length; index += 1) {
+      const name = parts[index]!;
+      acc = acc ? `${acc}/${name}` : name;
+      const isLeaf = index === parts.length - 1;
+      let child = node.children.get(name);
+      if (!child) {
+        child = {
+          name,
+          path: acc,
+          kind: isLeaf ? "file" : "directory",
+          status: isLeaf ? meta.status : "clean",
+          additions: isLeaf ? meta.additions : null,
+          deletions: isLeaf ? meta.deletions : null,
+          children: new Map(),
+        };
+        node.children.set(name, child);
+      } else if (isLeaf) {
+        child.kind = "file";
+        child.status = meta.status;
+        child.additions = meta.additions;
+        child.deletions = meta.deletions;
+      }
+      node = child;
+    }
+  }
+
+  const freeze = (node: MutableNode): FileTreeNode => {
+    if (node.kind === "directory") {
+      const children = [...node.children.values()]
+        .map(freeze)
+        .sort((left, right) => {
+          if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
+          return left.name.localeCompare(right.name);
+        });
+      let additions = 0;
+      let deletions = 0;
+      let sawNumber = false;
+      let status: FileTreeStatus = "clean";
+      for (const child of children) {
+        if (child.status === "conflict") status = "conflict";
+        else if (status !== "conflict" && child.status !== "clean") status = "modified";
+        if (child.additions != null) {
+          additions += child.additions;
+          sawNumber = true;
+        }
+        if (child.deletions != null) {
+          deletions += child.deletions;
+          sawNumber = true;
+        }
+      }
+      return {
+        name: node.name,
+        path: node.path,
+        kind: "directory",
+        status,
+        additions: sawNumber ? additions : null,
+        deletions: sawNumber ? deletions : null,
+        children,
+      };
+    }
+    return {
+      name: node.name,
+      path: node.path,
+      kind: "file",
+      status: node.status,
+      additions: node.additions,
+      deletions: node.deletions,
+    };
+  };
+
+  return freeze(root).children ?? [];
+}
+
+function summarizeTree(entries: FileTreeNode[]): ProjectFileTree["stats"] {
+  let files = 0;
+  let changed = 0;
+  let additions = 0;
+  let deletions = 0;
+  const walk = (nodes: FileTreeNode[]) => {
+    for (const node of nodes) {
+      if (node.kind === "directory") {
+        walk(node.children ?? []);
+        continue;
+      }
+      files += 1;
+      if (node.status !== "clean") changed += 1;
+      additions += node.additions ?? 0;
+      deletions += node.deletions ?? 0;
+    }
+  };
+  walk(entries);
+  return { files, changed, additions, deletions };
+}
+
+async function countLeftRight(repoRoot: string, left: string, right: string): Promise<{ behind: number; ahead: number }> {
+  try {
+    const output = (await git(repoRoot, ["rev-list", "--left-right", "--count", `${left}...${right}`])).trim();
+    const [behindRaw, aheadRaw] = output.split(/\s+/);
+    return { behind: Number(behindRaw) || 0, ahead: Number(aheadRaw) || 0 };
+  } catch {
+    return { behind: 0, ahead: 0 };
+  }
+}
+
+async function worktreeDirty(worktreePath: string): Promise<boolean> {
+  try {
+    return (await git(worktreePath, ["status", "--porcelain=v1"])).trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function directorySizeBytes(directory: string): Promise<number | null> {
+  try {
+    const output = await execFileAsync("du", ["-sk", directory], {
+      encoding: "utf8",
+      timeout: 2_000,
+    });
+    const kb = Number((output.stdout.trim().split(/\s+/)[0] ?? "").trim());
+    return Number.isFinite(kb) ? kb * 1024 : null;
+  } catch {
+    return null;
+  }
+}
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  try {
+    const result = await execFileAsync("git", args, {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    return result.stdout;
+  } catch (error) {
+    const err = error as { stderr?: string; message?: string };
+    throw new Error((err.stderr ?? err.message ?? "git command failed").trim());
+  }
+}
+
+async function gitSucceeds(cwd: string, args: string[]): Promise<boolean> {
+  try {
+    await execFileAsync("git", args, { cwd, encoding: "utf8" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  const entry = await stat(target).catch(() => null);
+  return Boolean(entry);
+}
+
+async function samePath(left: string, right: string): Promise<boolean> {
+  return (await normalizePath(left)) === (await normalizePath(right));
+}
+
+async function normalizePath(target: string): Promise<string> {
+  try {
+    return await realpath(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
