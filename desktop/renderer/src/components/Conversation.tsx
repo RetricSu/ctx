@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import {
   Bot,
@@ -199,6 +199,249 @@ function sentenceCase(value: string): string {
 function headingCase(value: string): string {
   const compact = value.replaceAll(/\s+/g, " ").trim().toLowerCase();
   return compact ? compact.charAt(0).toUpperCase() + compact.slice(1) : compact;
+}
+
+export function friendlyErrorMessage(raw: string): string {
+  return messageFromUnknown(raw.trim()) ?? raw;
+}
+
+function messageFromUnknown(value: unknown, depth = 0): string | null {
+  if (depth > 5 || value == null) return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith("{")) {
+      try {
+        return messageFromUnknown(JSON.parse(trimmed) as unknown, depth + 1);
+      } catch {
+        return null;
+      }
+    }
+    return trimmed;
+  }
+  if (!isRecord(value)) return null;
+  const data = isRecord(value.data) ? value.data : null;
+  return messageFromUnknown(data?.message, depth + 1)
+    ?? messageFromUnknown(value.message, depth + 1)
+    ?? messageFromUnknown(value.error, depth + 1)
+    ?? (typeof value.name === "string" && value.name.trim() ? humanizeErrorName(value.name) : null);
+}
+
+function humanizeErrorName(name: string): string {
+  const withoutError = name.replace(/Error$/u, "");
+  const spaced = withoutError.replaceAll(/([a-z])([A-Z])/gu, "$1 $2").replaceAll(/[_-]+/g, " ").trim();
+  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : name;
+}
+
+export type MarkdownBlock =
+  | { type: "heading"; level: number; text: string }
+  | { type: "paragraph"; text: string }
+  | { type: "list"; ordered: boolean; items: string[] }
+  | { type: "code"; language: string; value: string }
+  | { type: "quote"; text: string };
+
+export type MarkdownInline =
+  | { type: "text"; value: string }
+  | { type: "code"; value: string }
+  | { type: "strong"; children: MarkdownInline[] }
+  | { type: "em"; children: MarkdownInline[] };
+
+export function MarkdownMessage(props: { text: string }): ReactElement {
+  return (
+    <div className="markdown-body assistant-copy">
+      {parseMarkdownBlocks(props.text).map((block, index) => (
+        <MarkdownBlockView block={block} key={`${block.type}-${index}`} />
+      ))}
+    </div>
+  );
+}
+
+function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
+  const block = props.block;
+  if (block.type === "heading") {
+    const Tag = block.level <= 2 ? "h2" : block.level === 3 ? "h3" : "h4";
+    return <Tag>{renderInline(block.text)}</Tag>;
+  }
+  if (block.type === "list") {
+    const Tag = block.ordered ? "ol" : "ul";
+    return (
+      <Tag>
+        {block.items.map((item, index) => <li key={index}>{renderInline(item)}</li>)}
+      </Tag>
+    );
+  }
+  if (block.type === "code") {
+    return <pre><code>{block.value}</code></pre>;
+  }
+  if (block.type === "quote") {
+    return <blockquote>{renderInline(block.text)}</blockquote>;
+  }
+  return <p>{renderInline(block.text)}</p>;
+}
+
+function renderInline(text: string): ReactNode {
+  return parseMarkdownInline(text).map((token, index) => (
+    <Fragment key={index}>{inlineNode(token)}</Fragment>
+  ));
+}
+
+function inlineNode(token: MarkdownInline): ReactNode {
+  if (token.type === "text") return token.value;
+  if (token.type === "code") return <code>{token.value}</code>;
+  if (token.type === "strong") return <strong>{token.children.map((child, index) => <Fragment key={index}>{inlineNode(child)}</Fragment>)}</strong>;
+  return <em>{token.children.map((child, index) => <Fragment key={index}>{inlineNode(child)}</Fragment>)}</em>;
+}
+
+export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
+  const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
+  const blocks: MarkdownBlock[] = [];
+  let index = 0;
+
+  while (index < lines.length) {
+    const line = lines[index];
+    if (line === undefined) break;
+    if (line.trim() === "") {
+      index += 1;
+      continue;
+    }
+
+    const fence = line.match(/^```([\w-]*)\s*$/);
+    if (fence) {
+      const language = fence[1] ?? "";
+      const body: string[] = [];
+      index += 1;
+      while (index < lines.length && !/^```\s*$/.test(lines[index] ?? "")) {
+        body.push(lines[index] ?? "");
+        index += 1;
+      }
+      if (index < lines.length) index += 1;
+      blocks.push({ type: "code", language, value: body.join("\n") });
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+    if (heading?.[1] && heading[2]) {
+      blocks.push({ type: "heading", level: heading[1].length, text: heading[2].trim() });
+      index += 1;
+      continue;
+    }
+
+    const quote = line.match(/^>\s?(.*)$/);
+    if (quote?.[1] !== undefined) {
+      const quoted = [quote[1]];
+      index += 1;
+      while (index < lines.length) {
+        const next = lines[index]?.match(/^>\s?(.*)$/);
+        if (!next || next[1] === undefined) break;
+        quoted.push(next[1]);
+        index += 1;
+      }
+      blocks.push({ type: "quote", text: quoted.join("\n") });
+      continue;
+    }
+
+    const unordered = line.match(/^[-*+]\s+(.+)$/);
+    if (unordered?.[1] !== undefined) {
+      const list = takeListItems(lines, index, /^[-*+]\s+(.+)$/, unordered[1]);
+      blocks.push({ type: "list", ordered: false, items: list.items });
+      index = list.nextIndex;
+      continue;
+    }
+
+    const ordered = line.match(/^\d+[.)]\s+(.+)$/);
+    if (ordered?.[1] !== undefined) {
+      const list = takeListItems(lines, index, /^\d+[.)]\s+(.+)$/, ordered[1]);
+      blocks.push({ type: "list", ordered: true, items: list.items });
+      index = list.nextIndex;
+      continue;
+    }
+
+    const para = [line];
+    index += 1;
+    while (index < lines.length) {
+      const next = lines[index];
+      if (next === undefined || next.trim() === "") break;
+      if (/^#{1,6}\s+/.test(next) || /^```/.test(next) || /^[-*+]\s+/.test(next) || /^\d+[.)]\s+/.test(next) || /^>\s?/.test(next)) break;
+      para.push(next);
+      index += 1;
+    }
+    blocks.push({ type: "paragraph", text: para.join("\n") });
+  }
+
+  return blocks;
+}
+
+function takeListItems(
+  lines: string[],
+  start: number,
+  pattern: RegExp,
+  firstItem: string,
+): { items: string[]; nextIndex: number } {
+  const items = [firstItem];
+  let index = start + 1;
+  while (index < lines.length) {
+    const currentLine = lines[index];
+    if (currentLine === undefined) break;
+    const item = currentLine.match(pattern);
+    const captured = item?.[1];
+    if (captured !== undefined) {
+      items.push(captured);
+      index += 1;
+      continue;
+    }
+    const last = items.at(-1);
+    if (last !== undefined && /^[ \t]{2,}\S/.test(currentLine)) {
+      items[items.length - 1] = `${last} ${currentLine.trim()}`;
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  return { items, nextIndex: index };
+}
+
+export function parseMarkdownInline(text: string): MarkdownInline[] {
+  const tokens: MarkdownInline[] = [];
+  let i = 0;
+  let textStart = 0;
+  const flushText = (end: number) => {
+    if (end > textStart) tokens.push({ type: "text", value: text.slice(textStart, end) });
+  };
+
+  while (i < text.length) {
+    const char = text[i];
+    if (char === "`") {
+      const end = text.indexOf("`", i + 1);
+      if (end > i + 1) {
+        flushText(i);
+        tokens.push({ type: "code", value: text.slice(i + 1, end) });
+        i = end + 1;
+        textStart = i;
+        continue;
+      }
+    } else if (text.startsWith("**", i)) {
+      const end = text.indexOf("**", i + 2);
+      if (end > i + 2) {
+        flushText(i);
+        tokens.push({ type: "strong", children: parseMarkdownInline(text.slice(i + 2, end)) });
+        i = end + 2;
+        textStart = i;
+        continue;
+      }
+    } else if (char === "*") {
+      const end = text.indexOf("*", i + 1);
+      if (end > i + 1 && text[end + 1] !== "*") {
+        flushText(i);
+        tokens.push({ type: "em", children: parseMarkdownInline(text.slice(i + 1, end)) });
+        i = end + 1;
+        textStart = i;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  flushText(text.length);
+  return tokens;
 }
 
 function MessageDuration(props: { timing: MessageTiming; onOpenDetails?(): void }): ReactElement {

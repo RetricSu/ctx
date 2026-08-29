@@ -260,6 +260,16 @@ test("project context has titlebar and home entry points with graph, list, and i
   assert.match(contextSource, /ClaimInspector/);
 });
 
+test("assistant copy renders markdown, runtime errors are parsed, and tool chains stack tightly", () => {
+  assert.match(conversationSource, /export function MarkdownMessage/);
+  assert.match(conversationSource, /export function friendlyErrorMessage/);
+  assert.match(appSource, /<MarkdownMessage text=\{copyText\}/);
+  assert.match(appSource, /friendlyErrorMessage\(event\.message\)/);
+  assert.match(appSource, /className="tool-event-stack"/);
+  assert.match(appStyles, /\.tool-event-stack \{[^}]*gap: 2px;/);
+  assert.match(appStyles, /\.markdown-body/);
+});
+
 test("voice input records locally, normalizes audio, and uses the speech IPC boundary", () => {
   assert.match(composerSource, /Dictate with local speech recognition/);
   assert.match(voiceSource, /navigator\.mediaDevices\.getUserMedia/);

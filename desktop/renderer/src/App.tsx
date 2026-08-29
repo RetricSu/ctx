@@ -50,7 +50,9 @@ import { ContextWorkspace } from "./components/ContextWorkspace.js";
 import {
   AnalysisMessage,
   CandidateCard,
+  friendlyErrorMessage,
   isAnalysisMessage,
+  MarkdownMessage,
   PermissionPrompt,
   QuestionPrompt,
   ThreadMessage,
@@ -1714,7 +1716,7 @@ function TaskThread(props: {
       ) : null}
 
       {props.task.issue ? (
-        <ThreadMessage role="system" icon="warning"><p>{props.task.issue}</p></ThreadMessage>
+        <ThreadMessage role="system" icon="warning"><p>{friendlyErrorMessage(props.task.issue)}</p></ThreadMessage>
       ) : null}
 
       {props.memoryStage === "discovering" ? (
@@ -1856,6 +1858,8 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   let textBuffer = "";
   let textKey = "";
   let textTimingKey = "";
+  let toolBuffer: ReactElement[] = [];
+  let toolStackKey = "";
   const flushText = () => {
     if (!textBuffer.trim()) return;
     const copyText = stripContinuityCandidates(textBuffer).trim();
@@ -1871,30 +1875,41 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       >
         {isAnalysisMessage(copyText)
           ? <AnalysisMessage text={copyText} />
-          : <p className="assistant-copy">{copyText}</p>}
+          : <MarkdownMessage text={copyText} />}
       </ThreadMessage>,
     );
     textBuffer = "";
     textKey = "";
     textTimingKey = "";
   };
+  const flushTools = () => {
+    if (toolBuffer.length === 0) return;
+    rendered.push(<div className="tool-event-stack" key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
+    toolBuffer = [];
+    toolStackKey = "";
+  };
 
   for (const item of props.timeline) {
     if (item.kind === "local") {
       flushText();
+      flushTools();
       rendered.push(<ThreadMessage role="user" key={item.id}><p>{item.text}</p></ThreadMessage>);
       continue;
     }
     const event = item.event;
     if (event.kind === "text") {
-      if (!textKey) textKey = item.id;
+      if (!textKey) {
+        flushTools();
+        textKey = item.id;
+      }
       textTimingKey = item.id;
       textBuffer += event.text;
       continue;
     }
     flushText();
     if (event.kind === "tool") {
-      rendered.push(
+      if (!toolStackKey) toolStackKey = item.id;
+      toolBuffer.push(
         <ToolEvent
           key={item.id}
           tool={event.tool}
@@ -1903,7 +1918,22 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           status={event.status}
         />,
       );
+      continue;
     }
+    if (event.kind === "permission-replied") {
+      if (!toolStackKey) toolStackKey = `reply-${event.requestId}`;
+      toolBuffer.push(
+        <ToolEvent
+          key={`reply-${event.requestId}`}
+          tool="permission"
+          title={event.reply === "once" ? "Allowed once" : "Rejected"}
+          detail={event.requestId}
+          status="completed"
+        />,
+      );
+      continue;
+    }
+    flushTools();
     if (event.kind === "followup") {
       if (event.source === "initial") continue;
       rendered.push(
@@ -1932,17 +1962,6 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         </ThreadMessage>,
       );
     }
-    if (event.kind === "permission-replied") {
-      rendered.push(
-        <ToolEvent
-          key={`reply-${event.requestId}`}
-          tool="permission"
-          title={event.reply === "once" ? "Allowed once" : "Rejected"}
-          detail={event.requestId}
-          status="completed"
-        />,
-      );
-    }
     if (event.kind === "question" && !props.repliedQuestionIds.has(event.request.requestId)) {
       rendered.push(
         <ThreadMessage role="system" icon="warning" key={`question-${event.request.requestId}`}>
@@ -1955,10 +1974,11 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       );
     }
     if (event.kind === "error") {
-      rendered.push(<ThreadMessage role="system" icon="warning" key={item.id}><p>{event.message}</p></ThreadMessage>);
+      rendered.push(<ThreadMessage role="system" icon="warning" key={item.id}><p>{friendlyErrorMessage(event.message)}</p></ThreadMessage>);
     }
   }
   flushText();
+  flushTools();
   return rendered;
 }
 

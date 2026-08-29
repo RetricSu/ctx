@@ -442,6 +442,28 @@ test("normalizes v2 text, tool, permission, reply, and idle events", async () =>
   await service.stop();
 });
 
+test("parses session.error payloads instead of dumping raw JSON", async () => {
+  const { service, emitted } = createHarness([
+    {
+      type: "session.error",
+      data: {
+        sessionID: "s1",
+        error: { name: "MessageAbortedError", data: { message: "Aborted" } },
+      },
+    },
+  ]);
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    emitted.filter((event) => event.kind === "error"),
+    [{ kind: "error", sessionId: "s1", message: "Aborted" }],
+  );
+
+  await service.stop();
+});
+
 test("parses question.asked events and replies through the pending request", async () => {
   const { service, client, emitted } = createHarness([
     {

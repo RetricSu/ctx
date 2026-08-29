@@ -822,9 +822,45 @@ function imageDataUrl(attachment: ImageAttachmentInput): string {
 }
 
 function structuredOutputErrorDetail(error: unknown): string | null {
-  if (!isRecord(error)) return null;
-  const data = isRecord(error.data) ? error.data : null;
-  return stringValue(data?.message) ?? stringValue(error.message) ?? null;
+  return extractErrorText(error) ?? null;
+}
+
+function sessionErrorMessage(properties: Record<string, unknown>): string {
+  return extractErrorText(properties.message)
+    ?? extractErrorText(properties.error)
+    ?? extractErrorText(properties)
+    ?? stringifyUnknown(properties.error ?? properties)
+    ?? "OpenCode reported an error.";
+}
+
+function extractErrorText(value: unknown, depth = 0): string | undefined {
+  if (depth > 5 || value == null) return undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.startsWith("{")) {
+      try {
+        return extractErrorText(JSON.parse(trimmed) as unknown, depth + 1) ?? trimmed;
+      } catch {
+        return trimmed;
+      }
+    }
+    return trimmed;
+  }
+  if (!isRecord(value)) return undefined;
+  const data = isRecord(value.data) ? value.data : undefined;
+  return extractErrorText(data?.message, depth + 1)
+    ?? extractErrorText(value.message, depth + 1)
+    ?? extractErrorText(value.error, depth + 1)
+    ?? stringValue(value.name);
+}
+
+function stringifyUnknown(value: unknown): string | undefined {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return undefined;
+  }
 }
 
 async function reserveLoopbackPort(): Promise<number> {
@@ -1039,7 +1075,7 @@ function normalizeSdkEvent(input: unknown, state: SdkEventState): OpenCodeServic
     return [{
       kind: "error",
       ...(sessionId ? { sessionId } : {}),
-      message: stringValue(properties.message) ?? JSON.stringify(properties.error ?? properties),
+      message: sessionErrorMessage(properties),
     }];
   }
 
