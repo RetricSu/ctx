@@ -5,9 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 
-test("discovers user-local OpenCode and NVM Codex with a Finder-style PATH", async () => {
+test("discovers user-local OpenCode, Pi, and NVM Codex with a Finder-style PATH", async () => {
   const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-runtime-home-"));
   const openCodePath = executable(homeDir, ".opencode/bin/opencode");
+  const piPath = executable(homeDir, ".pi/bin/pi");
   executable(homeDir, ".nvm/versions/node/v20.19.0/bin/codex");
   const codexPath = executable(homeDir, ".nvm/versions/node/v24.8.0/bin/codex");
   const options = {
@@ -16,9 +17,11 @@ test("discovers user-local OpenCode and NVM Codex with a Finder-style PATH", asy
   };
 
   const openCode = await resolveRuntimeBinary("opencode", options);
+  const pi = await resolveRuntimeBinary("pi", options);
   const codex = await resolveRuntimeBinary("codex", options);
 
   assert.equal(openCode.binaryPath, openCodePath);
+  assert.equal(pi.binaryPath, piPath);
   assert.equal(codex.binaryPath, codexPath);
   assert.ok(codex.env.PATH?.split(path.delimiter).includes(path.dirname(codexPath)));
 });
