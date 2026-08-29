@@ -6,7 +6,9 @@ import {
   LoaderCircle,
   Network,
   PanelLeft,
+  PanelRight,
   RefreshCw,
+  SquareTerminal,
   ShieldCheck,
   Sparkles,
   TriangleAlert,
@@ -47,6 +49,9 @@ import {
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
+import { FileTree } from "./components/FileTree.js";
+import { ProjectTerminal } from "./components/ProjectTerminal.js";
+import { WorktreeManager } from "./components/WorktreeManager.js";
 import {
   AnalysisMessage,
   CandidateCard,
@@ -127,6 +132,9 @@ export function App(): ReactElement {
   const [selectedRuntimeTarget, setSelectedRuntimeTarget] = useState<RuntimeTarget>(() => lastProjectComposerPrefs().runtimeTarget);
   const [newTaskRuntimeOverride, setNewTaskRuntimeOverride] = useState(() => lastProjectComposerPrefs().runtimeOverride);
   const [contextPanelOpen, setContextPanelOpen] = useState(false);
+  const [worktreePanelOpen, setWorktreePanelOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [fileTreeOpen, setFileTreeOpen] = useState(false);
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
@@ -1114,6 +1122,11 @@ export function App(): ReactElement {
     setAgentRuns([]);
     setAgentPanelOpen(false);
     setContextPanelOpen(false);
+    setWorktreePanelOpen(false);
+    if (!activeRepoId) {
+      setTerminalOpen(false);
+      setFileTreeOpen(false);
+    }
     setComposerValue("");
     clearComposerImageAttachments();
     if (selectedTaskId) {
@@ -1370,7 +1383,10 @@ export function App(): ReactElement {
                 open={agentPanelOpen}
                 onOpenChange={(open) => {
                   setAgentPanelOpen(open);
-                  if (open) setContextPanelOpen(false);
+                  if (open) {
+                    setContextPanelOpen(false);
+                    setWorktreePanelOpen(false);
+                  }
                 }}
                 onAgentAction={(agentId, action) => void runAgentAction(agentId, action)}
                 onStartWorkflow={(workflowId) => void startProtectedWorkflow(workflowId)}
@@ -1382,26 +1398,65 @@ export function App(): ReactElement {
               />
             ) : null}
             {activeProject ? (
-              <ContextWorkspace
-                open={contextPanelOpen}
-                onOpenChange={(open) => {
-                  setContextPanelOpen(open);
-                  if (open) setAgentPanelOpen(false);
-                }}
-                snapshot={projectContext}
-                loading={contextLoading}
-                busy={busyAction !== null}
-                readOnly={contextReadOnly}
-                projectName={activeProject.name}
-                needsAttention={activeProject.ctxStatus === "needs_attention"}
-                onReload={() => { void loadProjectContext(activeProject.repoId); }}
-                onSave={saveProjectClaim}
-                onVerify={verifyProjectClaim}
-              />
+              <>
+                <WorktreeManager
+                  open={worktreePanelOpen}
+                  onOpenChange={(open) => {
+                    setWorktreePanelOpen(open);
+                    if (open) {
+                      setContextPanelOpen(false);
+                      setAgentPanelOpen(false);
+                    }
+                  }}
+                  repoId={activeProject.repoId}
+                  projectName={activeProject.name}
+                />
+                <button
+                  className={`workspace-tool${terminalOpen ? " is-active" : ""}`}
+                  type="button"
+                  aria-pressed={terminalOpen}
+                  aria-label="Terminal"
+                  title="Terminal"
+                  onClick={() => setTerminalOpen((open) => !open)}
+                >
+                  <SquareTerminal size={16} />
+                </button>
+                <button
+                  className={`workspace-tool${fileTreeOpen ? " is-active" : ""}`}
+                  type="button"
+                  aria-pressed={fileTreeOpen}
+                  aria-label="File tree"
+                  title="File tree"
+                  onClick={() => setFileTreeOpen((open) => !open)}
+                >
+                  <PanelRight size={16} />
+                </button>
+                <ContextWorkspace
+                  open={contextPanelOpen}
+                  onOpenChange={(open) => {
+                    setContextPanelOpen(open);
+                    if (open) {
+                      setAgentPanelOpen(false);
+                      setWorktreePanelOpen(false);
+                    }
+                  }}
+                  snapshot={projectContext}
+                  loading={contextLoading}
+                  busy={busyAction !== null}
+                  readOnly={contextReadOnly}
+                  projectName={activeProject.name}
+                  needsAttention={activeProject.ctxStatus === "needs_attention"}
+                  onReload={() => { void loadProjectContext(activeProject.repoId); }}
+                  onSave={saveProjectClaim}
+                  onVerify={verifyProjectClaim}
+                />
+              </>
             ) : null}
           </div>
         </header>
 
+        <div className="workspace-body">
+        <div className="workspace-main">
         <div className="main-scroll" ref={scrollRef}>
           {!activeProject ? (
             <EmptyProject onOpen={() => void chooseProject()} busy={busyAction === "choose-project"} />
@@ -1552,6 +1607,23 @@ export function App(): ReactElement {
             onUseInheritedRuntime={() => void useInheritedRuntime()}
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
           />
+        </div>
+        {activeProject ? (
+          <ProjectTerminal
+            open={terminalOpen}
+            repoId={activeProject.repoId}
+            taskId={selectedTask?.id ?? null}
+            onClose={() => setTerminalOpen(false)}
+          />
+        ) : null}
+        </div>
+        {activeProject && fileTreeOpen ? (
+          <FileTree
+            repoId={activeProject.repoId}
+            taskId={selectedTask?.id ?? null}
+            projectName={activeProject.name}
+          />
+        ) : null}
         </div>
       </main>
 

@@ -279,7 +279,7 @@ test("runtime target remains project-scoped and runtime, profile, model stay swi
 test("project context opens as a titlebar card with list-first claim management", () => {
   assert.match(appSource, /<ContextWorkspace/);
   assert.match(appSource, /setContextPanelOpen\(true\)/);
-  assert.match(appSource, /if \(open\) setAgentPanelOpen\(false\)/);
+  assert.match(appSource, /if \(open\) \{\s*setAgentPanelOpen\(false\);\s*setWorktreePanelOpen\(false\);/);
   assert.doesNotMatch(appSource, /projectView/);
   assert.doesNotMatch(appSource, /titlebar-context-button/);
   assert.doesNotMatch(sidebarSource, />Context</);
@@ -311,4 +311,25 @@ test("voice input records locally, normalizes audio, and uses the speech IPC bou
   assert.match(voiceSource, /new OfflineAudioContext\(1, frameCount, TARGET_SAMPLE_RATE\)/);
   assert.match(voiceSource, /api\.transcribeSpeech\(\{/);
   assert.match(voiceSource, /language: preferredSpeechLanguage\(\)/);
+});
+
+test("titlebar workspace tools manage worktrees, a project terminal, and a file tree overview", () => {
+  const worktreeSource = readFileSync(path.join(rendererRoot, "components", "WorktreeManager.tsx"), "utf8");
+  const fileTreeSource = readFileSync(path.join(rendererRoot, "components", "FileTree.tsx"), "utf8");
+  const terminalSource = readFileSync(path.join(rendererRoot, "components", "ProjectTerminal.tsx"), "utf8");
+  assert.match(appSource, /<WorktreeManager/);
+  assert.match(appSource, /<ProjectTerminal/);
+  assert.match(appSource, /<FileTree/);
+  assert.match(appSource, /aria-label="Terminal"/);
+  assert.match(appSource, /aria-label="File tree"/);
+  assert.match(worktreeSource, /Remove stale/);
+  assert.match(worktreeSource, /api\.removeProjectWorktree/);
+  assert.match(worktreeSource, /api\.removeStaleProjectWorktrees/);
+  assert.match(fileTreeSource, /api\.listProjectFileTree/);
+  assert.match(fileTreeSource, /diff-add/);
+  assert.match(terminalSource, /api\.startProjectTerminal/);
+  assert.match(terminalSource, /api\.writeProjectTerminal/);
+  assert.match(appStyles, /\.file-tree-panel/);
+  assert.match(appStyles, /\.terminal-panel/);
+  assert.match(appStyles, /\.workspace-tool/);
 });

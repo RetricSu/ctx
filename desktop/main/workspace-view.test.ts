@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import {
+  inspectProjectFileTree,
+  inspectProjectWorktrees,
+  parseStatusZ,
+  parseWorktreePorcelain,
+  removeInspectedWorktree,
+} from "./workspace-view.js";
+
+test("parseWorktreePorcelain reads path, branch, lock, and prunable records", () => {
+  const parsed = parseWorktreePorcelain([
+    "worktree /repo",
+    "HEAD abc",
+    "branch refs/heads/main",
+    "",
+    "worktree /repo/.ctx-worktrees/task",
+    "HEAD def",
+    "branch refs/heads/ctx/task-1",
+    "locked",
+    "",
+    "worktree /missing",
+    "HEAD ghi",
+    "detached",
+    "prunable gitdir file points to non-existent location",
+    "",
+  ].join("\n"));
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0]?.path, "/repo");
+  assert.equal(parsed[0]?.branch, "main");
+  assert.equal(parsed[1]?.locked, true);
+  assert.equal(parsed[1]?.branch, "ctx/task-1");
+  assert.equal(parsed[2]?.prunable, true);
+  assert.equal(parsed[2]?.branch, null);
+});
+
+test("parseStatusZ keeps rename destinations and untracked files", () => {
+  const map = parseStatusZ(["R  next.ts", "prev.ts", "?? new.txt", " M readme.md"].join("\0") + "\0");
+  assert.equal(map.get("next.ts")?.xy, "R ");
+  assert.equal(map.get("new.txt")?.xy, "??");
+  assert.equal(map.get("readme.md")?.xy, " M");
+});
+
+test("lists the primary checkout plus a merged extra worktree that can be removed", async () => {
+  const repo = makeRepo();
+  const extra = mkdtempSync(path.join(os.tmpdir(), "ctx-extra-worktree-"));
+  fs.rmSync(extra, { recursive: true, force: true });
+  git(repo, "worktree", "add", extra);
+  const snapshot = await inspectProjectWorktrees({
+    repoId: "repo_test",
+    repoRoot: repo,
+    tasks: [],
+    loadedAt: "2026-08-23T12:00:00.000Z",
+  });
+  const extraTree = snapshot.worktrees.find((worktree) => worktree.kind !== "primary");
+  assert.equal(snapshot.worktrees.some((worktree) => worktree.kind === "primary"), true);
+  assert.ok(extraTree);
+  assert.equal(extraTree?.canRemove, true);
+  assert.equal(extraTree?.aheadCount, 0);
+  assert.equal(extraTree?.kind, "merged");
+  await removeInspectedWorktree({
+    repoRoot: snapshot.repoRoot,
+    snapshot,
+    worktreePath: extraTree!.path,
+    force: false,
+  });
+  assert.equal(fs.existsSync(extra), false);
+});
+
+test("refuses to remove an active task worktree", async () => {
+  const repo = makeRepo();
+  const extra = mkdtempSync(path.join(os.tmpdir(), "ctx-active-worktree-"));
+  fs.rmSync(extra, { recursive: true, force: true });
+  git(repo, "worktree", "add", extra);
+  const snapshot = await inspectProjectWorktrees({
+    repoId: "repo_test",
+    repoRoot: repo,
+    tasks: [{
+      id: "task_1",
+      repoId: "repo_test",
+      title: "Live task",
+      checkCommand: "",
+      runtimeSelection: { mode: "inherit", target: null },
+      ownerAgentId: "agent_generalist",
+      workflowRunId: null,
+      agentSnapshot: null,
+      status: "running",
+      ctxInit: "not_needed",
+      branchName: "ctx/task-1",
+      baseHead: "HEAD",
+      worktreePath: extra,
+      createdAt: "2026-08-23T12:00:00.000Z",
+      updatedAt: "2026-08-23T12:00:00.000Z",
+      issue: null,
+    }],
+    loadedAt: "2026-08-23T12:00:00.000Z",
+  });
+  const extraTree = snapshot.worktrees.find((worktree) => worktree.kind !== "primary");
+  assert.equal(extraTree?.kind, "active");
+  assert.equal(extraTree?.canRemove, false);
+  await assert.rejects(
+    () => removeInspectedWorktree({
+      repoRoot: snapshot.repoRoot,
+      snapshot,
+      worktreePath: extraTree!.path,
+      force: false,
+    }),
+    /in use/i,
+  );
+});
+
+test("file tree reports nested files and diff counts", async () => {
+  const repo = makeRepo();
+  mkdirSync(path.join(repo, "src"), { recursive: true });
+  writeFileSync(path.join(repo, "src", "app.ts"), "export const n = 1;\n");
+  git(repo, "add", "src/app.ts");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "app");
+  writeFileSync(path.join(repo, "README.md"), "# repo\nchanged\n");
+  writeFileSync(path.join(repo, "src", "new.ts"), "export const x = 2;\n");
+  const tree = await inspectProjectFileTree({ repoId: "repo_test", cwd: repo, rootName: "repo" });
+  assert.equal(tree.rootName, "repo");
+  assert.ok(tree.stats.changed >= 2);
+  assert.ok((tree.stats.additions ?? 0) > 0);
+  const readme = tree.entries.find((entry) => entry.name === "README.md");
+  const src = tree.entries.find((entry) => entry.name === "src");
+  assert.equal(readme?.status, "modified");
+  assert.equal(src?.kind, "directory");
+  assert.equal(src?.children?.some((child) => child.name === "new.ts" && child.status === "untracked"), true);
+});
+
+function makeRepo(): string {
+  const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-workspace-repo-"));
+  git(repo, "init");
+  writeFileSync(path.join(repo, "README.md"), "# repo\n");
+  git(repo, "add", "README.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "init");
+  return repo;
+}
+
+function git(repo: string, ...args: string[]): string {
+  return execFileSync("git", args, {
+    cwd: repo,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}

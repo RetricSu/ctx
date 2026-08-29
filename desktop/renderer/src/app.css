@@ -601,6 +601,25 @@ select:disabled {
   display: flex;
   align-items: center;
   gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.workspace-tool {
+  display: inline-grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #616367;
+  cursor: pointer;
+}
+
+.workspace-tool:hover,
+.workspace-tool.is-active {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .context-control {
@@ -3172,6 +3191,317 @@ select:disabled {
 .run-inspector-actions button { display: inline-flex; align-items: center; gap: 5px; }
 .workflow-gate { border-radius: 10px; padding: 12px; background: var(--warning-soft); }
 .workflow-gate > div { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.workspace-body {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.workspace-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.worktree-control-panel {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.worktree-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 15px 10px;
+}
+
+.worktree-toolbar .button-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.worktree-error,
+.file-tree-error {
+  margin: 0 15px 10px;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.worktree-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  margin: 0 8px 6px;
+  border-radius: 10px;
+  padding: 9px 10px;
+  background: var(--surface-subtle);
+}
+
+.worktree-row strong {
+  display: block;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worktree-row small {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.worktree-row p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.worktree-row.is-primary {
+  background: transparent;
+}
+
+.worktree-row.is-merged,
+.worktree-row.is-stale,
+.worktree-row.is-prunable {
+  background: #f7f7f8;
+}
+
+.file-tree-panel {
+  display: flex;
+  width: 268px;
+  min-width: 220px;
+  flex: 0 0 268px;
+  flex-direction: column;
+  overflow: hidden;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--surface-main);
+}
+
+.file-tree-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 4px 14px;
+}
+
+.file-tree-heading span {
+  display: grid;
+  min-width: 0;
+}
+
+.file-tree-heading small {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.file-tree-heading strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-tree-stats {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 0 14px 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.file-tree-body {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 0 6px 12px;
+}
+
+.file-tree-row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 14px 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 6px 3px 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: default;
+  text-align: left;
+}
+
+.file-tree-row.is-directory {
+  cursor: pointer;
+}
+
+.file-tree-row:hover {
+  background: var(--surface-hover);
+}
+
+.file-tree-row .lucide {
+  color: #8b8d90;
+}
+
+.file-tree-row .lucide.is-open {
+  transform: rotate(90deg);
+}
+
+.file-tree-spacer {
+  width: 13px;
+  height: 13px;
+}
+
+.file-tree-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-tree-row.is-modified .file-tree-name,
+.file-tree-row.is-renamed .file-tree-name {
+  color: #9a6b24;
+}
+
+.file-tree-row.is-added .file-tree-name,
+.file-tree-row.is-untracked .file-tree-name {
+  color: var(--success);
+}
+
+.file-tree-row.is-deleted .file-tree-name {
+  color: var(--danger);
+  text-decoration: line-through;
+}
+
+.file-tree-row.is-conflict .file-tree-name {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.file-tree-diff {
+  display: inline-flex;
+  gap: 4px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-add {
+  color: var(--success);
+  font-style: normal;
+}
+
+.diff-del {
+  color: var(--danger);
+  font-style: normal;
+}
+
+.terminal-panel {
+  display: flex;
+  height: 220px;
+  flex: 0 0 220px;
+  flex-direction: column;
+  overflow: hidden;
+  border-top: 1px solid var(--border-strong);
+  background: #18191b;
+  color: #ececec;
+}
+
+.terminal-panel.is-collapsed {
+  display: none;
+}
+
+.terminal-heading {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 6px 12px;
+  color: #c7c8ca;
+}
+
+.terminal-heading span {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.terminal-heading strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.terminal-heading small {
+  overflow: hidden;
+  color: #8c8e91;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-heading .icon-button {
+  color: #c7c8ca;
+}
+
+.terminal-heading .icon-button:hover:not(:disabled) {
+  background: #2a2b2e;
+  color: #fff;
+}
+
+.terminal-output {
+  min-height: 0;
+  flex: 1;
+  margin: 0;
+  overflow: auto;
+  padding: 0 14px 8px;
+  color: #d7d8da;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.terminal-input-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 10px;
+  color: #9aa0a6;
+  font-family: var(--font-mono);
+}
+
+.terminal-input-row input {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #f2f3f4;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: none;
+}
+
+.spin {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
 
 @media (max-width: 900px) {
   .desktop-shell {

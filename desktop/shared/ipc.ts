@@ -81,6 +81,14 @@ export const DESKTOP_IPC = {
   getProjectContext: "ctx-desktop:context:get",
   saveProjectClaim: "ctx-desktop:context:save-claim",
   verifyProjectClaim: "ctx-desktop:context:verify-claim",
+  listProjectWorktrees: "ctx-desktop:workspace:list-worktrees",
+  removeProjectWorktree: "ctx-desktop:workspace:remove-worktree",
+  removeStaleProjectWorktrees: "ctx-desktop:workspace:remove-stale-worktrees",
+  listProjectFileTree: "ctx-desktop:workspace:list-file-tree",
+  startProjectTerminal: "ctx-desktop:workspace:start-terminal",
+  writeProjectTerminal: "ctx-desktop:workspace:write-terminal",
+  stopProjectTerminal: "ctx-desktop:workspace:stop-terminal",
+  terminalEvent: "ctx-desktop:workspace:terminal-event",
 } as const;
 
 export interface RuntimeInspection {
@@ -244,6 +252,14 @@ export interface DesktopApi {
   getProjectContext(repoId: string): Promise<ProjectContextSnapshot>;
   saveProjectClaim(input: SaveProjectClaimInput): Promise<ProjectContextSnapshot>;
   verifyProjectClaim(input: VerifyProjectClaimInput): Promise<ProjectContextSnapshot>;
+  listProjectWorktrees(repoId: string): Promise<ProjectWorktreeSnapshot>;
+  removeProjectWorktree(input: RemoveProjectWorktreeInput): Promise<ProjectWorktreeSnapshot>;
+  removeStaleProjectWorktrees(repoId: string): Promise<ProjectWorktreeSnapshot>;
+  listProjectFileTree(input: ListProjectFileTreeInput): Promise<ProjectFileTree>;
+  startProjectTerminal(input: StartProjectTerminalInput): Promise<ProjectTerminalSession>;
+  writeProjectTerminal(input: WriteProjectTerminalInput): Promise<void>;
+  stopProjectTerminal(sessionId: string): Promise<void>;
+  onTerminalEvent(listener: (event: ProjectTerminalEvent) => void): () => void;
 }
 
 export type CtxStatus = "uninitialized" | "empty" | "clean" | "needs_attention";
@@ -1081,3 +1097,88 @@ export interface VerifyProjectClaimInput {
   repoId: string;
   claimId: string;
 }
+
+export type ProjectWorktreeKind = "primary" | "active" | "merged" | "stale" | "prunable";
+
+export interface ProjectWorktree {
+  path: string;
+  head: string | null;
+  branch: string | null;
+  kind: ProjectWorktreeKind;
+  reason: string;
+  locked: boolean;
+  dirty: boolean;
+  taskId: string | null;
+  taskTitle: string | null;
+  taskStatus: TaskStatus | null;
+  behindCount: number;
+  aheadCount: number;
+  sizeBytes: number | null;
+  canRemove: boolean;
+}
+
+export interface ProjectWorktreeSnapshot {
+  repoId: string;
+  repoRoot: string;
+  worktrees: ProjectWorktree[];
+  removableCount: number;
+  removableSizeBytes: number;
+  loadedAt: string;
+}
+
+export interface RemoveProjectWorktreeInput {
+  repoId: string;
+  worktreePath: string;
+  force?: boolean;
+}
+
+export interface ListProjectFileTreeInput {
+  repoId: string;
+  taskId?: string | null;
+}
+
+export type FileTreeStatus = "clean" | "modified" | "added" | "deleted" | "untracked" | "conflict" | "renamed";
+
+export interface FileTreeNode {
+  name: string;
+  path: string;
+  kind: "file" | "directory";
+  status: FileTreeStatus;
+  additions: number | null;
+  deletions: number | null;
+  children?: FileTreeNode[];
+}
+
+export interface ProjectFileTree {
+  repoId: string;
+  cwd: string;
+  rootName: string;
+  truncated: boolean;
+  entries: FileTreeNode[];
+  stats: {
+    files: number;
+    changed: number;
+    additions: number;
+    deletions: number;
+  };
+}
+
+export interface StartProjectTerminalInput {
+  repoId: string;
+  taskId?: string | null;
+}
+
+export interface ProjectTerminalSession {
+  sessionId: string;
+  cwd: string;
+  shell: string;
+}
+
+export interface WriteProjectTerminalInput {
+  sessionId: string;
+  data: string;
+}
+
+export type ProjectTerminalEvent =
+  | { kind: "data"; sessionId: string; data: string }
+  | { kind: "exit"; sessionId: string; exitCode: number | null };

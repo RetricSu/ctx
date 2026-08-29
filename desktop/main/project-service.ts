@@ -35,6 +35,8 @@ import {
   type SavedProject,
   type SourceInventory,
   type SourceInventoryItem,
+  type ProjectFileTree,
+  type ProjectWorktreeSnapshot,
   type TaskBriefing,
   type TaskConversationOutboxMessage,
   type TaskConversationState,
@@ -56,6 +58,12 @@ import {
 } from "./candidates.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { DesktopStateStore, type DesktopStateV2 } from "./desktop-state-store.js";
+import {
+  bulkRemovableWorktrees,
+  inspectProjectFileTree,
+  inspectProjectWorktrees,
+  removeInspectedWorktree,
+} from "./workspace-view.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_RECORDED_CANDIDATES = 12;
@@ -1111,6 +1119,79 @@ export class ProjectService {
     };
     await this.saveState(state);
     return receipt;
+  }
+
+  async listProjectWorktrees(repoId: string): Promise<ProjectWorktreeSnapshot> {
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    const tasks = Object.values(state.tasks).filter((task) => task.repoId === repoId);
+    return inspectProjectWorktrees({
+      repoId,
+      repoRoot: repo.repoRoot,
+      tasks,
+      loadedAt: this.isoNow(),
+    });
+  }
+
+  async removeProjectWorktree(repoId: string, worktreePath: string, force = false): Promise<ProjectWorktreeSnapshot> {
+    const snapshot = await this.listProjectWorktrees(repoId);
+    await removeInspectedWorktree({
+      repoRoot: snapshot.repoRoot,
+      snapshot,
+      worktreePath,
+      force,
+    });
+    return this.listProjectWorktrees(repoId);
+  }
+
+  async removeStaleProjectWorktrees(repoId: string): Promise<ProjectWorktreeSnapshot> {
+    const snapshot = await this.listProjectWorktrees(repoId);
+    const failures: string[] = [];
+    for (const worktree of bulkRemovableWorktrees(snapshot)) {
+      try {
+        await removeInspectedWorktree({
+          repoRoot: snapshot.repoRoot,
+          snapshot,
+          worktreePath: worktree.path,
+          force: worktree.dirty,
+        });
+      } catch (error) {
+        failures.push(`${path.basename(worktree.path)}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    const next = await this.listProjectWorktrees(repoId);
+    if (failures.length > 0) {
+      throw new Error(`Could not remove ${failures.length} worktree${failures.length === 1 ? "" : "s"}. ${failures.join(" ")}`);
+    }
+    return next;
+  }
+
+  async listProjectFileTree(repoId: string, taskId: string | null): Promise<ProjectFileTree> {
+    const workspace = await this.resolveWorkspacePath(repoId, taskId);
+    return inspectProjectFileTree({
+      repoId,
+      cwd: workspace.cwd,
+      rootName: workspace.name,
+    });
+  }
+
+  async resolveWorkspacePath(repoId: string, taskId: string | null): Promise<{ cwd: string; name: string; repoRoot: string }> {
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    if (!taskId) {
+      await assertDirectory(repo.repoRoot);
+      return { cwd: repo.repoRoot, name: repo.name, repoRoot: repo.repoRoot };
+    }
+    const task = state.tasks[taskId];
+    if (!task || task.repoId !== repoId) throw new Error(`Unknown task: ${taskId}`);
+    const worktree = await stat(task.worktreePath).catch(() => null);
+    if (worktree?.isDirectory()) {
+      return { cwd: task.worktreePath, name: repo.name, repoRoot: repo.repoRoot };
+    }
+    await assertDirectory(repo.repoRoot);
+    return { cwd: repo.repoRoot, name: repo.name, repoRoot: repo.repoRoot };
   }
 
   async getProjectContext(repoId: string): Promise<ProjectContextSnapshot> {

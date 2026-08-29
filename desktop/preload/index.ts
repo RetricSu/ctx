@@ -31,6 +31,11 @@ import {
   type TaskRunEvent,
   type VerifyProjectClaimInput,
   type VerifyImpactedClaimInput,
+  type ListProjectFileTreeInput,
+  type ProjectTerminalEvent,
+  type RemoveProjectWorktreeInput,
+  type StartProjectTerminalInput,
+  type WriteProjectTerminalInput,
   type WorkflowEvent,
   type WorkflowGateResponseInput,
 } from "../shared/ipc.js";
@@ -106,6 +111,18 @@ const api: DesktopApi = Object.freeze({
   getProjectContext: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.getProjectContext, repoId),
   saveProjectClaim: (input: SaveProjectClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.saveProjectClaim, input),
   verifyProjectClaim: (input: VerifyProjectClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.verifyProjectClaim, input),
+  listProjectWorktrees: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.listProjectWorktrees, repoId),
+  removeProjectWorktree: (input: RemoveProjectWorktreeInput) => ipcRenderer.invoke(DESKTOP_IPC.removeProjectWorktree, input),
+  removeStaleProjectWorktrees: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.removeStaleProjectWorktrees, repoId),
+  listProjectFileTree: (input: ListProjectFileTreeInput) => ipcRenderer.invoke(DESKTOP_IPC.listProjectFileTree, input),
+  startProjectTerminal: (input: StartProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.startProjectTerminal, input),
+  writeProjectTerminal: (input: WriteProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.writeProjectTerminal, input),
+  stopProjectTerminal: (sessionId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopProjectTerminal, sessionId),
+  onTerminalEvent: (listener: (event: ProjectTerminalEvent) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: ProjectTerminalEvent) => listener(payload);
+    ipcRenderer.on(DESKTOP_IPC.terminalEvent, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.terminalEvent, wrapped);
+  },
 });
 
 contextBridge.exposeInMainWorld("ctxDesktop", api);

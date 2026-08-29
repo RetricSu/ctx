@@ -34,6 +34,10 @@ import {
   type UpdateTaskAccessModeInput,
   type VerifyImpactedClaimInput,
   type VerifyProjectClaimInput,
+  type ListProjectFileTreeInput,
+  type RemoveProjectWorktreeInput,
+  type StartProjectTerminalInput,
+  type WriteProjectTerminalInput,
   type WorkflowGateResponseInput,
   type WorkflowStepDefinition,
 } from "../shared/ipc.js";
@@ -41,12 +45,14 @@ import { ProjectService } from "./project-service.js";
 import { AgentService } from "./agent-service.js";
 import { TaskRunService } from "./run-service.js";
 import { LocalSpeechService } from "./speech-service.js";
+import { TerminalService } from "./terminal-service.js";
 
 export function registerDesktopIpc(
   projectService: ProjectService,
   agentService: AgentService,
   runService: TaskRunService,
   speechService: LocalSpeechService,
+  terminalService: TerminalService,
 ): () => void {
   const unsubscribeRunEvents = runService.subscribe((event) => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -443,11 +449,63 @@ export function registerDesktopIpc(
     return projectService.verifyProjectClaim(parsed.repoId, parsed.claimId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.listProjectWorktrees, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    return projectService.listProjectWorktrees(repoId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.removeProjectWorktree, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertRemoveProjectWorktreeInput(input);
+    return projectService.removeProjectWorktree(parsed.repoId, parsed.worktreePath, parsed.force === true);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.removeStaleProjectWorktrees, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    return projectService.removeStaleProjectWorktrees(repoId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.listProjectFileTree, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertListProjectFileTreeInput(input);
+    return projectService.listProjectFileTree(parsed.repoId, parsed.taskId ?? null);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.startProjectTerminal, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertStartProjectTerminalInput(input);
+    const workspace = await projectService.resolveWorkspacePath(parsed.repoId, parsed.taskId ?? null);
+    return terminalService.start({
+      webContentsId: event.sender.id,
+      repoId: parsed.repoId,
+      cwd: workspace.cwd,
+    });
+  });
+
+  ipcMain.handle(DESKTOP_IPC.writeProjectTerminal, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertWriteProjectTerminalInput(input);
+    terminalService.write(parsed.sessionId, parsed.data);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.stopProjectTerminal, async (event, sessionId: unknown) => {
+    assertTrustedSender(event);
+    assertString(sessionId, "sessionId");
+    await terminalService.stop(sessionId);
+  });
+
   return () => {
     unsubscribeRunEvents();
     unsubscribeWorkflowEvents();
+    void terminalService.stopAll();
     for (const channel of Object.values(DESKTOP_IPC)) {
-      if (channel !== DESKTOP_IPC.taskEvent && channel !== DESKTOP_IPC.workflowEvent) ipcMain.removeHandler(channel);
+      if (
+        channel !== DESKTOP_IPC.taskEvent
+        && channel !== DESKTOP_IPC.workflowEvent
+        && channel !== DESKTOP_IPC.terminalEvent
+      ) ipcMain.removeHandler(channel);
     }
   };
 }
@@ -987,6 +1045,63 @@ function assertVerifyProjectClaimInput(value: unknown): VerifyProjectClaimInput 
   assertString(input.repoId, "repoId");
   assertString(input.claimId, "claimId");
   return { repoId: input.repoId, claimId: input.claimId };
+}
+
+function assertOptionalTaskId(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new Error("taskId must be a string or null.");
+  assertString(value, "taskId");
+  return value;
+}
+
+function assertRemoveProjectWorktreeInput(value: unknown): RemoveProjectWorktreeInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Remove worktree input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  assertString(input.worktreePath, "worktreePath");
+  if (!path.isAbsolute(input.worktreePath)) throw new Error("worktreePath must be an absolute path.");
+  if (input.worktreePath.length > 1_024) throw new Error("worktreePath is too long.");
+  if (input.force !== undefined && typeof input.force !== "boolean") throw new Error("force must be a boolean.");
+  return {
+    repoId: input.repoId,
+    worktreePath: input.worktreePath,
+    ...(input.force === true ? { force: true } : {}),
+  };
+}
+
+function assertListProjectFileTreeInput(value: unknown): ListProjectFileTreeInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("File tree input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  const taskId = assertOptionalTaskId(input.taskId);
+  return { repoId: input.repoId, ...(taskId ? { taskId } : {}) };
+}
+
+function assertStartProjectTerminalInput(value: unknown): StartProjectTerminalInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Terminal start input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  const taskId = assertOptionalTaskId(input.taskId);
+  return { repoId: input.repoId, ...(taskId ? { taskId } : {}) };
+}
+
+function assertWriteProjectTerminalInput(value: unknown): WriteProjectTerminalInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Terminal write input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.sessionId, "sessionId");
+  if (typeof input.data !== "string") throw new Error("data must be a string.");
+  if (input.data.length === 0 || input.data.length > 8_192) {
+    throw new Error("data must be between 1 and 8192 characters.");
+  }
+  return { sessionId: input.sessionId, data: input.data };
 }
 
 function assertSaveProjectClaimInput(value: unknown): SaveProjectClaimInput {

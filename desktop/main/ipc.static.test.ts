@@ -67,7 +67,7 @@ test("Agent roster writes use explicit validated IPC without renderer authority 
   assert.match(ipcSource, /return agentService\.setDefaultAgent\(agentId\)/);
   assert.match(ipcSource, /Unknown Agent field/);
   assert.match(ipcSource, /workspaceMode !== "read_only"/);
-  assert.doesNotMatch(ipcSource, /input\.(repoRoot|worktreePath|serverUrl|command)/);
+  assert.doesNotMatch(ipcSource, /input\.(repoRoot|serverUrl|command)/);
 });
 
 test("Agent continuity stays explicit, bounded, and behind main-process validation", () => {
@@ -85,4 +85,16 @@ test("workflow, consultation, handoff, and gates use narrow validated IPC", () =
   assert.match(ipcSource, /return runService\.respondWorkflowGate\(assertWorkflowGateResponseInput\(input\)\)/);
   assert.match(ipcSource, /instructions\.length > 4_000/);
   assert.match(ipcSource, /decision must be approve, reject, or retry/);
+});
+
+test("worktree, file tree, and terminal stay behind validated IPC without renderer cwd or command authority", () => {
+  assert.match(ipcSource, /return projectService\.listProjectWorktrees\(repoId\)/);
+  assert.match(ipcSource, /return projectService\.removeProjectWorktree\(parsed\.repoId, parsed\.worktreePath, parsed\.force === true\)/);
+  assert.match(ipcSource, /worktreePath must be an absolute path/);
+  assert.match(ipcSource, /return projectService\.listProjectFileTree\(parsed\.repoId, parsed\.taskId \?\? null\)/);
+  assert.match(ipcSource, /projectService\.resolveWorkspacePath\(parsed\.repoId, parsed\.taskId \?\? null\)/);
+  assert.match(ipcSource, /terminalService\.start\(\{/);
+  assert.match(ipcSource, /terminalService\.write\(parsed\.sessionId, parsed\.data\)/);
+  assert.doesNotMatch(ipcSource, /input\.(cwd|command|shell|repoRoot)/);
+  assert.match(ipcSource, /channel !== DESKTOP_IPC\.terminalEvent/);
 });
