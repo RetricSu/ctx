@@ -59,6 +59,7 @@ export async function runtimeProcessEnvironment(
     env.BUN_INSTALL ? path.join(env.BUN_INSTALL, "bin") : null,
     path.join(homeDir, ".opencode", "bin"),
     path.join(homeDir, ".codex", "bin"),
+    path.join(homeDir, ".pi", "bin"),
     path.join(homeDir, ".local", "bin"),
     path.join(homeDir, "Library", "pnpm"),
     path.join(homeDir, ".bun", "bin"),

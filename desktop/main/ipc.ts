@@ -671,14 +671,14 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
   }
   if (typeof value !== "object" || Array.isArray(value)) throw new Error("runtimeTarget must be an object.");
   const target = value as Record<string, unknown>;
-  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex") {
-    throw new Error("runtimeTarget.runtimeId must be opencode or codex.");
+  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex" && target.runtimeId !== "pi") {
+    throw new Error("runtimeTarget.runtimeId must be opencode, codex, or pi.");
   }
   if (target.profileId !== null && target.profileId !== undefined && typeof target.profileId !== "string") {
     throw new Error("runtimeTarget.profileId must be a string or null.");
   }
-  if (target.runtimeId === "opencode" && target.profileId) {
-    throw new Error("OpenCode does not support Codex CLI profiles.");
+  if ((target.runtimeId === "opencode" || target.runtimeId === "pi") && target.profileId) {
+    throw new Error(`${target.runtimeId === "pi" ? "Pi" : "OpenCode"} does not support Codex CLI profiles.`);
   }
   let model: RuntimeTarget["model"] = null;
   if (target.model !== null && target.model !== undefined) {
@@ -688,8 +688,8 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
     if (rawModel.providerId !== null && rawModel.providerId !== undefined && typeof rawModel.providerId !== "string") {
       throw new Error("runtimeTarget.model.providerId must be a string or null.");
     }
-    if (target.runtimeId === "opencode" && typeof rawModel.providerId !== "string") {
-      throw new Error("OpenCode models require a provider id.");
+    if ((target.runtimeId === "opencode" || target.runtimeId === "pi") && typeof rawModel.providerId !== "string") {
+      throw new Error(`${target.runtimeId === "pi" ? "Pi" : "OpenCode"} models require a provider id.`);
     }
     model = { providerId: typeof rawModel.providerId === "string" ? rawModel.providerId : null, modelId: rawModel.modelId };
   }
