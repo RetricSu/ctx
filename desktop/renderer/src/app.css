@@ -1425,7 +1425,11 @@ button.project-row {
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding: 3px 16px 9px;
+  padding: 14px 20px 4px;
+}
+
+.composer-card:has(.composer-attachments) textarea {
+  padding-top: 10px;
 }
 
 .composer-attachment {

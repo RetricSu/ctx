@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import { Bell, ChevronDown, Ellipsis, Folder, Network, PanelLeft, Plus, Search, Settings, Sparkles, SquareArrowOutUpRight, SquarePen, Star, Trash2 } from "lucide-react";
 import type { AgentDefinition, RuntimeInventory, SavedProject, TaskRecord } from "../../../shared/ipc.js";
@@ -31,6 +31,7 @@ interface SidebarProps {
 }
 
 const SIDEBAR_TASK_PREVIEW_COUNT = 6;
+const SEEN_REMINDERS_KEY = "ctx-desktop:seen-reminders";
 const WAITING_TASK_STATUSES: TaskRecord["status"][] = [
   "needs_permission",
   "needs_input",
@@ -53,6 +54,7 @@ function waitingTaskLabel(status: TaskRecord["status"]): string {
   return status;
 }
 
+/** Live inbox of work that still needs a human. The bell badge is unseen-only and clears when the panel opens. */
 function buildReminders(props: SidebarProps): ReminderItem[] {
   const reminders: ReminderItem[] = [];
   if (props.runtime.status === "blocked") {
@@ -96,6 +98,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const remindersRef = useRef<HTMLDetailsElement>(null);
   const [expandedTaskLists, setExpandedTaskLists] = useState<string[]>([]);
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
+  const [seenReminderIds, setSeenReminderIds] = useState<string[]>(() => loadSeenReminderIds());
   const projectMenuRef = useRef<HTMLDetailsElement>(null);
   useDismissibleDetails(agentDockRef, remindersRef, projectMenuRef);
   const closeAgentDock = () => agentDockRef.current?.removeAttribute("open");
@@ -106,6 +109,25 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const activeRuns = props.tasks.filter((task) => ["running", "needs_permission", "needs_input", "checking"].includes(task.status)).length;
   const waitingRuns = props.tasks.filter((task) => task.status === "delivery_review").length;
   const reminders = buildReminders(props);
+  const reminderIds = reminders.map((reminder) => reminder.id);
+  const reminderIdKey = reminderIds.join("\n");
+  const unseenCount = reminderIds.filter((id) => !seenReminderIds.includes(id)).length;
+
+  useEffect(() => {
+    const live = new Set(reminderIdKey === "" ? [] : reminderIdKey.split("\n"));
+    const next = seenReminderIds.filter((id) => live.has(id));
+    if (next.length === seenReminderIds.length) return;
+    setSeenReminderIds(next);
+    persistSeenReminderIds(next);
+  }, [reminderIdKey, seenReminderIds]);
+
+  const markCurrentRemindersSeen = () => {
+    const live = new Set(reminderIds);
+    const next = [...new Set([...seenReminderIds, ...reminderIds])].filter((id) => live.has(id));
+    if (next.length === seenReminderIds.length && next.every((id, index) => id === seenReminderIds[index])) return;
+    setSeenReminderIds(next);
+    persistSeenReminderIds(next);
+  };
 
   return (
     <aside className={`sidebar${props.collapsed ? " is-collapsed" : ""}`} aria-label="Workspace navigation">
@@ -124,10 +146,13 @@ export function Sidebar(props: SidebarProps): ReactElement {
           <button className="icon-button" type="button" onClick={props.onOpenCommands} aria-label="Search actions">
             <Search size={15} />
           </button>
-          <details className="reminders-control" ref={remindersRef}>
-            <summary aria-label={reminders.length > 0 ? `Reminders, ${reminders.length} waiting` : "Reminders"} title="Reminders">
+          <details className="reminders-control" ref={remindersRef} onToggle={(event) => { if (event.currentTarget.open) markCurrentRemindersSeen(); }}>
+            <summary
+              aria-label={unseenCount > 0 ? `Reminders, ${unseenCount} unseen` : reminders.length > 0 ? `Reminders, ${reminders.length} waiting` : "Reminders"}
+              title={unseenCount > 0 ? `${unseenCount} new reminder${unseenCount === 1 ? "" : "s"}` : "Reminders"}
+            >
               <Bell size={15} />
-              {reminders.length > 0 ? <i aria-hidden="true" /> : null}
+              {unseenCount > 0 ? <i aria-hidden="true" /> : null}
             </summary>
             <section className="reminders-panel" aria-label="Reminders">
               <header>
@@ -289,4 +314,19 @@ export function Sidebar(props: SidebarProps): ReactElement {
       </div>
     </aside>
   );
+}
+
+function loadSeenReminderIds(): string[] {
+  try {
+    const raw = window.localStorage.getItem(SEEN_REMINDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistSeenReminderIds(ids: string[]): void {
+  window.localStorage.setItem(SEEN_REMINDERS_KEY, JSON.stringify(ids));
 }

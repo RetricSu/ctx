@@ -100,16 +100,6 @@ export function Composer(props: ComposerProps): ReactElement {
         <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
       </div>
       <div className="composer-card">
-        <textarea
-          aria-label="Message"
-          disabled={props.disabled}
-          onChange={(event) => props.onChange(event.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          placeholder={props.placeholder}
-          rows={3}
-          value={props.value}
-        />
         {props.imageAttachments.length > 0 ? (
           <div className="composer-attachments" aria-label="Image attachments">
             {props.imageAttachments.map((attachment) => (
@@ -127,6 +117,16 @@ export function Composer(props: ComposerProps): ReactElement {
             ))}
           </div>
         ) : null}
+        <textarea
+          aria-label="Message"
+          disabled={props.disabled}
+          onChange={(event) => props.onChange(event.target.value)}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+          placeholder={props.placeholder}
+          rows={3}
+          value={props.value}
+        />
         <div className="composer-toolbar">
           <div className="composer-toolbar-left">
             <button className="composer-icon-button" type="button" onClick={props.onOpenProject} aria-label="Open another project">

@@ -48,6 +48,10 @@ test("the sidebar brand is uppercase CTX without a dummy dropdown, and reminders
   assert.match(sidebarSource, /Nothing needs you right now/);
   assert.match(sidebarSource, /<Search size=\{15\}/);
   assert.match(sidebarSource, /<Bell size=\{15\}/);
+  assert.match(sidebarSource, /ctx-desktop:seen-reminders/);
+  assert.match(sidebarSource, /markCurrentRemindersSeen/);
+  assert.match(sidebarSource, /unseenCount > 0 \? <i aria-hidden="true" \/> : null/);
+  assert.match(sidebarSource, /if \(event\.currentTarget\.open\) markCurrentRemindersSeen\(\)/);
   assert.match(appStyles, /\.sidebar-brand-actions \.icon-button \{[^}]*width: 26px;/);
 });
 
@@ -168,6 +172,13 @@ test("candidate decisions remain explicit and immutable after the task starts", 
   assert.match(conversationSource, />Ignore</);
   assert.match(conversationSource, /disabled=\{props\.busy \|\| !props\.mutable\}/);
   assert.match(appSource, /mutable=\{props\.projectKickoff \|\| props\.canStartTask\}/);
+});
+
+test("composer image attachments sit above the textarea so the toolbar stays next to the input", () => {
+  const attachmentsIndex = composerSource.indexOf("className=\"composer-attachments\"");
+  const textareaIndex = composerSource.indexOf("<textarea");
+  assert.ok(attachmentsIndex > 0 && textareaIndex > attachmentsIndex);
+  assert.match(appStyles, /\.composer-card:has\(\.composer-attachments\) textarea/);
 });
 
 test("composer access control is persisted per task and maps to three permission levels", () => {
