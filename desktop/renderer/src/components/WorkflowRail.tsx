@@ -1,9 +1,29 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bot, Check, CircleCheck, Clock3, RotateCcw, ShieldAlert, TriangleAlert } from "lucide-react";
+import {
+  ArrowRightLeft,
+  Bot,
+  Check,
+  ChevronRight,
+  CircleCheck,
+  CircleStop,
+  CircleX,
+  Clock3,
+  History,
+  Hourglass,
+  KeyRound,
+  LoaderCircle,
+  MessageCircleQuestionMark,
+  MessagesSquare,
+  RotateCcw,
+  ShieldAlert,
+  TriangleAlert,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type {
   AgentDefinition,
   AgentRun,
+  AgentRunStatus,
   DeliveryReview,
   TaskRecord,
   WorkflowDefinition,
@@ -41,6 +61,8 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const activeWorkflows = props.workflows.filter((workflow) => workflow.status === "active");
   const [actionWorkflowId, setActionWorkflowId] = useState(activeWorkflows[0]?.id ?? "");
   const activeWorkflow = activeWorkflows.find((workflow) => workflow.id === actionWorkflowId) ?? activeWorkflows[0] ?? null;
+  const actionAgent = availableAgents.find((agent) => agent.id === actionAgentId) ?? availableAgents[0] ?? null;
+  const ownerName = props.agent?.name ?? "The current Agent";
 
   useEffect(() => {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(availableAgents[0]?.id ?? "");
@@ -76,20 +98,51 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           <header>
             <span className="agent-control-section-title">
               <strong>Agent actions</strong>
-              <small>Ask for input or transfer ownership</small>
+              <small>Pick another Agent, then choose what they do</small>
             </span>
           </header>
-          {availableAgents.length > 0 ? (
-            <div className="agent-control-target">
-              <div className="agent-control-target-picker">
-                <small>Choose an agent</small>
-                <select aria-label="Agent for consultation or handoff" value={availableAgents.some((agent) => agent.id === actionAgentId) ? actionAgentId : availableAgents[0]?.id} onChange={(event) => setActionAgentId(event.target.value)}>
-                  {availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-                </select>
+          {availableAgents.length > 0 && actionAgent ? (
+            <>
+              <label className="agent-control-target-picker">
+                <small>Agent to involve</small>
+                <span className="agent-control-agent-select">
+                  <i style={{ background: actionAgent.color }} />
+                  <select aria-label="Agent for consultation or handoff" value={actionAgent.id} onChange={(event) => setActionAgentId(event.target.value)}>
+                    {availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                  </select>
+                </span>
+              </label>
+              <div className="agent-control-actions">
+                <button
+                  className="agent-action"
+                  type="button"
+                  title={`Ask ${actionAgent.name} for an independent opinion`}
+                  disabled={props.busy}
+                  onClick={() => props.onAgentAction(actionAgent.id, "consult")}
+                >
+                  <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
+                  <span className="agent-action-copy">
+                    <strong>Consult</strong>
+                    <small>{actionAgent.name} reviews the evidence and gives an opinion — {ownerName} stays responsible.</small>
+                  </span>
+                  <ChevronRight className="agent-action-chevron" size={15} />
+                </button>
+                <button
+                  className="agent-action"
+                  type="button"
+                  title={`Transfer this task to ${actionAgent.name}`}
+                  disabled={props.busy}
+                  onClick={() => props.onAgentAction(actionAgent.id, "handoff")}
+                >
+                  <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
+                  <span className="agent-action-copy">
+                    <strong>Hand off</strong>
+                    <small>{actionAgent.name} takes over the task and becomes the responsible Agent.</small>
+                  </span>
+                  <ChevronRight className="agent-action-chevron" size={15} />
+                </button>
               </div>
-              <button className="button-secondary" type="button" title="Ask this agent for an independent opinion" disabled={!actionAgentId || props.busy} onClick={() => props.onAgentAction(actionAgentId, "consult")}>Consult</button>
-              <button className="button-secondary" type="button" title="Give this task to the selected agent" disabled={!actionAgentId || props.busy} onClick={() => props.onAgentAction(actionAgentId, "handoff")}>Hand off</button>
-            </div>
+            </>
           ) : <p className="agent-control-empty">No other active Agent is available.</p>}
           {!props.workflow && activeWorkflow ? (
             <div className="agent-control-playbook">
@@ -205,8 +258,8 @@ function RunHistory(props: {
     <section className="agent-control-section run-history">
       <header>
         <span className="agent-control-section-title">
-          <strong>Run history</strong>
-          <small>Track each Agent attempt</small>
+          <strong><History size={13} /> Run history</strong>
+          <small>{props.runs.length > 0 ? `${props.runs.length} attempt${props.runs.length === 1 ? "" : "s"} · select one to inspect` : "Each Agent attempt appears here"}</small>
         </span>
         {props.workflow ? <span className={`workflow-status is-${props.workflow.status}`}>{props.workflow.status.replaceAll("_", " ")}</span> : null}
       </header>
@@ -221,16 +274,39 @@ function RunHistory(props: {
       ) : null}
       {props.runs.length > 0 ? (
         <div className="agent-run-tabs">
-          {props.runs.map((run) => <button key={run.id} type="button" className={run.id === selectedRun?.id ? "is-selected" : ""} onClick={() => setSelectedRunId(run.id)}><span style={{ background: run.agent.workspaceMode === "read_only" ? "#8a63d2" : "#e07a3f" }}>{run.agent.name.slice(0, 1)}</span><b>{run.agent.name}</b><small>{run.purpose} · {run.status}</small></button>)}
+          {props.runs.map((run) => {
+            const presentation = runStatusPresentation(run.status);
+            const duration = runDurationText(run, props.reviewEndAt);
+            const { Icon } = presentation;
+            return (
+              <button key={run.id} type="button" className={run.id === selectedRun?.id ? "is-selected" : ""} title={`${run.agent.name} · attempt ${run.attempt} · ${presentation.label}`} onClick={() => setSelectedRunId(run.id)}>
+                <span className={`run-status-icon is-${presentation.tone}`}><Icon size={13} className={presentation.spin ? "run-status-spin" : undefined} /></span>
+                <span className="run-card-copy">
+                  <strong>{run.agent.name}</strong>
+                  <small>{runPurposeLabel(run.purpose)} · <em className={`is-${presentation.tone}`}>{presentation.label}</em>{duration ? ` · ${duration}` : ""}</small>
+                </span>
+              </button>
+            );
+          })}
         </div>
       ) : <p className="agent-control-empty">No Agent runs yet.</p>}
       {selectedRun ? (
         <div className="run-inspector">
-          <div><strong>{selectedRun.agent.name} · attempt {selectedRun.attempt}</strong><small>{runDurationLabel(selectedRun, props.reviewEndAt)}</small></div>
+          {(() => {
+            const presentation = runStatusPresentation(selectedRun.status);
+            const duration = runDurationText(selectedRun, props.reviewEndAt);
+            const { Icon } = presentation;
+            return (
+              <div className="run-inspector-meta">
+                <span className={`run-status-pill is-${presentation.tone}`}><Icon size={12} className={presentation.spin ? "run-status-spin" : undefined} />{presentation.label}</span>
+                <small>attempt {selectedRun.attempt} · {runPurposeLabel(selectedRun.purpose)}{duration ? ` · ${duration}` : ""}</small>
+              </div>
+            );
+          })()}
           {selectedRun.issue ? <p className="agent-form-issue">{selectedRun.issue}</p> : null}
           <div className="run-inspector-actions">
             {["failed", "stopped", "stale", "needs_attention"].includes(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed") ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
-            {["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(selectedRun.status) ? <button className="button-quiet" type="button" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}>Stop run</button> : null}
+            {["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(selectedRun.status) ? <button className="button-quiet is-danger" type="button" title="Stop this attempt and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={14} />Stop run</button> : null}
           </div>
         </div>
       ) : null}
@@ -248,13 +324,36 @@ function taskStatusPresentation(status: TaskRecord["status"]): { label: string; 
   return { label: "Ready", tone: "idle" };
 }
 
-function runDurationLabel(run: AgentRun, reviewEndAt: string | null): string {
-  if (!run.startedAt) return run.status.replaceAll("_", " ");
+type RunStatusTone = "working" | "success" | "danger" | "warning" | "muted";
+
+function runStatusPresentation(status: AgentRunStatus): { label: string; tone: RunStatusTone; spin: boolean; Icon: LucideIcon } {
+  switch (status) {
+    case "pending": return { label: "Pending", tone: "muted", spin: false, Icon: Hourglass };
+    case "starting": return { label: "Starting", tone: "working", spin: true, Icon: LoaderCircle };
+    case "running": return { label: "Working", tone: "working", spin: true, Icon: LoaderCircle };
+    case "checking": return { label: "Checking", tone: "working", spin: true, Icon: LoaderCircle };
+    case "needs_permission": return { label: "Needs permission", tone: "warning", spin: false, Icon: KeyRound };
+    case "needs_input": return { label: "Waiting for input", tone: "warning", spin: false, Icon: MessageCircleQuestionMark };
+    case "idle": return { label: "Idle", tone: "muted", spin: false, Icon: Clock3 };
+    case "completed": return { label: "Completed", tone: "success", spin: false, Icon: CircleCheck };
+    case "failed": return { label: "Failed", tone: "danger", spin: false, Icon: CircleX };
+    case "stopped": return { label: "Stopped", tone: "muted", spin: false, Icon: CircleStop };
+    case "stale": return { label: "Stale", tone: "warning", spin: false, Icon: TriangleAlert };
+    case "needs_attention": return { label: "Needs attention", tone: "warning", spin: false, Icon: ShieldAlert };
+  }
+}
+
+function runPurposeLabel(purpose: AgentRun["purpose"]): string {
+  if (purpose === "custom") return "Ad hoc";
+  return purpose.charAt(0).toUpperCase() + purpose.slice(1);
+}
+
+function runDurationText(run: AgentRun, reviewEndAt: string | null): string | null {
+  if (!run.startedAt) return null;
   const boundedEnd = run.completedAt ?? (["idle", "checking"].includes(run.status) ? reviewEndAt : null);
   const end = boundedEnd ? Date.parse(boundedEnd) : Date.now();
   const seconds = Math.max(0, Math.round((end - Date.parse(run.startedAt)) / 1_000));
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
-  const duration = minutes ? `${minutes}m${remainder ? ` ${remainder}s` : ""}` : `${remainder}s`;
-  return `${run.status.replaceAll("_", " ")} · ${duration}`;
+  return minutes ? `${minutes}m${remainder ? ` ${remainder}s` : ""}` : `${remainder}s`;
 }
