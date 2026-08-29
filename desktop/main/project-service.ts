@@ -208,6 +208,32 @@ export class ProjectService {
     return repo.repoRoot;
   }
 
+  async removeProject(repoId: string): Promise<void> {
+    const state = await this.loadState();
+    if (!state.repos[repoId]) throw new Error(`Unknown repository: ${repoId}`);
+    const active = Object.values(state.tasks).find((task) =>
+      task.repoId === repoId
+      && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
+    if (active) throw new Error(`Cannot remove “${state.repos[repoId].name}” while “${active.title}” is ${active.status.replaceAll("_", " ")}.`);
+    delete state.repos[repoId];
+    await this.saveState(state);
+  }
+
+  async setTaskTitle(taskId: string, title: string): Promise<TaskRecord> {
+    const trimmed = title.trim().replace(/\s+/g, " ").slice(0, 80);
+    if (!trimmed) throw new Error("Task title is required.");
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (task.status === "accepted" || task.status === "abandoned") {
+      throw new Error(`Task is ${task.status} and its title can no longer be changed.`);
+    }
+    const updated: TaskRecord = { ...task, title: trimmed, updatedAt: this.isoNow() };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
   async setTaskStatus(taskId: string, status: TaskStatus, issue: string | null = null): Promise<TaskRecord> {
     const state = await this.loadState();
     const task = state.tasks[taskId];

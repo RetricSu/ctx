@@ -1197,6 +1197,28 @@ test("blocking ctx impact prevents delivery until an explicit verify creates a r
   assert.equal((await service.getTask(ready.id)).status, "accepted");
 });
 
+test("renames a task title and refuses empty names", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Original title" });
+  const renamed = await service.setTaskTitle(task.id, "  Fix sidebar  buttons  ");
+  assert.equal(renamed.title, "Fix sidebar buttons");
+  assert.equal((await service.getTask(task.id)).title, "Fix sidebar buttons");
+  await assert.rejects(() => service.setTaskTitle(task.id, "   "), /Task title is required/);
+});
+
+test("removes a saved project from the sidebar without deleting the repo", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  await service.createTask({ repoId: preflight.repoId, title: "Keep the worktree" });
+  await service.removeProject(preflight.repoId);
+  assert.equal((await service.listProjects()).length, 0);
+  assert.equal((await service.listTasks()).length, 1);
+  assert.equal(fs.existsSync(repo), true);
+});
+
 function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, {
     cwd: repo,
