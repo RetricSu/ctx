@@ -8,6 +8,7 @@ import type {
   AgentWorkspaceMode,
   TaskAccessMode,
   TaskPermissionRequest,
+  TaskQuestionRequest,
 } from "../shared/ipc.js";
 
 export type AgentRuntimeMode = "candidate" | "implementation" | "review" | "test";
@@ -28,7 +29,9 @@ export type AgentRuntimeEvent =
       detail?: string;
     }
   | { kind: "permission"; request: TaskPermissionRequest }
+  | { kind: "question"; request: TaskQuestionRequest }
   | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
+  | { kind: "question-replied"; sessionId: string; requestId: string; answers: Record<string, string[]>; rejected?: boolean }
   | { kind: "session-status"; sessionId: string; status: string }
   | { kind: "idle"; sessionId: string }
   | { kind: "error"; sessionId?: string; message: string }
@@ -69,6 +72,21 @@ export interface AgentRuntimeService {
     requestId: string,
     reply: AgentRuntimePermissionReply,
   ): Promise<boolean>;
+  respondQuestion?(
+    sessionId: string,
+    requestId: string,
+    answers: Record<string, string[]>,
+    reject?: boolean,
+  ): Promise<boolean>;
+  /** Inject a follow-up into the active turn, interrupting its current work. */
+  steer?(
+    sessionId: string,
+    prompt: string,
+    attachments?: ImageAttachmentInput[],
+    model?: RuntimeModelRef,
+  ): Promise<boolean>;
+  /** Rejoin a persisted conversation after the runtime process is restarted. */
+  resumeSession?(sessionId: string): Promise<void>;
   abort(sessionId: string): Promise<boolean>;
   stop(): Promise<void>;
 }
@@ -76,6 +94,7 @@ export interface AgentRuntimeService {
 export interface AgentRuntimeFactory {
   inspectAll(): Promise<RuntimeInventory>;
   createService(target: RuntimeTarget): AgentRuntimeService;
+  supportsConversationResume?(target: RuntimeTarget): boolean;
 }
 
 export class RuntimeStructuredOutputError extends Error {}

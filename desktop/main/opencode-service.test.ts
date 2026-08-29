@@ -44,6 +44,7 @@ class FakeClient implements OpenCodeClientPort {
   textPrompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef }> = [];
   structuredPrompts: Array<{ sessionId: string; prompt: string; schema: Record<string, unknown>; system?: string; model?: OpenCodeModelRef }> = [];
   replies: Array<{ requestId: string; reply: string }> = [];
+  questionReplies: Array<{ requestId: string; answers: string[][]; protocol?: "legacy" | "v2" }> = [];
   aborts: string[] = [];
 
   constructor(private readonly events: unknown[] = [], private readonly closeAfterEvents = false) {}
@@ -96,6 +97,16 @@ class FakeClient implements OpenCodeClientPort {
 
   async replyPermission(requestId: string, reply: "once" | "reject"): Promise<boolean> {
     this.replies.push({ requestId, reply });
+    return true;
+  }
+
+  async replyQuestion(requestId: string, answers: string[][], _sessionId?: string, protocol?: "legacy" | "v2"): Promise<boolean> {
+    this.questionReplies.push({ requestId, answers, ...(protocol ? { protocol } : {}) });
+    return true;
+  }
+
+  async rejectQuestion(requestId: string, _sessionId?: string, protocol?: "legacy" | "v2"): Promise<boolean> {
+    this.questionReplies.push({ requestId, answers: [], ...(protocol ? { protocol } : {}) });
     return true;
   }
 
@@ -427,6 +438,49 @@ test("normalizes v2 text, tool, permission, reply, and idle events", async () =>
       { kind: "idle", sessionId: "s1" },
     ],
   );
+
+  await service.stop();
+});
+
+test("parses question.asked events and replies through the pending request", async () => {
+  const { service, client, emitted } = createHarness([
+    {
+      type: "question.v2.asked",
+      data: {
+        requestID: "q1",
+        sessionID: "s1",
+        questions: [{
+          id: "runtime",
+          header: "Runtime",
+          question: "Which runtime should this use?",
+          options: [{ label: "OpenCode", description: "Use OpenCode" }],
+        }],
+      },
+    },
+  ]);
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    emitted.filter((event) => event.kind === "question"),
+    [{
+      kind: "question",
+      request: {
+        requestId: "q1",
+        sessionId: "s1",
+        questions: [{
+          id: "runtime",
+          header: "Runtime",
+          question: "Which runtime should this use?",
+          options: [{ label: "OpenCode", description: "Use OpenCode" }],
+        }],
+        protocol: "v2",
+      },
+    }],
+  );
+  assert.equal(await service.respondQuestion("s1", "q1", { runtime: ["OpenCode"] }), true);
+  assert.deepEqual(client.questionReplies, [{ requestId: "q1", answers: [["OpenCode"]], protocol: "v2" }]);
 
   await service.stop();
 });

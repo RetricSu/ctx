@@ -12,6 +12,8 @@ import type {
   RuntimeModelRef,
   RuntimeTarget,
   TaskPermissionRequest,
+  TaskQuestion,
+  TaskQuestionRequest,
 } from "../shared/ipc.js";
 import {
   RuntimeStructuredOutputError,
@@ -56,6 +58,12 @@ interface PendingApproval {
   params: Record<string, unknown>;
 }
 
+interface PendingQuestion {
+  rpcId: number | string;
+  sessionId: string;
+  questions: TaskQuestion[];
+}
+
 interface SynchronousTurn {
   sessionId: string;
   text: string;
@@ -88,6 +96,7 @@ export class CodexCliService implements AgentRuntimeService {
   private readonly listeners = new Set<(event: AgentRuntimeEvent) => void>();
   private readonly pending = new Map<number, PendingRequest>();
   private readonly approvals = new Map<string, PendingApproval>();
+  private readonly questions = new Map<string, PendingQuestion>();
   private readonly synchronousTurns = new Map<string, SynchronousTurn>();
   private readonly activeTurns = new Map<string, string>();
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -184,6 +193,24 @@ export class CodexCliService implements AgentRuntimeService {
     return sessionId;
   }
 
+  async resumeSession(sessionId: string): Promise<void> {
+    const options = this.requireStartOptions();
+    const config = mergeTargetConfig(this.profileConfig, options.target);
+    const access = codexAccess(options);
+    const model = options.target.model;
+    await this.request("thread/resume", {
+      threadId: sessionId,
+      cwd: options.cwd,
+      runtimeWorkspaceRoots: [options.cwd],
+      approvalPolicy: access.approvalPolicy,
+      approvalsReviewer: access.approvalsReviewer,
+      sandbox: access.sandbox,
+      config,
+      ...(model ? { model: model.modelId } : {}),
+      ...(model?.providerId ? { modelProvider: model.providerId } : {}),
+    });
+  }
+
   async listModels(): Promise<RuntimeModelCatalog> {
     const options = this.requireStartOptions();
     const response = await this.request("model/list", { limit: 100, includeHidden: false }) as {
@@ -276,6 +303,42 @@ export class CodexCliService implements AgentRuntimeService {
     return true;
   }
 
+  async respondQuestion(
+    sessionId: string,
+    requestId: string,
+    answers: Record<string, string[]>,
+    reject = false,
+  ): Promise<boolean> {
+    const question = this.questions.get(requestId);
+    if (!question || question.sessionId !== sessionId) return false;
+    this.questions.delete(requestId);
+    const response = reject
+      ? { answers: Object.fromEntries(question.questions.map((item) => [item.id, { answers: [] }])) }
+      : { answers: Object.fromEntries(question.questions.map((item) => [item.id, { answers: answers[item.id] ?? [] }])) };
+    this.write({ id: question.rpcId, result: response });
+    this.emit({ kind: "question-replied", sessionId, requestId, answers, ...(reject ? { rejected: true } : {}) });
+    return true;
+  }
+
+  async steer(
+    sessionId: string,
+    prompt: string,
+    attachments: ImageAttachmentInput[] = [],
+    model?: RuntimeModelRef,
+  ): Promise<boolean> {
+    const turnId = this.activeTurns.get(sessionId);
+    if (!turnId) return false;
+    await this.request("turn/steer", {
+      threadId: sessionId,
+      expectedTurnId: turnId,
+      input: [
+        { type: "text", text: prompt, text_elements: [] },
+        ...attachments.map((attachment) => ({ type: "image", url: imageDataUrl(attachment) })),
+      ],
+    });
+    return true;
+  }
+
   async abort(sessionId: string): Promise<boolean> {
     const turnId = this.activeTurns.get(sessionId);
     if (!turnId) return false;
@@ -301,6 +364,7 @@ export class CodexCliService implements AgentRuntimeService {
     this.synchronousTurns.clear();
     this.activeTurns.clear();
     this.approvals.clear();
+    this.questions.clear();
     if (child && child.exitCode === null && child.signalCode === null) {
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
       child.kill("SIGTERM");
@@ -434,8 +498,22 @@ export class CodexCliService implements AgentRuntimeService {
       return;
     }
     if (request.method === "item/tool/requestUserInput") {
-      this.write({ id: request.id, result: { answers: {} } });
-      this.emit({ kind: "error", sessionId, message: "Codex requested structured user input. Send the answer as a normal follow-up." });
+      const requestId = `codex:${String(request.id)}`;
+      const questions = Array.isArray(params.questions)
+        ? params.questions.flatMap((value, index) => normalizeCodexQuestion(value, index))
+        : [];
+      if (!questions.length) {
+        this.write({ id: request.id, result: { answers: {} } });
+        this.emit({ kind: "error", sessionId, message: "Codex requested an invalid user-input question." });
+        return;
+      }
+      this.questions.set(requestId, { rpcId: request.id, sessionId, questions });
+      const questionRequest: TaskQuestionRequest = {
+        requestId,
+        sessionId,
+        questions,
+      };
+      this.emit({ kind: "question", request: questionRequest });
       return;
     }
     this.write({ id: request.id, error: { code: -32601, message: `Ctx does not implement ${request.method}.` } });
@@ -512,6 +590,7 @@ export class CodexCliService implements AgentRuntimeService {
     this.synchronousTurns.clear();
     this.activeTurns.clear();
     this.approvals.clear();
+    this.questions.clear();
     this.emit({ kind: "server", status: "crashed", detail: full });
   }
 
@@ -705,6 +784,24 @@ function approvalResponse(approval: PendingApproval, reply: AgentRuntimePermissi
     };
   }
   return { decision: reply === "once" ? "accept" : "decline" };
+}
+
+function normalizeCodexQuestion(value: unknown, index: number): TaskQuestion[] {
+  if (!isRecord(value) || typeof value.question !== "string" || !value.question.trim()) return [];
+  const options = Array.isArray(value.options)
+    ? value.options.flatMap((option) => {
+      if (!isRecord(option) || typeof option.label !== "string") return [];
+      return [{ label: option.label, description: stringValue(option.description) ?? "" }];
+    })
+    : [];
+  return [{
+    id: stringValue(value.id) ?? `question-${index + 1}`,
+    header: stringValue(value.header) ?? `Question ${index + 1}`,
+    question: value.question.trim(),
+    options,
+    ...(typeof value.isOther === "boolean" ? { isOther: value.isOther, custom: value.isOther } : {}),
+    ...(typeof value.isSecret === "boolean" ? { isSecret: value.isSecret } : {}),
+  }];
 }
 
 function runtimeTool(item: Record<string, unknown>, completed: boolean): {

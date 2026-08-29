@@ -32,6 +32,7 @@ import type {
   TaskConversationState,
   TaskFollowupInput,
   TaskPermissionResponseInput,
+  TaskQuestionResponseInput,
   TaskRecord,
   TaskRunEvent,
   TaskRunResult,
@@ -338,6 +339,14 @@ export class TaskRunService {
   async sendFollowup(input: TaskFollowupInput): Promise<void> {
     const message = input.message.trim();
     const attachments = input.attachments ?? [];
+    if (input.interrupt) {
+      const active = this.requireActive(input.taskId);
+      if (!input.messageId) throw new Error("An interrupting follow-up must identify a queued message.");
+      if (message || attachments.length) throw new Error("An interrupting follow-up cannot replace the queued message content.");
+      const sent = await this.interruptPendingFollowup(active, input.messageId);
+      if (!sent) throw new Error("The queued follow-up could not be sent as an interruption.");
+      return;
+    }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
     const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
     if (!this.active) {
@@ -350,7 +359,9 @@ export class TaskRunService {
       const fingerprint = await this.projectService.getWorktreeFingerprint(task.id);
       const run = await this.workflowService.createAgentRun({ taskId: task.id, workflowRunId: null, stepId: null, purpose: "implement", prepared, inputFingerprint: fingerprint });
       const currentBriefingHash = await this.currentBriefingHash(task.id);
-      const continuity = this.evaluateContinuity(task, prepared.runtimeTarget.runtimeId, currentBriefingHash);
+      const canResume = this.runtimeFactory.supportsConversationResume?.(prepared.runtimeTarget)
+        ?? prepared.runtimeTarget.runtimeId !== "codex";
+      const continuity = this.evaluateContinuity(task, prepared.runtimeTarget.runtimeId, currentBriefingHash, canResume);
       const messages: QueuedFollowup[] = [...(task.conversationOutbox ?? []).map((entry) => ({ id: entry.id, message: entry.message, attachments: [] })), followup];
       let strandedAfterResume: QueuedFollowup[] = [];
       if (continuity.mode === "resume" && task.conversation) {
@@ -386,6 +397,7 @@ export class TaskRunService {
             message: queued.message,
             attachments: attachmentMetadata(queued.attachments),
             status: "queued",
+            source: "followup",
           });
         }
         await this.projectService.setTaskConversationOutbox(run.taskId, []);
@@ -402,6 +414,7 @@ export class TaskRunService {
       message,
       attachments: attachmentMetadata(attachments),
       status: "queued",
+      source: "followup",
     });
     if (active.sessionIdle && !active.idleHandling) await this.dispatchNextFollowup(active);
   }
@@ -434,6 +447,20 @@ export class TaskRunService {
     return result;
   }
 
+  async respondQuestion(input: TaskQuestionResponseInput): Promise<boolean> {
+    const active = this.requireActive(input.taskId);
+    if (active.runId !== input.runId) throw new Error("Question response does not match the active Agent Run.");
+    if (active.sessionId !== input.sessionId) throw new Error("Question response does not match the active task session.");
+    const respond = active.service.respondQuestion;
+    if (!respond) return false;
+    const result = await respond.call(active.service, input.sessionId, input.requestId, input.answers, input.reject === true);
+    if (result) {
+      active.sessionIdle = false;
+      await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null });
+    }
+    return result;
+  }
+
   async runDeliveryReview(taskId: string): Promise<DeliveryReview> {
     const active = this.active;
     if (active) {
@@ -442,7 +469,7 @@ export class TaskRunService {
       return this.reviewActiveRun(active);
     }
     const task = await this.projectService.getTask(taskId);
-    if (["running", "needs_permission", "checking"].includes(task.status)) throw new Error(`Task is ${task.status}; delivery review must be owned by the active Agent session.`);
+    if (["running", "needs_permission", "needs_input", "checking"].includes(task.status)) throw new Error(`Task is ${task.status}; delivery review must be owned by the active Agent session.`);
     return this.projectService.runDeliveryReview(taskId);
   }
 
@@ -565,6 +592,18 @@ export class TaskRunService {
           message: visibleFollowup.message,
           attachments: attachmentMetadata(visibleFollowup.attachments),
           status: "sent",
+          source: "followup",
+        });
+      }
+      if (run.workflowRunId === null && run.purpose === "implement" && initialAttachments.length > 0) {
+        await this.recordAndEmit(active, {
+          taskId: run.taskId,
+          kind: "followup",
+          messageId: `initial_${run.id}`,
+          message: prepared.task.title,
+          attachments: attachmentMetadata(initialAttachments),
+          status: "sent",
+          source: "initial",
         });
       }
       await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined, initialAttachments);
@@ -603,6 +642,7 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
       await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "permission", payload: { request: event.request } });
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
+      await this.projectService.setTaskStatus(active.taskId, "needs_permission");
       this.emit({ ...identity, kind: "permission", request: event.request });
       return;
     }
@@ -613,8 +653,38 @@ export class TaskRunService {
       await this.recordAndEmit(active, { ...identity, kind: "permission-replied", sessionId: event.sessionId, requestId: event.requestId, reply: event.reply });
       return;
     }
+    if (event.kind === "question") {
+      if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
+      active.sessionIdle = false;
+      await this.workflowService.updateAgentRun(active.runId, { status: "needs_input" });
+      await this.projectService.setTaskStatus(active.taskId, "needs_input");
+      await this.recordAndEmit(active, { ...identity, kind: "question", request: event.request });
+      return;
+    }
+    if (event.kind === "question-replied") {
+      if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      active.sessionIdle = false;
+      await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null });
+      await this.projectService.setTaskStatus(active.taskId, "running");
+      await this.recordAndEmit(active, {
+        ...identity,
+        kind: "question-replied",
+        sessionId: event.sessionId,
+        requestId: event.requestId,
+        answers: event.answers,
+        ...(event.rejected !== undefined ? { rejected: event.rejected } : {}),
+      });
+      return;
+    }
     if (event.kind === "idle") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      // Interrupting a turn can produce an idle notification for the aborted
+      // turn before the replacement prompt is admitted. Do not run delivery
+      // review or complete the task while the replacement is being sent.
+      if (active.sendingFollowup) {
+        active.sessionIdle = true;
+        return;
+      }
       if (active.idleHandling) return;
       active.sessionIdle = true;
       active.idleHandling = true;
@@ -689,6 +759,53 @@ export class TaskRunService {
         followup.attachments,
       );
       return true;
+    } finally {
+      active.sendingFollowup = false;
+    }
+  }
+
+  private async interruptPendingFollowup(active: ActiveRun, messageId: string): Promise<boolean> {
+    if (this.active !== active || !active.sessionId || active.sendingFollowup) return false;
+    const steer = active.service.steer;
+    if (!steer) return false;
+    const index = active.pendingFollowups.findIndex((followup) => followup.id === messageId);
+    if (index < 0) return false;
+    const [followup] = active.pendingFollowups.splice(index, 1);
+    if (!followup) return false;
+    active.sendingFollowup = true;
+    active.sessionIdle = false;
+    try {
+      await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null, completedAt: null });
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "followup",
+        messageId: followup.id,
+        message: followup.message,
+        attachments: attachmentMetadata(followup.attachments),
+        status: "sent",
+        source: "followup",
+      });
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "status",
+        status: "running",
+        message: "Follow-up sent as an interruption.",
+      });
+      const sent = await steer.call(active.service, active.sessionId, followup.message || "Review the attached image and continue the task.", followup.attachments, active.target.model ?? undefined);
+      if (!sent) throw new Error("The Agent runtime did not accept the interruption.");
+      return true;
+    } catch (error) {
+      active.pendingFollowups.unshift(followup);
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "followup",
+        messageId: followup.id,
+        message: followup.message,
+        attachments: attachmentMetadata(followup.attachments),
+        status: "queued",
+        source: "followup",
+      }).catch(() => undefined);
+      throw error;
     } finally {
       active.sendingFollowup = false;
     }
@@ -887,9 +1004,10 @@ export class TaskRunService {
     task: TaskRecord,
     runtimeId: string,
     currentBriefingHash: string,
+    canResume = true,
   ): { mode: "resume" } | { mode: "fresh"; reason: "first-run" | "codex-no-resume" | "runtime-changed" | "briefing-changed" } {
     if (!task.conversation) return { mode: "fresh", reason: "first-run" };
-    if (runtimeId === "codex") return { mode: "fresh", reason: "codex-no-resume" };
+    if (!canResume) return { mode: "fresh", reason: "codex-no-resume" };
     if (task.conversation.runtimeId !== runtimeId) return { mode: "fresh", reason: "runtime-changed" };
     if (task.conversation.briefingHash !== currentBriefingHash) return { mode: "fresh", reason: "briefing-changed" };
     return { mode: "resume" };
@@ -936,6 +1054,7 @@ export class TaskRunService {
         workspaceMode: run.agent.workspaceMode,
         target: run.runtimeTarget,
       });
+      if (service.resumeSession) await service.resumeSession(conversation.sessionId);
       active.sessionId = conversation.sessionId;
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId: conversation.sessionId });
       const task = await this.projectService.getTask(run.taskId);
@@ -1154,9 +1273,17 @@ function eventPayload(event: TaskRunEvent): Record<string, unknown> {
     message: event.message,
     attachments: event.attachments,
     status: event.status,
+    source: event.source,
   };
   if (event.kind === "permission") return { request: event.request };
   if (event.kind === "permission-replied") return { sessionId: event.sessionId, requestId: event.requestId, reply: event.reply };
+  if (event.kind === "question") return { request: event.request };
+  if (event.kind === "question-replied") return {
+    sessionId: event.sessionId,
+    requestId: event.requestId,
+    answers: event.answers,
+    rejected: event.rejected,
+  };
   if (event.kind === "error") return { sessionId: event.sessionId, message: event.message };
   return {};
 }

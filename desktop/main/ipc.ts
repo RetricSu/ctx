@@ -24,6 +24,7 @@ import {
   type SynthesizeSpeechInput,
   type TaskFollowupInput,
   type TaskPermissionResponseInput,
+  type TaskQuestionResponseInput,
   type TaskRunInput,
   type TranscribeSpeechInput,
   type UpdateTaskRuntimeTargetInput,
@@ -396,6 +397,11 @@ export function registerDesktopIpc(
     return runService.respondPermission(assertTaskPermissionResponseInput(input));
   });
 
+  ipcMain.handle(DESKTOP_IPC.respondTaskQuestion, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.respondQuestion(assertTaskQuestionResponseInput(input));
+  });
+
   ipcMain.handle(DESKTOP_IPC.runDeliveryReview, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
@@ -713,10 +719,19 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
   assertString(input.taskId, "taskId");
   if (typeof input.message !== "string") throw new Error("message must be text.");
   const attachments = assertImageAttachments(input.attachments);
-  if (!input.message.trim() && attachments.length === 0) {
+  const messageId = input.messageId === undefined ? null : (assertString(input.messageId, "messageId"), input.messageId);
+  const interrupt = input.interrupt === true;
+  if (input.interrupt !== undefined && typeof input.interrupt !== "boolean") throw new Error("interrupt must be a boolean.");
+  if (!input.message.trim() && attachments.length === 0 && !(interrupt && messageId)) {
     throw new Error("A follow-up message or image attachment is required.");
   }
-  return { taskId: input.taskId, message: input.message, ...(attachments.length ? { attachments } : {}) };
+  return {
+    taskId: input.taskId,
+    message: input.message,
+    ...(attachments.length ? { attachments } : {}),
+    ...(messageId ? { messageId } : {}),
+    ...(interrupt ? { interrupt: true } : {}),
+  };
 }
 
 function assertTaskRunInput(value: unknown): TaskRunInput {
@@ -929,6 +944,29 @@ function assertTaskPermissionResponseInput(value: unknown): TaskPermissionRespon
     requestId: input.requestId,
     reply: input.reply,
   };
+}
+
+function assertTaskQuestionResponseInput(value: unknown): TaskQuestionResponseInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Question response input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  assertString(input.runId, "runId");
+  assertString(input.sessionId, "sessionId");
+  assertString(input.requestId, "requestId");
+  if (typeof input.answers !== "object" || input.answers === null || Array.isArray(input.answers)) {
+    throw new Error("answers must be an object.");
+  }
+  const answers = Object.fromEntries(Object.entries(input.answers).map(([questionId, value]) => {
+    if (!/^[a-zA-Z0-9._-]{1,120}$/.test(questionId)) throw new Error("answers contains an invalid question id.");
+    if (!Array.isArray(value) || value.length > 20 || value.some((answer) => typeof answer !== "string" || answer.length > 2_000)) {
+      throw new Error(`answers.${questionId} must be up to 20 text choices.`);
+    }
+    return [questionId, value.map((answer) => answer.trim())];
+  }));
+  if (input.reject !== undefined && typeof input.reject !== "boolean") throw new Error("reject must be a boolean.");
+  return { taskId: input.taskId, runId: input.runId, sessionId: input.sessionId, requestId: input.requestId, answers, ...(input.reject === true ? { reject: true } : {}) };
 }
 
 function assertVerifyImpactedClaimInput(value: unknown): VerifyImpactedClaimInput {

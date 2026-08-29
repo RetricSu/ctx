@@ -18,6 +18,7 @@ import {
   type RuntimeModelRef,
   type RuntimeTarget,
   type RuntimeInspection,
+  type TaskQuestionRequest,
 } from "../shared/ipc.js";
 import type { TaskAccessMode } from "../shared/ipc.js";
 import {
@@ -77,6 +78,8 @@ export interface OpenCodeClientPort {
   promptText(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<string>;
   promptStructured(sessionId: string, prompt: string, schema: Record<string, unknown>, system?: string, model?: OpenCodeModelRef): Promise<unknown>;
   replyPermission(requestId: string, reply: PermissionReply): Promise<boolean>;
+  replyQuestion?(requestId: string, answers: string[][], sessionId?: string, protocol?: "legacy" | "v2"): Promise<boolean>;
+  rejectQuestion?(requestId: string, sessionId?: string, protocol?: "legacy" | "v2"): Promise<boolean>;
   abort(sessionId: string): Promise<boolean>;
   dispose(): Promise<boolean>;
 }
@@ -148,6 +151,7 @@ export class OpenCodeService implements AgentRuntimeService {
   private stopPromise: Promise<void> | null = null;
   private cleanupPromise: Promise<void> | null = null;
   private stopping = false;
+  private readonly pendingQuestions = new Map<string, TaskQuestionRequest>();
   private _status: ServiceStatus = "stopped";
 
   constructor(options: OpenCodeServiceOptions = {}) {
@@ -345,6 +349,40 @@ export class OpenCodeService implements AgentRuntimeService {
     return this.requireClient().replyPermission(requestId, reply);
   }
 
+  async respondQuestion(
+    sessionId: string,
+    requestId: string,
+    answers: Record<string, string[]>,
+    reject = false,
+  ): Promise<boolean> {
+    const request = this.pendingQuestions.get(requestId);
+    if (!request || request.sessionId !== sessionId) return false;
+    const client = this.requireClient();
+    const result = reject
+      ? client.rejectQuestion?.(requestId, sessionId, request.protocol)
+      : client.replyQuestion?.(requestId, request.questions.map((question) => answers[question.id] ?? []), sessionId, request.protocol);
+    if (!result) return false;
+    const accepted = await result;
+    if (accepted) {
+      this.pendingQuestions.delete(requestId);
+      this.emit({ kind: "question-replied", sessionId, requestId, answers, ...(reject ? { rejected: true } : {}) });
+    }
+    return accepted;
+  }
+
+  async steer(
+    sessionId: string,
+    prompt: string,
+    attachments: ImageAttachmentInput[] = [],
+    model?: RuntimeModelRef,
+  ): Promise<boolean> {
+    // OpenCode has no separate steer endpoint. Abort the current turn, then
+    // submit the replacement to the same session.
+    await this.abort(sessionId);
+    await this.requireClient().promptAsync(sessionId, prompt, undefined, asOpenCodeModel(model), attachments);
+    return true;
+  }
+
   async abort(sessionId: string): Promise<boolean> {
     return this.requireClient().abort(sessionId);
   }
@@ -357,6 +395,7 @@ export class OpenCodeService implements AgentRuntimeService {
     this.stopping = true;
     this.setStatus("stopping");
     const stopPromise = this.cleanupResources().finally(() => {
+      this.pendingQuestions.clear();
       this.stopping = false;
       this.setStatus("stopped");
       if (this.stopPromise === stopPromise) this.stopPromise = null;
@@ -484,6 +523,7 @@ export class OpenCodeService implements AgentRuntimeService {
       for await (const sdkEvent of stream) {
         if (signal.aborted) break;
         for (const event of normalizeSdkEvent(sdkEvent, eventState)) {
+          if (event.kind === "question") this.pendingQuestions.set(event.request.requestId, event.request);
           this.emit(event);
         }
       }
@@ -743,6 +783,26 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
       );
       return result.data;
     },
+    async replyQuestion(requestId, answers, sessionId, protocol) {
+      if (protocol === "v2" && sessionId) {
+        const result = await client.v2.session.question.reply({
+          sessionID: sessionId,
+          requestID: requestId,
+          questionV2Reply: { answers },
+        }, { throwOnError: true });
+        return result.data === undefined || result.data === true;
+      }
+      const result = await client.question.reply({ requestID: requestId, answers }, { throwOnError: true });
+      return result.data === true;
+    },
+    async rejectQuestion(requestId, sessionId, protocol) {
+      if (protocol === "v2" && sessionId) {
+        const result = await client.v2.session.question.reject({ sessionID: sessionId, requestID: requestId }, { throwOnError: true });
+        return result.data === undefined || result.data === true;
+      }
+      const result = await client.question.reject({ requestID: requestId }, { throwOnError: true });
+      return result.data === true;
+    },
     async abort(sessionId) {
       const result = await client.session.abort(
         { sessionID: sessionId },
@@ -920,6 +980,21 @@ function normalizeSdkEvent(input: unknown, state: SdkEventState): OpenCodeServic
     }
   }
 
+  if ((type === "question.asked" || type === "question.v2.asked") && sessionId) {
+    const requestId = stringValue(properties.requestID) ?? stringValue(properties.id);
+    const rawQuestions = Array.isArray(properties.questions) ? properties.questions : [];
+    if (!requestId || rawQuestions.length === 0) return [{ kind: "raw", type, sessionId }];
+    return [{
+      kind: "question",
+      request: {
+        requestId,
+        sessionId,
+        questions: rawQuestions.flatMap((value, index) => normalizeQuestion(value, index)),
+        protocol: type === "question.v2.asked" ? "v2" : "legacy",
+      },
+    }];
+  }
+
   if (type === "permission.asked" || type === "permission.updated" || type === "permission.v2.asked") {
     const requestId = stringValue(properties.requestID) ?? stringValue(properties.id);
     if (!requestId || !sessionId) return [{ kind: "raw", type, ...(sessionId ? { sessionId } : {}) }];
@@ -973,6 +1048,26 @@ function normalizeSdkEvent(input: unknown, state: SdkEventState): OpenCodeServic
 
 function toolStatus(value: unknown): "pending" | "running" | "completed" | "error" {
   return value === "running" || value === "completed" || value === "error" ? value : "pending";
+}
+
+function normalizeQuestion(value: unknown, index: number): TaskQuestionRequest["questions"][number][] {
+  if (!isRecord(value)) return [];
+  const question = stringValue(value.question);
+  if (!question) return [];
+  const options = Array.isArray(value.options)
+    ? value.options.flatMap((option) => {
+      if (!isRecord(option) || typeof option.label !== "string") return [];
+      return [{ label: option.label, description: stringValue(option.description) ?? "" }];
+    })
+    : [];
+  return [{
+    id: stringValue(value.id) ?? `question-${index + 1}`,
+    header: stringValue(value.header) ?? `Question ${index + 1}`,
+    question,
+    options,
+    ...(typeof value.multiple === "boolean" ? { multiple: value.multiple } : {}),
+    ...(typeof value.custom === "boolean" ? { custom: value.custom, isOther: value.custom } : {}),
+  }];
 }
 
 function toolEventDetail(value: Record<string, unknown>): string | undefined {

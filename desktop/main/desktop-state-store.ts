@@ -480,7 +480,7 @@ function isAgentRun(value: unknown): value is AgentRun {
     && isRecord(value.agent)
     && isRuntimeTarget(value.runtimeTarget)
     && isTaskAccessMode(value.effectiveAccessMode)
-    && ["pending", "starting", "running", "needs_permission", "idle", "checking", "completed", "failed", "stopped", "stale", "needs_attention"].includes(String(value.status))
+    && ["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking", "completed", "failed", "stopped", "stale", "needs_attention"].includes(String(value.status))
     && (value.sessionId === null || typeof value.sessionId === "string")
     && typeof value.baseHead === "string"
     && typeof value.inputFingerprint === "string"

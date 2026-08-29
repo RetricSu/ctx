@@ -168,6 +168,15 @@ test("permission, stop, and follow-up remain part of the conversation loop", () 
   assert.match(composerSource, /showStop \? props\.onStop : props\.onSubmit/);
 });
 
+test("question cards, queued send-now, and first-message attachments are part of the conversation", () => {
+  assert.match(appSource, /api\.respondTaskQuestion/);
+  assert.match(appSource, /<QuestionPrompt/);
+  assert.match(appSource, /Send now/);
+  assert.match(appSource, /source === "initial"/);
+  assert.match(appSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>/);
+  assert.match(conversationSource, /Agent has a question/);
+});
+
 test("restart-mode typed messages go through sendTaskFollowup, not runTask", () => {
   assert.match(appSource, /"ready_to_run", "needs_attention".*\.includes\(selectedTask\.status\)/);
   assert.match(appSource, /const sendFollowup = useCallback\(async \(\) => \{[\s\S]{0,260}if \(!canSendFollowup\) return;/);

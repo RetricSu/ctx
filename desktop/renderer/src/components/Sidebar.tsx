@@ -34,7 +34,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const availableRuntimes = props.runtime.inspection?.runtimes.filter((runtime) => runtime.compatible) ?? [];
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
   const defaultAgent = props.agents.find((agent) => agent.id === props.defaultAgentId) ?? activeAgents[0] ?? null;
-  const activeRuns = props.tasks.filter((task) => ["running", "needs_permission", "checking"].includes(task.status)).length;
+  const activeRuns = props.tasks.filter((task) => ["running", "needs_permission", "needs_input", "checking"].includes(task.status)).length;
   const waitingRuns = props.tasks.filter((task) => task.status === "delivery_review").length;
 
   return (

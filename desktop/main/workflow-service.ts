@@ -416,7 +416,7 @@ export class WorkflowService {
       const agentRuns: AgentRun[] = [];
       const workflowIds = new Set<string>();
       for (const run of Object.values(state.agentRuns)) {
-        if (!["starting", "running", "needs_permission", "checking"].includes(run.status)) continue;
+        if (!["starting", "running", "needs_permission", "needs_input", "checking"].includes(run.status)) continue;
         const updated: AgentRun = {
           ...run,
           status: "needs_attention",
@@ -523,6 +523,7 @@ export function aggregateTaskStatus(
   if (task.status === "accepted" || task.status === "abandoned") return { status: task.status, issue: task.issue };
   const latest = [...runs].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
   if (latest?.status === "needs_permission") return { status: "needs_permission", issue: latest.issue };
+  if (latest?.status === "needs_input") return { status: "needs_input", issue: latest.issue };
   if (latest && ["pending", "starting", "running"].includes(latest.status)) return { status: "running", issue: null };
   if (latest?.status === "checking") return { status: "checking", issue: null };
   if (workflow?.status === "waiting_human") return { status: "delivery_review", issue: workflow.issue };

@@ -1,4 +1,4 @@
-import type { ImageAttachmentMetadata, RunEventRecord, TaskPermissionRequest, TaskRunEvent, TaskStatus } from "../../shared/ipc.js";
+import type { ImageAttachmentMetadata, RunEventRecord, TaskPermissionRequest, TaskQuestionRequest, TaskRunEvent, TaskStatus } from "../../shared/ipc.js";
 
 export type TaskTimelineItem =
   | { id: string; kind: "local"; taskId: string; text: string; createdAt: string; updatedAt: string }
@@ -125,6 +125,7 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
       message: payload.message,
       status: payload.status,
       ...(isImageAttachments(payload.attachments) ? { attachments: payload.attachments } : {}),
+      ...(payload.source === "initial" || payload.source === "followup" ? { source: payload.source } : {}),
     };
   }
   if (record.kind === "permission" && isPermissionRequest(payload.request)) {
@@ -132,6 +133,19 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
   }
   if (record.kind === "permission-replied" && typeof payload.sessionId === "string" && typeof payload.requestId === "string" && typeof payload.reply === "string") {
     return { ...base, kind: "permission-replied", sessionId: payload.sessionId, requestId: payload.requestId, reply: payload.reply };
+  }
+  if (record.kind === "question" && isQuestionRequest(payload.request)) {
+    return { ...base, kind: "question", request: payload.request };
+  }
+  if (record.kind === "question-replied" && typeof payload.sessionId === "string" && typeof payload.requestId === "string" && isAnswerMap(payload.answers)) {
+    return {
+      ...base,
+      kind: "question-replied",
+      sessionId: payload.sessionId,
+      requestId: payload.requestId,
+      answers: payload.answers,
+      ...(payload.rejected === true ? { rejected: true } : {}),
+    };
   }
   if (record.kind === "error" && typeof payload.message === "string") {
     return { ...base, kind: "error", sessionId: typeof payload.sessionId === "string" ? payload.sessionId : null, message: payload.message };
@@ -148,6 +162,7 @@ function isTaskStatus(value: unknown): value is TaskStatus {
     || value === "ready_to_run"
     || value === "running"
     || value === "needs_permission"
+    || value === "needs_input"
     || value === "needs_attention"
     || value === "checking"
     || value === "delivery_review"
@@ -176,6 +191,23 @@ function isPermissionRequest(value: unknown): value is TaskPermissionRequest {
     && typeof request.metadata === "object"
     && request.metadata !== null
     && !Array.isArray(request.metadata);
+}
+
+function isQuestionRequest(value: unknown): value is TaskQuestionRequest {
+  if (!isRecord(value) || typeof value.requestId !== "string" || typeof value.sessionId !== "string" || !Array.isArray(value.questions)) return false;
+  return value.questions.every((question) => {
+    if (!isRecord(question) || typeof question.id !== "string" || typeof question.header !== "string" || typeof question.question !== "string" || !Array.isArray(question.options)) return false;
+    return question.options.every((option) => isRecord(option) && typeof option.label === "string" && typeof option.description === "string");
+  });
+}
+
+function isAnswerMap(value: unknown): value is Record<string, string[]> {
+  if (!isRecord(value)) return false;
+  return Object.values(value).every((answers) => Array.isArray(answers) && answers.every((answer) => typeof answer === "string"));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function mergeToolDetail(previous?: string | null, next?: string | null): string | null | undefined {

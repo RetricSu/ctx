@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { initializeProject } from "../../src/core.js";
-import type { DeliveryReview, OpenCodeModelRef, RuntimeTarget, TaskRecord } from "../shared/ipc.js";
+import type { DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RuntimeTarget, TaskRecord } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
@@ -17,6 +17,9 @@ class FakeOpenCodeRun {
   starts: StartOptions[] = [];
   prompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef }> = [];
   replies: Array<{ requestId: string; reply: string }> = [];
+  questionReplies: Array<{ requestId: string; answers: Record<string, string[]>; reject: boolean }> = [];
+  steers: Array<{ sessionId: string; prompt: string }> = [];
+  resumes: string[] = [];
   aborts: string[] = [];
   sessions: string[] = [];
   stopped = false;
@@ -53,6 +56,27 @@ class FakeOpenCodeRun {
   async respondPermission(_sessionId: string, requestId: string, reply: "once" | "reject"): Promise<boolean> {
     this.replies.push({ requestId, reply });
     return this.permissionResult;
+  }
+
+  async respondQuestion(
+    sessionId: string,
+    requestId: string,
+    answers: Record<string, string[]>,
+    reject = false,
+  ): Promise<boolean> {
+    this.questionReplies.push({ requestId, answers, reject });
+    this.emit({ kind: "question-replied", sessionId, requestId, answers, ...(reject ? { rejected: true } : {}) });
+    return true;
+  }
+
+  async steer(sessionId: string, prompt: string): Promise<boolean> {
+    this.steers.push({ sessionId, prompt });
+    this.prompts.push({ sessionId, prompt });
+    return true;
+  }
+
+  async resumeSession(sessionId: string): Promise<void> {
+    this.resumes.push(sessionId);
   }
 
   async abort(sessionId: string): Promise<boolean> {
@@ -732,6 +756,129 @@ test("TaskRunService persists queued text followups to the conversation outbox a
   fake.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(() => fake.prompts.length === 4);
   assert.equal(fake.prompts[3]?.prompt, "New message three.");
+});
+
+test("TaskRunService surfaces initial image attachments as the first user message", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Add the screenshot flow", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: Array<{ kind?: string; source?: string; attachments?: Array<{ name: string }> }> = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+  const attachments: ImageAttachmentInput[] = [{ name: "shot.png", mimeType: "image/png", data: new Uint8Array([137, 80, 78]) }];
+
+  await runService.runTask(task.id, attachments);
+
+  const initial = runEvents.find((event) => event.kind === "followup" && event.source === "initial");
+  assert.equal(initial?.attachments?.[0]?.name, "shot.png");
+});
+
+test("TaskRunService answers agent questions and returns the task to running", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Question task", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const result = await runService.runTask(task.id);
+
+  fake.emit({
+    kind: "question",
+    request: {
+      requestId: "question-one",
+      sessionId: "session-run",
+      questions: [{
+        id: "runtime",
+        header: "Runtime",
+        question: "Which runtime should this use?",
+        options: [{ label: "OpenCode", description: "" }],
+      }],
+    },
+  });
+  await waitForStatus(projectService, task.id, "needs_input");
+
+  assert.equal(await runService.respondQuestion({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: "session-run",
+    requestId: "question-one",
+    answers: { runtime: ["OpenCode"] },
+  }), true);
+  assert.deepEqual(fake.questionReplies, [{ requestId: "question-one", answers: { runtime: ["OpenCode"] }, reject: false }]);
+  await waitForStatus(projectService, task.id, "running");
+});
+
+test("TaskRunService can send a queued follow-up as an interruption", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Interrupt task", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: Array<{ kind?: string; status?: string; messageId?: string; message?: string }> = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  await runService.sendFollowup({ taskId: task.id, message: "Do it now." });
+  const queued = runEvents.find((event) => event.kind === "followup" && event.status === "queued");
+  assert.ok(queued?.messageId);
+
+  await runService.sendFollowup({ taskId: task.id, message: "", messageId: queued.messageId, interrupt: true });
+  assert.deepEqual(fake.steers, [{ sessionId: "session-run", prompt: "Do it now." }]);
+  assert.equal(runEvents.some((event) => event.kind === "followup" && event.messageId === queued?.messageId && event.status === "sent"), true);
+});
+
+test("TaskRunService continues the same conversation after a manual stop", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Stopped task", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  await runService.stopTask(task.id);
+  await runService.sendFollowup({ taskId: task.id, message: "Keep going from where you left off." });
+
+  assert.equal(fake.sessions.length, 1);
+  assert.deepEqual(fake.resumes, ["session-run"]);
+  assert.equal(fake.prompts.at(-1)?.prompt, "Keep going from where you left off.");
+  assert.equal(fake.prompts.at(-1)?.prompt.includes("Accepted ctx claims"), false);
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Continuing the same Agent conversation.")));
+});
+
+test("TaskRunService resumes Codex conversations when the runtime supports it", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Codex resume", checkCommand: "" });
+  await projectService.setTaskRuntimeTarget(task.id, { runtimeId: "codex", profileId: null, model: null, reasoningEffort: null });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: unknown[] = [];
+  const factory = fakeCodexRuntimeFactory(() => fake);
+  const runService = new TaskRunService(projectService, {
+    ...factory,
+    supportsConversationResume: () => true,
+  });
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  await runService.stopTask(task.id);
+  await runService.sendFollowup({ taskId: task.id, message: "Continue the Codex thread." });
+
+  assert.equal(fake.sessions.length, 1);
+  assert.deepEqual(fake.resumes, ["session-run"]);
+  assert.equal(fake.prompts.at(-1)?.prompt, "Continue the Codex thread.");
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Continuing the same Agent conversation.")));
 });
 
 function makeRepo(): string {

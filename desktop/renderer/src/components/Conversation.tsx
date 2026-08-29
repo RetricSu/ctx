@@ -18,7 +18,7 @@ import {
   TriangleAlert,
   Wrench,
 } from "lucide-react";
-import type { CandidateRecord, DeliveryImpactCard, TaskPermissionRequest } from "../../../shared/ipc.js";
+import type { CandidateRecord, DeliveryImpactCard, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
 
 export interface MessageTiming {
   startedAt: string;
@@ -471,6 +471,101 @@ export function PermissionPrompt(props: {
       <div className="inline-actions">
         <button className="button-primary" type="button" onClick={props.onAllow} disabled={props.busy}>Allow once</button>
         <button className="button-secondary" type="button" onClick={props.onReject} disabled={props.busy}>Reject</button>
+      </div>
+    </div>
+  );
+}
+
+export function QuestionPrompt(props: {
+  request: TaskQuestionRequest;
+  busy: boolean;
+  onSubmit(answers: Record<string, string[]>, reject?: boolean): void;
+}): ReactElement {
+  const [answers, setAnswers] = useState<Record<string, string[]>>({});
+  const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
+
+  const toggleOption = (questionId: string, label: string, multiple: boolean) => {
+    setAnswers((current) => {
+      const selected = current[questionId] ?? [];
+      if (multiple) {
+        return {
+          ...current,
+          [questionId]: selected.includes(label) ? selected.filter((value) => value !== label) : [...selected, label],
+        };
+      }
+      return { ...current, [questionId]: selected[0] === label ? [] : [label] };
+    });
+  };
+
+  const submit = () => {
+    const submitted = { ...answers };
+    for (const question of props.request.questions) {
+      const custom = customAnswers[question.id]?.trim();
+      if (!custom) continue;
+      const selected = submitted[question.id] ?? [];
+      submitted[question.id] = question.multiple ? [...selected, custom] : [custom];
+    }
+    props.onSubmit(submitted);
+  };
+
+  return (
+    <div className="inline-card question-prompt">
+      <div className="inline-card-heading">
+        <TriangleAlert size={18} />
+        <div><strong>Agent has a question</strong><small>Answer to continue the task</small></div>
+      </div>
+      <div className="question-fields">
+        {props.request.questions.map((question) => {
+          const selected = answers[question.id] ?? [];
+          const acceptsCustom = question.custom === true || question.isOther === true || question.options.length === 0;
+          return (
+            <fieldset className="question-field" key={question.id}>
+              <legend><strong>{question.header}</strong><span>{question.question}</span></legend>
+              {question.options.length > 0 ? (
+                <div className="question-options">
+                  {question.options.map((option) => (
+                    <button
+                      className={`question-option${selected.includes(option.label) ? " is-selected" : ""}`}
+                      key={option.label}
+                      type="button"
+                      aria-pressed={selected.includes(option.label)}
+                      onClick={() => toggleOption(question.id, option.label, question.multiple === true)}
+                      disabled={props.busy}
+                    >
+                      <strong>{option.label}</strong>
+                      {option.description ? <small>{option.description}</small> : null}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {acceptsCustom ? (
+                question.isSecret ? (
+                  <input
+                    className="question-custom-input"
+                    type="password"
+                    placeholder="Type your answer"
+                    value={customAnswers[question.id] ?? ""}
+                    onChange={(event) => setCustomAnswers((current) => ({ ...current, [question.id]: event.target.value }))}
+                    disabled={props.busy}
+                  />
+                ) : (
+                  <textarea
+                    className="question-custom-input"
+                    rows={2}
+                    placeholder={question.options.length > 0 ? "Other answer (optional)" : "Type your answer"}
+                    value={customAnswers[question.id] ?? ""}
+                    onChange={(event) => setCustomAnswers((current) => ({ ...current, [question.id]: event.target.value }))}
+                    disabled={props.busy}
+                  />
+                )
+              ) : null}
+            </fieldset>
+          );
+        })}
+      </div>
+      <div className="inline-actions">
+        <button className="button-primary" type="button" onClick={submit} disabled={props.busy}>Send answer</button>
+        <button className="button-secondary" type="button" onClick={() => props.onSubmit({}, true)} disabled={props.busy}>Skip</button>
       </div>
     </div>
   );

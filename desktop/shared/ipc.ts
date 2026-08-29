@@ -73,6 +73,7 @@ export const DESKTOP_IPC = {
   sendTaskFollowup: "ctx-desktop:task:follow-up",
   stopTask: "ctx-desktop:task:stop",
   respondTaskPermission: "ctx-desktop:task:respond-permission",
+  respondTaskQuestion: "ctx-desktop:task:respond-question",
   taskEvent: "ctx-desktop:task:event",
   runDeliveryReview: "ctx-desktop:delivery:run-review",
   verifyImpactedClaim: "ctx-desktop:delivery:verify-claim",
@@ -235,6 +236,7 @@ export interface DesktopApi {
   sendTaskFollowup(input: TaskFollowupInput): Promise<void>;
   stopTask(taskId: string): Promise<TaskRecord>;
   respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
+  respondTaskQuestion(input: TaskQuestionResponseInput): Promise<boolean>;
   onTaskEvent(listener: (event: TaskRunEvent) => void): () => void;
   runDeliveryReview(taskId: string): Promise<DeliveryReview>;
   verifyImpactedClaim(input: VerifyImpactedClaimInput): Promise<DeliveryReview>;
@@ -266,6 +268,7 @@ export type TaskStatus =
   | "ready_to_run"
   | "running"
   | "needs_permission"
+  | "needs_input"
   | "needs_attention"
   | "checking"
   | "delivery_review"
@@ -518,7 +521,7 @@ export interface WorkflowRun {
   issue: string | null;
 }
 
-export type AgentRunStatus = "pending" | "starting" | "running" | "needs_permission" | "idle" | "checking" | "completed" | "failed" | "stopped" | "stale" | "needs_attention";
+export type AgentRunStatus = "pending" | "starting" | "running" | "needs_permission" | "needs_input" | "idle" | "checking" | "completed" | "failed" | "stopped" | "stale" | "needs_attention";
 
 export interface AgentRun {
   id: string;
@@ -595,7 +598,7 @@ export interface RunEventRecord {
   id: string;
   runId: string;
   taskId: string;
-  kind: "status" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "error" | "terminal";
+  kind: "status" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "error" | "terminal";
   payload: Record<string, unknown>;
   createdAt: string;
 }
@@ -806,6 +809,29 @@ export interface TaskPermissionRequest {
   metadata: Record<string, unknown>;
 }
 
+export interface TaskQuestionOption {
+  label: string;
+  description: string;
+}
+
+export interface TaskQuestion {
+  id: string;
+  header: string;
+  question: string;
+  options: TaskQuestionOption[];
+  multiple?: boolean;
+  custom?: boolean;
+  isOther?: boolean;
+  isSecret?: boolean;
+}
+
+export interface TaskQuestionRequest {
+  requestId: string;
+  sessionId: string;
+  questions: TaskQuestion[];
+  protocol?: "legacy" | "v2";
+}
+
 export interface TaskRunEventIdentity {
   taskId: string;
   runId?: string;
@@ -832,9 +858,12 @@ export type TaskRunEvent = TaskRunEventIdentity & (
       message: string;
       attachments?: ImageAttachmentMetadata[];
       status: "queued" | "sent" | "cancelled";
+      source?: "initial" | "followup";
     }
   | { kind: "permission"; request: TaskPermissionRequest }
   | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
+  | { kind: "question"; request: TaskQuestionRequest }
+  | { kind: "question-replied"; sessionId: string; requestId: string; answers: Record<string, string[]>; rejected?: boolean }
   | { kind: "idle"; sessionId: string }
   | { kind: "delivery-review"; review: DeliveryReview }
   | { kind: "error"; sessionId: string | null; message: string }
@@ -856,6 +885,9 @@ export interface TaskFollowupInput {
   taskId: string;
   message: string;
   attachments?: ImageAttachmentInput[];
+  /** Send an already queued follow-up as an interruption of the active turn. */
+  messageId?: string;
+  interrupt?: boolean;
 }
 
 export interface TaskPermissionResponseInput {
@@ -864,6 +896,15 @@ export interface TaskPermissionResponseInput {
   sessionId: string;
   requestId: string;
   reply: PermissionReply;
+}
+
+export interface TaskQuestionResponseInput {
+  taskId: string;
+  runId: string;
+  sessionId: string;
+  requestId: string;
+  answers: Record<string, string[]>;
+  reject?: boolean;
 }
 
 export type ProvisionalDecision = "deliver" | "send_back" | "unsure";

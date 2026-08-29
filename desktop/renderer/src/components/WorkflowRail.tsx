@@ -230,7 +230,7 @@ function RunHistory(props: {
           {selectedRun.issue ? <p className="agent-form-issue">{selectedRun.issue}</p> : null}
           <div className="run-inspector-actions">
             {["failed", "stopped", "stale", "needs_attention"].includes(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed") ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
-            {["pending", "starting", "running", "needs_permission", "idle", "checking"].includes(selectedRun.status) ? <button className="button-quiet" type="button" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}>Stop run</button> : null}
+            {["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(selectedRun.status) ? <button className="button-quiet" type="button" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}>Stop run</button> : null}
           </div>
         </div>
       ) : null}
@@ -243,7 +243,7 @@ function RunHistory(props: {
 
 function taskStatusPresentation(status: TaskRecord["status"]): { label: string; tone: "idle" | "working" | "attention" | "complete" } {
   if (["running", "checking"].includes(status)) return { label: status === "checking" ? "Checking" : "Working", tone: "working" };
-  if (["needs_permission", "needs_attention", "delivery_review"].includes(status)) return { label: status === "delivery_review" ? "Ready to finish" : "Needs attention", tone: "attention" };
+  if (["needs_permission", "needs_input", "needs_attention", "delivery_review"].includes(status)) return { label: status === "delivery_review" ? "Ready to finish" : status === "needs_input" ? "Waiting for your answer" : "Needs attention", tone: "attention" };
   if (["accepted", "abandoned"].includes(status)) return { label: status === "accepted" ? "Finished" : "Stopped", tone: "complete" };
   return { label: "Ready", tone: "idle" };
 }

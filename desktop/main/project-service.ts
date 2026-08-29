@@ -179,7 +179,7 @@ export class ProjectService {
         recovered.push(updated);
         continue;
       }
-      if (!["running", "needs_permission", "checking"].includes(task.status)) continue;
+      if (!["running", "needs_permission", "needs_input", "checking"].includes(task.status)) continue;
       const updated: TaskRecord = {
         ...task,
         status: "needs_attention",
@@ -2039,7 +2039,7 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
 
 function assertProjectContextIdle(state: DesktopStateV2, repoId: string): void {
   const active = Object.values(state.tasks).find((task) => task.repoId === repoId
-    && ["running", "needs_permission", "checking", "delivery_review"].includes(task.status));
+    && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
   if (active) {
     throw new Error(`Context is read-only while “${active.title}” is ${active.status.replaceAll("_", " ")}.`);
   }

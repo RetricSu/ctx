@@ -43,6 +43,10 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
     return service;
   }
 
+  supportsConversationResume(): boolean {
+    return true;
+  }
+
   async stopAll(): Promise<void> {
     await Promise.allSettled([...this.services].map((service) => service.stop()));
   }

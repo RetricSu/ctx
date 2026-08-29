@@ -22,6 +22,7 @@ import type {
   CandidateRecord,
   DeliveryReview,
   ImageAttachmentInput,
+  ImageAttachmentMetadata,
   ImageAttachmentMimeType,
   MemoryInterview,
   ProjectContextSnapshot,
@@ -50,6 +51,7 @@ import {
   CandidateCard,
   isAnalysisMessage,
   PermissionPrompt,
+  QuestionPrompt,
   ThreadMessage,
   ToolEvent,
   type MessageTiming,
@@ -225,9 +227,9 @@ export function App(): ReactElement {
   const effectiveRuntimeTarget = taskRuntimeTarget(selectedTask)
     ?? (newTaskRuntimeOverride ? selectedRuntimeTarget : inheritedRuntimeTarget);
   const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
-  const activeRunTask = tasks.find((task) => ["running", "needs_permission", "checking", "delivery_review"].includes(task.status)) ?? null;
+  const activeRunTask = tasks.find((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)) ?? null;
   const contextReadOnly = Boolean(activeProject && tasks.some((task) => task.repoId === activeProject.repoId
-    && ["running", "needs_permission", "checking", "delivery_review"].includes(task.status)));
+    && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
   const selectedTimeline = selectedTask ? taskTimeline.filter((item) => item.taskId === selectedTask.id) : [];
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
@@ -235,14 +237,17 @@ export function App(): ReactElement {
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
   const canResolveDelivery = selectedTask?.status === "delivery_review";
   const canStopTask = selectedTask
-    ? ["running", "needs_permission", "checking"].includes(selectedTask.status)
+    ? ["running", "needs_permission", "needs_input", "checking"].includes(selectedTask.status)
     : false;
   const canSendFollowup = selectedTask
-    ? ["running", "needs_permission", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
+    ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
     : false;
   const repliedPermissionIds = useMemo(() => new Set(
     selectedTimeline
       .flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []),
+  ), [selectedTimeline]);
+  const repliedQuestionIds = useMemo(() => new Set(
+    selectedTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []),
   ), [selectedTimeline]);
 
   activeRepoRef.current = activeRepoId;
@@ -848,6 +853,46 @@ export function App(): ReactElement {
     }
   }, [refreshWorkspace, selectedTask]);
 
+  const respondQuestion = useCallback(async (
+    event: Extract<TaskRunEvent, { kind: "question" }>,
+    answers: Record<string, string[]>,
+    reject = false,
+  ) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask || !event.runId) return;
+    setBusyAction(event.request.requestId);
+    setNotice(null);
+    try {
+      const accepted = await api.respondTaskQuestion({
+        taskId: selectedTask.id,
+        runId: event.runId,
+        sessionId: event.request.sessionId,
+        requestId: event.request.requestId,
+        answers,
+        ...(reject ? { reject: true } : {}),
+      });
+      if (!accepted) setNotice("That question is no longer waiting for an answer.");
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [selectedTask]);
+
+  const interruptQueuedFollowup = useCallback(async (messageId: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    setBusyAction(`interrupt-${messageId}`);
+    setNotice(null);
+    try {
+      await api.sendTaskFollowup({ taskId: selectedTask.id, message: "", messageId, interrupt: true });
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [selectedTask]);
+
   const runAgentAction = useCallback(async (agentId: string, action: "consult" | "handoff") => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
@@ -1119,6 +1164,16 @@ export function App(): ReactElement {
           ? { ...task, status: "running", issue: null, updatedAt: new Date().toISOString() }
           : task));
       }
+      if (event.kind === "question") {
+        setTasks((current) => current.map((task) => task.id === event.taskId
+          ? { ...task, status: "needs_input", issue: null, updatedAt: new Date().toISOString() }
+          : task));
+      }
+      if (event.kind === "question-replied") {
+        setTasks((current) => current.map((task) => task.id === event.taskId
+          ? { ...task, status: "running", issue: null, updatedAt: new Date().toISOString() }
+          : task));
+      }
       if (event.kind === "delivery-review") {
         setDeliveryReview(event.review);
         setTasks((current) => current.map((task) => task.id === event.taskId ? {
@@ -1128,7 +1183,7 @@ export function App(): ReactElement {
           updatedAt: event.review.updatedAt,
         } : task));
       }
-      if (["status", "permission", "permission-replied", "delivery-review", "error"].includes(event.kind)) {
+      if (["status", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
         if (event.taskId === selectedTaskId) void loadTaskOrchestration(event.taskId);
       }
@@ -1331,6 +1386,7 @@ export function App(): ReactElement {
               speechPlaybackStatus={speechPlaybackStatus}
               candidates={candidates}
               repliedPermissionIds={repliedPermissionIds}
+              repliedQuestionIds={repliedQuestionIds}
               busyAction={busyAction}
               canStartTask={canStartTask}
               agentRuns={agentRuns}
@@ -1341,6 +1397,8 @@ export function App(): ReactElement {
               onCandidateDecision={(id, decision) => void decideCandidate(id, decision)}
               onStartTask={() => void startTask(selectedTask)}
               onPermission={(event, reply) => void respondPermission(event, reply)}
+              onQuestion={(event, answers, reject) => void respondQuestion(event, answers, reject)}
+              onInterruptFollowup={(messageId) => void interruptQueuedFollowup(messageId)}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={() => setAgentPanelOpen(true)}
             />
@@ -1366,6 +1424,7 @@ export function App(): ReactElement {
               speechPlaybackStatus={speechPlaybackStatus}
               candidates={candidates}
               repliedPermissionIds={new Set()}
+              repliedQuestionIds={new Set()}
               busyAction={busyAction}
               canStartTask={false}
               agentRuns={[]}
@@ -1376,6 +1435,8 @@ export function App(): ReactElement {
               onCandidateDecision={(id, decision) => void decideCandidate(id, decision)}
               onStartTask={cancelMemoryLearning}
               onPermission={() => undefined}
+              onQuestion={() => undefined}
+              onInterruptFollowup={() => undefined}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={() => undefined}
             />
@@ -1450,7 +1511,7 @@ export function App(): ReactElement {
             modelCatalog={modelCatalog}
             runtimeDisabled={modelCatalogState !== "ready"
               || busyAction !== null
-              || Boolean(selectedTask && ["running", "needs_permission", "checking", "accepted", "abandoned"].includes(selectedTask.status))}
+              || Boolean(selectedTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(selectedTask.status))}
             voiceStatus={voiceInput.status}
             voiceElapsedSeconds={voiceInput.elapsedSeconds}
             voiceDisabled={composerDisabled || busyAction !== null}
@@ -1616,6 +1677,7 @@ function TaskThread(props: {
   speechPlaybackStatus: SpeechPlaybackStatus;
   candidates: CandidateRecord[];
   repliedPermissionIds: Set<string>;
+  repliedQuestionIds: Set<string>;
   busyAction: string | null;
   canStartTask: boolean;
   agentRuns: AgentRun[];
@@ -1626,6 +1688,8 @@ function TaskThread(props: {
   onCandidateDecision(id: string, decision: "protect" | "task" | "ignore"): void;
   onStartTask(): void;
   onPermission(event: Extract<TaskRunEvent, { kind: "permission" }>, reply: "once" | "reject"): void;
+  onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
+  onInterruptFollowup(messageId: string): void;
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(): void;
 }): ReactElement {
@@ -1633,10 +1697,20 @@ function TaskThread(props: {
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
   const currentTopicId = currentQuestion?.topicId ?? null;
   const runtimeName = taskRuntimeTarget(props.task)?.runtimeId === "codex" ? "Codex" : "OpenCode";
+  const initialAttachments = props.timeline.flatMap((item) => (
+    item.kind === "run" && item.event.kind === "followup" && item.event.source === "initial"
+      ? item.event.attachments ?? []
+      : []
+  ));
 
   return (
     <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
-      {!props.projectKickoff ? <ThreadMessage role="user"><p>{props.task.title}</p></ThreadMessage> : null}
+      {!props.projectKickoff ? (
+        <ThreadMessage role="user">
+          <p>{props.task.title}</p>
+          {initialAttachments.length > 0 ? <MessageAttachmentList attachments={initialAttachments} /> : null}
+        </ThreadMessage>
+      ) : null}
 
       {props.task.issue ? (
         <ThreadMessage role="system" icon="warning"><p>{props.task.issue}</p></ThreadMessage>
@@ -1830,22 +1904,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       );
     }
     if (event.kind === "followup") {
+      if (event.source === "initial") continue;
       rendered.push(
         <ThreadMessage role="user" key={item.id}>
           {event.message ? <p>{event.message}</p> : null}
-          {event.attachments?.length ? (
-            <div className="message-attachments" aria-label="Image attachments">
-              {event.attachments.map((attachment, index) => (
-                <div className="message-attachment" key={`${attachment.name}-${index}`}>
-                  <ImageIcon size={13} />
-                  <span>{attachment.name}</span>
-                </div>
-              ))}
-            </div>
-          ) : null}
+          {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
           <small className={`followup-status status-${event.status}`}>
             {event.status === "queued"
-              ? "Queued, sends when the Agent finishes this turn"
+              ? <>Queued, sends when the Agent finishes this turn<button className="button-quiet followup-send-now" type="button" disabled={props.busyAction !== null} onClick={() => props.onInterruptFollowup(event.messageId)}>Send now</button></>
               : event.status === "sent"
                 ? <><Check size={12} />Delivered to the Agent</>
                 : "Not sent, the task stopped"}
@@ -1874,6 +1940,17 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           detail={event.requestId}
           status="completed"
         />,
+      );
+    }
+    if (event.kind === "question" && !props.repliedQuestionIds.has(event.request.requestId)) {
+      rendered.push(
+        <ThreadMessage role="system" icon="warning" key={`question-${event.request.requestId}`}>
+          <QuestionPrompt
+            request={event.request}
+            busy={props.busyAction === event.request.requestId}
+            onSubmit={(answers, reject) => props.onQuestion(event, answers, reject)}
+          />
+        </ThreadMessage>,
       );
     }
     if (event.kind === "error") {
@@ -1950,7 +2027,7 @@ function getComposerMode(project: SavedProject | null, task: TaskRecord | null, 
   if (!project) return "disabled";
   if (memoryStage === "asking") return "memory-answer";
   if (!task) return memoryStage === "idle" ? "new-task" : "disabled";
-  if (["running", "needs_permission", "checking", "delivery_review"].includes(task.status)) return "follow-up";
+  if (["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)) return "follow-up";
   if (["ready_to_run", "needs_attention"].includes(task.status)) return "restart";
   return "disabled";
 }
@@ -1969,7 +2046,7 @@ function composerPlaceholder(
     const conversation = task.conversation;
     const effectiveRuntime = taskRuntimeTarget(task)?.runtimeId ?? "opencode";
     if (!conversation) return "Add an instruction to continue";
-    const resumable = conversation.runtimeId === effectiveRuntime && effectiveRuntime === "opencode";
+    const resumable = conversation.runtimeId === effectiveRuntime;
     if (resumable) return "Continue the conversation — your message goes to the same Agent session";
     return "Start a new run — the task contract will be rebuilt";
   }
@@ -2011,6 +2088,19 @@ function clipboardImageName(file: File, index: number): string {
   const extension = file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1] ?? "png";
   const timestamp = new Date().toISOString().replaceAll(":", "-").replace(/\.\d{3}Z$/, "Z");
   return `Screenshot ${timestamp}${index > 0 ? ` ${index + 1}` : ""}.${extension}`;
+}
+
+function MessageAttachmentList(props: { attachments: ImageAttachmentMetadata[] }): ReactElement {
+  return (
+    <div className="message-attachments" aria-label="Image attachments">
+      {props.attachments.map((attachment, index) => (
+        <div className="message-attachment" key={`${attachment.name}-${index}`}>
+          <ImageIcon size={13} />
+          <span>{attachment.name}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function imageAttachmentInputs(attachments: ComposerImageAttachment[]): ImageAttachmentInput[] {

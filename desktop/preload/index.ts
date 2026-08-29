@@ -26,6 +26,7 @@ import {
   type UpdateAgentInput,
   type UpdateAgentContinuityInput,
   type TaskPermissionResponseInput,
+  type TaskQuestionResponseInput,
   type TaskRunInput,
   type TaskRunEvent,
   type VerifyProjectClaimInput,
@@ -93,6 +94,7 @@ const api: DesktopApi = Object.freeze({
   sendTaskFollowup: (input: TaskFollowupInput) => ipcRenderer.invoke(DESKTOP_IPC.sendTaskFollowup, input),
   stopTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopTask, taskId),
   respondTaskPermission: (input: TaskPermissionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskPermission, input),
+  respondTaskQuestion: (input: TaskQuestionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskQuestion, input),
   onTaskEvent: (listener: (event: TaskRunEvent) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: TaskRunEvent) => listener(payload);
     ipcRenderer.on(DESKTOP_IPC.taskEvent, wrapped);

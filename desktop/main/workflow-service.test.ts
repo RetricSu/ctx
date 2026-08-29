@@ -110,6 +110,7 @@ test("Agent Runs recover conservatively and exact-fingerprint review evidence be
 test("task aggregation keeps permission, human gate, and human acceptance distinct", () => {
   const task = fakeTask();
   assert.equal(aggregateTaskStatus(task, null, [{ status: "needs_permission", updatedAt: NOW } as never]).status, "needs_permission");
+  assert.equal(aggregateTaskStatus(task, null, [{ status: "needs_input", updatedAt: NOW } as never]).status, "needs_input");
   assert.equal(aggregateTaskStatus(task, { status: "waiting_human", issue: "gate" } as never, []).status, "delivery_review");
   assert.equal(aggregateTaskStatus({ ...task, status: "accepted" }, { status: "running" } as never, [{ status: "running" } as never]).status, "accepted");
 });
