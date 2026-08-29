@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
   Check,
@@ -77,6 +77,12 @@ import {
   stripContinuityCandidates,
   type TaskTimelineItem,
 } from "./task-timeline.js";
+import {
+  composerDraftKey,
+  disposeComposerDrafts,
+  switchComposerDraft,
+  type ComposerDraft,
+} from "./composer-drafts.js";
 import ctxLogoUrl from "./assets/ctx-logo.png";
 
 type RuntimeState =
@@ -165,7 +171,10 @@ export function App(): ReactElement {
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
+  const composerValueRef = useRef("");
   const composerImageAttachmentsRef = useRef<ComposerImageAttachment[]>([]);
+  const composerDraftsRef = useRef(new Map<string, ComposerDraft<ComposerImageAttachment>>());
+  const composerSessionKeyRef = useRef<string | null>(null);
 
   const clearComposerImageAttachments = useCallback(() => {
     setComposerImageAttachments((current) => {
@@ -269,6 +278,8 @@ export function App(): ReactElement {
   ), [selectedTimeline]);
 
   activeRepoRef.current = activeRepoId;
+  composerValueRef.current = composerValue;
+  composerImageAttachmentsRef.current = composerImageAttachments;
 
   const refreshWorkspace = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -786,8 +797,9 @@ export function App(): ReactElement {
         accessMode: selectedAccessMode,
         ownerAgentId: selectedDraftAgent.id,
       });
-      setSelectedTaskId(task.id);
+      composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, task.id);
       setComposerValue("");
+      setSelectedTaskId(task.id);
       setTasks((current) => [task, ...current]);
       await startTask(task, "", attachments, true);
     } catch (error) {
@@ -1080,13 +1092,29 @@ export function App(): ReactElement {
     void Promise.all([inspectRuntime(), refreshWorkspace()]);
   }, [inspectRuntime, refreshWorkspace]);
 
-  useEffect(() => {
-    composerImageAttachmentsRef.current = composerImageAttachments;
-  }, [composerImageAttachments]);
-
   useEffect(() => () => {
+    disposeComposerDrafts(composerDraftsRef.current, releasePreviewUrl);
     for (const attachment of composerImageAttachmentsRef.current) releasePreviewUrl(attachment.previewUrl);
   }, []);
+
+  useLayoutEffect(() => {
+    const nextKey = composerDraftKey(activeRepoId, selectedTaskId);
+    const previousKey = composerSessionKeyRef.current;
+    if (previousKey === nextKey) return;
+    const restored = switchComposerDraft({
+      drafts: composerDraftsRef.current,
+      fromKey: previousKey,
+      toKey: nextKey,
+      current: {
+        value: composerValueRef.current,
+        imageAttachments: composerImageAttachmentsRef.current,
+      },
+      releasePreviewUrl,
+    });
+    setComposerValue(restored.value);
+    setComposerImageAttachments(restored.imageAttachments);
+    composerSessionKeyRef.current = nextKey;
+  }, [activeRepoId, selectedTaskId]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -1150,13 +1178,11 @@ export function App(): ReactElement {
       setTerminalOpen(false);
       setFileTreeOpen(false);
     }
-    setComposerValue("");
-    clearComposerImageAttachments();
     if (selectedTaskId) {
       void loadCandidates(selectedTaskId);
       void loadTaskOrchestration(selectedTaskId).catch((error) => setNotice(errorMessage(error)));
     }
-  }, [activeRepoId, clearComposerImageAttachments, loadCandidates, loadTaskOrchestration, selectedTaskId]);
+  }, [activeRepoId, loadCandidates, loadTaskOrchestration, selectedTaskId]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
