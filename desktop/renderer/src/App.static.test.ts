@@ -27,6 +27,10 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(composerSource, /event\.shiftKey/);
   assert.match(sidebarSource, /New task/);
   assert.match(sidebarSource, /Projects/);
+  assert.match(sidebarSource, /Open \$\{project\.name\} in Finder/);
+  assert.match(sidebarSource, /Remove from sidebar/);
+  assert.match(appSource, /api\.revealProject\(repoId\)/);
+  assert.match(appSource, /api\.removeProject\(repoId\)/);
 });
 
 test("the ctx brand mark replaces the generic brain icon throughout the shell", () => {
@@ -68,7 +72,7 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
 
 test("menu-like details dismiss on outside interaction and Escape", () => {
   assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, agentMenuRef, runtimeMenuRef\)/);
-  assert.match(sidebarSource, /useDismissibleDetails\(agentDockRef\)/);
+  assert.match(sidebarSource, /useDismissibleDetails\(agentDockRef, projectMenuRef\)/);
   assert.match(contextSource, /useDismissibleDetails\(panelRef\)/);
   assert.match(dismissibleDetailsSource, /addEventListener\("pointerdown"/);
   assert.match(dismissibleDetailsSource, /addEventListener\("focusin"/);

@@ -358,6 +358,29 @@ export function App(): ReactElement {
     setNotice(null);
   }, []);
 
+  const revealProject = useCallback(async (repoId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      await api.revealProject(repoId);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, []);
+
+  const removeProject = useCallback(async (repoId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      await api.removeProject(repoId);
+      if (window.localStorage.getItem(LAST_PROJECT_KEY) === repoId) window.localStorage.removeItem(LAST_PROJECT_KEY);
+      setSelectedTaskId((current) => tasks.find((task) => task.id === current)?.repoId === repoId ? null : current);
+      await refreshWorkspace();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, [refreshWorkspace, tasks]);
+
   const selectTask = useCallback((task: TaskRecord) => {
     setActiveRepoId(task.repoId);
     setSelectedTaskId(task.id);
@@ -1175,6 +1198,11 @@ export function App(): ReactElement {
           updatedAt: new Date().toISOString(),
         } : task));
       }
+      if (event.kind === "task-renamed") {
+        setTasks((current) => current.map((task) => task.id === event.taskId
+          ? { ...task, title: event.title, updatedAt: new Date().toISOString() }
+          : task));
+      }
       if (event.kind === "permission") {
         setTasks((current) => current.map((task) => task.id === event.taskId
           ? { ...task, status: "needs_permission", updatedAt: new Date().toISOString() }
@@ -1204,7 +1232,7 @@ export function App(): ReactElement {
           updatedAt: event.review.updatedAt,
         } : task));
       }
-      if (["status", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
+      if (["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
         if (event.taskId === selectedTaskId) void loadTaskOrchestration(event.taskId);
       }
@@ -1338,6 +1366,8 @@ export function App(): ReactElement {
         onNewTask={() => { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setContextPanelOpen(false); }}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
+        onRevealProject={(repoId) => void revealProject(repoId)}
+        onRemoveProject={(repoId) => void removeProject(repoId)}
         onSelectTask={selectTask}
         onOpenCommands={() => setPaletteOpen(true)}
         onInspectRuntime={() => void inspectRuntime()}
