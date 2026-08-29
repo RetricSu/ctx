@@ -14,6 +14,42 @@ export function stripContinuityCandidates(text: string): string {
   return stripped === text ? text : stripped;
 }
 
+const WORKING_BUSY_ACTIONS = new Set(["create-task", "run-task"]);
+const WORKING_TASK_STATUSES = new Set<TaskStatus>(["running", "checking"]);
+const WORKING_RUN_STATUSES = new Set(["pending", "starting", "running"]);
+
+/** True while the Agent is busy but the current turn has no visible assistant work yet. */
+export function shouldShowAgentWorkingHint(input: {
+  timeline: TaskTimelineItem[];
+  taskStatus: TaskStatus;
+  busyAction: string | null;
+  runStatuses: string[];
+  projectKickoff?: boolean;
+  memoryStage?: string;
+}): boolean {
+  if (input.projectKickoff || (input.memoryStage != null && input.memoryStage !== "idle")) return false;
+  if (input.taskStatus === "needs_permission" || input.taskStatus === "needs_input") return false;
+  const busy = input.busyAction !== null && WORKING_BUSY_ACTIONS.has(input.busyAction);
+  const running = WORKING_TASK_STATUSES.has(input.taskStatus)
+    || input.runStatuses.some((status) => WORKING_RUN_STATUSES.has(status));
+  if (!busy && !running) return false;
+
+  for (let index = input.timeline.length - 1; index >= 0; index -= 1) {
+    const item = input.timeline[index];
+    if (!item) continue;
+    if (item.kind === "local") return true;
+    const event = item.event;
+    if (event.kind === "followup") {
+      if (event.source === "initial") continue;
+      return event.status === "queued" || event.status === "sent";
+    }
+    if (event.kind === "text" || event.kind === "tool") return false;
+    if (event.kind === "idle" || event.kind === "error") return false;
+    if (event.kind === "permission" || event.kind === "question") return false;
+  }
+  return true;
+}
+
 export function appendLocalMessage(
   current: TaskTimelineItem[],
   taskId: string,
