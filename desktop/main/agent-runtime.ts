@@ -43,6 +43,7 @@ export interface AgentRuntimeStartOptions {
   accessMode?: TaskAccessMode;
   workspaceMode?: AgentWorkspaceMode;
   target: RuntimeTarget;
+  onRenameTask?(title: string): Promise<string>;
 }
 
 export interface AgentRuntimeService {
