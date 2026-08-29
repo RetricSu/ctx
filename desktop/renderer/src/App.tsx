@@ -5,10 +5,10 @@ import {
   Image as ImageIcon,
   LoaderCircle,
   Network,
+  PanelBottom,
   PanelLeft,
   PanelRight,
   RefreshCw,
-  SquareTerminal,
   ShieldCheck,
   Sparkles,
   TriangleAlert,
@@ -1429,6 +1429,25 @@ export function App(): ReactElement {
             ) : null}
             {activeProject ? (
               <>
+                <ContextWorkspace
+                  open={contextPanelOpen}
+                  onOpenChange={(open) => {
+                    setContextPanelOpen(open);
+                    if (open) {
+                      setAgentPanelOpen(false);
+                      setWorktreePanelOpen(false);
+                    }
+                  }}
+                  snapshot={projectContext}
+                  loading={contextLoading}
+                  busy={busyAction !== null}
+                  readOnly={contextReadOnly}
+                  projectName={activeProject.name}
+                  needsAttention={activeProject.ctxStatus === "needs_attention"}
+                  onReload={() => { void loadProjectContext(activeProject.repoId); }}
+                  onSave={saveProjectClaim}
+                  onVerify={verifyProjectClaim}
+                />
                 <WorktreeManager
                   open={worktreePanelOpen}
                   onOpenChange={(open) => {
@@ -1449,7 +1468,7 @@ export function App(): ReactElement {
                   title="Terminal"
                   onClick={() => setTerminalOpen((open) => !open)}
                 >
-                  <SquareTerminal size={16} />
+                  <PanelBottom size={16} />
                 </button>
                 <button
                   className={`workspace-tool${fileTreeOpen ? " is-active" : ""}`}
@@ -1461,25 +1480,6 @@ export function App(): ReactElement {
                 >
                   <PanelRight size={16} />
                 </button>
-                <ContextWorkspace
-                  open={contextPanelOpen}
-                  onOpenChange={(open) => {
-                    setContextPanelOpen(open);
-                    if (open) {
-                      setAgentPanelOpen(false);
-                      setWorktreePanelOpen(false);
-                    }
-                  }}
-                  snapshot={projectContext}
-                  loading={contextLoading}
-                  busy={busyAction !== null}
-                  readOnly={contextReadOnly}
-                  projectName={activeProject.name}
-                  needsAttention={activeProject.ctxStatus === "needs_attention"}
-                  onReload={() => { void loadProjectContext(activeProject.repoId); }}
-                  onSave={saveProjectClaim}
-                  onVerify={verifyProjectClaim}
-                />
               </>
             ) : null}
           </div>
