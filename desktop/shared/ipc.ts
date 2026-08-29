@@ -92,7 +92,7 @@ export interface RuntimeInspection {
   issue: string | null;
 }
 
-export type RuntimeId = "opencode" | "codex";
+export type RuntimeId = "opencode" | "codex" | "pi";
 
 export interface RuntimeProfileOption {
   id: string;
