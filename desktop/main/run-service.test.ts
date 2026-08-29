@@ -247,16 +247,24 @@ test("TaskRunService keeps idle delivery sessions for follow-up and releases the
   assert.equal(firstFake.stopped, false);
   assert.equal(await persistedStatusesAtCheckingEvent[0], "checking");
 
-  await assert.rejects(() => runService.runTask(second.id), /one active task|Another OpenCode session/i);
+  await runService.runTask(second.id);
+  assert.equal(secondFake.starts.length, 1);
+  assert.equal((await projectService.getTask(second.id)).status, "running");
+  assert.equal(firstFake.stopped, false);
+  assert.equal((await projectService.getTask(first.id)).status, "delivery_review");
+
   await runService.sendFollowup({ taskId: first.id, message: "Please fix the review blockers." });
   await waitForCondition(() => firstFake.prompts.at(-1)?.prompt === "Please fix the review blockers.");
   assert.equal(firstFake.prompts.at(-1)?.prompt, "Please fix the review blockers.");
   assert.equal((await projectService.getTask(first.id)).status, "running");
+  assert.equal((await projectService.getTask(second.id)).status, "running");
 
   firstFake.emit({ kind: "idle", sessionId: "session-run" });
   await waitForStatus(projectService, first.id, "delivery_review");
   await runService.acceptDelivery(first.id);
   await waitForCondition(() => firstFake.stopped);
+  assert.equal(secondFake.stopped, false);
+  assert.equal((await projectService.getTask(second.id)).status, "running");
 
   await assert.rejects(() => runService.runTask(first.id), /accepted.*cannot be started again/i);
   await assert.rejects(() => runService.runDeliveryReview(first.id), /accepted.*cannot enter delivery review again/i);
@@ -267,11 +275,6 @@ test("TaskRunService keeps idle delivery sessions for follow-up and releases the
     deliveryReceipts: Record<string, unknown>;
   };
   assert.equal(Object.keys(persistedState.deliveryReceipts).length, 1);
-
-  await runService.runTask(second.id);
-
-  assert.equal(secondFake.starts.length, 1);
-  assert.equal((await projectService.getTask(second.id)).status, "running");
 });
 
 test("TaskRunService leaves a permission request pending when OpenCode rejects the reply", async () => {

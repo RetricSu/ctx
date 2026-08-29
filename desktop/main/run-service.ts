@@ -71,7 +71,7 @@ interface QueuedFollowup {
 }
 
 export class TaskRunService {
-  private active: ActiveRun | null = null;
+  private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly listeners = new Set<(event: TaskRunEvent) => void>();
   private readonly modelCatalogRequests = new Map<string, Promise<RuntimeModelCatalog>>();
   private readonly agentService: AgentService;
@@ -187,10 +187,10 @@ export class TaskRunService {
   async handoffTask(input: HandoffTaskInput): Promise<AgentRun> {
     const task = await this.projectService.getTask(input.taskId);
     assertRunnableTask(task, true);
-    if (this.active) {
-      if (this.active.taskId !== input.taskId) throw new Error("Another Agent Run is active.");
-      if (!this.active.sessionIdle) throw new Error("Wait for the active Agent to become idle before handing off.");
-      await this.completeAndReleaseActive(this.active, []);
+    const active = this.activeRun(input.taskId);
+    if (active) {
+      if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before handing off.");
+      await this.completeAndReleaseActive(active, []);
     }
     const sourceRun = (await this.workflowService.listTaskAgentRuns(input.taskId)).at(-1);
     if (!sourceRun) throw new Error("Start at least one Agent Run before handing off responsibility.");
@@ -216,8 +216,8 @@ export class TaskRunService {
   }
 
   async retryAgentRun(runId: string): Promise<AgentRun> {
-    if (this.active) throw new Error("Stop or finish the active Agent Run before retrying.");
     const previous = await this.workflowService.getAgentRun(runId);
+    if (this.activeRun(previous.taskId)) throw new Error("Stop or finish the active Agent Run before retrying.");
     if (!["failed", "stopped", "stale", "needs_attention", "completed"].includes(previous.status)) {
       throw new Error(`Agent Run ${runId} is ${previous.status} and cannot be retried.`);
     }
@@ -267,7 +267,7 @@ export class TaskRunService {
 
   async stopAgentRun(runId: string): Promise<AgentRun> {
     const run = await this.workflowService.getAgentRun(runId);
-    if (this.active?.runId === runId) {
+    if (this.activeRun(run.taskId)?.runId === runId) {
       await this.stopTask(run.taskId);
       return this.workflowService.getAgentRun(runId);
     }
@@ -308,11 +308,11 @@ export class TaskRunService {
   }
 
   async runTask(taskId: string, attachments: ImageAttachmentInput[] = []): Promise<TaskRunResult> {
-    if (this.active && this.active.taskId !== taskId) throw new Error("Ctx supports one active task at a time.");
+    const existing = this.activeRun(taskId);
     const task = await this.projectService.getTask(taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and cannot be started again.`);
-    if (this.active?.sessionId) {
-      return { task, sessionId: this.active.sessionId, runId: this.active.runId, agentId: this.active.agentId };
+    if (existing?.sessionId) {
+      return { task, sessionId: existing.sessionId, runId: existing.runId, agentId: existing.agentId };
     }
     if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
       throw new Error(`Task must be ready_to_run or needs_attention before starting an agent; found ${task.status}.`);
@@ -349,7 +349,7 @@ export class TaskRunService {
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
     const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
-    if (!this.active) {
+    if (!this.activeRun(input.taskId)) {
       const task = await this.projectService.getTask(input.taskId);
       if (task.status !== "ready_to_run" && task.status !== "needs_attention" && task.status !== "delivery_review") {
         throw new Error("No active Agent session for this task.");
@@ -386,7 +386,7 @@ export class TaskRunService {
         attachments,
       );
       await this.persistTaskConversation(run, result.sessionId);
-      const freshActive = this.activeRun();
+      const freshActive = this.activeRun(run.taskId);
       if (strandedAfterResume.length && freshActive?.runId === run.id) {
         for (const queued of strandedAfterResume) {
           freshActive.pendingFollowups.push(queued);
@@ -422,7 +422,7 @@ export class TaskRunService {
   async updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord> {
     const task = await this.projectService.getTask(input.taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and its conversation model can no longer be changed.`);
-    const active = this.active?.taskId === input.taskId ? this.active : null;
+    const active = this.activeRun(input.taskId);
     if (active && active.target.runtimeId !== input.runtimeTarget.runtimeId) throw new Error("Runtime cannot be changed after an Agent session has started.");
     if (active && active.target.profileId !== input.runtimeTarget.profileId) throw new Error("Codex profile cannot be changed after an Agent session has started.");
     const updated = await this.projectService.setTaskRuntimeTarget(input.taskId, input.runtimeTarget);
@@ -433,7 +433,7 @@ export class TaskRunService {
   async updateTaskRuntimeSelection(input: UpdateTaskRuntimeSelectionInput): Promise<TaskRecord> {
     const task = await this.projectService.getTask(input.taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and its runtime can no longer be changed.`);
-    if (this.active?.taskId === input.taskId) throw new Error("Runtime inheritance cannot be changed after an Agent session has started.");
+    if (this.activeRun(input.taskId)) throw new Error("Runtime inheritance cannot be changed after an Agent session has started.");
     return this.projectService.setTaskRuntimeSelection(input.taskId, input.runtimeSelection);
   }
 
@@ -462,9 +462,8 @@ export class TaskRunService {
   }
 
   async runDeliveryReview(taskId: string): Promise<DeliveryReview> {
-    const active = this.active;
+    const active = this.activeRun(taskId);
     if (active) {
-      if (active.taskId !== taskId) throw new Error("Another Agent session is active.");
       if (!active.sessionIdle) throw new Error("Agent session is not idle; wait for idle or stop before reviewing delivery.");
       return this.reviewActiveRun(active);
     }
@@ -486,7 +485,8 @@ export class TaskRunService {
   async acceptDelivery(taskId: string): Promise<DeliveryReceipt> {
     this.assertDeliveryInspectionAllowed(taskId);
     const receipt = await this.projectService.acceptDelivery(taskId);
-    if (this.active?.taskId === taskId) await this.completeAndReleaseActive(this.active, [receipt.id]);
+    const active = this.activeRun(taskId);
+    if (active) await this.completeAndReleaseActive(active, [receipt.id]);
     return receipt;
   }
 
@@ -498,7 +498,7 @@ export class TaskRunService {
     if (active.sessionId) await active.service.abort(active.sessionId).catch(() => false);
     await active.service.stop();
     active.unsubscribe();
-    if (this.active === active) this.active = null;
+    this.clearActive(active);
     await this.workflowService.updateAgentRun(active.runId, { status: "stopped", completedAt: new Date().toISOString(), issue: "Agent Run was stopped by the user." });
     if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", "Agent Run was stopped by the user.");
     const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "Agent session was stopped by the user.");
@@ -512,17 +512,19 @@ export class TaskRunService {
   }
 
   async shutdown(): Promise<void> {
-    const active = this.active;
-    if (!active) return;
-    active.stopping = true;
-    active.checkAbort?.abort();
-    await this.drainPendingFollowups(active).catch(() => undefined);
-    await active.service.stop().catch(() => undefined);
-    active.unsubscribe();
-    await this.workflowService.updateAgentRun(active.runId, { status: "needs_attention", completedAt: new Date().toISOString(), issue: "App shut down while this Agent Run was active. Inspect evidence before retrying." }).catch(() => undefined);
-    if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", "App shut down during an Agent stage.").catch(() => undefined);
-    await this.projectService.setTaskStatus(active.taskId, "needs_attention", "App shut down while the Agent session was active. Re-run or inspect before continuing.").catch(() => undefined);
-    this.active = null;
+    const actives = [...this.activeRuns.values()];
+    if (actives.length === 0) return;
+    await Promise.all(actives.map(async (active) => {
+      active.stopping = true;
+      active.checkAbort?.abort();
+      await this.drainPendingFollowups(active).catch(() => undefined);
+      await active.service.stop().catch(() => undefined);
+      active.unsubscribe();
+      await this.workflowService.updateAgentRun(active.runId, { status: "needs_attention", completedAt: new Date().toISOString(), issue: "App shut down while this Agent Run was active. Inspect evidence before retrying." }).catch(() => undefined);
+      if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", "App shut down during an Agent stage.").catch(() => undefined);
+      await this.projectService.setTaskStatus(active.taskId, "needs_attention", "App shut down while the Agent session was active. Re-run or inspect before continuing.").catch(() => undefined);
+      this.clearActive(active);
+    }));
   }
 
   private async loadModels(repoId: string, target: RuntimeTarget): Promise<RuntimeModelCatalog> {
@@ -569,7 +571,7 @@ export class TaskRunService {
       sendingFollowup: false,
     };
     active.unsubscribe = service.subscribe((event) => { void this.handleServiceEvent(active, event); });
-    this.active = active;
+    this.setActive(active);
     try {
       await this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null });
       await service.start({
@@ -615,7 +617,7 @@ export class TaskRunService {
   }
 
   private async handleServiceEvent(active: ActiveRun, event: AgentRuntimeEvent): Promise<void> {
-    if (this.active !== active) return;
+    if (!this.isCurrentActive(active)) return;
     const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, stepId: active.stepId };
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
@@ -695,7 +697,7 @@ export class TaskRunService {
           await this.completeWorkflowAgentStage(active);
         } else {
           await this.completeLegacyImplementationIdle(active);
-          if (this.active === active) await this.dispatchNextFollowup(active);
+          if (this.isCurrentActive(active)) await this.dispatchNextFollowup(active);
         }
       } catch (error) {
         if (!active.stopping) await this.failActiveRun(active, error);
@@ -728,7 +730,7 @@ export class TaskRunService {
   }
 
   private async dispatchNextFollowup(active: ActiveRun): Promise<boolean> {
-    if (this.active !== active || !active.sessionId || !active.sessionIdle || active.sendingFollowup) return false;
+    if (!this.isCurrentActive(active) || !active.sessionId || !active.sessionIdle || active.sendingFollowup) return false;
     const followup = active.pendingFollowups.shift();
     if (!followup) return false;
     active.sendingFollowup = true;
@@ -765,7 +767,7 @@ export class TaskRunService {
   }
 
   private async interruptPendingFollowup(active: ActiveRun, messageId: string): Promise<boolean> {
-    if (this.active !== active || !active.sessionId || active.sendingFollowup) return false;
+    if (!this.isCurrentActive(active) || !active.sessionId || active.sendingFollowup) return false;
     const steer = active.service.steer;
     if (!steer) return false;
     const index = active.pendingFollowups.findIndex((followup) => followup.id === messageId);
@@ -828,7 +830,7 @@ export class TaskRunService {
   }
 
   private async completeAndReleaseActive(active: ActiveRun, artifacts: string[], outputFingerprint?: string): Promise<void> {
-    if (this.active !== active) return;
+    if (!this.isCurrentActive(active)) return;
     const fingerprint = outputFingerprint ?? hashText(`${await this.projectService.getWorktreeFingerprint(active.taskId)}\0${active.outputText}`);
     await this.workflowService.updateAgentRun(active.runId, { status: "completed", outputFingerprint: fingerprint, outputArtifactIds: artifacts, completedAt: new Date().toISOString(), issue: null });
     await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "terminal", payload: { status: "completed", outputFingerprint: fingerprint } });
@@ -841,15 +843,16 @@ export class TaskRunService {
     await this.drainPendingFollowups(active);
     await active.service.stop().catch(() => undefined);
     active.unsubscribe();
-    if (this.active === active) this.active = null;
+    this.clearActive(active);
   }
 
   private async advanceWorkflow(workflowRunId: string): Promise<void> {
     if (this.advancing.has(workflowRunId)) return;
     this.advancing.add(workflowRunId);
     try {
-      while (!this.active) {
+      while (true) {
         const workflow = await this.workflowService.getWorkflowRun(workflowRunId);
+        if (this.activeRun(workflow.taskId)) return;
         if (!["pending", "running"].includes(workflow.status)) return;
         const step = workflow.definitionSnapshot.steps[workflow.currentStepIndex];
         if (!step) {
@@ -972,16 +975,29 @@ export class TaskRunService {
   }
 
   private requireActive(taskId: string): ActiveRun {
-    if (!this.active || this.active.taskId !== taskId) throw new Error("No active Agent session for this task.");
-    return this.active;
+    const active = this.activeRun(taskId);
+    if (!active) throw new Error("No active Agent session for this task.");
+    return active;
   }
 
-  private activeRun(): ActiveRun | null {
-    return this.active;
+  private activeRun(taskId: string): ActiveRun | null {
+    return this.activeRuns.get(taskId) ?? null;
+  }
+
+  private setActive(active: ActiveRun): void {
+    this.activeRuns.set(active.taskId, active);
+  }
+
+  private clearActive(active: ActiveRun): void {
+    if (this.activeRuns.get(active.taskId) === active) this.activeRuns.delete(active.taskId);
+  }
+
+  private isCurrentActive(active: ActiveRun): boolean {
+    return this.activeRuns.get(active.taskId) === active;
   }
 
   private assertNoOtherActive(taskId: string): void {
-    if (this.active) throw new Error(this.active.taskId === taskId ? "This task already has an active Agent Run." : "Ctx supports one active Agent Run at a time.");
+    if (this.activeRun(taskId)) throw new Error("This task already has an active Agent Run.");
   }
 
   private async currentBriefingHash(taskId: string): Promise<string> {
@@ -1041,7 +1057,7 @@ export class TaskRunService {
       sendingFollowup: false,
     };
     active.unsubscribe = service.subscribe((event) => { void this.handleServiceEvent(active, event); });
-    this.active = active;
+    this.setActive(active);
     const [first, ...rest] = messages;
     const current = messages[messages.length - 1];
     let firstDelivered = false;
@@ -1105,7 +1121,7 @@ export class TaskRunService {
       });
       await service.stop().catch(() => undefined);
       active.unsubscribe();
-      if (this.active === active) this.active = null;
+      this.clearActive(active);
       throw new ResumeConversationFailedError(undelivered, { cause: error });
     }
   }
@@ -1115,23 +1131,22 @@ export class TaskRunService {
     try {
       return await this.projectService.runDeliveryReview(active.taskId, { signal: checkAbort.signal });
     } finally {
-      if (this.active === active) active.checkAbort = null;
+      if (this.isCurrentActive(active)) active.checkAbort = null;
     }
   }
 
   private assertDeliveryInspectionAllowed(taskId: string): void {
-    const active = this.active;
+    const active = this.activeRun(taskId);
     if (!active) return;
-    if (active.taskId !== taskId) throw new Error("Another Agent session is active.");
     if (!active.sessionIdle) throw new Error("Agent session is not idle; delivery inspection is not available yet.");
   }
 
   private isActiveSessionEvent(active: ActiveRun, sessionId: string): boolean {
-    return this.active === active && active.sessionId === sessionId;
+    return this.isCurrentActive(active) && active.sessionId === sessionId;
   }
 
   private async failActiveRun(active: ActiveRun, error: unknown): Promise<void> {
-    if (this.active !== active) return;
+    if (!this.isCurrentActive(active)) return;
     const message = errorMessage(error);
     await this.drainPendingFollowups(active).catch(() => undefined);
     await this.workflowService.updateAgentRun(active.runId, { status: "failed", completedAt: new Date().toISOString(), issue: message }).catch(() => undefined);
@@ -1139,7 +1154,7 @@ export class TaskRunService {
     await this.projectService.setTaskStatus(active.taskId, "needs_attention", message).catch(() => undefined);
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "needs_attention", message });
-    if (this.active === active) await this.releaseActive(active);
+    if (this.isCurrentActive(active)) await this.releaseActive(active);
   }
 
   private async recordAndEmit(active: ActiveRun, event: TaskRunEvent): Promise<void> {
