@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, Folder, Network, PanelLeft, Plus, Search, Settings, Sparkles, SquarePen, Star } from "lucide-react";
+import { Bell, ChevronDown, Ellipsis, Folder, Network, PanelLeft, Plus, Search, Settings, Sparkles, SquareArrowOutUpRight, SquarePen, Star, Trash2 } from "lucide-react";
 import type { AgentDefinition, RuntimeInventory, SavedProject, TaskRecord } from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
@@ -18,6 +18,8 @@ interface SidebarProps {
   onNewTask(): void;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
+  onRevealProject(repoId: string): void;
+  onRemoveProject(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenCommands(): void;
   onInspectRuntime(): void;
@@ -32,7 +34,9 @@ const SIDEBAR_TASK_PREVIEW_COUNT = 6;
 export function Sidebar(props: SidebarProps): ReactElement {
   const agentDockRef = useRef<HTMLDetailsElement>(null);
   const [expandedTaskLists, setExpandedTaskLists] = useState<string[]>([]);
-  useDismissibleDetails(agentDockRef);
+  const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
+  const projectMenuRef = useRef<HTMLDetailsElement>(null);
+  useDismissibleDetails(agentDockRef, projectMenuRef);
   const closeAgentDock = () => agentDockRef.current?.removeAttribute("open");
   const availableRuntimes = props.runtime.inspection?.runtimes.filter((runtime) => runtime.compatible) ?? [];
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
@@ -87,15 +91,42 @@ export function Sidebar(props: SidebarProps): ReactElement {
             const hiddenCount = allProjectTasks.length - projectTasks.length;
             return (
               <div className="project-group" key={project.repoId}>
-                <button
-                  className={`project-row${active && props.selectedTaskId === null ? " is-selected" : ""}`}
-                  type="button"
-                  onClick={() => props.onSelectProject(project.repoId)}
-                >
-                  <Folder size={19} />
-                  <span>{project.name}</span>
-                  {project.ctxStatus === "needs_attention" ? <i className="project-attention" aria-label="ctx needs attention" /> : null}
-                </button>
+                <div className={`project-row${active && props.selectedTaskId === null ? " is-selected" : ""}`}>
+                  <button className="project-row-main" type="button" onClick={() => props.onSelectProject(project.repoId)}>
+                    <Folder size={19} />
+                    <span>{project.name}</span>
+                    {project.ctxStatus === "needs_attention" ? <i className="project-attention" aria-label="ctx needs attention" /> : null}
+                  </button>
+                  <div className="project-row-actions">
+                    <details
+                      className="project-menu"
+                      ref={openProjectMenu === project.repoId ? projectMenuRef : undefined}
+                      open={openProjectMenu === project.repoId}
+                      onToggle={(event) => {
+                        if (event.currentTarget.open) setOpenProjectMenu(project.repoId);
+                        else setOpenProjectMenu((current) => current === project.repoId ? null : current);
+                      }}
+                    >
+                      <summary className="icon-button compact" aria-label={`More actions for ${project.name}`}>
+                        <Ellipsis size={15} />
+                      </summary>
+                      <div className="project-menu-panel">
+                        <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                          <Trash2 size={14} />
+                          <span>Remove from sidebar</span>
+                        </button>
+                      </div>
+                    </details>
+                    <button
+                      className="icon-button compact"
+                      type="button"
+                      onClick={() => props.onRevealProject(project.repoId)}
+                      aria-label={`Open ${project.name} in Finder`}
+                    >
+                      <SquareArrowOutUpRight size={15} />
+                    </button>
+                  </div>
+                </div>
                 {active ? (
                   <div className="project-tasks">
                     {projectTasks.map((task) => (
