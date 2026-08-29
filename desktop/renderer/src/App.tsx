@@ -26,6 +26,7 @@ import type {
   ImageAttachmentMimeType,
   MemoryInterview,
   ProjectContextSnapshot,
+  RuntimeId,
   RuntimeInventory,
   RuntimeModelCatalog,
   RuntimeTarget,
@@ -1696,7 +1697,7 @@ function TaskThread(props: {
   const currentQuestion = currentMemoryQuestion(props.memoryInterview);
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
   const currentTopicId = currentQuestion?.topicId ?? null;
-  const runtimeName = taskRuntimeTarget(props.task)?.runtimeId === "codex" ? "Codex" : "OpenCode";
+  const runtimeName = runtimeDisplayName(taskRuntimeTarget(props.task)?.runtimeId);
   const initialAttachments = props.timeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "followup" && item.event.source === "initial"
       ? item.event.attachments ?? []
@@ -2059,12 +2060,18 @@ function taskRuntimeTarget(task: TaskRecord | null): RuntimeTarget | null {
   return { ...DEFAULT_RUNTIME_TARGET, model: task.model ?? null };
 }
 
+function runtimeDisplayName(runtimeId: RuntimeId | undefined): string {
+  if (runtimeId === "codex") return "Codex";
+  if (runtimeId === "pi") return "Pi";
+  return "OpenCode";
+}
+
 function loadRuntimeTarget(): RuntimeTarget {
   try {
     const raw = window.localStorage.getItem(LAST_RUNTIME_TARGET_KEY);
     if (!raw) return DEFAULT_RUNTIME_TARGET;
     const parsed = JSON.parse(raw) as Partial<RuntimeTarget>;
-    if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex") return DEFAULT_RUNTIME_TARGET;
+    if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi") return DEFAULT_RUNTIME_TARGET;
     return {
       runtimeId: parsed.runtimeId,
       profileId: typeof parsed.profileId === "string" && parsed.profileId ? parsed.profileId : null,

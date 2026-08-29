@@ -1199,6 +1199,7 @@ class ResumeConversationFailedError extends Error {
 
 function runtimeLabel(target: RuntimeTarget): string {
   if (target.runtimeId === "codex") return target.profileId ? `Codex (${target.profileId})` : "Codex";
+  if (target.runtimeId === "pi") return "Pi";
   return "OpenCode";
 }
 
