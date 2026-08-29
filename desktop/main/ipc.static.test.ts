@@ -60,6 +60,13 @@ test("saved project navigation is exposed through a narrow read-only IPC", () =>
   assert.match(ipcSource, /return projectService\.listProjects\(\);/);
 });
 
+test("project row actions reveal and remove through validated IPC", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.revealProject/);
+  assert.match(ipcSource, /shell\.openPath\(await projectService\.getRepositoryRoot\(repoId\)\)/);
+  assert.match(ipcSource, /DESKTOP_IPC\.removeProject/);
+  assert.match(ipcSource, /projectService\.removeProject\(repoId\)/);
+});
+
 test("Agent roster writes use explicit validated IPC without renderer authority fields", () => {
   assert.match(ipcSource, /return agentService\.createAgent\(assertCreateAgentInput\(input\)\)/);
   assert.match(ipcSource, /return agentService\.updateAgent\(assertUpdateAgentInput\(input\)\)/);
