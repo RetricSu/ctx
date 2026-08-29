@@ -281,6 +281,7 @@ test("completed assistant messages expose copy, quote, and run duration controls
   assert.match(conversationSource, /Worked for/);
   assert.match(appSource, /buildMessageTimings/);
   assert.match(appSource, /copyText=\{copyText\}/);
+  assert.match(appSource, /splitsAssistantText/);
 });
 
 test("tool events parse known payloads and keep raw data secondary", () => {

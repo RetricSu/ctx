@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RunEventRecord, TaskRunEvent } from "../../shared/ipc.js";
-import { appendLocalMessage, appendRunEvent, appendRunEventRecords, shouldShowAgentWorkingHint, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
+import { appendLocalMessage, appendRunEvent, appendRunEventRecords, shouldShowAgentWorkingHint, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
 test("task timeline keeps a follow-up between the prior answer and the next streamed answer", () => {
   let timeline: TaskTimelineItem[] = [];
@@ -167,6 +167,16 @@ test("stripContinuityCandidates removes the trailing machine-contract line only"
 
   const contractOnly = stripContinuityCandidates(`   ${contract}   \n\n`);
   assert.equal(contractOnly, "");
+});
+
+test("idle and status events do not split a streaming assistant message", () => {
+  assert.equal(splitsAssistantText("text"), false);
+  assert.equal(splitsAssistantText("idle"), false);
+  assert.equal(splitsAssistantText("status"), false);
+  assert.equal(splitsAssistantText("delivery-review"), false);
+  assert.equal(splitsAssistantText("tool"), true);
+  assert.equal(splitsAssistantText("followup"), true);
+  assert.equal(splitsAssistantText("error"), true);
 });
 
 test("working hint stays until the current turn has visible assistant work", () => {

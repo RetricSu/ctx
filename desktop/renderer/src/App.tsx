@@ -74,6 +74,7 @@ import {
   appendRunEventRecords,
   appendRunEvent,
   shouldShowAgentWorkingHint,
+  splitsAssistantText,
   stripContinuityCandidates,
   type TaskTimelineItem,
 } from "./task-timeline.js";
@@ -2060,6 +2061,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       textBuffer += event.text;
       continue;
     }
+    if (!splitsAssistantText(event.kind)) continue;
     flushText();
     if (event.kind === "tool") {
       if (!toolStackKey) toolStackKey = item.id;
