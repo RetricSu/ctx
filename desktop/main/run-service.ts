@@ -580,6 +580,7 @@ export class TaskRunService {
         accessMode: run.effectiveAccessMode,
         workspaceMode: run.agent.workspaceMode,
         target: run.runtimeTarget,
+        onRenameTask: (title) => this.renameActiveTask(active, title),
       });
       const sessionId = await service.createSession(prepared.task.title.split(/\r?\n/, 1)[0]?.slice(0, 120) || "ctx task");
       active.sessionId = sessionId;
@@ -1069,6 +1070,7 @@ export class TaskRunService {
         accessMode: run.effectiveAccessMode,
         workspaceMode: run.agent.workspaceMode,
         target: run.runtimeTarget,
+        onRenameTask: (title) => this.renameActiveTask(active, title),
       });
       if (service.resumeSession) await service.resumeSession(conversation.sessionId);
       active.sessionId = conversation.sessionId;
@@ -1155,6 +1157,13 @@ export class TaskRunService {
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "needs_attention", message });
     if (this.isCurrentActive(active)) await this.releaseActive(active);
+  }
+
+  private async renameActiveTask(active: ActiveRun, title: string): Promise<string> {
+    if (!this.isCurrentActive(active)) throw new Error("Task is no longer active.");
+    const updated = await this.projectService.setTaskTitle(active.taskId, title);
+    await this.recordAndEmit(active, { taskId: active.taskId, kind: "task-renamed", title: updated.title });
+    return `Renamed to ${updated.title}`;
   }
 
   private async recordAndEmit(active: ActiveRun, event: TaskRunEvent): Promise<void> {
@@ -1275,6 +1284,7 @@ function persistedKind(event: TaskRunEvent): RunEventRecord["kind"] | null {
 
 function eventPayload(event: TaskRunEvent): Record<string, unknown> {
   if (event.kind === "status") return { status: event.status, message: event.message };
+  if (event.kind === "task-renamed") return { title: event.title };
   if (event.kind === "text") return { sessionId: event.sessionId, text: event.text };
   if (event.kind === "tool") return {
     sessionId: event.sessionId,
