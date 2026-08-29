@@ -145,6 +145,8 @@ select:disabled {
 }
 
 .sidebar-brand-row {
+  position: relative;
+  z-index: 30;
   display: flex;
   height: 50px;
   flex: 0 0 50px;
@@ -153,19 +155,15 @@ select:disabled {
   padding: 0 14px 0 15px;
 }
 
-.brand-button {
+.brand {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  padding: 5px 6px;
-  background: transparent;
+  gap: 8px;
+  min-width: 0;
   color: #363739;
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
-  cursor: pointer;
+  font-size: 16px;
+  font-weight: 680;
+  letter-spacing: 0.08em;
 }
 
 .brand-logo {
@@ -175,14 +173,21 @@ select:disabled {
   object-fit: contain;
 }
 
-.brand-button:hover {
-  background: var(--surface-hover);
-}
-
 .sidebar-brand-actions {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 1px;
+}
+
+.sidebar-brand-actions .icon-button {
+  width: 26px;
+  height: 26px;
+  color: #8b8d90;
+}
+
+.sidebar-brand-actions .icon-button .lucide,
+.reminders-control > summary .lucide {
+  stroke-width: 1.55;
 }
 
 .sidebar-scroll {
@@ -449,6 +454,119 @@ select:disabled {
 .agent-dock-runtime > span:nth-child(2) { display: grid; }
 .agent-dock-runtime strong { font-size: 11px; }
 .agent-dock-runtime small { color: var(--text-muted); font-size: 10px; }
+
+.reminders-control {
+  position: relative;
+}
+
+.reminders-control > summary {
+  position: relative;
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: #8b8d90;
+  cursor: pointer;
+  list-style: none;
+}
+
+.reminders-control > summary::-webkit-details-marker {
+  display: none;
+}
+
+.reminders-control > summary:hover,
+.reminders-control[open] > summary {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.reminders-control > summary > i {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--surface-sidebar);
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.reminders-panel {
+  position: absolute;
+  z-index: 70;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  width: 228px;
+  max-height: min(360px, calc(100vh - 120px));
+  gap: 6px;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 10px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: var(--shadow-popover);
+}
+
+.reminders-panel > header {
+  display: grid;
+  padding: 2px 4px 4px;
+}
+
+.reminders-panel > header strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.reminders-panel > header small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.reminders-list {
+  display: grid;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.reminders-list > button {
+  display: grid;
+  gap: 2px;
+  border: 0;
+  border-radius: 9px;
+  padding: 8px 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reminders-list > button:hover {
+  background: var(--surface-hover);
+}
+
+.reminders-list strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reminders-list small,
+.reminders-empty {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reminders-empty {
+  margin: 0;
+  padding: 8px 4px 4px;
+}
 
 /* Main surface */
 

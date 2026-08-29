@@ -1340,6 +1340,7 @@ export function App(): ReactElement {
         onSelectProject={(repoId) => void selectProject(repoId)}
         onSelectTask={selectTask}
         onOpenCommands={() => setPaletteOpen(true)}
+        onOpenContext={openContext}
         onInspectRuntime={() => void inspectRuntime()}
         onStartWithAgent={startNewTaskWithAgent}
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}

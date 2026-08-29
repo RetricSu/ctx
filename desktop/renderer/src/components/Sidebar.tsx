@@ -20,6 +20,7 @@ interface SidebarProps {
   onSelectProject(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenCommands(): void;
+  onOpenContext(): void;
   onInspectRuntime(): void;
   onStartWithAgent(agentId: string): void;
   onSetDefaultAgent(agentId: string): void;
@@ -28,17 +29,79 @@ interface SidebarProps {
 }
 
 const SIDEBAR_TASK_PREVIEW_COUNT = 6;
+const WAITING_TASK_STATUSES: TaskRecord["status"][] = [
+  "needs_permission",
+  "needs_input",
+  "delivery_review",
+  "needs_attention",
+];
+
+interface ReminderItem {
+  id: string;
+  title: string;
+  detail: string;
+  action(): void;
+}
+
+function waitingTaskLabel(status: TaskRecord["status"]): string {
+  if (status === "needs_permission") return "Waiting for permission";
+  if (status === "needs_input") return "Waiting for an answer";
+  if (status === "delivery_review") return "Ready for delivery review";
+  if (status === "needs_attention") return "Needs attention";
+  return status;
+}
+
+function buildReminders(props: SidebarProps): ReminderItem[] {
+  const reminders: ReminderItem[] = [];
+  if (props.runtime.status === "blocked") {
+    const issue = props.runtime.inspection?.runtimes.map((runtime) => runtime.issue).filter(Boolean).join(" ");
+    reminders.push({
+      id: "runtime",
+      title: "Runtime needs attention",
+      detail: issue || "No compatible agent runtime was found.",
+      action: props.onInspectRuntime,
+    });
+  }
+  for (const project of props.projects) {
+    if (project.ctxStatus !== "needs_attention") continue;
+    reminders.push({
+      id: `ctx:${project.repoId}`,
+      title: `${project.name} needs review`,
+      detail: project.ctxSummary || "Protected context may be impacted.",
+      action: () => {
+        props.onSelectProject(project.repoId);
+        props.onOpenContext();
+      },
+    });
+  }
+  const waitingTasks = props.tasks
+    .filter((task) => WAITING_TASK_STATUSES.includes(task.status))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  for (const task of waitingTasks) {
+    const project = props.projects.find((candidate) => candidate.repoId === task.repoId);
+    reminders.push({
+      id: `task:${task.id}`,
+      title: task.title,
+      detail: [waitingTaskLabel(task.status), project?.name, task.issue].filter(Boolean).join(" · "),
+      action: () => props.onSelectTask(task),
+    });
+  }
+  return reminders;
+}
 
 export function Sidebar(props: SidebarProps): ReactElement {
   const agentDockRef = useRef<HTMLDetailsElement>(null);
+  const remindersRef = useRef<HTMLDetailsElement>(null);
   const [expandedTaskLists, setExpandedTaskLists] = useState<string[]>([]);
-  useDismissibleDetails(agentDockRef);
+  useDismissibleDetails(agentDockRef, remindersRef);
   const closeAgentDock = () => agentDockRef.current?.removeAttribute("open");
+  const closeReminders = () => remindersRef.current?.removeAttribute("open");
   const availableRuntimes = props.runtime.inspection?.runtimes.filter((runtime) => runtime.compatible) ?? [];
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
   const defaultAgent = props.agents.find((agent) => agent.id === props.defaultAgentId) ?? activeAgents[0] ?? null;
   const activeRuns = props.tasks.filter((task) => ["running", "needs_permission", "needs_input", "checking"].includes(task.status)).length;
   const waitingRuns = props.tasks.filter((task) => task.status === "delivery_review").length;
+  const reminders = buildReminders(props);
 
   return (
     <aside className={`sidebar${props.collapsed ? " is-collapsed" : ""}`} aria-label="Workspace navigation">
@@ -49,18 +112,42 @@ export function Sidebar(props: SidebarProps): ReactElement {
       </div>
 
       <div className="sidebar-brand-row">
-        <button className="brand-button" type="button" onClick={props.onNewTask}>
+        <div className="brand">
           <img className="brand-logo" src={ctxLogoUrl} alt="" aria-hidden="true" />
-          <span>ctx</span>
-          <ChevronDown size={16} />
-        </button>
+          <span>CTX</span>
+        </div>
         <div className="sidebar-brand-actions">
           <button className="icon-button" type="button" onClick={props.onOpenCommands} aria-label="Search actions">
-            <Search size={20} />
+            <Search size={15} />
           </button>
-          <button className="icon-button" type="button" onClick={props.onInspectRuntime} aria-label="Check agent runtimes">
-            <Bell size={20} />
-          </button>
+          <details className="reminders-control" ref={remindersRef}>
+            <summary aria-label={reminders.length > 0 ? `Reminders, ${reminders.length} waiting` : "Reminders"} title="Reminders">
+              <Bell size={15} />
+              {reminders.length > 0 ? <i aria-hidden="true" /> : null}
+            </summary>
+            <section className="reminders-panel" aria-label="Reminders">
+              <header>
+                <strong>Reminders</strong>
+                <small>{reminders.length > 0 ? `${reminders.length} waiting` : "You're caught up"}</small>
+              </header>
+              {reminders.length > 0 ? (
+                <div className="reminders-list">
+                  {reminders.map((reminder) => (
+                    <button
+                      key={reminder.id}
+                      type="button"
+                      onClick={() => { closeReminders(); reminder.action(); }}
+                    >
+                      <strong>{reminder.title}</strong>
+                      <small>{reminder.detail}</small>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="reminders-empty">Nothing needs you right now.</p>
+              )}
+            </section>
+          </details>
         </div>
       </div>
 
