@@ -11,6 +11,7 @@ const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sideba
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
 const workflowManagerSource = readFileSync(path.join(rendererRoot, "components", "WorkflowManager.tsx"), "utf8");
 const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
+const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
@@ -68,6 +69,7 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
 test("menu-like details dismiss on outside interaction and Escape", () => {
   assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, agentMenuRef, runtimeMenuRef\)/);
   assert.match(sidebarSource, /useDismissibleDetails\(agentDockRef\)/);
+  assert.match(contextSource, /useDismissibleDetails\(panelRef\)/);
   assert.match(dismissibleDetailsSource, /addEventListener\("pointerdown"/);
   assert.match(dismissibleDetailsSource, /addEventListener\("focusin"/);
   assert.match(dismissibleDetailsSource, /event\.key !== "Escape"/);
@@ -262,19 +264,23 @@ test("runtime target remains project-scoped and runtime, profile, model stay swi
   assert.match(composerSource, /<optgroup key=\{providerName\} label=\{providerName\}>/);
 });
 
-test("project context has titlebar and home entry points with graph, list, and inspector management", () => {
-  const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
-  assert.match(appSource, /className={`titlebar-context-button/);
+test("project context opens as a titlebar card with list-first claim management", () => {
+  assert.match(appSource, /<ContextWorkspace/);
+  assert.match(appSource, /setContextPanelOpen\(true\)/);
+  assert.match(appSource, /if \(open\) setAgentPanelOpen\(false\)/);
+  assert.doesNotMatch(appSource, /projectView/);
+  assert.doesNotMatch(appSource, /titlebar-context-button/);
   assert.doesNotMatch(sidebarSource, />Context</);
   assert.doesNotMatch(appSource, /aria-label="Refresh project"/);
   assert.doesNotMatch(appSource, /aria-label="Find action"/);
-  assert.match(appSource, /<ContextWorkspace/);
   assert.match(appSource, /api\.saveProjectClaim/);
   assert.match(appSource, /api\.verifyProjectClaim/);
-  assert.match(contextSource, /Claims and evidence/);
-  assert.match(contextSource, /ContextGraph/);
+  assert.match(contextSource, /className="context-control"/);
+  assert.match(contextSource, /Needs review/);
   assert.match(contextSource, /ContextList/);
   assert.match(contextSource, /ClaimInspector/);
+  assert.doesNotMatch(contextSource, /function ContextGraph/);
+  assert.doesNotMatch(contextSource, /Claims and evidence/);
 });
 
 test("assistant copy renders markdown, runtime errors are parsed, and tool chains stack tightly", () => {

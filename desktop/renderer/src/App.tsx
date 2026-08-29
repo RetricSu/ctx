@@ -126,7 +126,7 @@ export function App(): ReactElement {
   const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [selectedRuntimeTarget, setSelectedRuntimeTarget] = useState<RuntimeTarget>(() => lastProjectComposerPrefs().runtimeTarget);
   const [newTaskRuntimeOverride, setNewTaskRuntimeOverride] = useState(() => lastProjectComposerPrefs().runtimeOverride);
-  const [projectView, setProjectView] = useState<"home" | "context">("home");
+  const [contextPanelOpen, setContextPanelOpen] = useState(false);
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
@@ -325,7 +325,7 @@ export function App(): ReactElement {
       if (!result.cancelled && result.project) {
         setActiveRepoId(result.project.repoId);
         setSelectedTaskId(null);
-        setProjectView("home");
+        setContextPanelOpen(false);
         window.localStorage.setItem(LAST_PROJECT_KEY, result.project.repoId);
         await refreshWorkspace();
         setActiveRepoId(result.project.repoId);
@@ -353,7 +353,7 @@ export function App(): ReactElement {
   const selectProject = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
     setSelectedTaskId(null);
-    setProjectView("home");
+    setContextPanelOpen(false);
     window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
     setNotice(null);
   }, []);
@@ -361,14 +361,14 @@ export function App(): ReactElement {
   const selectTask = useCallback((task: TaskRecord) => {
     setActiveRepoId(task.repoId);
     setSelectedTaskId(task.id);
-    setProjectView("home");
+    setContextPanelOpen(false);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
 
   const startNewTaskWithAgent = useCallback((agentId: string) => {
     setSelectedAgentId(agentId);
     setSelectedTaskId(null);
-    setProjectView("home");
+    setContextPanelOpen(false);
     setNotice(null);
   }, []);
 
@@ -437,19 +437,11 @@ export function App(): ReactElement {
     setWorkflowRun(workflow);
   }, []);
 
-  const openContext = useCallback((repoId: string) => {
-    memoryRequestRef.current += 1;
-    setActiveRepoId(repoId);
-    setSelectedTaskId(null);
-    setProjectView("context");
-    setMemoryStage("idle");
-    setSourceInventory(null);
-    setMemoryInterview(null);
-    setCandidates([]);
-    stopSpeechPlayback();
-    window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
+  const openContext = useCallback(() => {
+    setAgentPanelOpen(false);
+    setContextPanelOpen(true);
     setNotice(null);
-  }, [stopSpeechPlayback]);
+  }, []);
 
   const loadProjectContext = useCallback(async (repoId: string) => {
     const api = window.ctxDesktop;
@@ -532,7 +524,7 @@ export function App(): ReactElement {
     const requestId = ++memoryRequestRef.current;
     memoryTargetRepoRef.current = project.repoId;
     setSelectedTaskId(null);
-    setProjectView("home");
+    setContextPanelOpen(false);
     setMemoryStage("discovering");
     setSourceInventory(null);
     setMemoryInterview(null);
@@ -1121,6 +1113,7 @@ export function App(): ReactElement {
     setWorkflowRun(null);
     setAgentRuns([]);
     setAgentPanelOpen(false);
+    setContextPanelOpen(false);
     setComposerValue("");
     clearComposerImageAttachments();
     if (selectedTaskId) {
@@ -1131,7 +1124,7 @@ export function App(): ReactElement {
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [activeRepoId, projectView, selectedTaskId]);
+  }, [activeRepoId, selectedTaskId]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -1271,7 +1264,7 @@ export function App(): ReactElement {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
         if (activeRunTask) selectTask(activeRunTask);
-        else { setSelectedTaskId(null); setProjectView("home"); }
+        else { setSelectedTaskId(null); setContextPanelOpen(false); }
       }
       if (event.key === "Escape") setPaletteOpen(false);
     };
@@ -1285,14 +1278,14 @@ export function App(): ReactElement {
       label: activeRunTask ? "Go to active task" : "New task",
       detail: activeRunTask ? activeRunTask.title : activeProject ? `Start in ${activeProject.name}` : "Select a project first",
       disabled: !activeProject,
-      action: () => { if (activeRunTask) selectTask(activeRunTask); else { setSelectedTaskId(null); setProjectView("home"); } setPaletteOpen(false); },
+      action: () => { if (activeRunTask) selectTask(activeRunTask); else { setSelectedTaskId(null); setContextPanelOpen(false); } setPaletteOpen(false); },
     },
     {
       id: "context",
       label: "Open project context",
       detail: activeProject ? `Claims and evidence in ${activeProject.name}` : "Select a project first",
       disabled: !activeProject,
-      action: () => { setPaletteOpen(false); if (activeProject) openContext(activeProject.repoId); },
+      action: () => { setPaletteOpen(false); if (activeProject) openContext(); },
     },
     {
       id: "open-project",
@@ -1342,7 +1335,7 @@ export function App(): ReactElement {
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(true)}
-        onNewTask={() => { if (activeRunTask) selectTask(activeRunTask); else { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setProjectView("home"); } }}
+        onNewTask={() => { if (activeRunTask) selectTask(activeRunTask); else { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setContextPanelOpen(false); } }}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onSelectTask={selectTask}
@@ -1374,7 +1367,10 @@ export function App(): ReactElement {
                 busy={busyAction !== null}
                 canResolveDelivery={canResolveDelivery}
                 open={agentPanelOpen}
-                onOpenChange={setAgentPanelOpen}
+                onOpenChange={(open) => {
+                  setAgentPanelOpen(open);
+                  if (open) setContextPanelOpen(false);
+                }}
                 onAgentAction={(agentId, action) => void runAgentAction(agentId, action)}
                 onStartWorkflow={(workflowId) => void startProtectedWorkflow(workflowId)}
                 onGate={(decision, targetStepId) => void respondGate(decision, targetStepId)}
@@ -1385,16 +1381,22 @@ export function App(): ReactElement {
               />
             ) : null}
             {activeProject ? (
-              <button
-                className={`titlebar-context-button${projectView === "context" ? " is-selected" : ""}`}
-                type="button"
-                onClick={() => openContext(activeProject.repoId)}
-                aria-label={`${activeProject.name} Context${activeProject.ctxStatus === "needs_attention" ? ", needs attention" : ""}`}
-                aria-current={projectView === "context" ? "page" : undefined}
-              >
-                <Network size={16} />
-                {activeProject.ctxStatus === "needs_attention" ? <i aria-hidden="true" /> : null}
-              </button>
+              <ContextWorkspace
+                open={contextPanelOpen}
+                onOpenChange={(open) => {
+                  setContextPanelOpen(open);
+                  if (open) setAgentPanelOpen(false);
+                }}
+                snapshot={projectContext}
+                loading={contextLoading}
+                busy={busyAction !== null}
+                readOnly={contextReadOnly}
+                projectName={activeProject.name}
+                needsAttention={activeProject.ctxStatus === "needs_attention"}
+                onReload={() => { void loadProjectContext(activeProject.repoId); }}
+                onSave={saveProjectClaim}
+                onVerify={verifyProjectClaim}
+              />
             ) : null}
           </div>
         </header>
@@ -1430,16 +1432,6 @@ export function App(): ReactElement {
               onInterruptFollowup={(messageId) => void interruptQueuedFollowup(messageId)}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={() => setAgentPanelOpen(true)}
-            />
-          ) : projectView === "context" ? (
-            <ContextWorkspace
-              snapshot={projectContext}
-              loading={contextLoading}
-              busy={busyAction !== null}
-              readOnly={contextReadOnly}
-              onReload={() => { if (activeProject) void loadProjectContext(activeProject.repoId); }}
-              onSave={saveProjectClaim}
-              onVerify={verifyProjectClaim}
             />
           ) : memoryStage !== "idle" ? (
             <TaskThread
@@ -1480,7 +1472,7 @@ export function App(): ReactElement {
               onStartKickoff={() => void beginMemoryLearning(activeProject)}
               onUsePrompt={(prompt) => setComposerValue(prompt)}
               onSelectTask={selectTask}
-              onOpenContext={() => openContext(activeProject.repoId)}
+              onOpenContext={openContext}
             />
           )}
         </div>
@@ -1519,7 +1511,7 @@ export function App(): ReactElement {
           </div>
         ) : null}
 
-        {projectView !== "context" ? <div className="composer-dock">
+        <div className="composer-dock">
           <Composer
             projectName={activeProject?.name ?? null}
             branch={selectedTask?.branchName ?? activeProject?.branch ?? null}
@@ -1559,7 +1551,7 @@ export function App(): ReactElement {
             onUseInheritedRuntime={() => void useInheritedRuntime()}
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
           />
-        </div> : null}
+        </div>
       </main>
 
       <AgentManager

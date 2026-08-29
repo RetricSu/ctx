@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
-  ArrowRight,
   CheckCircle2,
+  ChevronLeft,
   CircleAlert,
   GitFork,
-  List,
   Network,
   Plus,
   RefreshCw,
@@ -19,59 +18,89 @@ import type {
   ProjectContextSnapshot,
   SaveProjectClaimInput,
 } from "../../../shared/ipc.js";
+import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 
 interface ContextWorkspaceProps {
+  open: boolean;
+  onOpenChange(open: boolean): void;
   snapshot: ProjectContextSnapshot | null;
   loading: boolean;
   busy: boolean;
   readOnly: boolean;
+  projectName: string;
+  needsAttention: boolean;
   onReload(): void;
   onSave(input: SaveProjectClaimInput): Promise<void>;
   onVerify(claimId: string): Promise<void>;
 }
 
-type ContextView = "graph" | "list";
+type ContextPane = "list" | "detail" | "edit";
 
 export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
-  const [view, setView] = useState<ContextView>("graph");
+  const panelRef = useRef<HTMLDetailsElement>(null);
+  useDismissibleDetails(panelRef);
+  const [pane, setPane] = useState<ContextPane>("list");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ContextClaimDraft | null>(null);
-  const [editing, setEditing] = useState(false);
 
   const nodes = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return props.snapshot?.nodes ?? [];
-    return (props.snapshot?.nodes ?? []).filter((node) => [node.id, node.claim, node.why, ...node.tags]
+    const all = props.snapshot?.nodes ?? [];
+    if (!needle) return all;
+    return all.filter((node) => [node.id, node.claim, node.why, ...node.tags]
       .filter(Boolean)
       .join(" ")
       .toLowerCase()
       .includes(needle));
   }, [props.snapshot?.nodes, query]);
+  const groups = useMemo(() => groupClaims(nodes), [nodes]);
   const selected = props.snapshot?.nodes.find((node) => node.id === selectedId) ?? null;
+  const status = contextStatus(props.snapshot);
+
+  useEffect(() => {
+    if (panelRef.current && panelRef.current.open !== props.open) panelRef.current.open = props.open;
+  }, [props.open]);
+
+  useEffect(() => {
+    if (props.open) return;
+    setPane("list");
+    setQuery("");
+    setDraft(null);
+  }, [props.open]);
 
   useEffect(() => {
     if (selectedId && props.snapshot?.nodes.some((node) => node.id === selectedId)) return;
-    setSelectedId(props.snapshot?.nodes[0]?.id ?? null);
-  }, [props.snapshot?.loadedAt, selectedId]);
+    setSelectedId(null);
+    if (pane !== "edit") setPane("list");
+  }, [pane, props.snapshot?.loadedAt, selectedId]);
 
-  useEffect(() => {
-    if (!editing && selected) setDraft(cloneClaim(selected));
-  }, [editing, selected]);
-
+  const openClaim = (id: string) => {
+    setSelectedId(id);
+    setDraft(null);
+    setPane("detail");
+  };
   const beginCreate = () => {
     setSelectedId(null);
     setDraft(emptyClaim());
-    setEditing(true);
+    setPane("edit");
   };
   const beginEdit = () => {
     if (!selected) return;
     setDraft(cloneClaim(selected));
-    setEditing(true);
+    setPane("edit");
+  };
+  const backToList = () => {
+    setPane("list");
+    setDraft(null);
   };
   const cancelEdit = () => {
-    setEditing(false);
-    setDraft(selected ? cloneClaim(selected) : null);
+    if (selected) {
+      setDraft(null);
+      setPane("detail");
+      return;
+    }
+    backToList();
   };
   const save = async () => {
     if (!draft || !props.snapshot) return;
@@ -86,34 +115,124 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
       return;
     }
     setSelectedId(draft.id);
-    setEditing(false);
+    setDraft(null);
+    setPane("detail");
   };
 
   return (
-    <section className="context-workspace" aria-label="Project context">
-      <header className="context-header">
-        <div>
-          <span className="context-eyebrow">Project context</span>
-          <h1>Claims and evidence</h1>
-          <p>{props.snapshot?.summary ?? "Loading the project context graph…"}</p>
-        </div>
-        <div className="context-header-actions">
-          <button className="button-secondary" type="button" onClick={props.onReload} disabled={props.loading || props.busy}>
-            <RefreshCw size={15} /> Refresh
-          </button>
-          <button className="button-primary" type="button" onClick={beginCreate} disabled={props.readOnly || props.busy || !props.snapshot}>
-            <Plus size={15} /> New claim
-          </button>
-        </div>
-      </header>
+    <details
+      className="context-control"
+      ref={panelRef}
+      open={props.open}
+      onToggle={(event) => props.onOpenChange(event.currentTarget.open)}
+    >
+      <summary
+        aria-label={`${props.projectName} Context${props.needsAttention || status.tone === "attention" ? ", needs attention" : ""}`}
+        title={`${props.projectName} Context`}
+      >
+        <Network size={16} />
+        {props.needsAttention || status.tone === "attention" ? <i aria-hidden="true" /> : null}
+      </summary>
 
+      <section className="context-control-panel" aria-label="Project context">
+        <header className="context-control-heading">
+          {pane === "list" ? (
+            <>
+              <span className="context-control-avatar"><Network size={17} /></span>
+              <span>
+                <small>Project context</small>
+                <strong>{props.projectName}</strong>
+              </span>
+              <span className={`context-control-status is-${status.tone}`}>{status.label}</span>
+            </>
+          ) : (
+            <>
+              <button className="icon-button compact context-back" type="button" onClick={backToList} aria-label="Back to claims">
+                <ChevronLeft size={16} />
+              </button>
+              <span>
+                <small>{pane === "edit" ? (selected ? "Edit claim" : "New claim") : "Claim"}</small>
+                <strong>{pane === "edit" && !selected ? "Protect a decision" : selected?.id ?? "Claim"}</strong>
+              </span>
+            </>
+          )}
+        </header>
+
+        {pane === "list" ? (
+          <ListPane
+            snapshot={props.snapshot}
+            loading={props.loading}
+            busy={props.busy}
+            readOnly={props.readOnly}
+            query={query}
+            groups={groups}
+            onQuery={setQuery}
+            onReload={props.onReload}
+            onCreate={beginCreate}
+            onSelect={openClaim}
+          />
+        ) : pane === "edit" && draft ? (
+          <div className="context-control-body">
+            <ClaimEditor
+              draft={draft}
+              claimIds={props.snapshot?.nodes.map((node) => node.id) ?? []}
+              busy={props.busy}
+              onChange={setDraft}
+              onCancel={cancelEdit}
+              onSave={() => void save()}
+            />
+          </div>
+        ) : selected ? (
+          <div className="context-control-body">
+            <ClaimInspector
+              node={selected}
+              busy={props.busy}
+              readOnly={props.readOnly}
+              onEdit={beginEdit}
+              onVerify={() => { void props.onVerify(selected.id).catch(() => undefined); }}
+            />
+          </div>
+        ) : (
+          <div className="context-inspector-empty"><GitFork size={22} /><p>Select a claim to inspect its evidence.</p></div>
+        )}
+      </section>
+    </details>
+  );
+}
+
+function ListPane(props: {
+  snapshot: ProjectContextSnapshot | null;
+  loading: boolean;
+  busy: boolean;
+  readOnly: boolean;
+  query: string;
+  groups: ClaimGroups;
+  onQuery(value: string): void;
+  onReload(): void;
+  onCreate(): void;
+  onSelect(id: string): void;
+}): ReactElement {
+  const totalVisible = props.groups.review.length + props.groups.verified.length + props.groups.inactive.length;
+  return (
+    <>
       {props.snapshot ? (
-        <div className="context-stats" aria-label="Context status">
-          <span><strong>{props.snapshot.counts.total}</strong> claims</span>
-          <span><strong>{props.snapshot.counts.active}</strong> active</span>
-          <span className={props.snapshot.counts.impacted > 0 ? "has-warning" : ""}><strong>{props.snapshot.counts.impacted}</strong> impacted</span>
-          <span className={props.snapshot.counts.blockingImpacted > 0 ? "has-danger" : ""}><strong>{props.snapshot.counts.blockingImpacted}</strong> blocking</span>
-        </div>
+        <p className="context-control-summary">
+          {props.snapshot.counts.total === 0
+            ? "No protected claims yet. Add a decision future tasks should inherit."
+            : props.snapshot.counts.blockingImpacted > 0
+              ? `${props.snapshot.counts.blockingImpacted} blocking claim${props.snapshot.counts.blockingImpacted === 1 ? "" : "s"} need review before CI can pass.`
+              : props.snapshot.counts.impacted > 0
+                ? `${props.snapshot.counts.impacted} claim${props.snapshot.counts.impacted === 1 ? "" : "s"} need review against current evidence.`
+                : `${props.snapshot.counts.active} active claim${props.snapshot.counts.active === 1 ? "" : "s"} · verified against current evidence.`}
+        </p>
+      ) : props.loading ? (
+        <p className="context-control-summary">Loading the project context graph…</p>
+      ) : (
+        <p className="context-control-summary">Open a project to inspect its claims.</p>
+      )}
+
+      {props.readOnly ? (
+        <p className="context-control-lock">Claims stay read-only while a task is running.</p>
       ) : null}
 
       {props.snapshot && props.snapshot.diagnostics.length > 0 ? (
@@ -126,111 +245,66 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
       <div className="context-toolbar">
         <label className="context-search">
           <Search size={15} />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search claims" />
+          <input value={props.query} onChange={(event) => props.onQuery(event.target.value)} placeholder="Search claims" />
         </label>
-        <div className="context-view-toggle" aria-label="Context view">
-          <button className={view === "graph" ? "is-selected" : ""} type="button" onClick={() => setView("graph")}><Network size={15} /> Graph</button>
-          <button className={view === "list" ? "is-selected" : ""} type="button" onClick={() => setView("list")}><List size={15} /> List</button>
-        </div>
+        <button className="icon-button compact" type="button" onClick={props.onReload} disabled={props.loading || props.busy} aria-label="Refresh context">
+          <RefreshCw size={15} />
+        </button>
+        <button className="icon-button compact" type="button" onClick={props.onCreate} disabled={props.readOnly || props.busy || !props.snapshot} aria-label="New claim">
+          <Plus size={15} />
+        </button>
       </div>
 
-      <div className="context-body">
-        <div className="context-canvas">
-          {props.loading && !props.snapshot ? <div className="context-empty">Loading context…</div> : null}
-          {!props.loading && props.snapshot && nodes.length === 0 ? <div className="context-empty">No claims match this view.</div> : null}
-          {props.snapshot && nodes.length > 0 && view === "graph" ? (
-            <ContextGraph nodes={nodes} allNodes={props.snapshot.nodes} edges={props.snapshot.edges} selectedId={selectedId} onSelect={setSelectedId} />
-          ) : null}
-          {props.snapshot && nodes.length > 0 && view === "list" ? (
-            <ContextList nodes={nodes} selectedId={selectedId} onSelect={setSelectedId} />
-          ) : null}
-        </div>
-
-        <aside className="context-inspector" aria-label="Claim inspector">
-          {editing && draft ? (
-            <ClaimEditor
-              draft={draft}
-              claimIds={props.snapshot?.nodes.map((node) => node.id) ?? []}
-              busy={props.busy}
-              onChange={setDraft}
-              onCancel={cancelEdit}
-              onSave={() => void save()}
-            />
-          ) : selected ? (
-            <ClaimInspector
-              node={selected}
-              busy={props.busy}
-              readOnly={props.readOnly}
-              onEdit={beginEdit}
-              onVerify={() => { void props.onVerify(selected.id).catch(() => undefined); }}
-            />
-          ) : (
-            <div className="context-inspector-empty"><GitFork size={22} /><p>Select a claim to inspect its evidence and relationships.</p></div>
-          )}
-        </aside>
+      <div className="context-control-body">
+        {props.loading && !props.snapshot ? <div className="context-empty">Loading context…</div> : null}
+        {!props.loading && props.snapshot && totalVisible === 0 ? (
+          <div className="context-empty">
+            {props.query.trim()
+              ? "No claims match this search."
+              : (
+                <>
+                  <p>Protect the decisions that should outlive a single task.</p>
+                  <button className="button-primary" type="button" onClick={props.onCreate} disabled={props.readOnly || props.busy}>
+                    <Plus size={15} /> New claim
+                  </button>
+                </>
+              )}
+          </div>
+        ) : null}
+        {props.snapshot && totalVisible > 0 ? (
+          <ContextList groups={props.groups} onSelect={props.onSelect} />
+        ) : null}
       </div>
-    </section>
+    </>
   );
 }
 
-function ContextGraph(props: {
-  nodes: ContextGraphNode[];
-  allNodes: ContextGraphNode[];
-  edges: ProjectContextSnapshot["edges"];
-  selectedId: string | null;
-  onSelect(id: string): void;
-}): ReactElement {
-  const layout = graphLayout(props.allNodes);
-  const visible = new Set(props.nodes.map((node) => node.id));
-  const height = Math.max(430, ...[...layout.values()].map((point) => point.y + 118));
-  return (
-    <div className="context-graph-scroll">
-      <div className="context-graph" style={{ height }}>
-        <svg viewBox={`0 0 900 ${height}`} preserveAspectRatio="none" aria-hidden="true">
-          {props.edges.filter((edge) => visible.has(edge.source) && visible.has(edge.target)).map((edge, index) => {
-            const source = layout.get(edge.source);
-            const target = layout.get(edge.target);
-            if (!source || !target) return null;
-            const x1 = source.x + 94;
-            const y1 = source.y + 40;
-            const x2 = target.x + 94;
-            const y2 = target.y + 40;
-            return <path key={`${edge.source}-${edge.target}-${index}`} d={`M ${x1} ${y1} C ${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}`} />;
-          })}
-        </svg>
-        {props.nodes.map((node) => {
-          const point = layout.get(node.id) ?? { x: 0, y: 0 };
-          return (
-            <button
-              className={`context-node health-${node.health}${props.selectedId === node.id ? " is-selected" : ""}`}
-              key={node.id}
-              type="button"
-              style={{ left: point.x, top: point.y }}
-              onClick={() => props.onSelect(node.id)}
-            >
-              <span className="claim-meta"><i />{claimTypeLabel(node.type)}</span>
-              <strong>{node.id}</strong>
-              <small>{node.claim}</small>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function ContextList(props: { nodes: ContextGraphNode[]; selectedId: string | null; onSelect(id: string): void }): ReactElement {
+function ContextList(props: { groups: ClaimGroups; onSelect(id: string): void }): ReactElement {
   return (
     <div className="context-list">
+      <ClaimGroup title="Needs review" nodes={props.groups.review} onSelect={props.onSelect} />
+      <ClaimGroup title="Verified" nodes={props.groups.verified} onSelect={props.onSelect} />
+      <ClaimGroup title="Inactive" nodes={props.groups.inactive} onSelect={props.onSelect} />
+    </div>
+  );
+}
+
+function ClaimGroup(props: { title: string; nodes: ContextGraphNode[]; onSelect(id: string): void }): ReactElement | null {
+  if (props.nodes.length === 0) return null;
+  return (
+    <section className="context-claim-group">
+      <h3>{props.title}<span>{props.nodes.length}</span></h3>
       {props.nodes.map((node) => (
-        <button className={props.selectedId === node.id ? "is-selected" : ""} key={node.id} type="button" onClick={() => props.onSelect(node.id)}>
+        <button key={node.id} type="button" onClick={() => props.onSelect(node.id)}>
           <i className={`claim-health health-${node.health}`} />
-          <span><strong>{node.id}</strong><small>{node.claim}</small></span>
-          <em>{claimTypeLabel(node.type)}</em>
-          <ArrowRight size={15} />
+          <span>
+            <strong>{node.id}</strong>
+            <small>{node.claim}</small>
+          </span>
+          <em>{node.policy === "blocking" && (node.health === "impacted" || node.health === "invalid") ? "Blocking" : claimTypeLabel(node.type)}</em>
         </button>
       ))}
-    </div>
+    </section>
   );
 }
 
@@ -278,7 +352,6 @@ function ClaimEditor(props: {
   const update = <K extends keyof ContextClaimDraft>(key: K, value: ContextClaimDraft[K]) => props.onChange({ ...props.draft, [key]: value });
   return (
     <form className="claim-editor" onSubmit={(event) => { event.preventDefault(); props.onSave(); }}>
-      <div className="claim-editor-heading"><h2>{props.claimIds.includes(props.draft.id) ? "Edit claim" : "New claim"}</h2><button className="icon-button compact" type="button" onClick={props.onCancel} aria-label="Cancel"><X size={16} /></button></div>
       <label><span>ID</span><input required pattern="[a-z0-9][a-z0-9._-]*" value={props.draft.id} onChange={(event) => update("id", event.target.value)} /></label>
       <div className="claim-editor-grid">
         <label><span>Type</span><select value={props.draft.type} onChange={(event) => update("type", event.target.value as ContextClaimDraft["type"])}><option value="decision">Decision</option><option value="constraint">Constraint</option><option value="architecture_fact">Architecture fact</option></select></label>
@@ -332,6 +405,31 @@ function EditorCollection(props: { title: string; children: ReactElement[]; onAd
 
 const EDGE_TYPES: ContextEdgeType[] = ["depends_on", "derived_from", "supersedes", "implements", "constrains", "relates_to", "contradicts"];
 
+interface ClaimGroups {
+  review: ContextGraphNode[];
+  verified: ContextGraphNode[];
+  inactive: ContextGraphNode[];
+}
+
+function groupClaims(nodes: ContextGraphNode[]): ClaimGroups {
+  const review: ContextGraphNode[] = [];
+  const verified: ContextGraphNode[] = [];
+  const inactive: ContextGraphNode[] = [];
+  for (const node of nodes) {
+    if (node.health === "impacted" || node.health === "invalid") review.push(node);
+    else if (node.health === "inactive") inactive.push(node);
+    else verified.push(node);
+  }
+  const byBlocking = (left: ContextGraphNode, right: ContextGraphNode) => {
+    if (left.policy === right.policy) return left.id.localeCompare(right.id);
+    return left.policy === "blocking" ? -1 : 1;
+  };
+  review.sort(byBlocking);
+  verified.sort((left, right) => left.id.localeCompare(right.id));
+  inactive.sort((left, right) => left.id.localeCompare(right.id));
+  return { review, verified, inactive };
+}
+
 function emptyClaim(): ContextClaimDraft {
   return { id: "", type: "decision", lifecycle: "active", policy: "blocking", claim: "", why: null, owner: null, anchors: [], edges: [], tags: [] };
 }
@@ -340,13 +438,10 @@ function cloneClaim(node: ContextGraphNode): ContextClaimDraft {
   return { id: node.id, type: node.type, lifecycle: node.lifecycle, policy: node.policy, claim: node.claim, why: node.why, owner: node.owner, anchors: node.anchors.map((anchor) => ({ ...anchor })), edges: node.edges.map((edge) => ({ ...edge })), tags: [...node.tags] };
 }
 
-function graphLayout(nodes: ContextGraphNode[]): Map<string, { x: number; y: number }> {
-  const columns: Record<ContextGraphNode["type"], number> = { decision: 36, constraint: 356, architecture_fact: 676 };
-  const counts = { decision: 0, constraint: 0, architecture_fact: 0 };
-  return new Map(nodes.map((node) => {
-    const row = counts[node.type]++;
-    return [node.id, { x: columns[node.type], y: 30 + row * 126 }];
-  }));
+function contextStatus(snapshot: ProjectContextSnapshot | null): { tone: "attention" | "empty" | "ready"; label: string } {
+  if (!snapshot || snapshot.counts.total === 0) return { tone: "empty", label: "Empty" };
+  if (snapshot.counts.impacted > 0 || snapshot.counts.blockingImpacted > 0) return { tone: "attention", label: "Needs review" };
+  return { tone: "ready", label: `${snapshot.counts.active} verified` };
 }
 
 function claimTypeLabel(type: ContextGraphNode["type"]): string {
