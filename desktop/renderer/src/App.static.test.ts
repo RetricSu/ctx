@@ -120,10 +120,12 @@ test("normal task submission starts OpenCode immediately while project kickoff i
   assert.doesNotMatch(appSource, /Setup required|Initialize ctx in worktree/);
 });
 
-test("the one-active-task v0 boundary is enforced before a second worktree is created", () => {
-  assert.match(appSource, /const activeRunTask = tasks\.find/);
-  assert.match(appSource, /Boolean\(!selectedTask && activeRunTask\)/);
-  assert.match(appSource, /Finish or stop/);
+test("new tasks can start while another Agent Run is still active", () => {
+  assert.doesNotMatch(appSource, /Finish or stop/);
+  assert.doesNotMatch(appSource, /Boolean\(!selectedTask && activeRunTask\)/);
+  assert.doesNotMatch(appSource, /Go to active task/);
+  assert.match(sidebarSource, /Show more/);
+  assert.match(sidebarSource, /SIDEBAR_TASK_PREVIEW_COUNT/);
 });
 
 test("project kickoff is bounded, visible, adaptive, sequential, and skippable", () => {

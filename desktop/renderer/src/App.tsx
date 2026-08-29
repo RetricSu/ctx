@@ -237,7 +237,7 @@ export function App(): ReactElement {
   const effectiveRuntimeTarget = taskRuntimeTarget(selectedTask)
     ?? (newTaskRuntimeOverride ? selectedRuntimeTarget : inheritedRuntimeTarget);
   const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
-  const activeRunTask = tasks.find((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)) ?? null;
+  const hasActiveRun = tasks.some((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
   const contextReadOnly = Boolean(activeProject && tasks.some((task) => task.repoId === activeProject.repoId
     && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
@@ -1263,22 +1263,23 @@ export function App(): ReactElement {
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
-        if (activeRunTask) selectTask(activeRunTask);
-        else { setSelectedTaskId(null); setContextPanelOpen(false); }
+        setSelectedAgentId(agentPreferences?.defaultAgentId ?? null);
+        setSelectedTaskId(null);
+        setContextPanelOpen(false);
       }
       if (event.key === "Escape") setPaletteOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeRunTask, selectTask]);
+  }, [agentPreferences?.defaultAgentId]);
 
   const commands = useMemo<CommandItem[]>(() => [
     {
       id: "new-task",
-      label: activeRunTask ? "Go to active task" : "New task",
-      detail: activeRunTask ? activeRunTask.title : activeProject ? `Start in ${activeProject.name}` : "Select a project first",
+      label: "New task",
+      detail: activeProject ? `Start in ${activeProject.name}` : "Select a project first",
       disabled: !activeProject,
-      action: () => { if (activeRunTask) selectTask(activeRunTask); else { setSelectedTaskId(null); setContextPanelOpen(false); } setPaletteOpen(false); },
+      action: () => { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setContextPanelOpen(false); setPaletteOpen(false); },
     },
     {
       id: "context",
@@ -1297,7 +1298,7 @@ export function App(): ReactElement {
       id: "learn-project",
       label: "Start project kickoff",
       detail: "Let ctx ask one adaptive question at a time",
-      disabled: !activeProject || !activeProject.canCreateTask || Boolean(activeRunTask),
+      disabled: !activeProject || !activeProject.canCreateTask || hasActiveRun,
       action: () => { setPaletteOpen(false); if (activeProject) void beginMemoryLearning(activeProject); },
     },
     {
@@ -1306,7 +1307,7 @@ export function App(): ReactElement {
       detail: runtime.message,
       action: () => { setPaletteOpen(false); void inspectRuntime(); },
     },
-  ], [activeProject, activeRunTask, beginMemoryLearning, chooseProject, inspectRuntime, openContext, runtime.message, selectTask]);
+  ], [activeProject, agentPreferences?.defaultAgentId, beginMemoryLearning, chooseProject, hasActiveRun, inspectRuntime, openContext, runtime.message]);
 
   const filteredCommands = commands.filter((command) => `${command.label} ${command.detail}`.toLowerCase().includes(commandQuery.toLowerCase()));
   const composerMode = getComposerMode(activeProject, selectedTask, memoryStage);
@@ -1320,7 +1321,6 @@ export function App(): ReactElement {
 
   const composerDisabled = composerMode === "disabled"
     || !effectiveRuntimeReady
-    || Boolean(!selectedTask && activeRunTask)
     || Boolean(activeProject && !activeProject.canCreateTask && !selectedTask);
 
   return (
@@ -1335,7 +1335,7 @@ export function App(): ReactElement {
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(true)}
-        onNewTask={() => { if (activeRunTask) selectTask(activeRunTask); else { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setContextPanelOpen(false); } }}
+        onNewTask={() => { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setContextPanelOpen(false); }}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onSelectTask={selectTask}
@@ -1468,7 +1468,7 @@ export function App(): ReactElement {
               tasks={projectTasks}
               runtime={runtime}
               context={projectContext}
-              activeTask={activeRunTask}
+              kickoffDisabled={hasActiveRun}
               onStartKickoff={() => void beginMemoryLearning(activeProject)}
               onUsePrompt={(prompt) => setComposerValue(prompt)}
               onSelectTask={selectTask}
@@ -1632,7 +1632,7 @@ function ProjectHome(props: {
   tasks: TaskRecord[];
   runtime: RuntimeState;
   context: ProjectContextSnapshot | null;
-  activeTask: TaskRecord | null;
+  kickoffDisabled: boolean;
   onStartKickoff(): void;
   onUsePrompt(prompt: string): void;
   onSelectTask(task: TaskRecord): void;
@@ -1654,7 +1654,7 @@ function ProjectHome(props: {
           </button>
         ) : null}
         {props.project.ctxStatus === "uninitialized" ? (
-          <button type="button" onClick={props.onStartKickoff} disabled={!props.project.canCreateTask || Boolean(props.activeTask)}>
+          <button type="button" onClick={props.onStartKickoff} disabled={!props.project.canCreateTask || props.kickoffDisabled}>
             <ShieldCheck size={17} />
             <span>Start a project kickoff to initialize ctx</span>
           </button>
@@ -1679,8 +1679,6 @@ function ProjectHome(props: {
 
       {!props.project.canCreateTask ? (
         <div className="home-warning"><TriangleAlert size={18} /><span>{props.project.issue ?? props.project.ctxSummary}</span></div>
-      ) : props.activeTask ? (
-        <div className="home-warning"><TriangleAlert size={18} /><span>Finish or stop “{props.activeTask.title}” before starting another task.</span></div>
       ) : props.runtime.status === "blocked" ? (
         <div className="home-warning"><TriangleAlert size={18} /><span>{props.runtime.message}</span></div>
       ) : null}
