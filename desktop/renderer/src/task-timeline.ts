@@ -138,6 +138,9 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
   if (record.kind === "status" && isTaskStatus(payload.status) && typeof payload.message === "string") {
     return { ...base, kind: "status", status: payload.status, message: payload.message };
   }
+  if (record.kind === "task-renamed" && typeof payload.title === "string") {
+    return { ...base, kind: "task-renamed", title: payload.title };
+  }
   if (record.kind === "text" && typeof payload.sessionId === "string" && typeof payload.text === "string") {
     return { ...base, kind: "text", sessionId: payload.sessionId, text: payload.text };
   }

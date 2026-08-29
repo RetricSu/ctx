@@ -155,7 +155,15 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   const result = await runService.runTask(task.id);
 
   assert.equal(result.sessionId, "session-run");
-  assert.deepEqual(fake.starts, [{ cwd: task.worktreePath, mode: "implementation", accessMode: "auto", workspaceMode: "read_write", target: task.runtimeTarget }]);
+  assert.equal(fake.starts.length, 1);
+  assert.equal(fake.starts[0]?.cwd, task.worktreePath);
+  assert.equal(fake.starts[0]?.mode, "implementation");
+  assert.equal(fake.starts[0]?.accessMode, "auto");
+  assert.equal(fake.starts[0]?.workspaceMode, "read_write");
+  assert.deepEqual(fake.starts[0]?.target, task.runtimeTarget);
+  assert.equal(typeof fake.starts[0]?.onRenameTask, "function");
+  assert.equal(await fake.starts[0]?.onRenameTask?.("  Sidebar buttons  "), "Renamed to Sidebar buttons");
+  assert.equal((await projectService.getTask(task.id)).title, "Sidebar buttons");
   assert.equal(fake.prompts[0]?.sessionId, "session-run");
   assert.equal(fake.prompts[0]?.prompt.includes("Accepted ctx claims"), true);
   assert.equal(fake.prompts[0]?.system?.includes("Name: Generalist"), true);

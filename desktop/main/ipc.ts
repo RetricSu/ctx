@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import {
@@ -110,6 +110,19 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     assertString(repoId, "repoId");
     return projectService.refreshRepository(repoId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.revealProject, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    const error = await shell.openPath(await projectService.getRepositoryRoot(repoId));
+    if (error) throw new Error(error);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.removeProject, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    await projectService.removeProject(repoId);
   });
 
   ipcMain.handle(DESKTOP_IPC.listTasks, async (event) => {

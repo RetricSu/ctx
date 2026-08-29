@@ -27,6 +27,8 @@ export const DESKTOP_IPC = {
   chooseProject: "ctx-desktop:project:choose",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
+  revealProject: "ctx-desktop:project:reveal",
+  removeProject: "ctx-desktop:project:remove",
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
   updateTaskRuntimeTarget: "ctx-desktop:task:update-runtime-target",
@@ -190,6 +192,8 @@ export interface DesktopApi {
   chooseProject(): Promise<ProjectSelectionResult>;
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
+  revealProject(repoId: string): Promise<void>;
+  removeProject(repoId: string): Promise<void>;
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
   updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord>;
@@ -598,7 +602,7 @@ export interface RunEventRecord {
   id: string;
   runId: string;
   taskId: string;
-  kind: "status" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "error" | "terminal";
+  kind: "status" | "task-renamed" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "error" | "terminal";
   payload: Record<string, unknown>;
   createdAt: string;
 }
@@ -842,6 +846,7 @@ export interface TaskRunEventIdentity {
 
 export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "status"; status: TaskStatus; message: string }
+  | { kind: "task-renamed"; title: string }
   | { kind: "text"; sessionId: string; text: string }
   | {
       kind: "tool";

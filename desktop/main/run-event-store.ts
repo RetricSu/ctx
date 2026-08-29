@@ -105,7 +105,7 @@ function isRunEventRecord(value: unknown): value is RunEventRecord {
   return typeof record.id === "string"
     && typeof record.runId === "string"
     && typeof record.taskId === "string"
-    && ["status", "text", "tool", "followup", "permission", "permission-replied", "question", "question-replied", "error", "terminal"].includes(String(record.kind))
+    && ["status", "task-renamed", "text", "tool", "followup", "permission", "permission-replied", "question", "question-replied", "error", "terminal"].includes(String(record.kind))
     && typeof record.payload === "object"
     && record.payload !== null
     && !Array.isArray(record.payload)

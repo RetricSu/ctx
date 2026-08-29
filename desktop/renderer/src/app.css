@@ -222,6 +222,11 @@ select:disabled {
   text-align: left;
 }
 
+button.project-row {
+  grid-template-columns: 21px minmax(0, 1fr) auto;
+  padding: 0 10px;
+}
+
 .sidebar-action {
   display: flex;
   height: 38px;
@@ -274,13 +279,84 @@ select:disabled {
   position: relative;
   display: grid;
   height: 38px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px;
+  border-radius: 10px;
+  padding: 0 4px 0 10px;
+  color: #4a4b4d;
+  font-size: 15px;
+}
+
+.project-row-main {
+  display: grid;
+  min-width: 0;
+  height: 38px;
   grid-template-columns: 21px minmax(0, 1fr) auto;
   align-items: center;
   gap: 9px;
-  border-radius: 10px;
-  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.project-row-actions {
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity var(--duration-fast) ease;
+}
+
+.project-row:hover .project-row-actions,
+.project-row:focus-within .project-row-actions,
+.project-row:has(.project-menu[open]) .project-row-actions {
+  opacity: 1;
+}
+
+.project-menu {
+  position: relative;
+}
+
+.project-menu > summary {
+  list-style: none;
+}
+
+.project-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.project-menu-panel {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 4px);
+  right: 0;
+  display: grid;
+  min-width: 188px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 6px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: var(--shadow-popover);
+}
+
+.project-menu-panel button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: transparent;
   color: #4a4b4d;
-  font-size: 15px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.project-menu-panel button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .project-row:hover,
@@ -290,6 +366,7 @@ select:disabled {
 }
 
 .project-row span,
+.project-row-main span,
 .task-link span {
   min-width: 0;
   overflow: hidden;

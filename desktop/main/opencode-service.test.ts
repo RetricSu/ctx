@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -149,12 +151,13 @@ function createHarness(events: unknown[] = []) {
   const spawns: Array<{ binaryPath: string; args: string[]; options: { cwd: string; env: NodeJS.ProcessEnv } }> = [];
   const clientOptions: ClientFactoryOptions[] = [];
   const emitted: OpenCodeServiceEvent[] = [];
+  let nextPort = 41025;
   const service = new OpenCodeService({
     startupTimeoutMs: 500,
     shutdownTimeoutMs: 1,
     dependencies: {
       inspectInstallation: async () => compatibleInspection(),
-      reservePort: async () => 41025,
+      reservePort: async () => nextPort++,
       spawnServer: (binaryPath, args, options) => {
         spawns.push({ binaryPath, args, options });
         return child;
@@ -383,6 +386,31 @@ test("candidate mode denies mutating and broad-access permissions", async () => 
   const config = JSON.parse(String(spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
   assert.deepEqual(config.permission, { "*": "deny", StructuredOutput: "allow" });
   assert.equal(Object.values(config.tools).every((enabled) => enabled === false), true);
+  assert.equal(spawns[0]?.options.env.OPENCODE_CONFIG_DIR, undefined);
+
+  await service.stop();
+});
+
+test("implementation mode injects a compact rename_task tool when a rename hook is provided", async () => {
+  const { service, spawns } = createHarness();
+  const titles: string[] = [];
+
+  await service.start({
+    cwd: process.cwd(),
+    mode: "implementation",
+    onRenameTask: async (title) => {
+      titles.push(title);
+      return title;
+    },
+  });
+
+  const pluginDir = String(spawns[0]?.options.env.OPENCODE_CONFIG_DIR);
+  assert.match(pluginDir, /ctx-opencode-rename-/);
+  const config = JSON.parse(String(spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
+  assert.equal(config.permission.rename_task, "allow");
+  const toolSource = readFileSync(path.join(pluginDir, "tools", "rename_task.js"), "utf8");
+  assert.match(toolSource, /Rename this ctx task/);
+  assert.doesNotMatch(toolSource, /You are working inside ctx Desktop/);
 
   await service.stop();
 });
