@@ -37,6 +37,16 @@ test("the ctx brand mark replaces the generic brain icon throughout the shell", 
   assert.doesNotMatch(appSource, /BrainCircuit/);
 });
 
+test("the sidebar brand is uppercase CTX without a dummy dropdown, and reminders are live", () => {
+  assert.match(sidebarSource, />CTX</);
+  assert.doesNotMatch(sidebarSource, /className="brand-button"/);
+  assert.match(sidebarSource, /className="reminders-control"/);
+  assert.match(sidebarSource, /Nothing needs you right now/);
+  assert.match(sidebarSource, /<Search size=\{15\}/);
+  assert.match(sidebarSource, /<Bell size=\{15\}/);
+  assert.match(appStyles, /\.sidebar-brand-actions \.icon-button \{[^}]*width: 26px;/);
+});
+
 test("saved projects and tasks drive the sidebar instead of a single transient project", () => {
   assert.match(appSource, /api\.listProjects\(\)/);
   assert.match(appSource, /api\.listTasks\(\)/);
@@ -68,7 +78,7 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
 
 test("menu-like details dismiss on outside interaction and Escape", () => {
   assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, agentMenuRef, runtimeMenuRef\)/);
-  assert.match(sidebarSource, /useDismissibleDetails\(agentDockRef\)/);
+  assert.match(sidebarSource, /useDismissibleDetails\(agentDockRef, remindersRef\)/);
   assert.match(contextSource, /useDismissibleDetails\(panelRef\)/);
   assert.match(dismissibleDetailsSource, /addEventListener\("pointerdown"/);
   assert.match(dismissibleDetailsSource, /addEventListener\("focusin"/);
