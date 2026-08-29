@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { ReactElement } from "react";
 import { Bell, ChevronDown, Folder, Network, PanelLeft, Plus, Search, Settings, Sparkles, SquarePen, Star } from "lucide-react";
 import type { AgentDefinition, RuntimeInventory, SavedProject, TaskRecord } from "../../../shared/ipc.js";
@@ -27,8 +27,11 @@ interface SidebarProps {
   onManageWorkflows(): void;
 }
 
+const SIDEBAR_TASK_PREVIEW_COUNT = 6;
+
 export function Sidebar(props: SidebarProps): ReactElement {
   const agentDockRef = useRef<HTMLDetailsElement>(null);
+  const [expandedTaskLists, setExpandedTaskLists] = useState<string[]>([]);
   useDismissibleDetails(agentDockRef);
   const closeAgentDock = () => agentDockRef.current?.removeAttribute("open");
   const availableRuntimes = props.runtime.inspection?.runtimes.filter((runtime) => runtime.compatible) ?? [];
@@ -77,7 +80,11 @@ export function Sidebar(props: SidebarProps): ReactElement {
         <div className="project-list">
           {props.projects.map((project) => {
             const active = project.repoId === props.activeRepoId;
-            const projectTasks = props.tasks.filter((task) => task.repoId === project.repoId).slice(0, 6);
+            const allProjectTasks = props.tasks.filter((task) => task.repoId === project.repoId);
+            const expanded = expandedTaskLists.includes(project.repoId)
+              || allProjectTasks.slice(SIDEBAR_TASK_PREVIEW_COUNT).some((task) => task.id === props.selectedTaskId);
+            const projectTasks = expanded ? allProjectTasks : allProjectTasks.slice(0, SIDEBAR_TASK_PREVIEW_COUNT);
+            const hiddenCount = allProjectTasks.length - projectTasks.length;
             return (
               <div className="project-group" key={project.repoId}>
                 <button
@@ -102,6 +109,15 @@ export function Sidebar(props: SidebarProps): ReactElement {
                         <i className={`task-state state-${task.status}`} aria-hidden="true" />
                       </button>
                     ))}
+                    {hiddenCount > 0 ? (
+                      <button
+                        className="task-show-more"
+                        type="button"
+                        onClick={() => setExpandedTaskLists((current) => current.includes(project.repoId) ? current : [...current, project.repoId])}
+                      >
+                        Show more
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
               </div>

@@ -208,7 +208,8 @@ select:disabled {
 
 .sidebar-action,
 .project-row,
-.task-link {
+.task-link,
+.task-show-more {
   width: 100%;
   border: 0;
   background: transparent;
@@ -320,6 +321,18 @@ select:disabled {
 .task-link.is-selected {
   background: var(--surface-selected);
   color: #363739;
+}
+
+.task-show-more {
+  min-height: 32px;
+  padding: 4px 12px 8px 42px;
+  color: #a0a1a3;
+  font-size: 13px;
+  text-align: left;
+}
+
+.task-show-more:hover {
+  color: #5b5c5f;
 }
 
 .task-state {
