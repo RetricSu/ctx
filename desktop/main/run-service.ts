@@ -570,7 +570,7 @@ export class TaskRunService {
       idleHandling: false,
       sendingFollowup: false,
     };
-    active.unsubscribe = service.subscribe((event) => { void this.handleServiceEvent(active, event); });
+    this.listenToService(active);
     this.setActive(active);
     try {
       await this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null });
@@ -615,6 +615,13 @@ export class TaskRunService {
       await this.failActiveRun(active, error);
       throw error;
     }
+  }
+
+  private listenToService(active: ActiveRun): void {
+    let chain = Promise.resolve();
+    active.unsubscribe = active.service.subscribe((event) => {
+      chain = chain.then(() => this.handleServiceEvent(active, event).catch(() => undefined));
+    });
   }
 
   private async handleServiceEvent(active: ActiveRun, event: AgentRuntimeEvent): Promise<void> {
@@ -1057,7 +1064,7 @@ export class TaskRunService {
       idleHandling: false,
       sendingFollowup: false,
     };
-    active.unsubscribe = service.subscribe((event) => { void this.handleServiceEvent(active, event); });
+    this.listenToService(active);
     this.setActive(active);
     const [first, ...rest] = messages;
     const current = messages[messages.length - 1];

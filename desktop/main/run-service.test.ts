@@ -5,13 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { initializeProject } from "../../src/core.js";
-import type { DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RuntimeTarget, TaskRecord } from "../shared/ipc.js";
+import type { DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskRecord } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
 import { AgentService } from "./agent-service.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
+import { RunEventStore } from "./run-event-store.js";
 
 class FakeOpenCodeRun {
   starts: StartOptions[] = [];
@@ -890,6 +891,53 @@ test("TaskRunService resumes Codex conversations when the runtime supports it", 
   assert.deepEqual(fake.resumes, ["session-run"]);
   assert.equal(fake.prompts.at(-1)?.prompt, "Continue the Codex thread.");
   assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Continuing the same Agent conversation.")));
+});
+
+test("TaskRunService does not let idle overtake in-flight streamed text", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-order-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Order task", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  class SlowTextEventStore extends RunEventStore {
+    override append(input: Omit<RunEventRecord, "id" | "createdAt">): Promise<RunEventRecord> {
+      if (input.kind === "text") {
+        return new Promise((resolve, reject) => {
+          setTimeout(() => {
+            super.append(input).then(resolve, reject);
+          }, 40);
+        });
+      }
+      return super.append(input);
+    }
+  }
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => fake),
+    undefined,
+    undefined,
+    new SlowTextEventStore({ stateRoot }),
+  );
+  const sequence: string[] = [];
+  runService.subscribe((event) => {
+    if (event.kind === "text") sequence.push(event.text);
+    if (event.kind === "idle") sequence.push("idle");
+  });
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "text", sessionId: "session-run", text: "ahead of `origin" });
+  fake.emit({ kind: "text", sessionId: "session-run", text: "/master` by 4). Not pushed." });
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => sequence.filter((entry) => entry === "idle").length === 1 && sequence.length >= 3);
+  const idleAt = sequence.indexOf("idle");
+  assert.equal(idleAt, 2);
+  assert.deepEqual(sequence.slice(0, 3), [
+    "ahead of `origin",
+    "/master` by 4). Not pushed.",
+    "idle",
+  ]);
+  await waitForStatus(projectService, task.id, "delivery_review");
 });
 
 function makeRepo(): string {

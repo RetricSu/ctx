@@ -6,6 +6,20 @@ export type TaskTimelineItem =
 
 const MAX_TIMELINE_ITEMS = 500;
 
+const CONTINUES_ASSISTANT_TEXT = new Set<TaskRunEvent["kind"]>([
+  "text",
+  "idle",
+  "status",
+  "delivery-review",
+  "task-renamed",
+  "question-replied",
+]);
+
+/** True when this event should start a new assistant bubble instead of joining the current one. */
+export function splitsAssistantText(kind: TaskRunEvent["kind"]): boolean {
+  return !CONTINUES_ASSISTANT_TEXT.has(kind);
+}
+
 // Machine-contract line parsed in the main process; display-only strip. Do not strip stored outputText.
 const CONTINUITY_CANDIDATES_LINE = /^[ \t]*AGENT_CONTINUITY_CANDIDATES:\s*\[[^\n]*\][ \t]*$/gm;
 

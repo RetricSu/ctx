@@ -23,6 +23,8 @@ import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binar
 const execFileAsync = promisify(execFile);
 export const MINIMUM_PI_VERSION = "0.70.0";
 export const EXPECTED_PI_VERSION = MINIMUM_PI_VERSION;
+/** First Pi release that emits `agent_settled` after `agent_end`. */
+export const AGENT_SETTLED_MIN_VERSION = "0.80.4";
 
 const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const READ_ONLY_TOOLS = "read,grep,find,ls";
@@ -74,6 +76,7 @@ export class PiCliService implements AgentRuntimeService {
   private streaming = false;
   private settled = false;
   private stopping = false;
+  private idleOnAgentEnd = true;
   private _status: AgentRuntimeStatus = "stopped";
 
   constructor(options: PiCliServiceOptions = {}) {
@@ -108,6 +111,8 @@ export class PiCliService implements AgentRuntimeService {
     this.sessionKey = null;
     this.streaming = false;
     this.settled = false;
+    this.idleOnAgentEnd = inspection.version == null
+      || compareSemanticVersions(inspection.version, AGENT_SETTLED_MIN_VERSION) < 0;
     this.setStatus("starting");
     const child = spawn(inspection.binaryPath, piSpawnArgs(options), {
       cwd: options.cwd,
@@ -534,8 +539,15 @@ export class PiCliService implements AgentRuntimeService {
       });
       return;
     }
-    if (type === "agent_settled" || (type === "agent_end" && value.willRetry !== true)) {
+    if (type === "agent_settled") {
       if (!this.settled) this.finishTurns(sessionId);
+      return;
+    }
+    if (type === "agent_end") {
+      // Modern Pi still emits agent_end before compaction/retry/follow-up, then
+      // agent_settled. Treating agent_end as idle lets delivery-review jump any
+      // in-flight text_deltas and split one sentence into two bubbles.
+      if (value.willRetry !== true && this.idleOnAgentEnd && !this.settled) this.finishTurns(sessionId);
       return;
     }
     if (type === "extension_error") {

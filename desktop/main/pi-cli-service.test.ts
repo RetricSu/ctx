@@ -103,6 +103,71 @@ test("Pi RPC starts, lists models, streams a prompt, and applies read-only tools
   }
 });
 
+test("Pi RPC waits for agent_settled so agent_end cannot split streamed text", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-split-"));
+  const binaryPath = path.join(root, "fake-pi");
+  writeFileSync(binaryPath, fakePiBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousMode = process.env.FAKE_PI_PROMPT_MODE;
+  process.env.FAKE_PI_PROMPT_MODE = "split";
+
+  const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Pi split");
+    const text = await service.promptText(sessionId, "Status.");
+    assert.equal(text, "ahead of `origin/master` by 4). Not pushed.");
+    const sequence = events
+      .filter((event) => event.kind === "text" || event.kind === "idle")
+      .map((event) => event.kind === "text" ? event.text : "idle");
+    assert.deepEqual(sequence, ["ahead of `origin", "/master` by 4). Not pushed.", "idle"]);
+  } finally {
+    await service.stop();
+    if (previousMode === undefined) delete process.env.FAKE_PI_PROMPT_MODE;
+    else process.env.FAKE_PI_PROMPT_MODE = previousMode;
+  }
+});
+
+test("Pi RPC still idles on agent_end when agent_settled is unavailable", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-end-only-"));
+  const binaryPath = path.join(root, "fake-pi");
+  writeFileSync(binaryPath, fakePiBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousVersion = process.env.FAKE_PI_VERSION;
+  const previousMode = process.env.FAKE_PI_PROMPT_MODE;
+  process.env.FAKE_PI_VERSION = "0.70.0";
+  process.env.FAKE_PI_PROMPT_MODE = "end-only";
+
+  const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Pi end-only");
+    const text = await service.promptText(sessionId, "Say done.");
+    assert.equal(text, "done");
+    assert.equal(events.some((event) => event.kind === "idle"), true);
+  } finally {
+    await service.stop();
+    if (previousVersion === undefined) delete process.env.FAKE_PI_VERSION;
+    else process.env.FAKE_PI_VERSION = previousVersion;
+    if (previousMode === undefined) delete process.env.FAKE_PI_PROMPT_MODE;
+    else process.env.FAKE_PI_PROMPT_MODE = previousMode;
+  }
+});
+
 function readLoggedRequests(logPath: string): Array<Record<string, unknown>> {
   return readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
 }
@@ -111,7 +176,7 @@ function fakePiBinary(): string {
   return `#!/usr/bin/env node
 const fs = require("node:fs");
 if (process.argv.includes("--version")) {
-  process.stdout.write("0.84.4\\n");
+  process.stdout.write((process.env.FAKE_PI_VERSION || "0.84.4") + "\\n");
   process.exit(0);
 }
 if (process.env.FAKE_PI_LOG) {
@@ -141,8 +206,17 @@ process.stdin.on("data", (chunk) => {
       reply(message.id, "prompt");
       setTimeout(() => {
         emit({ type: "agent_start" });
+        const mode = process.env.FAKE_PI_PROMPT_MODE;
+        if (mode === "split") {
+          emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ahead of \`origin" } });
+          emit({ type: "agent_end", willRetry: false, messages: [] });
+          emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "/master\` by 4). Not pushed." } });
+          emit({ type: "agent_settled" });
+          return;
+        }
         emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "done" } });
-        emit({ type: "agent_settled" });
+        if (mode === "end-only") emit({ type: "agent_end", willRetry: false, messages: [] });
+        else emit({ type: "agent_settled" });
       }, 10);
       return;
     }
