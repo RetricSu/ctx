@@ -2,6 +2,7 @@ import type { RuntimeInventory, RuntimeTarget } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { CodexCliService, inspectCodexInstallation } from "./codex-cli-service.js";
 import { inspectOpenCodeInstallation, OpenCodeService } from "./opencode-service.js";
+import { inspectPiInstallation, PiCliService } from "./pi-cli-service.js";
 
 export class RuntimeRegistry implements AgentRuntimeFactory {
   private readonly services = new Set<AgentRuntimeService>();
@@ -9,9 +10,10 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
   private shutdownPromise: Promise<void> | null = null;
 
   async inspectAll(): Promise<RuntimeInventory> {
-    const [openCode, codex] = await Promise.all([
+    const [openCode, codex, pi] = await Promise.all([
       inspectOpenCodeInstallation(),
       inspectCodexInstallation(),
+      inspectPiInstallation(),
     ]);
     return {
       runtimes: [
@@ -22,6 +24,7 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
           profiles: [{ id: "", label: "Default", isDefault: true }],
         },
         codex,
+        pi,
       ],
     };
   }
@@ -30,7 +33,9 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
     if (this.closing) throw new Error("Agent runtimes are shutting down.");
     const service: AgentRuntimeService = target.runtimeId === "codex"
       ? new CodexCliService()
-      : new OpenCodeService();
+      : target.runtimeId === "pi"
+        ? new PiCliService()
+        : new OpenCodeService();
     this.services.add(service);
     const stop = service.stop.bind(service);
     service.stop = async () => {
