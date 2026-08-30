@@ -25,12 +25,15 @@ import type {
   AgentRun,
   AgentRunStatus,
   DeliveryReview,
+  RuntimeInventory,
+  RuntimeTarget,
   TaskRecord,
   WorkflowDefinition,
   WorkflowRun,
 } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { ImpactCard } from "./Conversation.js";
+import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
 
 interface AgentControlPanelProps {
   task: TaskRecord;
@@ -42,9 +45,13 @@ interface AgentControlPanelProps {
   deliveryReview: DeliveryReview | null;
   busy: boolean;
   canResolveDelivery: boolean;
+  runtimeInventory: RuntimeInventory | null;
   open: boolean;
   onOpenChange(open: boolean): void;
-  onAgentAction(agentId: string, action: "consult" | "handoff"): void;
+  onStartSideReview(agentId: string, question: string, runtimeTarget: RuntimeTarget): void;
+  onCreateHandoffTask(agentId: string, note: string, runtimeTarget: RuntimeTarget): void;
+  onOpenSideReview(runId: string): void;
+  onSelectLinkedTask(taskId: string): void;
   onStartWorkflow(workflowId: string): void;
   onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
   onRetry(runId: string): void;
@@ -58,11 +65,24 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   useDismissibleDetails(panelRef);
   const availableAgents = props.agents.filter((agent) => agent.status === "active" && agent.id !== props.task.ownerAgentId);
   const [actionAgentId, setActionAgentId] = useState(availableAgents[0]?.id ?? "");
+  const [actionForm, setActionForm] = useState<null | "side" | "handoff">(null);
+  const [actionQuestion, setActionQuestion] = useState("");
+  const [actionNote, setActionNote] = useState("");
+  const [actionRuntimeTarget, setActionRuntimeTarget] = useState<RuntimeTarget>(() => props.task.runtimeTarget ?? {
+    runtimeId: "opencode",
+    profileId: null,
+    model: null,
+    reasoningEffort: null,
+  });
+  const actionCatalog = useRuntimeModelCatalog(props.task.repoId, actionRuntimeTarget);
   const activeWorkflows = props.workflows.filter((workflow) => workflow.status === "active");
   const [actionWorkflowId, setActionWorkflowId] = useState(activeWorkflows[0]?.id ?? "");
   const activeWorkflow = activeWorkflows.find((workflow) => workflow.id === actionWorkflowId) ?? activeWorkflows[0] ?? null;
   const actionAgent = availableAgents.find((agent) => agent.id === actionAgentId) ?? availableAgents[0] ?? null;
   const ownerName = props.agent?.name ?? "The current Agent";
+  const sideRuns = props.runs.filter((run) => run.lane === "side");
+  const latestSideRun = sideRuns.at(-1) ?? null;
+  const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
 
   useEffect(() => {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(availableAgents[0]?.id ?? "");
@@ -114,34 +134,96 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
               </label>
               <div className="agent-control-actions">
                 <button
-                  className="agent-action"
+                  className={`agent-action${actionForm === "side" ? " is-selected" : ""}`}
                   type="button"
-                  title={`Ask ${actionAgent.name} for an independent opinion`}
-                  disabled={props.busy}
-                  onClick={() => props.onAgentAction(actionAgent.id, "consult")}
+                  title={`Ask ${actionAgent.name} for a read-only side review`}
+                  disabled={props.busy || !mainInactive}
+                  onClick={() => setActionForm(actionForm === "side" ? null : "side")}
                 >
                   <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
                   <span className="agent-action-copy">
-                    <strong>Consult</strong>
-                    <small>{actionAgent.name} reviews the evidence and gives an opinion — {ownerName} stays responsible.</small>
+                    <strong>Side review</strong>
+                    <small>{actionAgent.name} reviews in a side chat with its own model. {ownerName} stays responsible.</small>
                   </span>
                   <ChevronRight className="agent-action-chevron" size={15} />
                 </button>
                 <button
-                  className="agent-action"
+                  className={`agent-action${actionForm === "handoff" ? " is-selected" : ""}`}
                   type="button"
-                  title={`Transfer this task to ${actionAgent.name}`}
-                  disabled={props.busy}
-                  onClick={() => props.onAgentAction(actionAgent.id, "handoff")}
+                  title={`Open a new chat for ${actionAgent.name}`}
+                  disabled={props.busy || !mainInactive}
+                  onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
                 >
                   <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
                   <span className="agent-action-copy">
                     <strong>Hand off</strong>
-                    <small>{actionAgent.name} takes over the task and becomes the responsible Agent.</small>
+                    <small>Open a new task chat for {actionAgent.name} with a compressed handoff and a chosen model.</small>
                   </span>
                   <ChevronRight className="agent-action-chevron" size={15} />
                 </button>
               </div>
+              {actionForm ? (
+                <form
+                  className="agent-action-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (actionForm === "side") {
+                      if (!actionQuestion.trim()) return;
+                      props.onStartSideReview(actionAgent.id, actionQuestion.trim(), actionRuntimeTarget);
+                      setActionQuestion("");
+                      setActionForm(null);
+                      return;
+                    }
+                    props.onCreateHandoffTask(actionAgent.id, actionNote.trim(), actionRuntimeTarget);
+                    setActionNote("");
+                    setActionForm(null);
+                  }}
+                >
+                  <RuntimeTargetPicker
+                    runtimeInventory={props.runtimeInventory}
+                    runtimeTarget={actionRuntimeTarget}
+                    modelCatalog={actionCatalog.catalog}
+                    disabled={props.busy || actionCatalog.state !== "ready"}
+                    onChange={setActionRuntimeTarget}
+                  />
+                  {actionForm === "side" ? (
+                    <textarea
+                      rows={3}
+                      required
+                      maxLength={4000}
+                      placeholder={`What should ${actionAgent.name} review?`}
+                      value={actionQuestion}
+                      onChange={(event) => setActionQuestion(event.target.value)}
+                    />
+                  ) : (
+                    <textarea
+                      rows={3}
+                      maxLength={4000}
+                      placeholder="Optional handoff note for the new chat"
+                      value={actionNote}
+                      onChange={(event) => setActionNote(event.target.value)}
+                    />
+                  )}
+                  <button className="button-primary" type="submit" disabled={props.busy || (actionForm === "side" && !actionQuestion.trim())}>
+                    {actionForm === "side" ? "Start side review" : "Open new chat"}
+                  </button>
+                </form>
+              ) : null}
+              {latestSideRun ? (
+                <button className="agent-control-chip" type="button" onClick={() => props.onOpenSideReview(latestSideRun.id)}>
+                  Side review · {latestSideRun.status.replaceAll("_", " ")}
+                </button>
+              ) : null}
+              {props.task.handedOffToTaskId ? (
+                <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffToTaskId!)}>
+                  Handed off → open new chat
+                </button>
+              ) : null}
+              {props.task.handedOffFromTaskId ? (
+                <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffFromTaskId!)}>
+                  Opened from a handoff
+                </button>
+              ) : null}
             </>
           ) : <p className="agent-control-empty">No other active Agent is available.</p>}
           {!props.workflow && activeWorkflow ? (
@@ -173,7 +255,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
 
         <RunHistory
           workflow={props.workflow}
-          runs={props.runs}
+          runs={props.runs.filter((run) => run.lane !== "side")}
           reviewEndAt={props.deliveryReview?.createdAt ?? null}
           busy={props.busy}
           onGate={props.onGate}

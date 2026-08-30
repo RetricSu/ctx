@@ -57,7 +57,7 @@ import {
   validateCandidateDraft,
 } from "./candidates.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
-import { DesktopStateStore, type DesktopStateV2 } from "./desktop-state-store.js";
+import { DesktopStateStore, type DesktopStateV3 } from "./desktop-state-store.js";
 import {
   bulkRemovableWorktrees,
   inspectProjectFileTree,
@@ -413,6 +413,51 @@ export class ProjectService {
     state.tasks[task.id] = task;
     await this.saveState(state);
     return task;
+  }
+
+  /**
+   * Replays the source task's exact worktree change set (tracked diff plus
+   * untracked files) into a freshly created target worktree, so a handoff task
+   * starts from the carried changes instead of the bare repository head.
+   */
+  async carryWorktreeChanges(sourceTaskId: string, targetWorktree: string): Promise<void> {
+    const task = await this.requireTask(sourceTaskId);
+    const patch = await git(task.worktreePath, ["diff", "--binary", "--full-index", "--no-ext-diff", task.baseHead, "--"]);
+    if (patch.trim()) {
+      const temporary = await mkdtemp(path.join(os.tmpdir(), "ctx-handoff-"));
+      const patchPath = path.join(temporary, "handoff.patch");
+      await writeFile(patchPath, patch);
+      try {
+        await execFileAsync("git", ["apply", "--binary", "--3way", "--whitespace=nowarn", patchPath], {
+          cwd: targetWorktree,
+          encoding: "utf8",
+          maxBuffer: 10 * 1024 * 1024,
+        });
+      } finally {
+        await rm(temporary, { recursive: true, force: true });
+      }
+    }
+    const untracked = await git(task.worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"]);
+    for (const repoPath of untracked.split("\0").filter(Boolean)) {
+      const sourcePath = path.join(task.worktreePath, repoPath);
+      const entry = await stat(sourcePath).catch(() => null);
+      if (!entry?.isFile()) continue;
+      const targetPath = path.join(targetWorktree, repoPath);
+      await mkdir(path.dirname(targetPath), { recursive: true });
+      await fs.promises.copyFile(sourcePath, targetPath);
+    }
+  }
+
+  async linkHandoffTasks(sourceTaskId: string, targetTaskId: string): Promise<void> {
+    const state = await this.loadState();
+    const source = state.tasks[sourceTaskId];
+    const target = state.tasks[targetTaskId];
+    if (!source) throw new Error(`Unknown task: ${sourceTaskId}`);
+    if (!target) throw new Error(`Unknown task: ${targetTaskId}`);
+    const now = this.isoNow();
+    state.tasks[sourceTaskId] = { ...source, handedOffToTaskId: targetTaskId, updatedAt: now };
+    state.tasks[targetTaskId] = { ...target, handedOffFromTaskId: sourceTaskId, updatedAt: now };
+    await this.saveState(state);
   }
 
   async previewCtxInit(taskId: string): Promise<CtxInitPreview> {
@@ -1361,7 +1406,7 @@ export class ProjectService {
   private async assertInterviewTargetStillValid(
     repoId: string,
     taskId: string | null,
-    state?: DesktopStateV2,
+    state?: DesktopStateV3,
   ): Promise<void> {
     if (taskId) {
       const task = state?.tasks[taskId] ?? await this.requireTask(taskId);
@@ -1397,11 +1442,11 @@ export class ProjectService {
     return task;
   }
 
-  private async loadState(): Promise<DesktopStateV2> {
+  private async loadState(): Promise<DesktopStateV3> {
     return this.store.read();
   }
 
-  private async saveState(state: DesktopStateV2): Promise<void> {
+  private async saveState(state: DesktopStateV3): Promise<void> {
     await this.store.commit(state);
   }
 
@@ -1410,7 +1455,7 @@ export class ProjectService {
   }
 
   private async recordCandidateDrafts(
-    state: DesktopStateV2,
+    state: DesktopStateV3,
     task: TaskRecord,
     drafts: CandidateDraft[],
     origin: RuntimeId | "imported",
@@ -2144,7 +2189,7 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function assertProjectContextIdle(state: DesktopStateV2, repoId: string): void {
+function assertProjectContextIdle(state: DesktopStateV3, repoId: string): void {
   const active = Object.values(state.tasks).find((task) => task.repoId === repoId
     && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
   if (active) {

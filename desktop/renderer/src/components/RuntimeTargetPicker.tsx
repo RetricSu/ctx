@@ -1,0 +1,171 @@
+import { useEffect, useRef, useState } from "react";
+import type { ReactElement, ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import type {
+  RuntimeDescriptor,
+  RuntimeInventory,
+  RuntimeModelCatalog,
+  RuntimeModelOption,
+  RuntimeTarget,
+} from "../../../shared/ipc.js";
+import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+
+const DEFAULT_MODEL_KEY = "__runtime_default__";
+
+export function useRuntimeModelCatalog(
+  repoId: string | null,
+  target: RuntimeTarget,
+): { catalog: RuntimeModelCatalog | null; state: "idle" | "loading" | "ready" | "error" } {
+  const [catalog, setCatalog] = useState<RuntimeModelCatalog | null>(null);
+  const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const catalogKey = `${repoId ?? "none"}:${target.runtimeId}:${target.profileId ?? "default"}`;
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api || !repoId) return;
+    let cancelled = false;
+    setState("loading");
+    api.listRuntimeModels({ repoId, target })
+      .then((result) => {
+        if (cancelled) return;
+        setCatalog(result);
+        setState("ready");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCatalog(null);
+        setState("error");
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogKey]);
+  return { catalog, state };
+}
+
+interface RuntimeTargetPickerProps {
+  runtimeInventory: RuntimeInventory | null;
+  runtimeTarget: RuntimeTarget;
+  modelCatalog: RuntimeModelCatalog | null;
+  disabled?: boolean;
+  summaryLabel?: string;
+  menuHeader?: ReactNode;
+  onChange(target: RuntimeTarget): void;
+}
+
+export function RuntimeTargetPicker(props: RuntimeTargetPickerProps): ReactElement {
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  useDismissibleDetails(menuRef);
+  const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
+  const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;
+  const label = props.summaryLabel ?? targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
+  return (
+    <details className={`runtime-picker${props.disabled ? " is-disabled" : ""}`} ref={menuRef}>
+      <summary
+        aria-label="Runtime, profile, and model"
+        title={label}
+        onClick={(event) => { if (props.disabled) event.preventDefault(); }}
+      >
+        <span>{label}</span><ChevronDown size={15} />
+      </summary>
+      <div className="runtime-menu">
+        {props.menuHeader}
+        <label>
+          <span>Runtime</span>
+          <select
+            value={props.runtimeTarget.runtimeId}
+            onChange={(event) => {
+              const runtime = props.runtimeInventory?.runtimes.find((candidate) => candidate.id === event.target.value);
+              if (!runtime) return;
+              props.onChange({
+                runtimeId: runtime.id,
+                profileId: runtime.profiles.find((profile) => profile.isDefault)?.id || null,
+                model: null,
+                reasoningEffort: null,
+              });
+            }}
+          >
+            {(props.runtimeInventory?.runtimes ?? []).map((runtime) => (
+              <option key={runtime.id} value={runtime.id} disabled={!runtime.compatible}>{runtime.label}</option>
+            ))}
+          </select>
+        </label>
+        {selectedRuntime && selectedRuntime.profiles.length > 1 ? (
+          <label>
+            <span>Profile</span>
+            <select
+              value={props.runtimeTarget.profileId ?? ""}
+              onChange={(event) => props.onChange({
+                ...props.runtimeTarget,
+                profileId: event.target.value || null,
+                model: null,
+                reasoningEffort: null,
+              })}
+            >
+              {selectedRuntime.profiles.map((profile) => <option key={profile.id || "default"} value={profile.id}>{profile.label}</option>)}
+            </select>
+          </label>
+        ) : null}
+        <label>
+          <span>Model</span>
+          <select
+            value={modelRefKey(props.runtimeTarget.model)}
+            onChange={(event) => {
+              const model = props.modelCatalog?.models.find((candidate) => modelKey(candidate) === event.target.value) ?? null;
+              props.onChange({
+                ...props.runtimeTarget,
+                model: model ? { providerId: model.providerId, modelId: model.modelId } : null,
+                reasoningEffort: model?.defaultReasoningEffort ?? null,
+              });
+            }}
+          >
+            <option value={DEFAULT_MODEL_KEY}>Runtime default</option>
+            {groupModelsByProvider(props.modelCatalog?.models ?? []).map(([providerName, models]) => (
+              <optgroup key={providerName} label={providerName}>
+                {models.map((model) => <option key={modelKey(model)} value={modelKey(model)}>{model.modelName}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        {selectedModel && selectedModel.reasoningEfforts.length > 0 ? (
+          <label>
+            <span>Reasoning</span>
+            <select
+              value={props.runtimeTarget.reasoningEffort ?? selectedModel.defaultReasoningEffort ?? ""}
+              onChange={(event) => props.onChange({ ...props.runtimeTarget, reasoningEffort: event.target.value || null })}
+            >
+              {selectedModel.reasoningEfforts.map((effort) => <option key={effort} value={effort}>{titleCase(effort)}</option>)}
+            </select>
+          </label>
+        ) : null}
+      </div>
+    </details>
+  );
+}
+
+export function modelKey(model: Pick<RuntimeModelOption, "providerId" | "modelId">): string {
+  return `${model.providerId ?? ""}/${model.modelId}`;
+}
+
+export function modelRefKey(model: RuntimeTarget["model"]): string {
+  return model ? `${model.providerId ?? ""}/${model.modelId}` : DEFAULT_MODEL_KEY;
+}
+
+function groupModelsByProvider(models: RuntimeModelOption[]): Array<[string, RuntimeModelOption[]]> {
+  const groups = new Map<string, RuntimeModelOption[]>();
+  for (const model of models) {
+    const name = model.providerName ?? "Models";
+    const current = groups.get(name) ?? [];
+    current.push(model);
+    groups.set(name, current);
+  }
+  return [...groups.entries()];
+}
+
+export function targetLabel(runtime: RuntimeDescriptor | null, target: RuntimeTarget, model: RuntimeModelOption | null): string {
+  const profile = runtime?.profiles.find((candidate) => candidate.id === target.profileId)?.label;
+  const parts = [runtime?.label ?? target.runtimeId, profile && !runtime?.profiles.find((candidate) => candidate.id === target.profileId)?.isDefault ? profile : null, model?.modelName ?? target.model?.modelId ?? "Default"];
+  return parts.filter(Boolean).join(" · ");
+}
+
+function titleCase(value: string): string {
+  return value.replaceAll("_", " ").replace(/\b\w/g, (character) => character.toUpperCase());
+}

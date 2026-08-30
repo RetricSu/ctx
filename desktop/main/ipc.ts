@@ -11,8 +11,8 @@ import {
   type CompleteMemoryInterviewInput,
   type CompleteProjectMemoryInterviewInput,
   type GenerateCandidatesInput,
-  type ConsultAgentInput,
-  type HandoffTaskInput,
+  type CreateHandoffTaskInput,
+  type StartSideReviewInput,
   type ImageAttachmentInput,
   type ListRuntimeModelsInput,
   type RuntimeTarget,
@@ -235,14 +235,14 @@ export function registerDesktopIpc(
     return runService.startWorkflow(assertStartWorkflowInput(input));
   });
 
-  ipcMain.handle(DESKTOP_IPC.consultAgent, async (event, input: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.startSideReview, async (event, input: unknown) => {
     assertTrustedSender(event);
-    return runService.consultAgent(assertAgentActionInput(input));
+    return runService.startSideReview(assertStartSideReviewInput(input));
   });
 
-  ipcMain.handle(DESKTOP_IPC.handoffTask, async (event, input: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.createHandoffTask, async (event, input: unknown) => {
     assertTrustedSender(event);
-    return runService.handoffTask(assertAgentActionInput(input));
+    return runService.createHandoffTask(assertCreateHandoffTaskInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.respondWorkflowGate, async (event, input: unknown) => {
@@ -628,18 +628,33 @@ function assertStartWorkflowInput(value: unknown): StartWorkflowInput {
   return { taskId: input.taskId, workflowId: input.workflowId };
 }
 
-function assertAgentActionInput(value: unknown): ConsultAgentInput & HandoffTaskInput {
-  const input = assertObject(value, "Agent action input", ["taskId", "agentId", "instructions", "runtimeOverride"]);
+function assertStartSideReviewInput(value: unknown): StartSideReviewInput {
+  const input = assertObject(value, "Side review input", ["taskId", "agentId", "question", "runtimeOverride"]);
   assertString(input.taskId, "taskId");
   assertString(input.agentId, "agentId");
-  if (typeof input.instructions !== "string" || input.instructions.length > 4_000) {
-    throw new Error("instructions must be text no longer than 4,000 characters.");
+  if (typeof input.question !== "string" || input.question.trim() === "" || input.question.length > 4_000) {
+    throw new Error("question must be text no longer than 4,000 characters.");
   }
   return {
     taskId: input.taskId,
     agentId: input.agentId,
-    instructions: input.instructions.trim(),
+    question: input.question.trim(),
     ...(input.runtimeOverride === undefined ? {} : { runtimeOverride: assertRuntimeTarget(input.runtimeOverride) }),
+  };
+}
+
+function assertCreateHandoffTaskInput(value: unknown): CreateHandoffTaskInput {
+  const input = assertObject(value, "Handoff input", ["taskId", "agentId", "note", "runtimeTarget"]);
+  assertString(input.taskId, "taskId");
+  assertString(input.agentId, "agentId");
+  if (typeof input.note !== "string" || input.note.length > 4_000) {
+    throw new Error("note must be text no longer than 4,000 characters.");
+  }
+  return {
+    taskId: input.taskId,
+    agentId: input.agentId,
+    note: input.note.trim(),
+    runtimeTarget: assertRuntimeTarget(input.runtimeTarget),
   };
 }
 

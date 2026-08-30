@@ -421,7 +421,7 @@ test("TaskRunService stop aborts an in-flight delivery review check", async () =
   assert.equal(fake.stopped, true);
 });
 
-test("manual consultation keeps task ownership while handoff changes owner and binds exact evidence", async () => {
+test("handoff opens a new task chat, carries worktree changes, and keeps the source task", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -429,27 +429,36 @@ test("manual consultation keeps task ownership while handoff changes owner and b
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Review handoff", checkCommand: "" });
   writeFileSync(path.join(task.worktreePath, "change.ts"), "export const changed = true;\n");
   const builder = new FakeOpenCodeRun();
-  const reviewer = new FakeOpenCodeRun();
-  const services = [builder, reviewer];
+  const successor = new FakeOpenCodeRun();
+  const services = [builder, successor];
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
 
   await runService.runTask(task.id);
   builder.emit({ kind: "idle", sessionId: "session-run" });
   await waitForStatus(projectService, task.id, "delivery_review");
-  const handed = await runService.handoffTask({ taskId: task.id, agentId: "agent_reviewer", instructions: "Review the exact diff." });
+  const created = await runService.createHandoffTask({
+    taskId: task.id,
+    agentId: "agent_builder",
+    note: "Continue from the captured diff.",
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null },
+  });
 
-  assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_reviewer");
-  assert.equal(handed.purpose, "review");
-  assert.equal(reviewer.starts[0]?.mode, "review");
-  assert.equal(reviewer.starts[0]?.workspaceMode, "read_only");
+  const source = await projectService.getTask(task.id);
+  assert.equal(source.ownerAgentId, "agent_generalist");
+  assert.equal(source.handedOffToTaskId, created.id);
+  assert.equal(created.handedOffFromTaskId, task.id);
+  assert.equal(created.ownerAgentId, "agent_builder");
+  assert.equal(created.id === task.id, false);
+  assert.equal(created.runtimeTarget?.model?.modelId, "gpt-5");
+  assert.equal(readFileSync(path.join(created.worktreePath, "change.ts"), "utf8"), "export const changed = true;\n");
+  assert.equal(successor.starts[0]?.mode, "implementation");
   const state = await projectService.getStateStore().read();
-  const handoff = state.handoffs[handed.inputArtifactIds[0]!];
+  const handoff = Object.values(state.handoffs).find((item) => item.taskId === created.id);
   assert.match(handoff?.exactDiff ?? "", /change\.ts/);
-  assert.equal(handoff?.worktreeFingerprint, handed.inputFingerprint);
-  await runService.stopTask(task.id);
+  await runService.stopTask(created.id);
 });
 
-test("manual Ask Agent consultation does not change the responsible Agent", async () => {
+test("side review stays read-only, keeps ownership, and attaches the snapshot", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -459,10 +468,14 @@ test("manual Ask Agent consultation does not change the responsible Agent", asyn
   const reviewer = new FakeOpenCodeRun();
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => reviewer));
 
-  const run = await runService.consultAgent({ taskId: task.id, agentId: "agent_reviewer", instructions: "Inspect only." });
+  const run = await runService.startSideReview({ taskId: task.id, agentId: "agent_reviewer", question: "Is this change safe?" });
+  assert.equal(run.lane, "side");
   assert.equal(run.purpose, "review");
+  assert.equal(run.effectiveAccessMode, "ask");
   assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_generalist");
   assert.equal(reviewer.starts[0]?.mode, "review");
+  assert.equal(reviewer.starts[0]?.workspaceMode, "read_only");
+  assert.match(reviewer.prompts[0]?.prompt ?? "", /Is this change safe\?/);
   assert.match(reviewer.prompts[0]?.prompt ?? "", /consultation\.ts/);
   assert.ok(reviewer.prompts[0]?.prompt.includes(run.inputFingerprint));
   await runService.stopTask(task.id);
