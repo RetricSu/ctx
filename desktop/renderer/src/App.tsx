@@ -1421,8 +1421,8 @@ export function App(): ReactElement {
       <main className="main-surface">
         <header className="main-titlebar">
           {sidebarCollapsed ? (
-            <button className="icon-button" type="button" onClick={() => setSidebarCollapsed(false)} aria-label="Show sidebar">
-              <PanelLeft size={19} />
+            <button className="icon-button sidebar-toggle" type="button" onClick={() => setSidebarCollapsed(false)} aria-label="Show sidebar">
+              <PanelLeft size={16} />
             </button>
           ) : <span />}
           <div className="main-titlebar-actions">
