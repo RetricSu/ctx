@@ -139,6 +139,10 @@ export class TaskRunService {
     return this.workflowService.getTaskWorkflowRun(taskId);
   }
 
+  getTaskHandoff(taskId: string): Promise<HandoffArtifact | null> {
+    return this.workflowService.latestHandoff(taskId);
+  }
+
   listRunEvents(runId: string): Promise<RunEventRecord[]> {
     return this.eventStore.list(runId);
   }

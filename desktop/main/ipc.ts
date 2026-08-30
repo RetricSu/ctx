@@ -224,6 +224,12 @@ export function registerDesktopIpc(
     return runService.getTaskWorkflowRun(taskId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.getTaskHandoff, async (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    assertString(taskId, "taskId");
+    return runService.getTaskHandoff(taskId);
+  });
+
   ipcMain.handle(DESKTOP_IPC.listRunEvents, async (event, runId: unknown) => {
     assertTrustedSender(event);
     assertString(runId, "runId");

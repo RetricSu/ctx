@@ -114,6 +114,16 @@ test("task Agent actions distinguish side review from a new-task handoff", () =>
   assert.match(appSource, /Side review by/);
 });
 
+test("a handoff task shows the compact deliverables in its first message", () => {
+  assert.match(appSource, /api\.getTaskHandoff\(taskId\)/);
+  assert.match(appSource, /handedOffFromTaskId/);
+  assert.match(appSource, /<HandoffSummary handoff=\{props\.handoff\} \/>/);
+  assert.match(conversationSource, /export function HandoffSummary/);
+  assert.match(conversationSource, /Changed files/);
+  assert.match(conversationSource, /handoff-finding-list/);
+  assert.doesNotMatch(conversationSource, /Response transcript|pasted.*conversation/i);
+});
+
 test("protected linear playbooks expose snapshots, run history, retries, and human gates", () => {
   assert.match(sidebarSource, /Playbooks/);
   assert.match(workflowManagerSource, /Save new version/);
