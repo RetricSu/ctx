@@ -177,6 +177,7 @@ export function App(): ReactElement {
   const memoryRequestRef = useRef(0);
   const workspaceRequestRef = useRef(0);
   const timelineIdRef = useRef(0);
+  const stickToBottomRef = useRef(false);
   const sideRunIdsRef = useRef(new Set<string>());
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
@@ -1256,7 +1257,9 @@ export function App(): ReactElement {
   }, [activeRepoId, loadCandidates, loadTaskOrchestration, selectedTaskId]);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: 0 });
+    stickToBottomRef.current = true;
+    const scroller = scrollRef.current;
+    if (scroller) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
   }, [activeRepoId, selectedTaskId]);
 
   useEffect(() => {
@@ -1386,6 +1389,11 @@ export function App(): ReactElement {
   useEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
+    if (stickToBottomRef.current) {
+      stickToBottomRef.current = false;
+      requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
+      return;
+    }
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     if (distanceFromBottom < 180) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }));
   }, [selectedTimeline.length, selectedTimelineTail, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview]);
