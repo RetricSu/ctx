@@ -54,6 +54,8 @@ test("the sidebar brand is uppercase CTX without a dummy dropdown, and reminders
   assert.match(sidebarSource, /unseenCount > 0 \? <i aria-hidden="true" \/> : null/);
   assert.match(sidebarSource, /if \(event\.currentTarget\.open\) markCurrentRemindersSeen\(\)/);
   assert.match(appStyles, /\.sidebar-brand-actions \.icon-button \{[^}]*width: 26px;/);
+  assert.match(appStyles, /\.reminders-panel \{[^}]*grid-template-rows: auto minmax\(0, 1fr\);/);
+  assert.match(appStyles, /\.reminders-list \{[^}]*min-height: 0;[^}]*overflow-y: auto;/);
 });
 
 test("saved projects and tasks drive the sidebar instead of a single transient project", () => {
