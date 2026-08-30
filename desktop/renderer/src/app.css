@@ -3532,6 +3532,21 @@ button.project-row {
 .run-response pre { margin: 0; border-top: 1px solid var(--border-subtle); border-radius: 0 0 9px 9px; }
 .run-inspector-actions { display: flex; align-items: center; gap: 6px; }
 .run-inspector-actions button { display: inline-flex; align-items: center; gap: 5px; }
+.run-inspector-actions .run-stop-button {
+  width: 100%;
+  justify-content: center;
+  min-height: 42px;
+  border-color: rgba(190, 62, 55, 0.3);
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 14px;
+  font-weight: 620;
+}
+.run-inspector-actions .run-stop-button:hover:not(:disabled) {
+  border-color: rgba(190, 62, 55, 0.42);
+  background: rgba(190, 62, 55, 0.14);
+}
 .workflow-gate { border-radius: 10px; padding: 12px; background: var(--warning-soft); }
 .workflow-gate > div { display: flex; flex-wrap: wrap; gap: 8px; }
 
