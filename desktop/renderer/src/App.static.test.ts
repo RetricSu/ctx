@@ -119,6 +119,8 @@ test("protected linear playbooks expose snapshots, run history, retries, and hum
   assert.match(workflowRailSource, /Run history/);
   assert.match(workflowRailSource, /Retry run/);
   assert.match(workflowRailSource, /Stop run/);
+  assert.match(workflowRailSource, /run-stop-button/);
+  assert.match(appStyles, /\.run-inspector-actions \.run-stop-button \{[^}]*width: 100%;/);
   assert.match(workflowRailSource, /Accept delivery/);
   assert.match(appSource, /api\.startWorkflow/);
   assert.match(appSource, /api\.respondWorkflowGate/);
