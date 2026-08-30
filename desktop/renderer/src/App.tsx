@@ -158,7 +158,9 @@ export function App(): ReactElement {
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [taskTimeline, setTaskTimeline] = useState<TaskTimelineItem[]>([]);
   const [sideTimeline, setSideTimeline] = useState<TaskTimelineItem[]>([]);
-  const [sideReviewRunId, setSideReviewRunId] = useState<string | null>(null);
+  // Per-task side review selection: runId when the drawer is open, null when the
+  // user closed it. Keyed by task so switching chats and back restores the panel.
+  const [sideReviewByTask, setSideReviewByTask] = useState<Record<string, string | null>>({});
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -268,7 +270,12 @@ export function App(): ReactElement {
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
   const selectedTimeline = selectedTask ? taskTimeline.filter((item) => item.taskId === selectedTask.id) : [];
   const sideRuns = agentRuns.filter((run) => run.lane === "side");
-  const sideReviewRun = sideRuns.find((run) => run.id === sideReviewRunId) ?? null;
+  const sideReviewRun = useMemo(() => {
+    if (!selectedTask) return null;
+    const runId = sideReviewByTask[selectedTask.id];
+    if (!runId) return null;
+    return sideRuns.find((run) => run.id === runId && run.taskId === selectedTask.id) ?? null;
+  }, [selectedTask, sideReviewByTask, sideRuns]);
   const selectedSideTimeline = sideReviewRun
     ? sideTimeline.filter((item) => item.kind === "run" && item.event.runId === sideReviewRun.id)
     : [];
@@ -978,7 +985,7 @@ export function App(): ReactElement {
       });
       sideRunIdsRef.current.add(run.id);
       setAgentRuns((current) => current.some((item) => item.id === run.id) ? current : [...current, run]);
-      setSideReviewRunId(run.id);
+      setSideReviewByTask((current) => ({ ...current, [selectedTask.id]: run.id }));
       await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
     } catch (error) {
       setNotice(errorMessage(error));
@@ -1025,7 +1032,7 @@ export function App(): ReactElement {
         taskId: selectedTask.id,
         message: `Side review by ${sideReviewRun.agent.name}:\n\n${findings}\n\nPlease review and incorporate as needed.`,
       });
-      setSideReviewRunId(null);
+      setSideReviewByTask((current) => ({ ...current, [selectedTask.id]: null }));
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
@@ -1235,7 +1242,6 @@ export function App(): ReactElement {
     setWorkflowRun(null);
     setAgentRuns([]);
     setSideTimeline([]);
-    setSideReviewRunId(null);
     setAgentPanelOpen(false);
     setContextPanelOpen(false);
     setWorktreePanelOpen(false);
@@ -1521,7 +1527,10 @@ export function App(): ReactElement {
                 }}
                 onStartSideReview={(agentId, question, runtimeTarget) => void startSideReview(agentId, question, runtimeTarget)}
                 onCreateHandoffTask={(agentId, note, runtimeTarget) => void createHandoffTask(agentId, note, runtimeTarget)}
-                onOpenSideReview={(runId) => setSideReviewRunId(runId)}
+                onOpenSideReview={(runId) => {
+                  const run = agentRuns.find((item) => item.id === runId);
+                  if (run) setSideReviewByTask((current) => ({ ...current, [run.taskId]: run.id }));
+                }}
                 onSelectLinkedTask={(taskId) => {
                   const linked = tasks.find((task) => task.id === taskId);
                   if (linked) selectTask(linked);
@@ -1755,7 +1764,9 @@ export function App(): ReactElement {
             busy={busyAction !== null}
             repliedPermissionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []))}
             repliedQuestionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []))}
-            onClose={() => setSideReviewRunId(null)}
+            onClose={() => {
+              if (selectedTask) setSideReviewByTask((current) => ({ ...current, [selectedTask.id]: null }));
+            }}
             onSendToMain={() => void sendSideReviewToMain()}
             onStop={() => void stopRun(sideReviewRun.id)}
             onPermission={(event, reply) => void respondPermission(event, reply)}
