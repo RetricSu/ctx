@@ -62,6 +62,13 @@ interface ActiveRun {
   pendingFollowups: QueuedFollowup[];
   idleHandling: boolean;
   sendingFollowup: boolean;
+  handoffSummary: HandoffSummaryRequest | null;
+}
+
+interface HandoffSummaryRequest {
+  baseline: number;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (text: string | null) => void;
 }
 
 interface QueuedFollowup {
@@ -203,8 +210,10 @@ export class TaskRunService {
     const source = await this.projectService.getTask(input.taskId);
     if (["accepted", "abandoned"].includes(source.status)) throw new Error(`Task is ${source.status}.`);
     const active = this.activeRun(source.id);
+    let summaryDocument: string | null = null;
     if (active) {
       if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before handing off.");
+      summaryDocument = await this.requestHandoffSummary(active, input.note);
       await this.completeAndReleaseActive(active, []);
     }
     const snapshot = await this.projectService.captureDeliverySnapshot(input.taskId);
@@ -226,7 +235,7 @@ export class TaskRunService {
     const sourceRun = (await this.workflowService.listTaskAgentRuns(source.id)).at(-1) ?? null;
     const note = input.note.trim();
     const handoff = await this.workflowService.saveHandoff(
-      await this.handoffDraft(newTask, sourceRun, input.agentId, snapshot, note),
+      await this.handoffDraft(newTask, sourceRun, input.agentId, snapshot, note, summaryDocument),
     );
     await this.projectService.linkHandoffTasks(source.id, newTask.id);
     const prepared = await this.agentService.prepareTaskRun(newTask.id, inventory);
@@ -600,6 +609,7 @@ export class TaskRunService {
       pendingFollowups: [],
       idleHandling: false,
       sendingFollowup: false,
+      handoffSummary: null,
     };
     this.listenToService(active);
     this.setActive(active);
@@ -724,6 +734,19 @@ export class TaskRunService {
       // review or complete the task while the replacement is being sent.
       if (active.sendingFollowup) {
         active.sessionIdle = true;
+        return;
+      }
+      // A pending handoff summary request owns this idle: capture everything the
+      // Agent wrote for the brief and skip the normal idle completion flow — the
+      // handoff path completes and releases this session itself right after.
+      if (active.handoffSummary) {
+        const request = active.handoffSummary;
+        active.handoffSummary = null;
+        clearTimeout(request.timer);
+        active.sessionIdle = true;
+        await this.recordAndEmit(active, { ...identity, kind: "idle", sessionId: event.sessionId });
+        const text = active.outputText.slice(request.baseline).trim();
+        request.resolve(text ? text.slice(-20_000) : null);
         return;
       }
       if (active.idleHandling) return;
@@ -879,6 +902,11 @@ export class TaskRunService {
   }
 
   private async releaseActive(active: ActiveRun): Promise<void> {
+    if (active.handoffSummary) {
+      clearTimeout(active.handoffSummary.timer);
+      active.handoffSummary.resolve(null);
+      active.handoffSummary = null;
+    }
     await this.drainPendingFollowups(active);
     await active.service.stop().catch(() => undefined);
     active.unsubscribe();
@@ -941,7 +969,7 @@ export class TaskRunService {
       const fromRun = [...runs].reverse().find((run) => run.workflowRunId === workflow.id && run.status === "completed");
       const nextAgent = workflow.definitionSnapshot.steps.slice(workflow.currentStepIndex + 1).find((candidate) => candidate.kind === "agent");
       if (!fromRun || !nextAgent || nextAgent.kind !== "agent") throw new Error("Capture stage requires completed and receiving Agent stages.");
-      await this.workflowService.saveHandoff(await this.handoffDraft(await this.projectService.getTask(workflow.taskId), fromRun, nextAgent.agentId, snapshot, nextAgent.instructions));
+      await this.workflowService.saveHandoff(await this.handoffDraft(await this.projectService.getTask(workflow.taskId), fromRun, nextAgent.agentId, snapshot, nextAgent.instructions, null));
       await this.workflowService.advanceWorkflowStep(workflow.id, step.id);
       return true;
     }
@@ -971,7 +999,7 @@ export class TaskRunService {
     if (handoff?.worktreeFingerprint !== snapshot.worktreeFingerprint) handoff = null;
     if (step.purpose === "test") {
       const fromRun = [...runs].reverse().find((run) => run.workflowRunId === workflow.id && run.purpose === "review" && run.status === "completed");
-      if (fromRun) handoff = await this.workflowService.saveHandoff(await this.handoffDraft(await this.projectService.getTask(workflow.taskId), fromRun, step.agentId, snapshot, step.instructions));
+      if (fromRun) handoff = await this.workflowService.saveHandoff(await this.handoffDraft(await this.projectService.getTask(workflow.taskId), fromRun, step.agentId, snapshot, step.instructions, null));
     }
     const run = await this.workflowService.createAgentRun({
       taskId: workflow.taskId,
@@ -985,12 +1013,60 @@ export class TaskRunService {
     await this.executeAgentRun(run, prepared, step.instructions, handoff, snapshot);
   }
 
+  private async requestHandoffSummary(active: ActiveRun, note: string): Promise<string | null> {
+    if (!this.isCurrentActive(active) || !active.sessionId || active.handoffSummary) return null;
+    const baseline = active.outputText.length;
+    let request!: HandoffSummaryRequest;
+    const prompt = [
+      "You are handing this task off to another Agent who cannot see this conversation. Write a concise handoff brief in Markdown that gives the next Agent everything it needs from this discussion:",
+      "- What the user actually asked for and why (the real intent, not just the literal request)",
+      "- Key decisions, conclusions, and constraints established during the discussion",
+      "- Approaches that were considered and rejected, and why",
+      "- The current state of the work and what remains to be done",
+      "Output only the handoff brief itself — no preamble, no commentary.",
+      ...(note.trim() ? ["", `The user added this handoff note: ${note.trim().slice(0, 2_000)}`] : []),
+    ].join("\n");
+    const summary = new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => {
+        if (active.handoffSummary !== request) return;
+        active.handoffSummary = null;
+        const partial = active.outputText.slice(baseline).trim();
+        resolve(partial ? partial.slice(-20_000) : null);
+      }, HANDOFF_SUMMARY_TIMEOUT_MS);
+      request = { baseline, timer, resolve };
+      active.handoffSummary = request;
+    });
+    active.sessionIdle = false;
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: "Summarizing the discussion into a handoff brief for the next Agent.",
+    });
+    try {
+      await active.service.prompt(active.sessionId, prompt, undefined, active.target.model ?? undefined);
+    } catch {
+      clearTimeout(request.timer);
+      if (active.handoffSummary === request) active.handoffSummary = null;
+      active.sessionIdle = true;
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "status",
+        status: "delivery_review",
+        message: "Could not capture a handoff brief; continuing with the structured snapshot only.",
+      }).catch(() => undefined);
+      return null;
+    }
+    return summary;
+  }
+
   private async handoffDraft(
     task: TaskRecord,
     fromRun: AgentRun | null,
     toAgentId: string | null,
     snapshot: CapturedDeliverySnapshot,
     instructions: string,
+    summaryDocument: string | null,
   ): Promise<Omit<HandoffArtifact, "id" | "createdAt">> {
     const briefing = await this.projectService.getTaskBriefing(task.id) ?? await this.projectService.buildTaskBriefing(task.id);
     const review = await this.projectService.getLatestDeliveryReview(task.id);
@@ -1000,6 +1076,7 @@ export class TaskRunService {
       toAgentId,
       goal: task.title,
       successCriteria: instructions.trim() ? [instructions.trim().slice(0, 2_000)] : [],
+      summaryDocument: summaryDocument?.trim() || null,
       baseHead: task.baseHead,
       repositoryHead: snapshot.repositoryHead,
       worktreeFingerprint: snapshot.worktreeFingerprint,
@@ -1094,6 +1171,7 @@ export class TaskRunService {
       pendingFollowups: [],
       idleHandling: false,
       sendingFollowup: false,
+      handoffSummary: null,
     };
     this.listenToService(active);
     this.setActive(active);
@@ -1258,6 +1336,8 @@ class ResumeConversationFailedError extends Error {
     this.undelivered = undelivered;
   }
 }
+
+const HANDOFF_SUMMARY_TIMEOUT_MS = 5 * 60_000;
 
 function runtimeLabel(target: RuntimeTarget): string {
   if (target.runtimeId === "codex") return target.profileId ? `Codex (${target.profileId})` : "Codex";

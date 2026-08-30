@@ -121,6 +121,7 @@ test("a handoff task shows the compact deliverables in its first message", () =>
   assert.match(conversationSource, /export function HandoffSummary/);
   assert.match(conversationSource, /Changed files/);
   assert.match(conversationSource, /handoff-finding-list/);
+  assert.match(conversationSource, /Discussion brief from the previous Agent/);
   assert.doesNotMatch(conversationSource, /Response transcript|pasted.*conversation/i);
 });
 

@@ -436,12 +436,18 @@ test("handoff opens a new task chat, carries worktree changes, and keeps the sou
   await runService.runTask(task.id);
   builder.emit({ kind: "idle", sessionId: "session-run" });
   await waitForStatus(projectService, task.id, "delivery_review");
-  const created = await runService.createHandoffTask({
+  const handoffPromise = runService.createHandoffTask({
     taskId: task.id,
     agentId: "agent_builder",
     note: "Continue from the captured diff.",
     runtimeTarget: { runtimeId: "opencode", profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null },
   });
+  await waitForCondition(() => builder.prompts.length === 2);
+  assert.match(builder.prompts[1]?.prompt ?? "", /handing this task off/i);
+  assert.match(builder.prompts[1]?.prompt ?? "", /Continue from the captured diff\./);
+  builder.emit({ kind: "text", sessionId: "session-run", text: "# Handoff brief\nDecided to keep the cache layered." });
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  const created = await handoffPromise;
 
   const source = await projectService.getTask(task.id);
   assert.equal(source.ownerAgentId, "agent_generalist");
@@ -455,6 +461,9 @@ test("handoff opens a new task chat, carries worktree changes, and keeps the sou
   const state = await projectService.getStateStore().read();
   const handoff = Object.values(state.handoffs).find((item) => item.taskId === created.id);
   assert.match(handoff?.exactDiff ?? "", /change\.ts/);
+  assert.match(handoff?.summaryDocument ?? "", /Decided to keep the cache layered\./);
+  assert.match(successor.prompts[0]?.prompt ?? "", /Decided to keep the cache layered\./);
+  assert.match(successor.prompts[0]?.prompt ?? "", /Continue from the captured diff\./);
   await runService.stopTask(created.id);
 });
 

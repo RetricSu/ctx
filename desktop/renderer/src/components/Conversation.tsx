@@ -241,6 +241,10 @@ export function HandoffSummary(props: { handoff: HandoffArtifact }): ReactElemen
   const changedBeyondCap = handoff.changedFiles.length > changedFiles.length;
   const findings = handoff.findings.slice(0, 10);
   const findingsBeyondCap = handoff.findings.length > findings.length;
+  // The goal duplicates the task title already shown as the first bubble above;
+  // prefer the handoff note (success criteria), which is not visible anywhere else.
+  const headingNote = handoff.successCriteria[0]?.trim() || handoff.goal;
+  const summaryDocument = handoff.summaryDocument?.trim() || null;
   const severityTone = (severity: HandoffArtifact["findings"][number]["severity"]): string => (
     severity === "blocking" ? "is-blocking" : severity === "warning" ? "is-warning" : "is-info"
   );
@@ -255,8 +259,14 @@ export function HandoffSummary(props: { handoff: HandoffArtifact }): ReactElemen
       <header className="handoff-summary-heading">
         <span className="handoff-summary-icon"><ArrowRightLeft size={15} /></span>
         <span className="handoff-summary-title"><small>Handed off</small><strong>Structured handoff</strong></span>
-        <span className="handoff-summary-goal" title={handoff.goal}>{handoff.goal}</span>
+        <span className="handoff-summary-goal" title={headingNote}>{headingNote}</span>
       </header>
+      {summaryDocument ? (
+        <details className="handoff-summary-document">
+          <summary>Discussion brief from the previous Agent</summary>
+          <p>{summaryDocument}</p>
+        </details>
+      ) : null}
       <div className="handoff-summary-counts">
         {counts.map(([label, value]) => (
           <span key={label} className="handoff-stat"><strong>{value}</strong><small>{label}</small></span>
