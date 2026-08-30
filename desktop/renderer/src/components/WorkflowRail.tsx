@@ -179,13 +179,16 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                     setActionForm(null);
                   }}
                 >
-                  <RuntimeTargetPicker
-                    runtimeInventory={props.runtimeInventory}
-                    runtimeTarget={actionRuntimeTarget}
-                    modelCatalog={actionCatalog.catalog}
-                    disabled={props.busy || actionCatalog.state !== "ready"}
-                    onChange={setActionRuntimeTarget}
-                  />
+                  <div className="agent-control-runtime-picker">
+                    <small>Run with</small>
+                    <RuntimeTargetPicker
+                      runtimeInventory={props.runtimeInventory}
+                      runtimeTarget={actionRuntimeTarget}
+                      modelCatalog={actionCatalog.catalog}
+                      disabled={props.busy || actionCatalog.state !== "ready"}
+                      onChange={setActionRuntimeTarget}
+                    />
+                  </div>
                   {actionForm === "side" ? (
                     <textarea
                       rows={3}

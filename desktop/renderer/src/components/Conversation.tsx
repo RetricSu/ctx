@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import {
   Bot,
+  ArrowRightLeft,
   Check,
   ChevronRight,
   CircleAlert,
@@ -9,6 +10,7 @@ import {
   Copy,
   Clock3,
   FileCode2,
+  FileWarning,
   Globe2,
   LoaderCircle,
   MessageSquareQuote,
@@ -18,7 +20,7 @@ import {
   TriangleAlert,
   Wrench,
 } from "lucide-react";
-import type { CandidateRecord, DeliveryImpactCard, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
+import type { CandidateRecord, ChangedFileSummary, DeliveryImpactCard, HandoffArtifact, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
 
 export interface MessageTiming {
   startedAt: string;
@@ -231,6 +233,87 @@ function humanizeErrorName(name: string): string {
   const withoutError = name.replace(/Error$/u, "");
   const spaced = withoutError.replaceAll(/([a-z])([A-Z])/gu, "$1 $2").replaceAll(/[_-]+/g, " ").trim();
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : name;
+}
+
+export function HandoffSummary(props: { handoff: HandoffArtifact }): ReactElement {
+  const { handoff } = props;
+  const changedFiles = handoff.changedFiles.slice(0, 14);
+  const changedBeyondCap = handoff.changedFiles.length > changedFiles.length;
+  const findings = handoff.findings.slice(0, 10);
+  const findingsBeyondCap = handoff.findings.length > findings.length;
+  const severityTone = (severity: HandoffArtifact["findings"][number]["severity"]): string => (
+    severity === "blocking" ? "is-blocking" : severity === "warning" ? "is-warning" : "is-info"
+  );
+  const counts: Array<[string, number]> = [
+    ["Changed files", handoff.changedFiles.length],
+    ["Findings", handoff.findings.length],
+    ["Context claims", handoff.impactedClaimIds.length],
+    ["Unresolved", handoff.unresolved.length],
+  ];
+  return (
+    <div className="handoff-summary">
+      <header className="handoff-summary-heading">
+        <span className="handoff-summary-icon"><ArrowRightLeft size={15} /></span>
+        <span className="handoff-summary-title"><small>Handed off</small><strong>Structured handoff</strong></span>
+        <span className="handoff-summary-goal" title={handoff.goal}>{handoff.goal}</span>
+      </header>
+      <div className="handoff-summary-counts">
+        {counts.map(([label, value]) => (
+          <span key={label} className="handoff-stat"><strong>{value}</strong><small>{label}</small></span>
+        ))}
+      </div>
+      {changedFiles.length > 0 ? (
+        <section className="handoff-summary-section">
+          <h3>Changes carried into this task</h3>
+          <ul className="handoff-change-list">
+            {changedFiles.map((file) => <HandoffFileRow key={file.path} file={file} />)}
+          </ul>
+          {changedBeyondCap ? <p className="handoff-summary-more">+{handoff.changedFiles.length - changedFiles.length} more changed file{handoff.changedFiles.length - changedFiles.length === 1 ? "" : "s"}</p> : null}
+        </section>
+      ) : null}
+      {findings.length > 0 ? (
+        <section className="handoff-summary-section">
+          <h3>Findings</h3>
+          <ul className="handoff-finding-list">
+            {findings.map((finding, index) => (
+              <li key={index} className={severityTone(finding.severity)}>
+                <span className="handoff-severity">{finding.severity}</span>
+                <span className="handoff-finding-copy"><strong>{finding.summary}</strong>{finding.evidence ? <small>{finding.evidence}</small> : null}</span>
+              </li>
+            ))}
+          </ul>
+          {findingsBeyondCap ? <p className="handoff-summary-more">+{handoff.findings.length - findings.length} more finding{handoff.findings.length - findings.length === 1 ? "" : "s"}</p> : null}
+        </section>
+      ) : null}
+      {handoff.impactedClaimIds.length > 0 ? (
+        <section className="handoff-summary-section">
+          <h3>Context claims touched</h3>
+          <ul className="handoff-claim-list">
+            {handoff.impactedClaimIds.map((claimId) => <li key={claimId}><code>{claimId}</code></li>)}
+          </ul>
+        </section>
+      ) : null}
+      {handoff.unresolved.length > 0 ? (
+        <section className="handoff-summary-section is-unresolved">
+          <h3><FileWarning size={13} /> Unresolved</h3>
+          <ul className="handoff-unresolved-list">
+            {handoff.unresolved.map((item, index) => <li key={index}>{item}</li>)}
+          </ul>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function HandoffFileRow(props: { file: ChangedFileSummary }): ReactElement {
+  const file = props.file;
+  const status = file.status.replace(/_/g, "-");
+  return (
+    <li className="handoff-file">
+      <span className={`handoff-file-status is-${status}`}>{status}</span>
+      <span className="handoff-file-path">{file.path}</span>
+    </li>
+  );
 }
 
 export type MarkdownBlock =

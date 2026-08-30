@@ -49,6 +49,7 @@ export const DESKTOP_IPC = {
   archiveWorkflow: "ctx-desktop:workflow:archive",
   listTaskAgentRuns: "ctx-desktop:workflow:list-task-runs",
   getTaskWorkflowRun: "ctx-desktop:workflow:get-task-run",
+  getTaskHandoff: "ctx-desktop:workflow:get-task-handoff",
   listRunEvents: "ctx-desktop:workflow:list-run-events",
   startWorkflow: "ctx-desktop:workflow:start",
   startSideReview: "ctx-desktop:workflow:side-review",
@@ -222,6 +223,7 @@ export interface DesktopApi {
   archiveWorkflow(id: string): Promise<WorkflowDefinition>;
   listTaskAgentRuns(taskId: string): Promise<AgentRun[]>;
   getTaskWorkflowRun(taskId: string): Promise<WorkflowRun | null>;
+  getTaskHandoff(taskId: string): Promise<HandoffArtifact | null>;
   listRunEvents(runId: string): Promise<RunEventRecord[]>;
   startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun>;
   startSideReview(input: StartSideReviewInput): Promise<AgentRun>;

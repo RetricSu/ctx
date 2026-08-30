@@ -23,6 +23,7 @@ import type {
   AgentPreferences,
   CandidateRecord,
   DeliveryReview,
+  HandoffArtifact,
   ImageAttachmentInput,
   ImageAttachmentMetadata,
   ImageAttachmentMimeType,
@@ -56,6 +57,7 @@ import {
   AnalysisMessage,
   CandidateCard,
   friendlyErrorMessage,
+  HandoffSummary,
   isAnalysisMessage,
   MarkdownMessage,
   PermissionPrompt,
@@ -133,6 +135,7 @@ export function App(): ReactElement {
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
   const [workflowRun, setWorkflowRun] = useState<WorkflowRun | null>(null);
   const [agentRuns, setAgentRuns] = useState<AgentRun[]>([]);
+  const [taskHandoff, setTaskHandoff] = useState<HandoffArtifact | null>(null);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [modelCatalog, setModelCatalog] = useState<RuntimeModelCatalog | null>(null);
@@ -482,12 +485,14 @@ export function App(): ReactElement {
   const loadTaskOrchestration = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
     if (!api) return;
-    const [runs, workflow] = await Promise.all([
+    const [runs, workflow, handoff] = await Promise.all([
       api.listTaskAgentRuns(taskId),
       api.getTaskWorkflowRun(taskId),
+      api.getTaskHandoff(taskId),
     ]);
     setAgentRuns(runs);
     setWorkflowRun(workflow);
+    setTaskHandoff(handoff);
   }, []);
 
   const openContext = useCallback(() => {
@@ -1597,6 +1602,7 @@ export function App(): ReactElement {
               task={selectedTask}
               projectKickoff={false}
               timeline={selectedTimeline}
+              handoff={taskHandoff}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
               memoryStage={memoryStage}
@@ -1626,6 +1632,7 @@ export function App(): ReactElement {
               task={projectKickoffTask(activeProject, selectedAccessMode, selectedRuntimeTarget, selectedDraftAgent?.id ?? agentPreferences?.defaultAgentId ?? "agent_generalist")}
               projectKickoff
               timeline={[]}
+              handoff={null}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
               memoryStage={memoryStage}
@@ -1910,6 +1917,7 @@ function TaskThread(props: {
   task: TaskRecord;
   projectKickoff: boolean;
   timeline: TaskTimelineItem[];
+  handoff: HandoffArtifact | null;
   sourceInventory: SourceInventory | null;
   memoryInterview: MemoryInterview | null;
   memoryStage: MemoryStage;
@@ -1950,6 +1958,12 @@ function TaskThread(props: {
         <ThreadMessage role="user">
           <p>{props.task.title}</p>
           {initialAttachments.length > 0 ? <MessageAttachmentList attachments={initialAttachments} /> : null}
+        </ThreadMessage>
+      ) : null}
+
+      {!props.projectKickoff && props.task.handedOffFromTaskId && props.handoff ? (
+        <ThreadMessage role="system">
+          <HandoffSummary handoff={props.handoff} />
         </ThreadMessage>
       ) : null}
 

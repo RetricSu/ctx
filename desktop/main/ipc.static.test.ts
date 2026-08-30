@@ -95,6 +95,12 @@ test("workflow, side review, handoff, and gates use narrow validated IPC", () =>
   assert.match(ipcSource, /decision must be approve, reject, or retry/);
 });
 
+test("handoff summary read stays behind a narrow validated IPC channel", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.getTaskHandoff/);
+  assert.match(ipcSource, /return runService\.getTaskHandoff\(taskId\)/);
+  assert.doesNotMatch(ipcSource, /return projectService\.(getTaskHandoff|latestHandoff)/);
+});
+
 test("worktree, file tree, and terminal stay behind validated IPC without renderer cwd or command authority", () => {
   assert.match(ipcSource, /return projectService\.listProjectWorktrees\(repoId\)/);
   assert.match(ipcSource, /return projectService\.removeProjectWorktree\(parsed\.repoId, parsed\.worktreePath, parsed\.force === true\)/);
