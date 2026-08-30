@@ -469,6 +469,7 @@ interface HandoffArtifact {
   toAgentId: string | null;
   goal: string;
   successCriteria: string[];
+  summaryDocument: string | null; // brief written by the outgoing Agent session, if one was live
   baseHead: string;
   repositoryHead: string | null;
   worktreeFingerprint: string;
@@ -487,8 +488,10 @@ interface HandoffArtifact {
 ```
 
 A handoff is generated from stored evidence, then optionally supplemented by
-the outgoing agent. The outgoing model must not be the sole source for changed
-files, check results, fingerprints, or ctx impacts.
+the outgoing agent. On an interactive hand-off the live session is asked to
+write a bounded handoff brief (`summaryDocument`) before it is released; the
+outgoing model must not be the sole source for changed files, check results,
+fingerprints, or ctx impacts.
 
 ## 8. Effective prompt construction
 

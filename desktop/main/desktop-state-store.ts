@@ -528,6 +528,7 @@ function isHandoffArtifact(value: unknown): value is HandoffArtifact {
     && (value.toAgentId === null || typeof value.toAgentId === "string")
     && typeof value.goal === "string"
     && Array.isArray(value.successCriteria)
+    && (value.summaryDocument === undefined || value.summaryDocument === null || typeof value.summaryDocument === "string")
     && typeof value.baseHead === "string"
     && typeof value.worktreeFingerprint === "string"
     && typeof value.ctxBriefingHash === "string"

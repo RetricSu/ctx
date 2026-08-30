@@ -137,6 +137,10 @@ function formatHandoff(handoff: HandoffArtifact): string {
     "Findings:",
     findings,
     `Unresolved: ${handoff.unresolved.join("; ") || "none"}`,
+    ...(handoff.summaryDocument?.trim() ? [
+      "Handoff brief (written by the previous Agent, who saw the full discussion):",
+      handoff.summaryDocument.trim().slice(0, 20_000),
+    ] : []),
     "Exact diff (trusted, bounded):",
     handoff.exactDiff.slice(0, 40_000) || "(empty diff)",
   ].join("\n");
