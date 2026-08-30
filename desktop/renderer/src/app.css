@@ -1227,6 +1227,100 @@ button.project-row {
   transform: translateX(1.5px);
 }
 
+.agent-action.is-selected {
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+}
+
+.agent-action-form {
+  display: grid;
+  gap: 8px;
+  padding: 8px 2px 2px;
+}
+
+.agent-action-form .runtime-picker {
+  justify-self: start;
+}
+
+.agent-action-form textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--surface-main);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.agent-control-chip {
+  justify-self: start;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.agent-control-chip:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.side-review-drawer {
+  display: flex;
+  width: min(380px, 42vw);
+  min-width: 280px;
+  flex-direction: column;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--surface-main);
+}
+
+.side-review-drawer > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.side-review-drawer > header span {
+  display: grid;
+  min-width: 0;
+}
+
+.side-review-drawer > header small {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.side-review-drawer > header strong {
+  font-size: 13px;
+}
+
+.side-review-thread {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  padding: 12px 14px 16px;
+}
+
+.side-review-drawer > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .agent-control-playbook {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

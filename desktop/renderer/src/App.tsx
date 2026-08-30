@@ -68,6 +68,7 @@ import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { WorkflowManager } from "./components/WorkflowManager.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
+import { SideReviewDrawer } from "./components/SideReviewDrawer.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import {
@@ -153,6 +154,8 @@ export function App(): ReactElement {
   const [kickoffVoiceEnabled, setKickoffVoiceEnabled] = useState(false);
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [taskTimeline, setTaskTimeline] = useState<TaskTimelineItem[]>([]);
+  const [sideTimeline, setSideTimeline] = useState<TaskTimelineItem[]>([]);
+  const [sideReviewRunId, setSideReviewRunId] = useState<string | null>(null);
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -169,6 +172,7 @@ export function App(): ReactElement {
   const memoryRequestRef = useRef(0);
   const workspaceRequestRef = useRef(0);
   const timelineIdRef = useRef(0);
+  const sideRunIdsRef = useRef(new Set<string>());
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
@@ -260,6 +264,11 @@ export function App(): ReactElement {
     && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
   const selectedTimeline = selectedTask ? taskTimeline.filter((item) => item.taskId === selectedTask.id) : [];
+  const sideRuns = agentRuns.filter((run) => run.lane === "side");
+  const sideReviewRun = sideRuns.find((run) => run.id === sideReviewRunId) ?? null;
+  const selectedSideTimeline = sideReviewRun
+    ? sideTimeline.filter((item) => item.kind === "run" && item.event.runId === sideReviewRun.id)
+    : [];
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
   const selectedRunIds = useMemo(() => agentRuns.map((run) => run.id).join("\0"), [agentRuns]);
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
@@ -267,7 +276,8 @@ export function App(): ReactElement {
   const canStopTask = selectedTask
     ? ["running", "needs_permission", "needs_input", "checking"].includes(selectedTask.status)
     : false;
-  const canSendFollowup = selectedTask
+  const sideReviewActive = sideRuns.some((run) => ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(run.status));
+  const canSendFollowup = selectedTask && !sideReviewActive
     ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
     : false;
   const repliedPermissionIds = useMemo(() => new Set(
@@ -949,21 +959,21 @@ export function App(): ReactElement {
     }
   }, [selectedTask]);
 
-  const runAgentAction = useCallback(async (agentId: string, action: "consult" | "handoff") => {
+  const startSideReview = useCallback(async (agentId: string, question: string, runtimeTarget: RuntimeTarget) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
-    setBusyAction(`${action}-agent`);
+    setBusyAction("side-review");
     setNotice(null);
     try {
-      const input = {
+      const run = await api.startSideReview({
         taskId: selectedTask.id,
         agentId,
-        instructions: action === "consult"
-          ? "Inspect the current task evidence and return an independent consultation without changing task ownership."
-          : "Take responsibility from the structured handoff and complete your role contract.",
-      };
-      if (action === "consult") await api.consultAgent(input);
-      else await api.handoffTask(input);
+        question,
+        runtimeOverride: runtimeTarget,
+      });
+      sideRunIdsRef.current.add(run.id);
+      setAgentRuns((current) => current.some((item) => item.id === run.id) ? current : [...current, run]);
+      setSideReviewRunId(run.id);
       await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
     } catch (error) {
       setNotice(errorMessage(error));
@@ -971,6 +981,53 @@ export function App(): ReactElement {
       setBusyAction(null);
     }
   }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+
+  const createHandoffTask = useCallback(async (agentId: string, note: string, runtimeTarget: RuntimeTarget) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    setBusyAction("handoff-task");
+    setNotice(null);
+    try {
+      const created = await api.createHandoffTask({
+        taskId: selectedTask.id,
+        agentId,
+        note,
+        runtimeTarget,
+      });
+      await refreshWorkspace();
+      setSelectedTaskId(created.id);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [refreshWorkspace, selectedTask]);
+
+  const sendSideReviewToMain = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask || !sideReviewRun) return;
+    const findings = stripContinuityCandidates(selectedSideTimeline
+      .flatMap((item) => item.kind === "run" && item.event.kind === "text" ? [item.event.text] : [])
+      .join("")).trim();
+    if (!findings) {
+      setNotice("The side review has no findings to send yet.");
+      return;
+    }
+    setBusyAction("send-side-review");
+    setNotice(null);
+    try {
+      await api.sendTaskFollowup({
+        taskId: selectedTask.id,
+        message: `Side review by ${sideReviewRun.agent.name}:\n\n${findings}\n\nPlease review and incorporate as needed.`,
+      });
+      setSideReviewRunId(null);
+      await refreshWorkspace();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [refreshWorkspace, selectedSideTimeline, selectedTask, sideReviewRun]);
 
   const startProtectedWorkflow = useCallback(async (workflowId: string) => {
     const api = window.ctxDesktop;
@@ -1172,6 +1229,8 @@ export function App(): ReactElement {
     setDeliveryReview(null);
     setWorkflowRun(null);
     setAgentRuns([]);
+    setSideTimeline([]);
+    setSideReviewRunId(null);
     setAgentPanelOpen(false);
     setContextPanelOpen(false);
     setWorktreePanelOpen(false);
@@ -1207,9 +1266,16 @@ export function App(): ReactElement {
     const runsToHydrate = agentRuns.filter((run) => run.taskId === selectedTask.id);
     if (runsToHydrate.length === 0) return;
     let cancelled = false;
-    void Promise.all(runsToHydrate.map(async (run) => api.listRunEvents(run.id))).then((eventGroups) => {
+    const mainRuns = runsToHydrate.filter((run) => run.lane !== "side");
+    const sideHydrate = runsToHydrate.filter((run) => run.lane === "side");
+    for (const run of sideHydrate) sideRunIdsRef.current.add(run.id);
+    void Promise.all([
+      Promise.all(mainRuns.map(async (run) => api.listRunEvents(run.id))),
+      Promise.all(sideHydrate.map(async (run) => api.listRunEvents(run.id))),
+    ]).then(([mainEvents, sideEvents]) => {
       if (cancelled) return;
-      setTaskTimeline((current) => appendRunEventRecords(current, eventGroups.flat()));
+      setTaskTimeline((current) => appendRunEventRecords(current, mainEvents.flat()));
+      setSideTimeline((current) => appendRunEventRecords(current, sideEvents.flat()));
     }).catch((error) => {
       if (!cancelled) setNotice(errorMessage(error));
     });
@@ -1220,7 +1286,8 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     return api.onTaskEvent((event) => {
-      setTaskTimeline((current) => appendRunEvent(
+      const appendTo = event.runId && sideRunIdsRef.current.has(event.runId) ? setSideTimeline : setTaskTimeline;
+      appendTo((current) => appendRunEvent(
         current,
         event,
         `run-${++timelineIdRef.current}`,
@@ -1389,6 +1456,7 @@ export function App(): ReactElement {
 
   const composerDisabled = composerMode === "disabled"
     || !effectiveRuntimeReady
+    || sideReviewActive
     || Boolean(activeProject && !activeProject.canCreateTask && !selectedTask);
 
   return (
@@ -1437,6 +1505,7 @@ export function App(): ReactElement {
                 deliveryReview={deliveryReview}
                 busy={busyAction !== null}
                 canResolveDelivery={canResolveDelivery}
+                runtimeInventory={runtime.inspection}
                 open={agentPanelOpen}
                 onOpenChange={(open) => {
                   setAgentPanelOpen(open);
@@ -1445,7 +1514,13 @@ export function App(): ReactElement {
                     setWorktreePanelOpen(false);
                   }
                 }}
-                onAgentAction={(agentId, action) => void runAgentAction(agentId, action)}
+                onStartSideReview={(agentId, question, runtimeTarget) => void startSideReview(agentId, question, runtimeTarget)}
+                onCreateHandoffTask={(agentId, note, runtimeTarget) => void createHandoffTask(agentId, note, runtimeTarget)}
+                onOpenSideReview={(runId) => setSideReviewRunId(runId)}
+                onSelectLinkedTask={(taskId) => {
+                  const linked = tasks.find((task) => task.id === taskId);
+                  if (linked) selectTask(linked);
+                }}
                 onStartWorkflow={(workflowId) => void startProtectedWorkflow(workflowId)}
                 onGate={(decision, targetStepId) => void respondGate(decision, targetStepId)}
                 onRetry={(runId) => void retryRun(runId)}
@@ -1665,6 +1740,21 @@ export function App(): ReactElement {
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
           />
         </div>
+        {selectedTask && sideReviewRun ? (
+          <SideReviewDrawer
+            run={sideReviewRun}
+            agent={agents.find((agent) => agent.id === sideReviewRun.agent.agentId) ?? null}
+            timeline={selectedSideTimeline}
+            busy={busyAction !== null}
+            repliedPermissionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []))}
+            repliedQuestionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []))}
+            onClose={() => setSideReviewRunId(null)}
+            onSendToMain={() => void sendSideReviewToMain()}
+            onStop={() => void stopRun(sideReviewRun.id)}
+            onPermission={(event, reply) => void respondPermission(event, reply)}
+            onQuestion={(event, answers, reject) => void respondQuestion(event, answers, reject)}
+          />
+        ) : null}
         {activeProject ? (
           <ProjectTerminal
             open={terminalOpen}

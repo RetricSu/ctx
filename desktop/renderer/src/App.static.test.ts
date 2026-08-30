@@ -7,6 +7,7 @@ const rendererRoot = path.join(process.cwd(), "desktop", "renderer", "src");
 const appSource = readFileSync(path.join(rendererRoot, "App.tsx"), "utf8");
 const appStyles = readFileSync(path.join(rendererRoot, "app.css"), "utf8");
 const composerSource = readFileSync(path.join(rendererRoot, "components", "Composer.tsx"), "utf8");
+const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "RuntimeTargetPicker.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
 const workflowManagerSource = readFileSync(path.join(rendererRoot, "components", "WorkflowManager.tsx"), "utf8");
@@ -85,7 +86,8 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
 });
 
 test("menu-like details dismiss on outside interaction and Escape", () => {
-  assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, agentMenuRef, runtimeMenuRef\)/);
+  assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, agentMenuRef\)/);
+  assert.match(runtimePickerSource, /useDismissibleDetails\(menuRef\)/);
   assert.match(sidebarSource, /useDismissibleDetails\(agentDockRef, remindersRef, projectMenuRef\)/);
   assert.match(contextSource, /useDismissibleDetails\(panelRef\)/);
   assert.match(dismissibleDetailsSource, /addEventListener\("pointerdown"/);
@@ -102,11 +104,12 @@ test("Agent continuity requires an explicit retain or dismiss decision", () => {
   assert.match(agentManagerSource, /ctxDesktop\?\.updateAgentContinuity/);
 });
 
-test("task Agent actions distinguish consultation from ownership handoff", () => {
-  assert.match(workflowRailSource, />Consult</);
+test("task Agent actions distinguish side review from a new-task handoff", () => {
+  assert.match(workflowRailSource, />Side review</);
   assert.match(workflowRailSource, />Hand off</);
-  assert.match(appSource, /if \(action === "consult"\) await api\.consultAgent\(input\)/);
-  assert.match(appSource, /else await api\.handoffTask\(input\)/);
+  assert.match(appSource, /api\.startSideReview/);
+  assert.match(appSource, /api\.createHandoffTask/);
+  assert.match(appSource, /Side review by/);
 });
 
 test("protected linear playbooks expose snapshots, run history, retries, and human gates", () => {
@@ -295,10 +298,11 @@ test("runtime target remains project-scoped and runtime, profile, model stay swi
   assert.match(appSource, /api\.listRuntimeModels\(\{ repoId: activeRepoId, target: effectiveRuntimeTarget \}\)/);
   assert.match(appSource, /runtimeTarget: selectedRuntimeTarget/);
   assert.match(appSource, /api\.updateTaskRuntimeTarget\(\{ taskId: selectedTask\.id, runtimeTarget: target \}\)/);
-  assert.match(composerSource, /aria-label="Runtime, profile, and model"/);
-  assert.match(composerSource, />Profile</);
-  assert.doesNotMatch(composerSource, /selected-model/);
-  assert.match(composerSource, /<optgroup key=\{providerName\} label=\{providerName\}>/);
+  assert.match(composerSource, /<RuntimeTargetPicker/);
+  assert.match(runtimePickerSource, /aria-label="Runtime, profile, and model"/);
+  assert.match(runtimePickerSource, />Profile</);
+  assert.doesNotMatch(runtimePickerSource, /selected-model/);
+  assert.match(runtimePickerSource, /<optgroup key=\{providerName\} label=\{providerName\}>/);
 });
 
 test("project context opens as a titlebar card with list-first claim management", () => {

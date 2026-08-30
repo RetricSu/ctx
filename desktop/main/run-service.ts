@@ -14,12 +14,11 @@ import { WorkflowService } from "./workflow-service.js";
 import type {
   AgentRun,
   AgentStepDefinition,
-  ConsultAgentInput,
+  CreateHandoffTaskInput,
   DeliveryReceipt,
   DeliveryReview,
   HandoffArtifact,
   HandoffFinding,
-  HandoffTaskInput,
   ImageAttachmentInput,
   ImageAttachmentMetadata,
   ProvisionalDecision,
@@ -27,6 +26,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeTarget,
   SaveWorkflowInput,
+  StartSideReviewInput,
   StartWorkflowInput,
   TaskConversationOutboxMessage,
   TaskConversationState,
@@ -151,68 +151,94 @@ export class TaskRunService {
     return this.workflowService.getWorkflowRun(run.id);
   }
 
-  async consultAgent(input: ConsultAgentInput): Promise<AgentRun> {
-    this.assertNoOtherActive(input.taskId);
-    const task = await this.projectService.getTask(input.taskId);
-    assertRunnableTask(task, true);
-    const inventory = await this.runtimeFactory.inspectAll();
-    const prepared = await this.agentService.prepareAgentRun({
-      taskId: input.taskId,
-      agentId: input.agentId,
-      inventory,
-      runtimeOverride: input.runtimeOverride ?? null,
-    });
-    const previous = (await this.workflowService.listTaskAgentRuns(input.taskId)).at(-1) ?? null;
-    const snapshot = prepared.agent.role === "reviewer" || prepared.agent.role === "qa"
-      ? await this.projectService.captureDeliverySnapshot(input.taskId)
-      : null;
-    const fingerprint = snapshot?.worktreeFingerprint ?? await this.projectService.getWorktreeFingerprint(input.taskId);
-    let handoff: HandoffArtifact | null = null;
-    if (previous && snapshot) {
-      handoff = await this.workflowService.saveHandoff(await this.handoffDraft(task, previous, prepared.agent.id, snapshot, input.instructions));
-    }
-    const run = await this.workflowService.createAgentRun({
-      taskId: input.taskId,
-      workflowRunId: null,
-      stepId: null,
-      purpose: prepared.agent.role === "reviewer" ? "review" : prepared.agent.role === "qa" ? "test" : "custom",
-      prepared,
-      inputFingerprint: fingerprint,
-      inputArtifactIds: handoff ? [handoff.id] : [],
-    });
-    await this.executeAgentRun(run, prepared, input.instructions, handoff, snapshot);
-    return this.workflowService.getAgentRun(run.id);
-  }
-
-  async handoffTask(input: HandoffTaskInput): Promise<AgentRun> {
+  async startSideReview(input: StartSideReviewInput): Promise<AgentRun> {
     const task = await this.projectService.getTask(input.taskId);
     assertRunnableTask(task, true);
     const active = this.activeRun(input.taskId);
     if (active) {
-      if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before handing off.");
+      if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before starting a side review.");
       await this.completeAndReleaseActive(active, []);
     }
-    const sourceRun = (await this.workflowService.listTaskAgentRuns(input.taskId)).at(-1);
-    if (!sourceRun) throw new Error("Start at least one Agent Run before handing off responsibility.");
-    const snapshot = await this.projectService.captureDeliverySnapshot(input.taskId);
+    const question = input.question.trim();
+    if (!question) throw new Error("A side review needs a question.");
     const inventory = await this.runtimeFactory.inspectAll();
-    const prepared = await this.agentService.prepareAgentRun({
+    const base = await this.agentService.prepareAgentRun({
       taskId: input.taskId,
       agentId: input.agentId,
       inventory,
       runtimeOverride: input.runtimeOverride ?? null,
     });
-    const artifact = await this.handoffDraft(task, sourceRun, prepared.agent.id, snapshot, input.instructions);
-    const result = await this.workflowService.createHandoffRun(artifact, {
-      taskId: task.id,
+    // Side reviews share the main task worktree, so they are always read-only.
+    const prepared: PreparedAgentRun = {
+      ...base,
+      snapshot: { ...base.snapshot, workspaceMode: "read_only", accessCeiling: "ask" },
+      effectiveAccessMode: "ask",
+    };
+    const snapshot = await this.projectService.captureDeliverySnapshot(input.taskId);
+    const run = await this.workflowService.createAgentRun({
+      taskId: input.taskId,
       workflowRunId: null,
       stepId: null,
-      purpose: prepared.agent.role === "reviewer" ? "review" : prepared.agent.role === "qa" ? "test" : "implement",
+      purpose: "review",
+      lane: "side",
       prepared,
       inputFingerprint: snapshot.worktreeFingerprint,
     });
-    await this.executeAgentRun(result.run, prepared, input.instructions, result.handoff, snapshot);
-    return this.workflowService.getAgentRun(result.run.id);
+    await this.executeAgentRun(
+      run,
+      prepared,
+      question,
+      null,
+      snapshot,
+      { id: `question_${run.id}`, message: question, attachments: [] },
+    );
+    return this.workflowService.getAgentRun(run.id);
+  }
+
+  async createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord> {
+    const source = await this.projectService.getTask(input.taskId);
+    if (["accepted", "abandoned"].includes(source.status)) throw new Error(`Task is ${source.status}.`);
+    const active = this.activeRun(source.id);
+    if (active) {
+      if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before handing off.");
+      await this.completeAndReleaseActive(active, []);
+    }
+    const snapshot = await this.projectService.captureDeliverySnapshot(input.taskId);
+    if (!snapshot.snapshotStable) throw new Error("The worktree changed during handoff capture. Try again.");
+    const inventory = await this.runtimeFactory.inspectAll();
+    const newTask = await this.projectService.createTask({
+      repoId: source.repoId,
+      title: `${source.title} (handoff)`,
+      checkCommand: source.checkCommand,
+      runtimeTarget: input.runtimeTarget,
+      accessMode: source.accessMode ?? "ask",
+      ownerAgentId: input.agentId,
+    });
+    try {
+      await this.projectService.carryWorktreeChanges(source.id, newTask.worktreePath);
+    } catch (error) {
+      throw new Error(`Handoff could not carry the worktree changes: ${errorMessage(error)}`);
+    }
+    const sourceRun = (await this.workflowService.listTaskAgentRuns(source.id)).at(-1) ?? null;
+    const note = input.note.trim();
+    const handoff = await this.workflowService.saveHandoff(
+      await this.handoffDraft(newTask, sourceRun, input.agentId, snapshot, note),
+    );
+    await this.projectService.linkHandoffTasks(source.id, newTask.id);
+    const prepared = await this.agentService.prepareTaskRun(newTask.id, inventory);
+    const fingerprint = await this.projectService.getWorktreeFingerprint(newTask.id);
+    const run = await this.workflowService.createAgentRun({
+      taskId: newTask.id,
+      workflowRunId: null,
+      stepId: null,
+      purpose: "implement",
+      prepared,
+      inputFingerprint: fingerprint,
+      inputArtifactIds: [handoff.id],
+    });
+    const instructions = note || "Take over this task from the structured handoff. The worktree already carries the prior changes; continue from them and complete the task.";
+    await this.executeAgentRun(run, prepared, instructions, handoff, null);
+    return this.projectService.getTask(newTask.id);
   }
 
   async retryAgentRun(runId: string): Promise<AgentRun> {
@@ -257,6 +283,7 @@ export class TaskRunService {
       workflowRunId: previous.workflowRunId,
       stepId: previous.stepId,
       purpose: previous.purpose,
+      lane: previous.lane,
       prepared,
       inputFingerprint: fingerprint,
       inputArtifactIds: handoff ? [handoff.id] : [],
@@ -578,7 +605,7 @@ export class TaskRunService {
         cwd: prepared.task.worktreePath,
         mode: run.purpose === "review" ? "review" : run.purpose === "test" ? "test" : "implementation",
         accessMode: run.effectiveAccessMode,
-        workspaceMode: run.agent.workspaceMode,
+        workspaceMode: run.lane === "side" ? "read_only" : run.agent.workspaceMode,
         target: run.runtimeTarget,
         onRenameTask: (title) => this.renameActiveTask(active, title),
       });
@@ -956,7 +983,7 @@ export class TaskRunService {
 
   private async handoffDraft(
     task: TaskRecord,
-    fromRun: AgentRun,
+    fromRun: AgentRun | null,
     toAgentId: string | null,
     snapshot: CapturedDeliverySnapshot,
     instructions: string,
@@ -965,7 +992,7 @@ export class TaskRunService {
     const review = await this.projectService.getLatestDeliveryReview(task.id);
     return {
       taskId: task.id,
-      fromRunId: fromRun.id,
+      fromRunId: fromRun?.id ?? null,
       toAgentId,
       goal: task.title,
       successCriteria: instructions.trim() ? [instructions.trim().slice(0, 2_000)] : [],
@@ -976,8 +1003,8 @@ export class TaskRunService {
       changedFiles: snapshot.changedFiles,
       checkResultIds: review ? [review.id] : [],
       impactedClaimIds: snapshot.impacts.map((impact) => impact.claimId),
-      findings: findingsFromOutput(fromRun, await this.eventStore.list(fromRun.id)),
-      unresolved: fromRun.issue ? [fromRun.issue] : [],
+      findings: fromRun ? findingsFromOutput(fromRun, await this.eventStore.list(fromRun.id)) : [],
+      unresolved: fromRun?.issue ? [fromRun.issue] : [],
       exactDiff: snapshot.diffText.slice(0, 40_000),
     };
   }
@@ -1075,7 +1102,7 @@ export class TaskRunService {
         cwd: prepared.task.worktreePath,
         mode: run.purpose === "review" ? "review" : run.purpose === "test" ? "test" : "implementation",
         accessMode: run.effectiveAccessMode,
-        workspaceMode: run.agent.workspaceMode,
+        workspaceMode: run.lane === "side" ? "read_only" : run.agent.workspaceMode,
         target: run.runtimeTarget,
         onRenameTask: (title) => this.renameActiveTask(active, title),
       });

@@ -26,6 +26,7 @@ export interface CreateAgentRunInput {
   workflowRunId: string | null;
   stepId: string | null;
   purpose: AgentRun["purpose"];
+  lane?: AgentRun["lane"];
   prepared: PreparedAgentRun;
   inputFingerprint: string;
   inputArtifactIds?: string[];
@@ -199,6 +200,7 @@ export class WorkflowService {
         stepId: input.stepId,
         attempt,
         purpose: input.purpose,
+        lane: input.lane ?? "main",
         agent: structuredClone(input.prepared.snapshot),
         runtimeTarget: structuredClone(input.prepared.runtimeTarget),
         effectiveAccessMode: input.prepared.effectiveAccessMode,
@@ -223,57 +225,6 @@ export class WorkflowService {
     });
     this.emit({ kind: "agent-run", taskId: run.taskId, agentRun: run });
     return run;
-  }
-
-  async createHandoffRun(
-    artifact: Omit<HandoffArtifact, "id" | "createdAt">,
-    input: Omit<CreateAgentRunInput, "inputArtifactIds">,
-  ): Promise<{ handoff: HandoffArtifact; run: AgentRun }> {
-    const result = await this.store.update((state) => {
-      const task = state.tasks[input.taskId];
-      if (!task) throw new Error(`Unknown task: ${input.taskId}`);
-      const now = this.isoNow();
-      const handoff: HandoffArtifact = {
-        ...structuredClone(artifact),
-        id: this.uniqueId("handoff", state.handoffs),
-        createdAt: now,
-      };
-      const agentRun: AgentRun = {
-        id: this.uniqueId("agent_run", state.agentRuns),
-        taskId: input.taskId,
-        workflowRunId: input.workflowRunId,
-        stepId: input.stepId,
-        attempt: input.attempt ?? 1,
-        purpose: input.purpose,
-        agent: structuredClone(input.prepared.snapshot),
-        runtimeTarget: structuredClone(input.prepared.runtimeTarget),
-        effectiveAccessMode: input.prepared.effectiveAccessMode,
-        status: "pending",
-        sessionId: null,
-        baseHead: task.baseHead,
-        inputFingerprint: input.inputFingerprint,
-        outputFingerprint: null,
-        inputArtifactIds: [handoff.id],
-        outputArtifactIds: [],
-        startedAt: null,
-        updatedAt: now,
-        completedAt: null,
-        issue: null,
-      };
-      state.handoffs[handoff.id] = handoff;
-      state.agentRuns[agentRun.id] = agentRun;
-      state.tasks[task.id] = {
-        ...task,
-        ownerAgentId: input.prepared.agent.id,
-        status: "running",
-        issue: null,
-        updatedAt: now,
-      };
-      return { handoff: structuredClone(handoff), run: structuredClone(agentRun) };
-    });
-    this.emit({ kind: "handoff", taskId: input.taskId, handoff: result.handoff });
-    this.emit({ kind: "agent-run", taskId: input.taskId, agentRun: result.run });
-    return result;
   }
 
   async saveHandoff(artifact: Omit<HandoffArtifact, "id" | "createdAt">): Promise<HandoffArtifact> {
@@ -536,7 +487,9 @@ export function aggregateTaskStatus(
 }
 
 function aggregateTaskRecord(task: TaskRecord, workflow: WorkflowRun | null, runs: AgentRun[], now: string): TaskRecord {
-  return { ...task, ...aggregateTaskStatus(task, workflow, runs), updatedAt: now };
+  const relevant = runs.filter((run) => run.lane !== "side"
+    || ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(run.status));
+  return { ...task, ...aggregateTaskStatus(task, workflow, relevant), updatedAt: now };
 }
 
 function syncWorkflowTask(

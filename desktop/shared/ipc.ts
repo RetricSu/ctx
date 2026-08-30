@@ -51,8 +51,8 @@ export const DESKTOP_IPC = {
   getTaskWorkflowRun: "ctx-desktop:workflow:get-task-run",
   listRunEvents: "ctx-desktop:workflow:list-run-events",
   startWorkflow: "ctx-desktop:workflow:start",
-  consultAgent: "ctx-desktop:workflow:consult",
-  handoffTask: "ctx-desktop:workflow:handoff",
+  startSideReview: "ctx-desktop:workflow:side-review",
+  createHandoffTask: "ctx-desktop:task:create-handoff",
   respondWorkflowGate: "ctx-desktop:workflow:respond-gate",
   retryAgentRun: "ctx-desktop:workflow:retry-run",
   stopAgentRun: "ctx-desktop:workflow:stop-run",
@@ -224,8 +224,8 @@ export interface DesktopApi {
   getTaskWorkflowRun(taskId: string): Promise<WorkflowRun | null>;
   listRunEvents(runId: string): Promise<RunEventRecord[]>;
   startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun>;
-  consultAgent(input: ConsultAgentInput): Promise<AgentRun>;
-  handoffTask(input: HandoffTaskInput): Promise<AgentRun>;
+  startSideReview(input: StartSideReviewInput): Promise<AgentRun>;
+  createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord>;
   respondWorkflowGate(input: WorkflowGateResponseInput): Promise<WorkflowRun>;
   retryAgentRun(runId: string): Promise<AgentRun>;
   stopAgentRun(runId: string): Promise<AgentRun>;
@@ -432,6 +432,8 @@ export interface TaskRecord {
   ownerAgentId: string;
   workflowRunId: string | null;
   agentSnapshot: AgentSnapshot | null;
+  handedOffToTaskId?: string | null;
+  handedOffFromTaskId?: string | null;
   status: TaskStatus;
   ctxInit: CtxInitState;
   branchName: string;
@@ -543,6 +545,8 @@ export interface WorkflowRun {
 
 export type AgentRunStatus = "pending" | "starting" | "running" | "needs_permission" | "needs_input" | "idle" | "checking" | "completed" | "failed" | "stopped" | "stale" | "needs_attention";
 
+export type AgentRunLane = "main" | "side";
+
 export interface AgentRun {
   id: string;
   taskId: string;
@@ -550,6 +554,7 @@ export interface AgentRun {
   stepId: string | null;
   attempt: number;
   purpose: WorkflowStepPurpose;
+  lane: AgentRunLane;
   agent: AgentSnapshot;
   runtimeTarget: RuntimeTarget;
   effectiveAccessMode: TaskAccessMode;
@@ -575,7 +580,7 @@ export interface HandoffFinding {
 export interface HandoffArtifact {
   id: string;
   taskId: string;
-  fromRunId: string;
+  fromRunId: string | null;
   toAgentId: string | null;
   goal: string;
   successCriteria: string[];
@@ -598,14 +603,19 @@ export interface StartWorkflowInput {
   workflowId: string;
 }
 
-export interface ConsultAgentInput {
+export interface StartSideReviewInput {
   taskId: string;
   agentId: string;
-  instructions: string;
+  question: string;
   runtimeOverride?: RuntimeTarget;
 }
 
-export interface HandoffTaskInput extends ConsultAgentInput {}
+export interface CreateHandoffTaskInput {
+  taskId: string;
+  agentId: string;
+  note: string;
+  runtimeTarget: RuntimeTarget;
+}
 
 export interface WorkflowGateResponseInput {
   workflowRunId: string;
