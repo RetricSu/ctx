@@ -214,12 +214,14 @@ select:disabled {
 }
 
 .sidebar-scroll::-webkit-scrollbar,
-.main-scroll::-webkit-scrollbar {
+.main-scroll::-webkit-scrollbar,
+.reminders-list::-webkit-scrollbar {
   width: 8px;
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb,
-.main-scroll::-webkit-scrollbar-thumb {
+.main-scroll::-webkit-scrollbar-thumb,
+.reminders-list::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 8px;
   background: #d7d7d7;
@@ -590,11 +592,11 @@ button.project-row {
   top: calc(100% + 6px);
   right: 0;
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   width: 228px;
   max-height: min(360px, calc(100vh - 120px));
   gap: 6px;
   overflow: hidden;
-  overscroll-behavior: contain;
   border: 1px solid var(--border-strong);
   border-radius: 14px;
   padding: 10px;
@@ -619,8 +621,12 @@ button.project-row {
 
 .reminders-list {
   display: grid;
+  align-content: start;
   gap: 2px;
+  min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .reminders-list > button {
