@@ -122,13 +122,22 @@ select:disabled {
   border-right: 1px solid var(--border-subtle);
   background: var(--surface-sidebar);
   box-shadow: 14px 0 24px rgba(0, 0, 0, 0.018);
-  transition: opacity var(--duration-fast) ease;
+  transition: transform var(--duration-normal) var(--ease-out), visibility 0s;
 }
 
 .sidebar.is-collapsed {
   visibility: hidden;
-  opacity: 0;
   pointer-events: none;
+  transition: transform var(--duration-normal) var(--ease-out), visibility 0s var(--duration-normal);
+}
+
+.sidebar-inner {
+  display: flex;
+  width: var(--sidebar-width, 258px);
+  height: 100%;
+  min-height: 0;
+  flex: 1 0 auto;
+  flex-direction: column;
 }
 
 .sidebar-titlebar {
@@ -141,7 +150,13 @@ select:disabled {
 }
 
 .sidebar-toggle {
+  width: 28px;
+  height: 28px;
   margin-left: 0;
+}
+
+.sidebar-toggle .lucide {
+  stroke-width: 1.55;
 }
 
 .sidebar-brand-row {
@@ -671,7 +686,16 @@ button.project-row {
 }
 
 .desktop-shell.sidebar-hidden .main-titlebar {
-  padding-left: 78px;
+  padding-left: 84px;
+}
+
+.main-titlebar .sidebar-toggle {
+  animation: sidebar-toggle-in var(--duration-normal) var(--ease-out);
+}
+
+@keyframes sidebar-toggle-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .main-titlebar-actions {
@@ -3724,6 +3748,7 @@ button.project-row {
 
 @media (max-width: 900px) {
   .desktop-shell {
+    --sidebar-width: 230px;
     grid-template-columns: 230px minmax(0, 1fr);
   }
 
@@ -3741,6 +3766,10 @@ button.project-row {
 }
 
 @media (max-width: 800px) {
+  .desktop-shell {
+    --sidebar-width: 258px;
+  }
+
   .sidebar {
     position: absolute;
     inset: 0 auto 0 0;

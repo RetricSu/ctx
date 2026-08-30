@@ -131,186 +131,188 @@ export function Sidebar(props: SidebarProps): ReactElement {
 
   return (
     <aside className={`sidebar${props.collapsed ? " is-collapsed" : ""}`} aria-label="Workspace navigation">
-      <div className="sidebar-titlebar">
-        <button className="icon-button sidebar-toggle" type="button" onClick={props.onToggle} aria-label="Hide sidebar">
-          <PanelLeft size={19} />
-        </button>
-      </div>
-
-      <div className="sidebar-brand-row">
-        <div className="brand">
-          <img className="brand-logo" src={ctxLogoUrl} alt="" aria-hidden="true" />
-          <span>CTX</span>
-        </div>
-        <div className="sidebar-brand-actions">
-          <button className="icon-button" type="button" onClick={props.onOpenCommands} aria-label="Search actions">
-            <Search size={15} />
-          </button>
-          <details className="reminders-control" ref={remindersRef} onToggle={(event) => { if (event.currentTarget.open) markCurrentRemindersSeen(); }}>
-            <summary
-              aria-label={unseenCount > 0 ? `Reminders, ${unseenCount} unseen` : reminders.length > 0 ? `Reminders, ${reminders.length} waiting` : "Reminders"}
-              title={unseenCount > 0 ? `${unseenCount} new reminder${unseenCount === 1 ? "" : "s"}` : "Reminders"}
-            >
-              <Bell size={15} />
-              {unseenCount > 0 ? <i aria-hidden="true" /> : null}
-            </summary>
-            <section className="reminders-panel" aria-label="Reminders">
-              <header>
-                <strong>Reminders</strong>
-                <small>{reminders.length > 0 ? `${reminders.length} waiting` : "You're caught up"}</small>
-              </header>
-              {reminders.length > 0 ? (
-                <div className="reminders-list">
-                  {reminders.map((reminder) => (
-                    <button
-                      key={reminder.id}
-                      type="button"
-                      onClick={() => { closeReminders(); reminder.action(); }}
-                    >
-                      <strong>{reminder.title}</strong>
-                      <small>{reminder.detail}</small>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <p className="reminders-empty">Nothing needs you right now.</p>
-              )}
-            </section>
-          </details>
-        </div>
-      </div>
-
-      <nav className="sidebar-scroll">
-        <button className="sidebar-action" type="button" onClick={props.onNewTask}>
-          <SquarePen size={19} />
-          <span>New task</span>
-        </button>
-
-        <div className="sidebar-section-heading">
-          <span>Projects</span>
-          <button className="icon-button compact" type="button" onClick={props.onOpenProject} aria-label="Open project">
-            <Plus size={16} />
+      <div className="sidebar-inner">
+        <div className="sidebar-titlebar">
+          <button className="icon-button sidebar-toggle" type="button" onClick={props.onToggle} aria-label="Hide sidebar">
+            <PanelLeft size={16} />
           </button>
         </div>
 
-        <div className="project-list">
-          {props.projects.map((project) => {
-            const active = project.repoId === props.activeRepoId;
-            const allProjectTasks = props.tasks.filter((task) => task.repoId === project.repoId);
-            const expanded = expandedTaskLists.includes(project.repoId)
-              || allProjectTasks.slice(SIDEBAR_TASK_PREVIEW_COUNT).some((task) => task.id === props.selectedTaskId);
-            const projectTasks = expanded ? allProjectTasks : allProjectTasks.slice(0, SIDEBAR_TASK_PREVIEW_COUNT);
-            const hiddenCount = allProjectTasks.length - projectTasks.length;
-            return (
-              <div className="project-group" key={project.repoId}>
-                <div className={`project-row${active && props.selectedTaskId === null ? " is-selected" : ""}`}>
-                  <button className="project-row-main" type="button" onClick={() => props.onSelectProject(project.repoId)}>
-                    <Folder size={19} />
-                    <span>{project.name}</span>
-                    {project.ctxStatus === "needs_attention" ? <i className="project-attention" aria-label="ctx needs attention" /> : null}
-                  </button>
-                  <div className="project-row-actions">
-                    <details
-                      className="project-menu"
-                      ref={openProjectMenu === project.repoId ? projectMenuRef : undefined}
-                      open={openProjectMenu === project.repoId}
-                      onToggle={(event) => {
-                        if (event.currentTarget.open) setOpenProjectMenu(project.repoId);
-                        else setOpenProjectMenu((current) => current === project.repoId ? null : current);
-                      }}
-                    >
-                      <summary className="icon-button compact" aria-label={`More actions for ${project.name}`}>
-                        <Ellipsis size={15} />
-                      </summary>
-                      <div className="project-menu-panel">
-                        <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
-                          <Trash2 size={14} />
-                          <span>Remove from sidebar</span>
-                        </button>
-                      </div>
-                    </details>
-                    <button
-                      className="icon-button compact"
-                      type="button"
-                      onClick={() => props.onRevealProject(project.repoId)}
-                      aria-label={`Open ${project.name} in Finder`}
-                    >
-                      <SquareArrowOutUpRight size={15} />
-                    </button>
-                  </div>
-                </div>
-                {active ? (
-                  <div className="project-tasks">
-                    {projectTasks.map((task) => (
+        <div className="sidebar-brand-row">
+          <div className="brand">
+            <img className="brand-logo" src={ctxLogoUrl} alt="" aria-hidden="true" />
+            <span>CTX</span>
+          </div>
+          <div className="sidebar-brand-actions">
+            <button className="icon-button" type="button" onClick={props.onOpenCommands} aria-label="Search actions">
+              <Search size={15} />
+            </button>
+            <details className="reminders-control" ref={remindersRef} onToggle={(event) => { if (event.currentTarget.open) markCurrentRemindersSeen(); }}>
+              <summary
+                aria-label={unseenCount > 0 ? `Reminders, ${unseenCount} unseen` : reminders.length > 0 ? `Reminders, ${reminders.length} waiting` : "Reminders"}
+                title={unseenCount > 0 ? `${unseenCount} new reminder${unseenCount === 1 ? "" : "s"}` : "Reminders"}
+              >
+                <Bell size={15} />
+                {unseenCount > 0 ? <i aria-hidden="true" /> : null}
+              </summary>
+              <section className="reminders-panel" aria-label="Reminders">
+                <header>
+                  <strong>Reminders</strong>
+                  <small>{reminders.length > 0 ? `${reminders.length} waiting` : "You're caught up"}</small>
+                </header>
+                {reminders.length > 0 ? (
+                  <div className="reminders-list">
+                    {reminders.map((reminder) => (
                       <button
-                        className={`task-link${props.selectedTaskId === task.id ? " is-selected" : ""}`}
-                        key={task.id}
+                        key={reminder.id}
                         type="button"
-                        onClick={() => props.onSelectTask(task)}
+                        onClick={() => { closeReminders(); reminder.action(); }}
                       >
-                        <span>{task.title}</span>
-                        <i className={`task-state state-${task.status}`} aria-hidden="true" />
+                        <strong>{reminder.title}</strong>
+                        <small>{reminder.detail}</small>
                       </button>
                     ))}
-                    {hiddenCount > 0 ? (
-                      <button
-                        className="task-show-more"
-                        type="button"
-                        onClick={() => setExpandedTaskLists((current) => current.includes(project.repoId) ? current : [...current, project.repoId])}
-                      >
-                        Show more
-                      </button>
-                    ) : null}
                   </div>
-                ) : null}
-              </div>
-            );
-          })}
-
-          {props.projects.length === 0 ? (
-            <button className="project-row empty-project" type="button" onClick={props.onOpenProject}>
-              <Folder size={19} />
-              <span>Open a project</span>
-            </button>
-          ) : null}
+                ) : (
+                  <p className="reminders-empty">Nothing needs you right now.</p>
+                )}
+              </section>
+            </details>
+          </div>
         </div>
-      </nav>
 
-      <div className="sidebar-footer">
-        <details className={`agent-dock runtime-${props.runtime.status}`} ref={agentDockRef}>
-          <summary>
-            <span className="agent-dock-avatar" style={{ background: defaultAgent?.color ?? "#5b6ee1" }}>{defaultAgent?.name.slice(0, 1).toUpperCase() ?? <Sparkles size={14} />}</span>
-            <span className="runtime-copy">
-              <strong>{defaultAgent?.name ?? "Agent team"}</strong>
-              <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>
-            </span>
-            <ChevronDown size={16} />
-          </summary>
-          <div className="agent-dock-panel">
-            <div className="agent-dock-heading"><span><strong>Agent team</strong><small>Start a new task with</small></span><button className="icon-button compact" type="button" onClick={() => { closeAgentDock(); props.onManageAgents(); }} aria-label="Manage Agents" title="Manage Agents"><Settings size={15} /></button></div>
-            <div className="agent-dock-roster">
-              {activeAgents.map((agent) => (
-                <div className="agent-dock-entry" key={agent.id}>
-                  <button type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }}>
-                    <i style={{ background: agent.color }}>{agent.name.slice(0, 1).toUpperCase()}</i>
-                    <span><strong>{agent.name}</strong><small>{agent.workspaceMode === "read_only" ? "Read only" : "Read and write"}</small></span>
-                  </button>
-                  <button className={agent.id === props.defaultAgentId ? "is-default" : ""} type="button" onClick={() => props.onSetDefaultAgent(agent.id)} aria-label={`Make ${agent.name} default`} title={agent.id === props.defaultAgentId ? `${agent.name} is the default` : `Make ${agent.name} default`}><Star size={14} fill={agent.id === props.defaultAgentId ? "currentColor" : "none"} /></button>
-                </div>
-              ))}
-            </div>
-            <button className="agent-dock-runtime" type="button" onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}>
-              <span className={`runtime-dot ${props.runtime.status}`} />
-              <span><strong>Runtimes</strong><small>{props.runtime.status === "checking" ? "Checking…" : availableRuntimes.length > 0 ? availableRuntimes.map((runtime) => runtime.label).join(" + ") : "Not found"}</small></span>
-              <Bell size={15} />
-            </button>
-            <button className="agent-dock-runtime" type="button" onClick={() => { closeAgentDock(); props.onManageWorkflows(); }}>
-              <Network size={15} />
-              <span><strong>Playbooks</strong><small>Protected linear workflows</small></span>
-              <Settings size={15} />
+        <nav className="sidebar-scroll">
+          <button className="sidebar-action" type="button" onClick={props.onNewTask}>
+            <SquarePen size={19} />
+            <span>New task</span>
+          </button>
+
+          <div className="sidebar-section-heading">
+            <span>Projects</span>
+            <button className="icon-button compact" type="button" onClick={props.onOpenProject} aria-label="Open project">
+              <Plus size={16} />
             </button>
           </div>
-        </details>
+
+          <div className="project-list">
+            {props.projects.map((project) => {
+              const active = project.repoId === props.activeRepoId;
+              const allProjectTasks = props.tasks.filter((task) => task.repoId === project.repoId);
+              const expanded = expandedTaskLists.includes(project.repoId)
+                || allProjectTasks.slice(SIDEBAR_TASK_PREVIEW_COUNT).some((task) => task.id === props.selectedTaskId);
+              const projectTasks = expanded ? allProjectTasks : allProjectTasks.slice(0, SIDEBAR_TASK_PREVIEW_COUNT);
+              const hiddenCount = allProjectTasks.length - projectTasks.length;
+              return (
+                <div className="project-group" key={project.repoId}>
+                  <div className={`project-row${active && props.selectedTaskId === null ? " is-selected" : ""}`}>
+                    <button className="project-row-main" type="button" onClick={() => props.onSelectProject(project.repoId)}>
+                      <Folder size={19} />
+                      <span>{project.name}</span>
+                      {project.ctxStatus === "needs_attention" ? <i className="project-attention" aria-label="ctx needs attention" /> : null}
+                    </button>
+                    <div className="project-row-actions">
+                      <details
+                        className="project-menu"
+                        ref={openProjectMenu === project.repoId ? projectMenuRef : undefined}
+                        open={openProjectMenu === project.repoId}
+                        onToggle={(event) => {
+                          if (event.currentTarget.open) setOpenProjectMenu(project.repoId);
+                          else setOpenProjectMenu((current) => current === project.repoId ? null : current);
+                        }}
+                      >
+                        <summary className="icon-button compact" aria-label={`More actions for ${project.name}`}>
+                          <Ellipsis size={15} />
+                        </summary>
+                        <div className="project-menu-panel">
+                          <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                            <Trash2 size={14} />
+                            <span>Remove from sidebar</span>
+                          </button>
+                        </div>
+                      </details>
+                      <button
+                        className="icon-button compact"
+                        type="button"
+                        onClick={() => props.onRevealProject(project.repoId)}
+                        aria-label={`Open ${project.name} in Finder`}
+                      >
+                        <SquareArrowOutUpRight size={15} />
+                      </button>
+                    </div>
+                  </div>
+                  {active ? (
+                    <div className="project-tasks">
+                      {projectTasks.map((task) => (
+                        <button
+                          className={`task-link${props.selectedTaskId === task.id ? " is-selected" : ""}`}
+                          key={task.id}
+                          type="button"
+                          onClick={() => props.onSelectTask(task)}
+                        >
+                          <span>{task.title}</span>
+                          <i className={`task-state state-${task.status}`} aria-hidden="true" />
+                        </button>
+                      ))}
+                      {hiddenCount > 0 ? (
+                        <button
+                          className="task-show-more"
+                          type="button"
+                          onClick={() => setExpandedTaskLists((current) => current.includes(project.repoId) ? current : [...current, project.repoId])}
+                        >
+                          Show more
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+
+            {props.projects.length === 0 ? (
+              <button className="project-row empty-project" type="button" onClick={props.onOpenProject}>
+                <Folder size={19} />
+                <span>Open a project</span>
+              </button>
+            ) : null}
+          </div>
+        </nav>
+
+        <div className="sidebar-footer">
+          <details className={`agent-dock runtime-${props.runtime.status}`} ref={agentDockRef}>
+            <summary>
+              <span className="agent-dock-avatar" style={{ background: defaultAgent?.color ?? "#5b6ee1" }}>{defaultAgent?.name.slice(0, 1).toUpperCase() ?? <Sparkles size={14} />}</span>
+              <span className="runtime-copy">
+                <strong>{defaultAgent?.name ?? "Agent team"}</strong>
+                <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>
+              </span>
+              <ChevronDown size={16} />
+            </summary>
+            <div className="agent-dock-panel">
+              <div className="agent-dock-heading"><span><strong>Agent team</strong><small>Start a new task with</small></span><button className="icon-button compact" type="button" onClick={() => { closeAgentDock(); props.onManageAgents(); }} aria-label="Manage Agents" title="Manage Agents"><Settings size={15} /></button></div>
+              <div className="agent-dock-roster">
+                {activeAgents.map((agent) => (
+                  <div className="agent-dock-entry" key={agent.id}>
+                    <button type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }}>
+                      <i style={{ background: agent.color }}>{agent.name.slice(0, 1).toUpperCase()}</i>
+                      <span><strong>{agent.name}</strong><small>{agent.workspaceMode === "read_only" ? "Read only" : "Read and write"}</small></span>
+                    </button>
+                    <button className={agent.id === props.defaultAgentId ? "is-default" : ""} type="button" onClick={() => props.onSetDefaultAgent(agent.id)} aria-label={`Make ${agent.name} default`} title={agent.id === props.defaultAgentId ? `${agent.name} is the default` : `Make ${agent.name} default`}><Star size={14} fill={agent.id === props.defaultAgentId ? "currentColor" : "none"} /></button>
+                  </div>
+                ))}
+              </div>
+              <button className="agent-dock-runtime" type="button" onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}>
+                <span className={`runtime-dot ${props.runtime.status}`} />
+                <span><strong>Runtimes</strong><small>{props.runtime.status === "checking" ? "Checking…" : availableRuntimes.length > 0 ? availableRuntimes.map((runtime) => runtime.label).join(" + ") : "Not found"}</small></span>
+                <Bell size={15} />
+              </button>
+              <button className="agent-dock-runtime" type="button" onClick={() => { closeAgentDock(); props.onManageWorkflows(); }}>
+                <Network size={15} />
+                <span><strong>Playbooks</strong><small>Protected linear workflows</small></span>
+                <Settings size={15} />
+              </button>
+            </div>
+          </details>
+        </div>
       </div>
     </aside>
   );
