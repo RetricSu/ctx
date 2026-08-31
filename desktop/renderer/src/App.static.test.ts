@@ -282,6 +282,12 @@ test("message and composer image thumbnails open the shared accessible preview",
   assert.match(imagePreviewSource, /showModal\(\)/);
   assert.match(imagePreviewSource, /Close image preview/);
   assert.match(appStyles, /\.image-lightbox::backdrop/);
+  assert.match(appStyles, /\.message-attachment-preview \{[^}]*width: 48px;[^}]*height: 32px;/);
+  assert.match(appSource, /appendLocalMessage/);
+  assert.match(appSource, /rememberAttachmentPreview/);
+  assert.match(appSource, /peekAttachmentPreview/);
+  assert.match(appSource, /await yieldForPaint\(\)/);
+  assert.match(appSource, /optimisticInitialAttachments/);
 });
 
 test("task title is read-only in the titlebar and can be renamed from its Codex-style menu", () => {
