@@ -24,6 +24,7 @@ export const DESKTOP_IPC = {
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectUsage: "ctx-desktop:usage:inspect",
+  setUsageCredential: "ctx-desktop:usage:set-credential",
   inspectSpeech: "ctx-desktop:speech:inspect",
   transcribeSpeech: "ctx-desktop:speech:transcribe",
   synthesizeSpeech: "ctx-desktop:speech:synthesize",
@@ -186,6 +187,11 @@ export interface InspectUsageInput {
   includeExperimental: boolean;
 }
 
+export interface SetUsageCredentialInput {
+  providerId: UsageProviderId;
+  secret: string;
+}
+
 export interface RuntimeModelRef {
   providerId: string | null;
   modelId: string;
@@ -261,6 +267,7 @@ export interface DesktopApi {
   inspectRuntimes(): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;
+  setUsageCredential(input: SetUsageCredentialInput): Promise<void>;
   inspectSpeech(): Promise<SpeechInspection>;
   transcribeSpeech(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
   synthesizeSpeech(input: SynthesizeSpeechInput): Promise<SpeechSynthesis>;

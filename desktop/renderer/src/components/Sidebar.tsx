@@ -8,6 +8,7 @@ import {
   type RuntimeInventory,
   type SavedProject,
   type TaskRecord,
+  type UsageProviderId,
   type UsageSnapshot,
 } from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
@@ -44,6 +45,7 @@ interface SidebarProps {
   onOpenUsage(): void;
   onRefreshUsage(): void;
   onToggleExperimentalUsage(): void;
+  onConnectUsage(providerId: UsageProviderId, secret: string): void;
 }
 
 const SIDEBAR_TASK_PREVIEW_COUNT = 6;
@@ -329,6 +331,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                   onRefresh={props.onRefreshUsage}
                   onBack={() => setAgentDockPane("team")}
                   onToggleExperimental={props.onToggleExperimentalUsage}
+                  onConnect={props.onConnectUsage}
                 />
               ) : (
                 <>

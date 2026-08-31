@@ -16,7 +16,7 @@ import {
   WhisperCppHttpProvider,
 } from "./speech-service.js";
 import { TerminalService } from "./terminal-service.js";
-import { UsageService } from "./usage-service.js";
+import { loadConfiguredUsageSecrets, UsageService } from "./usage-service.js";
 
 let mainWindow: BrowserWindow | null = null;
 let unregisterIpc: (() => void) | null = null;
@@ -120,7 +120,11 @@ app.whenReady().then(async () => {
       }
     }
   });
-  usageService = new UsageService();
+  const usageCredentialsPath = path.join(app.getPath("userData"), "usage-credentials.json");
+  usageService = new UsageService({
+    credentialsPath: usageCredentialsPath,
+    configuredSecrets: await loadConfiguredUsageSecrets(usageCredentialsPath),
+  });
   unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usageService);
   await createWindow();
 

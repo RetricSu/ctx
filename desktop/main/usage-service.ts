@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -20,6 +20,8 @@ const CODEX_USAGE_ENDPOINT = "https://chatgpt.com/backend-api/wham/usage";
 const CLAUDE_USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
 const GROK_USAGE_ENDPOINT = "https://cli-chat-proxy.grok.com/v1/billing";
 const KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages";
+const OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/zen/go/v1/usage";
+const CONFIGURABLE_USAGE_PROVIDERS = new Set<UsageProviderId>(["grok", "kimi", "deepseek", "opencode"]);
 
 interface UsageServiceOptions {
   homeDir?: string;
@@ -27,6 +29,10 @@ interface UsageServiceOptions {
   codexBinaryPath?: string;
   deepSeekApiKey?: string;
   kimiApiKey?: string;
+  grokApiKey?: string;
+  openCodeApiKey?: string;
+  configuredSecrets?: Partial<Record<UsageProviderId, string>>;
+  credentialsPath?: string;
   fetchImpl?: typeof fetch;
   requestTimeoutMs?: number;
   now?: () => Date;
@@ -68,7 +74,7 @@ class UsageReadError extends Error {
 const PROVIDERS: Record<UsageProviderId, ProviderDefinition> = {
   codex: { id: "codex", label: "Codex", mark: "C", experimental: false },
   claude: { id: "claude", label: "Claude", mark: "Cl", experimental: true },
-  grok: { id: "grok", label: "Grok", mark: "G", experimental: true },
+  grok: { id: "grok", label: "Grok", mark: "G", experimental: false },
   kimi: { id: "kimi", label: "Kimi", mark: "K", experimental: false },
   deepseek: { id: "deepseek", label: "DeepSeek", mark: "DS", experimental: false },
   opencode: { id: "opencode", label: "OpenCode", mark: "O", experimental: false },
@@ -80,6 +86,10 @@ export class UsageService {
   private readonly codexBinaryPath: string;
   private readonly deepSeekApiKey: string | null;
   private readonly kimiApiKey: string | null;
+  private readonly grokApiKey: string | null;
+  private readonly openCodeApiKey: string | null;
+  private readonly credentialsPath: string | null;
+  private readonly configuredSecrets: Partial<Record<UsageProviderId, string>>;
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly now: () => Date;
@@ -92,9 +102,23 @@ export class UsageService {
     this.codexBinaryPath = options.codexBinaryPath ?? "codex";
     this.deepSeekApiKey = options.deepSeekApiKey ?? process.env.DEEPSEEK_API_KEY?.trim() ?? null;
     this.kimiApiKey = options.kimiApiKey ?? process.env.KIMI_API_KEY?.trim() ?? process.env.KIMI_CODE_API_KEY?.trim() ?? null;
+    this.grokApiKey = options.grokApiKey ?? process.env.GROK_API_KEY?.trim() ?? process.env.XAI_API_KEY?.trim() ?? null;
+    this.openCodeApiKey = options.openCodeApiKey ?? process.env.OPENCODE_API_KEY?.trim() ?? process.env.OPENCODE_GO_API_KEY?.trim() ?? null;
+    this.credentialsPath = options.credentialsPath ?? null;
+    this.configuredSecrets = { ...(options.configuredSecrets ?? {}) };
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
     this.now = options.now ?? (() => new Date());
+  }
+
+  async setConfiguredSecret(providerId: UsageProviderId, secret: string | null): Promise<void> {
+    if (!CONFIGURABLE_USAGE_PROVIDERS.has(providerId)) {
+      throw new Error("This provider cannot be connected with a pasted key.");
+    }
+    const trimmed = secret?.trim() ?? "";
+    if (trimmed) this.configuredSecrets[providerId] = trimmed;
+    else delete this.configuredSecrets[providerId];
+    if (this.credentialsPath) await saveConfiguredUsageSecrets(this.credentialsPath, this.configuredSecrets);
   }
 
   async read(options: UsageReadOptions = {}): Promise<UsageSnapshot> {
@@ -104,15 +128,10 @@ export class UsageService {
       includeExperimental
         ? this.readClaude()
         : Promise.resolve(this.experimentalDisabled(PROVIDERS.claude)),
-      includeExperimental
-        ? this.readGrok()
-        : Promise.resolve(this.experimentalDisabled(PROVIDERS.grok)),
+      this.readGrok(),
       this.readKimi(),
       this.readDeepSeek(),
-      Promise.resolve(this.unsupported(
-        PROVIDERS.opencode,
-        "OpenCode usage depends on the selected provider.",
-      )),
+      this.readOpenCode(),
     ]);
     return {
       fetchedAt: this.now().toISOString(),
@@ -187,14 +206,9 @@ export class UsageService {
   }
 
   private async readGrok(): Promise<UsageProviderSnapshot> {
-    const token = await this.readTokenFile(path.join(this.homeDir, ".grok", "auth.json"), [
-      "key",
-      "access_token",
-      "accessToken",
-      "token",
-    ]);
+    const token = await this.readGrokToken();
     if (!token) {
-      return this.noCredentials(PROVIDERS.grok, "Grok CLI credentials were not found.");
+      return this.noCredentials(PROVIDERS.grok, "Paste a Grok token, or sign in with Grok CLI.");
     }
     try {
       const value = await this.fetchJson(GROK_USAGE_ENDPOINT, {
@@ -202,7 +216,7 @@ export class UsageService {
       });
       const parsed = normalizeGrokUsage(value, this.timestamp());
       if (parsed.windows.length === 0 && !parsed.balance) {
-        return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", true);
+        return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", false);
       }
       return parsed;
     } catch (error) {
@@ -229,13 +243,33 @@ export class UsageService {
     }
   }
 
+  private async readOpenCode(): Promise<UsageProviderSnapshot> {
+    const token = await this.readOpenCodeGoToken();
+    if (!token) {
+      return this.noCredentials(PROVIDERS.opencode, "Paste an OpenCode Go API key, or connect OpenCode Go.");
+    }
+    try {
+      const value = await this.fetchJson(OPENCODE_GO_USAGE_ENDPOINT, {
+        Authorization: "Bearer " + token,
+      });
+      const parsed = normalizeOpenCodeGoUsage(value, this.timestamp());
+      if (parsed.windows.length === 0) {
+        return this.schemaChanged(PROVIDERS.opencode, "OpenCode Go usage response changed.", false);
+      }
+      return parsed;
+    } catch (error) {
+      return this.errorSnapshot(PROVIDERS.opencode, error, "OpenCode Go usage is unavailable.");
+    }
+  }
+
   private async readDeepSeek(): Promise<UsageProviderSnapshot> {
-    if (!this.deepSeekApiKey) {
-      return this.noCredentials(PROVIDERS.deepseek, "Set DEEPSEEK_API_KEY to read DeepSeek balance.");
+    const token = this.configuredSecrets.deepseek ?? this.deepSeekApiKey;
+    if (!token) {
+      return this.noCredentials(PROVIDERS.deepseek, "Paste a DeepSeek API key.");
     }
     try {
       const value = await this.fetchJson("https://api.deepseek.com/user/balance", {
-        Authorization: "Bearer " + this.deepSeekApiKey,
+        Authorization: "Bearer " + token,
       });
       const balance = normalizeDeepSeekBalance(value);
       if (!balance) {
@@ -253,13 +287,27 @@ export class UsageService {
     }
   }
 
+  private async readGrokToken(): Promise<string | null> {
+    const configured = this.configuredSecrets.grok ?? this.grokApiKey;
+    if (configured) return configured;
+    return this.readTokenFile(path.join(this.homeDir, ".grok", "auth.json"), [
+      "key",
+      "access_token",
+      "accessToken",
+      "token",
+    ]);
+  }
+
+  private async readOpenCodeGoToken(): Promise<string | null> {
+    const configured = this.configuredSecrets.opencode ?? this.openCodeApiKey;
+    if (configured) return configured;
+    return this.readOpenCodeProviderSecret("opencode-go", ["key", "api_key", "access_token", "token"]);
+  }
+
   private async readKimiToken(): Promise<string | null> {
+    if (this.configuredSecrets.kimi) return this.configuredSecrets.kimi;
     if (this.kimiApiKey) return this.kimiApiKey;
-    const openCodeAuth = await readJsonRecord(path.join(this.homeDir, ".local", "share", "opencode", "auth.json"));
-    const kimiForCoding = openCodeAuth && isRecord(openCodeAuth["kimi-for-coding"])
-      ? openCodeAuth["kimi-for-coding"]
-      : null;
-    const fromOpenCode = findStringByKeys(kimiForCoding, ["key", "api_key", "access_token", "token"]);
+    const fromOpenCode = await this.readOpenCodeProviderSecret("kimi-for-coding", ["key", "api_key", "access_token", "token"]);
     if (fromOpenCode) return fromOpenCode;
     return this.readTokenFile(path.join(this.homeDir, ".kimi", "credentials", "kimi-code.json"), [
       "access_token",
@@ -296,6 +344,12 @@ export class UsageService {
     } catch {
       return null;
     }
+  }
+
+  private async readOpenCodeProviderSecret(providerKey: string, keys: string[]): Promise<string | null> {
+    const auth = await readJsonRecord(path.join(this.homeDir, ".local", "share", "opencode", "auth.json"));
+    const record = auth && isRecord(auth[providerKey]) ? auth[providerKey] : null;
+    return findStringByKeys(record, keys);
   }
 
   private async readTokenFile(filePath: string, keys: string[]): Promise<string | null> {
@@ -503,8 +557,8 @@ export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProv
     source: "private-api",
     confidence: "reported",
     fetchedAt,
-    message: windows.length > 0 ? "CLI billing (experimental)" : "Grok usage response changed.",
-    experimental: true,
+    message: windows.length > 0 ? "Grok subscription" : "Grok usage response changed.",
+    experimental: false,
   };
 }
 
@@ -554,6 +608,47 @@ export function normalizeKimiUsage(value: unknown, fetchedAt: string): UsageProv
     confidence: "reported",
     fetchedAt,
     message: windows.length > 0 ? "Kimi Code subscription" : "Kimi usage response changed.",
+    experimental: false,
+  };
+}
+
+export function normalizeOpenCodeGoUsage(value: unknown, fetchedAt: string): UsageProviderSnapshot {
+  const provider = PROVIDERS.opencode;
+  const root = isRecord(value) ? value : {};
+  const usage = isRecord(root.usage) ? root.usage : root;
+  const windows: UsageWindow[] = [];
+  const specs: Array<[string, string, number | null]> = [
+    ["rolling", "Current window", 300],
+    ["weekly", "Weekly window", 10_080],
+    ["monthly", "Monthly window", null],
+  ];
+  for (const [id, label, durationMinutes] of specs) {
+    const record = isRecord(usage[id]) ? usage[id] : null;
+    if (!record) continue;
+    const percent = numberByKeys(record, ["percent", "usedPercent", "used_percent", "utilization"]);
+    const resetsAt = epochSeconds(valueAtKeys(record, ["resetsAt", "resets_at", "resetAt", "reset_at", "resetTime", "reset_time"]));
+    if (percent === null && resetsAt === null) continue;
+    windows.push({
+      id,
+      label: windowLabelWithDuration(label, durationMinutes),
+      usedPercent: percent === null ? null : clampPercent(percent),
+      resetsAt,
+      windowDurationMinutes: durationMinutes,
+    });
+  }
+  return {
+    id: provider.id,
+    label: provider.label,
+    mark: provider.mark,
+    status: windows.length > 0 ? "ready" : "schema-changed",
+    plan: "Go",
+    windows,
+    consumption: null,
+    balance: null,
+    source: "official-api",
+    confidence: "reported",
+    fetchedAt,
+    message: windows.length > 0 ? "OpenCode Go subscription" : "OpenCode Go usage response changed.",
     experimental: false,
   };
 }
@@ -708,6 +803,29 @@ class JsonRpcLineClient {
     }
     this.pending.clear();
   }
+}
+
+export async function loadConfiguredUsageSecrets(filePath: string): Promise<Partial<Record<UsageProviderId, string>>> {
+  const record = await readJsonRecord(filePath);
+  if (!record) return {};
+  const secrets: Partial<Record<UsageProviderId, string>> = {};
+  for (const id of CONFIGURABLE_USAGE_PROVIDERS) {
+    if (typeof record[id] === "string" && record[id].trim()) secrets[id] = record[id].trim();
+  }
+  return secrets;
+}
+
+export async function saveConfiguredUsageSecrets(
+  filePath: string,
+  secrets: Partial<Record<UsageProviderId, string>>,
+): Promise<void> {
+  const payload: Record<string, string> = {};
+  for (const id of CONFIGURABLE_USAGE_PROVIDERS) {
+    const secret = secrets[id];
+    if (secret?.trim()) payload[id] = secret.trim();
+  }
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
 }
 
 async function readJsonRecord(filePath: string): Promise<Record<string, unknown> | null> {

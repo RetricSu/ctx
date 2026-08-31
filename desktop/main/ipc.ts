@@ -16,6 +16,7 @@ import {
   type StartSideReviewInput,
   type ImageAttachmentInput,
   type InspectUsageInput,
+  type SetUsageCredentialInput,
   type ListRuntimeModelsInput,
   type RuntimeTarget,
   type SaveWorkflowInput,
@@ -83,6 +84,12 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.inspectUsage, async (event, input: unknown) => {
     assertTrustedSender(event);
     return usageService.read(assertInspectUsageInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.setUsageCredential, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertSetUsageCredentialInput(input);
+    await usageService.setConfiguredSecret(parsed.providerId, parsed.secret);
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectSpeech, async (event) => {
@@ -849,6 +856,23 @@ function assertInspectUsageInput(value: unknown): InspectUsageInput {
   const input = assertObject(value, "Usage input", ["includeExperimental"]);
   if (typeof input.includeExperimental !== "boolean") throw new Error("includeExperimental must be a boolean.");
   return { includeExperimental: input.includeExperimental };
+}
+
+function assertSetUsageCredentialInput(value: unknown): SetUsageCredentialInput {
+  const input = assertObject(value, "Usage credential", ["providerId", "secret"]);
+  if (
+    input.providerId !== "grok"
+    && input.providerId !== "kimi"
+    && input.providerId !== "deepseek"
+    && input.providerId !== "opencode"
+  ) {
+    throw new Error("providerId is not configurable.");
+  }
+  if (typeof input.secret !== "string") throw new Error("secret must be text.");
+  const secret = input.secret.trim();
+  if (!secret) throw new Error("secret is required.");
+  if (secret.length > 8_192) throw new Error("secret is too long.");
+  return { providerId: input.providerId, secret };
 }
 
 function assertTaskFollowupInput(value: unknown): TaskFollowupInput {

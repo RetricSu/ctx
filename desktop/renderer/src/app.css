@@ -1094,6 +1094,39 @@ button.project-row {
   color: var(--warning);
 }
 
+.usage-connect {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.usage-connect input {
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-input, var(--surface-selected));
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.usage-connect button {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--text-primary);
+  color: var(--text-inverse);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.usage-connect button:disabled {
+  opacity: .45;
+}
+
 .usage-empty {
   display: grid;
   min-height: 190px;
