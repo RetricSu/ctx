@@ -444,7 +444,7 @@ function isRuntimeSelection(value: unknown): boolean {
 }
 
 function isRuntimeTarget(value: unknown): value is RuntimeTarget {
-  if (!isRecord(value) || (value.runtimeId !== "opencode" && value.runtimeId !== "codex" && value.runtimeId !== "pi")) return false;
+  if (!isRecord(value) || (value.runtimeId !== "opencode" && value.runtimeId !== "codex" && value.runtimeId !== "pi" && value.runtimeId !== "dsh")) return false;
   if (value.profileId !== null && typeof value.profileId !== "string") return false;
   if (value.reasoningEffort !== null && typeof value.reasoningEffort !== "string") return false;
   return value.model === null || (isRecord(value.model)

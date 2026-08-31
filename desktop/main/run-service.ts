@@ -400,7 +400,7 @@ export class TaskRunService {
       const run = await this.workflowService.createAgentRun({ taskId: task.id, workflowRunId: null, stepId: null, purpose: "implement", prepared, inputFingerprint: fingerprint });
       const currentBriefingHash = await this.currentBriefingHash(task.id);
       const canResume = this.runtimeFactory.supportsConversationResume?.(prepared.runtimeTarget)
-        ?? prepared.runtimeTarget.runtimeId !== "codex";
+        ?? (prepared.runtimeTarget.runtimeId !== "codex" && prepared.runtimeTarget.runtimeId !== "dsh");
       const continuity = this.evaluateContinuity(task, prepared.runtimeTarget.runtimeId, currentBriefingHash, canResume);
       const messages: QueuedFollowup[] = [...(task.conversationOutbox ?? []).map((entry) => ({ id: entry.id, message: entry.message, attachments: [] })), followup];
       let strandedAfterResume: QueuedFollowup[] = [];
@@ -1137,9 +1137,9 @@ export class TaskRunService {
     runtimeId: string,
     currentBriefingHash: string,
     canResume = true,
-  ): { mode: "resume" } | { mode: "fresh"; reason: "first-run" | "codex-no-resume" | "runtime-changed" | "briefing-changed" } {
+  ): { mode: "resume" } | { mode: "fresh"; reason: "first-run" | "runtime-no-resume" | "runtime-changed" | "briefing-changed" } {
     if (!task.conversation) return { mode: "fresh", reason: "first-run" };
-    if (!canResume) return { mode: "fresh", reason: "codex-no-resume" };
+    if (!canResume) return { mode: "fresh", reason: "runtime-no-resume" };
     if (task.conversation.runtimeId !== runtimeId) return { mode: "fresh", reason: "runtime-changed" };
     if (task.conversation.briefingHash !== currentBriefingHash) return { mode: "fresh", reason: "briefing-changed" };
     return { mode: "resume" };
@@ -1342,11 +1342,12 @@ const HANDOFF_SUMMARY_TIMEOUT_MS = 5 * 60_000;
 function runtimeLabel(target: RuntimeTarget): string {
   if (target.runtimeId === "codex") return target.profileId ? `Codex (${target.profileId})` : "Codex";
   if (target.runtimeId === "pi") return "Pi";
+  if (target.runtimeId === "dsh") return "DeepSeek Harness";
   return "OpenCode";
 }
 
-function continuityReasonMessage(reason: "codex-no-resume" | "runtime-changed" | "briefing-changed"): string {
-  if (reason === "codex-no-resume") return "Codex cannot resume conversations yet, so this starts a new run.";
+function continuityReasonMessage(reason: "runtime-no-resume" | "runtime-changed" | "briefing-changed"): string {
+  if (reason === "runtime-no-resume") return "This runtime cannot resume persisted conversations, so this starts a new run.";
   if (reason === "runtime-changed") return "Starting a new run — the Agent runtime changed.";
   return "Starting a new run — the Context briefing changed since the last conversation.";
 }

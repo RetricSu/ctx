@@ -103,7 +103,7 @@ export interface RuntimeInspection {
   issue: string | null;
 }
 
-export type RuntimeId = "opencode" | "codex" | "pi";
+export type RuntimeId = "opencode" | "codex" | "pi" | "dsh";
 
 export interface RuntimeProfileOption {
   id: string;
@@ -115,6 +115,7 @@ export interface RuntimeDescriptor extends RuntimeInspection {
   id: RuntimeId;
   label: string;
   profiles: RuntimeProfileOption[];
+  supportsConversationResume?: boolean;
 }
 
 export interface RuntimeInventory {

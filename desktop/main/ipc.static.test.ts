@@ -37,7 +37,7 @@ test("runtime catalog and selected target stay behind validated IPC", () => {
   assert.match(ipcSource, /return runService\.updateTaskRuntimeTarget\(assertUpdateTaskRuntimeTargetInput\(input\)\);/);
   assert.match(ipcSource, /runtimeTarget: assertRuntimeTarget\(input\.runtimeTarget\)/);
   assert.match(ipcSource, /runtimeTarget\.model\.modelId/);
-  assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex" && target\.runtimeId !== "pi"/);
+  assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex" && target\.runtimeId !== "pi" && target\.runtimeId !== "dsh"/);
 });
 
 test("context writes validate claim shape and keep project service as the mutation boundary", () => {

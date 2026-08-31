@@ -710,7 +710,7 @@ test("TaskRunService starts a fresh run for Codex because it cannot resume conve
 
   assert.equal(fake.sessions.length, 2);
   assert.ok(fake.prompts.at(-1)?.prompt.includes("Accepted ctx claims"));
-  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Codex cannot resume conversations yet")));
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("This runtime cannot resume persisted conversations")));
 });
 
 test("TaskRunService falls back to a fresh run when resuming fails and keeps queued outbox messages", async () => {

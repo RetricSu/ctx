@@ -1720,7 +1720,7 @@ export function App(): ReactElement {
             projectName={activeProject?.name ?? null}
             branch={selectedTask?.branchName ?? activeProject?.branch ?? null}
             value={composerValue}
-            placeholder={composerPlaceholder(composerMode, currentQuestion, modelCatalogState, selectedTask)}
+            placeholder={composerPlaceholder(composerMode, currentQuestion, modelCatalogState, selectedTask, runtime.inspection)}
             disabled={composerDisabled}
             busy={busyAction !== null}
             canStop={canStopTask}
@@ -2329,6 +2329,7 @@ function composerPlaceholder(
   question: MemoryInterview["turns"][number] | null,
   modelState: "idle" | "loading" | "ready" | "error",
   task: TaskRecord | null,
+  runtimeInventory: RuntimeInventory | null,
 ): string {
   if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
@@ -2338,7 +2339,8 @@ function composerPlaceholder(
     const conversation = task.conversation;
     const effectiveRuntime = taskRuntimeTarget(task)?.runtimeId ?? "opencode";
     if (!conversation) return "Add an instruction to continue";
-    const resumable = conversation.runtimeId === effectiveRuntime;
+    const resumeCapability = runtimeInventory?.runtimes.find((candidate) => candidate.id === effectiveRuntime)?.supportsConversationResume;
+    const resumable = conversation.runtimeId === effectiveRuntime && (resumeCapability ?? effectiveRuntime !== "dsh");
     if (resumable) return "Continue the conversation — your message goes to the same Agent session";
     return "Start a new run — the task contract will be rebuilt";
   }
@@ -2354,6 +2356,7 @@ function taskRuntimeTarget(task: TaskRecord | null): RuntimeTarget | null {
 function runtimeDisplayName(runtimeId: RuntimeId | undefined): string {
   if (runtimeId === "codex") return "Codex";
   if (runtimeId === "pi") return "Pi";
+  if (runtimeId === "dsh") return "DeepSeek Harness";
   return "OpenCode";
 }
 
@@ -2368,7 +2371,7 @@ function projectComposerPrefsKey(repoId: string): string {
 function parseRuntimeTarget(value: unknown): RuntimeTarget {
   if (!value || typeof value !== "object") return DEFAULT_RUNTIME_TARGET;
   const parsed = value as Partial<RuntimeTarget>;
-  if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi") return DEFAULT_RUNTIME_TARGET;
+  if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi" && parsed.runtimeId !== "dsh") return DEFAULT_RUNTIME_TARGET;
   return {
     runtimeId: parsed.runtimeId,
     profileId: typeof parsed.profileId === "string" && parsed.profileId ? parsed.profileId : null,
