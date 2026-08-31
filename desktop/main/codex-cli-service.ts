@@ -737,9 +737,12 @@ function mergeTargetConfig(config: Record<string, unknown>, target: RuntimeTarge
   const existing = isRecord(merged.mcp_servers) ? merged.mcp_servers : {};
   merged.mcp_servers = {
     ...existing,
+    // Electron's process.execPath is the GUI binary. Without this, Codex
+    // spawning the rename MCP on thread/start would open another Ctx window.
     ctx_rename: {
       command: process.execPath,
       args: [renameMcpPath],
+      env: { ELECTRON_RUN_AS_NODE: "1" },
     },
   };
   return merged;
