@@ -921,7 +921,7 @@ button.project-row {
 }
 
 .main-titlebar-title {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--text-primary);
@@ -967,17 +967,59 @@ button.project-row {
   z-index: 70;
   top: calc(100% + 6px);
   left: 0;
-  min-width: 238px;
+  min-width: 200px;
   border: 1px solid var(--border-strong);
   border-radius: 12px;
   background: var(--surface-raised);
   box-shadow: var(--shadow-popover);
 }
 
+.task-title-menu-list {
+  display: grid;
+  gap: 2px;
+  padding: 5px;
+}
+
+.task-title-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-title-menu-item svg {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+}
+
+.task-title-menu-item:hover:not(:disabled),
+.task-title-menu-item:focus-visible {
+  background: var(--surface-hover);
+}
+
+.task-title-menu-item:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.task-title-menu-item:disabled svg {
+  color: var(--text-muted);
+}
+
 .task-title-menu-panel form {
   display: grid;
   gap: 9px;
   padding: 11px;
+  min-width: 238px;
 }
 
 .task-title-menu-panel label {
