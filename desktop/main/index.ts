@@ -73,16 +73,20 @@ app.whenReady().then(async () => {
     });
   });
   session.defaultSession.setPermissionCheckHandler((webContents, permission, _requestingOrigin, details) => {
-    return permission === "media"
-      && details.mediaType === "audio"
-      && Boolean(webContents && isTrustedRenderer(webContents.getURL()));
+    return Boolean(webContents && isTrustedRenderer(webContents.getURL()))
+      && (permission === "clipboard-sanitized-write"
+        || (permission === "media" && details.mediaType === "audio"));
   });
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const trusted = isTrustedRenderer(webContents.getURL());
     const audioOnly = "mediaTypes" in details
       && Array.isArray(details.mediaTypes)
       && details.mediaTypes.length > 0
       && details.mediaTypes.every((mediaType) => mediaType === "audio");
-    callback(permission === "media" && audioOnly && isTrustedRenderer(webContents.getURL()));
+    callback(trusted && (
+      permission === "clipboard-sanitized-write"
+      || (permission === "media" && audioOnly)
+    ));
   });
   const stateRoot = path.join(app.getPath("userData"), "ctx-desktop-v0");
   const stateStore = new DesktopStateStore({ stateRoot });
