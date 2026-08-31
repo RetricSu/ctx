@@ -254,6 +254,7 @@ test("restart composer placeholder reflects whether the conversation can resume"
   assert.match(appSource, /Continue the conversation — your message goes to the same Agent session/);
   assert.match(appSource, /Start a new run — the task contract will be rebuilt/);
   assert.match(appSource, /const effectiveRuntime = taskRuntimeTarget\(task\)\?\.runtimeId/);
+  assert.match(appSource, /supportsConversationResume/);
 });
 
 test("in-progress messages animate the text without a separate dot indicator", () => {

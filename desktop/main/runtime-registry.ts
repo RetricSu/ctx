@@ -1,6 +1,7 @@
 import type { RuntimeInventory, RuntimeTarget } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { CodexCliService, inspectCodexInstallation } from "./codex-cli-service.js";
+import { DshCliService, inspectDshInstallation } from "./dsh-cli-service.js";
 import { inspectOpenCodeInstallation, OpenCodeService } from "./opencode-service.js";
 import { inspectPiInstallation, PiCliService } from "./pi-cli-service.js";
 
@@ -10,10 +11,11 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
   private shutdownPromise: Promise<void> | null = null;
 
   async inspectAll(): Promise<RuntimeInventory> {
-    const [openCode, codex, pi] = await Promise.all([
+    const [openCode, codex, pi, dsh] = await Promise.all([
       inspectOpenCodeInstallation(),
       inspectCodexInstallation(),
       inspectPiInstallation(),
+      inspectDshInstallation(),
     ]);
     return {
       runtimes: [
@@ -22,9 +24,11 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
           label: "OpenCode",
           ...openCode,
           profiles: [{ id: "", label: "Default", isDefault: true }],
+          supportsConversationResume: true,
         },
         codex,
         pi,
+        dsh,
       ],
     };
   }
@@ -35,7 +39,9 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
       ? new CodexCliService()
       : target.runtimeId === "pi"
         ? new PiCliService()
-        : new OpenCodeService();
+        : target.runtimeId === "dsh"
+          ? new DshCliService()
+          : new OpenCodeService();
     this.services.add(service);
     const stop = service.stop.bind(service);
     service.stop = async () => {
@@ -48,8 +54,8 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
     return service;
   }
 
-  supportsConversationResume(): boolean {
-    return true;
+  supportsConversationResume(target: RuntimeTarget): boolean {
+    return target.runtimeId !== "dsh";
   }
 
   async stopAll(): Promise<void> {
