@@ -149,6 +149,37 @@ function fakeCodexRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFac
   };
 }
 
+function fakeRuntimeDescriptor(id: RuntimeTarget["runtimeId"], label: string) {
+  return {
+    id,
+    label,
+    installed: true,
+    compatible: true,
+    expectedVersion: "1.0.0",
+    binaryPath: `/fake/${id}`,
+    version: "1.0.0",
+    issue: null,
+    profiles: [{ id: "", label: "Default", isDefault: true }],
+  };
+}
+
+function fakeSwitchFactory(
+  previous: FakeOpenCodeRun,
+  next: FakeOpenCodeRun,
+  nextRuntimeId: RuntimeTarget["runtimeId"],
+): AgentRuntimeFactory {
+  return {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor(nextRuntimeId, nextRuntimeId === "pi" ? "Pi" : nextRuntimeId === "dsh" ? "DeepSeek Harness" : nextRuntimeId),
+      ],
+    }),
+    createService: (target) => (target.runtimeId === nextRuntimeId ? next : previous) as unknown as AgentRuntimeService,
+    supportsConversationResume: (target) => target.runtimeId !== "dsh",
+  };
+}
+
 test("TaskRunService starts implementation mode, handles permissions, follow-up, and stop", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
@@ -835,8 +866,108 @@ test("TaskRunService starts a fresh run when the Context briefing changed", asyn
   await runService.sendFollowup({ taskId: task.id, message: "Keep going." });
 
   assert.equal(fake.sessions.length, 2);
+  assert.deepEqual(fake.resumes, []);
   assert.ok(fake.prompts.at(-1)?.prompt.includes("Accepted ctx claims"));
   assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Context briefing changed")));
+});
+
+test("TaskRunService carries a conversation brief and undelivered outbox when the runtime changes", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Switch runtime", checkCommand: "" });
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, fakeSwitchFactory(previous, next, "pi"));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  await runService.sendFollowup({ taskId: task.id, message: "Queued before the switch." });
+  previous.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
+  await waitForStatus(projectService, task.id, "needs_attention");
+
+  const afterCrash = await projectService.getTask(task.id);
+  assert.equal(afterCrash.conversation?.runtimeId, "opencode");
+  assert.equal(afterCrash.conversation?.target?.runtimeId, "opencode");
+  assert.deepEqual(afterCrash.conversationOutbox?.map((entry) => entry.message), ["Queued before the switch."]);
+
+  await projectService.setTaskRuntimeTarget(task.id, { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null });
+  previous.promptHook = async (sessionId, prompt) => {
+    if (!prompt.includes("handing this task off")) return;
+    previous.emit({ kind: "text", sessionId, text: "Keep the layered cache; skip the rewrite." });
+    previous.emit({ kind: "idle", sessionId });
+  };
+
+  await runService.sendFollowup({ taskId: task.id, message: "Continue on Pi." });
+
+  assert.deepEqual(previous.resumes, ["session-run"]);
+  assert.ok(previous.prompts.some((item) => item.prompt.includes("handing this task off")));
+  assert.equal(next.sessions.length, 1);
+  assert.match(next.prompts[0]?.prompt ?? "", /Keep the layered cache; skip the rewrite/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Queued before the switch/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Continue on Pi/);
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Summarizing the previous conversation before switching runtimes.")));
+
+  const afterSwitch = await projectService.getTask(task.id);
+  assert.equal(afterSwitch.conversation?.runtimeId, "pi");
+  assert.equal(afterSwitch.conversation?.target?.runtimeId, "pi");
+  assert.equal(afterSwitch.conversationOutbox?.length, 0);
+
+  const state = await projectService.getStateStore().read();
+  const handoff = Object.values(state.handoffs).find((item) => item.taskId === task.id);
+  assert.match(handoff?.summaryDocument ?? "", /Keep the layered cache/);
+});
+
+test("TaskRunService still captures a brief when switching onto a runtime that cannot resume", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Switch to dsh", checkCommand: "" });
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeSwitchFactory(previous, next, "dsh"));
+
+  await runService.runTask(task.id);
+  await runService.stopTask(task.id);
+  await projectService.setTaskRuntimeTarget(task.id, { runtimeId: "dsh", profileId: null, model: null, reasoningEffort: null });
+  previous.promptHook = async (sessionId, prompt) => {
+    if (!prompt.includes("handing this task off")) return;
+    previous.emit({ kind: "text", sessionId, text: "The user wanted the cache kept." });
+    previous.emit({ kind: "idle", sessionId });
+  };
+
+  await runService.sendFollowup({ taskId: task.id, message: "Keep going on DeepSeek." });
+
+  assert.deepEqual(previous.resumes, ["session-run"]);
+  assert.match(next.prompts[0]?.prompt ?? "", /The user wanted the cache kept/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Keep going on DeepSeek/);
+});
+
+test("TaskRunService starts a fresh run when the previous session cannot write a switch brief", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Brief fails", checkCommand: "" });
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeSwitchFactory(previous, next, "pi"));
+
+  await runService.runTask(task.id);
+  await runService.stopTask(task.id);
+  await projectService.setTaskRuntimeTarget(task.id, { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null });
+  previous.resumeSession = async () => {
+    throw new Error("old session is gone");
+  };
+
+  await runService.sendFollowup({ taskId: task.id, message: "Continue after a failed brief." });
+
+  assert.equal(next.sessions.length, 1);
+  assert.match(next.prompts[0]?.prompt ?? "", /Continue after a failed brief/);
+  assert.equal((next.prompts[0]?.prompt ?? "").includes("Keep the layered cache"), false);
 });
 
 test("TaskRunService starts a fresh run for Codex because it cannot resume conversations", async () => {

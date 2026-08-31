@@ -401,9 +401,9 @@ export class TaskRunService {
       const fingerprint = await this.projectService.getWorktreeFingerprint(task.id);
       const run = await this.workflowService.createAgentRun({ taskId: task.id, workflowRunId: null, stepId: null, purpose: "implement", prepared, inputFingerprint: fingerprint });
       const currentBriefingHash = await this.currentBriefingHash(task.id);
-      const canResume = this.runtimeFactory.supportsConversationResume?.(prepared.runtimeTarget)
-        ?? (prepared.runtimeTarget.runtimeId !== "codex" && prepared.runtimeTarget.runtimeId !== "dsh");
+      const canResume = this.runtimeSupportsResume(prepared.runtimeTarget);
       const continuity = this.evaluateContinuity(task, prepared.runtimeTarget.runtimeId, currentBriefingHash, canResume);
+      const switchedRuntime = Boolean(task.conversation && task.conversation.runtimeId !== prepared.runtimeTarget.runtimeId);
       const messages: QueuedFollowup[] = [...(task.conversationOutbox ?? []).map((entry) => ({ id: entry.id, message: entry.message, attachments: [] })), followup];
       let strandedAfterResume: QueuedFollowup[] = [];
       if (continuity.mode === "resume" && task.conversation) {
@@ -415,20 +415,39 @@ export class TaskRunService {
         }
       }
       if (continuity.mode === "fresh" && task.conversation && continuity.reason !== "first-run") {
-        const reasonMessage = continuityReasonMessage(continuity.reason);
+        const reasonMessage = continuityReasonMessage(switchedRuntime ? "runtime-changed" : continuity.reason);
         await this.emitStatusEvent(run.taskId, run.id, run.agent.agentId, "running", reasonMessage);
       }
+      let handoff = await this.workflowService.latestHandoff(task.id, task.ownerAgentId);
+      if (continuity.mode === "fresh" && switchedRuntime && task.conversation) {
+        await this.emitStatusEvent(
+          run.taskId,
+          run.id,
+          run.agent.agentId,
+          "running",
+          "Summarizing the previous conversation before switching runtimes.",
+        );
+        handoff = await this.captureConversationBrief(task, task.conversation) ?? handoff;
+      }
+      const outboxText = continuity.mode === "fresh"
+        ? (task.conversationOutbox ?? []).map((entry) => entry.message.trim()).filter(Boolean).join("\n\n")
+        : "";
+      const stageInstructions = [outboxText, message].filter(Boolean).join("\n\n")
+        || "Review the attached image and continue the task.";
       const result = await this.executeAgentRun(
         run,
         prepared,
-        message || "Review the attached image and continue the task.",
-        await this.workflowService.latestHandoff(task.id, task.ownerAgentId),
+        stageInstructions,
+        handoff,
         null,
         followup,
         attachments,
       );
       await this.persistTaskConversation(run, result.sessionId);
       const freshActive = this.activeRun(run.taskId);
+      if (continuity.mode === "fresh" && (task.conversationOutbox?.length ?? 0) > 0) {
+        await this.projectService.setTaskConversationOutbox(run.taskId, []);
+      }
       if (strandedAfterResume.length && freshActive?.runId === run.id) {
         for (const queued of strandedAfterResume) {
           freshActive.pendingFollowups.push(queued);
@@ -1063,15 +1082,7 @@ export class TaskRunService {
     if (!this.isCurrentActive(active) || !active.sessionId || active.handoffSummary) return null;
     const baseline = active.outputText.length;
     let request!: HandoffSummaryRequest;
-    const prompt = [
-      "You are handing this task off to another Agent who cannot see this conversation. Write a concise handoff brief in Markdown that gives the next Agent everything it needs from this discussion:",
-      "- What the user actually asked for and why (the real intent, not just the literal request)",
-      "- Key decisions, conclusions, and constraints established during the discussion",
-      "- Approaches that were considered and rejected, and why",
-      "- The current state of the work and what remains to be done",
-      "Output only the handoff brief itself — no preamble, no commentary.",
-      ...(note.trim() ? ["", `The user added this handoff note: ${note.trim().slice(0, 2_000)}`] : []),
-    ].join("\n");
+    const prompt = handoffBriefPrompt(note);
     const summary = new Promise<string | null>((resolve) => {
       const timer = setTimeout(() => {
         if (active.handoffSummary !== request) return;
@@ -1181,7 +1192,107 @@ export class TaskRunService {
       runtimeId: run.runtimeTarget.runtimeId,
       briefingHash: await this.currentBriefingHash(run.taskId),
       updatedAt: new Date().toISOString(),
+      target: structuredClone(run.runtimeTarget),
     });
+  }
+
+  private runtimeSupportsResume(target: RuntimeTarget): boolean {
+    return this.runtimeFactory.supportsConversationResume?.(target)
+      ?? (target.runtimeId !== "codex" && target.runtimeId !== "dsh");
+  }
+
+  private async captureConversationBrief(
+    task: TaskRecord,
+    conversation: TaskConversationState,
+  ): Promise<HandoffArtifact | null> {
+    try {
+      const fromRun = [...await this.workflowService.listTaskAgentRuns(task.id)]
+        .reverse()
+        .find((run) => run.sessionId === conversation.sessionId) ?? null;
+      const oldTarget = conversation.target ?? fromRun?.runtimeTarget ?? {
+        runtimeId: conversation.runtimeId as RuntimeTarget["runtimeId"],
+        profileId: null,
+        model: null,
+        reasoningEffort: null,
+      };
+      let summaryDocument: string | null = null;
+      if (this.runtimeSupportsResume(oldTarget)) {
+        summaryDocument = await this.requestOfflineSessionBrief(task, conversation.sessionId, oldTarget);
+      }
+      const snapshot = await this.projectService.captureDeliverySnapshot(task.id);
+      return await this.workflowService.saveHandoff(
+        await this.handoffDraft(
+          task,
+          fromRun,
+          task.ownerAgentId,
+          snapshot,
+          "Continue this task after switching Agent runtimes.",
+          summaryDocument,
+        ),
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  private async requestOfflineSessionBrief(
+    task: TaskRecord,
+    sessionId: string,
+    target: RuntimeTarget,
+  ): Promise<string | null> {
+    const service = this.runtimeFactory.createService(target);
+    let output = "";
+    let unsubscribe: () => void = () => undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await service.start({
+        cwd: task.worktreePath,
+        mode: "implementation",
+        accessMode: task.accessMode ?? "ask",
+        workspaceMode: "read_write",
+        target,
+      });
+      if (!service.resumeSession) return null;
+      await service.resumeSession(sessionId);
+      const done = new Promise<string | null>((resolve) => {
+        let settled = false;
+        const finish = (text: string | null) => {
+          if (settled) return;
+          settled = true;
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          resolve(text);
+        };
+        timer = setTimeout(() => {
+          timer = null;
+          const partial = output.trim();
+          finish(partial ? partial.slice(-20_000) : null);
+        }, HANDOFF_SUMMARY_TIMEOUT_MS);
+        unsubscribe = service.subscribe((event) => {
+          if (event.kind === "text" && (!event.sessionId || event.sessionId === sessionId)) {
+            output += event.delta ?? event.text ?? "";
+          }
+          if ((event.kind === "idle" && (!event.sessionId || event.sessionId === sessionId)) || event.kind === "error") {
+            const text = output.trim();
+            finish(text ? text.slice(-20_000) : null);
+          }
+        });
+      });
+      try {
+        await service.prompt(sessionId, handoffBriefPrompt(), undefined, target.model ?? undefined);
+      } catch {
+        return output.trim() ? output.trim().slice(-20_000) : null;
+      }
+      return await done;
+    } catch {
+      return null;
+    } finally {
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+      await service.stop().catch(() => undefined);
+    }
   }
 
   private evaluateContinuity(
@@ -1424,6 +1535,18 @@ function continuityReasonMessage(reason: "runtime-no-resume" | "runtime-changed"
   if (reason === "runtime-no-resume") return "This runtime cannot resume persisted conversations, so this starts a new run.";
   if (reason === "runtime-changed") return "Starting a new run — the Agent runtime changed.";
   return "Starting a new run — the Context briefing changed since the last conversation.";
+}
+
+function handoffBriefPrompt(note = ""): string {
+  return [
+    "You are handing this task off to another Agent who cannot see this conversation. Write a concise handoff brief in Markdown that gives the next Agent everything it needs from this discussion:",
+    "- What the user actually asked for and why (the real intent, not just the literal request)",
+    "- Key decisions, conclusions, and constraints established during the discussion",
+    "- Approaches that were considered and rejected, and why",
+    "- The current state of the work and what remains to be done",
+    "Output only the handoff brief itself — no preamble, no commentary.",
+    ...(note.trim() ? ["", `The user added this handoff note: ${note.trim().slice(0, 2_000)}`] : []),
+  ].join("\n");
 }
 
 function briefingHashOf(briefing: { acceptedClaims: unknown[]; taskOnlyCandidates: unknown[] }): string {

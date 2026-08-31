@@ -415,6 +415,8 @@ export interface TaskConversationState {
   runtimeId: string;
   briefingHash: string;
   updatedAt: string;
+  /** Full runtime target of the persisted session; needed to resume Codex (profileId) when switching. */
+  target?: RuntimeTarget;
 }
 
 export interface TaskConversationOutboxMessage {

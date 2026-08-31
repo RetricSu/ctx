@@ -1751,6 +1751,11 @@ export function App(): ReactElement {
             runtimeDisabled={modelCatalogState !== "ready"
               || busyAction !== null
               || Boolean(selectedTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(selectedTask.status))}
+            runtimeSwitchHint={selectedTask?.conversation
+              ? (selectedTask.conversation.runtimeId === "dsh"
+                ? "DeepSeek Harness cannot resume conversations, so switching will not carry prior context."
+                : "After you switch, the next session will include a context brief from the previous conversation.")
+              : null}
             voiceStatus={voiceInput.status}
             voiceElapsedSeconds={voiceInput.elapsedSeconds}
             voiceDisabled={composerDisabled || busyAction !== null}
@@ -2298,7 +2303,8 @@ function composerPlaceholder(
     const resumeCapability = runtimeInventory?.runtimes.find((candidate) => candidate.id === effectiveRuntime)?.supportsConversationResume;
     const resumable = conversation.runtimeId === effectiveRuntime && (resumeCapability ?? effectiveRuntime !== "dsh");
     if (resumable) return "Continue the conversation — your message goes to the same Agent session";
-    return "Start a new run — the task contract will be rebuilt";
+    if (conversation.runtimeId === "dsh") return "Start a new run — the task contract will be rebuilt";
+    return "Start a new run — the task contract will be rebuilt with a context brief from the previous conversation";
   }
   return "This task is not accepting messages";
 }

@@ -30,6 +30,7 @@ interface ComposerProps {
   runtimeInherited?: boolean;
   modelCatalog: RuntimeModelCatalog | null;
   runtimeDisabled?: boolean;
+  runtimeSwitchHint?: string | null;
   voiceStatus: VoiceInputStatus;
   voiceElapsedSeconds: number;
   voiceDisabled?: boolean;
@@ -196,6 +197,7 @@ export function Composer(props: ComposerProps): ReactElement {
               ) : (
                 <button className="runtime-inherit-button" type="button" onClick={() => props.onUseInheritedRuntime()}>Use Agent default</button>
               )}
+              switchHint={props.runtimeSwitchHint ?? null}
               onChange={props.onRuntimeTargetChange}
             />
             {props.voiceStatus === "recording" ? (
