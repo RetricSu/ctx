@@ -45,6 +45,8 @@ test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.inspectUsage/);
   assert.match(ipcSource, /return usageService\.read\(assertInspectUsageInput\(input\)\);/);
   assert.match(ipcSource, /includeExperimental must be a boolean/);
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.setUsageCredential/);
+  assert.match(ipcSource, /usageService\.setConfiguredSecret\(parsed\.providerId, parsed\.secret\)/);
   assert.match(ipcSource, /import \{ UsageService \} from "\.\/usage-service\.js";/);
 });
 

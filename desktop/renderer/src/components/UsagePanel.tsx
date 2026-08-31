@@ -1,6 +1,6 @@
-import type { ReactElement } from "react";
+import { useState, type FormEvent, type ReactElement } from "react";
 import { CheckCircle2, ChevronLeft, CircleAlert, Clock3, Gauge, RefreshCw, TriangleAlert } from "lucide-react";
-import type { UsageProviderSnapshot, UsageSnapshot, UsageWindow } from "../../../shared/ipc.js";
+import type { UsageProviderId, UsageProviderSnapshot, UsageSnapshot, UsageWindow } from "../../../shared/ipc.js";
 
 interface UsagePanelProps {
   snapshot: UsageSnapshot | null;
@@ -9,6 +9,7 @@ interface UsagePanelProps {
   onRefresh(): void;
   onBack(): void;
   onToggleExperimental(): void;
+  onConnect?(providerId: UsageProviderId, secret: string): void;
 }
 
 export function UsagePanel(props: UsagePanelProps): ReactElement {
@@ -49,7 +50,7 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
       <div className="usage-experimental-toggle">
         <span>
           <strong>Experimental sources</strong>
-          <small>Claude, Grok, and Codex fallback</small>
+          <small>Claude and Codex fallback</small>
         </span>
         <button
           className={props.experimentalEnabled ? "is-enabled" : ""}
@@ -69,7 +70,9 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
         </div>
       ) : props.snapshot ? (
         <div className="usage-provider-list">
-          {providers.map((provider) => <UsageProviderRow key={provider.id} provider={provider} />)}
+          {providers.map((provider) => (
+            <UsageProviderRow key={provider.id} provider={provider} onConnect={props.onConnect} />
+          ))}
         </div>
       ) : (
         <div className="usage-empty">
@@ -92,8 +95,13 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
   );
 }
 
-function UsageProviderRow(props: { provider: UsageProviderSnapshot }): ReactElement {
+function UsageProviderRow(props: {
+  provider: UsageProviderSnapshot;
+  onConnect?(providerId: UsageProviderId, secret: string): void;
+}): ReactElement {
   const { provider } = props;
+  const canConnect = Boolean(props.onConnect) && isConfigurableUsageProvider(provider.id)
+    && (provider.status === "no-credentials" || provider.status === "auth-expired");
   const status = provider.status === "ready" ? (
     <span className="usage-provider-status is-ready"><CheckCircle2 size={12} /> Live</span>
   ) : provider.status === "schema-changed" || provider.status === "auth-expired" ? (
@@ -138,6 +146,10 @@ function UsageProviderRow(props: { provider: UsageProviderSnapshot }): ReactElem
         <p className="usage-provider-message">{provider.message}</p>
       ) : null}
 
+      {canConnect && props.onConnect ? (
+        <UsageConnectForm providerId={provider.id} onConnect={props.onConnect} />
+      ) : null}
+
       {provider.status === "ready" && provider.source === "private-api" ? (
         <p className="usage-provider-note">Read-only compatibility source. It may change without notice.</p>
       ) : null}
@@ -167,6 +179,45 @@ function UsageWindowRow(props: { window: UsageWindow }): ReactElement {
       <small>{formatResetAt(props.window.resetsAt)}</small>
     </div>
   );
+}
+
+function UsageConnectForm(props: {
+  providerId: UsageProviderId;
+  onConnect(providerId: UsageProviderId, secret: string): void;
+}): ReactElement {
+  const [secret, setSecret] = useState("");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = secret.trim();
+    if (!trimmed) return;
+    props.onConnect(props.providerId, trimmed);
+    setSecret("");
+  };
+  return (
+    <form className="usage-connect" onSubmit={submit}>
+      <input
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
+        value={secret}
+        placeholder={connectPlaceholder(props.providerId)}
+        onChange={(event) => setSecret(event.target.value)}
+        aria-label={connectPlaceholder(props.providerId)}
+      />
+      <button type="submit" disabled={!secret.trim()}>Connect</button>
+    </form>
+  );
+}
+
+function isConfigurableUsageProvider(id: UsageProviderId): boolean {
+  return id === "grok" || id === "kimi" || id === "deepseek" || id === "opencode";
+}
+
+function connectPlaceholder(id: UsageProviderId): string {
+  if (id === "grok") return "Grok token";
+  if (id === "kimi") return "Kimi API key";
+  if (id === "opencode") return "OpenCode Go API key";
+  return "API key";
 }
 
 function UsageSkeleton(): ReactElement {

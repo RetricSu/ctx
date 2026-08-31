@@ -417,6 +417,17 @@ export function App(): ReactElement {
     void inspectUsage(next);
   }, [experimentalUsageEnabled, inspectUsage]);
 
+  const connectUsage = useCallback(async (providerId: UsageSnapshot["providers"][number]["id"], secret: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      await api.setUsageCredential({ providerId, secret });
+      await inspectUsage();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, [inspectUsage]);
+
   const chooseProject = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api) return;
@@ -1663,6 +1674,7 @@ export function App(): ReactElement {
         onOpenUsage={() => void inspectUsage()}
         onRefreshUsage={() => void inspectUsage()}
         onToggleExperimentalUsage={toggleExperimentalUsage}
+        onConnectUsage={(providerId, secret) => void connectUsage(providerId, secret)}
       />
 
       <main className="main-surface">
