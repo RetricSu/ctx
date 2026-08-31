@@ -361,6 +361,16 @@ test("restart composer placeholder reflects whether the conversation can resume"
   assert.match(runtimePickerSource, /switchHint/);
 });
 
+test("switching runtime in an existing task chat shows a handoff notice and timeline status", () => {
+  assert.match(appSource, /Next message starts a new \$\{runtimeDisplayName\(effectiveRuntimeTarget\.runtimeId\)\} session with a handoff brief from/);
+  assert.match(appSource, /runtimeHandoffNotice=\{runtimeHandoffNotice\}/);
+  assert.match(appSource, /isVisibleRuntimeSwitchStatus/);
+  assert.match(appSource, /Send to start a new \$\{runtimeDisplayName\(taskRuntimeTarget\(task\)\?\.runtimeId\)\} session with a handoff brief/);
+  assert.match(composerSource, /runtimeHandoffNotice/);
+  assert.match(composerSource, /composer-handoff-notice/);
+  assert.match(appStyles, /\.composer-handoff-notice/);
+});
+
 test("in-progress messages animate the text without a separate dot indicator", () => {
   assert.doesNotMatch(appSource, /className="thinking-line"><i/);
   assert.match(appStyles, /\.thinking-line[\s\S]*?background-clip: text/);

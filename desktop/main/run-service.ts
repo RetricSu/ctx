@@ -399,6 +399,11 @@ export class TaskRunService {
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
     const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
+    const live = this.activeRun(input.taskId);
+    if (live && this.sessionRuntimeDiffers(live, await this.projectService.getTask(input.taskId))) {
+      if (!live.sessionIdle) throw new Error("Wait for the Agent to finish this turn before switching runtimes.");
+      await this.handoffLiveSessionForRuntimeSwitch(live);
+    }
     if (!this.activeRun(input.taskId)) {
       const task = await this.projectService.getTask(input.taskId);
       if (task.status !== "ready_to_run" && task.status !== "needs_attention" && task.status !== "delivery_review") {
@@ -427,7 +432,8 @@ export class TaskRunService {
         await this.emitStatusEvent(run.taskId, run.id, run.agent.agentId, "running", reasonMessage);
       }
       let handoff = await this.workflowService.latestHandoff(task.id, task.ownerAgentId);
-      if (continuity.mode === "fresh" && switchedRuntime && task.conversation) {
+      const alreadyCaptured = Boolean(handoff?.summaryDocument && handoff.successCriteria.includes(RUNTIME_SWITCH_INSTRUCTIONS));
+      if (continuity.mode === "fresh" && switchedRuntime && task.conversation && !alreadyCaptured) {
         await this.emitStatusEvent(
           run.taskId,
           run.id,
@@ -492,10 +498,28 @@ export class TaskRunService {
     const task = await this.projectService.getTask(input.taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and its conversation model can no longer be changed.`);
     const active = this.activeRun(input.taskId);
-    if (active && active.target.runtimeId !== input.runtimeTarget.runtimeId) throw new Error("Runtime cannot be changed after an Agent session has started.");
-    if (active && active.target.profileId !== input.runtimeTarget.profileId) throw new Error("Codex profile cannot be changed after an Agent session has started.");
+    const runtimeChanged = Boolean(active && (
+      active.target.runtimeId !== input.runtimeTarget.runtimeId
+      || active.target.profileId !== input.runtimeTarget.profileId
+    ));
+    if (active && runtimeChanged && !active.sessionIdle) {
+      throw new Error("Wait for the Agent to finish this turn before switching runtimes.");
+    }
+    const fromRuntimeId = task.conversation?.runtimeId ?? null;
     const updated = await this.projectService.setTaskRuntimeTarget(input.taskId, input.runtimeTarget);
-    if (active) active.target = input.runtimeTarget;
+    if (active && !runtimeChanged) active.target = input.runtimeTarget;
+    if (fromRuntimeId && fromRuntimeId !== input.runtimeTarget.runtimeId) {
+      const latest = (await this.workflowService.listTaskAgentRuns(input.taskId)).at(-1);
+      if (latest) {
+        await this.emitStatusEvent(
+          updated.id,
+          latest.id,
+          latest.agent.agentId,
+          updated.status,
+          `Switched from ${runtimeIdLabel(fromRuntimeId)} to ${runtimeLabel(input.runtimeTarget)}. The next message starts a new session with a handoff brief.`,
+        );
+      }
+    }
     return updated;
   }
 
@@ -740,9 +764,9 @@ export class TaskRunService {
     const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, stepId: active.stepId, lane: active.lane };
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
-      if (active.suppressTextCapture) return;
       const text = event.delta ?? event.text;
       active.outputText = boundedAppend(active.outputText, text, 80_000);
+      if (active.suppressTextCapture) return;
       await this.recordAndEmit(active, { ...identity, kind: "text", sessionId: event.sessionId, text });
       return;
     }
@@ -1142,6 +1166,7 @@ export class TaskRunService {
       active.handoffSummary = request;
     });
     active.sessionIdle = false;
+    active.suppressTextCapture = true;
     await this.recordAndEmit(active, {
       taskId: active.taskId,
       kind: "status",
@@ -1149,20 +1174,24 @@ export class TaskRunService {
       message: "Summarizing the discussion into a handoff brief for the next Agent.",
     });
     try {
-      await active.service.prompt(active.sessionId, prompt, undefined, active.target.model ?? undefined);
-    } catch {
-      clearTimeout(request.timer);
-      if (active.handoffSummary === request) active.handoffSummary = null;
-      active.sessionIdle = true;
-      await this.recordAndEmit(active, {
-        taskId: active.taskId,
-        kind: "status",
-        status: "delivery_review",
-        message: "Could not capture a handoff brief; continuing with the structured snapshot only.",
-      }).catch(() => undefined);
-      return null;
+      try {
+        await active.service.prompt(active.sessionId, prompt, undefined, active.target.model ?? undefined);
+      } catch {
+        clearTimeout(request.timer);
+        if (active.handoffSummary === request) active.handoffSummary = null;
+        active.sessionIdle = true;
+        await this.recordAndEmit(active, {
+          taskId: active.taskId,
+          kind: "status",
+          status: "delivery_review",
+          message: "Could not capture a handoff brief; continuing with the structured snapshot only.",
+        }).catch(() => undefined);
+        return null;
+      }
+      return await summary;
+    } finally {
+      active.suppressTextCapture = false;
     }
-    return summary;
   }
 
   private async handoffDraft(
@@ -1253,6 +1282,52 @@ export class TaskRunService {
       ?? (target.runtimeId !== "codex" && target.runtimeId !== "dsh");
   }
 
+  private sessionRuntimeDiffers(active: ActiveRun, task: TaskRecord): boolean {
+    const desired = task.runtimeTarget;
+    if (!desired) return false;
+    return desired.runtimeId !== active.target.runtimeId || desired.profileId !== active.target.profileId;
+  }
+
+  private async handoffLiveSessionForRuntimeSwitch(active: ActiveRun): Promise<void> {
+    const summary = await this.requestHandoffSummary(active, RUNTIME_SWITCH_INSTRUCTIONS);
+    const task = await this.projectService.getTask(active.taskId);
+    const brief = summary ?? await this.transcriptBrief(task, task.conversation ?? null);
+    const snapshot = await this.projectService.captureDeliverySnapshot(active.taskId);
+    const fromRun = await this.workflowService.getAgentRun(active.runId);
+    await this.workflowService.saveHandoff(
+      await this.handoffDraft(task, fromRun, task.ownerAgentId, snapshot, RUNTIME_SWITCH_INSTRUCTIONS, brief),
+    );
+    await this.completeAndReleaseActive(active, []);
+  }
+
+  private async transcriptBrief(task: TaskRecord, conversation: TaskConversationState | null): Promise<string | null> {
+    const runs = (await this.workflowService.listTaskAgentRuns(task.id))
+      .filter((run) => run.lane !== "side" && run.purpose === "implement");
+    const fromRun = (conversation && [...runs].reverse().find((run) => run.sessionId === conversation.sessionId))
+      ?? runs.at(-1)
+      ?? null;
+    if (!fromRun) return null;
+    const events = await this.eventStore.list(fromRun.id);
+    const lines: string[] = [];
+    const initial = (task.initialMessage ?? task.title).trim();
+    if (initial) lines.push(`User: ${initial}`);
+    for (const event of events) {
+      if (event.kind === "followup" && typeof event.payload.message === "string") {
+        const text = event.payload.message.trim();
+        if (!text || event.payload.source === "initial" || event.payload.status === "cancelled") continue;
+        lines.push(`User: ${text}`);
+      }
+      if (event.kind === "text" && typeof event.payload.text === "string" && event.payload.text) {
+        const last = lines.at(-1);
+        if (last?.startsWith("Assistant: ")) lines[lines.length - 1] = `${last}${event.payload.text}`;
+        else lines.push(`Assistant: ${event.payload.text}`);
+      }
+    }
+    const body = lines.join("\n\n").trim();
+    if (!body) return null;
+    return `Conversation transcript excerpt (previous runtime session):\n\n${body}`.slice(0, 12_000);
+  }
+
   private async captureConversationBrief(
     task: TaskRecord,
     conversation: TaskConversationState,
@@ -1271,6 +1346,7 @@ export class TaskRunService {
       if (this.runtimeSupportsResume(oldTarget)) {
         summaryDocument = await this.requestOfflineSessionBrief(task, conversation.sessionId, oldTarget);
       }
+      if (!summaryDocument) summaryDocument = await this.transcriptBrief(task, conversation);
       const snapshot = await this.projectService.captureDeliverySnapshot(task.id);
       return await this.workflowService.saveHandoff(
         await this.handoffDraft(
@@ -1278,7 +1354,7 @@ export class TaskRunService {
           fromRun,
           task.ownerAgentId,
           snapshot,
-          "Continue this task after switching Agent runtimes.",
+          RUNTIME_SWITCH_INSTRUCTIONS,
           summaryDocument,
         ),
       );
@@ -1607,12 +1683,18 @@ class ResumeConversationFailedError extends Error {
 }
 
 const HANDOFF_SUMMARY_TIMEOUT_MS = 5 * 60_000;
+const RUNTIME_SWITCH_INSTRUCTIONS = "Continue this task after switching Agent runtimes.";
+
+function runtimeIdLabel(runtimeId: string): string {
+  if (runtimeId === "codex") return "Codex";
+  if (runtimeId === "pi") return "Pi";
+  if (runtimeId === "dsh") return "DeepSeek Harness";
+  return "OpenCode";
+}
 
 function runtimeLabel(target: RuntimeTarget): string {
   if (target.runtimeId === "codex") return target.profileId ? `Codex (${target.profileId})` : "Codex";
-  if (target.runtimeId === "pi") return "Pi";
-  if (target.runtimeId === "dsh") return "DeepSeek Harness";
-  return "OpenCode";
+  return runtimeIdLabel(target.runtimeId);
 }
 
 function continuityReasonMessage(reason: "runtime-no-resume" | "runtime-changed" | "briefing-changed"): string {
