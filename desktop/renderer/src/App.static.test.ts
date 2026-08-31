@@ -181,6 +181,9 @@ test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(workflowRailSource, /Confirm abandon/);
   assert.match(workflowRailSource, /Keep task/);
   assert.match(workflowRailSource, /provider or channel failure/);
+  assert.match(workflowRailSource, /still accept delivery if the work is done/);
+  assert.match(workflowRailSource, /Send a follow-up, retry, or abandon the task/);
+  assert.match(appSource, /latestMainRun\.status/);
   assert.match(appSource, /api\.abandonTask/);
   assert.match(appSource, /Switch the model if the channel is down, then send to retry/);
   assert.match(appSource, /Send a follow-up to retry — or abandon this task from Agent actions/);

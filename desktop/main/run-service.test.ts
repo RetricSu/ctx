@@ -449,6 +449,29 @@ test("TaskRunService does not start or review an abandoned task", async () => {
   assert.equal(fake.starts.length, 0);
 });
 
+test("TaskRunService still offers delivery after a failed implement run", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Failed then deliver", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "error", sessionId: "session-run", message: "EISDIR: illegal operation on a directory, read '/tmp/docs'" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.at(-1)?.status, "failed");
+  assert.match(runs.at(-1)?.issue ?? "", /folder as a file/i);
+  const review = await projectService.getLatestDeliveryReview(task.id);
+  assert.equal(review?.canAccept, true);
+  const receipt = await runService.acceptDelivery(task.id);
+  assert.equal(receipt.finalDecision, "accepted");
+  assert.equal((await projectService.getTask(task.id)).status, "accepted");
+});
+
 test("TaskRunService abandons a failed task instead of requiring another retry", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
@@ -460,7 +483,7 @@ test("TaskRunService abandons a failed task instead of requiring another retry",
 
   await runService.runTask(task.id);
   fake.emit({ kind: "error", sessionId: "session-run", message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)" });
-  await waitForStatus(projectService, task.id, "needs_attention");
+  await waitForStatus(projectService, task.id, "delivery_review");
 
   const abandoned = await runService.abandonTask(task.id);
   assert.equal(abandoned.status, "abandoned");
@@ -494,7 +517,7 @@ test("TaskRunService abandon stops an in-flight run without delivering", async (
 test("TaskRunService abandon wins over an in-flight failure write", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
-  const projectService = new HoldNeedsAttention({ stateRoot, idGenerator: deterministicIds() });
+  const projectService = new HoldDeliveryReview({ stateRoot, idGenerator: deterministicIds() });
   const preflight = await projectService.selectRepository(repo);
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Abandon during failure", checkCommand: "" });
   const fake = new FakeOpenCodeRun();
@@ -502,11 +525,11 @@ test("TaskRunService abandon wins over an in-flight failure write", async () => 
 
   await runService.runTask(task.id);
   fake.emit({ kind: "error", sessionId: "session-run", message: "unexpected status 503 Service Unavailable" });
-  await waitForCondition(() => projectService.enteredAttention);
+  await waitForCondition(() => projectService.enteredReview);
   const abandoned = await runService.abandonTask(task.id);
   assert.equal(abandoned.status, "abandoned");
-  projectService.continueAttention();
-  await waitForCondition(() => projectService.attentionWrites >= 1);
+  projectService.continueReview();
+  await waitForCondition(() => projectService.reviewWrites >= 1);
   assert.equal((await projectService.getTask(task.id)).status, "abandoned");
   const bounced = await projectService.setTaskStatus(task.id, "needs_attention", "should not stick");
   assert.equal(bounced.status, "abandoned");
@@ -908,7 +931,7 @@ test("TaskRunService resumes the same OpenCode session after a failed run", asyn
   assert.equal(fake.sessions.length, 1);
 
   fake.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
-  await waitForStatus(projectService, task.id, "needs_attention");
+  await waitForStatus(projectService, task.id, "delivery_review");
   assert.equal(fake.stopped, true);
 
   await runService.sendFollowup({ taskId: task.id, message: "Keep going from where you left off." });
@@ -935,7 +958,7 @@ test("TaskRunService starts a fresh run when the Context briefing changed", asyn
 
   await runService.runTask(task.id);
   fake.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
-  await waitForStatus(projectService, task.id, "needs_attention");
+  await waitForStatus(projectService, task.id, "delivery_review");
 
   const current = await projectService.getTask(task.id);
   await projectService.setTaskConversation(task.id, { ...current.conversation!, briefingHash: "sha256:changed" });
@@ -963,7 +986,7 @@ test("TaskRunService carries a conversation brief and undelivered outbox when th
   await runService.runTask(task.id);
   await runService.sendFollowup({ taskId: task.id, message: "Queued before the switch." });
   previous.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
-  await waitForStatus(projectService, task.id, "needs_attention");
+  await waitForStatus(projectService, task.id, "delivery_review");
 
   const afterCrash = await projectService.getTask(task.id);
   assert.equal(afterCrash.conversation?.runtimeId, "opencode");
@@ -1061,7 +1084,7 @@ test("TaskRunService starts a fresh run for Codex because it cannot resume conve
 
   await runService.runTask(task.id);
   fake.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
-  await waitForStatus(projectService, task.id, "needs_attention");
+  await waitForStatus(projectService, task.id, "delivery_review");
 
   await runService.sendFollowup({ taskId: task.id, message: "Keep going." });
 
@@ -1091,7 +1114,7 @@ test("TaskRunService falls back to a fresh run when resuming fails and keeps que
   await runService.sendFollowup({ taskId: task.id, message: "Stranded queued message." });
   firstFake.setPromptRefusal(["session-run"]);
   firstFake.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
-  await waitForStatus(projectService, task.id, "needs_attention");
+  await waitForStatus(projectService, task.id, "delivery_review");
 
   const afterFailure = await projectService.getTask(task.id);
   assert.deepEqual(afterFailure.conversationOutbox?.map((entry) => entry.message), ["Stranded queued message."]);
@@ -1127,7 +1150,7 @@ test("TaskRunService persists queued text followups to the conversation outbox a
   assert.equal(fake.prompts.length, 1);
 
   fake.emit({ kind: "error", sessionId: "session-run", message: "Agent runtime crashed." });
-  await waitForStatus(projectService, task.id, "needs_attention");
+  await waitForStatus(projectService, task.id, "delivery_review");
 
   const between = await projectService.getTask(task.id);
   assert.equal(between.conversationOutbox?.length, 2);
@@ -1319,25 +1342,23 @@ test("TaskRunService does not let idle overtake in-flight streamed text", async 
   await waitForStatus(projectService, task.id, "delivery_review");
 });
 
-class HoldNeedsAttention extends ProjectService {
-  enteredAttention = false;
-  attentionWrites = 0;
-  private releaseAttention = (): void => undefined;
-  private readonly attentionHold = new Promise<void>((resolve) => {
-    this.releaseAttention = resolve;
+class HoldDeliveryReview extends ProjectService {
+  enteredReview = false;
+  reviewWrites = 0;
+  private releaseReview = (): void => undefined;
+  private readonly reviewHold = new Promise<void>((resolve) => {
+    this.releaseReview = resolve;
   });
 
-  override async setTaskStatus(taskId: string, status: TaskRecord["status"], issue: string | null = null): Promise<TaskRecord> {
-    if (status === "needs_attention") {
-      this.enteredAttention = true;
-      await this.attentionHold;
-      this.attentionWrites += 1;
-    }
-    return super.setTaskStatus(taskId, status, issue);
+  override async runDeliveryReview(taskId: string, options: { signal?: AbortSignal } = {}): Promise<DeliveryReview> {
+    this.enteredReview = true;
+    await this.reviewHold;
+    this.reviewWrites += 1;
+    return super.runDeliveryReview(taskId, options);
   }
 
-  continueAttention(): void {
-    this.releaseAttention();
+  continueReview(): void {
+    this.releaseReview();
   }
 }
 
