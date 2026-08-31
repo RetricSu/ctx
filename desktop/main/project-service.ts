@@ -238,7 +238,12 @@ export class ProjectService {
     if (task.status === "accepted" || task.status === "abandoned") {
       throw new Error(`Task is ${task.status} and its title can no longer be changed.`);
     }
-    const updated: TaskRecord = { ...task, title: trimmed, updatedAt: this.isoNow() };
+    const updated: TaskRecord = {
+      ...task,
+      title: trimmed,
+      initialMessage: task.initialMessage ?? task.title,
+      updatedAt: this.isoNow(),
+    };
     state.tasks[taskId] = updated;
     await this.saveState(state);
     return updated;
@@ -400,6 +405,7 @@ export class ProjectService {
       id: taskId,
       repoId: preflight.repoId,
       title,
+      initialMessage: title,
       checkCommand: input.checkCommand?.trim() ?? "",
       runtimeTarget: input.runtimeTarget ?? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget(),
       runtimeSelection: input.runtimeTarget

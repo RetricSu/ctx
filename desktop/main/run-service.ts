@@ -710,7 +710,7 @@ export class TaskRunService {
           taskId: run.taskId,
           kind: "followup",
           messageId: `initial_${run.id}`,
-          message: prepared.task.title,
+          message: prepared.task.initialMessage ?? prepared.task.title,
           attachments: attachmentMetadata(initialAttachments),
           status: "sent",
           source: "initial",

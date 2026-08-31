@@ -1291,8 +1291,25 @@ test("renames a task title and refuses empty names", async () => {
   const task = await service.createTask({ repoId: preflight.repoId, title: "Original title" });
   const renamed = await service.setTaskTitle(task.id, "  Fix sidebar  buttons  ");
   assert.equal(renamed.title, "Fix sidebar buttons");
+  assert.equal(renamed.initialMessage, "Original title");
   assert.equal((await service.getTask(task.id)).title, "Fix sidebar buttons");
+  assert.equal((await service.getTask(task.id)).initialMessage, "Original title");
   await assert.rejects(() => service.setTaskTitle(task.id, "   "), /Task title is required/);
+});
+
+test("captures the original title as the first message when renaming a legacy task", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Original request" });
+  const state = await service.getStateStore().read();
+  delete state.tasks[task.id]?.initialMessage;
+  await service.getStateStore().commit(state);
+
+  const renamed = await service.setTaskTitle(task.id, "Short title");
+
+  assert.equal(renamed.title, "Short title");
+  assert.equal(renamed.initialMessage, "Original request");
 });
 
 test("removes a saved project from the sidebar without deleting the repo", async () => {

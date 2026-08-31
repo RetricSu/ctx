@@ -433,6 +433,8 @@ export interface TaskRecord {
   id: string;
   repoId: string;
   title: string;
+  /** Immutable first user message. Legacy tasks fall back to title until their next rename. */
+  initialMessage?: string;
   checkCommand: string;
   runtimeTarget?: RuntimeTarget;
   runtimeSelection: RuntimeSelection;

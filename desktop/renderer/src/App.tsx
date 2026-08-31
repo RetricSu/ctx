@@ -2037,17 +2037,21 @@ function TaskThread(props: {
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
   const currentTopicId = currentQuestion?.topicId ?? null;
   const runtimeName = runtimeDisplayName(taskRuntimeTarget(props.task)?.runtimeId);
-  const initialAttachments = props.timeline.flatMap((item) => (
+  const initialEvents = props.timeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "followup" && item.event.source === "initial"
-      ? item.event.attachments ?? []
+      ? [item.event]
       : []
   ));
+  const initialMessage = props.task.initialMessage
+    ?? initialEvents[0]?.message
+    ?? props.task.title;
+  const initialAttachments = initialEvents.flatMap((event) => event.attachments ?? []);
 
   return (
     <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
       {!props.projectKickoff ? (
         <ThreadMessage role="user">
-          <p>{props.task.title}</p>
+          <p>{initialMessage}</p>
           {initialAttachments.length > 0 ? <MessageAttachmentList attachments={initialAttachments} /> : null}
         </ThreadMessage>
       ) : null}

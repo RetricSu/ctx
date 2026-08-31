@@ -240,6 +240,8 @@ test("composer image attachments sit above the textarea so the toolbar stays nex
 test("task title lives in the main titlebar and can be renamed from the renderer", () => {
   assert.match(appSource, /<TaskTitleField/);
   assert.match(appSource, /api\.setTaskTitle/);
+  assert.match(appSource, /const initialMessage = props\.task\.initialMessage/);
+  assert.match(appSource, /initialEvents\[0\]\?\.message/);
   assert.match(appStyles, /\.main-titlebar-title/);
 });
 
