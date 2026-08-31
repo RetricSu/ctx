@@ -48,6 +48,7 @@ interface RuntimeTargetPickerProps {
   disabled?: boolean;
   summaryLabel?: string;
   menuHeader?: ReactNode;
+  switchHint?: string | null;
   onChange(target: RuntimeTarget): void;
 }
 
@@ -68,6 +69,7 @@ export function RuntimeTargetPicker(props: RuntimeTargetPickerProps): ReactEleme
       </summary>
       <div className="runtime-menu">
         {props.menuHeader}
+        {props.switchHint ? <div className="runtime-inherited-note">{props.switchHint}</div> : null}
         <label>
           <span>Runtime</span>
           <select
