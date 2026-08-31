@@ -28,12 +28,14 @@ import {
   type MemoryInterviewTurn,
   type RuntimeId,
   type RuntimeTarget,
+  type ProjectKind,
   type ProjectPreflight,
   type ProjectOverview,
   type ProjectContextSnapshot,
   type ProvisionalDecision,
   type SavedProject,
   type SourceInventory,
+  isInboxProject,
   type SourceInventoryItem,
   type ProjectFileTree,
   type ProjectWorktreeSnapshot,
@@ -59,7 +61,7 @@ import {
   validateCandidateDraft,
 } from "./candidates.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
-import { DesktopStateStore, type DesktopStateV3 } from "./desktop-state-store.js";
+import { DesktopStateStore, type DesktopStateV3, type ProjectRecord } from "./desktop-state-store.js";
 import {
   bulkRemovableWorktrees,
   inspectProjectFileTree,
@@ -135,14 +137,7 @@ export class ProjectService {
     const repoRoot = await resolveGitRoot(inputPath);
     const preflight = await this.inspectRepository(repoRoot);
     const state = await this.loadState();
-    state.repos[preflight.repoId] = {
-      id: preflight.repoId,
-      repoRoot: preflight.repoRoot,
-      name: preflight.name,
-      createdAt: state.repos[preflight.repoId]?.createdAt ?? this.isoNow(),
-      updatedAt: this.isoNow(),
-      lastPreflight: preflight,
-    };
+    state.repos[preflight.repoId] = this.projectRecordFromPreflight(preflight, state.repos[preflight.repoId], this.isoNow());
     await this.saveState(state);
     return preflight;
   }
@@ -152,12 +147,7 @@ export class ProjectService {
     const repo = state.repos[repoId];
     if (!repo) throw new Error(`Unknown repository: ${repoId}`);
     const preflight = await this.inspectRepository(repo.repoRoot);
-    state.repos[repoId] = {
-      ...repo,
-      name: preflight.name,
-      updatedAt: this.isoNow(),
-      lastPreflight: preflight,
-    };
+    state.repos[repoId] = this.projectRecordFromPreflight(preflight, repo, this.isoNow());
     await this.saveState(state);
     return preflight;
   }
@@ -165,8 +155,22 @@ export class ProjectService {
   async listProjects(): Promise<SavedProject[]> {
     const state = await this.loadState();
     return Object.values(state.repos)
-      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-      .map((repo) => ({ ...repo.lastPreflight, updatedAt: repo.updatedAt }));
+      .map((repo) => this.toSavedProject(repo))
+      .sort((left, right) => {
+        if (left.kind !== right.kind) return left.kind === "inbox" ? -1 : 1;
+        return right.updatedAt.localeCompare(left.updatedAt);
+      });
+  }
+
+  async ensureInboxProject(): Promise<SavedProject> {
+    const repoRoot = await this.prepareInboxRepo();
+    const preflight = await this.inspectRepository(repoRoot);
+    const state = await this.loadState();
+    const existing = state.repos[preflight.repoId];
+    const now = this.isoNow();
+    state.repos[preflight.repoId] = this.projectRecordFromPreflight(preflight, existing, existing?.updatedAt ?? now);
+    await this.saveState(state);
+    return this.toSavedProject(state.repos[preflight.repoId]!);
   }
 
   async listTasks(): Promise<TaskRecord[]> {
@@ -220,11 +224,13 @@ export class ProjectService {
 
   async removeProject(repoId: string): Promise<void> {
     const state = await this.loadState();
-    if (!state.repos[repoId]) throw new Error(`Unknown repository: ${repoId}`);
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    if (this.projectKind(repo) === "inbox") throw new Error("Inbox cannot be removed.");
     const active = Object.values(state.tasks).find((task) =>
       task.repoId === repoId
       && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
-    if (active) throw new Error(`Cannot remove “${state.repos[repoId].name}” while “${active.title}” is ${active.status.replaceAll("_", " ")}.`);
+    if (active) throw new Error(`Cannot remove “${repo.name}” while “${active.title}” is ${active.status.replaceAll("_", " ")}.`);
     delete state.repos[repoId];
     await this.saveState(state);
   }
@@ -356,6 +362,9 @@ export class ProjectService {
     if (!preflight.head) {
       throw new Error(preflight.issue ?? "Repository is not ready for a task.");
     }
+    if (isInboxProject(preflight) && placement === "primary") {
+      throw new Error("Inbox tasks cannot use the project checkout.");
+    }
     if (placement === "primary") {
       this.assertCanCreatePrimaryTask(preflight, state);
     } else if (!preflight.canCreateTask) {
@@ -420,14 +429,7 @@ export class ProjectService {
       issue: null,
     };
 
-    state.repos[preflight.repoId] = {
-      id: preflight.repoId,
-      repoRoot: preflight.repoRoot,
-      name: preflight.name,
-      createdAt: state.repos[preflight.repoId]?.createdAt ?? now,
-      updatedAt: now,
-      lastPreflight: preflight,
-    };
+    state.repos[preflight.repoId] = this.projectRecordFromPreflight(preflight, state.repos[preflight.repoId], now);
     state.tasks[task.id] = task;
     await this.saveState(state);
     return task;
@@ -1337,18 +1339,22 @@ export class ProjectService {
     const ctx = inspectCtx(resolvedRoot);
     const dirty = dirtySummary.length > 0;
     const hasCommit = Boolean(head);
+    const inbox = await this.isInboxRepoRoot(resolvedRoot);
     const issue = !hasCommit
       ? "Repository must have at least one commit before creating a task."
-      : dirty
-        ? "Primary checkout is dirty. Commit, stash, or discard changes before creating a task."
-        : ctx.status === "needs_attention"
-          ? ctx.summary
-          : null;
+      : inbox
+        ? null
+        : dirty
+          ? "Primary checkout is dirty. Commit, stash, or discard changes before creating a task."
+          : ctx.status === "needs_attention"
+            ? ctx.summary
+            : null;
 
     return {
       repoId: repoIdForRoot(resolvedRoot),
       repoRoot: resolvedRoot,
-      name: path.basename(resolvedRoot) || "repository",
+      name: inbox ? "Inbox" : path.basename(resolvedRoot) || "repository",
+      kind: inbox ? "inbox" : "repo",
       branch,
       head,
       hasCommit,
@@ -1356,7 +1362,7 @@ export class ProjectService {
       dirtySummary,
       ctxStatus: ctx.status,
       ctxSummary: ctx.summary,
-      canCreateTask: hasCommit && !dirty && ctx.status !== "needs_attention",
+      canCreateTask: hasCommit && (inbox || (!dirty && ctx.status !== "needs_attention")),
       issue,
       checkedAt: this.isoNow(),
     };
@@ -1486,6 +1492,70 @@ export class ProjectService {
 
   private isoNow(): string {
     return this.now().toISOString();
+  }
+
+  private inboxRoot(): string {
+    return path.join(this.stateRoot, "inbox");
+  }
+
+  private async isInboxRepoRoot(repoRoot: string): Promise<boolean> {
+    const [left, right] = await Promise.all([
+      fs.promises.realpath(repoRoot).catch(() => path.resolve(repoRoot)),
+      fs.promises.realpath(this.inboxRoot()).catch(() => path.resolve(this.inboxRoot())),
+    ]);
+    return left === right;
+  }
+
+  private projectKind(repo: ProjectRecord): ProjectKind {
+    return repo.kind === "inbox" || repo.lastPreflight.kind === "inbox" ? "inbox" : "repo";
+  }
+
+  private toSavedProject(repo: ProjectRecord): SavedProject {
+    const kind = this.projectKind(repo);
+    return {
+      ...repo.lastPreflight,
+      name: kind === "inbox" ? "Inbox" : repo.lastPreflight.name,
+      kind,
+      updatedAt: repo.updatedAt,
+    };
+  }
+
+  private projectRecordFromPreflight(preflight: ProjectPreflight, existing: ProjectRecord | undefined, updatedAt: string): ProjectRecord {
+    const kind: ProjectKind = preflight.kind === "inbox" ? "inbox" : "repo";
+    const name = kind === "inbox" ? "Inbox" : preflight.name;
+    return {
+      id: preflight.repoId,
+      repoRoot: preflight.repoRoot,
+      name,
+      kind,
+      createdAt: existing?.createdAt ?? updatedAt,
+      updatedAt,
+      lastPreflight: { ...preflight, name, kind },
+    };
+  }
+
+  private async prepareInboxRepo(): Promise<string> {
+    const inboxRoot = this.inboxRoot();
+    await mkdir(inboxRoot, { recursive: true });
+    const resolvedInbox = await fs.promises.realpath(inboxRoot).catch(() => path.resolve(inboxRoot));
+    const toplevel = await git(inboxRoot, ["rev-parse", "--show-toplevel"])
+      .then((value) => fs.promises.realpath(value.trim()).catch(() => path.resolve(value.trim())))
+      .catch(() => null);
+    if (!toplevel || toplevel !== resolvedInbox) await git(inboxRoot, ["init"]);
+    const head = await git(inboxRoot, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => null);
+    if (!head) {
+      await writeFile(path.join(inboxRoot, "README.md"), "# Inbox\n\nScratch workspace for tasks that do not belong to a project.\n");
+      await git(inboxRoot, ["add", "README.md"]);
+      await git(inboxRoot, [
+        "-c", "commit.gpgsign=false",
+        "-c", "user.name=ctx",
+        "-c", "user.email=ctx@example.invalid",
+        "commit",
+        "-m",
+        "Initialize inbox",
+      ]);
+    }
+    return resolveGitRoot(inboxRoot);
   }
 
   private async recordCandidateDrafts(

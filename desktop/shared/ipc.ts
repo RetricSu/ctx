@@ -390,10 +390,13 @@ export interface RuntimeSelection {
   target: RuntimeTarget | null;
 }
 
+export type ProjectKind = "inbox" | "repo";
+
 export interface ProjectPreflight {
   repoId: string;
   repoRoot: string;
   name: string;
+  kind?: ProjectKind;
   branch: string | null;
   head: string | null;
   hasCommit: boolean;
@@ -406,6 +409,10 @@ export interface ProjectPreflight {
   checkedAt: string;
 }
 
+export function isInboxProject(project: { kind?: ProjectKind | null }): boolean {
+  return project.kind === "inbox";
+}
+
 export interface ProjectSelectionResult {
   cancelled: boolean;
   project: ProjectPreflight | null;
@@ -413,6 +420,7 @@ export interface ProjectSelectionResult {
 
 export interface SavedProject extends ProjectPreflight {
   updatedAt: string;
+  kind: ProjectKind;
 }
 
 export interface TaskConversationState {

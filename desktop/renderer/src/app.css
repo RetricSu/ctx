@@ -1915,7 +1915,8 @@ button.project-row {
   overflow-wrap: anywhere;
 }
 
-.empty-project-view p {
+.empty-project-view p,
+.project-home > p {
   margin: 10px 0 22px;
   color: var(--text-muted);
 }
