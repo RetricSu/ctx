@@ -31,8 +31,12 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(sidebarSource, /Projects/);
   assert.match(sidebarSource, /Open \$\{project\.name\} in Finder/);
   assert.match(sidebarSource, /Remove from sidebar/);
+  assert.match(sidebarSource, /New task on/);
+  assert.match(sidebarSource, /onNewPrimaryTask/);
   assert.match(appSource, /api\.revealProject\(repoId\)/);
   assert.match(appSource, /api\.removeProject\(repoId\)/);
+  assert.match(appSource, /placement: pendingPrimaryTask \? "primary" : "isolated"/);
+  assert.match(appSource, /New task on \$\{/);
 });
 
 test("the ctx brand mark replaces the generic brain icon throughout the shell", () => {

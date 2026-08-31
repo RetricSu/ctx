@@ -68,6 +68,12 @@ test("project row actions reveal and remove through validated IPC", () => {
   assert.match(ipcSource, /projectService\.removeProject\(repoId\)/);
 });
 
+test("task placement is validated in main", () => {
+  assert.match(ipcSource, /function assertTaskPlacement/);
+  assert.match(ipcSource, /placement must be isolated or primary/);
+  assert.match(ipcSource, /const placement = assertTaskPlacement\(input\.placement\)/);
+});
+
 test("Agent roster writes use explicit validated IPC without renderer authority fields", () => {
   assert.match(ipcSource, /return agentService\.createAgent\(assertCreateAgentInput\(input\)\)/);
   assert.match(ipcSource, /return agentService\.updateAgent\(assertUpdateAgentInput\(input\)\)/);

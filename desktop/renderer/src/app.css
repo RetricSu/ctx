@@ -376,6 +376,23 @@ button.project-row {
   color: var(--text-primary);
 }
 
+.project-menu-panel button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.project-menu-panel button:disabled:hover {
+  background: transparent;
+  color: #4a4b4d;
+}
+
+.project-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+
 .project-row:hover,
 .project-row.is-selected {
   background: var(--surface-selected);

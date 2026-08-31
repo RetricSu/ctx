@@ -303,6 +303,7 @@ export type TaskStatus =
   | "abandoned";
 export type CtxInitState = "not_needed" | "pending" | "initialized";
 export type TaskAccessMode = "ask" | "auto" | "full";
+export type TaskPlacement = "isolated" | "primary";
 
 export type AgentStatus = "active" | "archived";
 export type AgentWorkspaceMode = "read_only" | "read_write";
@@ -401,6 +402,7 @@ export interface ProjectPreflight {
   ctxStatus: CtxStatus;
   ctxSummary: string;
   canCreateTask: boolean;
+  defaultBranch: string | null;
   issue: string | null;
   checkedAt: string;
 }
@@ -448,11 +450,28 @@ export interface TaskRecord {
   branchName: string;
   baseHead: string;
   worktreePath: string;
+  placement?: TaskPlacement;
   createdAt: string;
   updatedAt: string;
   issue: string | null;
   conversation?: TaskConversationState | null;
   conversationOutbox?: TaskConversationOutboxMessage[];
+}
+
+export function taskOccupiesPrimaryCheckout(task: {
+  placement?: TaskPlacement;
+  status: TaskStatus;
+}): boolean {
+  return task.placement === "primary" && task.status !== "accepted" && task.status !== "abandoned";
+}
+
+export function resolvedDefaultBranch(project: {
+  branch: string | null;
+  defaultBranch?: string | null;
+}): string | null {
+  if (project.defaultBranch) return project.defaultBranch;
+  if (project.branch === "main" || project.branch === "master") return project.branch;
+  return null;
 }
 
 export interface CreateTaskInput {
@@ -462,6 +481,7 @@ export interface CreateTaskInput {
   runtimeTarget?: RuntimeTarget;
   accessMode?: TaskAccessMode;
   ownerAgentId?: string;
+  placement?: TaskPlacement;
 }
 
 export interface SetTaskTitleInput {

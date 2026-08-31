@@ -54,6 +54,12 @@ function makeRepo(prefix = "ctx-desktop-repo-"): string {
   return repo;
 }
 
+function makeMainRepo(prefix = "ctx-desktop-main-repo-"): string {
+  const repo = makeRepo(prefix);
+  git(repo, "branch", "-M", "main");
+  return repo;
+}
+
 function makeService(
   stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-")),
   options: Pick<ProjectServiceOptions, "candidateGenerator" | "checkTimeoutMs"> = {},
@@ -186,6 +192,96 @@ test("blocks task creation when the primary checkout is dirty", async () => {
   );
 });
 
+test("creates a primary-checkout task on the default branch without a worktree", async () => {
+  const repo = makeMainRepo();
+  writeFileSync(path.join(repo, "dirty.txt"), "dirty\n");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const primaryStatusBefore = gitStatus(repo);
+
+  assert.equal(preflight.dirty, true);
+  assert.equal(preflight.canCreateTask, false);
+  assert.equal(preflight.defaultBranch, "main");
+  assert.equal(preflight.branch, "main");
+
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Work on main",
+    placement: "primary",
+  });
+
+  assert.equal(task.placement, "primary");
+  assert.equal(task.branchName, "main");
+  assert.equal(task.worktreePath, preflight.repoRoot);
+  assert.equal(task.baseHead, preflight.head);
+  assert.doesNotMatch(git(repo, "worktree", "list"), /ctx\/task/);
+  assert.equal(git(repo, "branch", "--list", "ctx/task-id1").trim(), "");
+  assert.equal(gitStatus(repo), primaryStatusBefore);
+});
+
+test("refuses a primary-checkout task when HEAD is not the default branch", async () => {
+  const repo = makeMainRepo();
+  git(repo, "checkout", "-b", "feature");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  assert.equal(preflight.defaultBranch, "main");
+  assert.equal(preflight.branch, "feature");
+  await assert.rejects(
+    () => service.createTask({ repoId: preflight.repoId, title: "On feature", placement: "primary" }),
+    /Check out main/i,
+  );
+});
+
+test("creates a primary-checkout task on a sole local branch that is not main or master", async () => {
+  const repo = makeRepo();
+  git(repo, "branch", "-M", "trunk");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  assert.equal(preflight.defaultBranch, "trunk");
+  assert.equal(preflight.branch, "trunk");
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Work on trunk",
+    placement: "primary",
+  });
+  assert.equal(task.placement, "primary");
+  assert.equal(task.branchName, "trunk");
+  assert.equal(task.worktreePath, preflight.repoRoot);
+});
+
+test("does not guess a default branch when several local branches exist without a remote", async () => {
+  const repo = makeRepo();
+  git(repo, "branch", "-M", "trunk");
+  git(repo, "checkout", "-b", "feature");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  assert.equal(preflight.defaultBranch, null);
+  assert.equal(preflight.branch, "feature");
+  await assert.rejects(
+    () => service.createTask({ repoId: preflight.repoId, title: "On feature", placement: "primary" }),
+    /Could not detect the default branch/i,
+  );
+});
+
+test("only one live task may occupy the primary checkout", async () => {
+  const repo = makeMainRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const first = await service.createTask({
+    repoId: preflight.repoId,
+    title: "First on main",
+    placement: "primary",
+  });
+  assert.equal(first.placement, "primary");
+  await assert.rejects(
+    () => service.createTask({ repoId: preflight.repoId, title: "Second on main", placement: "primary" }),
+    /already using this checkout/i,
+  );
+});
+
 test("creates an app-local worktree from the exact primary HEAD", async () => {
   const repo = makeRepo("ctx desktop repo with spaces ");
   const service = makeService();
@@ -200,6 +296,7 @@ test("creates an app-local worktree from the exact primary HEAD", async () => {
 
   assert.equal(task.baseHead, preflight.head);
   assert.equal(task.branchName, "ctx/task-id1");
+  assert.equal(task.placement, "isolated");
   assert.equal(task.status, "ready_to_run");
   assert.equal(task.ctxInit, "pending");
   assert.equal(fs.existsSync(path.join(task.worktreePath, ".ctx")), false);
