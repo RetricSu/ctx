@@ -2810,9 +2810,7 @@ button.project-row {
 }
 
 .message-attachment.has-preview {
-  display: grid;
   width: 88px;
-  gap: 4px;
 }
 
 .message-attachment-preview {
@@ -2846,14 +2844,7 @@ button.project-row {
   white-space: nowrap;
 }
 
-.message-attachment figcaption {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #85878a;
-  font-size: 10px;
-}
+
 
 .message-avatar {
   display: inline-grid;

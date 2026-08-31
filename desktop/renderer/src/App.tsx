@@ -2643,15 +2643,12 @@ function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): Reac
   return (
     <figure className={`message-attachment${previewUrl && !failed ? " has-preview" : ""}`}>
       {previewUrl && !failed ? (
-        <>
-          <ImagePreview
-            className="message-attachment-preview"
-            src={previewUrl}
-            name={attachment.name}
-            onError={() => setFailed(true)}
-          />
-          <figcaption title={attachment.name}>{attachment.name}</figcaption>
-        </>
+        <ImagePreview
+          className="message-attachment-preview"
+          src={previewUrl}
+          name={attachment.name}
+          onError={() => setFailed(true)}
+        />
       ) : (
         <span className="message-attachment-fallback" title={attachment.name}>
           <ImageIcon size={15} />
