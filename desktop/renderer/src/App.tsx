@@ -1019,11 +1019,10 @@ export function App(): ReactElement {
   const sendSideReviewToMain = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || !sideReviewRun) return;
-    const findings = stripContinuityCandidates(selectedSideTimeline
-      .flatMap((item) => item.kind === "run" && item.event.kind === "text" ? [item.event.text] : [])
-      .join("")).trim();
+    const report = [...selectedSideTimeline].reverse().find((item) => item.kind === "run" && item.event.kind === "side-review-report");
+    const findings = report?.kind === "run" && report.event.kind === "side-review-report" ? report.event.report.trim() : "";
     if (!findings) {
-      setNotice("The side review has no findings to send yet.");
+      setNotice("The side review has no report to send yet.");
       return;
     }
     setBusyAction("send-side-review");

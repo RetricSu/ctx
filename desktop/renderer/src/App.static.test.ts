@@ -12,6 +12,7 @@ const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sideba
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
 const workflowManagerSource = readFileSync(path.join(rendererRoot, "components", "WorkflowManager.tsx"), "utf8");
 const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
+const sideReviewDrawerSource = readFileSync(path.join(rendererRoot, "components", "SideReviewDrawer.tsx"), "utf8");
 const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
@@ -112,6 +113,8 @@ test("task Agent actions distinguish side review from a new-task handoff", () =>
   assert.match(appSource, /api\.startSideReview/);
   assert.match(appSource, /api\.createHandoffTask/);
   assert.match(appSource, /Side review by/);
+  assert.match(appSource, /side-review-report/);
+  assert.match(sideReviewDrawerSource, /Review report/);
 });
 
 test("a handoff task shows the compact deliverables in its first message", () => {

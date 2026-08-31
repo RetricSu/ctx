@@ -17,6 +17,7 @@ import { RunEventStore } from "./run-event-store.js";
 class FakeOpenCodeRun {
   starts: StartOptions[] = [];
   prompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef }> = [];
+  structuredPrompts: Array<{ sessionId: string; prompt: string; schema: Record<string, unknown>; system?: string; model?: OpenCodeModelRef }> = [];
   replies: Array<{ requestId: string; reply: string }> = [];
   questionReplies: Array<{ requestId: string; answers: Record<string, string[]>; reject: boolean }> = [];
   steers: Array<{ sessionId: string; prompt: string }> = [];
@@ -52,6 +53,17 @@ class FakeOpenCodeRun {
       throw new Error(`Prompt refused for ${sessionId}.`);
     }
     this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+  }
+
+  async promptStructured(
+    sessionId: string,
+    prompt: string,
+    schema: Record<string, unknown>,
+    system?: string,
+    model?: OpenCodeModelRef,
+  ): Promise<unknown> {
+    this.structuredPrompts.push({ sessionId, prompt, schema, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+    return { report: "## Findings\n\n- [warning] Review report finding with evidence." };
   }
 
   async respondPermission(_sessionId: string, requestId: string, reply: "once" | "reject"): Promise<boolean> {
@@ -487,7 +499,13 @@ test("side review stays read-only, keeps ownership, and attaches the snapshot", 
   assert.match(reviewer.prompts[0]?.prompt ?? "", /Is this change safe\?/);
   assert.match(reviewer.prompts[0]?.prompt ?? "", /consultation\.ts/);
   assert.ok(reviewer.prompts[0]?.prompt.includes(run.inputFingerprint));
-  await runService.stopTask(task.id);
+  reviewer.emit({ kind: "text", sessionId: "session-run", text: "Looks mostly safe.", delta: "Looks mostly safe." });
+  reviewer.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => reviewer.structuredPrompts.length === 1);
+  assert.match(reviewer.structuredPrompts[0]?.prompt ?? "", /side review report/i);
+  const events = await runService.listRunEvents(run.id);
+  const report = events.find((event) => event.kind === "side-review-report");
+  assert.equal(report?.payload.report, "## Findings\n\n- [warning] Review report finding with evidence.");
 });
 
 test("built-in protected workflow advances Builder, Reviewer, checks, QA, then waits for explicit delivery acceptance", async () => {

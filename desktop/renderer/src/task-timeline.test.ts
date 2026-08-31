@@ -133,6 +133,22 @@ test("task timeline hydrates question events and follow-up source", () => {
   assert.equal(timeline[1]?.kind === "run" && timeline[1].event.kind === "followup" ? timeline[1].event.source : null, "initial");
 });
 
+test("task timeline hydrates side review report events", () => {
+  const timeline = appendRunEventRecords([], [{
+    id: "event-report",
+    runId: "run-1",
+    taskId: "task-1",
+    kind: "side-review-report",
+    payload: { report: "## Findings\n\n- [warning] Evidence." },
+    createdAt: "2026-08-28T00:00:00.000Z",
+  }]);
+
+  assert.equal(timeline.length, 1);
+  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.kind === "side-review-report"
+    ? timeline[0].event.report
+    : null, "## Findings\n\n- [warning] Evidence.");
+});
+
 test("task timeline hydrates retained run events into conversation order", () => {
   const timeline = appendRunEventRecords([], [
     persistedText("event-1", "run-1", "task-1", "Hello"),

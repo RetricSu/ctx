@@ -1436,11 +1436,11 @@ button.project-row {
 }
 
 .side-review-thread .thread-message.role-user {
-  padding-left: 8%;
+  padding-left: 0;
 }
 
 .side-review-thread .thread-message.role-user .message-body {
-  max-width: min(88%, 360px);
+  max-width: 100%;
 }
 
 .side-review-thread .message-avatar {
@@ -1449,7 +1449,31 @@ button.project-row {
 }
 
 .side-review-thread .message-body {
+  width: 100%;
   font-size: 12px;
+}
+
+.side-review-thread .message-body > p,
+.side-review-thread .message-body > small,
+.side-review-thread .markdown-body {
+  max-width: none;
+}
+
+.side-review-report {
+  display: grid;
+  gap: 8px;
+  border: 1px solid rgba(38, 131, 93, 0.16);
+  border-radius: 8px;
+  padding: 10px;
+  background: rgba(38, 131, 93, 0.055);
+}
+
+.side-review-report > small {
+  margin: 0;
+  color: var(--success);
+  font-size: 10px;
+  font-weight: 650;
+  text-transform: uppercase;
 }
 
 .side-review-progress {

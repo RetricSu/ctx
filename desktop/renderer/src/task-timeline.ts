@@ -200,6 +200,9 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
       ...(payload.rejected === true ? { rejected: true } : {}),
     };
   }
+  if (record.kind === "side-review-report" && typeof payload.report === "string") {
+    return { ...base, kind: "side-review-report", report: payload.report };
+  }
   if (record.kind === "error" && typeof payload.message === "string") {
     return { ...base, kind: "error", sessionId: typeof payload.sessionId === "string" ? payload.sessionId : null, message: payload.message };
   }

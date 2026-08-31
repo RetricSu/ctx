@@ -633,7 +633,7 @@ export interface RunEventRecord {
   id: string;
   runId: string;
   taskId: string;
-  kind: "status" | "task-renamed" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "error" | "terminal";
+  kind: "status" | "task-renamed" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "side-review-report" | "error" | "terminal";
   payload: Record<string, unknown>;
   createdAt: string;
 }
@@ -900,6 +900,7 @@ export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
   | { kind: "question"; request: TaskQuestionRequest }
   | { kind: "question-replied"; sessionId: string; requestId: string; answers: Record<string, string[]>; rejected?: boolean }
+  | { kind: "side-review-report"; report: string }
   | { kind: "idle"; sessionId: string }
   | { kind: "delivery-review"; review: DeliveryReview }
   | { kind: "error"; sessionId: string | null; message: string }

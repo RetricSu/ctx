@@ -173,6 +173,16 @@ function renderSideTimeline(props: SideReviewDrawerProps): ReactElement[] {
         </ThreadMessage>,
       );
     }
+    if (event.kind === "side-review-report") {
+      rendered.push(
+        <ThreadMessage role="assistant" key={item.id} copyText={event.report}>
+          <div className="side-review-report">
+            <small>Review report</small>
+            <MarkdownMessage text={event.report} />
+          </div>
+        </ThreadMessage>,
+      );
+    }
     if (event.kind === "error") {
       rendered.push(<ThreadMessage role="system" icon="warning" key={item.id}><p>{event.message}</p></ThreadMessage>);
     }

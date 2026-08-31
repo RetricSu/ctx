@@ -51,6 +51,7 @@ interface ActiveRun {
   workflowRunId: string | null;
   stepId: string | null;
   purpose: AgentRun["purpose"];
+  lane: AgentRun["lane"];
   sessionId: string | null;
   service: AgentRuntimeService;
   unsubscribe: () => void;
@@ -63,6 +64,7 @@ interface ActiveRun {
   idleHandling: boolean;
   sendingFollowup: boolean;
   handoffSummary: HandoffSummaryRequest | null;
+  suppressTextCapture: boolean;
 }
 
 interface HandoffSummaryRequest {
@@ -598,6 +600,7 @@ export class TaskRunService {
       workflowRunId: run.workflowRunId,
       stepId: run.stepId,
       purpose: run.purpose,
+      lane: run.lane,
       sessionId: null,
       service,
       unsubscribe: () => undefined,
@@ -610,6 +613,7 @@ export class TaskRunService {
       idleHandling: false,
       sendingFollowup: false,
       handoffSummary: null,
+      suppressTextCapture: false,
     };
     this.listenToService(active);
     this.setActive(active);
@@ -670,6 +674,7 @@ export class TaskRunService {
     const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, stepId: active.stepId };
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.suppressTextCapture) return;
       const text = event.delta ?? event.text;
       active.outputText = boundedAppend(active.outputText, text, 80_000);
       await this.recordAndEmit(active, { ...identity, kind: "text", sessionId: event.sessionId, text });
@@ -884,6 +889,10 @@ export class TaskRunService {
       return;
     }
     const outputFingerprint = hashText(`${currentFingerprint}\0${active.outputText}`);
+    if (active.lane === "side" && active.purpose === "review") {
+      const report = await this.requestSideReviewReport(active);
+      await this.recordAndEmit(active, { taskId: active.taskId, runId: active.runId, agentId: active.agentId, kind: "side-review-report", report });
+    }
     await this.completeAndReleaseActive(active, [], outputFingerprint);
     if (active.workflowRunId && active.stepId) {
       await this.workflowService.advanceWorkflowStep(active.workflowRunId, active.stepId);
@@ -911,6 +920,38 @@ export class TaskRunService {
     await active.service.stop().catch(() => undefined);
     active.unsubscribe();
     this.clearActive(active);
+  }
+
+  private async requestSideReviewReport(active: ActiveRun): Promise<string> {
+    if (!active.sessionId) throw new Error("The side review session is missing.");
+    const prompt = [
+      "Create the side review report that will be sent to the main Agent.",
+      "Return only the structured value requested by the application.",
+      "The report field must be Markdown and must include:",
+      "- Findings, ordered by severity",
+      "- Concrete file, command, or behavior evidence for each finding",
+      "- Open questions or residual risk, if any",
+      "- A short recommendation for the main Agent",
+      "Do not include transcript filler, greetings, or commentary about this formatting request.",
+    ].join("\n");
+    const schema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["report"],
+      properties: {
+        report: { type: "string", minLength: 1 },
+      },
+    };
+    active.suppressTextCapture = true;
+    try {
+      const value = await active.service.promptStructured(active.sessionId, prompt, schema, undefined, active.target.model ?? undefined);
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Side review report was not an object.");
+      const report = (value as Record<string, unknown>).report;
+      if (typeof report !== "string" || !report.trim()) throw new Error("Side review report was empty.");
+      return report.trim().slice(0, 20_000);
+    } finally {
+      active.suppressTextCapture = false;
+    }
   }
 
   private async advanceWorkflow(workflowRunId: string): Promise<void> {
@@ -1160,6 +1201,7 @@ export class TaskRunService {
       workflowRunId: run.workflowRunId,
       stepId: run.stepId,
       purpose: run.purpose,
+      lane: run.lane,
       sessionId: null,
       service,
       unsubscribe: () => undefined,
@@ -1172,6 +1214,7 @@ export class TaskRunService {
       idleHandling: false,
       sendingFollowup: false,
       handoffSummary: null,
+      suppressTextCapture: false,
     };
     this.listenToService(active);
     this.setActive(active);
@@ -1429,6 +1472,7 @@ function eventPayload(event: TaskRunEvent): Record<string, unknown> {
     answers: event.answers,
     rejected: event.rejected,
   };
+  if (event.kind === "side-review-report") return { report: event.report };
   if (event.kind === "error") return { sessionId: event.sessionId, message: event.message };
   return {};
 }
