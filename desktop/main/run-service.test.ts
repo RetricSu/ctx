@@ -449,6 +449,83 @@ test("TaskRunService does not start or review an abandoned task", async () => {
   assert.equal(fake.starts.length, 0);
 });
 
+test("TaskRunService abandons a failed task instead of requiring another retry", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Failed then abandoned", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "error", sessionId: "session-run", message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)" });
+  await waitForStatus(projectService, task.id, "needs_attention");
+
+  const abandoned = await runService.abandonTask(task.id);
+  assert.equal(abandoned.status, "abandoned");
+  assert.match(abandoned.issue ?? "", /abandoned by the user/i);
+  assert.equal((await runService.abandonTask(task.id)).status, "abandoned");
+
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.at(-1)?.status, "failed");
+  await assert.rejects(() => runService.runTask(task.id), /abandoned.*cannot be started again/i);
+  await assert.rejects(() => runService.retryAgentRun(runs.at(-1)!.id), /abandoned.*cannot be retried/i);
+  await assert.rejects(() => runService.sendFollowup({ taskId: task.id, message: "Keep going." }), /No active Agent session/i);
+});
+
+test("TaskRunService abandon stops an in-flight run without delivering", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Give up mid-run", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+  const abandoned = await runService.abandonTask(task.id);
+  assert.equal(abandoned.status, "abandoned");
+  assert.deepEqual(fake.aborts, ["session-run"]);
+  assert.equal(fake.stopped, true);
+  assert.equal((await runService.listTaskAgentRuns(task.id)).at(-1)?.status, "stopped");
+});
+
+test("TaskRunService abandon wins over an in-flight failure write", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new HoldNeedsAttention({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Abandon during failure", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "error", sessionId: "session-run", message: "unexpected status 503 Service Unavailable" });
+  await waitForCondition(() => projectService.enteredAttention);
+  const abandoned = await runService.abandonTask(task.id);
+  assert.equal(abandoned.status, "abandoned");
+  projectService.continueAttention();
+  await waitForCondition(() => projectService.attentionWrites >= 1);
+  assert.equal((await projectService.getTask(task.id)).status, "abandoned");
+  const bounced = await projectService.setTaskStatus(task.id, "needs_attention", "should not stick");
+  assert.equal(bounced.status, "abandoned");
+  const runs = await runService.listTaskAgentRuns(task.id);
+  await assert.rejects(() => runService.retryAgentRun(runs.at(-1)!.id), /abandoned.*cannot be retried/i);
+});
+
+test("TaskRunService does not abandon an accepted task", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Already delivered", checkCommand: "" });
+  await projectService.setTaskStatus(task.id, "accepted");
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => new FakeOpenCodeRun()));
+
+  await assert.rejects(() => runService.abandonTask(task.id), /accepted.*can no longer be abandoned/i);
+});
+
 test("TaskRunService can resume a needs_attention task after inspection", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
@@ -1241,6 +1318,28 @@ test("TaskRunService does not let idle overtake in-flight streamed text", async 
   ]);
   await waitForStatus(projectService, task.id, "delivery_review");
 });
+
+class HoldNeedsAttention extends ProjectService {
+  enteredAttention = false;
+  attentionWrites = 0;
+  private releaseAttention = (): void => undefined;
+  private readonly attentionHold = new Promise<void>((resolve) => {
+    this.releaseAttention = resolve;
+  });
+
+  override async setTaskStatus(taskId: string, status: TaskRecord["status"], issue: string | null = null): Promise<TaskRecord> {
+    if (status === "needs_attention") {
+      this.enteredAttention = true;
+      await this.attentionHold;
+      this.attentionWrites += 1;
+    }
+    return super.setTaskStatus(taskId, status, issue);
+  }
+
+  continueAttention(): void {
+    this.releaseAttention();
+  }
+}
 
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-run-repo-"));

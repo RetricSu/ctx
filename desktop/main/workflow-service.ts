@@ -393,6 +393,7 @@ export class WorkflowService {
         workflowRuns.push(structuredClone(updated));
       }
       for (const task of Object.values(state.tasks)) {
+        if (task.status === "accepted" || task.status === "abandoned") continue;
         const relevant = agentRuns.some((run) => run.taskId === task.id);
         if (relevant) state.tasks[task.id] = { ...task, status: "needs_attention", issue: "App restarted during an Agent Run. Inspect before retrying.", updatedAt: now };
       }

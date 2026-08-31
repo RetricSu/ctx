@@ -246,6 +246,9 @@ export class ProjectService {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if ((task.status === "accepted" || task.status === "abandoned") && status !== task.status) {
+      return { ...task };
+    }
     const updated: TaskRecord = {
       ...task,
       status,

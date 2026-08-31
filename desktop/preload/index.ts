@@ -103,6 +103,7 @@ const api: DesktopApi = Object.freeze({
   runTask: (input: TaskRunInput) => ipcRenderer.invoke(DESKTOP_IPC.runTask, input),
   sendTaskFollowup: (input: TaskFollowupInput) => ipcRenderer.invoke(DESKTOP_IPC.sendTaskFollowup, input),
   stopTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopTask, taskId),
+  abandonTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.abandonTask, taskId),
   respondTaskPermission: (input: TaskPermissionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskPermission, input),
   respondTaskQuestion: (input: TaskQuestionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskQuestion, input),
   onTaskEvent: (listener: (event: TaskRunEvent) => void) => {

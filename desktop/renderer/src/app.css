@@ -450,7 +450,8 @@ button.project-row {
   background: var(--warning);
 }
 
-.task-state.state-accepted {
+.task-state.state-accepted,
+.task-state.state-abandoned {
   background: #96989a;
 }
 
@@ -4187,8 +4188,39 @@ button.project-row {
 .run-response > summary::after { content: " +"; color: var(--text-muted); }
 .run-response[open] > summary::after { content: " −"; }
 .run-response pre { margin: 0; border-top: 1px solid var(--border-subtle); border-radius: 0 0 9px 9px; }
-.run-inspector-actions { display: flex; align-items: center; gap: 6px; }
+.run-failure-guidance {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.run-inspector-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .run-inspector-actions button { display: inline-flex; align-items: center; gap: 5px; }
+.run-inspector-actions .button-secondary,
+.run-inspector-actions .run-abandon-button {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+.abandon-confirm {
+  display: grid;
+  gap: 8px;
+  flex: 1 1 100%;
+}
+.abandon-confirm > p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.abandon-confirm > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.abandon-control .run-abandon-button,
+.delivery-control .run-abandon-button {
+  justify-content: center;
+}
 .run-inspector-actions .run-stop-button {
   width: 100%;
   justify-content: center;

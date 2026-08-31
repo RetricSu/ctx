@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { friendlyErrorMessage, parseMarkdownBlocks, parseMarkdownInline, parseToolSections, toolEventSubject } from "./Conversation.js";
+import { friendlyErrorMessage, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseToolSections, toolEventSubject } from "./Conversation.js";
 
 test("tool detail parsing removes empty duplicate input and retains structured todos", () => {
   const sections = parseToolSections(`Input
@@ -72,6 +72,16 @@ test("runtime JSON error payloads render as a readable message", () => {
   );
   assert.equal(friendlyErrorMessage('{"name":"MessageAbortedError"}'), "Message Aborted");
   assert.equal(friendlyErrorMessage("Agent runtime crashed."), "Agent runtime crashed.");
+});
+
+test("transport failures are classified separately from agent failures", () => {
+  assert.equal(
+    isTransportFailure("unexpected status 503 Service Unavailable: 分组 GPT 下模型 gpt-5.6-luna 无可用渠道 (distributor)"),
+    true,
+  );
+  assert.equal(isTransportFailure("Agent runtime crashed."), false);
+  assert.equal(isTransportFailure("Worktree changed while this read-only stage was running."), false);
+  assert.equal(isTransportFailure("bash command timed out"), false);
 });
 
 test("markdown parsing turns headings, emphasis, lists, and nested code into structure", () => {

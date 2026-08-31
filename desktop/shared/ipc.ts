@@ -76,6 +76,7 @@ export const DESKTOP_IPC = {
   runTask: "ctx-desktop:task:run",
   sendTaskFollowup: "ctx-desktop:task:follow-up",
   stopTask: "ctx-desktop:task:stop",
+  abandonTask: "ctx-desktop:task:abandon",
   respondTaskPermission: "ctx-desktop:task:respond-permission",
   respondTaskQuestion: "ctx-desktop:task:respond-question",
   taskEvent: "ctx-desktop:task:event",
@@ -252,6 +253,7 @@ export interface DesktopApi {
   runTask(input: TaskRunInput): Promise<TaskRunResult>;
   sendTaskFollowup(input: TaskFollowupInput): Promise<void>;
   stopTask(taskId: string): Promise<TaskRecord>;
+  abandonTask(taskId: string): Promise<TaskRecord>;
   respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
   respondTaskQuestion(input: TaskQuestionResponseInput): Promise<boolean>;
   onTaskEvent(listener: (event: TaskRunEvent) => void): () => void;

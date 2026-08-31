@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
   ArrowRightLeft,
+  Ban,
   Bot,
   Check,
   ChevronRight,
@@ -32,7 +33,7 @@ import type {
   WorkflowRun,
 } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
-import { ImpactCard } from "./Conversation.js";
+import { ImpactCard, isTransportFailure } from "./Conversation.js";
 import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
 
 interface AgentControlPanelProps {
@@ -56,6 +57,7 @@ interface AgentControlPanelProps {
   onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
+  onAbandon(): void;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
 }
@@ -82,7 +84,12 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const ownerName = props.agent?.name ?? "The current Agent";
   const sideRuns = props.runs.filter((run) => run.lane === "side");
   const latestSideRun = sideRuns.at(-1) ?? null;
+  const latestMainRun = props.runs.filter((run) => run.lane !== "side").at(-1) ?? null;
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
+  const failedExit = latestMainRun != null && isParkedRunStatus(latestMainRun.status);
+  const showLeaveTask = canAbandonTask(props.task.status)
+    && props.task.status !== "delivery_review"
+    && !failedExit;
 
   useEffect(() => {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(availableAgents[0]?.id ?? "");
@@ -101,7 +108,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const actionUnavailableCopy = props.task.status === "accepted"
     ? "This task is complete. Start a new task to involve another Agent."
     : props.task.status === "abandoned"
-      ? "This task is stopped. Start a new task to involve another Agent."
+      ? "This task is abandoned. Start a new task to involve another Agent."
       : !mainInactive
         ? "Agent actions become available when the current run is idle."
         : null;
@@ -242,7 +249,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                     <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
                     <span className="agent-action-copy">
                       <strong>Hand off</strong>
-                      <small>Open a new task chat with a compressed handoff.</small>
+                      <small>Opens a new task. This one stays open until you retry or abandon it.</small>
                     </span>
                     <ChevronRight className="agent-action-chevron" size={15} />
                   </button>
@@ -292,6 +299,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             canResolve={props.canResolveDelivery}
             onVerifyImpact={props.onVerifyImpact}
             onFinish={props.onFinish}
+            onAbandon={props.onAbandon}
           />
         ) : null}
 
@@ -300,10 +308,23 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           runs={props.runs.filter((run) => run.lane !== "side")}
           reviewEndAt={props.deliveryReview?.createdAt ?? null}
           busy={props.busy}
+          terminalTask={["accepted", "abandoned"].includes(props.task.status)}
           onGate={props.onGate}
           onRetry={props.onRetry}
           onStop={props.onStop}
+          onAbandon={props.onAbandon}
         />
+        {showLeaveTask ? (
+          <section className="agent-control-section abandon-control">
+            <header>
+              <span className="agent-control-section-title">
+                <strong>Leave this task</strong>
+                <small>Stop without delivering. The worktree stays as-is.</small>
+              </span>
+            </header>
+            <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
+          </section>
+        ) : null}
       </section>
     </details>
   );
@@ -316,14 +337,22 @@ function DeliveryControl(props: {
   canResolve: boolean;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
+  onAbandon(): void;
 }): ReactElement {
   if (props.task.status === "accepted") {
     return <section className="agent-control-section delivery-control is-complete"><header><span className="agent-control-section-title"><strong><CircleCheck size={15} /> Task complete</strong><small>The worktree remains available locally.</small></span></header></section>;
   }
   if (props.task.status === "abandoned") {
-    return <section className="agent-control-section delivery-control is-stopped"><header><span className="agent-control-section-title"><strong><ShieldAlert size={15} /> Task stopped</strong><small>The worktree was left untouched.</small></span></header></section>;
+    return <section className="agent-control-section delivery-control is-stopped"><header><span className="agent-control-section-title"><strong><ShieldAlert size={15} /> Task abandoned</strong><small>The worktree was left untouched.</small></span></header></section>;
   }
-  if (!props.review) return <section className="agent-control-section delivery-control"><header><span className="agent-control-section-title"><strong>Delivery review</strong><small>Preparing a change and Context check…</small></span></header></section>;
+  if (!props.review) {
+    return (
+      <section className="agent-control-section delivery-control">
+        <header><span className="agent-control-section-title"><strong>Delivery review</strong><small>Preparing a change and Context check…</small></span></header>
+        <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
+      </section>
+    );
+  }
   const noChanges = props.review.changedFiles.length === 0 && props.review.impacts.length === 0;
   return (
     <section className="agent-control-section delivery-control">
@@ -354,6 +383,7 @@ function DeliveryControl(props: {
         <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>Accept delivery</button>
         <small>{props.review.canAccept ? "This is the final human confirmation." : "Resolve blocking Context impacts or send a follow-up first."}</small>
       </div>
+      <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
     </section>
   );
 }
@@ -363,9 +393,11 @@ function RunHistory(props: {
   runs: AgentRun[];
   reviewEndAt: string | null;
   busy: boolean;
+  terminalTask: boolean;
   onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
+  onAbandon(): void;
 }): ReactElement {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const selectedRun = props.runs.find((run) => run.id === selectedRunId) ?? props.runs.at(-1) ?? null;
@@ -428,9 +460,11 @@ function RunHistory(props: {
             );
           })()}
           {selectedRun.issue ? <p className="agent-form-issue">{selectedRun.issue}</p> : null}
+          {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <p className="run-failure-guidance">{failedRunGuidance(selectedRun.issue)}</p> : null}
           <div className="run-inspector-actions">
-            {["failed", "stopped", "stale", "needs_attention"].includes(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed") ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
-            {["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(selectedRun.status) ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this attempt and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
+            {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
+            {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <AbandonTaskControl key={selectedRun.id} busy={props.busy} onAbandon={props.onAbandon} /> : null}
+            {!props.terminalTask && ["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(selectedRun.status) ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this attempt and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
           </div>
         </div>
       ) : null}
@@ -444,7 +478,7 @@ function RunHistory(props: {
 function taskStatusPresentation(status: TaskRecord["status"]): { label: string; tone: "idle" | "working" | "attention" | "complete" } {
   if (["running", "checking"].includes(status)) return { label: status === "checking" ? "Checking" : "Working", tone: "working" };
   if (["needs_permission", "needs_input", "needs_attention", "delivery_review"].includes(status)) return { label: status === "delivery_review" ? "Ready to finish" : status === "needs_input" ? "Waiting for your answer" : "Needs attention", tone: "attention" };
-  if (["accepted", "abandoned"].includes(status)) return { label: status === "accepted" ? "Finished" : "Stopped", tone: "complete" };
+  if (["accepted", "abandoned"].includes(status)) return { label: status === "accepted" ? "Finished" : "Abandoned", tone: "complete" };
   return { label: "Ready", tone: "idle" };
 }
 
@@ -480,4 +514,46 @@ function runDurationText(run: AgentRun, reviewEndAt: string | null): string | nu
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
   return minutes ? `${minutes}m${remainder ? ` ${remainder}s` : ""}` : `${remainder}s`;
+}
+
+function canAbandonTask(status: TaskRecord["status"]): boolean {
+  return status !== "accepted" && status !== "abandoned";
+}
+
+function isParkedRunStatus(status: AgentRunStatus): boolean {
+  return ["failed", "stopped", "stale", "needs_attention"].includes(status);
+}
+
+function failedRunGuidance(issue: string | null): string {
+  if (issue && isTransportFailure(issue)) {
+    return "This looks like a provider or channel failure. Retry, switch the model in the composer, or abandon the task.";
+  }
+  return "This attempt failed. Send a follow-up, retry, or abandon the task.";
+}
+
+function AbandonTaskControl(props: { busy: boolean; onAbandon(): void }): ReactElement {
+  const [confirming, setConfirming] = useState(false);
+  if (!confirming) {
+    return (
+      <button
+        className="button-quiet is-danger run-abandon-button"
+        type="button"
+        title="Stop this task without delivering"
+        disabled={props.busy}
+        onClick={() => setConfirming(true)}
+      >
+        <Ban size={14} />
+        Abandon task
+      </button>
+    );
+  }
+  return (
+    <div className="abandon-confirm">
+      <p>Stop this task without delivering. The worktree stays as-is. You cannot restart it.</p>
+      <div>
+        <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={props.onAbandon}>Confirm abandon</button>
+        <button className="button-quiet" type="button" disabled={props.busy} onClick={() => setConfirming(false)}>Keep task</button>
+      </div>
+    </div>
+  );
 }

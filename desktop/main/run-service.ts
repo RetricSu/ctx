@@ -259,6 +259,10 @@ export class TaskRunService {
   async retryAgentRun(runId: string): Promise<AgentRun> {
     const previous = await this.workflowService.getAgentRun(runId);
     if (this.activeRun(previous.taskId)) throw new Error("Stop or finish the active Agent Run before retrying.");
+    const task = await this.projectService.getTask(previous.taskId);
+    if (task.status === "accepted" || task.status === "abandoned") {
+      throw new Error(`Task is ${task.status} and cannot be retried.`);
+    }
     if (!["failed", "stopped", "stale", "needs_attention", "completed"].includes(previous.status)) {
       throw new Error(`Agent Run ${runId} is ${previous.status} and cannot be retried.`);
     }
@@ -551,8 +555,43 @@ export class TaskRunService {
     return receipt;
   }
 
+  async abandonTask(taskId: string): Promise<TaskRecord> {
+    const current = await this.projectService.getTask(taskId);
+    if (current.status === "abandoned") return current;
+    if (current.status === "accepted") throw new Error("Task is accepted and can no longer be abandoned.");
+
+    const active = this.activeRun(taskId);
+    if (active) await this.haltActive(active, "Task was abandoned by the user.");
+
+    const abandoned = await this.projectService.setTaskStatus(
+      taskId,
+      "abandoned",
+      "Task was abandoned by the user.",
+    );
+
+    const workflow = await this.workflowService.getTaskWorkflowRun(taskId);
+    if (workflow && workflow.status !== "completed" && workflow.status !== "cancelled") {
+      await this.workflowService.setWorkflowStatus(workflow.id, "cancelled", "Task was abandoned by the user.");
+    }
+
+    const runs = await this.workflowService.listTaskAgentRuns(taskId);
+    const latest = runs.filter((run) => run.lane !== "side").at(-1) ?? runs.at(-1);
+    const message = abandoned.issue ?? "Task was abandoned by the user.";
+    if (latest) await this.emitStatusEvent(taskId, latest.id, latest.agent.agentId, "abandoned", message);
+    else this.emit({ taskId, kind: "status", status: "abandoned", message });
+    return abandoned;
+  }
+
   async stopTask(taskId: string): Promise<TaskRecord> {
     const active = this.requireActive(taskId);
+    await this.haltActive(active, "Agent Run was stopped by the user.");
+    if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", "Agent Run was stopped by the user.");
+    const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "Agent session was stopped by the user.");
+    await this.recordAndEmit(active, { taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
+    return task;
+  }
+
+  private async haltActive(active: ActiveRun, issue: string): Promise<void> {
     active.stopping = true;
     active.checkAbort?.abort();
     await this.drainPendingFollowups(active);
@@ -560,11 +599,11 @@ export class TaskRunService {
     await active.service.stop();
     active.unsubscribe();
     this.clearActive(active);
-    await this.workflowService.updateAgentRun(active.runId, { status: "stopped", completedAt: new Date().toISOString(), issue: "Agent Run was stopped by the user." });
-    if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", "Agent Run was stopped by the user.");
-    const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "Agent session was stopped by the user.");
-    await this.recordAndEmit(active, { taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
-    return task;
+    await this.workflowService.updateAgentRun(active.runId, {
+      status: "stopped",
+      completedAt: new Date().toISOString(),
+      issue,
+    });
   }
 
   async recoverAfterRestart(): Promise<void> {
@@ -803,11 +842,16 @@ export class TaskRunService {
   }
 
   private async completeLegacyImplementationIdle(active: ActiveRun): Promise<void> {
+    if (!this.isCurrentActive(active) || active.stopping) return;
     await this.workflowService.updateAgentRun(active.runId, { status: "checking" });
+    if (!this.isCurrentActive(active) || active.stopping) return;
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "checking", message: "Agent is idle. Summarizing changes and checking Context." });
+    if (!this.isCurrentActive(active) || active.stopping) return;
     const review = await this.reviewActiveRun(active);
+    if (!this.isCurrentActive(active) || active.stopping) return;
     const outputFingerprint = hashText(`${review.worktreeFingerprint}\0${active.outputText}`);
     await this.workflowService.updateAgentRun(active.runId, { status: "idle", outputFingerprint, outputArtifactIds: [review.id] });
+    if (!this.isCurrentActive(active) || active.stopping) return;
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "delivery-review", review });
     await this.recordAndEmit(active, {
       taskId: active.taskId,
@@ -986,6 +1030,8 @@ export class TaskRunService {
         const workflow = await this.workflowService.getWorkflowRun(workflowRunId);
         if (this.activeRun(workflow.taskId)) return;
         if (!["pending", "running"].includes(workflow.status)) return;
+        const task = await this.projectService.getTask(workflow.taskId);
+        if (task.status === "accepted" || task.status === "abandoned") return;
         const step = workflow.definitionSnapshot.steps[workflow.currentStepIndex];
         if (!step) {
           await this.workflowService.setWorkflowStatus(workflow.id, "completed");
@@ -1449,15 +1495,27 @@ export class TaskRunService {
     active.stopping = true;
     const message = errorMessage(error);
     await this.drainPendingFollowups(active).catch(() => undefined);
+    if (!this.isCurrentActive(active)) return;
     await this.workflowService.updateAgentRun(active.runId, { status: "failed", completedAt: new Date().toISOString(), issue: message }).catch(() => undefined);
     if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", message).catch(() => undefined);
     // Do not expose a resumable task status while the failed runtime is still
     // registered as active. A follow-up sent in that window would otherwise be
     // queued onto the session that releaseActive() is about to discard.
     await this.releaseActive(active);
+    if (await this.taskIsTerminal(active.taskId)) return;
     await this.projectService.setTaskStatus(active.taskId, "needs_attention", message).catch(() => undefined);
+    if (await this.taskIsTerminal(active.taskId)) return;
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "needs_attention", message });
+  }
+
+  private async taskIsTerminal(taskId: string): Promise<boolean> {
+    try {
+      const task = await this.projectService.getTask(taskId);
+      return task.status === "accepted" || task.status === "abandoned";
+    } catch {
+      return false;
+    }
   }
 
   private async renameActiveTask(active: ActiveRun, title: string): Promise<string> {
