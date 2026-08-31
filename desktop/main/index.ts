@@ -39,7 +39,7 @@ async function createWindow(): Promise<void> {
     backgroundColor: "#ffffff",
     titleBarStyle: "hiddenInset",
     webPreferences: {
-      preload: path.join(__dirname, "../preload/index.cjs"),
+      preload: path.join(import.meta.dirname, "../preload/index.cjs"),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -55,7 +55,7 @@ async function createWindow(): Promise<void> {
   if (!app.isPackaged && developmentUrl) {
     await mainWindow.loadURL(developmentUrl);
   } else {
-    await mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+    await mainWindow.loadFile(path.join(import.meta.dirname, "../renderer/index.html"));
   }
 }
 
@@ -100,7 +100,7 @@ app.whenReady().then(async () => {
   runService = new TaskRunService(projectService, runtimeRegistry, agentService);
   await runService.recoverAfterRestart();
   const workerSpeechProvider = new TransformersJsSpeechProvider({
-    workerPath: path.join(__dirname, "speech-worker.js"),
+    workerPath: path.join(import.meta.dirname, "speech-worker.js"),
     cacheDir: path.join(app.getPath("userData"), "speech-models"),
   });
   const transcriptionProvider = process.env.CTX_STT_ENDPOINT

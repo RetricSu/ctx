@@ -138,7 +138,11 @@ async function handle(message) {
 }
 
 export function dshRenamePluginSource(port: number, token: string): string {
-  return `import { defineTool } from "@deepseek-ai/dsh-tools";
+  // Keep the keyword `import` out of this template. electron-vite's esm-shim
+  // regex-matches `import ... from` anywhere in the main chunk and injects CJS
+  // shims after the last hit; a match here crashes the packaged app on launch.
+  const im = "import";
+  return `${im} { defineTool } from "@deepseek-ai/dsh-tools";
 
 export const name = "ctx-rename-task";
 export const inject = ["tools"];

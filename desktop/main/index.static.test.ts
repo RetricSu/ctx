@@ -16,7 +16,8 @@ test("Electron permits trusted clipboard writes and audio capture, and keeps oth
 });
 
 test("local speech inference is isolated in a worker and stops with the app", () => {
-  assert.match(mainSource, /workerPath: path\.join\(__dirname, "speech-worker\.js"\)/);
+  assert.match(mainSource, /workerPath: path\.join\(import\.meta\.dirname, "speech-worker\.js"\)/);
+  assert.doesNotMatch(mainSource, /__dirname/);
   assert.match(mainSource, /cacheDir: path\.join\(app\.getPath\("userData"\), "speech-models"\)/);
   assert.match(mainSource, /new KokoroSpeechProvider\(workerSpeechProvider\)/);
   assert.match(mainSource, /speechService\?\.stop\(\)/);

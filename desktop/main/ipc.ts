@@ -1259,7 +1259,7 @@ function isTrustedRendererUrl(senderUrl: string): boolean {
   try {
     const senderPath = path.resolve(fileURLToPath(senderUrl));
     const expectedPath = path.resolve(
-      fileURLToPath(pathToFileURL(path.join(__dirname, "../renderer/index.html"))),
+      fileURLToPath(pathToFileURL(path.join(import.meta.dirname, "../renderer/index.html"))),
     );
     return senderPath === expectedPath;
   } catch {
