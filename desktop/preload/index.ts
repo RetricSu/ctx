@@ -49,6 +49,7 @@ const api: DesktopApi = Object.freeze({
   inspectSpeech: () => ipcRenderer.invoke(DESKTOP_IPC.inspectSpeech),
   transcribeSpeech: (input: TranscribeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.transcribeSpeech, input),
   synthesizeSpeech: (input: SynthesizeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.synthesizeSpeech, input),
+  getPreferredSystemLanguages: () => ipcRenderer.invoke(DESKTOP_IPC.getPreferredSystemLanguages),
   chooseProject: () => ipcRenderer.invoke(DESKTOP_IPC.chooseProject),
   listProjects: () => ipcRenderer.invoke(DESKTOP_IPC.listProjects),
   refreshProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.refreshProject, repoId),

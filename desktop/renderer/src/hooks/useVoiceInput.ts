@@ -51,7 +51,7 @@ export function useVoiceInput(options: {
       const result = await api.transcribeSpeech({
         audio: wav,
         mimeType: "audio/wav",
-        language: preferredSpeechLanguage(),
+        language: await preferredSpeechLanguage(),
       });
       if (mountedRef.current) options.onTranscript(result.text);
     } catch (error) {
@@ -137,9 +137,20 @@ function preferredRecordingMimeType(): string | undefined {
     .find((mimeType) => MediaRecorder.isTypeSupported(mimeType));
 }
 
-function preferredSpeechLanguage(): string {
-  const locale = navigator.languages.find(Boolean) ?? navigator.language ?? "en";
+async function preferredSpeechLanguage(): Promise<string> {
+  const locales = await preferredSystemLanguages();
+  const locale = locales.find(Boolean) ?? navigator.languages.find(Boolean) ?? navigator.language ?? "en";
   return locale.toLowerCase().split("-", 1)[0] || "en";
+}
+
+async function preferredSystemLanguages(): Promise<string[]> {
+  const api = window.ctxDesktop;
+  if (!api?.getPreferredSystemLanguages) return [];
+  try {
+    return await api.getPreferredSystemLanguages();
+  } catch {
+    return [];
+  }
 }
 
 async function audioBlobToWav(blob: Blob): Promise<Uint8Array> {

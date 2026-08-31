@@ -63,6 +63,12 @@ test("local speech audio stays behind validated size, type, and sender checks", 
   assert.match(ipcSource, /text\.length > 1_200/);
 });
 
+test("speech language preference comes from the OS list in main, not the renderer locale", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.getPreferredSystemLanguages/);
+  assert.match(ipcSource, /app\.getPreferredSystemLanguages/);
+  assert.match(ipcSource, /preferredSystemLanguages\(\)/);
+});
+
 test("saved project navigation is exposed through a narrow read-only IPC", () => {
   assert.match(ipcSource, /DESKTOP_IPC\.listProjects/);
   assert.match(ipcSource, /return projectService\.listProjects\(\);/);

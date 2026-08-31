@@ -27,6 +27,7 @@ export const DESKTOP_IPC = {
   inspectSpeech: "ctx-desktop:speech:inspect",
   transcribeSpeech: "ctx-desktop:speech:transcribe",
   synthesizeSpeech: "ctx-desktop:speech:synthesize",
+  getPreferredSystemLanguages: "ctx-desktop:system:preferred-languages",
   chooseProject: "ctx-desktop:project:choose",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
@@ -264,6 +265,7 @@ export interface DesktopApi {
   inspectSpeech(): Promise<SpeechInspection>;
   transcribeSpeech(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
   synthesizeSpeech(input: SynthesizeSpeechInput): Promise<SpeechSynthesis>;
+  getPreferredSystemLanguages(): Promise<string[]>;
   chooseProject(): Promise<ProjectSelectionResult>;
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
