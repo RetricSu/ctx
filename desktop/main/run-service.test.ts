@@ -300,6 +300,71 @@ test("TaskRunService keeps idle delivery sessions for follow-up and releases the
   assert.equal(Object.keys(persistedState.deliveryReceipts).length, 1);
 });
 
+test("TaskRunService shutdown parks idle delivery sessions instead of interrupting them", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Parked delivery", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  await runService.shutdown();
+  assert.equal(fake.stopped, true);
+  assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+  assert.equal((await projectService.getTask(task.id)).issue, null);
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.at(-1)?.status, "idle");
+  assert.equal(runs.at(-1)?.issue, null);
+
+  await runService.acceptDelivery(task.id);
+  assert.equal((await projectService.getTask(task.id)).status, "accepted");
+});
+
+test("TaskRunService shutdown lets a parked delivery session resume on follow-up", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Resume parked delivery", checkCommand: "" });
+  const parked = new FakeOpenCodeRun();
+  const resumed = new FakeOpenCodeRun();
+  const fakes = [parked, resumed];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fakes.shift()!));
+
+  await runService.runTask(task.id);
+  parked.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  await runService.shutdown();
+
+  await runService.sendFollowup({ taskId: task.id, message: "Please tweak it." });
+  assert.deepEqual(resumed.resumes, ["session-run"]);
+  assert.equal(resumed.prompts.at(-1)?.prompt, "Please tweak it.");
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+});
+
+test("TaskRunService shutdown still flags in-flight sessions as needing attention", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Interrupted run", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+  await runService.shutdown();
+  const recovered = await projectService.getTask(task.id);
+  assert.equal(recovered.status, "needs_attention");
+  assert.match(recovered.issue ?? "", /shut down/i);
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.at(-1)?.status, "needs_attention");
+});
+
 test("TaskRunService leaves a permission request pending when OpenCode rejects the reply", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

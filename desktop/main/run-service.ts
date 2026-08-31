@@ -560,12 +560,16 @@ export class TaskRunService {
       active.stopping = true;
       active.checkAbort?.abort();
       await this.drainPendingFollowups(active).catch(() => undefined);
+      const park = await this.isParkedDeliverySession(active);
       await active.service.stop().catch(() => undefined);
       active.unsubscribe();
+      this.clearActive(active);
+      // Idle delivery review is waiting on the human, not an in-flight Agent turn.
+      // Closing the app should keep Accept delivery / follow-up, not look like a stop.
+      if (park) return;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_attention", completedAt: new Date().toISOString(), issue: "App shut down while this Agent Run was active. Inspect evidence before retrying." }).catch(() => undefined);
       if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", "App shut down during an Agent stage.").catch(() => undefined);
       await this.projectService.setTaskStatus(active.taskId, "needs_attention", "App shut down while the Agent session was active. Re-run or inspect before continuing.").catch(() => undefined);
-      this.clearActive(active);
     }));
   }
 
@@ -1156,6 +1160,12 @@ export class TaskRunService {
 
   private assertNoOtherActive(taskId: string): void {
     if (this.activeRun(taskId)) throw new Error("This task already has an active Agent Run.");
+  }
+
+  private async isParkedDeliverySession(active: ActiveRun): Promise<boolean> {
+    if (!active.sessionIdle || active.idleHandling || active.sendingFollowup) return false;
+    const task = await this.projectService.getTask(active.taskId).catch(() => null);
+    return task?.status === "delivery_review";
   }
 
   private async currentBriefingHash(taskId: string): Promise<string> {

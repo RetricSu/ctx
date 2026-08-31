@@ -64,7 +64,6 @@ import {
   QuestionPrompt,
   ThreadMessage,
   ToolEvent,
-  type MessageTiming,
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
@@ -76,6 +75,7 @@ import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechP
 import {
   appendRunEventRecords,
   appendRunEvent,
+  buildMessageTimings,
   shouldShowAgentWorkingHint,
   splitsAssistantText,
   stripContinuityCandidates,
@@ -2264,63 +2264,6 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   flushText();
   flushTools();
   return rendered;
-}
-
-function buildMessageTimings(
-  timeline: TaskTimelineItem[],
-  runs: AgentRun[],
-  task: TaskRecord,
-): Map<string, MessageTiming> {
-  const timings = new Map<string, MessageTiming>();
-  const runById = new Map(runs.map((run) => [run.id, run]));
-  const turns = new Map<string, { startedAt: string; lastTextId: string | null }>();
-
-  const turnFor = (runKey: string, fallback: string) => {
-    const existing = turns.get(runKey);
-    if (existing) return existing;
-    const startedAt = runById.get(runKey)?.startedAt ?? fallback;
-    const created = { startedAt, lastTextId: null };
-    turns.set(runKey, created);
-    return created;
-  };
-
-  for (const item of timeline) {
-    if (item.kind !== "run") continue;
-    const event = item.event;
-    const runKey = event.runId ?? ("sessionId" in event && typeof event.sessionId === "string" ? event.sessionId : "task");
-    const turn = turnFor(runKey, item.createdAt);
-    if (event.kind === "followup" && event.status === "sent") {
-      turn.startedAt = item.updatedAt;
-      turn.lastTextId = null;
-      continue;
-    }
-    if (event.kind === "text") {
-      turn.lastTextId = item.id;
-      continue;
-    }
-    if (event.kind === "idle" && turn.lastTextId) {
-      timings.set(turn.lastTextId, { startedAt: turn.startedAt, completedAt: item.createdAt, state: "completed" });
-      turn.lastTextId = null;
-      continue;
-    }
-    if (event.kind === "error" && turn.lastTextId) {
-      timings.set(turn.lastTextId, { startedAt: turn.startedAt, completedAt: item.createdAt, state: "stopped" });
-      turn.lastTextId = null;
-    }
-  }
-
-  for (const [runKey, turn] of turns) {
-    if (!turn.lastTextId || timings.has(turn.lastTextId)) continue;
-    const run = runById.get(runKey);
-    const stopped = run ? ["failed", "stopped", "stale", "needs_attention"].includes(run.status) : ["abandoned", "needs_attention"].includes(task.status);
-    const completedAt = run?.completedAt ?? (stopped || ["accepted", "abandoned"].includes(task.status) ? task.updatedAt : null);
-    timings.set(turn.lastTextId, {
-      startedAt: turn.startedAt,
-      completedAt,
-      state: stopped ? "stopped" : completedAt ? "completed" : "working",
-    });
-  }
-  return timings;
 }
 
 function currentMemoryQuestion(interview: MemoryInterview | null): MemoryInterview["turns"][number] | null {

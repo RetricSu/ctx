@@ -327,6 +327,26 @@ test("recovers transient task states conservatively after restart", async () => 
   assert.match(tasks[0]?.issue ?? "", /restarted/i);
 });
 
+test("delivery review is not treated as a transient restart state", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
+  const service = makeService(stateRoot);
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Ready to finish",
+    checkCommand: "",
+  });
+  await service.confirmCtxInit(task.id);
+  await service.setTaskStatus(task.id, "delivery_review");
+
+  const freshService = new ProjectService({ stateRoot });
+  const recovered = await freshService.recoverTransientTasksAfterRestart();
+
+  assert.equal(recovered.length, 0);
+  assert.equal((await freshService.getTask(task.id)).status, "delivery_review");
+});
+
 test("discovers only high-signal sources for a task worktree", async () => {
   const repo = makeRepo();
   fs.mkdirSync(path.join(repo, "docs"), { recursive: true });

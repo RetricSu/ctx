@@ -1,4 +1,10 @@
-import type { ImageAttachmentMetadata, RunEventRecord, TaskPermissionRequest, TaskQuestionRequest, TaskRunEvent, TaskStatus } from "../../shared/ipc.js";
+import type { AgentRun, ImageAttachmentMetadata, RunEventRecord, TaskPermissionRequest, TaskQuestionRequest, TaskRecord, TaskRunEvent, TaskStatus } from "../../shared/ipc.js";
+
+export interface MessageTiming {
+  startedAt: string;
+  completedAt: string | null;
+  state: "working" | "completed" | "stopped";
+}
 
 export type TaskTimelineItem =
   | { id: string; kind: "local"; taskId: string; text: string; createdAt: string; updatedAt: string }
@@ -62,6 +68,72 @@ export function shouldShowAgentWorkingHint(input: {
     if (event.kind === "permission" || event.kind === "question") return false;
   }
   return true;
+}
+
+export function buildMessageTimings(
+  timeline: TaskTimelineItem[],
+  runs: AgentRun[],
+  task: TaskRecord,
+): Map<string, MessageTiming> {
+  const timings = new Map<string, MessageTiming>();
+  const runById = new Map(runs.map((run) => [run.id, run]));
+  const turns = new Map<string, { startedAt: string; lastTextId: string | null }>();
+
+  const turnFor = (runKey: string, fallback: string) => {
+    const existing = turns.get(runKey);
+    if (existing) return existing;
+    const startedAt = runById.get(runKey)?.startedAt ?? fallback;
+    const created: { startedAt: string; lastTextId: string | null } = { startedAt, lastTextId: null };
+    turns.set(runKey, created);
+    return created;
+  };
+
+  for (const item of timeline) {
+    if (item.kind !== "run") continue;
+    const event = item.event;
+    const runKey = event.runId ?? ("sessionId" in event && typeof event.sessionId === "string" ? event.sessionId : "task");
+    const turn = turnFor(runKey, item.createdAt);
+    if (event.kind === "followup" && event.status === "sent") {
+      if (turn.lastTextId && !timings.has(turn.lastTextId)) {
+        timings.set(turn.lastTextId, { startedAt: turn.startedAt, completedAt: item.updatedAt, state: "completed" });
+      }
+      turn.startedAt = item.updatedAt;
+      turn.lastTextId = null;
+      continue;
+    }
+    if (event.kind === "text") {
+      turn.lastTextId = item.id;
+      continue;
+    }
+    if (closesTurnAsCompleted(event) && turn.lastTextId) {
+      timings.set(turn.lastTextId, { startedAt: turn.startedAt, completedAt: item.createdAt, state: "completed" });
+      turn.lastTextId = null;
+      continue;
+    }
+    if (event.kind === "error" && turn.lastTextId) {
+      timings.set(turn.lastTextId, { startedAt: turn.startedAt, completedAt: item.createdAt, state: "stopped" });
+      turn.lastTextId = null;
+    }
+  }
+
+  for (const [runKey, turn] of turns) {
+    if (!turn.lastTextId || timings.has(turn.lastTextId)) continue;
+    const run = runById.get(runKey);
+    const stopped = run ? ["failed", "stopped", "stale", "needs_attention"].includes(run.status) : ["abandoned", "needs_attention"].includes(task.status);
+    const parked = run ? ["idle", "completed"].includes(run.status) : ["delivery_review", "accepted"].includes(task.status);
+    const completedAt = run?.completedAt ?? (stopped || parked || ["accepted", "abandoned"].includes(task.status) ? task.updatedAt : null);
+    timings.set(turn.lastTextId, {
+      startedAt: turn.startedAt,
+      completedAt,
+      state: stopped ? "stopped" : completedAt ? "completed" : "working",
+    });
+  }
+  return timings;
+}
+
+function closesTurnAsCompleted(event: TaskRunEvent): boolean {
+  return event.kind === "idle"
+    || (event.kind === "status" && (event.status === "checking" || event.status === "delivery_review"));
 }
 
 export function appendLocalMessage(

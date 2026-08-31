@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { RunEventRecord, TaskRunEvent } from "../../shared/ipc.js";
-import { appendLocalMessage, appendRunEvent, appendRunEventRecords, shouldShowAgentWorkingHint, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
+import type { AgentRun, RunEventRecord, TaskRecord, TaskRunEvent } from "../../shared/ipc.js";
+import { appendLocalMessage, appendRunEvent, appendRunEventRecords, buildMessageTimings, shouldShowAgentWorkingHint, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
 test("task timeline keeps a follow-up between the prior answer and the next streamed answer", () => {
   let timeline: TaskTimelineItem[] = [];
@@ -233,6 +233,67 @@ test("idle and status events do not split a streaming assistant message", () => 
   assert.equal(splitsAssistantText("error"), true);
 });
 
+test("hydrated delivery-review turns look completed instead of stopped", () => {
+  const timeline = appendRunEventRecords([], [
+    persistedText("event-1", "run-1", "task-1", "Done."),
+    {
+      id: "event-check",
+      runId: "run-1",
+      taskId: "task-1",
+      kind: "status",
+      payload: { status: "checking", message: "Checking." },
+      createdAt: "2026-08-28T00:00:05.000Z",
+    },
+    {
+      id: "event-ready",
+      runId: "run-1",
+      taskId: "task-1",
+      kind: "status",
+      payload: { status: "delivery_review", message: "Ready." },
+      createdAt: "2026-08-28T00:00:06.000Z",
+    },
+  ]);
+  const timings = buildMessageTimings(timeline, [timingRun("idle")], timingTask("delivery_review"));
+  assert.equal(timings.get("persisted-event-1")?.state, "completed");
+  assert.equal(timings.get("persisted-event-1")?.completedAt, "2026-08-28T00:00:05.000Z");
+});
+
+test("a parked idle leftover without checking still looks completed", () => {
+  const timeline = appendRunEvent([], { ...textEvent("Done."), runId: "run-1" }, "text-1", "2026-08-28T00:00:01.000Z");
+  const timings = buildMessageTimings(timeline, [timingRun("idle")], timingTask("delivery_review", "2026-08-28T00:00:10.000Z"));
+  assert.equal(timings.get("text-1")?.state, "completed");
+  assert.equal(timings.get("text-1")?.completedAt, "2026-08-28T00:00:10.000Z");
+});
+
+test("a follow-up after restart still completes the previous hydrated turn", () => {
+  const timeline = appendRunEventRecords([], [
+    persistedText("event-1", "run-1", "task-1", "First turn."),
+    {
+      id: "event-followup",
+      runId: "run-1",
+      taskId: "task-1",
+      kind: "followup",
+      payload: { messageId: "followup-1", message: "Please continue.", status: "sent", source: "followup" },
+      createdAt: "2026-08-28T00:00:04.000Z",
+    },
+    { ...persistedText("event-2", "run-1", "task-1", "Second turn."), createdAt: "2026-08-28T00:00:05.000Z" },
+  ]);
+  const timings = buildMessageTimings(timeline, [timingRun("idle")], timingTask("delivery_review", "2026-08-28T00:00:10.000Z"));
+  assert.equal(timings.get("persisted-event-1")?.state, "completed");
+  assert.equal(timings.get("persisted-event-1")?.completedAt, "2026-08-28T00:00:04.000Z");
+  assert.equal(timings.get("persisted-event-2")?.state, "completed");
+});
+
+test("an interrupted mid-turn still looks stopped", () => {
+  const timeline = appendRunEvent([], { ...textEvent("partial"), runId: "run-1" }, "text-1", "2026-08-28T00:00:01.000Z");
+  const timings = buildMessageTimings(
+    timeline,
+    [timingRun("needs_attention", { completedAt: "2026-08-28T00:00:02.000Z" })],
+    timingTask("needs_attention"),
+  );
+  assert.equal(timings.get("text-1")?.state, "stopped");
+});
+
 test("working hint stays until the current turn has visible assistant work", () => {
   assert.equal(shouldShowAgentWorkingHint({
     timeline: [],
@@ -287,6 +348,20 @@ test("working hint stays until the current turn has visible assistant work", () 
 
 function textEvent(text: string): TaskRunEvent {
   return { taskId: "task-1", kind: "text", sessionId: "session-1", text };
+}
+
+function timingTask(status: TaskRecord["status"], updatedAt = "2026-08-28T00:00:10.000Z"): TaskRecord {
+  return { id: "task-1", status, updatedAt } as TaskRecord;
+}
+
+function timingRun(status: AgentRun["status"], extras: Partial<AgentRun> = {}): AgentRun {
+  return {
+    id: "run-1",
+    status,
+    startedAt: "2026-08-28T00:00:00.000Z",
+    completedAt: null,
+    ...extras,
+  } as AgentRun;
 }
 
 function persistedText(id: string, runId: string, taskId: string, text: string): RunEventRecord {

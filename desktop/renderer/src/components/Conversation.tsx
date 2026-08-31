@@ -21,12 +21,9 @@ import {
   Wrench,
 } from "lucide-react";
 import type { CandidateRecord, ChangedFileSummary, DeliveryImpactCard, HandoffArtifact, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
+import type { MessageTiming } from "../task-timeline.js";
 
-export interface MessageTiming {
-  startedAt: string;
-  completedAt: string | null;
-  state: "working" | "completed" | "stopped";
-}
+export type { MessageTiming };
 
 export function ThreadMessage(props: {
   role?: "user" | "assistant" | "system";
