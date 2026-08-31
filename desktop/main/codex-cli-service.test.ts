@@ -116,6 +116,88 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
   }
 });
 
+test("Codex CLI surfaces nested error notification messages instead of a generic fallback", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-error-"));
+  const binaryPath = path.join(root, "fake-codex");
+  writeFileSync(binaryPath, fakeCodexErrorBinary());
+  chmodSync(binaryPath, 0o755);
+
+  const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Error task");
+    const errorEvent = waitForEvent(events, service, (event) => event.kind === "error");
+    await service.prompt(sessionId, "Fail this turn.");
+    const error = await errorEvent;
+    assert.equal(error.kind, "error");
+    assert.equal(error.message, "Usage limit exceeded. Resets at noon.");
+    assert.equal(error.sessionId, "thread-relay");
+    assert.equal(events.filter((event) => event.kind === "error").length, 1);
+  } finally {
+    await service.stop();
+  }
+});
+
+function waitForEvent(
+  events: AgentRuntimeEvent[],
+  service: CodexCliService,
+  predicate: (event: AgentRuntimeEvent) => boolean,
+): Promise<AgentRuntimeEvent> {
+  const existing = events.find(predicate);
+  if (existing) return Promise.resolve(existing);
+  return new Promise((resolve) => {
+    const unsubscribe = service.subscribe((event) => {
+      if (!predicate(event)) return;
+      unsubscribe();
+      resolve(event);
+    });
+  });
+}
+
+function fakeCodexErrorBinary(): string {
+  return `#!/usr/bin/env node
+const readline = require("node:readline");
+if (process.argv.includes("--version")) {
+  process.stdout.write("codex-cli 0.149.0\\n");
+  process.exit(0);
+}
+const reply = (id, result) => process.stdout.write(JSON.stringify({ id, result }) + "\\n");
+const notify = (method, params) => process.stdout.write(JSON.stringify({ method, params }) + "\\n");
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.method === "initialize") return reply(message.id, { capabilities: {} });
+  if (message.method === "thread/start") return reply(message.id, { thread: { id: "thread-relay" } });
+  if (message.method === "thread/name/set") return reply(message.id, {});
+  if (message.method === "turn/start") {
+    reply(message.id, { turn: { id: "turn-one" } });
+    setTimeout(() => {
+      notify("error", {
+        threadId: "thread-relay",
+        turnId: "turn-one",
+        willRetry: true,
+        error: { message: "stream dropped" },
+      });
+      notify("error", {
+        threadId: "thread-relay",
+        turnId: "turn-one",
+        willRetry: false,
+        error: { message: "Usage limit exceeded.", additionalDetails: "Resets at noon." },
+      });
+    }, 10);
+    return;
+  }
+  if (message.id !== undefined) reply(message.id, {});
+});
+`;
+}
+
 function fakeCodexBinary(): string {
   return `#!/usr/bin/env node
 const fs = require("node:fs");

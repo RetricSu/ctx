@@ -556,7 +556,12 @@ export class CodexCliService implements AgentRuntimeService {
       return;
     }
     if (notification.method === "error") {
-      this.emit({ kind: "error", ...(sessionId ? { sessionId } : {}), message: stringValue(params.message) ?? "Codex reported an error." });
+      if (params.willRetry === true || params.will_retry === true) return;
+      this.emit({
+        kind: "error",
+        ...(sessionId ? { sessionId } : {}),
+        message: notificationErrorMessage(notification.params),
+      });
       return;
     }
     this.emit({ kind: "raw", type: notification.method, ...(sessionId ? { sessionId } : {}) });
@@ -847,8 +852,54 @@ function codexToolDetail(item: Record<string, unknown>): string | undefined {
 }
 
 function turnFailure(turn: Record<string, unknown>): string {
-  const error = isRecord(turn.error) ? turn.error : {};
-  return stringValue(error.message) ?? "Codex turn failed.";
+  return extractErrorText(turn.error) ?? "Codex turn failed.";
+}
+
+function notificationErrorMessage(params: unknown): string {
+  if (isRecord(params)) {
+    return extractErrorText(params.error)
+      ?? extractErrorText(params.message)
+      ?? extractErrorText(params)
+      ?? stringifyUnknown(params.error ?? params)
+      ?? "Codex reported an error.";
+  }
+  return extractErrorText(params) ?? "Codex reported an error.";
+}
+
+function extractErrorText(value: unknown, depth = 0): string | undefined {
+  if (depth > 5 || value == null) return undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.startsWith("{")) {
+      try {
+        return extractErrorText(JSON.parse(trimmed) as unknown, depth + 1) ?? trimmed;
+      } catch {
+        return trimmed;
+      }
+    }
+    return trimmed;
+  }
+  if (!isRecord(value)) return undefined;
+  const data = isRecord(value.data) ? value.data : undefined;
+  const message = extractErrorText(data?.message, depth + 1)
+    ?? extractErrorText(value.message, depth + 1)
+    ?? extractErrorText(value.error, depth + 1)
+    ?? extractErrorText(value.codexErrorInfo, depth + 1);
+  const details = extractErrorText(value.additionalDetails, depth + 1)
+    ?? extractErrorText(value.additional_details, depth + 1);
+  if (message && details && !message.includes(details)) return `${message} ${details}`;
+  return message ?? details ?? stringValue(value.name) ?? stringValue(value.type);
+}
+
+function stringifyUnknown(value: unknown): string | undefined {
+  try {
+    const text = JSON.stringify(value);
+    if (!text || text === "{}" || text === "[]" || text === "null") return undefined;
+    return text;
+  } catch {
+    return undefined;
+  }
 }
 
 function jsonSafeRecord(value: unknown): Record<string, unknown> {
