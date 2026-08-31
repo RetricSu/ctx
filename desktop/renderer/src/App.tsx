@@ -809,9 +809,9 @@ export function App(): ReactElement {
     extraInstruction = "",
     attachments: ImageAttachmentInput[] = [],
     attachToInitialPrompt = false,
-  ) => {
+  ): Promise<boolean> => {
     const api = window.ctxDesktop;
-    if (!api) return;
+    if (!api) return false;
     setBusyAction("run-task");
     setNotice(null);
     try {
@@ -830,8 +830,10 @@ export function App(): ReactElement {
       setComposerValue("");
       clearComposerImageAttachments();
       await refreshWorkspace();
+      return true;
     } catch (error) {
       setNotice(errorMessage(error));
+      return false;
     } finally {
       setBusyAction(null);
     }
@@ -841,9 +843,13 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api || !activeProject || (!composerValue.trim() && composerImageAttachments.length === 0) || !selectedDraftAgent) return;
     const prompt = composerValue.trim();
-    const attachments = imageAttachmentInputs(composerImageAttachments);
+    const pendingAttachments = composerImageAttachments;
+    const attachments = imageAttachmentInputs(pendingAttachments);
     setBusyAction("create-task");
     setNotice(null);
+    // Clear the composer right away so sending feels instant, then restore the draft if the send fails.
+    setComposerValue("");
+    setComposerImageAttachments([]);
     try {
       persistProjectComposerPrefs(activeProject.repoId, {
         accessMode: selectedAccessMode,
@@ -860,11 +866,17 @@ export function App(): ReactElement {
       });
       setPendingPrimaryTask(false);
       composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, task.id);
-      setComposerValue("");
       setSelectedTaskId(task.id);
       setTasks((current) => [task, ...current]);
-      await startTask(task, "", attachments, true);
+      const started = await startTask(task, "", attachments, true);
+      if (started) {
+        for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
+      } else {
+        setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
+      }
     } catch (error) {
+      setComposerValue((current) => current.trim() ? current : prompt);
+      setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
@@ -874,20 +886,24 @@ export function App(): ReactElement {
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || (!composerValue.trim() && composerImageAttachments.length === 0)) return;
-    const text = composerValue.trim();
-    const attachments = imageAttachmentInputs(composerImageAttachments);
     if (!canSendFollowup) return;
+    const text = composerValue.trim();
+    const pendingAttachments = composerImageAttachments;
+    const attachments = imageAttachmentInputs(pendingAttachments);
     setNotice(null);
+    // Clear the composer right away so sending feels instant, then restore the draft if the send fails.
+    setComposerValue("");
+    setComposerImageAttachments([]);
     try {
       await api.sendTaskFollowup({ taskId: selectedTask.id, message: text, ...(attachments.length ? { attachments } : {}) });
-      setComposerValue("");
-      clearComposerImageAttachments();
+      for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
       setComposerValue((current) => current.trim() ? current : text);
+      setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
     }
-  }, [canSendFollowup, clearComposerImageAttachments, composerImageAttachments, composerValue, refreshWorkspace, selectedTask]);
+  }, [canSendFollowup, composerImageAttachments, composerValue, refreshWorkspace, selectedTask]);
 
   const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
     if (!selectedTask) {
