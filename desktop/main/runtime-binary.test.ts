@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
+import { parseEnvironmentDump, resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 
 test("discovers user-local OpenCode, Pi, and NVM Codex with a Finder-style PATH", async () => {
   const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-runtime-home-"));
@@ -47,6 +47,18 @@ test("fills runtime secrets from the login shell when Finder-launched env is mis
 
   assert.equal(env.TOKENAPI_API_KEY, "from-shell");
   assert.equal(env.PATH?.split(path.delimiter)[0], "/usr/bin");
+});
+
+test("parses NUL-separated env dumps from env -0", () => {
+  const env = parseEnvironmentDump("TOKENAPI_API_KEY=from-shell\0PATH=/opt/homebrew/bin\0");
+  assert.equal(env.TOKENAPI_API_KEY, "from-shell");
+  assert.equal(env.PATH, "/opt/homebrew/bin");
+});
+
+test("parses newline-separated env dumps when env -0 is unavailable", () => {
+  const env = parseEnvironmentDump("TOKENAPI_API_KEY=from-shell\nPATH=/usr/bin\n");
+  assert.equal(env.TOKENAPI_API_KEY, "from-shell");
+  assert.equal(env.PATH, "/usr/bin");
 });
 
 test("reports a clear error when a runtime is absent from every supported location", async () => {

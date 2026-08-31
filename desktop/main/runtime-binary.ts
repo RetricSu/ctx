@@ -97,13 +97,19 @@ async function loadLoginShellEnvironment(): Promise<NodeJS.ProcessEnv> {
 
 async function readLoginShellEnvironment(): Promise<NodeJS.ProcessEnv> {
   const shell = process.env.SHELL?.trim() || (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh");
-  const { stdout } = await execFileAsync(shell, ["-ilc", "printenv -0"], {
+  // macOS printenv has no -0; env -0 works on BSD/GNU, with newline env as fallback.
+  const { stdout } = await execFileAsync(shell, ["-ilc", "command env -0 || command env"], {
     timeout: 8_000,
     encoding: "buffer",
     maxBuffer: 2 * 1024 * 1024,
   });
+  return parseEnvironmentDump(stdout.toString("utf8"));
+}
+
+export function parseEnvironmentDump(dump: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const entry of stdout.toString("utf8").split("\0")) {
+  const delimiter = dump.includes("\0") ? "\0" : "\n";
+  for (const entry of dump.split(delimiter)) {
     if (!entry) continue;
     const separator = entry.indexOf("=");
     if (separator <= 0) continue;
