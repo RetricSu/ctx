@@ -57,6 +57,7 @@ import {
   AnalysisMessage,
   CandidateCard,
   friendlyErrorMessage,
+  isTransportFailure,
   HandoffSummary,
   isAnalysisMessage,
   MarkdownMessage,
@@ -270,6 +271,7 @@ export function App(): ReactElement {
     && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
   const sideRuns = agentRuns.filter((run) => run.lane === "side");
+  const latestMainRun = agentRuns.filter((run) => run.lane !== "side").at(-1) ?? null;
   const selectedTimeline = selectedTask
     ? taskTimeline.filter((item) => item.taskId === selectedTask.id
       && !(item.kind === "run" && item.event.runId != null && sideRuns.some((run) => run.id === item.event.runId)))
@@ -1174,6 +1176,21 @@ export function App(): ReactElement {
     }
   }, [refreshWorkspace, selectedTask]);
 
+  const abandonTask = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    setBusyAction("abandon-task");
+    setNotice(null);
+    try {
+      await api.abandonTask(selectedTask.id);
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+
   useEffect(() => {
     void Promise.all([inspectRuntime(), refreshWorkspace()]);
   }, [inspectRuntime, refreshWorkspace]);
@@ -1326,16 +1343,20 @@ export function App(): ReactElement {
         event.occurredAt,
       ));
       if (event.kind === "status") {
-        setTasks((current) => current.map((task) => task.id === event.taskId ? {
-          ...task,
-          status: event.status,
-          issue: event.status === "needs_attention"
-            ? event.message
-            : event.status === "running" || event.status === "checking"
-              ? null
-              : task.issue,
-          updatedAt: new Date().toISOString(),
-        } : task));
+        setTasks((current) => current.map((task) => {
+          if (task.id !== event.taskId) return task;
+          if ((task.status === "accepted" || task.status === "abandoned") && event.status !== "accepted" && event.status !== "abandoned") return task;
+          return {
+            ...task,
+            status: event.status,
+            issue: event.status === "needs_attention" || event.status === "abandoned"
+              ? event.message
+              : event.status === "running" || event.status === "checking"
+                ? null
+                : task.issue,
+            updatedAt: new Date().toISOString(),
+          };
+        }));
       }
       if (event.kind === "task-renamed") {
         setTasks((current) => current.map((task) => task.id === event.taskId
@@ -1343,28 +1364,28 @@ export function App(): ReactElement {
           : task));
       }
       if (event.kind === "permission") {
-        setTasks((current) => current.map((task) => task.id === event.taskId
+        setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "needs_permission", updatedAt: new Date().toISOString() }
           : task));
       }
       if (event.kind === "permission-replied") {
-        setTasks((current) => current.map((task) => task.id === event.taskId
+        setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "running", issue: null, updatedAt: new Date().toISOString() }
           : task));
       }
       if (event.kind === "question") {
-        setTasks((current) => current.map((task) => task.id === event.taskId
+        setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "needs_input", issue: null, updatedAt: new Date().toISOString() }
           : task));
       }
       if (event.kind === "question-replied") {
-        setTasks((current) => current.map((task) => task.id === event.taskId
+        setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "running", issue: null, updatedAt: new Date().toISOString() }
           : task));
       }
       if (event.kind === "delivery-review") {
         setDeliveryReview(event.review);
-        setTasks((current) => current.map((task) => task.id === event.taskId ? {
+        setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned" ? {
           ...task,
           status: "delivery_review",
           issue: event.review.acceptBlockers.length > 0 ? event.review.acceptBlockers.join(" ") : null,
@@ -1570,6 +1591,7 @@ export function App(): ReactElement {
                 onGate={(decision, targetStepId) => void respondGate(decision, targetStepId)}
                 onRetry={(runId) => void retryRun(runId)}
                 onStop={(runId) => void stopRun(runId)}
+                onAbandon={() => void abandonTask()}
                 onVerifyImpact={(claimId) => void verifyImpact(claimId)}
                 onFinish={() => void finishTask()}
               />
@@ -1751,7 +1773,7 @@ export function App(): ReactElement {
             projectName={activeProject?.name ?? null}
             branch={selectedTask?.branchName ?? activeProject?.branch ?? null}
             value={composerValue}
-            placeholder={composerPlaceholder(composerMode, currentQuestion, modelCatalogState, selectedTask, runtime.inspection)}
+            placeholder={composerPlaceholder(composerMode, currentQuestion, modelCatalogState, selectedTask, runtime.inspection, latestMainRun)}
             disabled={composerDisabled}
             busy={busyAction !== null}
             canStop={canStopTask}
@@ -2014,7 +2036,7 @@ function TaskThread(props: {
         </ThreadMessage>
       ) : null}
 
-      {props.task.issue ? (
+      {props.task.issue && props.task.status !== "abandoned" && props.task.status !== "accepted" ? (
         <ThreadMessage role="system" icon="warning"><p>{friendlyErrorMessage(props.task.issue)}</p></ThreadMessage>
       ) : null}
 
@@ -2309,12 +2331,18 @@ function composerPlaceholder(
   modelState: "idle" | "loading" | "ready" | "error",
   task: TaskRecord | null,
   runtimeInventory: RuntimeInventory | null,
+  latestRun: AgentRun | null = null,
 ): string {
   if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
   if (mode === "follow-up") return "Ask for a change or send a follow-up";
   if (mode === "restart") {
     if (!task) return "Add an instruction to continue";
+    const failed = latestRun != null && ["failed", "stopped", "stale", "needs_attention"].includes(latestRun.status);
+    if (failed && latestRun.issue && isTransportFailure(latestRun.issue)) {
+      return "Switch the model if the channel is down, then send to retry";
+    }
+    if (failed) return "Send a follow-up to retry — or abandon this task from Agent actions";
     const conversation = task.conversation;
     const effectiveRuntime = taskRuntimeTarget(task)?.runtimeId ?? "opencode";
     if (!conversation) return "Add an instruction to continue";

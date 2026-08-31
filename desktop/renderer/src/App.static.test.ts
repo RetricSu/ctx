@@ -160,6 +160,20 @@ test("protected linear playbooks expose snapshots, run history, retries, and hum
   assert.match(workflowRailSource, /aria-label="Playbook"/);
 });
 
+test("failed runs can be retried or the task can be abandoned", () => {
+  assert.match(workflowRailSource, /Retry run/);
+  assert.match(workflowRailSource, /Abandon task/);
+  assert.match(workflowRailSource, /Confirm abandon/);
+  assert.match(workflowRailSource, /Keep task/);
+  assert.match(workflowRailSource, /provider or channel failure/);
+  assert.match(appSource, /api\.abandonTask/);
+  assert.match(appSource, /Switch the model if the channel is down, then send to retry/);
+  assert.match(appSource, /Send a follow-up to retry — or abandon this task from Agent actions/);
+  assert.match(appSource, /task.status === "accepted" \|\| task.status === "abandoned"\) && event.status !== "accepted"/);
+  assert.match(workflowRailSource, /terminalTask=\{\["accepted", "abandoned"\]\.includes\(props.task.status\)\}/);
+  assert.match(conversationSource, /export function isTransportFailure/);
+});
+
 test("new project language uses Context rather than project memory", () => {
   assert.doesNotMatch(appSource, /project memory|durable memory|protected project memory|invalid memory/i);
   assert.doesNotMatch(conversationSource, /ctx memory|Remembered across tasks/i);

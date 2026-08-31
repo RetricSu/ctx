@@ -27,7 +27,8 @@ test("task result IPC transitions are owned by TaskRunService", () => {
   assert.match(ipcSource, /return runService\.runDeliveryReview\(taskId\);/);
   assert.match(ipcSource, /return runService\.verifyImpactedClaim\(parsed\.taskId, parsed\.claimId\);/);
   assert.match(ipcSource, /return runService\.acceptDelivery\(taskId\);/);
-  assert.doesNotMatch(ipcSource, /return projectService\.(runDeliveryReview|verifyImpactedClaim|acceptDelivery)/);
+  assert.match(ipcSource, /return runService\.abandonTask\(taskId\)/);
+  assert.doesNotMatch(ipcSource, /return projectService\.(runDeliveryReview|verifyImpactedClaim|acceptDelivery|setTaskStatus)/);
   assert.doesNotMatch(ipcSource, /recordProvisionalDecision/);
 });
 

@@ -424,6 +424,12 @@ export function registerDesktopIpc(
     return runService.stopTask(taskId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.abandonTask, async (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    assertString(taskId, "taskId");
+    return runService.abandonTask(taskId);
+  });
+
   ipcMain.handle(DESKTOP_IPC.respondTaskPermission, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.respondPermission(assertTaskPermissionResponseInput(input));

@@ -208,6 +208,10 @@ export function friendlyErrorMessage(raw: string): string {
   return messageFromUnknown(raw.trim()) ?? raw;
 }
 
+export function isTransportFailure(issue: string): boolean {
+  return /503|502|504|429|service unavailable|no available channel|无可用渠道|econnreset|etimedout|distributor/i.test(issue);
+}
+
 function messageFromUnknown(value: unknown, depth = 0): string | null {
   if (depth > 5 || value == null) return null;
   if (typeof value === "string") {
