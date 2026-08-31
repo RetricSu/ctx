@@ -47,7 +47,6 @@ import {
   MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
-  resolvedDefaultBranch,
   taskOccupiesPrimaryCheckout,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
@@ -1575,7 +1574,7 @@ export function App(): ReactElement {
           {selectedTask ? (
             <TaskTitleField key={selectedTask.id} title={selectedTask.title} locked={selectedTask.status === "accepted" || selectedTask.status === "abandoned"} onCommit={renameTask} />
           ) : (
-            <span className="main-titlebar-title is-placeholder">{pendingPrimaryTask && activeProject ? `New task on ${resolvedDefaultBranch(activeProject) ?? "default branch"}` : "New task"}</span>
+            <span className="main-titlebar-title is-placeholder">{pendingPrimaryTask && activeProject ? "New task in project" : "New task"}</span>
           )}
           <div className="main-titlebar-actions">
             {selectedTask ? (
@@ -2340,11 +2339,8 @@ function currentMemoryQuestion(interview: MemoryInterview | null): MemoryIntervi
 }
 
 function canComposePrimaryTask(project: SavedProject, tasks: TaskRecord[]): boolean {
-  const defaultBranch = resolvedDefaultBranch(project);
   return project.hasCommit
     && project.ctxStatus !== "needs_attention"
-    && defaultBranch != null
-    && project.branch === defaultBranch
     && !tasks.some((task) => task.repoId === project.repoId && taskOccupiesPrimaryCheckout(task));
 }
 
