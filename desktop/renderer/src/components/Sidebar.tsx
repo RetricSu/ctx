@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, GitBranch, Network, PanelLeft, Plus, Search, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Network, PanelLeft, Plus, Search, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
-  resolvedDefaultBranch,
   taskOccupiesPrimaryCheckout,
   type AgentDefinition,
   type RuntimeInventory,
@@ -381,23 +380,18 @@ function PrimaryTaskMenuButton(props: {
   tasks: TaskRecord[];
   onSelect(): void;
 }): ReactElement {
-  const defaultBranch = resolvedDefaultBranch(props.project);
-  const label = `New task on ${defaultBranch ?? "default branch"}`;
+  const label = "New task in project";
   const occupant = props.tasks.find((task) => taskOccupiesPrimaryCheckout(task));
   const reason = !props.project.hasCommit
     ? "Repository must have at least one commit."
     : props.project.ctxStatus === "needs_attention"
       ? props.project.ctxSummary || "Protected context needs review."
-      : !defaultBranch
-        ? "Could not detect the default branch."
-        : props.project.branch !== defaultBranch
-          ? `Check out ${defaultBranch} first.`
-          : occupant
-            ? `“${occupant.title}” is already using this checkout.`
-            : null;
+      : occupant
+        ? `“${occupant.title}” is already using this checkout.`
+        : null;
   return (
     <button type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
-      <GitBranch size={14} />
+      <Folder size={14} />
       <span>{label}</span>
     </button>
   );

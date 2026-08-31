@@ -402,7 +402,6 @@ export interface ProjectPreflight {
   ctxStatus: CtxStatus;
   ctxSummary: string;
   canCreateTask: boolean;
-  defaultBranch: string | null;
   issue: string | null;
   checkedAt: string;
 }
@@ -463,15 +462,6 @@ export function taskOccupiesPrimaryCheckout(task: {
   status: TaskStatus;
 }): boolean {
   return task.placement === "primary" && task.status !== "accepted" && task.status !== "abandoned";
-}
-
-export function resolvedDefaultBranch(project: {
-  branch: string | null;
-  defaultBranch?: string | null;
-}): string | null {
-  if (project.defaultBranch) return project.defaultBranch;
-  if (project.branch === "main" || project.branch === "master") return project.branch;
-  return null;
 }
 
 export interface CreateTaskInput {

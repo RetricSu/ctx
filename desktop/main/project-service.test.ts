@@ -192,7 +192,7 @@ test("blocks task creation when the primary checkout is dirty", async () => {
   );
 });
 
-test("creates a primary-checkout task on the default branch without a worktree", async () => {
+test("creates a primary-checkout task in the project directory without a worktree", async () => {
   const repo = makeMainRepo();
   writeFileSync(path.join(repo, "dirty.txt"), "dirty\n");
   const service = makeService();
@@ -201,12 +201,11 @@ test("creates a primary-checkout task on the default branch without a worktree",
 
   assert.equal(preflight.dirty, true);
   assert.equal(preflight.canCreateTask, false);
-  assert.equal(preflight.defaultBranch, "main");
   assert.equal(preflight.branch, "main");
 
   const task = await service.createTask({
     repoId: preflight.repoId,
-    title: "Work on main",
+    title: "Work in project",
     placement: "primary",
   });
 
@@ -219,51 +218,22 @@ test("creates a primary-checkout task on the default branch without a worktree",
   assert.equal(gitStatus(repo), primaryStatusBefore);
 });
 
-test("refuses a primary-checkout task when HEAD is not the default branch", async () => {
+test("creates a primary-checkout task on the current branch even when it is not main", async () => {
   const repo = makeMainRepo();
   git(repo, "checkout", "-b", "feature");
   const service = makeService();
   const preflight = await service.selectRepository(repo);
 
-  assert.equal(preflight.defaultBranch, "main");
   assert.equal(preflight.branch, "feature");
-  await assert.rejects(
-    () => service.createTask({ repoId: preflight.repoId, title: "On feature", placement: "primary" }),
-    /Check out main/i,
-  );
-});
-
-test("creates a primary-checkout task on a sole local branch that is not main or master", async () => {
-  const repo = makeRepo();
-  git(repo, "branch", "-M", "trunk");
-  const service = makeService();
-  const preflight = await service.selectRepository(repo);
-
-  assert.equal(preflight.defaultBranch, "trunk");
-  assert.equal(preflight.branch, "trunk");
   const task = await service.createTask({
     repoId: preflight.repoId,
-    title: "Work on trunk",
+    title: "On feature",
     placement: "primary",
   });
   assert.equal(task.placement, "primary");
-  assert.equal(task.branchName, "trunk");
+  assert.equal(task.branchName, "feature");
   assert.equal(task.worktreePath, preflight.repoRoot);
-});
-
-test("does not guess a default branch when several local branches exist without a remote", async () => {
-  const repo = makeRepo();
-  git(repo, "branch", "-M", "trunk");
-  git(repo, "checkout", "-b", "feature");
-  const service = makeService();
-  const preflight = await service.selectRepository(repo);
-
-  assert.equal(preflight.defaultBranch, null);
-  assert.equal(preflight.branch, "feature");
-  await assert.rejects(
-    () => service.createTask({ repoId: preflight.repoId, title: "On feature", placement: "primary" }),
-    /Could not detect the default branch/i,
-  );
+  assert.doesNotMatch(git(repo, "worktree", "list"), /ctx\/task/);
 });
 
 test("only one live task may occupy the primary checkout", async () => {
