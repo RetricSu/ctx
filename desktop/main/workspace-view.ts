@@ -238,7 +238,10 @@ function worktreeReason(input: {
   orphaned: boolean;
   task: TaskRecord | null;
 }): string {
-  if (input.kind === "primary") return "Primary project checkout.";
+  if (input.kind === "primary") {
+    if (input.live && input.task) return `In use by “${input.task.title}”.`;
+    return "Primary project checkout.";
+  }
   if (input.locked) return "Git has locked this worktree.";
   if (input.kind === "active") return input.task ? `In use by “${input.task.title}”.` : "In use by an active task.";
   if (input.kind === "prunable") return "Git can prune this missing worktree.";

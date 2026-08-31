@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Network, PanelLeft, Plus, Search, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
-import type { AgentDefinition, RuntimeInventory, SavedProject, TaskRecord } from "../../../shared/ipc.js";
+import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, GitBranch, Network, PanelLeft, Plus, Search, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import {
+  resolvedDefaultBranch,
+  taskOccupiesPrimaryCheckout,
+  type AgentDefinition,
+  type RuntimeInventory,
+  type SavedProject,
+  type TaskRecord,
+} from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 
@@ -20,6 +27,7 @@ interface SidebarProps {
   onSelectProject(repoId: string): void;
   onRevealProject(repoId: string): void;
   onRemoveProject(repoId: string): void;
+  onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenCommands(): void;
   onOpenContext(): void;
@@ -232,6 +240,12 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           <Ellipsis size={15} />
                         </summary>
                         <div className="project-menu-panel">
+                          <PrimaryTaskMenuButton
+                            project={project}
+                            tasks={allProjectTasks}
+                            onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
+                          />
+                          <div className="project-menu-separator" />
                           <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
                             <Trash2 size={14} />
                             <span>Remove from sidebar</span>
@@ -359,6 +373,33 @@ export function Sidebar(props: SidebarProps): ReactElement {
         </div>
       </div>
     </aside>
+  );
+}
+
+function PrimaryTaskMenuButton(props: {
+  project: SavedProject;
+  tasks: TaskRecord[];
+  onSelect(): void;
+}): ReactElement {
+  const defaultBranch = resolvedDefaultBranch(props.project);
+  const label = `New task on ${defaultBranch ?? "default branch"}`;
+  const occupant = props.tasks.find((task) => taskOccupiesPrimaryCheckout(task));
+  const reason = !props.project.hasCommit
+    ? "Repository must have at least one commit."
+    : props.project.ctxStatus === "needs_attention"
+      ? props.project.ctxSummary || "Protected context needs review."
+      : !defaultBranch
+        ? "Could not detect the default branch."
+        : props.project.branch !== defaultBranch
+          ? `Check out ${defaultBranch} first.`
+          : occupant
+            ? `“${occupant.title}” is already using this checkout.`
+            : null;
+  return (
+    <button type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
+      <GitBranch size={14} />
+      <span>{label}</span>
+    </button>
   );
 }
 

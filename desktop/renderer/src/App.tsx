@@ -47,6 +47,8 @@ import {
   MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
+  resolvedDefaultBranch,
+  taskOccupiesPrimaryCheckout,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
@@ -139,6 +141,7 @@ export function App(): ReactElement {
   const [taskHandoff, setTaskHandoff] = useState<HandoffArtifact | null>(null);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [pendingPrimaryTask, setPendingPrimaryTask] = useState(false);
   const [modelCatalog, setModelCatalog] = useState<RuntimeModelCatalog | null>(null);
   const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [selectedRuntimeTarget, setSelectedRuntimeTarget] = useState<RuntimeTarget>(() => lastProjectComposerPrefs().runtimeTarget);
@@ -267,6 +270,7 @@ export function App(): ReactElement {
     ?? (newTaskRuntimeOverride ? selectedRuntimeTarget : inheritedRuntimeTarget);
   const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
   const hasActiveRun = tasks.some((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
+  const primaryCheckoutReady = Boolean(activeProject && canComposePrimaryTask(activeProject, tasks));
   const contextReadOnly = Boolean(activeProject && tasks.some((task) => task.repoId === activeProject.repoId
     && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
@@ -371,6 +375,7 @@ export function App(): ReactElement {
       if (!result.cancelled && result.project) {
         setActiveRepoId(result.project.repoId);
         setSelectedTaskId(null);
+        setPendingPrimaryTask(false);
         setContextPanelOpen(false);
         window.localStorage.setItem(LAST_PROJECT_KEY, result.project.repoId);
         await refreshWorkspace();
@@ -399,6 +404,7 @@ export function App(): ReactElement {
   const selectProject = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
     setSelectedTaskId(null);
+    setPendingPrimaryTask(false);
     setContextPanelOpen(false);
     window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
     setNotice(null);
@@ -430,6 +436,7 @@ export function App(): ReactElement {
   const selectTask = useCallback((task: TaskRecord) => {
     setActiveRepoId(task.repoId);
     setSelectedTaskId(task.id);
+    setPendingPrimaryTask(false);
     setContextPanelOpen(false);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
@@ -437,7 +444,17 @@ export function App(): ReactElement {
   const startNewTaskWithAgent = useCallback((agentId: string) => {
     setSelectedAgentId(agentId);
     setSelectedTaskId(null);
+    setPendingPrimaryTask(false);
     setContextPanelOpen(false);
+    setNotice(null);
+  }, []);
+
+  const startPrimaryTask = useCallback((repoId: string) => {
+    setActiveRepoId(repoId);
+    setSelectedTaskId(null);
+    setPendingPrimaryTask(true);
+    setContextPanelOpen(false);
+    window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
     setNotice(null);
   }, []);
 
@@ -825,7 +842,9 @@ export function App(): ReactElement {
         ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
         accessMode: selectedAccessMode,
         ownerAgentId: selectedDraftAgent.id,
+        placement: pendingPrimaryTask ? "primary" : "isolated",
       });
+      setPendingPrimaryTask(false);
       composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, task.id);
       setComposerValue("");
       setSelectedTaskId(task.id);
@@ -836,7 +855,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerImageAttachments, composerValue, newTaskRuntimeOverride, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerImageAttachments, composerValue, newTaskRuntimeOverride, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1458,6 +1477,7 @@ export function App(): ReactElement {
         event.preventDefault();
         setSelectedAgentId(agentPreferences?.defaultAgentId ?? null);
         setSelectedTaskId(null);
+        setPendingPrimaryTask(false);
         setContextPanelOpen(false);
       }
       if (event.key === "Escape") setPaletteOpen(false);
@@ -1472,7 +1492,7 @@ export function App(): ReactElement {
       label: "New task",
       detail: activeProject ? `Start in ${activeProject.name}` : "Select a project first",
       disabled: !activeProject,
-      action: () => { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setContextPanelOpen(false); setPaletteOpen(false); },
+      action: () => { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setPendingPrimaryTask(false); setContextPanelOpen(false); setPaletteOpen(false); },
     },
     {
       id: "context",
@@ -1515,7 +1535,7 @@ export function App(): ReactElement {
   const composerDisabled = composerMode === "disabled"
     || !effectiveRuntimeReady
     || sideReviewActive
-    || Boolean(activeProject && !activeProject.canCreateTask && !selectedTask);
+    || Boolean(activeProject && !selectedTask && !(pendingPrimaryTask ? primaryCheckoutReady : activeProject.canCreateTask));
 
   return (
     <div className={`desktop-shell${sidebarCollapsed ? " sidebar-hidden" : ""}`}>
@@ -1529,11 +1549,12 @@ export function App(): ReactElement {
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(true)}
-        onNewTask={() => { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setContextPanelOpen(false); }}
+        onNewTask={() => { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setPendingPrimaryTask(false); setContextPanelOpen(false); }}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onRevealProject={(repoId) => void revealProject(repoId)}
         onRemoveProject={(repoId) => void removeProject(repoId)}
+        onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
         onOpenCommands={() => setPaletteOpen(true)}
         onOpenContext={openContext}
@@ -1554,7 +1575,7 @@ export function App(): ReactElement {
           {selectedTask ? (
             <TaskTitleField key={selectedTask.id} title={selectedTask.title} locked={selectedTask.status === "accepted" || selectedTask.status === "abandoned"} onCommit={renameTask} />
           ) : (
-            <span className="main-titlebar-title is-placeholder">New task</span>
+            <span className="main-titlebar-title is-placeholder">{pendingPrimaryTask && activeProject ? `New task on ${resolvedDefaultBranch(activeProject) ?? "default branch"}` : "New task"}</span>
           )}
           <div className="main-titlebar-actions">
             {selectedTask ? (
@@ -1726,6 +1747,7 @@ export function App(): ReactElement {
               runtime={runtime}
               context={projectContext}
               kickoffDisabled={hasActiveRun}
+              suppressDirtyWarning={pendingPrimaryTask}
               onStartKickoff={() => void beginMemoryLearning(activeProject)}
               onUsePrompt={(prompt) => setComposerValue(prompt)}
               onSelectTask={selectTask}
@@ -1929,6 +1951,7 @@ function ProjectHome(props: {
   runtime: RuntimeState;
   context: ProjectContextSnapshot | null;
   kickoffDisabled: boolean;
+  suppressDirtyWarning?: boolean;
   onStartKickoff(): void;
   onUsePrompt(prompt: string): void;
   onSelectTask(task: TaskRecord): void;
@@ -1973,7 +1996,7 @@ function ProjectHome(props: {
         )}
       </div>
 
-      {!props.project.canCreateTask ? (
+      {!props.project.canCreateTask && !(props.suppressDirtyWarning && props.project.dirty && props.project.hasCommit && props.project.ctxStatus !== "needs_attention") ? (
         <div className="home-warning"><TriangleAlert size={18} /><span>{props.project.issue ?? props.project.ctxSummary}</span></div>
       ) : props.runtime.status === "blocked" ? (
         <div className="home-warning"><TriangleAlert size={18} /><span>{props.runtime.message}</span></div>
@@ -2316,6 +2339,15 @@ function currentMemoryQuestion(interview: MemoryInterview | null): MemoryIntervi
   return current?.answer === null ? current : null;
 }
 
+function canComposePrimaryTask(project: SavedProject, tasks: TaskRecord[]): boolean {
+  const defaultBranch = resolvedDefaultBranch(project);
+  return project.hasCommit
+    && project.ctxStatus !== "needs_attention"
+    && defaultBranch != null
+    && project.branch === defaultBranch
+    && !tasks.some((task) => task.repoId === project.repoId && taskOccupiesPrimaryCheckout(task));
+}
+
 function getComposerMode(project: SavedProject | null, task: TaskRecord | null, memoryStage: MemoryStage): "new-task" | "memory-answer" | "follow-up" | "restart" | "disabled" {
   if (!project) return "disabled";
   if (memoryStage === "asking") return "memory-answer";
@@ -2514,6 +2546,7 @@ function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, r
     branchName: project.branch ?? "current",
     baseHead: project.head ?? "",
     worktreePath: project.repoRoot,
+    placement: "primary",
     createdAt: now,
     updatedAt: now,
     issue: null,

@@ -40,8 +40,10 @@ import {
   type TaskBriefing,
   type TaskConversationOutboxMessage,
   type TaskConversationState,
+  type TaskPlacement,
   type TaskRecord,
   type TaskStatus,
+  taskOccupiesPrimaryCheckout,
 } from "../shared/ipc.js";
 import { initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
 import type { ContextClaim } from "../../src/types.js";
@@ -164,7 +166,11 @@ export class ProjectService {
     const state = await this.loadState();
     return Object.values(state.repos)
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-      .map((repo) => ({ ...repo.lastPreflight, updatedAt: repo.updatedAt }));
+      .map((repo) => ({
+        ...repo.lastPreflight,
+        defaultBranch: repo.lastPreflight.defaultBranch ?? null,
+        updatedAt: repo.updatedAt,
+      }));
   }
 
   async listTasks(): Promise<TaskRecord[]> {
@@ -350,7 +356,13 @@ export class ProjectService {
     if (!repo) throw new Error(`Unknown repository: ${input.repoId}`);
 
     const preflight = await this.inspectRepository(repo.repoRoot);
-    if (!preflight.canCreateTask || !preflight.head) {
+    const placement: TaskPlacement = input.placement === "primary" ? "primary" : "isolated";
+    if (!preflight.head) {
+      throw new Error(preflight.issue ?? "Repository is not ready for a task.");
+    }
+    if (placement === "primary") {
+      this.assertCanCreatePrimaryTask(preflight, state);
+    } else if (!preflight.canCreateTask) {
       throw new Error(preflight.issue ?? "Repository is not ready for a task.");
     }
 
@@ -363,19 +375,25 @@ export class ProjectService {
     }
 
     const taskId = `task_${this.idGenerator()}`;
-    const branchName = `ctx/task-${taskId.replace(/^task_/, "")}`;
-    const worktreePath = path.join(this.stateRoot, "worktrees", taskId, preflight.name);
-    await mkdir(path.dirname(worktreePath), { recursive: true });
-    await git(preflight.repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      branchName,
-      worktreePath,
-      preflight.head,
-    ]);
-    if (preflight.ctxStatus !== "uninitialized") {
-      initializeProject(worktreePath);
+    const branchName = placement === "primary"
+      ? preflight.branch ?? preflight.defaultBranch ?? "HEAD"
+      : `ctx/task-${taskId.replace(/^task_/, "")}`;
+    const worktreePath = placement === "primary"
+      ? preflight.repoRoot
+      : path.join(this.stateRoot, "worktrees", taskId, preflight.name);
+    if (placement === "isolated") {
+      await mkdir(path.dirname(worktreePath), { recursive: true });
+      await git(preflight.repoRoot, [
+        "worktree",
+        "add",
+        "-b",
+        branchName,
+        worktreePath,
+        preflight.head,
+      ]);
+      if (preflight.ctxStatus !== "uninitialized") {
+        initializeProject(worktreePath);
+      }
     }
 
     const ctxInit: CtxInitState =
@@ -400,6 +418,7 @@ export class ProjectService {
       branchName,
       baseHead: preflight.head,
       worktreePath,
+      placement,
       createdAt: now,
       updatedAt: now,
       issue: null,
@@ -1314,10 +1333,11 @@ export class ProjectService {
 
   async inspectRepository(repoRoot: string): Promise<ProjectPreflight> {
     const resolvedRoot = await resolveGitRoot(repoRoot);
-    const [head, branch, dirtySummary] = await Promise.all([
+    const [head, branch, dirtySummary, defaultBranch] = await Promise.all([
       git(resolvedRoot, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => null),
       git(resolvedRoot, ["rev-parse", "--abbrev-ref", "HEAD"]).then((value) => value.trim()).catch(() => null),
       gitStatusPorcelain(resolvedRoot),
+      detectDefaultBranch(resolvedRoot),
     ]);
     const ctx = inspectCtx(resolvedRoot);
     const dirty = dirtySummary.length > 0;
@@ -1342,9 +1362,31 @@ export class ProjectService {
       ctxStatus: ctx.status,
       ctxSummary: ctx.summary,
       canCreateTask: hasCommit && !dirty && ctx.status !== "needs_attention",
+      defaultBranch,
       issue,
       checkedAt: this.isoNow(),
     };
+  }
+
+  private assertCanCreatePrimaryTask(preflight: ProjectPreflight, state: DesktopStateV3): void {
+    if (!preflight.hasCommit || !preflight.head) {
+      throw new Error("Repository must have at least one commit before creating a task.");
+    }
+    if (preflight.ctxStatus === "needs_attention") {
+      throw new Error(preflight.issue ?? preflight.ctxSummary);
+    }
+    if (!preflight.defaultBranch) {
+      throw new Error("Could not detect the default branch.");
+    }
+    if (preflight.branch !== preflight.defaultBranch) {
+      throw new Error(`Check out ${preflight.defaultBranch} before creating a task on it.`);
+    }
+    const occupant = Object.values(state.tasks).find((task) => (
+      task.repoId === preflight.repoId && taskOccupiesPrimaryCheckout(task)
+    ));
+    if (occupant) {
+      throw new Error(`“${occupant.title}” is already using this checkout.`);
+    }
   }
 
   private async requireTask(taskId: string): Promise<TaskRecord> {
@@ -1379,6 +1421,7 @@ export class ProjectService {
       branchName: preflight.branch ?? "current",
       baseHead: preflight.head ?? "",
       worktreePath: repo.repoRoot,
+      placement: "primary",
       createdAt: now,
       updatedAt: now,
       issue: null,
@@ -2021,6 +2064,25 @@ async function resolveGitRoot(inputPath: string): Promise<string> {
 async function assertDirectory(directory: string): Promise<void> {
   const entry = await stat(directory).catch(() => null);
   if (!entry?.isDirectory()) throw new Error(`Directory does not exist: ${directory}`);
+}
+
+async function detectDefaultBranch(repoRoot: string): Promise<string | null> {
+  const originHead = (await git(repoRoot, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).catch(() => "")).trim();
+  if (originHead.startsWith("refs/remotes/origin/")) {
+    const name = originHead.slice("refs/remotes/origin/".length);
+    if (name) return name;
+  }
+  for (const name of ["main", "master"]) {
+    const exists = await git(repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`])
+      .then(() => true)
+      .catch(() => false);
+    if (exists) return name;
+  }
+  const local = (await git(repoRoot, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]).catch(() => ""))
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return local.length === 1 ? local[0] ?? null : null;
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {

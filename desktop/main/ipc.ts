@@ -566,6 +566,7 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
     throw new Error("checkCommand must be a string when provided.");
   }
   if (input.ownerAgentId !== undefined) assertString(input.ownerAgentId, "ownerAgentId");
+  const placement = assertTaskPlacement(input.placement);
   return {
     repoId: input.repoId,
     title: input.title,
@@ -573,6 +574,7 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
     ...(input.runtimeTarget === undefined ? {} : { runtimeTarget: assertRuntimeTarget(input.runtimeTarget) }),
     accessMode: assertTaskAccessMode(input.accessMode),
     ...(typeof input.ownerAgentId === "string" ? { ownerAgentId: input.ownerAgentId } : {}),
+    ...(placement ? { placement } : {}),
   };
 }
 
@@ -766,6 +768,14 @@ function assertTaskAccessMode(value: unknown): NonNullable<CreateTaskInput["acce
   if (value === undefined) return "ask";
   if (value !== "ask" && value !== "auto" && value !== "full") {
     throw new Error("accessMode must be ask, auto, or full.");
+  }
+  return value;
+}
+
+function assertTaskPlacement(value: unknown): CreateTaskInput["placement"] {
+  if (value === undefined) return undefined;
+  if (value !== "isolated" && value !== "primary") {
+    throw new Error("placement must be isolated or primary.");
   }
   return value;
 }
