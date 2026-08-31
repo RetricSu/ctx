@@ -55,6 +55,7 @@ import { ContextWorkspace } from "./components/ContextWorkspace.js";
 import { FileTree } from "./components/FileTree.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
 import { WorktreeManager } from "./components/WorktreeManager.js";
+import { ImagePreview } from "./components/ImagePreview.js";
 import {
   AnalysisMessage,
   CandidateCard,
@@ -2072,8 +2073,8 @@ function TaskThread(props: {
     <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
       {!props.projectKickoff ? (
         <ThreadMessage role="user">
-          <p>{props.task.title}</p>
           {initialAttachments.length > 0 ? <MessageAttachmentList attachments={initialAttachments} /> : null}
+          <p>{props.task.title}</p>
         </ThreadMessage>
       ) : null}
 
@@ -2314,8 +2315,8 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       if (event.source === "initial") continue;
       rendered.push(
         <ThreadMessage role="user" key={item.id}>
-          {event.message ? <p>{event.message}</p> : null}
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
+          {event.message ? <p>{event.message}</p> : null}
           <small className={`followup-status status-${event.status}`}>
             {event.status === "queued"
               ? <>Queued, sends when the Agent finishes this turn<button className="button-quiet followup-send-now" type="button" disabled={props.busyAction !== null} onClick={() => props.onInterruptFollowup(event.messageId)}>Send now</button></>
@@ -2532,12 +2533,58 @@ function MessageAttachmentList(props: { attachments: ImageAttachmentMetadata[] }
   return (
     <div className="message-attachments" aria-label="Image attachments">
       {props.attachments.map((attachment, index) => (
-        <div className="message-attachment" key={`${attachment.name}-${index}`}>
-          <ImageIcon size={13} />
-          <span>{attachment.name}</span>
-        </div>
+        <MessageAttachment attachment={attachment} key={`${attachment.storageId ?? attachment.name}-${index}`} />
       ))}
     </div>
+  );
+}
+
+function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): ReactElement {
+  const { attachment } = props;
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    let objectUrl: string | null = null;
+    setPreviewUrl(null);
+    setFailed(false);
+    if (!attachment.storageId || !window.ctxDesktop) return;
+
+    void window.ctxDesktop.readImageAttachment(attachment.storageId).then((bytes) => {
+      if (disposed) return;
+      const copy = new Uint8Array(bytes).slice();
+      objectUrl = URL.createObjectURL(new Blob([copy], { type: attachment.mimeType }));
+      setPreviewUrl(objectUrl);
+    }).catch(() => {
+      if (!disposed) setFailed(true);
+    });
+
+    return () => {
+      disposed = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [attachment.mimeType, attachment.storageId]);
+
+  return (
+    <figure className={`message-attachment${previewUrl && !failed ? " has-preview" : ""}`}>
+      {previewUrl && !failed ? (
+        <>
+          <ImagePreview
+            className="message-attachment-preview"
+            src={previewUrl}
+            name={attachment.name}
+            onError={() => setFailed(true)}
+          />
+          <figcaption title={attachment.name}>{attachment.name}</figcaption>
+        </>
+      ) : (
+        <span className="message-attachment-fallback" title={attachment.name}>
+          <ImageIcon size={15} />
+          <span>{attachment.name}</span>
+        </span>
+      )}
+    </figure>
   );
 }
 

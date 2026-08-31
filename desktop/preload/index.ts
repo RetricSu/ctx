@@ -75,6 +75,7 @@ const api: DesktopApi = Object.freeze({
   getTaskWorkflowRun: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.getTaskWorkflowRun, taskId),
   getTaskHandoff: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.getTaskHandoff, taskId),
   listRunEvents: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.listRunEvents, runId),
+  readImageAttachment: (storageId: string) => ipcRenderer.invoke(DESKTOP_IPC.readImageAttachment, storageId),
   startWorkflow: (input: StartWorkflowInput) => ipcRenderer.invoke(DESKTOP_IPC.startWorkflow, input),
   startSideReview: (input: StartSideReviewInput) => ipcRenderer.invoke(DESKTOP_IPC.startSideReview, input),
   createHandoffTask: (input: CreateHandoffTaskInput) => ipcRenderer.invoke(DESKTOP_IPC.createHandoffTask, input),

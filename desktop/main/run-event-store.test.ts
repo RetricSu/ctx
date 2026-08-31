@@ -27,3 +27,14 @@ test("RunEventStore rejects path-like run ids", async () => {
   const store = new RunEventStore({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-run-events-")) });
   await assert.rejects(() => store.list("../escape"), /invalid format/);
 });
+
+test("RunEventStore persists image bytes outside the bounded JSONL transcript", async () => {
+  const store = new RunEventStore({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-run-images-")) });
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+
+  const [metadata] = await store.saveImageAttachments([{ name: "shot.png", mimeType: "image/png", data: bytes }]);
+
+  assert.match(metadata?.storageId ?? "", /^[a-f0-9]{64}$/);
+  assert.deepEqual(await store.readImageAttachment(metadata!.storageId!), bytes);
+  await assert.rejects(() => store.readImageAttachment("../escape"), /invalid format/);
+});

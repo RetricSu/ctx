@@ -10,6 +10,7 @@ import type {
 } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
+import { ImagePreview } from "./ImagePreview.js";
 import { RuntimeTargetPicker, targetLabel } from "./RuntimeTargetPicker.js";
 
 interface ComposerProps {
@@ -103,6 +104,7 @@ export function Composer(props: ComposerProps): ReactElement {
               <figure className="composer-attachment" key={attachment.id}>
                 <AttachmentPreview attachment={attachment} />
                 <button
+                  className="composer-attachment-remove"
                   type="button"
                   aria-label={`Remove ${attachment.name}`}
                   title={`Remove ${attachment.name}`}
@@ -245,7 +247,14 @@ function AttachmentPreview(props: { attachment: ComposerImageAttachment }): Reac
       </span>
     );
   }
-  return <img src={props.attachment.previewUrl} alt={props.attachment.name} onError={() => setFailed(true)} />;
+  return (
+    <ImagePreview
+      className="composer-attachment-preview"
+      src={props.attachment.previewUrl}
+      name={props.attachment.name}
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 const ACCESS_OPTIONS: Array<{ value: TaskAccessMode; label: string; detail: string }> = [

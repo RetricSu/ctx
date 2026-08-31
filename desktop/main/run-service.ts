@@ -156,6 +156,10 @@ export class TaskRunService {
     return this.eventStore.list(runId);
   }
 
+  readImageAttachment(storageId: string): Promise<Uint8Array> {
+    return this.eventStore.readImageAttachment(storageId);
+  }
+
   async startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun> {
     this.assertNoOtherActive(input.taskId);
     await this.workflowService.ensureBuiltInWorkflow();
@@ -460,7 +464,7 @@ export class TaskRunService {
             kind: "followup",
             messageId: queued.id,
             message: queued.message,
-            attachments: attachmentMetadata(queued.attachments),
+            attachments: await this.attachmentMetadata(queued.attachments),
             status: "queued",
             source: "followup",
           });
@@ -477,7 +481,7 @@ export class TaskRunService {
       kind: "followup",
       messageId: followup.id,
       message,
-      attachments: attachmentMetadata(attachments),
+      attachments: await this.attachmentMetadata(attachments),
       status: "queued",
       source: "followup",
     });
@@ -700,7 +704,7 @@ export class TaskRunService {
           kind: "followup",
           messageId: visibleFollowup.id,
           message: visibleFollowup.message,
-          attachments: attachmentMetadata(visibleFollowup.attachments),
+          attachments: await this.attachmentMetadata(visibleFollowup.attachments),
           status: "sent",
           source: "followup",
         });
@@ -711,7 +715,7 @@ export class TaskRunService {
           kind: "followup",
           messageId: `initial_${run.id}`,
           message: prepared.task.title,
-          attachments: attachmentMetadata(initialAttachments),
+          attachments: await this.attachmentMetadata(initialAttachments),
           status: "sent",
           source: "initial",
         });
@@ -876,7 +880,7 @@ export class TaskRunService {
         kind: "followup",
         messageId: followup.id,
         message: followup.message,
-        attachments: attachmentMetadata(followup.attachments),
+        attachments: await this.attachmentMetadata(followup.attachments),
         status: "sent",
         source: "followup",
       });
@@ -918,7 +922,7 @@ export class TaskRunService {
         kind: "followup",
         messageId: followup.id,
         message: followup.message,
-        attachments: attachmentMetadata(followup.attachments),
+        attachments: await this.attachmentMetadata(followup.attachments),
         status: "sent",
         source: "followup",
       });
@@ -938,7 +942,7 @@ export class TaskRunService {
         kind: "followup",
         messageId: followup.id,
         message: followup.message,
-        attachments: attachmentMetadata(followup.attachments),
+        attachments: await this.attachmentMetadata(followup.attachments),
         status: "queued",
         source: "followup",
       }).catch(() => undefined);
@@ -1415,7 +1419,7 @@ export class TaskRunService {
         kind: "followup",
         messageId: first.id,
         message: first.message,
-        attachments: attachmentMetadata(first.attachments),
+        attachments: await this.attachmentMetadata(first.attachments),
         status: "queued",
         source: "followup",
       });
@@ -1426,7 +1430,7 @@ export class TaskRunService {
           kind: "followup",
           messageId: queued.id,
           message: queued.message,
-          attachments: attachmentMetadata(queued.attachments),
+          attachments: await this.attachmentMetadata(queued.attachments),
           status: "queued",
           source: "followup",
         });
@@ -1444,7 +1448,7 @@ export class TaskRunService {
         kind: "followup",
         messageId: first.id,
         message: first.message,
-        attachments: attachmentMetadata(first.attachments),
+        attachments: await this.attachmentMetadata(first.attachments),
         status: "sent",
         source: "followup",
       });
@@ -1553,7 +1557,7 @@ export class TaskRunService {
           kind: "followup",
           messageId: followup.id,
           message: followup.message,
-          attachments: attachmentMetadata(followup.attachments),
+          attachments: await this.attachmentMetadata(followup.attachments),
           status: "cancelled",
         });
         continue;
@@ -1568,6 +1572,10 @@ export class TaskRunService {
       textOnly.filter((followup) => !seen.has(followup.id)).map((followup) => ({ id: followup.id, message: followup.message })),
     );
     await this.projectService.setTaskConversationOutbox(active.taskId, appended);
+  }
+
+  private attachmentMetadata(attachments: ImageAttachmentInput[]): Promise<ImageAttachmentMetadata[]> {
+    return this.eventStore.saveImageAttachments(attachments);
   }
 }
 
@@ -1624,14 +1632,6 @@ function hashText(value: string): string {
 function boundedAppend(current: string, next: string, limit: number): string {
   const combined = current + next;
   return combined.length <= limit ? combined : combined.slice(-limit);
-}
-
-function attachmentMetadata(attachments: ImageAttachmentInput[]): ImageAttachmentMetadata[] {
-  return attachments.map((attachment) => ({
-    name: attachment.name,
-    mimeType: attachment.mimeType,
-    size: attachment.data.byteLength,
-  }));
 }
 
 function findingsFromOutput(run: AgentRun, events: RunEventRecord[]): HandoffFinding[] {

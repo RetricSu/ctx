@@ -304,7 +304,8 @@ function isImageAttachments(value: unknown): value is ImageAttachmentMetadata[] 
     const attachment = entry as Record<string, unknown>;
     return typeof attachment.name === "string"
       && typeof attachment.mimeType === "string"
-      && typeof attachment.size === "number";
+      && typeof attachment.size === "number"
+      && (attachment.storageId === undefined || typeof attachment.storageId === "string");
   });
 }
 
