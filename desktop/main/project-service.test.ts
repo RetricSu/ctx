@@ -1112,6 +1112,34 @@ test("delivery review treats a deliberately uninitialized ctx worktree as empty 
   assert.equal((await service.getTask(task.id)).status, "delivery_review");
 });
 
+test("delivery review does not move an abandoned task into checking", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Abandoned review", checkCommand: "" });
+  const ready = await service.confirmCtxInit(task.id);
+  await service.setTaskStatus(ready.id, "abandoned", "Task was abandoned by the user.");
+
+  await assert.rejects(() => service.runDeliveryReview(ready.id), /abandoned.*cannot enter delivery review again/i);
+  assert.equal((await service.getTask(ready.id)).status, "abandoned");
+});
+
+test("delivery review does not treat an untracked directory symlink as a readable file", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Directory symlink", checkCommand: "" });
+  const ready = await service.confirmCtxInit(task.id);
+  const target = path.join(ready.worktreePath, "docs-target");
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, "note.md"), "hi\n");
+  fs.symlinkSync(target, path.join(ready.worktreePath, "docs"));
+
+  const review = await service.runDeliveryReview(ready.id);
+  assert.equal(review.canAccept, true);
+  assert.equal((await service.getTask(ready.id)).status, "delivery_review");
+});
+
 test("delivery review reports tracked and untracked changes from the task worktree/base", async () => {
   const repo = makeRepo();
   const service = makeService();

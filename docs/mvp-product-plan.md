@@ -452,7 +452,7 @@ draft
   -> accepted | abandoned
 ```
 
-Failures return to `needs_attention`; they do not silently restart or merge.
+A failed implementation attempt still runs delivery review so the human can accept the work, retry, or abandon. Failures do not silently restart or merge. Abort, uncertain recovery, and workflow-stage failures still park in `needs_attention`.
 
 ### 9.4 Delivery receipt
 

@@ -1050,14 +1050,18 @@ export class ProjectService {
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };
-    state.deliveryReviews[taskId] = review;
-    state.tasks[taskId] = {
-      ...task,
-      status: "delivery_review",
-      issue: acceptBlockers.length > 0 ? acceptBlockers.join(" ") : null,
-      updatedAt: now,
-    };
-    await this.saveState(state);
+    await this.store.update((live) => {
+      const current = live.tasks[taskId];
+      if (!current) throw new Error(`Unknown task: ${taskId}`);
+      live.deliveryReviews[taskId] = review;
+      if (current.status === "accepted" || current.status === "abandoned") return;
+      live.tasks[taskId] = {
+        ...current,
+        status: "delivery_review",
+        issue: acceptBlockers.length > 0 ? acceptBlockers.join(" ") : null,
+        updatedAt: now,
+      };
+    });
     return review;
   }
 
@@ -1070,13 +1074,19 @@ export class ProjectService {
     }
     await assertDirectory(task.worktreePath);
 
-    state.tasks[taskId] = {
-      ...task,
-      status: "checking",
-      issue: null,
-      updatedAt: this.isoNow(),
-    };
-    await this.saveState(state);
+    await this.store.update((live) => {
+      const current = live.tasks[taskId];
+      if (!current) throw new Error(`Unknown task: ${taskId}`);
+      if (current.status === "accepted" || current.status === "abandoned") {
+        throw new Error(`Task is ${current.status} and cannot enter delivery review again.`);
+      }
+      live.tasks[taskId] = {
+        ...current,
+        status: "checking",
+        issue: null,
+        updatedAt: this.isoNow(),
+      };
+    });
 
     let check: CheckResult;
     try {
@@ -1159,12 +1169,15 @@ export class ProjectService {
     updated.canAccept = acceptBlockers.length === 0;
     updated.updatedAt = this.isoNow();
     latest.deliveryReviews[taskId] = updated;
-    latest.tasks[taskId] = {
-      ...(latest.tasks[taskId] ?? task),
-      status: "delivery_review",
-      issue: acceptBlockers.length > 0 ? acceptBlockers.join(" ") : null,
-      updatedAt: updated.updatedAt,
-    };
+    const liveTask = latest.tasks[taskId] ?? task;
+    if (liveTask.status !== "accepted" && liveTask.status !== "abandoned") {
+      latest.tasks[taskId] = {
+        ...liveTask,
+        status: "delivery_review",
+        issue: acceptBlockers.length > 0 ? acceptBlockers.join(" ") : null,
+        updatedAt: updated.updatedAt,
+      };
+    }
     await this.saveState(latest);
     return updated;
   }
@@ -2102,12 +2115,16 @@ async function fileBytes(worktreePath: string, repoPath: string): Promise<number
 }
 
 async function isLikelyBinary(absolutePath: string): Promise<boolean> {
+  const entry = await stat(absolutePath).catch(() => null);
+  if (!entry?.isFile()) return false;
   const handle = await fs.promises.open(absolutePath, "r").catch(() => null);
   if (!handle) return false;
   try {
     const buffer = Buffer.alloc(8_000);
     const result = await handle.read(buffer, 0, buffer.length, 0);
     return buffer.subarray(0, result.bytesRead).includes(0);
+  } catch {
+    return false;
   } finally {
     await handle.close();
   }

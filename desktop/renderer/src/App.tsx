@@ -295,9 +295,12 @@ export function App(): ReactElement {
   const selectedRunIds = useMemo(() => agentRuns.map((run) => run.id).join("\0"), [agentRuns]);
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
   const canResolveDelivery = selectedTask?.status === "delivery_review";
-  const canStopTask = selectedTask
-    ? ["running", "needs_permission", "needs_input", "checking"].includes(selectedTask.status)
-    : false;
+  const canStopTask = Boolean(
+    selectedTask
+    && latestMainRun
+    && ["running", "needs_permission", "needs_input", "checking"].includes(selectedTask.status)
+    && ["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(latestMainRun.status),
+  );
   const sideReviewActive = sideRuns.some((run) => ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(run.status));
   const canSendFollowup = selectedTask && !sideReviewActive
     ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)

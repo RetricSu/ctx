@@ -309,6 +309,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           reviewEndAt={props.deliveryReview?.createdAt ?? null}
           busy={props.busy}
           terminalTask={["accepted", "abandoned"].includes(props.task.status)}
+          canAcceptDelivery={props.task.status === "delivery_review"}
           onGate={props.onGate}
           onRetry={props.onRetry}
           onStop={props.onStop}
@@ -394,6 +395,7 @@ function RunHistory(props: {
   reviewEndAt: string | null;
   busy: boolean;
   terminalTask: boolean;
+  canAcceptDelivery: boolean;
   onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
@@ -460,7 +462,7 @@ function RunHistory(props: {
             );
           })()}
           {selectedRun.issue ? <p className="agent-form-issue">{selectedRun.issue}</p> : null}
-          {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <p className="run-failure-guidance">{failedRunGuidance(selectedRun.issue)}</p> : null}
+          {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <p className="run-failure-guidance">{failedRunGuidance(selectedRun.issue, props.canAcceptDelivery)}</p> : null}
           <div className="run-inspector-actions">
             {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
             {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <AbandonTaskControl key={selectedRun.id} busy={props.busy} onAbandon={props.onAbandon} /> : null}
@@ -524,11 +526,15 @@ function isParkedRunStatus(status: AgentRunStatus): boolean {
   return ["failed", "stopped", "stale", "needs_attention"].includes(status);
 }
 
-function failedRunGuidance(issue: string | null): string {
+function failedRunGuidance(issue: string | null, canAcceptDelivery = false): string {
   if (issue && isTransportFailure(issue)) {
-    return "This looks like a provider or channel failure. Retry, switch the model in the composer, or abandon the task.";
+    return canAcceptDelivery
+      ? "This looks like a provider or channel failure. You can still accept delivery if the work is done, or retry, switch the model, or abandon."
+      : "This looks like a provider or channel failure. Retry, switch the model in the composer, or abandon the task.";
   }
-  return "This attempt failed. Send a follow-up, retry, or abandon the task.";
+  return canAcceptDelivery
+    ? "This attempt failed. You can still accept delivery if the work is done, or send a follow-up, retry, or abandon."
+    : "This attempt failed. Send a follow-up, retry, or abandon the task.";
 }
 
 function AbandonTaskControl(props: { busy: boolean; onAbandon(): void }): ReactElement {

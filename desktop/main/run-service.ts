@@ -861,9 +861,7 @@ export class TaskRunService {
       taskId: active.taskId,
       kind: "status",
       status: "delivery_review",
-      message: review.impacts.length > 0
-        ? `${review.changedFiles.length} file(s) changed. ${review.impacts.length} Context item(s) may need attention.`
-        : `${review.changedFiles.length} file(s) changed. No accepted Context claim was affected.`,
+      message: deliveryReviewStatusMessage(review),
     });
   }
 
@@ -1224,7 +1222,11 @@ export class TaskRunService {
   }
 
   private async isParkedDeliverySession(active: ActiveRun): Promise<boolean> {
-    if (!active.sessionIdle || active.idleHandling || active.sendingFollowup) return false;
+    // Park on task status, not sessionIdle/idleHandling: delivery_review means the
+    // human gate is already up. A follow-up in flight is the exception — that turn
+    // is work, so shutdown should flag needs_attention and recoverInterruptedRuns
+    // can reconcile later.
+    if (active.sendingFollowup) return false;
     const task = await this.projectService.getTask(active.taskId).catch(() => null);
     return task?.status === "delivery_review";
   }
@@ -1507,9 +1509,25 @@ export class TaskRunService {
     // queued onto the session that releaseActive() is about to discard.
     await this.releaseActive(active);
     if (await this.taskIsTerminal(active.taskId)) return;
+    await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
+    if (!active.workflowRunId && active.purpose === "implement") {
+      try {
+        const review = await this.projectService.runDeliveryReview(active.taskId);
+        if (await this.taskIsTerminal(active.taskId)) return;
+        await this.recordAndEmit(active, { taskId: active.taskId, kind: "delivery-review", review });
+        await this.recordAndEmit(active, {
+          taskId: active.taskId,
+          kind: "status",
+          status: "delivery_review",
+          message: deliveryReviewStatusMessage(review),
+        });
+        return;
+      } catch {
+        if (await this.taskIsTerminal(active.taskId)) return;
+      }
+    }
     await this.projectService.setTaskStatus(active.taskId, "needs_attention", message).catch(() => undefined);
     if (await this.taskIsTerminal(active.taskId)) return;
-    await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "needs_attention", message });
   }
 
@@ -1687,6 +1705,12 @@ function eventPayload(event: TaskRunEvent): Record<string, unknown> {
   if (event.kind === "side-review-report") return { report: event.report };
   if (event.kind === "error") return { sessionId: event.sessionId, message: event.message };
   return {};
+}
+
+function deliveryReviewStatusMessage(review: DeliveryReview): string {
+  return review.impacts.length > 0
+    ? `${review.changedFiles.length} file(s) changed. ${review.impacts.length} Context item(s) may need attention.`
+    : `${review.changedFiles.length} file(s) changed. No accepted Context claim was affected.`;
 }
 
 function errorMessage(error: unknown): string {
