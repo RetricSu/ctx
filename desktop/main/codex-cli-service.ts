@@ -739,10 +739,14 @@ function mergeTargetConfig(config: Record<string, unknown>, target: RuntimeTarge
     ...existing,
     // Electron's process.execPath is the GUI binary. Without this, Codex
     // spawning the rename MCP on thread/start would open another Ctx window.
+    // Default MCP approval is Auto, which sends rename_task through Codex
+    // auto-review. That reviewer model is often missing on third-party
+    // providers and fails closed as "unacceptable risk".
     ctx_rename: {
       command: process.execPath,
       args: [renameMcpPath],
       env: { ELECTRON_RUN_AS_NODE: "1" },
+      default_tools_approval_mode: "approve",
     },
   };
   return merged;

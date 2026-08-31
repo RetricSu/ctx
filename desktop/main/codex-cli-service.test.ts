@@ -136,9 +136,10 @@ test("Codex implementation mode injects a rename_task MCP server when a rename h
     await service.createSession("Rename task");
     const requests = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
     const start = requests.find((request) => request.method === "thread/start");
-    const servers = (start?.params.config as { mcp_servers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> } | undefined)?.mcp_servers;
+    const servers = (start?.params.config as { mcp_servers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string>; default_tools_approval_mode?: string }> } | undefined)?.mcp_servers;
     assert.equal(servers?.ctx_rename?.command, process.execPath);
     assert.equal(servers?.ctx_rename?.env?.ELECTRON_RUN_AS_NODE, "1");
+    assert.equal(servers?.ctx_rename?.default_tools_approval_mode, "approve");
     const script = servers?.ctx_rename?.args?.[0];
     assert.ok(script);
     assert.match(readFileSync(script, "utf8"), /rename_task/);
