@@ -37,6 +37,18 @@ test("prepends an explicitly selected binary directory for env shebang dependenc
   assert.equal(env.PATH?.split(path.delimiter)[0], path.dirname(binaryPath));
 });
 
+test("fills runtime secrets from the login shell when Finder-launched env is missing them", async () => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-runtime-login-env-"));
+  const env = await runtimeProcessEnvironment(undefined, {
+    homeDir,
+    env: { HOME: homeDir, PATH: "/usr/bin:/bin" },
+    loginEnv: { TOKENAPI_API_KEY: "from-shell", PATH: "/opt/homebrew/bin" },
+  });
+
+  assert.equal(env.TOKENAPI_API_KEY, "from-shell");
+  assert.equal(env.PATH?.split(path.delimiter)[0], "/usr/bin");
+});
+
 test("reports a clear error when a runtime is absent from every supported location", async () => {
   const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-runtime-missing-"));
   await assert.rejects(

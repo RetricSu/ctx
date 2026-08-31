@@ -1,11 +1,17 @@
+import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+let loginShellEnvironmentPromise: Promise<NodeJS.ProcessEnv> | null = null;
 
 export interface RuntimePathOptions {
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
+  loginEnv?: NodeJS.ProcessEnv;
 }
 
 export interface ResolvedRuntimeBinary {
@@ -45,7 +51,9 @@ export async function runtimeProcessEnvironment(
   binaryPath?: string,
   options: RuntimePathOptions = {},
 ): Promise<NodeJS.ProcessEnv> {
-  const env = { ...(options.env ?? process.env) };
+  const inherited = options.env ?? process.env;
+  const loginEnv = options.loginEnv ?? (options.env ? {} : await loadLoginShellEnvironment());
+  const env = { ...loginEnv, ...inherited };
   const homeDir = runtimeHomeDirectory(env, options.homeDir);
   const inheritedDirectories = splitPath(env.PATH ?? env.Path).map((entry) => expandHome(entry, homeDir));
   const nvmDirectories = await discoverNvmBinDirectories(homeDir, env);
@@ -79,6 +87,28 @@ export async function runtimeProcessEnvironment(
   ]);
 
   env.PATH = directories.join(path.delimiter);
+  return env;
+}
+
+async function loadLoginShellEnvironment(): Promise<NodeJS.ProcessEnv> {
+  loginShellEnvironmentPromise ??= readLoginShellEnvironment().catch(() => ({}));
+  return loginShellEnvironmentPromise;
+}
+
+async function readLoginShellEnvironment(): Promise<NodeJS.ProcessEnv> {
+  const shell = process.env.SHELL?.trim() || (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh");
+  const { stdout } = await execFileAsync(shell, ["-ilc", "printenv -0"], {
+    timeout: 8_000,
+    encoding: "buffer",
+    maxBuffer: 2 * 1024 * 1024,
+  });
+  const env: NodeJS.ProcessEnv = {};
+  for (const entry of stdout.toString("utf8").split("\0")) {
+    if (!entry) continue;
+    const separator = entry.indexOf("=");
+    if (separator <= 0) continue;
+    env[entry.slice(0, separator)] = entry.slice(separator + 1);
+  }
   return env;
 }
 
