@@ -108,7 +108,9 @@ test("DeepSeek Harness implementation mode injects a rename_task plugin when a r
     assert.match(patch, /ctx-rename-task/);
     const pluginPath = patch.match(/name: "(.+)"/)?.[1];
     assert.ok(pluginPath);
-    assert.match(readFileSync(pluginPath, "utf8"), /rename_task/);
+    const pluginSource = readFileSync(pluginPath, "utf8");
+    assert.match(pluginSource, /^import \{ defineTool \} from "@deepseek-ai\/dsh-tools";/);
+    assert.match(pluginSource, /rename_task/);
   } finally {
     await service.stop();
     if (previousLog === undefined) delete process.env.FAKE_DSH_LOG;

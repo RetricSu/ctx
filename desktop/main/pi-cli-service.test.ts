@@ -104,6 +104,13 @@ test("Pi RPC starts, lists models, streams a prompt, and applies read-only tools
   }
 });
 
+test("generated runtime plugin templates do not embed static import declarations", () => {
+  for (const relative of ["desktop/main/pi-cli-service.ts", "desktop/main/rename-task-bridge.ts"]) {
+    const source = readFileSync(path.join(process.cwd(), relative), "utf8");
+    assert.doesNotMatch(source, /return `[ \t\n]*import\s/);
+  }
+});
+
 test("Pi implementation mode injects a rename_task extension when a rename hook is provided", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-rename-"));
   const logPath = path.join(root, "requests.jsonl");
@@ -127,6 +134,7 @@ test("Pi implementation mode injects a rename_task extension when a rename hook 
     const extensionPath = spawnArgs?.[extensionIndex + 1];
     assert.ok(extensionPath);
     const source = readFileSync(extensionPath, "utf8");
+    assert.match(source, /^import \{ Type \} from "@earendil-works\/pi-ai";/);
     assert.match(source, /rename_task/);
     assert.match(source, /Projects sidebar/);
   } finally {
