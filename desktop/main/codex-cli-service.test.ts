@@ -116,6 +116,38 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
   }
 });
 
+test("Codex implementation mode injects a rename_task MCP server when a rename hook is provided", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-rename-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-codex");
+  writeFileSync(binaryPath, fakeCodexBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_CODEX_LOG;
+  process.env.FAKE_CODEX_LOG = logPath;
+  const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  try {
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
+      onRenameTask: async (title) => `Renamed to ${title.trim()}`,
+    });
+    await service.createSession("Rename task");
+    const requests = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+    const start = requests.find((request) => request.method === "thread/start");
+    const servers = (start?.params.config as { mcp_servers?: Record<string, { command?: string; args?: string[] }> } | undefined)?.mcp_servers;
+    assert.equal(servers?.ctx_rename?.command, process.execPath);
+    const script = servers?.ctx_rename?.args?.[0];
+    assert.ok(script);
+    assert.match(readFileSync(script, "utf8"), /rename_task/);
+  } finally {
+    await service.stop();
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
+  }
+});
+
 test("Codex CLI surfaces nested error notification messages instead of a generic fallback", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-error-"));
   const binaryPath = path.join(root, "fake-codex");

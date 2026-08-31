@@ -16,6 +16,7 @@ import {
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
 import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
+import { startRenameTaskBridge, type RenameTaskBridge } from "./rename-task-bridge.js";
 
 const execFileAsync = promisify(execFile);
 export const MINIMUM_DSH_VERSION = "0.1.1-rc.2";
@@ -53,6 +54,7 @@ export class DshCliService implements AgentRuntimeService {
   private transcript: TranscriptEntry[] = [];
   private aborting = false;
   private _status: AgentRuntimeStatus = "stopped";
+  private renameBridge: RenameTaskBridge | null = null;
 
   constructor(options: DshCliServiceOptions = {}) {
     this.binaryPath = options.binaryPath ?? "dsh";
@@ -98,6 +100,9 @@ export class DshCliService implements AgentRuntimeService {
     this.systemPrompt = "";
     this.transcript = [];
     this.aborting = false;
+    if (options.onRenameTask && options.mode !== "candidate") {
+      this.renameBridge = await startRenameTaskBridge(options.onRenameTask);
+    }
     this.setStatus("starting");
     this.setStatus("running");
     this.emit({ kind: "connected" });
@@ -182,6 +187,9 @@ export class DshCliService implements AgentRuntimeService {
     this.systemPrompt = "";
     this.transcript = [];
     this.aborting = false;
+    const renameBridge = this.renameBridge;
+    this.renameBridge = null;
+    if (renameBridge) await renameBridge.close();
     this.setStatus("stopped");
   }
 
@@ -227,7 +235,8 @@ export class DshCliService implements AgentRuntimeService {
     if (!binaryPath || !env) throw new Error("DeepSeek Harness is not ready.");
 
     return new Promise<string>((resolve, reject) => {
-      const child = spawn(binaryPath, ["--profile", "headless", task], {
+      const patch = this.renameBridge?.dshPatchPath;
+      const child = spawn(binaryPath, ["--profile", "headless", ...(patch ? ["--patch", patch] : []), task], {
         cwd: options.cwd,
         env,
         stdio: ["pipe", "pipe", "pipe"],

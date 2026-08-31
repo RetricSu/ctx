@@ -79,6 +79,43 @@ test("DeepSeek Harness runs headless turns, enforces read-only mode, and carries
   }
 });
 
+test("DeepSeek Harness implementation mode injects a rename_task plugin when a rename hook is provided", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-dsh-rename-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-dsh");
+  writeFileSync(binaryPath, fakeDshBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_DSH_LOG;
+  process.env.FAKE_DSH_LOG = logPath;
+  const service = new DshCliService({ binaryPath });
+  try {
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      workspaceMode: "read_write",
+      target: { runtimeId: "dsh", profileId: null, model: null, reasoningEffort: null },
+      onRenameTask: async (title) => `Renamed to ${title.trim()}`,
+    });
+    const sessionId = await service.createSession("Rename task");
+    assert.equal(await service.promptText(sessionId, "Finish."), "done");
+    const argv = readLoggedRequests(logPath)[0]?.argv ?? [];
+    const patchIndex = argv.indexOf("--patch");
+    assert.ok(patchIndex >= 0);
+    const patchPath = argv[patchIndex + 1];
+    assert.ok(patchPath);
+    const patch = readFileSync(patchPath, "utf8");
+    assert.match(patch, /ctx-rename-task/);
+    const pluginPath = patch.match(/name: "(.+)"/)?.[1];
+    assert.ok(pluginPath);
+    assert.match(readFileSync(pluginPath, "utf8"), /rename_task/);
+  } finally {
+    await service.stop();
+    if (previousLog === undefined) delete process.env.FAKE_DSH_LOG;
+    else process.env.FAKE_DSH_LOG = previousLog;
+  }
+});
+
 test("DeepSeek Harness maps full access and rejects unsupported headless capabilities", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-dsh-capabilities-"));
   const logPath = path.join(root, "requests.jsonl");

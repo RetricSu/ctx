@@ -744,7 +744,7 @@ function mergePermission(current: unknown, extra: Record<string, string>): unkno
 
 function renameTaskToolSource(port: number, token: string): string {
   return `export default {
-  description: "Rename this ctx task. Short sidebar title only.",
+  description: "Rename this ctx task. Call once after you understand the request so the Projects sidebar shows a short name instead of the first message.",
   args: { title: { type: "string", description: "New task title, max 80 chars." } },
   async execute(args) {
     const response = await fetch("http://127.0.0.1:${port}/rename", {

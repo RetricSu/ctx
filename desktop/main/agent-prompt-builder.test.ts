@@ -36,6 +36,7 @@ test("AgentPromptBuilder deterministically separates Agent identity from reposit
   assert.match(first.system, /Only the human may authorize Context verification/);
   assert.match(first.prompt, /product\.boundary/);
   assert.match(first.prompt, /Required output contract/);
+  assert.match(first.prompt, /rename_task/);
   assert.doesNotMatch(first.prompt, /pending candidate/i);
 });
 
