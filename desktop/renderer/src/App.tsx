@@ -2,7 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ReactElement } from "react";
 import {
   Check,
+  Ellipsis,
+  Folder,
   Image as ImageIcon,
+  Inbox,
   LoaderCircle,
   Network,
   PanelBottom,
@@ -76,6 +79,7 @@ import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SideReviewDrawer } from "./components/SideReviewDrawer.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
+import { useDismissibleDetails } from "./hooks/useDismissibleDetails.js";
 import {
   appendRunEventRecords,
   appendRunEvent,
@@ -1603,9 +1607,20 @@ export function App(): ReactElement {
             </button>
           ) : <span />}
           {selectedTask ? (
-            <TaskTitleField key={selectedTask.id} title={selectedTask.title} locked={selectedTask.status === "accepted" || selectedTask.status === "abandoned"} onCommit={renameTask} />
+            <TaskTitleMenu
+              key={selectedTask.id}
+              title={selectedTask.title}
+              icon={activeProject && isInboxProject(activeProject) ? <Inbox size={16} /> : <Folder size={16} />}
+              locked={selectedTask.status === "accepted" || selectedTask.status === "abandoned"}
+              onCommit={renameTask}
+            />
           ) : (
-            <span className="main-titlebar-title is-placeholder">{pendingPrimaryTask && activeProject ? "New task in project" : "New task"}</span>
+            <div className="main-titlebar-task is-placeholder">
+              <span className="main-titlebar-task-icon" aria-hidden="true">
+                {activeProject && isInboxProject(activeProject) ? <Inbox size={16} /> : <Folder size={16} />}
+              </span>
+              <span className="main-titlebar-title is-placeholder">{pendingPrimaryTask && activeProject ? "New task in project" : "New task"}</span>
+            </div>
           )}
           <div className="main-titlebar-actions">
             {selectedTask ? (
@@ -2516,39 +2531,75 @@ function clipboardImageName(file: File, index: number): string {
   return `Screenshot ${timestamp}${index > 0 ? ` ${index + 1}` : ""}.${extension}`;
 }
 
-function TaskTitleField(props: { title: string; locked: boolean; onCommit: (title: string) => void }): ReactElement {
+function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boolean; onCommit: (title: string) => void }): ReactElement {
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(props.title);
+  useDismissibleDetails(menuRef);
+
   useEffect(() => {
     setDraft(props.title);
   }, [props.title]);
+
+  const closeMenu = () => {
+    menuRef.current?.removeAttribute("open");
+    setDraft(props.title);
+  };
+
   const commit = () => {
     const next = draft.trim();
-    if (!next) {
-      setDraft(props.title);
-      return;
-    }
-    if (next !== props.title) props.onCommit(next);
+    if (!next) return;
+    closeMenu();
+    if (next !== props.title) void props.onCommit(next);
   };
+
   return (
-    <input
-      className="main-titlebar-title"
-      value={draft}
-      aria-label="Task title"
-      disabled={props.locked}
-      maxLength={80}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          event.currentTarget.blur();
-        }
-        if (event.key === "Escape") {
+    <div className="main-titlebar-task">
+      <span className="main-titlebar-task-icon" aria-hidden="true">{props.icon}</span>
+      <span className="main-titlebar-title" title={props.title}>{props.title}</span>
+      <details
+        className="task-title-menu"
+        ref={menuRef}
+        onToggle={(event) => {
+          if (!event.currentTarget.open) return;
           setDraft(props.title);
-          event.currentTarget.blur();
-        }
-      }}
-    />
+          requestAnimationFrame(() => {
+            inputRef.current?.focus();
+            inputRef.current?.select();
+          });
+        }}
+      >
+        <summary className="icon-button compact" aria-label={`Task actions for ${props.title}`} title="Task actions">
+          <Ellipsis size={16} />
+        </summary>
+        <div className="task-title-menu-panel">
+          <form onSubmit={(event) => { event.preventDefault(); commit(); }}>
+            <label>
+              <span>Rename task</span>
+              <input
+                ref={inputRef}
+                value={draft}
+                aria-label="Task title"
+                disabled={props.locked}
+                maxLength={80}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    closeMenu();
+                  }
+                }}
+              />
+            </label>
+            {props.locked ? <small>Completed tasks cannot be renamed.</small> : null}
+            <div className="task-title-menu-actions">
+              <button className="button-quiet" type="button" onClick={closeMenu}>Cancel</button>
+              <button className="button-primary" type="submit" disabled={props.locked || !draft.trim() || draft.trim() === props.title}>Save</button>
+            </div>
+          </form>
+        </div>
+      </details>
+    </div>
   );
 }
 

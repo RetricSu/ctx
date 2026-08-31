@@ -263,12 +263,20 @@ test("message and composer image thumbnails open the shared accessible preview",
   assert.match(appStyles, /\.image-lightbox::backdrop/);
 });
 
-test("task title lives in the main titlebar and can be renamed from the renderer", () => {
-  assert.match(appSource, /<TaskTitleField/);
+test("task title is read-only in the titlebar and can be renamed from its Codex-style menu", () => {
+  assert.match(appSource, /<TaskTitleMenu/);
+  assert.match(appSource, /<Ellipsis size=\{16\}/);
+  assert.match(appSource, /<Folder size=\{16\}/);
+  assert.match(appSource, /<Inbox size=\{16\}/);
+  assert.match(appSource, /Rename task/);
   assert.match(appSource, /api\.setTaskTitle/);
   assert.match(appSource, /const initialMessage = props\.task\.initialMessage/);
   assert.match(appSource, /initialEvents\[0\]\?\.message/);
   assert.match(appStyles, /\.main-titlebar-title/);
+  assert.match(appStyles, /\.main-titlebar-task/);
+  assert.match(appStyles, /\.main-titlebar \{[^}]*border-bottom: 1px solid var\(--border-subtle\);/);
+  assert.match(appStyles, /\.task-title-menu-panel/);
+  assert.doesNotMatch(appSource, /<TaskTitleField/);
 });
 
 test("composer access control is persisted per task and maps to three permission levels", () => {
