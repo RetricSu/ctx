@@ -19,12 +19,14 @@ const execFileAsync = promisify(execFile);
 const CODEX_USAGE_ENDPOINT = "https://chatgpt.com/backend-api/wham/usage";
 const CLAUDE_USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
 const GROK_USAGE_ENDPOINT = "https://cli-chat-proxy.grok.com/v1/billing";
+const KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages";
 
 interface UsageServiceOptions {
   homeDir?: string;
   codexHome?: string;
   codexBinaryPath?: string;
   deepSeekApiKey?: string;
+  kimiApiKey?: string;
   fetchImpl?: typeof fetch;
   requestTimeoutMs?: number;
   now?: () => Date;
@@ -67,6 +69,7 @@ const PROVIDERS: Record<UsageProviderId, ProviderDefinition> = {
   codex: { id: "codex", label: "Codex", mark: "C", experimental: false },
   claude: { id: "claude", label: "Claude", mark: "Cl", experimental: true },
   grok: { id: "grok", label: "Grok", mark: "G", experimental: true },
+  kimi: { id: "kimi", label: "Kimi", mark: "K", experimental: false },
   deepseek: { id: "deepseek", label: "DeepSeek", mark: "DS", experimental: false },
   opencode: { id: "opencode", label: "OpenCode", mark: "O", experimental: false },
 };
@@ -76,6 +79,7 @@ export class UsageService {
   private readonly codexHome: string;
   private readonly codexBinaryPath: string;
   private readonly deepSeekApiKey: string | null;
+  private readonly kimiApiKey: string | null;
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly now: () => Date;
@@ -87,6 +91,7 @@ export class UsageService {
       ?? path.join(this.homeDir, ".codex");
     this.codexBinaryPath = options.codexBinaryPath ?? "codex";
     this.deepSeekApiKey = options.deepSeekApiKey ?? process.env.DEEPSEEK_API_KEY?.trim() ?? null;
+    this.kimiApiKey = options.kimiApiKey ?? process.env.KIMI_API_KEY?.trim() ?? process.env.KIMI_CODE_API_KEY?.trim() ?? null;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
     this.now = options.now ?? (() => new Date());
@@ -102,6 +107,7 @@ export class UsageService {
       includeExperimental
         ? this.readGrok()
         : Promise.resolve(this.experimentalDisabled(PROVIDERS.grok)),
+      this.readKimi(),
       this.readDeepSeek(),
       Promise.resolve(this.unsupported(
         PROVIDERS.opencode,
@@ -204,6 +210,25 @@ export class UsageService {
     }
   }
 
+  private async readKimi(): Promise<UsageProviderSnapshot> {
+    const token = await this.readKimiToken();
+    if (!token) {
+      return this.noCredentials(PROVIDERS.kimi, "Kimi Code credentials were not found.");
+    }
+    try {
+      const value = await this.fetchJson(KIMI_USAGE_ENDPOINT, {
+        Authorization: "Bearer " + token,
+      });
+      const parsed = normalizeKimiUsage(value, this.timestamp());
+      if (parsed.windows.length === 0) {
+        return this.schemaChanged(PROVIDERS.kimi, "Kimi usage response changed.", false);
+      }
+      return parsed;
+    } catch (error) {
+      return this.errorSnapshot(PROVIDERS.kimi, error, "Kimi usage is unavailable.");
+    }
+  }
+
   private async readDeepSeek(): Promise<UsageProviderSnapshot> {
     if (!this.deepSeekApiKey) {
       return this.noCredentials(PROVIDERS.deepseek, "Set DEEPSEEK_API_KEY to read DeepSeek balance.");
@@ -226,6 +251,22 @@ export class UsageService {
     } catch (error) {
       return this.errorSnapshot(PROVIDERS.deepseek, error, "DeepSeek balance is unavailable.");
     }
+  }
+
+  private async readKimiToken(): Promise<string | null> {
+    if (this.kimiApiKey) return this.kimiApiKey;
+    const openCodeAuth = await readJsonRecord(path.join(this.homeDir, ".local", "share", "opencode", "auth.json"));
+    const kimiForCoding = openCodeAuth && isRecord(openCodeAuth["kimi-for-coding"])
+      ? openCodeAuth["kimi-for-coding"]
+      : null;
+    const fromOpenCode = findStringByKeys(kimiForCoding, ["key", "api_key", "access_token", "token"]);
+    if (fromOpenCode) return fromOpenCode;
+    return this.readTokenFile(path.join(this.homeDir, ".kimi", "credentials", "kimi-code.json"), [
+      "access_token",
+      "accessToken",
+      "token",
+      "key",
+    ]);
   }
 
   private async readClaudeToken(): Promise<string | null> {
@@ -464,6 +505,56 @@ export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProv
     fetchedAt,
     message: windows.length > 0 ? "CLI billing (experimental)" : "Grok usage response changed.",
     experimental: true,
+  };
+}
+
+export function normalizeKimiUsage(value: unknown, fetchedAt: string): UsageProviderSnapshot {
+  const provider = PROVIDERS.kimi;
+  const root = isRecord(value) ? value : {};
+  const windows: UsageWindow[] = [];
+  const limits = arrayByKeys(root, ["limits"]);
+  limits.forEach((entry, index) => {
+    if (!isRecord(entry)) return;
+    const detail = isRecord(entry.detail) ? entry.detail : entry;
+    const windowRecord = isRecord(entry.window) ? entry.window : {};
+    const durationMinutes = kimiDurationMinutes(windowRecord, entry, detail);
+    const label = stringByKeys(entry, ["name", "title", "scope"])
+      ?? stringByKeys(detail, ["name", "title", "scope"])
+      ?? "Current window";
+    const window = kimiSubscriptionWindow(detail, "limit-" + index, label, durationMinutes);
+    if (window) windows.push(window);
+  });
+  const usage = isRecord(root.usage) ? root.usage : null;
+  if (usage) {
+    const summary = kimiSubscriptionWindow(
+      usage,
+      "weekly",
+      stringByKeys(usage, ["name", "title"]) ?? "Weekly window",
+      null,
+    );
+    if (summary && !windows.some((window) => window.usedPercent === summary.usedPercent && window.resetsAt === summary.resetsAt)) {
+      windows.push(summary);
+    }
+  }
+  const user = isRecord(root.user) ? root.user : null;
+  const membership = user && isRecord(user.membership) ? user.membership : null;
+  const plan = humanizeKimiPlan(
+    (membership ? stringByKeys(membership, ["level"]) : null) ?? stringByKeys(root, ["subType", "plan"]),
+  );
+  return {
+    id: provider.id,
+    label: provider.label,
+    mark: provider.mark,
+    status: windows.length > 0 ? "ready" : "schema-changed",
+    plan,
+    windows,
+    consumption: null,
+    balance: null,
+    source: "official-api",
+    confidence: "reported",
+    fetchedAt,
+    message: windows.length > 0 ? "Kimi Code subscription" : "Kimi usage response changed.",
+    experimental: false,
   };
 }
 
@@ -768,6 +859,56 @@ function sumTokenNumbers(values: TokenNumbers[]): TokenNumbers {
     totalTokens: hasTokens ? totalTokens : null,
     estimatedCost: hasCost ? estimatedCost : null,
   };
+}
+
+function kimiSubscriptionWindow(
+  value: Record<string, unknown>,
+  id: string,
+  label: string,
+  durationMinutes: number | null,
+): UsageWindow | null {
+  const limit = numberByKeys(value, ["limit"]);
+  let used = numberByKeys(value, ["used"]);
+  const remaining = numberByKeys(value, ["remaining"]);
+  if (used === null && remaining !== null && limit !== null) used = limit - remaining;
+  const usedPercent = limit !== null && limit > 0 && used !== null
+    ? clampPercent(Math.round(used / limit * 100))
+    : percentValue(numberByKeys(value, ["usedPercent", "used_percent", "utilization", "percentage"]));
+  const resetsAt = epochSeconds(valueAtKeys(value, [
+    "resetTime",
+    "reset_time",
+    "resetAt",
+    "reset_at",
+    "resetsAt",
+    "resets_at",
+  ]));
+  if (usedPercent === null && resetsAt === null && durationMinutes === null) return null;
+  return {
+    id,
+    label: windowLabelWithDuration(label, durationMinutes),
+    usedPercent,
+    resetsAt,
+    windowDurationMinutes: durationMinutes,
+  };
+}
+
+function kimiDurationMinutes(...records: Record<string, unknown>[]): number | null {
+  for (const record of records) {
+    const duration = numberByKeys(record, ["duration"]);
+    if (duration === null) continue;
+    const unit = stringByKeys(record, ["timeUnit", "time_unit"]) ?? "";
+    if (/HOUR/i.test(unit)) return duration * 60;
+    if (/DAY/i.test(unit)) return duration * 1_440;
+    return duration;
+  }
+  return null;
+}
+
+function humanizeKimiPlan(value: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.replace(/^(LEVEL|TYPE)_/i, "").replaceAll("_", " ").trim();
+  if (!trimmed) return null;
+  return trimmed.toLowerCase().replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 function normalizeDeepSeekBalance(value: unknown): UsageBalance | null {

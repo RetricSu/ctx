@@ -919,6 +919,11 @@ button.project-row {
   color: var(--text-inverse);
 }
 
+.usage-provider-mark[data-provider="kimi"] {
+  background: #171717;
+  color: var(--text-inverse);
+}
+
 .usage-provider-mark[data-provider="deepseek"] {
   background: #7859c9;
   color: var(--text-inverse);
