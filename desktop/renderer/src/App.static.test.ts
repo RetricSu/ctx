@@ -14,6 +14,7 @@ const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "A
 const workflowManagerSource = readFileSync(path.join(rendererRoot, "components", "WorkflowManager.tsx"), "utf8");
 const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
 const sideReviewDrawerSource = readFileSync(path.join(rendererRoot, "components", "SideReviewDrawer.tsx"), "utf8");
+const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
 const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
@@ -112,6 +113,24 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.doesNotMatch(sidebarSource, /<Settings/);
   assert.match(sidebarSource, /<ChevronRight size=\{15\}/);
   assert.match(sidebarSource, /Set default/);
+});
+
+test("Agent Dock exposes a provider-aware usage view with explicit unavailable states", () => {
+  assert.match(sidebarSource, /View agent usage/);
+  assert.match(sidebarSource, /agentDockPane === "usage"/);
+  assert.match(sidebarSource, /onOpenUsage/);
+  assert.match(appSource, /const inspectUsage = useCallback/);
+  assert.match(appSource, /api\.inspectUsage\(\{/);
+  assert.match(appSource, /experimentalUsageEnabled/);
+  assert.match(appSource, /usage=\{usageSnapshot\}/);
+  assert.match(usagePanelSource, /Subscription windows/);
+  assert.match(usagePanelSource, /Experimental sources/);
+  assert.match(usagePanelSource, /aria-pressed=\{props\.experimentalEnabled\}/);
+  assert.match(usagePanelSource, /Read-only compatibility source/);
+  assert.match(usagePanelSource, /schema-changed/);
+  assert.match(appStyles, /\.usage-provider \{/);
+  assert.match(appStyles, /\.usage-experimental-toggle \{/);
+  assert.match(appStyles, /\.usage-progress \{/);
 });
 
 test("menu-like details dismiss on outside interaction and Escape", () => {

@@ -35,6 +35,7 @@ import type {
   RuntimeId,
   RuntimeInventory,
   RuntimeModelCatalog,
+  UsageSnapshot,
   RuntimeTarget,
   SaveWorkflowInput,
   SaveProjectClaimInput,
@@ -118,6 +119,7 @@ interface ComposerImageAttachment extends ImageAttachmentInput {
 }
 
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
+const EXPERIMENTAL_USAGE_KEY = "ctx-desktop:usage-experimental";
 const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
 const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
 
@@ -133,6 +135,9 @@ export function App(): ReactElement {
     inspection: null,
     message: "Checking agent runtimes…",
   });
+  const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+  const [experimentalUsageEnabled, setExperimentalUsageEnabled] = useState(loadExperimentalUsagePreference);
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
@@ -184,6 +189,7 @@ export function App(): ReactElement {
   const commandInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const memoryRequestRef = useRef(0);
+  const usageRequestRef = useRef(0);
   const workspaceRequestRef = useRef(0);
   const timelineIdRef = useRef(0);
   const stickToBottomRef = useRef(false);
@@ -373,6 +379,32 @@ export function App(): ReactElement {
       setRuntime({ status: "blocked", inspection: null, message: errorMessage(error) });
     }
   }, []);
+
+  const inspectUsage = useCallback(async (includeExperimental = experimentalUsageEnabled) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    const requestId = ++usageRequestRef.current;
+    setUsageLoading(true);
+    try {
+      const snapshot = await api.inspectUsage({ includeExperimental });
+      if (requestId === usageRequestRef.current) setUsageSnapshot(snapshot);
+    } catch (error) {
+      if (requestId === usageRequestRef.current) setNotice(errorMessage(error));
+    } finally {
+      if (requestId === usageRequestRef.current) setUsageLoading(false);
+    }
+  }, [experimentalUsageEnabled]);
+
+  const toggleExperimentalUsage = useCallback(() => {
+    const next = !experimentalUsageEnabled;
+    setExperimentalUsageEnabled(next);
+    try {
+      window.localStorage.setItem(EXPERIMENTAL_USAGE_KEY, String(next));
+    } catch {
+      // Preferences are best-effort; the current session still follows the toggle.
+    }
+    void inspectUsage(next);
+  }, [experimentalUsageEnabled, inspectUsage]);
 
   const chooseProject = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1597,6 +1629,12 @@ export function App(): ReactElement {
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
         onManageAgents={() => setAgentManagerOpen(true)}
         onManageWorkflows={() => setWorkflowManagerOpen(true)}
+        usage={usageSnapshot}
+        usageLoading={usageLoading}
+        experimentalUsageEnabled={experimentalUsageEnabled}
+        onOpenUsage={() => void inspectUsage()}
+        onRefreshUsage={() => void inspectUsage()}
+        onToggleExperimentalUsage={toggleExperimentalUsage}
       />
 
       <main className="main-surface">
@@ -2506,6 +2544,14 @@ function lastProjectComposerPrefs(): ProjectComposerPrefs {
     return loadProjectComposerPrefs(window.localStorage.getItem(LAST_PROJECT_KEY));
   } catch {
     return defaultProjectComposerPrefs();
+  }
+}
+
+function loadExperimentalUsagePreference(): boolean {
+  try {
+    return window.localStorage.getItem(EXPERIMENTAL_USAGE_KEY) === "true";
+  } catch {
+    return false;
   }
 }
 

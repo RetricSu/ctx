@@ -16,6 +16,7 @@ import {
   WhisperCppHttpProvider,
 } from "./speech-service.js";
 import { TerminalService } from "./terminal-service.js";
+import { UsageService } from "./usage-service.js";
 
 let mainWindow: BrowserWindow | null = null;
 let unregisterIpc: (() => void) | null = null;
@@ -26,6 +27,7 @@ let agentService: AgentService | null = null;
 let runService: TaskRunService | null = null;
 let speechService: LocalSpeechService | null = null;
 let terminalService: TerminalService | null = null;
+let usageService: UsageService | null = null;
 
 async function createWindow(): Promise<void> {
   const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png");
@@ -118,7 +120,8 @@ app.whenReady().then(async () => {
       }
     }
   });
-  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService);
+  usageService = new UsageService();
+  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usageService);
   await createWindow();
 
   app.on("activate", () => {

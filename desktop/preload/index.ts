@@ -11,6 +11,7 @@ import {
   type CompleteProjectMemoryInterviewInput,
   type DesktopApi,
   type GenerateCandidatesInput,
+  type InspectUsageInput,
   type ListRuntimeModelsInput,
   type SaveProjectClaimInput,
   type SaveWorkflowInput,
@@ -44,6 +45,7 @@ import {
 const api: DesktopApi = Object.freeze({
   inspectRuntimes: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntimes),
   listRuntimeModels: (input: ListRuntimeModelsInput) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, input),
+  inspectUsage: (input: InspectUsageInput) => ipcRenderer.invoke(DESKTOP_IPC.inspectUsage, input),
   inspectSpeech: () => ipcRenderer.invoke(DESKTOP_IPC.inspectSpeech),
   transcribeSpeech: (input: TranscribeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.transcribeSpeech, input),
   synthesizeSpeech: (input: SynthesizeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.synthesizeSpeech, input),
