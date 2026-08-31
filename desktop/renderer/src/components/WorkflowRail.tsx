@@ -213,7 +213,8 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                 </form>
               ) : null}
               {latestSideRun ? (
-                <button className="agent-control-chip" type="button" onClick={() => props.onOpenSideReview(latestSideRun.id)}>
+                <button className="agent-control-chip is-review" type="button" onClick={() => props.onOpenSideReview(latestSideRun.id)}>
+                  <MessagesSquare size={12} />
                   Side review · {latestSideRun.status.replaceAll("_", " ")}
                 </button>
               ) : null}

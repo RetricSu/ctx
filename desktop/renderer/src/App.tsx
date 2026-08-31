@@ -1764,6 +1764,15 @@ export function App(): ReactElement {
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
           />
         </div>
+        {activeProject ? (
+          <ProjectTerminal
+            open={terminalOpen}
+            repoId={activeProject.repoId}
+            taskId={selectedTask?.id ?? null}
+            onClose={() => setTerminalOpen(false)}
+          />
+        ) : null}
+        </div>
         {selectedTask && sideReviewRun ? (
           <SideReviewDrawer
             run={sideReviewRun}
@@ -1781,15 +1790,6 @@ export function App(): ReactElement {
             onQuestion={(event, answers, reject) => void respondQuestion(event, answers, reject)}
           />
         ) : null}
-        {activeProject ? (
-          <ProjectTerminal
-            open={terminalOpen}
-            repoId={activeProject.repoId}
-            taskId={selectedTask?.id ?? null}
-            onClose={() => setTerminalOpen(false)}
-          />
-        ) : null}
-        </div>
         {activeProject && fileTreeOpen ? (
           <FileTree
             repoId={activeProject.repoId}
