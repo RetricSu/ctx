@@ -1,0 +1,901 @@
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import type {
+  UsageBalance,
+  UsageConsumption,
+  UsageProviderId,
+  UsageProviderSnapshot,
+  UsageProviderStatus,
+  UsageSnapshot,
+  UsageSource,
+  UsageWindow,
+} from "../shared/ipc.js";
+import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
+
+const execFileAsync = promisify(execFile);
+const CODEX_USAGE_ENDPOINT = "https://chatgpt.com/backend-api/wham/usage";
+const CLAUDE_USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
+const GROK_USAGE_ENDPOINT = "https://cli-chat-proxy.grok.com/v1/billing";
+
+interface UsageServiceOptions {
+  homeDir?: string;
+  codexHome?: string;
+  codexBinaryPath?: string;
+  deepSeekApiKey?: string;
+  fetchImpl?: typeof fetch;
+  requestTimeoutMs?: number;
+  now?: () => Date;
+}
+
+interface UsageReadOptions {
+  includeExperimental?: boolean;
+}
+
+interface ProviderDefinition {
+  id: UsageProviderId;
+  label: string;
+  mark: string;
+  experimental: boolean;
+}
+
+interface JsonRpcResponse {
+  id?: number | string;
+  result?: unknown;
+  error?: { code?: number; message?: string };
+}
+
+interface PendingRpcRequest {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+  timeout: NodeJS.Timeout;
+}
+
+class UsageReadError extends Error {
+  constructor(
+    readonly kind: UsageProviderStatus,
+    message: string,
+  ) {
+    super(message);
+    this.name = "UsageReadError";
+  }
+}
+
+const PROVIDERS: Record<UsageProviderId, ProviderDefinition> = {
+  codex: { id: "codex", label: "Codex", mark: "C", experimental: false },
+  claude: { id: "claude", label: "Claude", mark: "Cl", experimental: true },
+  grok: { id: "grok", label: "Grok", mark: "G", experimental: true },
+  deepseek: { id: "deepseek", label: "DeepSeek", mark: "DS", experimental: false },
+  opencode: { id: "opencode", label: "OpenCode", mark: "O", experimental: false },
+};
+
+export class UsageService {
+  private readonly homeDir: string;
+  private readonly codexHome: string;
+  private readonly codexBinaryPath: string;
+  private readonly deepSeekApiKey: string | null;
+  private readonly fetchImpl: typeof fetch;
+  private readonly requestTimeoutMs: number;
+  private readonly now: () => Date;
+
+  constructor(options: UsageServiceOptions = {}) {
+    this.homeDir = options.homeDir ?? os.homedir();
+    this.codexHome = options.codexHome
+      ?? process.env.CODEX_HOME?.trim()
+      ?? path.join(this.homeDir, ".codex");
+    this.codexBinaryPath = options.codexBinaryPath ?? "codex";
+    this.deepSeekApiKey = options.deepSeekApiKey ?? process.env.DEEPSEEK_API_KEY?.trim() ?? null;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
+    this.now = options.now ?? (() => new Date());
+  }
+
+  async read(options: UsageReadOptions = {}): Promise<UsageSnapshot> {
+    const includeExperimental = options.includeExperimental === true;
+    const providers = await Promise.all([
+      this.readCodex(includeExperimental),
+      includeExperimental
+        ? this.readClaude()
+        : Promise.resolve(this.experimentalDisabled(PROVIDERS.claude)),
+      includeExperimental
+        ? this.readGrok()
+        : Promise.resolve(this.experimentalDisabled(PROVIDERS.grok)),
+      this.readDeepSeek(),
+      Promise.resolve(this.unsupported(
+        PROVIDERS.opencode,
+        "OpenCode usage depends on the selected provider.",
+      )),
+    ]);
+    return {
+      fetchedAt: this.now().toISOString(),
+      providers,
+    };
+  }
+
+  private async readCodex(includeExperimental: boolean): Promise<UsageProviderSnapshot> {
+    let appServerError: unknown = null;
+    try {
+      const resolved = await resolveRuntimeBinary(this.codexBinaryPath, { homeDir: this.homeDir });
+      const environment = await runtimeProcessEnvironment(resolved.binaryPath, { homeDir: this.homeDir });
+      const response = await readCodexAppServer(resolved.binaryPath, environment, this.requestTimeoutMs);
+      const parsed = normalizeCodexUsage(response.rateLimits, response.usage, this.timestamp());
+      if (parsed.windows.length > 0 || parsed.consumption) return parsed;
+      appServerError = new UsageReadError("schema-changed", "Codex returned no account usage windows.");
+    } catch (error) {
+      appServerError = error;
+    }
+
+    if (!includeExperimental) {
+      return this.errorSnapshot(
+        PROVIDERS.codex,
+        appServerError ?? new UsageReadError("no-credentials", "Sign in to Codex to read account limits."),
+        "Codex CLI is not signed in or is unavailable.",
+      );
+    }
+
+    const token = await this.readTokenFile(path.join(this.codexHome, "auth.json"), [
+      "access_token",
+      "accessToken",
+      "token",
+    ]);
+    if (token) {
+      try {
+        const value = await this.fetchJson(CODEX_USAGE_ENDPOINT, {
+          Authorization: "Bearer " + token,
+        });
+        const parsed = normalizeCodexUsage(value, null, this.timestamp(), "private-api", true);
+        if (parsed.windows.length > 0 || parsed.consumption) return parsed;
+        return this.schemaChanged(PROVIDERS.codex, "Codex usage response changed.", true);
+      } catch (error) {
+        return this.errorSnapshot(PROVIDERS.codex, error, "Codex usage is unavailable.", true);
+      }
+    }
+
+    return this.errorSnapshot(
+      PROVIDERS.codex,
+      appServerError ?? new UsageReadError("no-credentials", "Sign in to Codex to read account limits."),
+      "Codex CLI is not signed in or is unavailable.",
+    );
+  }
+
+  private async readClaude(): Promise<UsageProviderSnapshot> {
+    const token = await this.readClaudeToken();
+    if (!token) {
+      return this.noCredentials(PROVIDERS.claude, "Claude Code credentials were not found.");
+    }
+    try {
+      const value = await this.fetchJson(CLAUDE_USAGE_ENDPOINT, {
+        Authorization: "Bearer " + token,
+        "anthropic-beta": "oauth-2025-04-20",
+      });
+      const parsed = normalizeClaudeUsage(value, this.timestamp());
+      if (parsed.windows.length === 0) {
+        return this.schemaChanged(PROVIDERS.claude, "Claude usage response changed.", true);
+      }
+      return parsed;
+    } catch (error) {
+      return this.errorSnapshot(PROVIDERS.claude, error, "Claude usage is unavailable.");
+    }
+  }
+
+  private async readGrok(): Promise<UsageProviderSnapshot> {
+    const token = await this.readTokenFile(path.join(this.homeDir, ".grok", "auth.json"), [
+      "key",
+      "access_token",
+      "accessToken",
+      "token",
+    ]);
+    if (!token) {
+      return this.noCredentials(PROVIDERS.grok, "Grok CLI credentials were not found.");
+    }
+    try {
+      const value = await this.fetchJson(GROK_USAGE_ENDPOINT, {
+        Authorization: "Bearer " + token,
+      });
+      const parsed = normalizeGrokUsage(value, this.timestamp());
+      if (parsed.windows.length === 0 && !parsed.balance) {
+        return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", true);
+      }
+      return parsed;
+    } catch (error) {
+      return this.errorSnapshot(PROVIDERS.grok, error, "Grok usage is unavailable.");
+    }
+  }
+
+  private async readDeepSeek(): Promise<UsageProviderSnapshot> {
+    if (!this.deepSeekApiKey) {
+      return this.noCredentials(PROVIDERS.deepseek, "Set DEEPSEEK_API_KEY to read DeepSeek balance.");
+    }
+    try {
+      const value = await this.fetchJson("https://api.deepseek.com/user/balance", {
+        Authorization: "Bearer " + this.deepSeekApiKey,
+      });
+      const balance = normalizeDeepSeekBalance(value);
+      if (!balance) {
+        return this.schemaChanged(PROVIDERS.deepseek, "DeepSeek balance response changed.", false);
+      }
+      return this.ready(PROVIDERS.deepseek, {
+        balance,
+        source: "official-api",
+        confidence: "reported",
+        fetchedAt: this.timestamp(),
+        message: "Account balance",
+      });
+    } catch (error) {
+      return this.errorSnapshot(PROVIDERS.deepseek, error, "DeepSeek balance is unavailable.");
+    }
+  }
+
+  private async readClaudeToken(): Promise<string | null> {
+    const credentialPath = path.join(this.homeDir, ".claude", ".credentials.json");
+    const file = await readJsonRecord(credentialPath);
+    const fileToken = findStringByKeys(file, ["accessToken", "access_token", "oauthToken", "token"]);
+    if (fileToken) return fileToken;
+    if (process.platform !== "darwin") return null;
+    try {
+      const result = await execFileAsync("security", [
+        "find-generic-password",
+        "-s",
+        "Claude Code-credentials",
+        "-w",
+      ], {
+        timeout: 2_000,
+        encoding: "utf8",
+        maxBuffer: 128 * 1024,
+      });
+      const raw = String(result.stdout).trim();
+      if (!raw) return null;
+      try {
+        return findStringByKeys(JSON.parse(raw) as unknown, ["accessToken", "access_token", "oauthToken", "token"]) ?? raw;
+      } catch {
+        return raw;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  private async readTokenFile(filePath: string, keys: string[]): Promise<string | null> {
+    return findStringByKeys(await readJsonRecord(filePath), keys);
+  }
+
+  private async fetchJson(url: string, headers: Record<string, string>): Promise<unknown> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+    try {
+      const response = await this.fetchImpl(url, {
+        headers: {
+          Accept: "application/json",
+          ...headers,
+        },
+        signal: controller.signal,
+      });
+      if (response.status === 401 || response.status === 403) {
+        throw new UsageReadError("auth-expired", "Provider authentication expired.");
+      }
+      if (!response.ok) {
+        throw new UsageReadError("network-error", "Provider returned HTTP " + response.status + ".");
+      }
+      try {
+        return await response.json();
+      } catch {
+        throw new UsageReadError("schema-changed", "Provider returned invalid JSON.");
+      }
+    } catch (error) {
+      if (error instanceof UsageReadError) throw error;
+      throw new UsageReadError(
+        "network-error",
+        error instanceof Error && error.name === "AbortError"
+          ? "Provider request timed out."
+          : "Could not reach provider.",
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private timestamp(): string {
+    return this.now().toISOString();
+  }
+
+  private ready(
+    provider: ProviderDefinition,
+    overrides: Partial<UsageProviderSnapshot>,
+  ): UsageProviderSnapshot {
+    return {
+      id: provider.id,
+      label: provider.label,
+      mark: provider.mark,
+      status: "ready",
+      plan: null,
+      windows: [],
+      consumption: null,
+      balance: null,
+      source: null,
+      confidence: "unavailable",
+      fetchedAt: null,
+      message: "",
+      experimental: provider.experimental,
+      ...overrides,
+    };
+  }
+
+  private noCredentials(provider: ProviderDefinition, message: string): UsageProviderSnapshot {
+    return this.ready(provider, {
+      status: "no-credentials",
+      message,
+      experimental: provider.experimental,
+    });
+  }
+
+  private unsupported(provider: ProviderDefinition, message: string): UsageProviderSnapshot {
+    return this.ready(provider, {
+      status: "unsupported",
+      message,
+      experimental: provider.experimental,
+    });
+  }
+
+  private experimentalDisabled(provider: ProviderDefinition): UsageProviderSnapshot {
+    return this.unsupported(provider, "Experimental source is off. Enable it to read this provider.");
+  }
+
+  private schemaChanged(provider: ProviderDefinition, message: string, experimental: boolean): UsageProviderSnapshot {
+    return this.ready(provider, {
+      status: "schema-changed",
+      message,
+      experimental,
+    });
+  }
+
+  private errorSnapshot(
+    provider: ProviderDefinition,
+    error: unknown,
+    fallbackMessage: string,
+    experimental = provider.experimental,
+  ): UsageProviderSnapshot {
+    const status = errorStatus(error);
+    return this.ready(provider, {
+      status,
+      message: statusMessage(status, fallbackMessage),
+      experimental,
+    });
+  }
+}
+
+export function normalizeCodexUsage(
+  rateLimitsValue: unknown,
+  usageValue: unknown,
+  fetchedAt: string,
+  source: UsageSource = "app-server",
+  experimental = false,
+): UsageProviderSnapshot {
+  const provider = PROVIDERS.codex;
+  const windows = normalizeNamedWindows(rateLimitsValue, [
+    ["primary", "Current window"],
+    ["secondary", "Weekly window"],
+    ["primary_window", "Current window"],
+    ["secondary_window", "Weekly window"],
+  ]);
+  const consumption = normalizeConsumption(usageValue);
+  return {
+    id: provider.id,
+    label: provider.label,
+    mark: provider.mark,
+    status: windows.length > 0 || consumption ? "ready" : "schema-changed",
+    plan: null,
+    windows,
+    consumption,
+    balance: null,
+    source,
+    confidence: "reported",
+    fetchedAt,
+    message: windows.length > 0 ? "Live account limits" : "Codex usage response changed.",
+    experimental,
+  };
+}
+
+export function normalizeClaudeUsage(value: unknown, fetchedAt: string): UsageProviderSnapshot {
+  const provider = PROVIDERS.claude;
+  const outer = isRecord(value) ? value : {};
+  const root = unwrapUsageRecord(value);
+  const windows = normalizeDiscoveredWindows(root);
+  const plan = stringByKeys(root, ["subscriptionType", "subscription_type", "plan"])
+    ?? stringByKeys(outer, ["subscriptionType", "subscription_type", "plan"]);
+  return {
+    id: provider.id,
+    label: provider.label,
+    mark: provider.mark,
+    status: windows.length > 0 ? "ready" : "schema-changed",
+    plan,
+    windows,
+    consumption: null,
+    balance: null,
+    source: "private-api",
+    confidence: "reported",
+    fetchedAt,
+    message: windows.length > 0 ? "OAuth usage (experimental)" : "Claude usage response changed.",
+    experimental: true,
+  };
+}
+
+export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProviderSnapshot {
+  const provider = PROVIDERS.grok;
+  const root = unwrapUsageRecord(value);
+  const config = recordByKeys(root, ["config"]) ?? root;
+  const monthlyLimit = numberByKeys(config, ["monthlyLimit", "monthly_limit"]);
+  const used = numberByKeys(config, ["used", "creditUsed", "credit_used"]);
+  const legacyPercent = numberByKeys(root, ["creditUsagePercent", "credit_usage_percent", "usedPercent", "used_percent"]);
+  const currentPeriod = recordByKeys(root, ["currentPeriod", "current_period"]);
+  const usedPercent = monthlyLimit !== null && used !== null && monthlyLimit > 0
+    ? clampPercent(used / monthlyLimit * 100)
+    : percentValue(legacyPercent);
+  const reset = epochSeconds(
+    config.billingPeriodEnd
+      ?? config.billing_period_end
+      ?? currentPeriod?.end
+      ?? currentPeriod?.resetAt
+      ?? currentPeriod?.reset_at,
+  );
+  const windows = usedPercent === null
+    ? []
+    : [{
+        id: "monthly",
+        label: "Monthly credits",
+        usedPercent,
+        resetsAt: reset,
+        windowDurationMinutes: null,
+      }];
+  const plan = stringByKeys(root, ["plan", "planName", "plan_name"])
+    ?? stringByKeys(config, ["plan", "planName", "plan_name"]);
+  return {
+    id: provider.id,
+    label: provider.label,
+    mark: provider.mark,
+    status: windows.length > 0 ? "ready" : "schema-changed",
+    plan,
+    windows,
+    consumption: null,
+    balance: null,
+    source: "private-api",
+    confidence: "reported",
+    fetchedAt,
+    message: windows.length > 0 ? "CLI billing (experimental)" : "Grok usage response changed.",
+    experimental: true,
+  };
+}
+
+async function readCodexAppServer(
+  binaryPath: string,
+  environment: NodeJS.ProcessEnv,
+  requestTimeoutMs: number,
+): Promise<{ rateLimits: unknown; usage: unknown }> {
+  const client = new JsonRpcLineClient(binaryPath, environment, requestTimeoutMs);
+  await client.start();
+  try {
+    await client.request("initialize", {
+      clientInfo: { name: "ctx-usage", title: "Ctx Usage", version: "0.1.0" },
+      capabilities: { experimentalApi: true, requestAttestation: false },
+    });
+    client.notify("initialized");
+    const rateLimits = await client.request("account/rateLimits/read");
+    let usage: unknown = null;
+    try {
+      usage = await client.request("account/usage/read");
+    } catch {
+      // Rate limits remain useful when account activity is not available.
+    }
+    return { rateLimits, usage };
+  } finally {
+    await client.stop();
+  }
+}
+
+class JsonRpcLineClient {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private stdoutBuffer = "";
+  private stderrTail = "";
+  private requestId = 0;
+  private closed = false;
+  private readonly pending = new Map<number, PendingRpcRequest>();
+
+  constructor(
+    private readonly binaryPath: string,
+    private readonly environment: NodeJS.ProcessEnv,
+    private readonly requestTimeoutMs: number,
+  ) {}
+
+  async start(): Promise<void> {
+    this.child = spawn(this.binaryPath, ["app-server", "--listen", "stdio://"], {
+      env: this.environment,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.child.stdout.setEncoding("utf8");
+    this.child.stderr.setEncoding("utf8");
+    this.child.stdout.on("data", (chunk: string) => this.consume(chunk));
+    this.child.stderr.on("data", (chunk: string) => {
+      this.stderrTail = (this.stderrTail + chunk).slice(-1_500);
+    });
+    this.child.once("error", (error) => this.fail(new UsageReadError("unsupported", error.message)));
+    this.child.once("exit", (code, signal) => {
+      if (!this.closed) {
+        const detail = this.stderrTail.trim();
+        const suffix = detail ? " " + detail : "";
+        this.fail(new UsageReadError(
+          "unsupported",
+          "Codex app-server exited (" + (signal ?? code ?? "unknown") + ")." + suffix,
+        ));
+      }
+    });
+  }
+
+  request(method: string, params?: unknown): Promise<unknown> {
+    const child = this.child;
+    if (!child || this.closed) return Promise.reject(new UsageReadError("unsupported", "Codex app-server is not running."));
+    const id = ++this.requestId;
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new UsageReadError("network-error", "Codex " + method + " request timed out."));
+      }, this.requestTimeoutMs);
+      timeout.unref();
+      this.pending.set(id, { resolve, reject, timeout });
+      try {
+        child.stdin.write(JSON.stringify({ method, id, ...(params === undefined ? {} : { params }) }) + "\n");
+      } catch (error) {
+        clearTimeout(timeout);
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  notify(method: string, params?: unknown): void {
+    if (!this.child || this.closed) return;
+    try {
+      this.child.stdin.write(JSON.stringify({ method, ...(params === undefined ? {} : { params }) }) + "\n");
+    } catch {
+      // The request that follows will report the connection failure.
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.closed = true;
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(new UsageReadError("network-error", "Codex usage connection closed."));
+    }
+    this.pending.clear();
+    const child = this.child;
+    this.child = null;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    child.stdin.end();
+    child.kill("SIGTERM");
+    const graceful = await Promise.race([
+      exited.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500)),
+    ]);
+    if (!graceful && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+
+  private consume(chunk: string): void {
+    this.stdoutBuffer += chunk;
+    for (;;) {
+      const newline = this.stdoutBuffer.indexOf("\n");
+      if (newline < 0) return;
+      const line = this.stdoutBuffer.slice(0, newline).trim();
+      this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
+      if (!line) continue;
+      try {
+        const value = JSON.parse(line) as JsonRpcResponse;
+        if (typeof value.id !== "number") continue;
+        const pending = this.pending.get(value.id);
+        if (!pending) continue;
+        this.pending.delete(value.id);
+        clearTimeout(pending.timeout);
+        if (value.error) {
+          const message = value.error.message ?? "Codex account request failed.";
+          const kind = /method|not found|unsupported/i.test(message) ? "unsupported" : /auth|login|credential|token/i.test(message) ? "auth-expired" : "network-error";
+          pending.reject(new UsageReadError(kind, message));
+        } else {
+          pending.resolve(value.result);
+        }
+      } catch {
+        // Ignore non-JSON diagnostics; stderr carries the server detail.
+      }
+    }
+  }
+
+  private fail(error: UsageReadError): void {
+    if (this.closed) return;
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(error);
+    }
+    this.pending.clear();
+  }
+}
+
+async function readJsonRecord(filePath: string): Promise<Record<string, unknown> | null> {
+  try {
+    const value = JSON.parse(await readFile(filePath, "utf8")) as unknown;
+    return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeNamedWindows(value: unknown, names: Array<[string, string]>): UsageWindow[] {
+  const root = unwrapUsageRecord(value);
+  const windows: UsageWindow[] = [];
+  const seen = new Set<string>();
+  for (const [id, label] of names) {
+    const record = recordByKeys(root, [id]);
+    if (!record || seen.has(id)) continue;
+    const window = normalizeWindow(record, id, label);
+    if (window) {
+      windows.push(window);
+      seen.add(id);
+    }
+  }
+  const additional = valueAtKeys(root, ["additionalRateLimits", "additional_rate_limits"]);
+  if (Array.isArray(additional)) {
+    additional.forEach((entry, index) => {
+      const record = isRecord(entry) ? entry : null;
+      const window = record ? normalizeWindow(record, "additional-" + index, stringByKeys(record, ["label", "name"]) ?? "Additional window") : null;
+      if (window) windows.push(window);
+    });
+  }
+  return windows;
+}
+
+function normalizeDiscoveredWindows(value: unknown): UsageWindow[] {
+  const root = unwrapUsageRecord(value);
+  const windows: UsageWindow[] = [];
+  const visit = (record: Record<string, unknown>, prefix: string, depth: number) => {
+    if (depth > 3) return;
+    for (const [key, child] of Object.entries(record)) {
+      if (!isRecord(child)) continue;
+      const id = prefix ? prefix + "-" + key : key;
+      const candidate = normalizeWindow(child, id, humanizeWindowLabel(key));
+      if (candidate) {
+        windows.push(candidate);
+        continue;
+      }
+      visit(child, id, depth + 1);
+    }
+  };
+  visit(root, "", 0);
+  return windows;
+}
+
+function normalizeWindow(value: Record<string, unknown>, id: string, label: string): UsageWindow | null {
+  const rawPercent = numberByKeys(value, [
+    "usedPercent",
+    "used_percent",
+    "utilization",
+    "percentage",
+    "percent",
+    "creditUsagePercent",
+    "credit_usage_percent",
+  ]);
+  const usedPercent = percentValue(rawPercent);
+  const resetsAt = epochSeconds(valueAtKeys(value, [
+    "resetsAt",
+    "resets_at",
+    "resetAt",
+    "reset_at",
+    "resetTime",
+    "reset_time",
+    "end",
+  ]));
+  const duration = numberByKeys(value, [
+    "windowDurationMins",
+    "window_duration_mins",
+    "windowDurationMinutes",
+    "window_duration_minutes",
+  ]);
+  const durationSeconds = numberByKeys(value, ["windowDurationSeconds", "window_duration_seconds"]);
+  const windowDurationMinutes = duration ?? (durationSeconds === null ? null : durationSeconds / 60);
+  if (usedPercent === null && resetsAt === null && windowDurationMinutes === null) return null;
+  return {
+    id,
+    label: windowLabelWithDuration(label, windowDurationMinutes),
+    usedPercent,
+    resetsAt,
+    windowDurationMinutes,
+  };
+}
+
+function normalizeConsumption(value: unknown): UsageConsumption | null {
+  if (!isRecord(value)) return null;
+  const root = unwrapUsageRecord(value);
+  const direct = tokenNumbers(root);
+  const bucketArray = arrayByKeys(root, ["daily", "days", "dailyUsage", "daily_usage", "buckets", "data"]);
+  const bucketTotals = bucketArray
+    .map((entry) => isRecord(entry) ? tokenNumbers(entry) : null)
+    .filter((entry): entry is TokenNumbers => entry !== null);
+  const totals = direct.totalTokens !== null
+    ? direct
+    : bucketTotals.length > 0
+      ? sumTokenNumbers(bucketTotals)
+      : null;
+  if (!totals || (totals.totalTokens === null && totals.estimatedCost === null)) return null;
+  return {
+    periodLabel: stringByKeys(root, ["periodLabel", "period_label", "period"]) ?? "Recent account activity",
+    totalTokens: totals.totalTokens,
+    estimatedCost: totals.estimatedCost,
+    currency: stringByKeys(root, ["currency", "costCurrency", "cost_currency"]) ?? null,
+    source: "account",
+  };
+}
+
+interface TokenNumbers {
+  totalTokens: number | null;
+  estimatedCost: number | null;
+}
+
+function tokenNumbers(value: Record<string, unknown>): TokenNumbers {
+  const total = numberByKeys(value, ["totalTokens", "total_tokens", "tokens", "tokenCount", "token_count"]);
+  const input = numberByKeys(value, ["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"]);
+  const output = numberByKeys(value, ["outputTokens", "output_tokens", "completionTokens", "completion_tokens"]);
+  const estimatedCost = numberByKeys(value, ["estimatedCost", "estimated_cost", "cost"]);
+  return {
+    totalTokens: total ?? (input === null && output === null ? null : (input ?? 0) + (output ?? 0)),
+    estimatedCost,
+  };
+}
+
+function sumTokenNumbers(values: TokenNumbers[]): TokenNumbers {
+  let totalTokens = 0;
+  let hasTokens = false;
+  let estimatedCost = 0;
+  let hasCost = false;
+  for (const value of values) {
+    if (value.totalTokens !== null) {
+      totalTokens += value.totalTokens;
+      hasTokens = true;
+    }
+    if (value.estimatedCost !== null) {
+      estimatedCost += value.estimatedCost;
+      hasCost = true;
+    }
+  }
+  return {
+    totalTokens: hasTokens ? totalTokens : null,
+    estimatedCost: hasCost ? estimatedCost : null,
+  };
+}
+
+function normalizeDeepSeekBalance(value: unknown): UsageBalance | null {
+  const root = unwrapUsageRecord(value);
+  const balances = arrayByKeys(root, ["balance_infos", "balanceInfos"]);
+  const first = balances.find(isRecord) ?? root;
+  const amount = numberByKeys(first, ["total_balance", "totalBalance", "balance", "amount"]);
+  if (amount === null) return null;
+  return {
+    amount,
+    currency: stringByKeys(first, ["currency", "currencyCode", "currency_code"]) ?? "CNY",
+  };
+}
+
+function unwrapUsageRecord(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) return {};
+  return recordByKeys(value, ["rateLimits", "rate_limits", "usage", "data"]) ?? value;
+}
+
+function recordByKeys(value: Record<string, unknown>, keys: string[]): Record<string, unknown> | null {
+  for (const key of keys) {
+    if (isRecord(value[key])) return value[key];
+  }
+  return null;
+}
+
+function arrayByKeys(value: Record<string, unknown>, keys: string[]): unknown[] {
+  for (const key of keys) {
+    if (Array.isArray(value[key])) return value[key];
+  }
+  return [];
+}
+
+function valueAtKeys(value: Record<string, unknown>, keys: string[]): unknown {
+  for (const key of keys) {
+    if (value[key] !== undefined && value[key] !== null) return value[key];
+  }
+  return undefined;
+}
+
+function numberByKeys(value: Record<string, unknown>, keys: string[]): number | null {
+  for (const key of keys) {
+    const candidate = value[key];
+    if (typeof candidate === "number" && Number.isFinite(candidate)) return candidate;
+    if (typeof candidate === "string" && candidate.trim() && Number.isFinite(Number(candidate))) return Number(candidate);
+  }
+  return null;
+}
+
+function stringByKeys(value: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    if (typeof value[key] === "string" && value[key].trim()) return value[key].trim();
+  }
+  return null;
+}
+
+function findStringByKeys(value: unknown, keys: string[], depth = 0): string | null {
+  if (depth > 8 || value === null || value === undefined) return null;
+  if (isRecord(value)) {
+    for (const key of keys) {
+      if (typeof value[key] === "string" && value[key].trim()) return value[key].trim();
+    }
+    for (const child of Object.values(value)) {
+      const found = findStringByKeys(child, keys, depth + 1);
+      if (found) return found;
+    }
+  } else if (Array.isArray(value)) {
+    for (const child of value) {
+      const found = findStringByKeys(child, keys, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function epochSeconds(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value > 10_000_000_000 ? Math.round(value / 1_000) : Math.round(value);
+  }
+  if (typeof value !== "string" || !value.trim()) return null;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) return epochSeconds(numeric);
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? Math.round(parsed / 1_000) : null;
+}
+
+function percentValue(value: number | null): number | null {
+  if (value === null || !Number.isFinite(value)) return null;
+  return clampPercent(value);
+}
+
+function clampPercent(value: number): number {
+  return Math.min(100, Math.max(0, value));
+}
+
+function humanizeWindowLabel(value: string): string {
+  return value
+    .replaceAll("_", " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
+function windowLabelWithDuration(label: string, durationMinutes: number | null): string {
+  if (durationMinutes === null || durationMinutes <= 0) return label;
+  if (Math.abs(durationMinutes - 300) < 1) return "5-hour window";
+  if (Math.abs(durationMinutes - 10_080) < 1) return "Weekly window";
+  if (durationMinutes >= 1_440 && durationMinutes % 1_440 === 0) {
+    return Math.round(durationMinutes / 1_440) + "-day window";
+  }
+  return label;
+}
+
+function errorStatus(error: unknown): UsageProviderStatus {
+  if (error instanceof UsageReadError) return error.kind;
+  const message = error instanceof Error ? error.message : String(error);
+  if (/not found|no such file|not installed/i.test(message)) return "unsupported";
+  if (/auth|login|credential|token|sign in/i.test(message)) return "auth-expired";
+  return "network-error";
+}
+
+function statusMessage(status: UsageProviderStatus, fallback: string): string {
+  if (status === "auth-expired") return "Sign in again to refresh this provider.";
+  if (status === "unsupported") return fallback;
+  if (status === "schema-changed") return "The provider response needs an adapter update.";
+  if (status === "network-error") return "Could not refresh this provider.";
+  return fallback;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

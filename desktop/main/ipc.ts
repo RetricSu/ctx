@@ -15,6 +15,7 @@ import {
   type CreateHandoffTaskInput,
   type StartSideReviewInput,
   type ImageAttachmentInput,
+  type InspectUsageInput,
   type ListRuntimeModelsInput,
   type RuntimeTarget,
   type SaveWorkflowInput,
@@ -47,6 +48,7 @@ import { AgentService } from "./agent-service.js";
 import { TaskRunService } from "./run-service.js";
 import { LocalSpeechService } from "./speech-service.js";
 import { TerminalService } from "./terminal-service.js";
+import { UsageService } from "./usage-service.js";
 
 export function registerDesktopIpc(
   projectService: ProjectService,
@@ -54,6 +56,7 @@ export function registerDesktopIpc(
   runService: TaskRunService,
   speechService: LocalSpeechService,
   terminalService: TerminalService,
+  usageService: UsageService,
 ): () => void {
   const unsubscribeRunEvents = runService.subscribe((event) => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -75,6 +78,11 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertListRuntimeModelsInput(input);
     return runService.listModels(parsed.repoId, parsed.target);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.inspectUsage, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return usageService.read(assertInspectUsageInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectSpeech, async (event) => {
@@ -835,6 +843,12 @@ function assertListRuntimeModelsInput(value: unknown): ListRuntimeModelsInput {
   const input = value as Record<string, unknown>;
   assertString(input.repoId, "repoId");
   return { repoId: input.repoId, target: assertRuntimeTarget(input.target) };
+}
+
+function assertInspectUsageInput(value: unknown): InspectUsageInput {
+  const input = assertObject(value, "Usage input", ["includeExperimental"]);
+  if (typeof input.includeExperimental !== "boolean") throw new Error("includeExperimental must be a boolean.");
+  return { includeExperimental: input.includeExperimental };
 }
 
 function assertTaskFollowupInput(value: unknown): TaskFollowupInput {

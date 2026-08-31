@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Inbox, Network, PanelLeft, Plus, Search, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, PanelLeft, Plus, Search, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -8,9 +8,11 @@ import {
   type RuntimeInventory,
   type SavedProject,
   type TaskRecord,
+  type UsageSnapshot,
 } from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import { UsagePanel } from "./UsagePanel.js";
 
 interface SidebarProps {
   projects: SavedProject[];
@@ -36,6 +38,12 @@ interface SidebarProps {
   onSetDefaultAgent(agentId: string): void;
   onManageAgents(): void;
   onManageWorkflows(): void;
+  usage: UsageSnapshot | null;
+  usageLoading: boolean;
+  experimentalUsageEnabled: boolean;
+  onOpenUsage(): void;
+  onRefreshUsage(): void;
+  onToggleExperimentalUsage(): void;
 }
 
 const SIDEBAR_TASK_PREVIEW_COUNT = 6;
@@ -106,6 +114,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const remindersRef = useRef<HTMLDetailsElement>(null);
   const [expandedTaskLists, setExpandedTaskLists] = useState<string[]>([]);
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
+  const [agentDockPane, setAgentDockPane] = useState<"team" | "usage">("team");
   const [seenReminderIds, setSeenReminderIds] = useState<string[]>(() => loadSeenReminderIds());
   const projectMenuRef = useRef<HTMLDetailsElement>(null);
   useDismissibleDetails(agentDockRef, remindersRef, projectMenuRef);
@@ -312,6 +321,17 @@ export function Sidebar(props: SidebarProps): ReactElement {
               <ChevronDown size={16} />
             </summary>
             <div className="agent-dock-panel">
+              {agentDockPane === "usage" ? (
+                <UsagePanel
+                  snapshot={props.usage}
+                  loading={props.usageLoading}
+                  experimentalEnabled={props.experimentalUsageEnabled}
+                  onRefresh={props.onRefreshUsage}
+                  onBack={() => setAgentDockPane("team")}
+                  onToggleExperimental={props.onToggleExperimentalUsage}
+                />
+              ) : (
+                <>
               <div className="agent-dock-heading">
                 <span><strong>Agent team</strong><small>Choose who starts a new task</small></span>
                 <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
@@ -364,18 +384,41 @@ export function Sidebar(props: SidebarProps): ReactElement {
                     </span>
                   </span>
                 </button>
+                <button
+                  className="agent-dock-tool"
+                  type="button"
+                  aria-label="View agent usage"
+                  onClick={() => {
+                    setAgentDockPane("usage");
+                    props.onOpenUsage();
+                  }}
+                >
+                  <span className="agent-dock-tool-icon"><Gauge size={15} /></span>
+                  <span className="agent-dock-tool-copy"><strong>Usage</strong><small>{usageSummary(props.usage)}</small></span>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
                 <button className="agent-dock-tool" type="button" aria-label="Manage playbooks" onClick={() => { closeAgentDock(); props.onManageWorkflows(); }}>
                   <span className="agent-dock-tool-icon"><Network size={15} /></span>
                   <span className="agent-dock-tool-copy"><strong>Playbooks</strong><small>Protected workflows</small></span>
                   <ChevronRight size={15} aria-hidden="true" />
                 </button>
               </div>
+                </>
+              )}
             </div>
           </details>
         </div>
       </div>
     </aside>
   );
+}
+
+function usageSummary(snapshot: UsageSnapshot | null): string {
+  if (!snapshot) return "Check subscription limits";
+  const ready = snapshot.providers.filter((provider) => provider.status === "ready").length;
+  return ready > 0
+    ? String(ready) + " provider" + (ready === 1 ? "" : "s") + " live"
+    : "No providers connected";
 }
 
 function PrimaryTaskMenuButton(props: {

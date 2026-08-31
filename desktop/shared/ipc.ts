@@ -23,6 +23,7 @@ export interface ImageAttachmentMetadata {
 export const DESKTOP_IPC = {
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
+  inspectUsage: "ctx-desktop:usage:inspect",
   inspectSpeech: "ctx-desktop:speech:inspect",
   transcribeSpeech: "ctx-desktop:speech:transcribe",
   synthesizeSpeech: "ctx-desktop:speech:synthesize",
@@ -127,6 +128,64 @@ export interface RuntimeInventory {
   runtimes: RuntimeDescriptor[];
 }
 
+export type UsageProviderId = "codex" | "claude" | "grok" | "deepseek" | "opencode";
+
+export type UsageProviderStatus =
+  | "ready"
+  | "no-credentials"
+  | "auth-expired"
+  | "network-error"
+  | "schema-changed"
+  | "unsupported";
+
+export type UsageSource = "app-server" | "official-api" | "private-api" | "local";
+
+export interface UsageWindow {
+  id: string;
+  label: string;
+  usedPercent: number | null;
+  resetsAt: number | null;
+  windowDurationMinutes: number | null;
+}
+
+export interface UsageConsumption {
+  periodLabel: string;
+  totalTokens: number | null;
+  estimatedCost: number | null;
+  currency: string | null;
+  source: "account" | "local";
+}
+
+export interface UsageBalance {
+  amount: number;
+  currency: string;
+}
+
+export interface UsageProviderSnapshot {
+  id: UsageProviderId;
+  label: string;
+  mark: string;
+  status: UsageProviderStatus;
+  plan: string | null;
+  windows: UsageWindow[];
+  consumption: UsageConsumption | null;
+  balance: UsageBalance | null;
+  source: UsageSource | null;
+  confidence: "reported" | "estimated" | "unavailable";
+  fetchedAt: string | null;
+  message: string;
+  experimental: boolean;
+}
+
+export interface UsageSnapshot {
+  fetchedAt: string;
+  providers: UsageProviderSnapshot[];
+}
+
+export interface InspectUsageInput {
+  includeExperimental: boolean;
+}
+
 export interface RuntimeModelRef {
   providerId: string | null;
   modelId: string;
@@ -201,6 +260,7 @@ export interface SpeechSynthesis {
 export interface DesktopApi {
   inspectRuntimes(): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
+  inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;
   inspectSpeech(): Promise<SpeechInspection>;
   transcribeSpeech(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
   synthesizeSpeech(input: SynthesizeSpeechInput): Promise<SpeechSynthesis>;
