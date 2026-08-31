@@ -671,7 +671,7 @@ export class TaskRunService {
 
   private async handleServiceEvent(active: ActiveRun, event: AgentRuntimeEvent): Promise<void> {
     if (!this.isCurrentActive(active)) return;
-    const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, stepId: active.stepId };
+    const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, stepId: active.stepId, lane: active.lane };
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
       if (active.suppressTextCapture) return;
@@ -811,6 +811,7 @@ export class TaskRunService {
         message: followup.message,
         attachments: attachmentMetadata(followup.attachments),
         status: "sent",
+        source: "followup",
       });
       await this.recordAndEmit(active, {
         taskId: active.taskId,
@@ -1237,6 +1238,20 @@ export class TaskRunService {
       const task = await this.projectService.getTask(run.taskId);
       await this.recordAndEmit(active, { taskId: run.taskId, kind: "status", status: "running", message: "Continuing the same Agent conversation." });
       if (!first) throw new Error("No follow-up messages to resume.");
+      // Persist the first user message before handing it to the runtime. A fast
+      // resumed session may emit assistant text before prompt() resolves; the
+      // queued event anchors the user message ahead of that response in both
+      // the live timeline and the restart-hydrated transcript. The later sent
+      // event updates this same message in place by messageId.
+      await this.recordAndEmit(active, {
+        taskId: run.taskId,
+        kind: "followup",
+        messageId: first.id,
+        message: first.message,
+        attachments: attachmentMetadata(first.attachments),
+        status: "queued",
+        source: "followup",
+      });
       for (const queued of rest) {
         active.pendingFollowups.push(queued);
         await this.recordAndEmit(active, {
@@ -1246,6 +1261,7 @@ export class TaskRunService {
           message: queued.message,
           attachments: attachmentMetadata(queued.attachments),
           status: "queued",
+          source: "followup",
         });
       }
       await service.prompt(
@@ -1263,6 +1279,7 @@ export class TaskRunService {
         message: first.message,
         attachments: attachmentMetadata(first.attachments),
         status: "sent",
+        source: "followup",
       });
       await this.projectService.setTaskConversationOutbox(run.taskId, []);
       await this.projectService.setTaskConversation(run.taskId, { ...conversation, updatedAt: new Date().toISOString() });
@@ -1307,15 +1324,19 @@ export class TaskRunService {
   }
 
   private async failActiveRun(active: ActiveRun, error: unknown): Promise<void> {
-    if (!this.isCurrentActive(active)) return;
+    if (!this.isCurrentActive(active) || active.stopping) return;
+    active.stopping = true;
     const message = errorMessage(error);
     await this.drainPendingFollowups(active).catch(() => undefined);
     await this.workflowService.updateAgentRun(active.runId, { status: "failed", completedAt: new Date().toISOString(), issue: message }).catch(() => undefined);
     if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", message).catch(() => undefined);
+    // Do not expose a resumable task status while the failed runtime is still
+    // registered as active. A follow-up sent in that window would otherwise be
+    // queued onto the session that releaseActive() is about to discard.
+    await this.releaseActive(active);
     await this.projectService.setTaskStatus(active.taskId, "needs_attention", message).catch(() => undefined);
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "needs_attention", message });
-    if (this.isCurrentActive(active)) await this.releaseActive(active);
   }
 
   private async renameActiveTask(active: ActiveRun, title: string): Promise<string> {
@@ -1329,7 +1350,7 @@ export class TaskRunService {
     const stamped = { ...event, occurredAt: event.occurredAt ?? new Date().toISOString() } as TaskRunEvent;
     const kind = persistedKind(stamped);
     if (kind) await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind, payload: eventPayload(stamped) });
-    this.emit({ runId: active.runId, agentId: active.agentId, stepId: active.stepId, ...stamped });
+    this.emit({ runId: active.runId, agentId: active.agentId, stepId: active.stepId, lane: active.lane, ...stamped });
   }
 
   private emit(event: TaskRunEvent): void {

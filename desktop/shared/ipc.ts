@@ -873,6 +873,7 @@ export interface TaskRunEventIdentity {
   agentId?: string;
   stepId?: string | null;
   occurredAt?: string;
+  lane?: AgentRunLane;
 }
 
 export type TaskRunEvent = TaskRunEventIdentity & (

@@ -162,6 +162,44 @@ test("task timeline hydrates retained run events into conversation order", () =>
   assert.equal(item?.kind === "run" && item.event.runId, "run-1");
 });
 
+test("restart hydration keeps a sent side review between the prior and resumed main replies", () => {
+  const reviewMessage = "Side review by Reviewer:\n\n## Findings\n\n- Preserve message order.\n\nPlease review and incorporate as needed.";
+  const mainBefore = persistedText("event-before", "run-main-1", "task-1", "Initial main response.");
+  const queuedReview: RunEventRecord = {
+    id: "event-review-queued",
+    runId: "run-main-2",
+    taskId: "task-1",
+    kind: "followup",
+    payload: {
+      messageId: "followup-review",
+      message: reviewMessage,
+      status: "queued",
+      source: "followup",
+    },
+    createdAt: "2026-08-28T00:00:01.000Z",
+  };
+  const mainAfter = {
+    ...persistedText("event-after", "run-main-2", "task-1", "Main response after review."),
+    createdAt: "2026-08-28T00:00:02.000Z",
+  };
+  const sentReview: RunEventRecord = {
+    ...queuedReview,
+    id: "event-review-sent",
+    payload: { ...queuedReview.payload, status: "sent" },
+    createdAt: "2026-08-28T00:00:03.000Z",
+  };
+
+  let timeline = appendRunEventRecords([], [mainBefore, queuedReview, mainAfter, sentReview]);
+  timeline = appendRunEventRecords(timeline, [persistedText("event-other", "run-other", "task-2", "Other task.")]);
+  timeline = appendRunEventRecords(timeline, [mainBefore, queuedReview, mainAfter, sentReview]);
+
+  const restored = timeline.filter((item) => item.taskId === "task-1"
+    && (item.kind === "local" || item.event.kind === "text" || item.event.kind === "followup"));
+  assert.deepEqual(restored.map((item) => item.kind === "run" ? item.event.kind : item.kind), ["text", "followup", "text"]);
+  assert.equal(restored[1]?.kind === "run" && restored[1].event.kind === "followup" ? restored[1].event.status : null, "sent");
+  assert.equal(restored[1]?.kind === "run" && restored[1].event.kind === "followup" ? restored[1].event.message : null, reviewMessage);
+});
+
 test("task timeline does not duplicate a run that already has live events", () => {
   const live = appendRunEvent([], { ...textEvent("live"), runId: "run-1" }, "live-1");
   const timeline = appendRunEventRecords(live, [persistedText("event-1", "run-1", "task-1", "persisted")]);

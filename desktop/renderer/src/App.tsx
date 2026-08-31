@@ -269,8 +269,11 @@ export function App(): ReactElement {
   const contextReadOnly = Boolean(activeProject && tasks.some((task) => task.repoId === activeProject.repoId
     && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
-  const selectedTimeline = selectedTask ? taskTimeline.filter((item) => item.taskId === selectedTask.id) : [];
   const sideRuns = agentRuns.filter((run) => run.lane === "side");
+  const selectedTimeline = selectedTask
+    ? taskTimeline.filter((item) => item.taskId === selectedTask.id
+      && !(item.kind === "run" && item.event.runId != null && sideRuns.some((run) => run.id === item.event.runId)))
+    : [];
   const sideReviewRun = useMemo(() => {
     if (!selectedTask) return null;
     const runId = sideReviewByTask[selectedTask.id];
@@ -1299,7 +1302,10 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     return api.onTaskEvent((event) => {
-      const appendTo = event.runId && sideRunIdsRef.current.has(event.runId) ? setSideTimeline : setTaskTimeline;
+      if (event.lane === "side" && event.runId) sideRunIdsRef.current.add(event.runId);
+      const appendTo = event.lane === "side" || (event.runId && sideRunIdsRef.current.has(event.runId))
+        ? setSideTimeline
+        : setTaskTimeline;
       appendTo((current) => appendRunEvent(
         current,
         event,

@@ -27,6 +27,7 @@ class FakeOpenCodeRun {
   stopped = false;
   permissionResult = true;
   throwOnPromptSessionIds: string[] = [];
+  promptHook: ((sessionId: string, prompt: string) => void | Promise<void>) | null = null;
 
   setPromptRefusal(sessionIds: string[]): void {
     this.throwOnPromptSessionIds = sessionIds;
@@ -53,6 +54,7 @@ class FakeOpenCodeRun {
       throw new Error(`Prompt refused for ${sessionId}.`);
     }
     this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+    await this.promptHook?.(sessionId, prompt);
   }
 
   async promptStructured(
@@ -506,6 +508,70 @@ test("side review stays read-only, keeps ownership, and attaches the snapshot", 
   const events = await runService.listRunEvents(run.id);
   const report = events.find((event) => event.kind === "side-review-report");
   assert.equal(report?.payload.report, "## Findings\n\n- [warning] Review report finding with evidence.");
+});
+
+test("sending a side review to a resumed main session persists the user message before a fast reply", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Review the implementation", checkCommand: "" });
+  const main = new FakeOpenCodeRun();
+  const reviewer = new FakeOpenCodeRun();
+  const resumedMain = new FakeOpenCodeRun();
+  const services = [main, reviewer, resumedMain];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+
+  await runService.runTask(task.id);
+  main.emit({ kind: "text", sessionId: "session-run", text: "Initial main response." });
+  main.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  const sideRun = await runService.startSideReview({
+    taskId: task.id,
+    agentId: "agent_reviewer",
+    question: "Check the current implementation for ordering risks.",
+  });
+  reviewer.emit({ kind: "text", sessionId: "session-run", text: "The transcript order needs protection." });
+  reviewer.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id))
+    .some((run) => run.id === sideRun.id && run.status === "completed"));
+  const report = (await runService.listRunEvents(sideRun.id))
+    .find((event) => event.kind === "side-review-report")?.payload.report;
+  assert.equal(typeof report, "string");
+
+  const reviewMessage = `Side review by Reviewer:\n\n${String(report)}\n\nPlease review and incorporate as needed.`;
+  resumedMain.promptHook = async (sessionId, prompt) => {
+    if (prompt !== reviewMessage) return;
+    resumedMain.emit({ kind: "text", sessionId, text: "Fast main reply to the review." });
+    await waitForCondition(async () => {
+      const latest = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "main").at(-1);
+      return latest ? (await runService.listRunEvents(latest.id)).some((event) => event.kind === "text") : false;
+    });
+  };
+
+  await runService.sendFollowup({ taskId: task.id, message: reviewMessage });
+
+  const mainRuns = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "main");
+  assert.equal(mainRuns.length, 2);
+  const originalEvents = await runService.listRunEvents(mainRuns[0]!.id);
+  assert.ok(originalEvents.some((event) => event.kind === "text" && event.payload.text === "Initial main response."));
+  assert.equal(originalEvents.some((event) => event.kind === "followup" && event.payload.message === reviewMessage), false);
+
+  const resumedRun = mainRuns.at(-1);
+  assert.ok(resumedRun);
+  const events = await runService.listRunEvents(resumedRun.id);
+  const queuedAt = events.findIndex((event) => event.kind === "followup"
+    && event.payload.message === reviewMessage
+    && event.payload.status === "queued");
+  const replyAt = events.findIndex((event) => event.kind === "text" && event.payload.text === "Fast main reply to the review.");
+  const sentAt = events.findIndex((event) => event.kind === "followup"
+    && event.payload.message === reviewMessage
+    && event.payload.status === "sent");
+  assert.ok(queuedAt >= 0);
+  assert.ok(replyAt > queuedAt);
+  assert.ok(sentAt > replyAt);
+  assert.equal(events.some((event) => event.kind === "text" && event.payload.text === "Initial main response."), false);
 });
 
 test("built-in protected workflow advances Builder, Reviewer, checks, QA, then waits for explicit delivery acceptance", async () => {

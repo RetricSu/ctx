@@ -129,6 +129,8 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /api\.createHandoffTask/);
   assert.match(appSource, /Side review by/);
   assert.match(appSource, /side-review-report/);
+  assert.match(appSource, /event\.lane === "side"/);
+  assert.match(appSource, /run\.lane === "side"/);
   assert.match(sideReviewDrawerSource, /Review report/);
 });
 
