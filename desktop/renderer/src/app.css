@@ -882,6 +882,31 @@ button.project-row {
   to { opacity: 1; }
 }
 
+.main-titlebar-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  outline: none;
+  -webkit-app-region: no-drag;
+}
+
+.main-titlebar-title:disabled {
+  color: var(--text-secondary);
+}
+
+.main-titlebar-title.is-placeholder {
+  color: var(--text-muted);
+  font-weight: 500;
+  pointer-events: none;
+}
+
 .main-titlebar-actions {
   display: flex;
   align-items: center;

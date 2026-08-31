@@ -219,6 +219,12 @@ test("composer image attachments sit above the textarea so the toolbar stays nex
   assert.match(appStyles, /\.composer-card:has\(\.composer-attachments\) textarea/);
 });
 
+test("task title lives in the main titlebar and can be renamed from the renderer", () => {
+  assert.match(appSource, /<TaskTitleField/);
+  assert.match(appSource, /api\.setTaskTitle/);
+  assert.match(appStyles, /\.main-titlebar-title/);
+});
+
 test("composer access control is persisted per task and maps to three permission levels", () => {
   assert.match(composerSource, /Ask for approval/);
   assert.match(composerSource, /Approve for me/);

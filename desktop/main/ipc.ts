@@ -8,6 +8,7 @@ import {
   type AgentEditableFields,
   type CreateAgentInput,
   type CreateTaskInput,
+  type SetTaskTitleInput,
   type CompleteMemoryInterviewInput,
   type CompleteProjectMemoryInterviewInput,
   type GenerateCandidatesInput,
@@ -139,6 +140,12 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.createTask, async (event, input: unknown) => {
     assertTrustedSender(event);
     return projectService.createTask(assertCreateTaskInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.setTaskTitle, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertSetTaskTitleInput(input);
+    return projectService.setTaskTitle(parsed.taskId, parsed.title);
   });
 
   ipcMain.handle(DESKTOP_IPC.listAgents, async (event) => {
@@ -901,6 +908,16 @@ function assertUpdateTaskRuntimeSelectionInput(value: unknown): UpdateTaskRuntim
     taskId: input.taskId,
     runtimeSelection: { mode: "override", target: assertRuntimeTarget(selection.target) },
   };
+}
+
+function assertSetTaskTitleInput(value: unknown): SetTaskTitleInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task title input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  assertString(input.title, "title");
+  return { taskId: input.taskId, title: input.title };
 }
 
 function assertUpdateTaskAccessModeInput(value: unknown): UpdateTaskAccessModeInput {

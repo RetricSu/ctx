@@ -410,6 +410,7 @@ test("implementation mode injects a compact rename_task tool when a rename hook 
   assert.equal(config.permission.rename_task, "allow");
   const toolSource = readFileSync(path.join(pluginDir, "tools", "rename_task.js"), "utf8");
   assert.match(toolSource, /Rename this ctx task/);
+  assert.match(toolSource, /Projects sidebar/);
   assert.doesNotMatch(toolSource, /You are working inside ctx Desktop/);
 
   await service.stop();

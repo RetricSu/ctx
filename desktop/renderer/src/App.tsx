@@ -921,6 +921,19 @@ export function App(): ReactElement {
     }
   }, [activeRepoId, selectedTask]);
 
+  const renameTask = useCallback(async (title: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    if (title.trim() === selectedTask.title) return;
+    setNotice(null);
+    try {
+      const updated = await api.setTaskTitle({ taskId: selectedTask.id, title });
+      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, [selectedTask]);
+
   const stopTask = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
@@ -1517,6 +1530,11 @@ export function App(): ReactElement {
               <PanelLeft size={16} />
             </button>
           ) : <span />}
+          {selectedTask ? (
+            <TaskTitleField key={selectedTask.id} title={selectedTask.title} locked={selectedTask.status === "accepted" || selectedTask.status === "abandoned"} onCommit={renameTask} />
+          ) : (
+            <span className="main-titlebar-title is-placeholder">New task</span>
+          )}
           <div className="main-titlebar-actions">
             {selectedTask ? (
               <AgentControlPanel
@@ -2391,6 +2409,42 @@ function clipboardImageName(file: File, index: number): string {
   const extension = file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1] ?? "png";
   const timestamp = new Date().toISOString().replaceAll(":", "-").replace(/\.\d{3}Z$/, "Z");
   return `Screenshot ${timestamp}${index > 0 ? ` ${index + 1}` : ""}.${extension}`;
+}
+
+function TaskTitleField(props: { title: string; locked: boolean; onCommit: (title: string) => void }): ReactElement {
+  const [draft, setDraft] = useState(props.title);
+  useEffect(() => {
+    setDraft(props.title);
+  }, [props.title]);
+  const commit = () => {
+    const next = draft.trim();
+    if (!next) {
+      setDraft(props.title);
+      return;
+    }
+    if (next !== props.title) props.onCommit(next);
+  };
+  return (
+    <input
+      className="main-titlebar-title"
+      value={draft}
+      aria-label="Task title"
+      disabled={props.locked}
+      maxLength={80}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
+        if (event.key === "Escape") {
+          setDraft(props.title);
+          event.currentTarget.blur();
+        }
+      }}
+    />
+  );
 }
 
 function MessageAttachmentList(props: { attachments: ImageAttachmentMetadata[] }): ReactElement {

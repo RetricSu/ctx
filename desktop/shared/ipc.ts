@@ -31,6 +31,7 @@ export const DESKTOP_IPC = {
   removeProject: "ctx-desktop:project:remove",
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
+  setTaskTitle: "ctx-desktop:task:set-title",
   updateTaskRuntimeTarget: "ctx-desktop:task:update-runtime-target",
   updateTaskRuntimeSelection: "ctx-desktop:task:update-runtime-selection",
   updateTaskAccessMode: "ctx-desktop:task:update-access-mode",
@@ -206,6 +207,7 @@ export interface DesktopApi {
   removeProject(repoId: string): Promise<void>;
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
+  setTaskTitle(input: SetTaskTitleInput): Promise<TaskRecord>;
   updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord>;
   updateTaskRuntimeSelection(input: UpdateTaskRuntimeSelectionInput): Promise<TaskRecord>;
   updateTaskAccessMode(input: UpdateTaskAccessModeInput): Promise<TaskRecord>;
@@ -458,6 +460,11 @@ export interface CreateTaskInput {
   runtimeTarget?: RuntimeTarget;
   accessMode?: TaskAccessMode;
   ownerAgentId?: string;
+}
+
+export interface SetTaskTitleInput {
+  taskId: string;
+  title: string;
 }
 
 export interface UpdateTaskRuntimeTargetInput {

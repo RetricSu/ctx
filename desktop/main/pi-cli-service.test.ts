@@ -75,6 +75,7 @@ test("Pi RPC starts, lists models, streams a prompt, and applies read-only tools
     assert.equal(requests.some((request) => request.type === "set_model" && request.provider === "anthropic"), true);
     assert.equal(requests.some((request) => request.type === "set_thinking_level" && request.level === "high"), true);
     assert.equal(requests.some((request) => request.type === "prompt" && request.message === "Say done."), true);
+    assert.equal(requests.some((request) => request.type === "spawn" && Array.isArray(request.argv) && !request.argv.includes("-e")), true);
 
     await service.stop();
     writeFileSync(logPath, "");
@@ -96,6 +97,38 @@ test("Pi RPC starts, lists models, streams a prompt, and applies read-only tools
     assert.ok(spawnArgs?.includes("rpc"));
     assert.ok(spawnArgs?.includes("--tools"));
     assert.ok(spawnArgs?.includes("read,grep,find,ls"));
+  } finally {
+    await service.stop();
+    if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
+    else process.env.FAKE_PI_LOG = previousLog;
+  }
+});
+
+test("Pi implementation mode injects a rename_task extension when a rename hook is provided", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-rename-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-pi");
+  writeFileSync(binaryPath, fakePiBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_PI_LOG;
+  process.env.FAKE_PI_LOG = logPath;
+  const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  try {
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+      onRenameTask: async (title) => `Renamed to ${title.trim()}`,
+    });
+    const spawnArgs = readLoggedRequests(logPath).find((request) => request.type === "spawn")?.argv as string[] | undefined;
+    const extensionIndex = spawnArgs?.indexOf("-e") ?? -1;
+    assert.ok(extensionIndex >= 0);
+    const extensionPath = spawnArgs?.[extensionIndex + 1];
+    assert.ok(extensionPath);
+    const source = readFileSync(extensionPath, "utf8");
+    assert.match(source, /rename_task/);
+    assert.match(source, /Projects sidebar/);
   } finally {
     await service.stop();
     if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
