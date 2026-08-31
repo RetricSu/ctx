@@ -287,6 +287,10 @@ export function App(): ReactElement {
   const inheritedRuntimeTarget = selectedDraftAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
   const effectiveRuntimeTarget = taskRuntimeTarget(selectedTask)
     ?? (newTaskRuntimeOverride ? selectedRuntimeTarget : inheritedRuntimeTarget);
+  const conversationRuntimeId = selectedTask?.conversation?.runtimeId;
+  const runtimeHandoffNotice = conversationRuntimeId && conversationRuntimeId !== effectiveRuntimeTarget.runtimeId
+    ? `Next message starts a new ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} session with a handoff brief from ${runtimeDisplayName(conversationRuntimeId)}.`
+    : null;
   const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
   const hasActiveRun = tasks.some((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
   const primaryCheckoutReady = Boolean(activeProject && canComposePrimaryTask(activeProject, tasks));
@@ -1921,11 +1925,13 @@ export function App(): ReactElement {
             runtimeDisabled={modelCatalogState !== "ready"
               || busyAction !== null
               || Boolean(selectedTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(selectedTask.status))}
-            runtimeSwitchHint={selectedTask?.conversation
-              ? (selectedTask.conversation.runtimeId === "dsh"
-                ? "DeepSeek Harness cannot resume conversations, so switching will not carry prior context."
-                : "After you switch, the next session will include a context brief from the previous conversation.")
-              : null}
+            runtimeSwitchHint={runtimeHandoffNotice
+              ?? (selectedTask?.conversation
+                ? (selectedTask.conversation.runtimeId === "dsh"
+                  ? "DeepSeek Harness cannot resume conversations, so switching will not carry prior context."
+                  : "After you switch, the next session will include a context brief from the previous conversation.")
+                : null)}
+            runtimeHandoffNotice={runtimeHandoffNotice}
             voiceStatus={voiceInput.status}
             voiceElapsedSeconds={voiceInput.elapsedSeconds}
             voiceDisabled={composerDisabled || busyAction !== null}
@@ -2383,6 +2389,16 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       continue;
     }
     const event = item.event;
+    if (event.kind === "status" && isVisibleRuntimeSwitchStatus(event.message)) {
+      flushText();
+      flushTools();
+      rendered.push(
+        <ThreadMessage role="system" key={item.id}>
+          <p>{event.message}</p>
+        </ThreadMessage>,
+      );
+      continue;
+    }
     if (event.kind === "text") {
       if (!textKey) {
         flushTools();
@@ -2499,7 +2515,12 @@ function composerPlaceholder(
 ): string {
   if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
-  if (mode === "follow-up") return "Ask for a change or send a follow-up";
+  if (mode === "follow-up") {
+    if (task?.conversation && taskRuntimeTarget(task)?.runtimeId !== task.conversation.runtimeId) {
+      return `Send to start a new ${runtimeDisplayName(taskRuntimeTarget(task)?.runtimeId)} session with a handoff brief`;
+    }
+    return "Ask for a change or send a follow-up";
+  }
   if (mode === "restart") {
     if (!task) return "Add an instruction to continue";
     const failed = latestRun != null && ["failed", "stopped", "stale", "needs_attention"].includes(latestRun.status);
@@ -2525,11 +2546,15 @@ function taskRuntimeTarget(task: TaskRecord | null): RuntimeTarget | null {
   return { ...DEFAULT_RUNTIME_TARGET, model: task.model ?? null };
 }
 
-function runtimeDisplayName(runtimeId: RuntimeId | undefined): string {
+function runtimeDisplayName(runtimeId: string | undefined): string {
   if (runtimeId === "codex") return "Codex";
   if (runtimeId === "pi") return "Pi";
   if (runtimeId === "dsh") return "DeepSeek Harness";
   return "OpenCode";
+}
+
+function isVisibleRuntimeSwitchStatus(message: string): boolean {
+  return /switching runtimes|runtime changed|handoff brief|Switched from /i.test(message);
 }
 
 function defaultProjectComposerPrefs(): ProjectComposerPrefs {
