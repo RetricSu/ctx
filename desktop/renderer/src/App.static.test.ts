@@ -107,9 +107,14 @@ test("Agent continuity requires an explicit retain or dismiss decision", () => {
   assert.match(agentManagerSource, /ctxDesktop\?\.updateAgentContinuity/);
 });
 
-test("task Agent actions distinguish side review from a new-task handoff", () => {
+test("task Agent actions choose the action before its Agent and runtime", () => {
   assert.match(workflowRailSource, />Side review</);
   assert.match(workflowRailSource, />Hand off</);
+  assert.match(workflowRailSource, /Choose an action, then set the Agent and model/);
+  assert.match(workflowRailSource, /className="agent-action-config-grid"[\s\S]*?<small>Agent role<\/small>[\s\S]*?<small>Run with<\/small>/);
+  assert.match(workflowRailSource, /aria-expanded=\{actionForm === "side"\}/);
+  assert.match(workflowRailSource, /\{actionForm === "side" \? actionConfiguration : null\}/);
+  assert.doesNotMatch(workflowRailSource, /Agent to involve/);
   assert.match(appSource, /api\.startSideReview/);
   assert.match(appSource, /api\.createHandoffTask/);
   assert.match(appSource, /Side review by/);

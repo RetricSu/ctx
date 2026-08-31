@@ -91,10 +91,96 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
     if (!activeWorkflows.some((workflow) => workflow.id === actionWorkflowId)) setActionWorkflowId(activeWorkflows[0]?.id ?? "");
   }, [actionWorkflowId, activeWorkflows]);
   useEffect(() => {
+    if (!mainInactive) setActionForm(null);
+  }, [mainInactive]);
+  useEffect(() => {
     if (panelRef.current && panelRef.current.open !== props.open) panelRef.current.open = props.open;
   }, [props.open]);
 
   const status = taskStatusPresentation(props.task.status);
+  const actionUnavailableCopy = props.task.status === "accepted"
+    ? "This task is complete. Start a new task to involve another Agent."
+    : props.task.status === "abandoned"
+      ? "This task is stopped. Start a new task to involve another Agent."
+      : !mainInactive
+        ? "Agent actions become available when the current run is idle."
+        : null;
+  const actionConfiguration = actionForm && actionAgent ? (
+    <form
+      id={`agent-action-${actionForm}-form`}
+      className="agent-action-form"
+      aria-label={actionForm === "side" ? "Configure side review" : "Configure handoff"}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (props.busy || !mainInactive || actionCatalog.state !== "ready") return;
+        if (actionForm === "side") {
+          if (!actionQuestion.trim()) return;
+          props.onStartSideReview(actionAgent.id, actionQuestion.trim(), actionRuntimeTarget);
+          setActionQuestion("");
+          setActionForm(null);
+          return;
+        }
+        props.onCreateHandoffTask(actionAgent.id, actionNote.trim(), actionRuntimeTarget);
+        setActionNote("");
+        setActionForm(null);
+      }}
+    >
+      <div className="agent-action-config-grid">
+        <label className="agent-control-target-picker">
+          <small>Agent role</small>
+          <span className="agent-control-agent-select">
+            <i style={{ background: actionAgent.color }} />
+            <select
+              aria-label="Agent role"
+              value={actionAgent.id}
+              disabled={props.busy}
+              onChange={(event) => setActionAgentId(event.target.value)}
+            >
+              {availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+            </select>
+          </span>
+        </label>
+        <div className="agent-control-runtime-picker">
+          <small>Run with</small>
+          <RuntimeTargetPicker
+            runtimeInventory={props.runtimeInventory}
+            runtimeTarget={actionRuntimeTarget}
+            modelCatalog={actionCatalog.catalog}
+            disabled={props.busy || actionCatalog.state !== "ready"}
+            onChange={setActionRuntimeTarget}
+          />
+        </div>
+      </div>
+      <label className="agent-action-prompt">
+        <small>{actionForm === "side" ? "Review focus" : "Handoff note"}{actionForm === "handoff" ? <em>Optional</em> : null}</small>
+        {actionForm === "side" ? (
+          <textarea
+            rows={3}
+            required
+            maxLength={4000}
+            placeholder={`What should ${actionAgent.name} review?`}
+            value={actionQuestion}
+            onChange={(event) => setActionQuestion(event.target.value)}
+          />
+        ) : (
+          <textarea
+            rows={3}
+            maxLength={4000}
+            placeholder={`Anything ${actionAgent.name} should know?`}
+            value={actionNote}
+            onChange={(event) => setActionNote(event.target.value)}
+          />
+        )}
+      </label>
+      <button
+        className="button-primary"
+        type="submit"
+        disabled={props.busy || !mainInactive || actionCatalog.state !== "ready" || (actionForm === "side" && !actionQuestion.trim())}
+      >
+        {actionForm === "side" ? "Start side review" : "Open new chat"}
+      </button>
+    </form>
+  ) : null;
 
   return (
     <details
@@ -118,100 +204,52 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           <header>
             <span className="agent-control-section-title">
               <strong>Agent actions</strong>
-              <small>Pick another Agent, then choose what they do</small>
+              <small>Choose an action, then set the Agent and model</small>
             </span>
           </header>
           {availableAgents.length > 0 && actionAgent ? (
             <>
-              <label className="agent-control-target-picker">
-                <small>Agent to involve</small>
-                <span className="agent-control-agent-select">
-                  <i style={{ background: actionAgent.color }} />
-                  <select aria-label="Agent for consultation or handoff" value={actionAgent.id} onChange={(event) => setActionAgentId(event.target.value)}>
-                    {availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-                  </select>
-                </span>
-              </label>
               <div className="agent-control-actions">
-                <button
-                  className={`agent-action${actionForm === "side" ? " is-selected" : ""}`}
-                  type="button"
-                  title={`Ask ${actionAgent.name} for a read-only side review`}
-                  disabled={props.busy || !mainInactive}
-                  onClick={() => setActionForm(actionForm === "side" ? null : "side")}
-                >
-                  <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
-                  <span className="agent-action-copy">
-                    <strong>Side review</strong>
-                    <small>{actionAgent.name} reviews in a side chat with its own model. {ownerName} stays responsible.</small>
-                  </span>
-                  <ChevronRight className="agent-action-chevron" size={15} />
-                </button>
-                <button
-                  className={`agent-action${actionForm === "handoff" ? " is-selected" : ""}`}
-                  type="button"
-                  title={`Open a new chat for ${actionAgent.name}`}
-                  disabled={props.busy || !mainInactive}
-                  onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
-                >
-                  <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
-                  <span className="agent-action-copy">
-                    <strong>Hand off</strong>
-                    <small>Open a new task chat for {actionAgent.name} with a compressed handoff and a chosen model.</small>
-                  </span>
-                  <ChevronRight className="agent-action-chevron" size={15} />
-                </button>
-              </div>
-              {actionForm ? (
-                <form
-                  className="agent-action-form"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (actionForm === "side") {
-                      if (!actionQuestion.trim()) return;
-                      props.onStartSideReview(actionAgent.id, actionQuestion.trim(), actionRuntimeTarget);
-                      setActionQuestion("");
-                      setActionForm(null);
-                      return;
-                    }
-                    props.onCreateHandoffTask(actionAgent.id, actionNote.trim(), actionRuntimeTarget);
-                    setActionNote("");
-                    setActionForm(null);
-                  }}
-                >
-                  <div className="agent-control-runtime-picker">
-                    <small>Run with</small>
-                    <RuntimeTargetPicker
-                      runtimeInventory={props.runtimeInventory}
-                      runtimeTarget={actionRuntimeTarget}
-                      modelCatalog={actionCatalog.catalog}
-                      disabled={props.busy || actionCatalog.state !== "ready"}
-                      onChange={setActionRuntimeTarget}
-                    />
-                  </div>
-                  {actionForm === "side" ? (
-                    <textarea
-                      rows={3}
-                      required
-                      maxLength={4000}
-                      placeholder={`What should ${actionAgent.name} review?`}
-                      value={actionQuestion}
-                      onChange={(event) => setActionQuestion(event.target.value)}
-                    />
-                  ) : (
-                    <textarea
-                      rows={3}
-                      maxLength={4000}
-                      placeholder="Optional handoff note for the new chat"
-                      value={actionNote}
-                      onChange={(event) => setActionNote(event.target.value)}
-                    />
-                  )}
-                  <button className="button-primary" type="submit" disabled={props.busy || (actionForm === "side" && !actionQuestion.trim())}>
-                    {actionForm === "side" ? "Start side review" : "Open new chat"}
+                <div className="agent-action-option">
+                  <button
+                    className={`agent-action${actionForm === "side" ? " is-selected" : ""}`}
+                    type="button"
+                    title="Get a read-only second opinion"
+                    aria-expanded={actionForm === "side"}
+                    aria-controls="agent-action-side-form"
+                    disabled={props.busy || !mainInactive}
+                    onClick={() => setActionForm(actionForm === "side" ? null : "side")}
+                  >
+                    <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
+                    <span className="agent-action-copy">
+                      <strong>Side review</strong>
+                      <small>Get a read-only second opinion. {ownerName} stays responsible.</small>
+                    </span>
+                    <ChevronRight className="agent-action-chevron" size={15} />
                   </button>
-                </form>
-              ) : null}
+                  {actionForm === "side" ? actionConfiguration : null}
+                </div>
+                <div className="agent-action-option">
+                  <button
+                    className={`agent-action${actionForm === "handoff" ? " is-selected" : ""}`}
+                    type="button"
+                    title="Open a new task chat from this work"
+                    aria-expanded={actionForm === "handoff"}
+                    aria-controls="agent-action-handoff-form"
+                    disabled={props.busy || !mainInactive}
+                    onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
+                  >
+                    <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
+                    <span className="agent-action-copy">
+                      <strong>Hand off</strong>
+                      <small>Open a new task chat with a compressed handoff.</small>
+                    </span>
+                    <ChevronRight className="agent-action-chevron" size={15} />
+                  </button>
+                  {actionForm === "handoff" ? actionConfiguration : null}
+                </div>
+              </div>
+              {actionUnavailableCopy ? <p className="agent-action-availability">{actionUnavailableCopy}</p> : null}
               {latestSideRun ? (
                 <button className="agent-control-chip is-review" type="button" onClick={() => props.onOpenSideReview(latestSideRun.id)}>
                   <MessagesSquare size={12} />

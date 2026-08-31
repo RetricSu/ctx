@@ -1183,7 +1183,12 @@ button.project-row {
 
 .agent-control-actions {
   display: grid;
-  gap: 6px;
+  gap: 8px;
+}
+
+.agent-action-option {
+  display: grid;
+  gap: 8px;
 }
 
 .agent-action {
@@ -1262,10 +1267,23 @@ button.project-row {
   background: var(--surface-subtle);
 }
 
+.agent-action.is-selected .agent-action-chevron {
+  color: var(--text-muted);
+  transform: rotate(90deg);
+}
+
 .agent-action-form {
   display: grid;
+  gap: 10px;
+  margin: 0 2px 2px 39px;
+  padding: 2px 0 4px;
+}
+
+.agent-action-config-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  align-items: end;
   gap: 8px;
-  padding: 8px 2px 2px;
 }
 
 .agent-action-form .agent-control-runtime-picker {
@@ -1277,6 +1295,10 @@ button.project-row {
 .agent-action-form .agent-control-runtime-picker > small {
   color: var(--text-muted);
   font-size: 10px;
+}
+
+.agent-action-form .agent-control-target-picker select {
+  height: 36px;
 }
 
 .agent-action-form .agent-control-runtime-picker .runtime-picker {
@@ -1302,6 +1324,7 @@ button.project-row {
 }
 
 .agent-action-form textarea {
+  display: block;
   width: 100%;
   resize: vertical;
   border: 1px solid var(--border-subtle);
@@ -1312,6 +1335,36 @@ button.project-row {
   font: inherit;
   font-size: 12px;
   line-height: 1.45;
+}
+
+.agent-action-prompt {
+  display: grid;
+  gap: 4px;
+}
+
+.agent-action-prompt > small {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.agent-action-prompt > small em {
+  color: var(--text-faint);
+  font-style: normal;
+}
+
+.agent-action-form > .button-primary {
+  justify-self: end;
+}
+
+.agent-action-availability {
+  margin: 0;
+  padding: 0 2px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
 }
 
 .agent-control-chip {
@@ -4318,6 +4371,16 @@ button.project-row {
 
   .main-titlebar > span:first-child {
     width: 32px;
+  }
+}
+
+@media (max-width: 460px) {
+  .agent-action-form {
+    margin-left: 0;
+  }
+
+  .agent-action-config-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
