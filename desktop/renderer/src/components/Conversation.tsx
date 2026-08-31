@@ -618,7 +618,7 @@ export function ToolEvent(props: {
       <summary>
         <span className="tool-event-icon">{presentation.icon}</span>
         <strong>{presentation.label}</strong>
-        {presentation.subject ? <span className="tool-event-subject" title={props.title ?? undefined}>{presentation.subject}</span> : null}
+        {presentation.subject ? <span className="tool-event-subject" title={presentation.tooltip || undefined}>{presentation.subject}</span> : null}
         <small>{status.icon}{status.label}</small>
         {hasDetails ? <ChevronRight className="tool-event-chevron" size={14} /> : <span />}
       </summary>
@@ -637,17 +637,69 @@ export function ToolEvent(props: {
   );
 }
 
-function toolPresentation(tool: string, title: string | null | undefined, sections: ParsedToolSection[]): { label: string; subject: string; icon: ReactElement } {
+function toolPresentation(tool: string, title: string | null | undefined, sections: ParsedToolSection[]): {
+  label: string;
+  subject: string;
+  tooltip: string;
+  icon: ReactElement;
+} {
   const normalized = tool.toLowerCase().replaceAll(/[^a-z]/g, "");
   const todos = todoItems(sections);
-  if (/todo|plan/.test(normalized) || todos.length > 0) return { label: "Updated plan", subject: todos.length ? `${todos.length} tasks` : compactToolTitle(title), icon: <CircleCheck size={14} /> };
-  const subject = compactToolTitle(title);
-  if (/bash|shell|command|terminal|commandexecution/.test(normalized)) return { label: "Ran command", subject, icon: <SquareTerminal size={14} /> };
-  if (/read|file/.test(normalized) && !/edit|write|change/.test(normalized)) return { label: "Read", subject, icon: <FileCode2 size={14} /> };
-  if (/edit|write|patch|change/.test(normalized)) return { label: "Changed files", subject, icon: <FileCode2 size={14} /> };
-  if (/grep|glob|search|find/.test(normalized)) return { label: "Searched", subject, icon: <Search size={14} /> };
-  if (/web|fetch|browser/.test(normalized)) return { label: "Opened web", subject, icon: <Globe2 size={14} /> };
-  return { label: titleCaseTool(tool), subject, icon: <Wrench size={14} /> };
+  if (/todo|plan/.test(normalized) || todos.length > 0) {
+    const subject = todos.length ? `${todos.length} tasks` : toolEventSubject(tool, title, sections);
+    return { label: "Updated plan", subject, tooltip: subject, icon: <CircleCheck size={14} /> };
+  }
+  const selected = selectToolSubject(tool, title, sections);
+  if (/bash|shell|command|terminal|commandexecution/.test(normalized)) return { label: "Ran command", ...selected, icon: <SquareTerminal size={14} /> };
+  if (/read|file/.test(normalized) && !/edit|write|change/.test(normalized)) return { label: "Read", ...selected, icon: <FileCode2 size={14} /> };
+  if (/edit|write|patch|change/.test(normalized)) return { label: "Changed files", ...selected, icon: <FileCode2 size={14} /> };
+  if (/grep|glob|search|find/.test(normalized)) return { label: "Searched", ...selected, icon: <Search size={14} /> };
+  if (/web|fetch|browser/.test(normalized)) return { label: "Opened web", ...selected, icon: <Globe2 size={14} /> };
+  return { label: titleCaseTool(tool), ...selected, icon: <Wrench size={14} /> };
+}
+
+export function toolEventSubject(tool: string, title: string | null | undefined, sections: ParsedToolSection[]): string {
+  return selectToolSubject(tool, title, sections).subject;
+}
+
+function selectToolSubject(tool: string, title: string | null | undefined, sections: ParsedToolSection[]): { subject: string; tooltip: string } {
+  for (const candidate of [title, ...subjectCandidatesFromSections(sections)]) {
+    if (!candidate || isRedundantToolLabel(tool, candidate)) continue;
+    const subject = displayToolSubject(candidate);
+    if (!subject || isRedundantToolLabel(tool, subject)) continue;
+    return { subject, tooltip: candidate.replaceAll(/\s+/g, " ").trim() };
+  }
+  return { subject: "", tooltip: "" };
+}
+
+function subjectCandidatesFromSections(sections: ParsedToolSection[]): string[] {
+  const keys = ["command", "path", "file_path", "pattern", "glob", "query", "url", "target"];
+  const candidates: string[] = [];
+  for (const key of keys) {
+    for (const section of sections) {
+      if (section.label.toLowerCase() === key && section.value.trim()) candidates.push(section.value.trim());
+      if (isRecord(section.data)) {
+        const value = section.data[key];
+        if (typeof value === "string" && value.trim()) candidates.push(value.trim());
+      }
+    }
+  }
+  return candidates;
+}
+
+function isRedundantToolLabel(tool: string, value: string): boolean {
+  const normalizedTool = tool.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
+  const normalizedValue = value.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
+  return !normalizedValue || normalizedValue === normalizedTool;
+}
+
+function displayToolSubject(value: string): string {
+  const compact = value.replaceAll(/\s+/g, " ").trim().replace(/^cd\s+(?:'[^']+'|"[^"]+"|\S+)\s*&&\s*/, "");
+  if (/^(?:~|\/|[A-Za-z]:[\\/])/.test(compact) && !compact.includes(" ")) {
+    const parts = compact.replaceAll("\\", "/").split("/").filter(Boolean);
+    if (parts.length > 3) return compactToolTitle(parts.slice(-3).join("/"));
+  }
+  return compactToolTitle(compact);
 }
 
 export function parseToolSections(detail?: string | null): ParsedToolSection[] {
@@ -672,11 +724,43 @@ export function parseToolSections(detail?: string | null): ParsedToolSection[] {
   return sections.flatMap((section) => {
     const sectionValue = section.lines.join("\n").trim();
     if (!sectionValue || ["{}", "[]", "null", "undefined"].includes(sectionValue)) return [];
-    const key = `${section.label.toLowerCase()}\0${sectionValue}`;
-    if (seen.has(key)) return [];
-    seen.add(key);
-    return [{ label: section.label, value: sectionValue, data: parseJson(sectionValue) }];
+    return expandToolSection(section.label, sectionValue).flatMap((entry) => {
+      const key = `${entry.label.toLowerCase()}\0${entry.value}`;
+      if (seen.has(key) || !entry.value || ["{}", "[]", "null", "undefined"].includes(entry.value)) return [];
+      seen.add(key);
+      return [entry];
+    });
   });
+}
+
+function expandToolSection(label: string, value: string): ParsedToolSection[] {
+  const data = parseJson(value);
+  if (data !== value) return normalizeParsedSection(label, value, data);
+  const chunks = value.split(/\n\s*\n/).map((chunk) => chunk.trim()).filter(Boolean);
+  if (chunks.length > 1) {
+    const parsedChunks = chunks.map((chunk) => ({ chunk, data: parseJson(chunk) }));
+    if (parsedChunks.every((entry) => entry.data !== entry.chunk)) {
+      return parsedChunks.flatMap((entry) => normalizeParsedSection(label, entry.chunk, entry.data));
+    }
+  }
+  return [{ label, value, data: value }];
+}
+
+function normalizeParsedSection(label: string, value: string, data: unknown): ParsedToolSection[] {
+  if (isRecord(data) && Array.isArray(data.content)) {
+    const texts = data.content.flatMap((entry) => {
+      if (typeof entry === "string" && entry.trim()) return [entry];
+      if (isRecord(entry) && typeof entry.text === "string" && entry.text.trim()) return [entry.text];
+      return [];
+    });
+    if (texts.length > 0) {
+      const text = texts.join("");
+      return [{ label: label.toLowerCase() === "details" ? "Output" : label, value: text, data: text }];
+    }
+    const keys = Object.keys(data);
+    if (data.content.length === 0 && keys.every((key) => key === "content" || key === "details")) return [];
+  }
+  return [{ label, value, data }];
 }
 
 function renderToolSection(section: ParsedToolSection, index: number): ReactElement {

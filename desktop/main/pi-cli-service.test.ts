@@ -135,6 +135,43 @@ test("Pi RPC waits for agent_settled so agent_end cannot split streamed text", a
   }
 });
 
+test("Pi tool events keep command and path titles instead of the tool name", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-tools-"));
+  const binaryPath = path.join(root, "fake-pi");
+  writeFileSync(binaryPath, fakePiBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousMode = process.env.FAKE_PI_PROMPT_MODE;
+  process.env.FAKE_PI_PROMPT_MODE = "tools";
+
+  const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Pi tools");
+    const text = await service.promptText(sessionId, "Inspect the repo.");
+    assert.equal(text, "done");
+    const tools = events.filter((event): event is Extract<AgentRuntimeEvent, { kind: "tool" }> => event.kind === "tool");
+    const bash = tools.filter((event) => event.tool === "bash");
+    const read = tools.filter((event) => event.tool === "read");
+    assert.equal(bash.some((event) => event.title === "git status --short"), true);
+    assert.equal(bash.every((event) => event.title !== "bash"), true);
+    assert.match(bash.find((event) => event.status === "completed")?.detail ?? "", /M file\.ts/);
+    assert.equal(read.some((event) => event.title === "/workspace/src/app.ts"), true);
+    assert.equal(read.every((event) => event.title !== "read"), true);
+    assert.match(read.find((event) => event.status === "completed")?.detail ?? "", /export \{\}/);
+  } finally {
+    await service.stop();
+    if (previousMode === undefined) delete process.env.FAKE_PI_PROMPT_MODE;
+    else process.env.FAKE_PI_PROMPT_MODE = previousMode;
+  }
+});
+
 test("Pi RPC still idles on agent_end when agent_settled is unavailable", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-end-only-"));
   const binaryPath = path.join(root, "fake-pi");
@@ -207,6 +244,16 @@ process.stdin.on("data", (chunk) => {
       setTimeout(() => {
         emit({ type: "agent_start" });
         const mode = process.env.FAKE_PI_PROMPT_MODE;
+        if (mode === "tools") {
+          emit({ type: "tool_execution_start", toolCallId: "call_1", toolName: "bash", args: { command: "git status --short" } });
+          emit({ type: "tool_execution_update", toolCallId: "call_1", toolName: "bash", args: { command: "git status --short" }, partialResult: { content: [{ type: "text", text: " M file.ts" }] } });
+          emit({ type: "tool_execution_end", toolCallId: "call_1", toolName: "bash", result: { content: [{ type: "text", text: " M file.ts" }] }, isError: false });
+          emit({ type: "tool_execution_start", toolCallId: "call_2", toolName: "read", args: { path: "/workspace/src/app.ts" } });
+          emit({ type: "tool_execution_end", toolCallId: "call_2", toolName: "read", result: { content: [{ type: "text", text: "export {}" }] }, isError: false });
+          emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "done" } });
+          emit({ type: "agent_settled" });
+          return;
+        }
         if (mode === "split") {
           emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ahead of \`origin" } });
           emit({ type: "agent_end", willRetry: false, messages: [] });

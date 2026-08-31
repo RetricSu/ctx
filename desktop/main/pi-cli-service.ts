@@ -527,7 +527,8 @@ export class PiCliService implements AgentRuntimeService {
       const isError = value.isError === true;
       const callId = stringValue(value.toolCallId);
       const title = toolTitle(value);
-      const detail = toolDetail(value);
+      // Start has args, end has result. Updates are cumulative and would duplicate Output after merge.
+      const detail = type === "tool_execution_update" ? undefined : toolDetail(value);
       this.emit({
         kind: "tool",
         sessionId,
@@ -711,20 +712,54 @@ function piImage(attachment: ImageAttachmentInput): { type: "image"; data: strin
 }
 
 function toolTitle(value: Record<string, unknown>): string | undefined {
-  const args = isRecord(value.args) ? value.args : {};
-  return stringValue(args.command) ?? stringValue(args.path) ?? stringValue(value.toolName);
+  const args = isRecord(value.args) ? value.args : null;
+  if (!args) return undefined;
+  return stringValue(args.command)
+    ?? stringValue(args.path)
+    ?? stringValue(args.file_path)
+    ?? stringValue(args.pattern)
+    ?? stringValue(args.glob)
+    ?? stringValue(args.query)
+    ?? stringValue(args.url);
 }
 
 function toolDetail(value: Record<string, unknown>): string | undefined {
+  const args = isRecord(value.args) ? value.args : null;
   const result = isRecord(value.result) ? value.result : isRecord(value.partialResult) ? value.partialResult : null;
-  if (!result) {
-    const args = value.args;
-    return args === undefined ? undefined : JSON.stringify(args).slice(0, 20_000);
+  const sections: string[] = [];
+  if (args && Object.keys(args).length > 0) {
+    const rendered = formatToolValue(args);
+    if (rendered) sections.push(`Input\n${rendered}`);
   }
+  const output = formatToolResult(result);
+  if (output) sections.push(`Output\n${output}`);
+  return sections.length > 0 ? sections.join("\n\n").slice(0, 20_000) : undefined;
+}
+
+function formatToolResult(result: Record<string, unknown> | null): string | undefined {
+  if (!result) return undefined;
+  if (typeof result.output === "string" && result.output.trim()) return result.output;
+  if (typeof result.text === "string" && result.text.trim()) return result.text;
+  if (Array.isArray(result.content)) {
+    const texts = result.content.flatMap((entry) => {
+      if (typeof entry === "string" && entry.trim()) return [entry];
+      if (isRecord(entry) && typeof entry.text === "string" && entry.text.trim()) return [entry.text];
+      return [];
+    });
+    const joined = texts.join("").trim();
+    if (joined) return joined;
+  }
+  return formatToolValue(result);
+}
+
+function formatToolValue(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string") return value.trim() ? value : undefined;
   try {
-    return JSON.stringify(result, null, 2).slice(0, 20_000);
+    const rendered = JSON.stringify(value, null, 2);
+    return rendered && rendered !== "{}" && rendered !== "[]" ? rendered : undefined;
   } catch {
-    return String(result);
+    return String(value);
   }
 }
 

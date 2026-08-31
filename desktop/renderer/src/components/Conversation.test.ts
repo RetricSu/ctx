@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { friendlyErrorMessage, parseMarkdownBlocks, parseMarkdownInline, parseToolSections } from "./Conversation.js";
+import { friendlyErrorMessage, parseMarkdownBlocks, parseMarkdownInline, parseToolSections, toolEventSubject } from "./Conversation.js";
 
 test("tool detail parsing removes empty duplicate input and retains structured todos", () => {
   const sections = parseToolSections(`Input
@@ -39,6 +39,26 @@ Done in 4.8s`);
     ["cwd", "/workspace/ctx"],
     ["output", "Done in 4.8s"],
   ]);
+});
+
+test("tool summaries prefer command and path over the tool name", () => {
+  const bash = parseToolSections(`Input\n${JSON.stringify({ command: "git status --short" }, null, 2)}`);
+  assert.equal(toolEventSubject("bash", "bash", bash), "git status --short");
+
+  const read = parseToolSections(JSON.stringify({ path: "/Users/ctx-user/proj/src/components/Conversation.tsx" }));
+  assert.equal(toolEventSubject("read", "read", read), "src/components/Conversation.tsx");
+
+  assert.equal(
+    toolEventSubject("bash", `cd "/Users/ctx-user/Library/Application Support/ctx/worktrees/task/ctx" && git diff --stat`, []),
+    "git diff --stat",
+  );
+  assert.equal(toolEventSubject("bash", "bash", []), "");
+});
+
+test("tool detail parsing splits concatenated JSON payloads", () => {
+  const sections = parseToolSections(`{"command":"git status --short"}\n\n{\n  "content": []\n}\n\n{\n  "content": [\n    { "type": "text", "text": " M file.ts" }\n  ]\n}`);
+  assert.equal(toolEventSubject("bash", "bash", sections), "git status --short");
+  assert.equal(sections.some((section) => section.label === "Output" && section.value.includes("M file.ts")), true);
 });
 
 test("runtime JSON error payloads render as a readable message", () => {

@@ -325,6 +325,7 @@ test("completed assistant messages expose copy, quote, and run duration controls
 
 test("tool events parse known payloads and keep raw data secondary", () => {
   assert.match(conversationSource, /parseToolSections/);
+  assert.match(conversationSource, /toolEventSubject/);
   assert.match(conversationSource, /Updated plan/);
   assert.match(conversationSource, /tool-key-values/);
   assert.match(conversationSource, /View raw input/);
