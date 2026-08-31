@@ -2811,16 +2811,16 @@ button.project-row {
 
 .message-attachment.has-preview {
   display: grid;
-  width: 142px;
+  width: 88px;
   gap: 4px;
 }
 
 .message-attachment-preview {
-  width: 142px;
-  height: 96px;
+  width: 88px;
+  height: 62px;
   overflow: hidden;
-  border: 1px solid rgba(31, 33, 35, 0.09);
-  border-radius: 10px;
+  border: 1px solid rgba(31, 33, 35, 0.07);
+  border-radius: 7px;
   background: rgba(255, 255, 255, 0.56);
 }
 
@@ -2851,6 +2851,8 @@ button.project-row {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: #85878a;
+  font-size: 10px;
 }
 
 .message-avatar {
