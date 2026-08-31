@@ -105,13 +105,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   }, [props.open]);
 
   const status = taskStatusPresentation(props.task.status);
-  const actionUnavailableCopy = props.task.status === "accepted"
-    ? "This task is complete. Start a new task to involve another Agent."
-    : props.task.status === "abandoned"
-      ? "This task is abandoned. Start a new task to involve another Agent."
-      : !mainInactive
-        ? "Agent actions become available when the current run is idle."
-        : null;
   const actionConfiguration = actionForm && actionAgent ? (
     <form
       id={`agent-action-${actionForm}-form`}
@@ -207,89 +200,82 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           <span className={`agent-control-status is-${status.tone}`}>{status.label}</span>
         </header>
 
-        <section className="agent-control-section">
-          <header>
-            <span className="agent-control-section-title">
-              <strong>Agent actions</strong>
-              <small>Choose an action, then set the Agent and model</small>
-            </span>
-          </header>
-          {availableAgents.length > 0 && actionAgent ? (
-            <>
-              <div className="agent-control-actions">
-                <div className="agent-action-option">
-                  <button
-                    className={`agent-action${actionForm === "side" ? " is-selected" : ""}`}
-                    type="button"
-                    title="Get a read-only second opinion"
-                    aria-expanded={actionForm === "side"}
-                    aria-controls="agent-action-side-form"
-                    disabled={props.busy || !mainInactive}
-                    onClick={() => setActionForm(actionForm === "side" ? null : "side")}
-                  >
-                    <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
-                    <span className="agent-action-copy">
-                      <strong>Side review</strong>
-                      <small>Get a read-only second opinion. {ownerName} stays responsible.</small>
-                    </span>
-                    <ChevronRight className="agent-action-chevron" size={15} />
-                  </button>
-                  {actionForm === "side" ? actionConfiguration : null}
+        {mainInactive ? (
+          <section className="agent-control-section">
+            <header><strong>Agent actions</strong></header>
+            {availableAgents.length > 0 && actionAgent ? (
+              <>
+                <div className="agent-control-actions">
+                  <div className="agent-action-option">
+                    <button
+                      className={`agent-action${actionForm === "side" ? " is-selected" : ""}`}
+                      type="button"
+                      aria-expanded={actionForm === "side"}
+                      aria-controls="agent-action-side-form"
+                      disabled={props.busy}
+                      onClick={() => setActionForm(actionForm === "side" ? null : "side")}
+                    >
+                      <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
+                      <span className="agent-action-copy">
+                        <strong>Side review</strong>
+                        <small>Read-only second opinion; {ownerName} stays responsible.</small>
+                      </span>
+                      <ChevronRight className="agent-action-chevron" size={15} />
+                    </button>
+                    {actionForm === "side" ? actionConfiguration : null}
+                  </div>
+                  <div className="agent-action-option">
+                    <button
+                      className={`agent-action${actionForm === "handoff" ? " is-selected" : ""}`}
+                      type="button"
+                      aria-expanded={actionForm === "handoff"}
+                      aria-controls="agent-action-handoff-form"
+                      disabled={props.busy}
+                      onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
+                    >
+                      <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
+                      <span className="agent-action-copy">
+                        <strong>Hand off</strong>
+                        <small>Start a new task; this one stays open.</small>
+                      </span>
+                      <ChevronRight className="agent-action-chevron" size={15} />
+                    </button>
+                    {actionForm === "handoff" ? actionConfiguration : null}
+                  </div>
                 </div>
-                <div className="agent-action-option">
-                  <button
-                    className={`agent-action${actionForm === "handoff" ? " is-selected" : ""}`}
-                    type="button"
-                    title="Open a new task chat from this work"
-                    aria-expanded={actionForm === "handoff"}
-                    aria-controls="agent-action-handoff-form"
-                    disabled={props.busy || !mainInactive}
-                    onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
-                  >
-                    <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
-                    <span className="agent-action-copy">
-                      <strong>Hand off</strong>
-                      <small>Opens a new task. This one stays open until you retry or abandon it.</small>
-                    </span>
-                    <ChevronRight className="agent-action-chevron" size={15} />
+                {latestSideRun ? (
+                  <button className="agent-control-chip is-review" type="button" onClick={() => props.onOpenSideReview(latestSideRun.id)}>
+                    <MessagesSquare size={12} />
+                    Side review · {latestSideRun.status.replaceAll("_", " ")}
                   </button>
-                  {actionForm === "handoff" ? actionConfiguration : null}
-                </div>
+                ) : null}
+                {props.task.handedOffToTaskId ? (
+                  <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffToTaskId!)}>
+                    Handed off → open new chat
+                  </button>
+                ) : null}
+                {props.task.handedOffFromTaskId ? (
+                  <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffFromTaskId!)}>
+                    Opened from a handoff
+                  </button>
+                ) : null}
+              </>
+            ) : <p className="agent-control-empty">No other active Agent is available.</p>}
+            {!props.workflow && activeWorkflow ? (
+              <div className="agent-control-playbook">
+                <span className="agent-control-playbook-copy">
+                  <small>Playbook</small>
+                  {activeWorkflows.length > 1 ? (
+                    <select aria-label="Playbook" value={activeWorkflow.id} onChange={(event) => setActionWorkflowId(event.target.value)}>
+                      {activeWorkflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
+                    </select>
+                  ) : <strong>{activeWorkflow.name}</strong>}
+                </span>
+                <button className="button-secondary" type="button" aria-label={`Run ${activeWorkflow.name} playbook`} disabled={props.busy} onClick={() => props.onStartWorkflow(activeWorkflow.id)}>Run</button>
               </div>
-              {actionUnavailableCopy ? <p className="agent-action-availability">{actionUnavailableCopy}</p> : null}
-              {latestSideRun ? (
-                <button className="agent-control-chip is-review" type="button" onClick={() => props.onOpenSideReview(latestSideRun.id)}>
-                  <MessagesSquare size={12} />
-                  Side review · {latestSideRun.status.replaceAll("_", " ")}
-                </button>
-              ) : null}
-              {props.task.handedOffToTaskId ? (
-                <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffToTaskId!)}>
-                  Handed off → open new chat
-                </button>
-              ) : null}
-              {props.task.handedOffFromTaskId ? (
-                <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffFromTaskId!)}>
-                  Opened from a handoff
-                </button>
-              ) : null}
-            </>
-          ) : <p className="agent-control-empty">No other active Agent is available.</p>}
-          {!props.workflow && activeWorkflow ? (
-            <div className="agent-control-playbook">
-              <span className="agent-control-playbook-copy">
-                <small>Optional playbook</small>
-                {activeWorkflows.length > 1 ? (
-                  <select aria-label="Playbook" value={activeWorkflow.id} onChange={(event) => setActionWorkflowId(event.target.value)}>
-                    {activeWorkflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
-                  </select>
-                ) : <strong>{activeWorkflow.name}</strong>}
-                <em>Runs a repeatable sequence with review gates.</em>
-              </span>
-              <button className="button-secondary" type="button" disabled={props.busy || !["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status)} onClick={() => props.onStartWorkflow(activeWorkflow.id)}>Run playbook</button>
-            </div>
-          ) : null}
-        </section>
+            ) : null}
+          </section>
+        ) : null}
 
         {props.deliveryReview || ["accepted", "abandoned"].includes(props.task.status) ? (
           <DeliveryControl

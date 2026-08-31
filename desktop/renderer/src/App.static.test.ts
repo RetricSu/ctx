@@ -155,11 +155,13 @@ test("Agent continuity requires an explicit retain or dismiss decision", () => {
 test("task Agent actions choose the action before its Agent and runtime", () => {
   assert.match(workflowRailSource, />Side review</);
   assert.match(workflowRailSource, />Hand off</);
-  assert.match(workflowRailSource, /Choose an action, then set the Agent and model/);
+  assert.match(workflowRailSource, /\{mainInactive \? \(\s*<section className="agent-control-section">/);
   assert.match(workflowRailSource, /className="agent-action-config-grid"[\s\S]*?<small>Agent role<\/small>[\s\S]*?<small>Run with<\/small>/);
   assert.match(workflowRailSource, /aria-expanded=\{actionForm === "side"\}/);
   assert.match(workflowRailSource, /\{actionForm === "side" \? actionConfiguration : null\}/);
+  assert.match(workflowRailSource, /aria-label=\{`Run \$\{activeWorkflow\.name\} playbook`\}/);
   assert.doesNotMatch(workflowRailSource, /Agent to involve/);
+  assert.doesNotMatch(workflowRailSource, /Choose an action, then set the Agent and model|This task is complete\. Start a new task|Optional playbook|Runs a repeatable sequence/);
   assert.match(appSource, /api\.startSideReview/);
   assert.match(appSource, /api\.createHandoffTask/);
   assert.match(appSource, /Side review by/);

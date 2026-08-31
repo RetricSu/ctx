@@ -1988,7 +1988,7 @@ button.project-row {
 
 .agent-control-actions {
   display: grid;
-  gap: 8px;
+  gap: 0;
 }
 
 .agent-action-option {
@@ -1996,24 +1996,32 @@ button.project-row {
   gap: 8px;
 }
 
+.agent-action-option + .agent-action-option {
+  border-top: 1px solid var(--border-subtle);
+}
+
 .agent-action {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: center;
   gap: 9px;
   width: 100%;
-  border: 1px solid var(--border-subtle);
-  border-radius: 11px;
-  padding: 8px 10px;
-  background: var(--surface-main);
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 8px 2px;
+  background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
 }
 
 .agent-action:hover:not(:disabled) {
-  border-color: var(--border-strong);
   background: var(--surface-subtle);
+}
+
+.agent-action:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .agent-action:disabled {
@@ -2023,20 +2031,14 @@ button.project-row {
 
 .agent-action-icon {
   display: inline-grid;
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
   place-items: center;
-  border-radius: 9px;
 }
 
-.agent-action-icon.is-consult {
-  background: rgba(95, 121, 223, 0.1);
-  color: #4d63b7;
-}
-
+.agent-action-icon.is-consult,
 .agent-action-icon.is-handoff {
-  background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--text-muted);
 }
 
 .agent-action-copy {
@@ -2068,7 +2070,6 @@ button.project-row {
 }
 
 .agent-action.is-selected {
-  border-color: var(--border-strong);
   background: var(--surface-subtle);
 }
 
@@ -2080,7 +2081,7 @@ button.project-row {
 .agent-action-form {
   display: grid;
   gap: 10px;
-  margin: 0 2px 2px 39px;
+  margin: 0 2px 8px 32px;
   padding: 2px 0 4px;
 }
 
@@ -2162,14 +2163,6 @@ button.project-row {
 
 .agent-action-form > .button-primary {
   justify-self: end;
-}
-
-.agent-action-availability {
-  margin: 0;
-  padding: 0 2px;
-  color: var(--text-muted);
-  font-size: 10px;
-  line-height: 1.4;
 }
 
 .agent-control-chip {
@@ -2383,13 +2376,15 @@ button.project-row {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
 }
 
 .agent-control-playbook .button-secondary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  align-self: end;
+  align-self: center;
   min-height: 30px;
   padding: 5px 9px;
   font-size: 12px;
@@ -2397,15 +2392,6 @@ button.project-row {
 
 .agent-control-playbook-copy {
   gap: 3px;
-}
-
-.agent-control-playbook-copy em {
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: 10px;
-  font-style: normal;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .agent-control-playbook strong {
