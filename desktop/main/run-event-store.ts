@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { RunEventRecord } from "../shared/ipc.js";
+import { MAX_IMAGE_ATTACHMENT_BYTES, type ImageAttachmentInput, type ImageAttachmentMetadata, type RunEventRecord } from "../shared/ipc.js";
 
 const DEFAULT_MAX_EVENTS = 1_000;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
@@ -49,6 +49,34 @@ export class RunEventStore {
     return this.serialized(async () => this.read(runId));
   }
 
+  async saveImageAttachments(attachments: ImageAttachmentInput[]): Promise<ImageAttachmentMetadata[]> {
+    if (attachments.length === 0) return [];
+    await mkdir(this.attachmentsPath(), { recursive: true });
+    return Promise.all(attachments.map(async (attachment) => {
+      const storageId = createHash("sha256").update(attachment.data).digest("hex");
+      try {
+        await writeFile(this.attachmentsPath(storageId), attachment.data, { flag: "wx" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      return {
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        size: attachment.data.byteLength,
+        storageId,
+      };
+    }));
+  }
+
+  async readImageAttachment(storageId: string): Promise<Uint8Array> {
+    const filePath = this.attachmentsPath(storageId);
+    const info = await stat(filePath);
+    if (!info.isFile() || info.size === 0 || info.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+      throw new Error("Stored image attachment is invalid.");
+    }
+    return new Uint8Array(await readFile(filePath));
+  }
+
   private async compact(runId: string, suppliedRecords?: RunEventRecord[]): Promise<void> {
     const records = suppliedRecords ?? await this.read(runId, false);
     const retained: RunEventRecord[] = [];
@@ -90,6 +118,13 @@ export class RunEventStore {
   private eventsPath(runId: string): string {
     if (!/^[a-zA-Z0-9_-]+$/.test(runId)) throw new Error("Run id has an invalid format.");
     return path.join(this.options.stateRoot, "runs", runId, "events.jsonl");
+  }
+
+  private attachmentsPath(storageId?: string): string {
+    if (storageId !== undefined && !/^[a-f0-9]{64}$/.test(storageId)) {
+      throw new Error("Image attachment id has an invalid format.");
+    }
+    return path.join(this.options.stateRoot, "image-attachments", storageId ?? "");
   }
 
   private serialized<T>(operation: () => Promise<T>): Promise<T> {

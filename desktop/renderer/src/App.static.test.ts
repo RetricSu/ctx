@@ -7,6 +7,7 @@ const rendererRoot = path.join(process.cwd(), "desktop", "renderer", "src");
 const appSource = readFileSync(path.join(rendererRoot, "App.tsx"), "utf8");
 const appStyles = readFileSync(path.join(rendererRoot, "app.css"), "utf8");
 const composerSource = readFileSync(path.join(rendererRoot, "components", "Composer.tsx"), "utf8");
+const imagePreviewSource = readFileSync(path.join(rendererRoot, "components", "ImagePreview.tsx"), "utf8");
 const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "RuntimeTargetPicker.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
@@ -235,6 +236,17 @@ test("composer image attachments sit above the textarea so the toolbar stays nex
   const textareaIndex = composerSource.indexOf("<textarea");
   assert.ok(attachmentsIndex > 0 && textareaIndex > attachmentsIndex);
   assert.match(appStyles, /\.composer-card:has\(\.composer-attachments\) textarea/);
+});
+
+test("message and composer image thumbnails open the shared accessible preview", () => {
+  assert.match(appSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>[\s\S]{0,80}<p>\{props\.task\.title\}<\/p>/);
+  assert.match(appSource, /<MessageAttachmentList attachments=\{event\.attachments\} \/>[\s\S]{0,80}\{event\.message \? <p>/);
+  assert.match(appSource, /api\.readImageAttachment|window\.ctxDesktop\.readImageAttachment/);
+  assert.match(composerSource, /className="composer-attachment-preview"/);
+  assert.match(imagePreviewSource, /dialogRef\.current/);
+  assert.match(imagePreviewSource, /showModal\(\)/);
+  assert.match(imagePreviewSource, /Close image preview/);
+  assert.match(appStyles, /\.image-lightbox::backdrop/);
 });
 
 test("task title lives in the main titlebar and can be renamed from the renderer", () => {

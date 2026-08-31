@@ -243,6 +243,12 @@ export function registerDesktopIpc(
     return runService.listRunEvents(runId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.readImageAttachment, async (event, storageId: unknown) => {
+    assertTrustedSender(event);
+    assertString(storageId, "storageId");
+    return runService.readImageAttachment(storageId);
+  });
+
   ipcMain.handle(DESKTOP_IPC.startWorkflow, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.startWorkflow(assertStartWorkflowInput(input));
