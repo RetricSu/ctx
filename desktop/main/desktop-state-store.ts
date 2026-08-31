@@ -11,6 +11,7 @@ import type {
   DeliveryReceipt,
   DeliveryReview,
   HandoffArtifact,
+  ProjectKind,
   ProjectPreflight,
   RuntimeTarget,
   TaskBriefing,
@@ -27,6 +28,7 @@ export interface ProjectRecord {
   id: string;
   repoRoot: string;
   name: string;
+  kind?: ProjectKind;
   createdAt: string;
   updatedAt: string;
   lastPreflight: ProjectPreflight;

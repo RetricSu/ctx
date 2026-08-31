@@ -47,6 +47,7 @@ import {
   MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
+  isInboxProject,
   taskOccupiesPrimaryCheckout,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
@@ -54,6 +55,7 @@ import { ContextWorkspace } from "./components/ContextWorkspace.js";
 import { FileTree } from "./components/FileTree.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
 import { WorktreeManager } from "./components/WorktreeManager.js";
+import { ImagePreview } from "./components/ImagePreview.js";
 import {
   AnalysisMessage,
   CandidateCard,
@@ -257,6 +259,7 @@ export function App(): ReactElement {
   } = useSpeechPlayback(reportVoiceError);
 
   const activeProject = projects.find((project) => project.repoId === activeRepoId) ?? null;
+  const inboxProject = projects.find((project) => isInboxProject(project)) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
   const selectedDraftAgent = agents.find((agent) => agent.id === selectedAgentId && agent.status === "active")
     ?? agents.find((agent) => agent.id === agentPreferences?.defaultAgentId && agent.status === "active")
@@ -393,7 +396,7 @@ export function App(): ReactElement {
     try {
       const refreshed = await api.refreshProject(repoId);
       setProjects((current) => current.map((project) => project.repoId === repoId
-        ? { ...refreshed, updatedAt: new Date().toISOString() }
+        ? { ...refreshed, kind: refreshed.kind ?? project.kind, updatedAt: new Date().toISOString() }
         : project));
     } catch (error) {
       setNotice(errorMessage(error));
@@ -439,6 +442,18 @@ export function App(): ReactElement {
     setContextPanelOpen(false);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
+
+  const startInboxTask = useCallback(() => {
+    if (inboxProject) {
+      setActiveRepoId(inboxProject.repoId);
+      window.localStorage.setItem(LAST_PROJECT_KEY, inboxProject.repoId);
+    }
+    setSelectedAgentId(agentPreferences?.defaultAgentId ?? null);
+    setSelectedTaskId(null);
+    setPendingPrimaryTask(false);
+    setContextPanelOpen(false);
+    setNotice(null);
+  }, [agentPreferences?.defaultAgentId, inboxProject]);
 
   const startNewTaskWithAgent = useCallback((agentId: string) => {
     setSelectedAgentId(agentId);
@@ -1474,24 +1489,21 @@ export function App(): ReactElement {
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
-        setSelectedAgentId(agentPreferences?.defaultAgentId ?? null);
-        setSelectedTaskId(null);
-        setPendingPrimaryTask(false);
-        setContextPanelOpen(false);
+        startInboxTask();
       }
       if (event.key === "Escape") setPaletteOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [agentPreferences?.defaultAgentId]);
+  }, [startInboxTask]);
 
   const commands = useMemo<CommandItem[]>(() => [
     {
       id: "new-task",
       label: "New task",
-      detail: activeProject ? `Start in ${activeProject.name}` : "Select a project first",
-      disabled: !activeProject,
-      action: () => { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setPendingPrimaryTask(false); setContextPanelOpen(false); setPaletteOpen(false); },
+      detail: inboxProject ? "Start in Inbox" : "Inbox is not ready",
+      disabled: !inboxProject,
+      action: () => { startInboxTask(); setPaletteOpen(false); },
     },
     {
       id: "context",
@@ -1510,7 +1522,7 @@ export function App(): ReactElement {
       id: "learn-project",
       label: "Start project kickoff",
       detail: "Let ctx ask one adaptive question at a time",
-      disabled: !activeProject || !activeProject.canCreateTask || hasActiveRun,
+      disabled: !activeProject || isInboxProject(activeProject) || !activeProject.canCreateTask || hasActiveRun,
       action: () => { setPaletteOpen(false); if (activeProject) void beginMemoryLearning(activeProject); },
     },
     {
@@ -1519,7 +1531,7 @@ export function App(): ReactElement {
       detail: runtime.message,
       action: () => { setPaletteOpen(false); void inspectRuntime(); },
     },
-  ], [activeProject, agentPreferences?.defaultAgentId, beginMemoryLearning, chooseProject, hasActiveRun, inspectRuntime, openContext, runtime.message]);
+  ], [activeProject, beginMemoryLearning, chooseProject, hasActiveRun, inboxProject, inspectRuntime, openContext, runtime.message, startInboxTask]);
 
   const filteredCommands = commands.filter((command) => `${command.label} ${command.detail}`.toLowerCase().includes(commandQuery.toLowerCase()));
   const composerMode = getComposerMode(activeProject, selectedTask, memoryStage);
@@ -1548,7 +1560,7 @@ export function App(): ReactElement {
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(true)}
-        onNewTask={() => { setSelectedAgentId(agentPreferences?.defaultAgentId ?? null); setSelectedTaskId(null); setPendingPrimaryTask(false); setContextPanelOpen(false); }}
+        onNewTask={startInboxTask}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onRevealProject={(repoId) => void revealProject(repoId)}
@@ -1956,6 +1968,20 @@ function ProjectHome(props: {
   onSelectTask(task: TaskRecord): void;
   onOpenContext(): void;
 }): ReactElement {
+  if (isInboxProject(props.project)) {
+    return (
+      <section className="project-home">
+        <div className="home-heading">
+          <img className="ctx-mark" src={ctxLogoUrl} alt="" aria-hidden="true" />
+          <h1>What should we do?</h1>
+        </div>
+        <p>Tasks here don't belong to a project. Type below to start.</p>
+        {props.runtime.status === "blocked" ? (
+          <div className="home-warning"><TriangleAlert size={18} /><span>{props.runtime.message}</span></div>
+        ) : null}
+      </section>
+    );
+  }
   const recent = props.tasks[0];
   return (
     <section className="project-home">
@@ -2051,8 +2077,8 @@ function TaskThread(props: {
     <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
       {!props.projectKickoff ? (
         <ThreadMessage role="user">
-          <p>{initialMessage}</p>
           {initialAttachments.length > 0 ? <MessageAttachmentList attachments={initialAttachments} /> : null}
+          <p>{initialMessage}</p>
         </ThreadMessage>
       ) : null}
 
@@ -2293,8 +2319,8 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       if (event.source === "initial") continue;
       rendered.push(
         <ThreadMessage role="user" key={item.id}>
-          {event.message ? <p>{event.message}</p> : null}
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
+          {event.message ? <p>{event.message}</p> : null}
           <small className={`followup-status status-${event.status}`}>
             {event.status === "queued"
               ? <>Queued, sends when the Agent finishes this turn<button className="button-quiet followup-send-now" type="button" disabled={props.busyAction !== null} onClick={() => props.onInterruptFollowup(event.messageId)}>Send now</button></>
@@ -2511,12 +2537,58 @@ function MessageAttachmentList(props: { attachments: ImageAttachmentMetadata[] }
   return (
     <div className="message-attachments" aria-label="Image attachments">
       {props.attachments.map((attachment, index) => (
-        <div className="message-attachment" key={`${attachment.name}-${index}`}>
-          <ImageIcon size={13} />
-          <span>{attachment.name}</span>
-        </div>
+        <MessageAttachment attachment={attachment} key={`${attachment.storageId ?? attachment.name}-${index}`} />
       ))}
     </div>
+  );
+}
+
+function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): ReactElement {
+  const { attachment } = props;
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    let objectUrl: string | null = null;
+    setPreviewUrl(null);
+    setFailed(false);
+    if (!attachment.storageId || !window.ctxDesktop) return;
+
+    void window.ctxDesktop.readImageAttachment(attachment.storageId).then((bytes) => {
+      if (disposed) return;
+      const copy = new Uint8Array(bytes).slice();
+      objectUrl = URL.createObjectURL(new Blob([copy], { type: attachment.mimeType }));
+      setPreviewUrl(objectUrl);
+    }).catch(() => {
+      if (!disposed) setFailed(true);
+    });
+
+    return () => {
+      disposed = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [attachment.mimeType, attachment.storageId]);
+
+  return (
+    <figure className={`message-attachment${previewUrl && !failed ? " has-preview" : ""}`}>
+      {previewUrl && !failed ? (
+        <>
+          <ImagePreview
+            className="message-attachment-preview"
+            src={previewUrl}
+            name={attachment.name}
+            onError={() => setFailed(true)}
+          />
+          <figcaption title={attachment.name}>{attachment.name}</figcaption>
+        </>
+      ) : (
+        <span className="message-attachment-fallback" title={attachment.name}>
+          <ImageIcon size={15} />
+          <span>{attachment.name}</span>
+        </span>
+      )}
+    </figure>
   );
 }
 

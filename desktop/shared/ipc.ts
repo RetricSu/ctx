@@ -16,6 +16,8 @@ export interface ImageAttachmentMetadata {
   name: string;
   mimeType: ImageAttachmentMimeType;
   size: number;
+  /** Content-addressed renderer preview stored outside the bounded event log. */
+  storageId?: string;
 }
 
 export const DESKTOP_IPC = {
@@ -52,6 +54,7 @@ export const DESKTOP_IPC = {
   getTaskWorkflowRun: "ctx-desktop:workflow:get-task-run",
   getTaskHandoff: "ctx-desktop:workflow:get-task-handoff",
   listRunEvents: "ctx-desktop:workflow:list-run-events",
+  readImageAttachment: "ctx-desktop:attachment:read-image",
   startWorkflow: "ctx-desktop:workflow:start",
   startSideReview: "ctx-desktop:workflow:side-review",
   createHandoffTask: "ctx-desktop:task:create-handoff",
@@ -229,6 +232,7 @@ export interface DesktopApi {
   getTaskWorkflowRun(taskId: string): Promise<WorkflowRun | null>;
   getTaskHandoff(taskId: string): Promise<HandoffArtifact | null>;
   listRunEvents(runId: string): Promise<RunEventRecord[]>;
+  readImageAttachment(storageId: string): Promise<Uint8Array>;
   startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun>;
   startSideReview(input: StartSideReviewInput): Promise<AgentRun>;
   createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord>;
@@ -390,10 +394,13 @@ export interface RuntimeSelection {
   target: RuntimeTarget | null;
 }
 
+export type ProjectKind = "inbox" | "repo";
+
 export interface ProjectPreflight {
   repoId: string;
   repoRoot: string;
   name: string;
+  kind?: ProjectKind;
   branch: string | null;
   head: string | null;
   hasCommit: boolean;
@@ -406,6 +413,10 @@ export interface ProjectPreflight {
   checkedAt: string;
 }
 
+export function isInboxProject(project: { kind?: ProjectKind | null }): boolean {
+  return project.kind === "inbox";
+}
+
 export interface ProjectSelectionResult {
   cancelled: boolean;
   project: ProjectPreflight | null;
@@ -413,6 +424,7 @@ export interface ProjectSelectionResult {
 
 export interface SavedProject extends ProjectPreflight {
   updatedAt: string;
+  kind: ProjectKind;
 }
 
 export interface TaskConversationState {

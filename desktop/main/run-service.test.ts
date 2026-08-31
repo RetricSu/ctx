@@ -1156,7 +1156,7 @@ test("TaskRunService surfaces initial image attachments as the first user messag
   const preflight = await projectService.selectRepository(repo);
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Add the screenshot flow", checkCommand: "" });
   const fake = new FakeOpenCodeRun();
-  const runEvents: Array<{ kind?: string; source?: string; attachments?: Array<{ name: string }> }> = [];
+  const runEvents: Array<{ kind?: string; source?: string; attachments?: Array<{ name: string; storageId?: string }> }> = [];
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
   runService.subscribe((event) => runEvents.push(event));
   const attachments: ImageAttachmentInput[] = [{ name: "shot.png", mimeType: "image/png", data: new Uint8Array([137, 80, 78]) }];
@@ -1165,6 +1165,8 @@ test("TaskRunService surfaces initial image attachments as the first user messag
 
   const initial = runEvents.find((event) => event.kind === "followup" && event.source === "initial");
   assert.equal(initial?.attachments?.[0]?.name, "shot.png");
+  assert.match(initial?.attachments?.[0]?.storageId ?? "", /^[a-f0-9]{64}$/);
+  assert.deepEqual(await runService.readImageAttachment(initial!.attachments![0]!.storageId!), attachments[0]!.data);
 });
 
 test("TaskRunService answers agent questions and returns the task to running", async () => {

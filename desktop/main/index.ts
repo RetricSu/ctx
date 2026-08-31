@@ -97,6 +97,7 @@ app.whenReady().then(async () => {
     candidateGenerator: new RuntimeCandidateGenerator((target) => runtimeRegistry.createService(target)),
   });
   await projectService.recoverTransientTasksAfterRestart();
+  await projectService.ensureInboxProject();
   runService = new TaskRunService(projectService, runtimeRegistry, agentService);
   await runService.recoverAfterRestart();
   const workerSpeechProvider = new TransformersJsSpeechProvider({

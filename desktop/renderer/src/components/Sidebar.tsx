@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Network, PanelLeft, Plus, Search, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Inbox, Network, PanelLeft, Plus, Search, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
+  isInboxProject,
   taskOccupiesPrimaryCheckout,
   type AgentDefinition,
   type RuntimeInventory,
@@ -221,36 +222,38 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 <div className="project-group" key={project.repoId}>
                   <div className={`project-row${active && props.selectedTaskId === null ? " is-selected" : ""}`}>
                     <button className="project-row-main" type="button" onClick={() => props.onSelectProject(project.repoId)}>
-                      <Folder size={19} />
+                      {isInboxProject(project) ? <Inbox size={19} /> : <Folder size={19} />}
                       <span>{project.name}</span>
                       {project.ctxStatus === "needs_attention" ? <i className="project-attention" aria-label="ctx needs attention" /> : null}
                     </button>
                     <div className="project-row-actions">
-                      <details
-                        className="project-menu"
-                        ref={openProjectMenu === project.repoId ? projectMenuRef : undefined}
-                        open={openProjectMenu === project.repoId}
-                        onToggle={(event) => {
-                          if (event.currentTarget.open) setOpenProjectMenu(project.repoId);
-                          else setOpenProjectMenu((current) => current === project.repoId ? null : current);
-                        }}
-                      >
-                        <summary className="icon-button compact" aria-label={`More actions for ${project.name}`}>
-                          <Ellipsis size={15} />
-                        </summary>
-                        <div className="project-menu-panel">
-                          <PrimaryTaskMenuButton
-                            project={project}
-                            tasks={allProjectTasks}
-                            onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
-                          />
-                          <div className="project-menu-separator" />
-                          <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
-                            <Trash2 size={14} />
-                            <span>Remove from sidebar</span>
-                          </button>
-                        </div>
-                      </details>
+                      {isInboxProject(project) ? null : (
+                        <details
+                          className="project-menu"
+                          ref={openProjectMenu === project.repoId ? projectMenuRef : undefined}
+                          open={openProjectMenu === project.repoId}
+                          onToggle={(event) => {
+                            if (event.currentTarget.open) setOpenProjectMenu(project.repoId);
+                            else setOpenProjectMenu((current) => current === project.repoId ? null : current);
+                          }}
+                        >
+                          <summary className="icon-button compact" aria-label={`More actions for ${project.name}`}>
+                            <Ellipsis size={15} />
+                          </summary>
+                          <div className="project-menu-panel">
+                            <PrimaryTaskMenuButton
+                              project={project}
+                              tasks={allProjectTasks}
+                              onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
+                            />
+                            <div className="project-menu-separator" />
+                            <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                              <Trash2 size={14} />
+                              <span>Remove from sidebar</span>
+                            </button>
+                          </div>
+                        </details>
+                      )}
                       <button
                         className="icon-button compact"
                         type="button"

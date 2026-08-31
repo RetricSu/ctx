@@ -1915,7 +1915,8 @@ button.project-row {
   overflow-wrap: anywhere;
 }
 
-.empty-project-view p {
+.empty-project-view p,
+.project-home > p {
   margin: 10px 0 22px;
   color: var(--text-muted);
 }
@@ -2090,7 +2091,21 @@ button.project-row {
   background: var(--surface-subtle);
 }
 
-.composer-attachment img {
+.image-preview-trigger {
+  display: block;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.composer-attachment-preview {
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+}
+
+.composer-attachment-preview img {
   display: block;
   width: 100%;
   height: 100%;
@@ -2115,7 +2130,7 @@ button.project-row {
   line-height: 1.2;
 }
 
-.composer-attachment button {
+.composer-attachment .composer-attachment-remove {
   position: absolute;
   top: -6px;
   right: -6px;
@@ -2132,14 +2147,84 @@ button.project-row {
   cursor: pointer;
 }
 
-.composer-attachment button:hover {
+.composer-attachment .composer-attachment-remove:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
 
-.composer-attachment button:focus-visible {
+.composer-attachment .composer-attachment-remove:focus-visible {
   outline: 2px solid rgba(91, 110, 225, 0.32);
   outline-offset: 1px;
+}
+
+.image-lightbox {
+  width: min(960px, calc(100vw - 48px));
+  max-width: none;
+  max-height: calc(100vh - 48px);
+  overflow: visible;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.image-lightbox::backdrop {
+  background: rgba(25, 27, 31, 0.72);
+  backdrop-filter: blur(3px);
+}
+
+.image-lightbox-content {
+  position: relative;
+  display: grid;
+  max-height: calc(100vh - 48px);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  padding: 16px;
+  background: #1e2024;
+  box-shadow: 0 24px 72px rgba(10, 12, 16, 0.34);
+  color: #f1f2f3;
+}
+
+.image-lightbox-content > img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 112px);
+  justify-self: center;
+  border-radius: 9px;
+  object-fit: contain;
+}
+
+.image-lightbox-content > p {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: #c9cbcf;
+  font-size: 12px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-lightbox-close {
+  position: absolute;
+  z-index: 1;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  padding: 0;
+  background: rgba(28, 30, 34, 0.82);
+  color: #f1f2f3;
+  cursor: pointer;
+}
+
+.image-lightbox-close:hover {
+  background: rgba(51, 54, 60, 0.95);
 }
 
 .composer-toolbar {
@@ -2598,21 +2683,57 @@ button.project-row {
 }
 
 .message-attachments {
-  display: grid;
-  gap: 4px;
-  margin-top: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .message-attachment {
-  display: flex;
   min-width: 0;
-  align-items: center;
-  gap: 6px;
+  margin: 0;
   color: #626467;
   font-size: 11px;
 }
 
-.message-attachment span {
+.message-attachment.has-preview {
+  display: grid;
+  width: 142px;
+  gap: 4px;
+}
+
+.message-attachment-preview {
+  width: 142px;
+  height: 96px;
+  overflow: hidden;
+  border: 1px solid rgba(31, 33, 35, 0.09);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.56);
+}
+
+.message-attachment-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.message-attachment-fallback {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: #77797c;
+}
+
+.message-attachment-fallback span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-attachment figcaption {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

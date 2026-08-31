@@ -28,3 +28,7 @@ test("the ctx brand mark is used for native window and macOS Dock icons", () => 
   assert.match(mainSource, /icon: appIconPath/);
   assert.match(mainSource, /app\.dock\?\.setIcon\(appIconPath\)/);
 });
+
+test("startup provisions the default inbox project before the window opens", () => {
+  assert.match(mainSource, /await projectService\.ensureInboxProject\(\)/);
+});
