@@ -7,7 +7,7 @@ export interface MessageTiming {
 }
 
 export type TaskTimelineItem =
-  | { id: string; kind: "local"; taskId: string; text: string; createdAt: string; updatedAt: string }
+  | { id: string; kind: "local"; taskId: string; text: string; attachments?: ImageAttachmentMetadata[]; createdAt: string; updatedAt: string }
   | { id: string; kind: "run"; taskId: string; event: TaskRunEvent; createdAt: string; updatedAt: string };
 
 const MAX_TIMELINE_ITEMS = 500;
@@ -141,9 +141,18 @@ export function appendLocalMessage(
   taskId: string,
   text: string,
   id: string,
-  occurredAt = new Date().toISOString(),
+  options?: { occurredAt?: string; attachments?: ImageAttachmentMetadata[] },
 ): TaskTimelineItem[] {
-  return trimTimeline([...current, { id, kind: "local", taskId, text, createdAt: occurredAt, updatedAt: occurredAt }]);
+  const occurredAt = options?.occurredAt ?? new Date().toISOString();
+  return trimTimeline([...current, {
+    id,
+    kind: "local",
+    taskId,
+    text,
+    ...(options?.attachments?.length ? { attachments: options.attachments } : {}),
+    createdAt: occurredAt,
+    updatedAt: occurredAt,
+  }]);
 }
 
 export function appendRunEvent(
@@ -160,6 +169,17 @@ export function appendRunEvent(
       return current.map((item, index) => index === existingIndex
         ? { ...item, event, updatedAt: occurredAt }
         : item);
+    }
+    if (event.source !== "initial") {
+      const localIndex = current.findIndex((item) => item.kind === "local"
+        && item.taskId === event.taskId
+        && item.text === event.message
+        && sameLocalAttachments(item.attachments, event.attachments));
+      if (localIndex >= 0) {
+        return current.map((item, index) => index === localIndex
+          ? { id, kind: "run" as const, taskId: event.taskId, event, createdAt: item.createdAt, updatedAt: occurredAt }
+          : item);
+      }
     }
   }
   if (event.kind === "tool") {
@@ -296,6 +316,16 @@ function isTaskStatus(value: unknown): value is TaskStatus {
     || value === "delivery_review"
     || value === "accepted"
     || value === "abandoned";
+}
+
+function sameLocalAttachments(
+  local: ImageAttachmentMetadata[] | undefined,
+  incoming: ImageAttachmentMetadata[] | undefined,
+): boolean {
+  const current = local ?? [];
+  const next = incoming ?? [];
+  if (current.length !== next.length) return false;
+  return current.every((entry, index) => entry.name === next[index]?.name && entry.size === next[index]?.size);
 }
 
 function isImageAttachments(value: unknown): value is ImageAttachmentMetadata[] {

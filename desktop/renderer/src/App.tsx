@@ -84,6 +84,7 @@ import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import { useDismissibleDetails } from "./hooks/useDismissibleDetails.js";
 import {
+  appendLocalMessage,
   appendRunEventRecords,
   appendRunEvent,
   buildMessageTimings,
@@ -166,6 +167,7 @@ export function App(): ReactElement {
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
   const [composerImageAttachments, setComposerImageAttachments] = useState<ComposerImageAttachment[]>([]);
+  const [optimisticInitial, setOptimisticInitial] = useState<{ taskId: string; attachments: ImageAttachmentMetadata[] } | null>(null);
   const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>(() => lastProjectComposerPrefs().accessMode);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
@@ -248,6 +250,9 @@ export function App(): ReactElement {
         data: new Uint8Array(await file.arrayBuffer()),
         previewUrl: URL.createObjectURL(file),
       })));
+      for (const attachment of additions) {
+        rememberAttachmentPreview({ name: attachment.name, mimeType: attachment.mimeType, size: attachment.data.byteLength }, attachment.previewUrl);
+      }
       setComposerImageAttachments((latest) => [...latest, ...additions].slice(0, MAX_IMAGE_ATTACHMENTS));
       setNotice(null);
     } catch (error) {
@@ -890,6 +895,7 @@ export function App(): ReactElement {
     const prompt = composerValue.trim();
     const pendingAttachments = composerImageAttachments;
     const attachments = imageAttachmentInputs(pendingAttachments);
+    const pendingMetadata = imageAttachmentMetadata(pendingAttachments);
     setBusyAction("create-task");
     setNotice(null);
     // Clear the composer right away so sending feels instant, then restore the draft if the send fails.
@@ -911,15 +917,22 @@ export function App(): ReactElement {
       });
       setPendingPrimaryTask(false);
       composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, task.id);
+      retainComposerPreviews(pendingAttachments);
       setSelectedTaskId(task.id);
       setTasks((current) => [task, ...current]);
+      if (pendingMetadata.length > 0) setOptimisticInitial({ taskId: task.id, attachments: pendingMetadata });
+      if (attachments.length > 0) await yieldForPaint();
       const started = await startTask(task, "", attachments, true);
       if (started) {
         for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
       } else {
+        releaseRetainedPreviews(pendingAttachments);
+        setOptimisticInitial((current) => current?.taskId === task.id ? null : current);
         setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
       }
     } catch (error) {
+      releaseRetainedPreviews(pendingAttachments);
+      setOptimisticInitial((current) => current?.attachments === pendingMetadata ? null : current);
       setComposerValue((current) => current.trim() ? current : prompt);
       setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
       setNotice(errorMessage(error));
@@ -935,15 +948,24 @@ export function App(): ReactElement {
     const text = composerValue.trim();
     const pendingAttachments = composerImageAttachments;
     const attachments = imageAttachmentInputs(pendingAttachments);
+    const pendingMetadata = imageAttachmentMetadata(pendingAttachments);
+    const localId = `local-${++timelineIdRef.current}`;
     setNotice(null);
-    // Clear the composer right away so sending feels instant, then restore the draft if the send fails.
+    // Clear the composer and show the message immediately so sending does not wait on IPC.
     setComposerValue("");
     setComposerImageAttachments([]);
+    retainComposerPreviews(pendingAttachments);
+    setTaskTimeline((current) => appendLocalMessage(current, selectedTask.id, text, localId, {
+      ...(pendingMetadata.length ? { attachments: pendingMetadata } : {}),
+    }));
     try {
+      if (attachments.length > 0) await yieldForPaint();
       await api.sendTaskFollowup({ taskId: selectedTask.id, message: text, ...(attachments.length ? { attachments } : {}) });
       for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
       await refreshWorkspace();
     } catch (error) {
+      releaseRetainedPreviews(pendingAttachments);
+      setTaskTimeline((current) => current.filter((item) => item.id !== localId));
       setNotice(errorMessage(error));
       setComposerValue((current) => current.trim() ? current : text);
       setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
@@ -1774,6 +1796,7 @@ export function App(): ReactElement {
               task={selectedTask}
               projectKickoff={false}
               timeline={selectedTimeline}
+              optimisticInitialAttachments={optimisticInitial?.taskId === selectedTask.id ? optimisticInitial.attachments : []}
               handoff={taskHandoff}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
@@ -2114,6 +2137,7 @@ function TaskThread(props: {
   task: TaskRecord;
   projectKickoff: boolean;
   timeline: TaskTimelineItem[];
+  optimisticInitialAttachments?: ImageAttachmentMetadata[];
   handoff: HandoffArtifact | null;
   sourceInventory: SourceInventory | null;
   memoryInterview: MemoryInterview | null;
@@ -2151,7 +2175,10 @@ function TaskThread(props: {
   const initialMessage = props.task.initialMessage
     ?? initialEvents[0]?.message
     ?? props.task.title;
-  const initialAttachments = initialEvents.flatMap((event) => event.attachments ?? []);
+  const persistedInitialAttachments = initialEvents.flatMap((event) => event.attachments ?? []);
+  const initialAttachments = persistedInitialAttachments.length > 0
+    ? persistedInitialAttachments
+    : (props.optimisticInitialAttachments ?? []);
 
   return (
     <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
@@ -2353,7 +2380,12 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (item.kind === "local") {
       flushText();
       flushTools();
-      rendered.push(<ThreadMessage role="user" key={item.id}><p>{item.text}</p></ThreadMessage>);
+      rendered.push(
+        <ThreadMessage role="user" key={item.id}>
+          {item.attachments?.length ? <MessageAttachmentList attachments={item.attachments} /> : null}
+          {item.text ? <p>{item.text}</p> : null}
+        </ThreadMessage>,
+      );
       continue;
     }
     const event = item.event;
@@ -2730,10 +2762,17 @@ function MessageAttachmentList(props: { attachments: ImageAttachmentMetadata[] }
 
 function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): ReactElement {
   const { attachment } = props;
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const cached = peekAttachmentPreview(attachment);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(cached ?? null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    const remembered = peekAttachmentPreview(attachment);
+    if (remembered) {
+      setPreviewUrl(remembered);
+      setFailed(false);
+      return;
+    }
     let disposed = false;
     let objectUrl: string | null = null;
     setPreviewUrl(null);
@@ -2753,10 +2792,10 @@ function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): Reac
       disposed = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [attachment.mimeType, attachment.storageId]);
+  }, [attachment.mimeType, attachment.name, attachment.size, attachment.storageId]);
 
   return (
-    <figure className={`message-attachment${previewUrl && !failed ? " has-preview" : ""}`}>
+    <figure className={`message-attachment${previewUrl && !failed ? " has-preview" : ""}`} title={attachment.name}>
       {previewUrl && !failed ? (
         <ImagePreview
           className="message-attachment-preview"
@@ -2766,8 +2805,7 @@ function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): Reac
         />
       ) : (
         <span className="message-attachment-fallback" title={attachment.name}>
-          <ImageIcon size={15} />
-          <span>{attachment.name}</span>
+          <ImageIcon size={11} />
         </span>
       )}
     </figure>
@@ -2778,7 +2816,52 @@ function imageAttachmentInputs(attachments: ComposerImageAttachment[]): ImageAtt
   return attachments.map(({ name, mimeType, data }) => ({ name, mimeType, data }));
 }
 
+function imageAttachmentMetadata(attachments: ComposerImageAttachment[]): ImageAttachmentMetadata[] {
+  return attachments.map(({ name, mimeType, data }) => ({ name, mimeType, size: data.byteLength }));
+}
+
+function retainComposerPreviews(attachments: ComposerImageAttachment[]): void {
+  for (const attachment of attachments) {
+    rememberAttachmentPreview({ name: attachment.name, mimeType: attachment.mimeType, size: attachment.data.byteLength }, attachment.previewUrl);
+    retainAttachmentPreview(attachment.previewUrl);
+  }
+}
+
+function releaseRetainedPreviews(attachments: ComposerImageAttachment[]): void {
+  for (const attachment of attachments) releaseRetainedPreview(attachment.previewUrl);
+}
+
+function yieldForPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0);
+  });
+}
+
+const attachmentPreviewCache = new Map<string, string>();
+const retainedPreviewUrls = new Set<string>();
+
+function attachmentCacheKey(attachment: { name: string; mimeType: string; size: number }): string {
+  return `${attachment.mimeType}:${attachment.size}:${attachment.name}`;
+}
+
+function rememberAttachmentPreview(attachment: { name: string; mimeType: string; size: number }, previewUrl: string): void {
+  attachmentPreviewCache.set(attachmentCacheKey(attachment), previewUrl);
+}
+
+function peekAttachmentPreview(attachment: { name: string; mimeType: string; size: number }): string | undefined {
+  return attachmentPreviewCache.get(attachmentCacheKey(attachment));
+}
+
+function retainAttachmentPreview(previewUrl: string): void {
+  retainedPreviewUrls.add(previewUrl);
+}
+
+function releaseRetainedPreview(previewUrl: string): void {
+  retainedPreviewUrls.delete(previewUrl);
+}
+
 function releasePreviewUrl(value: string): void {
+  if (retainedPreviewUrls.has(value)) return;
   if (value.startsWith("blob:")) URL.revokeObjectURL(value);
 }
 
