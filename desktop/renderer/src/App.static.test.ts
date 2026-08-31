@@ -85,7 +85,17 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.match(appStyles, /\.agent-dock-panel \{[^}]*right: 0;[^}]*left: 0;/);
   assert.doesNotMatch(appStyles, /\.agent-dock-panel \{[^}]*width: 272px;/);
   assert.match(sidebarSource, /Read only/);
-  assert.match(sidebarSource, /title="Manage Agents"/);
+  assert.match(sidebarSource, />Manage<\/button>/);
+  assert.match(sidebarSource, /className="runtime-status-list"/);
+  assert.match(sidebarSource, /className="runtime-status-dot"/);
+  assert.match(sidebarSource, /title={`\$\{runtime\.label}: \$\{/);
+  assert.match(sidebarSource, /readyRuntimeCount === runtimes\.length/);
+  assert.doesNotMatch(sidebarSource, /availableRuntimes\.map/);
+  assert.doesNotMatch(sidebarSource, /join\(" \+ "\)/);
+  assert.doesNotMatch(sidebarSource, /<Star/);
+  assert.doesNotMatch(sidebarSource, /<Settings/);
+  assert.match(sidebarSource, /<ChevronRight size=\{15\}/);
+  assert.match(sidebarSource, /Set default/);
 });
 
 test("menu-like details dismiss on outside interaction and Escape", () => {

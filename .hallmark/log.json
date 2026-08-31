@@ -1,5 +1,22 @@
 [
   {
+    "date": "2026-08-31",
+    "entry": "Agent Dock status-first refinement",
+    "genre": "modern-minimal",
+    "macrostructure": "Workbench",
+    "theme": "quiet neutral",
+    "brief": "Make Agent, runtime, and playbook controls faster to scan and clearer to operate",
+    "navigation": "N4 command palette",
+    "footer": "agent dock",
+    "enrichment": "none",
+    "materialChanges": [
+      "replaced the runtime name sentence with per-runtime status dots and hover labels",
+      "replaced ambiguous trailing action icons with navigation chevrons",
+      "made Agent management and default selection explicit text actions",
+      "tightened spacing and hierarchy across the dock without changing behavior"
+    ]
+  },
+  {
     "date": "2026-08-24",
     "entry": "Bounded project-memory interview",
     "genre": "modern-minimal",

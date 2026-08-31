@@ -488,6 +488,7 @@ button.project-row {
   height: 7px;
   border-radius: 50%;
   background: var(--text-faint);
+  transition: transform var(--duration-fast) var(--ease-out);
 }
 
 .runtime-dot.ready {
@@ -521,33 +522,210 @@ button.project-row {
   white-space: nowrap;
 }
 
-.agent-dock { position: relative; }
-.agent-dock > summary { display: grid; min-height: 44px; grid-template-columns: 31px minmax(0, 1fr) 16px; align-items: center; gap: 8px; border-radius: 10px; padding: 4px 7px; cursor: pointer; list-style: none; }
+.agent-dock {
+  position: relative;
+}
+
+.agent-dock > summary {
+  display: grid;
+  min-height: 44px;
+  grid-template-columns: 31px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 8px;
+  border-radius: 10px;
+  padding: 4px 7px;
+  cursor: pointer;
+  list-style: none;
+}
+
 .agent-dock > summary::-webkit-details-marker { display: none; }
 .agent-dock > summary:hover,
 .agent-dock[open] > summary { background: var(--surface-hover); }
 .agent-dock-avatar { display: inline-grid; width: 29px; height: 29px; place-items: center; border-radius: 9px; color: white; font-size: 12px; font-weight: 680; }
-.agent-dock-panel { position: absolute; z-index: 60; right: 0; bottom: calc(100% + 8px); left: 0; display: grid; max-height: calc(100vh - 132px); gap: 8px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border-strong); border-radius: 16px; padding: 10px; background: rgba(255,255,255,.98); box-shadow: var(--shadow-popover); }
-.agent-dock-heading { display: flex; align-items: center; justify-content: space-between; padding: 2px 3px 4px; }
+.agent-dock-panel {
+  position: absolute;
+  z-index: 60;
+  right: 0;
+  bottom: calc(100% + 8px);
+  left: 0;
+  display: grid;
+  max-height: calc(100vh - 132px);
+  gap: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 12px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-popover);
+}
+
+.agent-dock-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 2px;
+}
+
 .agent-dock-heading > span { display: grid; }
-.agent-dock-heading strong { font-size: 13px; }
+.agent-dock-heading strong { font-size: 13px; font-weight: 650; }
 .agent-dock-heading small { color: var(--text-muted); font-size: 11px; }
-.agent-dock-roster { display: grid; gap: 2px; }
-.agent-dock-entry { display: grid; grid-template-columns: minmax(0,1fr) 28px; gap: 3px; }
+
+.agent-dock-manage {
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  padding: 0 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.agent-dock-manage:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.agent-dock-roster {
+  display: grid;
+  gap: 3px;
+}
+
+.agent-dock-entry {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+
 .agent-dock-entry > button { border: 0; background: transparent; cursor: pointer; }
-.agent-dock-entry > button:first-child { display: grid; grid-template-columns: 28px minmax(0,1fr); align-items: center; gap: 8px; border-radius: 9px; padding: 6px; text-align: left; }
-.agent-dock-entry > button:first-child:hover,
-.agent-dock-entry > button:last-child:hover { background: var(--surface-hover); }
+.agent-dock-entry > button:first-child {
+  display: grid;
+  min-height: 40px;
+  grid-template-columns: 30px minmax(0,1fr);
+  align-items: center;
+  gap: 9px;
+  border-radius: 9px;
+  padding: 5px 6px;
+  text-align: left;
+}
+
+.agent-dock-entry > button:first-child:hover { background: var(--surface-hover); }
 .agent-dock-entry i { display: grid; width: 27px; height: 27px; place-items: center; border-radius: 8px; color: #fff; font-size: 11px; font-style: normal; font-weight: 650; }
 .agent-dock-entry span { display: grid; min-width: 0; }
 .agent-dock-entry strong { font-size: 12px; font-weight: 560; }
-.agent-dock-entry small { overflow: hidden; color: var(--text-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.agent-dock-entry > button:last-child { display: grid; width: 28px; place-items: center; border-radius: 8px; color: var(--text-faint); }
-.agent-dock-entry > button:last-child.is-default { color: #b17816; }
-.agent-dock-runtime { display: grid; grid-template-columns: 8px minmax(0,1fr) 16px; align-items: center; gap: 8px; border: 0; border-top: 1px solid var(--border-subtle); padding: 9px 5px 2px; background: transparent; text-align: left; cursor: pointer; }
-.agent-dock-runtime > span:nth-child(2) { display: grid; }
-.agent-dock-runtime strong { font-size: 11px; }
-.agent-dock-runtime small { color: var(--text-muted); font-size: 10px; }
+.agent-dock-entry small { overflow: hidden; color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+
+.agent-default-action {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: var(--radius-xs);
+  padding: 0 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+.agent-default-action:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.agent-default-action.is-default {
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+}
+
+.agent-dock-tools {
+  display: grid;
+  gap: 2px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.agent-dock-tool {
+  display: grid;
+  width: 100%;
+  min-height: 42px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 9px;
+  padding: 5px 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-dock-tool:hover {
+  background: var(--surface-hover);
+}
+
+.agent-dock-tool.is-runtime {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.agent-dock-tool > .lucide {
+  color: var(--text-faint);
+}
+
+.agent-dock-tool-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.agent-dock-tool-copy strong {
+  font-size: 12px;
+  font-weight: 560;
+}
+
+.agent-dock-tool-copy small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-dock-tool-icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+.runtime-status-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.runtime-status-list {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.runtime-status-dot {
+  display: grid;
+  width: 14px;
+  height: 16px;
+  place-items: center;
+}
+
+.runtime-status-dot:hover .runtime-dot {
+  transform: scale(1.25);
+}
 
 .reminders-control {
   position: relative;

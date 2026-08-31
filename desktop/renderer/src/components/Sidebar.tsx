@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, Ellipsis, Folder, Network, PanelLeft, Plus, Search, Settings, Sparkles, SquareArrowOutUpRight, SquarePen, Star, Trash2 } from "lucide-react";
+import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Network, PanelLeft, Plus, Search, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import type { AgentDefinition, RuntimeInventory, SavedProject, TaskRecord } from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
@@ -103,7 +103,15 @@ export function Sidebar(props: SidebarProps): ReactElement {
   useDismissibleDetails(agentDockRef, remindersRef, projectMenuRef);
   const closeAgentDock = () => agentDockRef.current?.removeAttribute("open");
   const closeReminders = () => remindersRef.current?.removeAttribute("open");
-  const availableRuntimes = props.runtime.inspection?.runtimes.filter((runtime) => runtime.compatible) ?? [];
+  const runtimes = props.runtime.inspection?.runtimes ?? [];
+  const readyRuntimeCount = runtimes.filter((runtime) => runtime.compatible).length;
+  const runtimeSummary = props.runtime.status === "checking"
+    ? "Checking status"
+    : runtimes.length === 0
+      ? "No runtimes found"
+      : readyRuntimeCount === runtimes.length
+        ? `${readyRuntimeCount} ready`
+        : `${readyRuntimeCount} of ${runtimes.length} ready`;
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
   const defaultAgent = props.agents.find((agent) => agent.id === props.defaultAgentId) ?? activeAgents[0] ?? null;
   const activeRuns = props.tasks.filter((task) => ["running", "needs_permission", "needs_input", "checking"].includes(task.status)).length;
@@ -288,28 +296,64 @@ export function Sidebar(props: SidebarProps): ReactElement {
               <ChevronDown size={16} />
             </summary>
             <div className="agent-dock-panel">
-              <div className="agent-dock-heading"><span><strong>Agent team</strong><small>Start a new task with</small></span><button className="icon-button compact" type="button" onClick={() => { closeAgentDock(); props.onManageAgents(); }} aria-label="Manage Agents" title="Manage Agents"><Settings size={15} /></button></div>
+              <div className="agent-dock-heading">
+                <span><strong>Agent team</strong><small>Choose who starts a new task</small></span>
+                <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
+              </div>
               <div className="agent-dock-roster">
                 {activeAgents.map((agent) => (
                   <div className="agent-dock-entry" key={agent.id}>
-                    <button type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }}>
+                    <button type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }} title={`Start a new task with ${agent.name}`}>
                       <i style={{ background: agent.color }}>{agent.name.slice(0, 1).toUpperCase()}</i>
-                      <span><strong>{agent.name}</strong><small>{agent.workspaceMode === "read_only" ? "Read only" : "Read and write"}</small></span>
+                      <span><strong>{agent.name}</strong><small>{agent.workspaceMode === "read_only" ? "Read only" : "Read/write"}</small></span>
                     </button>
-                    <button className={agent.id === props.defaultAgentId ? "is-default" : ""} type="button" onClick={() => props.onSetDefaultAgent(agent.id)} aria-label={`Make ${agent.name} default`} title={agent.id === props.defaultAgentId ? `${agent.name} is the default` : `Make ${agent.name} default`}><Star size={14} fill={agent.id === props.defaultAgentId ? "currentColor" : "none"} /></button>
+                    <button
+                      className={`agent-default-action${agent.id === props.defaultAgentId ? " is-default" : ""}`}
+                      type="button"
+                      aria-label={agent.id === props.defaultAgentId ? `${agent.name} is the default Agent` : `Make ${agent.name} the default Agent`}
+                      aria-pressed={agent.id === props.defaultAgentId}
+                      onClick={() => props.onSetDefaultAgent(agent.id)}
+                    >
+                      {agent.id === props.defaultAgentId ? <><Check size={12} /> Default</> : "Set default"}
+                    </button>
                   </div>
                 ))}
               </div>
-              <button className="agent-dock-runtime" type="button" onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}>
-                <span className={`runtime-dot ${props.runtime.status}`} />
-                <span><strong>Runtimes</strong><small>{props.runtime.status === "checking" ? "Checking…" : availableRuntimes.length > 0 ? availableRuntimes.map((runtime) => runtime.label).join(" + ") : "Not found"}</small></span>
-                <Bell size={15} />
-              </button>
-              <button className="agent-dock-runtime" type="button" onClick={() => { closeAgentDock(); props.onManageWorkflows(); }}>
-                <Network size={15} />
-                <span><strong>Playbooks</strong><small>Protected linear workflows</small></span>
-                <Settings size={15} />
-              </button>
+              <div className="agent-dock-tools">
+                <button
+                  className="agent-dock-tool is-runtime"
+                  type="button"
+                  onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}
+                  aria-label={`Check runtimes, ${runtimeSummary}`}
+                >
+                  <span className="agent-dock-tool-copy">
+                    <strong>Runtimes</strong>
+                    <span className="runtime-status-line">
+                      <span className="runtime-status-list" aria-hidden="true">
+                        {runtimes.length > 0 ? runtimes.map((runtime) => (
+                          <span
+                            className="runtime-status-dot"
+                            key={runtime.id}
+                            title={`${runtime.label}: ${props.runtime.status === "checking" ? "Checking" : runtime.compatible ? "Ready" : runtime.issue ?? "Unavailable"}`}
+                          >
+                            <span className={`runtime-dot ${props.runtime.status === "checking" ? "checking" : runtime.compatible ? "ready" : "blocked"}`} />
+                          </span>
+                        )) : (
+                          <span className="runtime-status-dot" title={runtimeSummary}>
+                            <span className={`runtime-dot ${props.runtime.status === "checking" ? "checking" : "blocked"}`} />
+                          </span>
+                        )}
+                      </span>
+                      <small>{runtimeSummary}</small>
+                    </span>
+                  </span>
+                </button>
+                <button className="agent-dock-tool" type="button" aria-label="Manage playbooks" onClick={() => { closeAgentDock(); props.onManageWorkflows(); }}>
+                  <span className="agent-dock-tool-icon"><Network size={15} /></span>
+                  <span className="agent-dock-tool-copy"><strong>Playbooks</strong><small>Protected workflows</small></span>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </details>
         </div>
