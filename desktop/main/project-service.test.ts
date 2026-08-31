@@ -1306,6 +1306,42 @@ test("removes a saved project from the sidebar without deleting the repo", async
   assert.equal(fs.existsSync(repo), true);
 });
 
+test("provisions a pinned inbox for tasks that do not belong to a project", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const inbox = await service.ensureInboxProject();
+
+  assert.equal(inbox.kind, "inbox");
+  assert.equal(inbox.name, "Inbox");
+  assert.equal(inbox.canCreateTask, true);
+  assert.notEqual(inbox.repoId, preflight.repoId);
+
+  const projects = await service.listProjects();
+  assert.equal(projects[0]?.repoId, inbox.repoId);
+  assert.equal(projects[1]?.repoId, preflight.repoId);
+  assert.equal((await service.ensureInboxProject()).repoId, inbox.repoId);
+
+  const task = await service.createTask({ repoId: inbox.repoId, title: "Scratch reminder" });
+  assert.equal(task.repoId, inbox.repoId);
+  assert.equal(task.placement, "isolated");
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  await assert.rejects(
+    () => service.createTask({ repoId: inbox.repoId, title: "On inbox checkout", placement: "primary" }),
+    /Inbox tasks cannot use the project checkout/,
+  );
+  await assert.rejects(() => service.removeProject(inbox.repoId), /Inbox cannot be removed/);
+
+  writeFileSync(path.join(inbox.repoRoot, "note.md"), "scratch\n");
+  const dirty = await service.refreshRepository(inbox.repoId);
+  assert.equal(dirty.dirty, true);
+  assert.equal(dirty.canCreateTask, true);
+  assert.equal(dirty.kind, "inbox");
+  const second = await service.createTask({ repoId: inbox.repoId, title: "Another scratch" });
+  assert.equal(second.repoId, inbox.repoId);
+});
+
 function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, {
     cwd: repo,

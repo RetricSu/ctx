@@ -72,6 +72,17 @@ test("saved projects and tasks drive the sidebar instead of a single transient p
   assert.match(appSource, /ctx-desktop:last-project/);
 });
 
+test("New task uses the default inbox instead of the selected project", () => {
+  assert.match(appSource, /const startInboxTask = useCallback/);
+  assert.match(appSource, /onNewTask=\{startInboxTask\}/);
+  assert.match(appSource, /Start in Inbox/);
+  assert.match(appSource, /What should we do\?/);
+  assert.match(appSource, /isInboxProject\(props\.project\)/);
+  assert.match(sidebarSource, /isInboxProject\(project\)/);
+  assert.match(sidebarSource, /<Inbox size=\{19\}/);
+  assert.match(sidebarSource, /isInboxProject\(project\) \? null : \(/);
+});
+
 test("Agent Dock separates the new-task default from task ownership and runtime health", () => {
   assert.match(sidebarSource, /Agent team/);
   assert.match(sidebarSource, /Default for new tasks/);
