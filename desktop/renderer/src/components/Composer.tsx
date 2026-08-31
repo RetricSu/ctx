@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square, X } from "lucide-react";
+import { ArrowRightLeft, ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square, X } from "lucide-react";
 import type {
   AgentDefinition,
   RuntimeInventory,
@@ -32,6 +32,7 @@ interface ComposerProps {
   modelCatalog: RuntimeModelCatalog | null;
   runtimeDisabled?: boolean;
   runtimeSwitchHint?: string | null;
+  runtimeHandoffNotice?: string | null;
   voiceStatus: VoiceInputStatus;
   voiceElapsedSeconds: number;
   voiceDisabled?: boolean;
@@ -98,6 +99,12 @@ export function Composer(props: ComposerProps): ReactElement {
         <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
       </div>
       <div className="composer-card">
+        {props.runtimeHandoffNotice ? (
+          <div className="composer-handoff-notice" role="status">
+            <ArrowRightLeft size={15} />
+            <span>{props.runtimeHandoffNotice}</span>
+          </div>
+        ) : null}
         {props.imageAttachments.length > 0 ? (
           <div className="composer-attachments" aria-label="Image attachments">
             {props.imageAttachments.map((attachment) => (
