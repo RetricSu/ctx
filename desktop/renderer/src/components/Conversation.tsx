@@ -48,8 +48,12 @@ export function ThreadMessage(props: {
 
   const copyMessage = async () => {
     if (!actionableText) return;
-    await copyToClipboard(actionableText);
-    setCopied(true);
+    try {
+      await copyToClipboard(actionableText);
+      setCopied(true);
+    } catch {
+      // Keep the control inert rather than leaving an unhandled rejection.
+    }
   };
 
   return (
@@ -577,9 +581,13 @@ function formatDuration(durationMs: number): string {
 }
 
 async function copyToClipboard(value: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value);
-    return;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return;
+    }
+  } catch {
+    // Clipboard API is denied unless Electron allows clipboard-sanitized-write.
   }
   const textarea = document.createElement("textarea");
   textarea.value = value;
@@ -588,8 +596,9 @@ async function copyToClipboard(value: string): Promise<void> {
   textarea.style.opacity = "0";
   document.body.append(textarea);
   textarea.select();
-  document.execCommand("copy");
+  const copied = document.execCommand("copy");
   textarea.remove();
+  if (!copied) throw new Error("Copy response failed.");
 }
 
 export interface ParsedToolSection {

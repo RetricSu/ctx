@@ -318,6 +318,8 @@ test("completed assistant messages expose copy, quote, and run duration controls
   assert.match(conversationSource, /Copy response/);
   assert.match(conversationSource, /Quote in follow-up/);
   assert.match(conversationSource, /Worked for/);
+  assert.match(conversationSource, /navigator\.clipboard\?\.writeText/);
+  assert.match(conversationSource, /document\.execCommand\("copy"\)/);
   assert.match(appSource, /buildMessageTimings/);
   assert.match(appSource, /copyText=\{copyText\}/);
   assert.match(appSource, /splitsAssistantText/);

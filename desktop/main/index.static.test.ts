@@ -5,8 +5,9 @@ import test from "node:test";
 
 const mainSource = readFileSync(path.join(process.cwd(), "desktop", "main", "index.ts"), "utf8");
 
-test("Electron permits only trusted audio capture and keeps other media denied", () => {
+test("Electron permits trusted clipboard writes and audio capture, and keeps other media denied", () => {
   assert.match(mainSource, /setPermissionCheckHandler/);
+  assert.match(mainSource, /clipboard-sanitized-write/);
   assert.match(mainSource, /permission === "media"/);
   assert.match(mainSource, /details\.mediaType === "audio"/);
   assert.match(mainSource, /details\.mediaTypes\.every\(\(mediaType\) => mediaType === "audio"\)/);
