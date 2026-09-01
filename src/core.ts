@@ -322,7 +322,7 @@ export function upsertClaimObject(
     diagnostics.push(...validateAnchors(repoRoot, loadedClaim));
   }
   diagnostics.push(...validateGraph(nextClaims));
-  const errors = diagnostics.filter((diagnostic) => diagnostic.level === "error");
+  const errors = diagnostics.filter((diagnostic) => blocksClaimSave(diagnostic, claim.id));
   if (errors.length > 0) {
     throw new Error(`Cannot save claim: ${errors.map((diagnostic) => diagnostic.message).join(" ")}`);
   }
@@ -616,6 +616,14 @@ export function diagnosticCounts(diagnostics: Diagnostic[]): { errors: number; w
 
 export function hasErrors(diagnostics: Diagnostic[]): boolean {
   return diagnosticCounts(diagnostics).errors > 0;
+}
+
+function blocksClaimSave(diagnostic: Diagnostic, claimId: string): boolean {
+  if (diagnostic.level !== "error") return false;
+  if (diagnostic.claim_id === claimId) return true;
+  if (diagnostic.code !== "hard_edge_cycle") return false;
+  const cycle = diagnostic.message.replace(/^Hard dependency cycle detected: /, "").split(" -> ");
+  return cycle.includes(claimId);
 }
 
 export function sha256Text(text: string): string {

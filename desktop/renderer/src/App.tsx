@@ -1638,7 +1638,7 @@ export function App(): ReactElement {
       id: "learn-project",
       label: "Start project kickoff",
       detail: "Let ctx ask one adaptive question at a time",
-      disabled: !activeProject || isInboxProject(activeProject) || !activeProject.canCreateTask || hasActiveRun,
+      disabled: !activeProject || isInboxProject(activeProject) || !canStartProjectKickoff(activeProject) || hasActiveRun,
       action: () => { setPaletteOpen(false); if (activeProject) void beginMemoryLearning(activeProject); },
     },
     {
@@ -2139,7 +2139,7 @@ function ProjectHome(props: {
           </button>
         ) : null}
         {props.project.ctxStatus === "uninitialized" ? (
-          <button type="button" onClick={props.onStartKickoff} disabled={!props.project.canCreateTask || props.kickoffDisabled}>
+          <button type="button" onClick={props.onStartKickoff} disabled={!canStartProjectKickoff(props.project) || props.kickoffDisabled}>
             <ShieldCheck size={17} />
             <span>Start a project kickoff to initialize ctx</span>
           </button>
@@ -2168,6 +2168,12 @@ function ProjectHome(props: {
             <TriangleAlert size={18} />
             <span>{props.project.issue ?? props.project.ctxSummary}</span>
             <strong>Open Context to repair</strong>
+          </button>
+        ) : canStartProjectKickoff(props.project) && props.project.ctxStatus === "uninitialized" ? (
+          <button className="home-warning is-action" type="button" onClick={props.onStartKickoff} disabled={props.kickoffDisabled}>
+            <TriangleAlert size={18} />
+            <span>{props.project.issue ?? props.project.ctxSummary}</span>
+            <strong>Start a new kickoff</strong>
           </button>
         ) : (
           <div className="home-warning"><TriangleAlert size={18} /><span>{props.project.issue ?? props.project.ctxSummary}</span></div>
@@ -2553,6 +2559,10 @@ function canComposePrimaryTask(project: SavedProject, tasks: TaskRecord[]): bool
   return project.hasCommit
     && project.ctxStatus !== "needs_attention"
     && !tasks.some((task) => task.repoId === project.repoId && taskOccupiesPrimaryCheckout(task));
+}
+
+function canStartProjectKickoff(project: SavedProject): boolean {
+  return project.canStartKickoff ?? project.canCreateTask;
 }
 
 function projectHomeClaimLabel(project: SavedProject, context: ProjectContextSnapshot | null): string {

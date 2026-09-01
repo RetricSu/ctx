@@ -502,6 +502,7 @@ export interface ProjectPreflight {
   ctxStatus: CtxStatus;
   ctxSummary: string;
   canCreateTask: boolean;
+  canStartKickoff?: boolean;
   issue: string | null;
   checkedAt: string;
 }

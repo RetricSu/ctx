@@ -204,6 +204,7 @@ test("missing kickoff meeting anchors block new tasks but stay inspectable", asy
   assert.equal(preflight.dirty, false);
   assert.equal(preflight.ctxStatus, "needs_attention");
   assert.equal(preflight.canCreateTask, false);
+  assert.equal(preflight.canStartKickoff, false);
   assert.match(preflight.issue ?? "", /Anchor file does not exist/);
   assert.equal(snapshot.nodes[0]?.health, "invalid");
   assert.equal(snapshot.counts.impacted, 0);
@@ -213,7 +214,75 @@ test("missing kickoff meeting anchors block new tasks but stay inspectable", asy
   );
 });
 
-test("wiping tracked ctx without committing it is a recoverable reset, not a generic dirty checkout", async () => {
+test("repairing one claim is not blocked by sibling missing kickoff anchors", async () => {
+  const repo = makeRepo();
+  initializeProject(repo);
+  const missing = ".ctx/meetings/project-kickoff-2026-08-25-12-46-45-731.md";
+  addClaimObject(repo, {
+    schema_version: 1,
+    id: "kickoff-intent",
+    type: "decision",
+    lifecycle: "active",
+    policy: "advisory",
+    claim: "The product is a local player.",
+    anchors: [{ kind: "file", path: missing, watch: "file" }],
+  });
+  addClaimObject(repo, {
+    schema_version: 1,
+    id: "kickoff-audience",
+    type: "decision",
+    lifecycle: "active",
+    policy: "advisory",
+    claim: "The owner is the primary user.",
+    anchors: [{ kind: "file", path: missing, watch: "file" }],
+  });
+  git(repo, "add", ".ctx");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "add kickoff claims");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const before = await service.getProjectContext(preflight.repoId);
+  const intent = before.nodes.find((node) => node.id === "kickoff-intent");
+  assert.ok(intent);
+
+  await assert.rejects(
+    () => service.saveProjectClaim(preflight.repoId, intent.id, intent.fileHash, {
+      id: intent.id,
+      type: intent.type,
+      lifecycle: intent.lifecycle,
+      policy: intent.policy,
+      claim: "Still missing evidence.",
+      why: intent.why,
+      owner: intent.owner,
+      anchors: intent.anchors,
+      edges: intent.edges,
+      tags: intent.tags,
+    }),
+    (error: unknown) => {
+      assert.match(String(error), /Cannot save claim: Anchor file does not exist/);
+      assert.equal(String(error).split("Anchor file does not exist").length - 1, 1);
+      return true;
+    },
+  );
+
+  const repaired = await service.saveProjectClaim(preflight.repoId, intent.id, intent.fileHash, {
+    id: intent.id,
+    type: intent.type,
+    lifecycle: "revoked",
+    policy: intent.policy,
+    claim: intent.claim,
+    why: intent.why,
+    owner: intent.owner,
+    anchors: intent.anchors,
+    edges: intent.edges,
+    tags: intent.tags,
+  });
+  assert.equal(repaired.nodes.find((node) => node.id === "kickoff-intent")?.lifecycle, "revoked");
+  assert.equal(repaired.nodes.find((node) => node.id === "kickoff-audience")?.health, "invalid");
+  const after = await service.refreshRepository(preflight.repoId);
+  assert.equal(after.canCreateTask, false);
+});
+
+test("wiping tracked ctx without committing it can start a new kickoff", async () => {
   const repo = makeRepo();
   initializeProject(repo);
   git(repo, "add", ".ctx");
@@ -225,8 +294,11 @@ test("wiping tracked ctx without committing it is a recoverable reset, not a gen
   assert.equal(preflight.dirty, true);
   assert.equal(preflight.ctxStatus, "uninitialized");
   assert.equal(preflight.canCreateTask, false);
+  assert.equal(preflight.canStartKickoff, true);
   assert.match(preflight.issue ?? "", /restore it from git/i);
   assert.match(preflight.issue ?? "", /start a new kickoff/i);
+  assert.doesNotMatch(preflight.issue ?? "", /commit the deletion/i);
+  await service.discoverProjectSources(preflight.repoId);
 });
 
 test("blocks task creation when the primary checkout is dirty", async () => {

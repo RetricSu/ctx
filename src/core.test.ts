@@ -9,6 +9,7 @@ import {
   initializeProject,
   inspectProject,
   relevantClaims,
+  upsertClaimObject,
   validateProject,
   verifyClaims,
 } from "./core.js";
@@ -48,6 +49,29 @@ test("initializeProject writes a repo-local agent skill without overwriting it",
   fs.writeFileSync(skillPath, "custom skill\n");
   initializeProject(repo);
   assert.equal(fs.readFileSync(skillPath, "utf8"), "custom skill\n");
+});
+
+test("upsertClaimObject can repair one claim while siblings still miss anchors", () => {
+  const repo = fixtureRepo();
+  writeFile(repo, "README.md", "# repo\n");
+  initializeProject(repo);
+  const missing = ".ctx/meetings/project-kickoff-2026-08-25-12-46-45-731.md";
+  writeClaim(repo, claim("keep", missing));
+  writeClaim(repo, claim("fix", missing));
+
+  assert.throws(
+    () => upsertClaimObject(repo, { ...claim("fix", missing), claim: "Still broken." }, "fix"),
+    (error: unknown) => {
+      assert.match(String(error), /Cannot save claim: Anchor file does not exist/);
+      assert.equal(String(error).split("Anchor file does not exist").length - 1, 1);
+      return true;
+    },
+  );
+
+  upsertClaimObject(repo, { ...claim("fix", "README.md"), claim: "Repaired against README." }, "fix");
+  const state = inspectProject(repo);
+  assert.equal(state.claims.find((loaded) => loaded.claim.id === "fix")?.claim.claim, "Repaired against README.");
+  assert.equal(state.diagnostics.filter((diagnostic) => diagnostic.level === "error" && diagnostic.claim_id === "keep").length, 1);
 });
 
 test("validateProject catches missing edge targets and hard dependency cycles", () => {
