@@ -4,6 +4,7 @@ import {
   addClaim,
   buildGraph,
   changedFileImpacts,
+  deleteClaimObject,
   diagnosticCounts,
   hasErrors,
   initializeProject,
@@ -38,6 +39,9 @@ async function main(): Promise<void> {
         return;
       case "add":
         runAdd(repoRoot, args);
+        return;
+      case "delete":
+        runDelete(repoRoot, args);
         return;
       case "check":
         runCheck(repoRoot, args);
@@ -85,6 +89,16 @@ function runAdd(repoRoot: string, args: string[]): void {
   if (hasErrors(state.diagnostics)) {
     process.exitCode = 1;
   }
+}
+
+function runDelete(repoRoot: string, args: string[]): void {
+  const claimId = args.find((arg) => !arg.startsWith("-"));
+  if (!claimId) {
+    throw new Error("Usage: ctx delete <claim-id>");
+  }
+
+  const destination = deleteClaimObject(repoRoot, claimId);
+  console.log(`Deleted ${path.relative(repoRoot, destination)}`);
 }
 
 function runCheck(repoRoot: string, args: string[]): void {
@@ -237,6 +251,7 @@ function printHelp(): void {
 Usage:
   ctx init
   ctx add <claim.json>
+  ctx delete <claim-id>
   ctx check [--ci] [--json]
   ctx status [--json]
   ctx graph [--json]

@@ -99,6 +99,7 @@ export const DESKTOP_IPC = {
   acceptDelivery: "ctx-desktop:delivery:accept",
   getProjectContext: "ctx-desktop:context:get",
   saveProjectClaim: "ctx-desktop:context:save-claim",
+  deleteProjectClaim: "ctx-desktop:context:delete-claim",
   verifyProjectClaim: "ctx-desktop:context:verify-claim",
   listProjectWorktrees: "ctx-desktop:workspace:list-worktrees",
   removeProjectWorktree: "ctx-desktop:workspace:remove-worktree",
@@ -363,6 +364,7 @@ export interface DesktopApi {
   acceptDelivery(taskId: string): Promise<DeliveryReceipt>;
   getProjectContext(repoId: string): Promise<ProjectContextSnapshot>;
   saveProjectClaim(input: SaveProjectClaimInput): Promise<ProjectContextSnapshot>;
+  deleteProjectClaim(input: DeleteProjectClaimInput): Promise<ProjectContextSnapshot>;
   verifyProjectClaim(input: VerifyProjectClaimInput): Promise<ProjectContextSnapshot>;
   listProjectWorktrees(repoId: string): Promise<ProjectWorktreeSnapshot>;
   removeProjectWorktree(input: RemoveProjectWorktreeInput): Promise<ProjectWorktreeSnapshot>;
@@ -1272,6 +1274,12 @@ export interface SaveProjectClaimInput {
   previousId: string | null;
   expectedFileHash: string | null;
   claim: ContextClaimDraft;
+}
+
+export interface DeleteProjectClaimInput {
+  repoId: string;
+  claimId: string;
+  expectedFileHash: string;
 }
 
 export interface VerifyProjectClaimInput {

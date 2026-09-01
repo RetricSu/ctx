@@ -54,6 +54,8 @@ test("context writes validate claim shape and keep project service as the mutati
   assert.match(ipcSource, /const parsed = assertSaveProjectClaimInput\(input\);/);
   assert.match(ipcSource, /return projectService\.saveProjectClaim\(/);
   assert.match(ipcSource, /claim\.id has an invalid format/);
+  assert.match(ipcSource, /const parsed = assertDeleteProjectClaimInput\(input\);/);
+  assert.match(ipcSource, /return projectService\.deleteProjectClaim\(parsed\.repoId, parsed\.claimId, parsed\.expectedFileHash\);/);
   assert.match(ipcSource, /return projectService\.verifyProjectClaim\(parsed\.repoId, parsed\.claimId\);/);
 });
 

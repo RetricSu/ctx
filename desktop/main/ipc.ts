@@ -21,6 +21,7 @@ import {
   type RuntimeTarget,
   type SaveWorkflowInput,
   type SaveProjectClaimInput,
+  type DeleteProjectClaimInput,
   type StartMemoryInterviewInput,
   type StartWorkflowInput,
   type StartProjectMemoryInterviewInput,
@@ -542,6 +543,12 @@ export function registerDesktopIpc(
       parsed.expectedFileHash,
       parsed.claim,
     );
+  });
+
+  ipcMain.handle(DESKTOP_IPC.deleteProjectClaim, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertDeleteProjectClaimInput(input);
+    return projectService.deleteProjectClaim(parsed.repoId, parsed.claimId, parsed.expectedFileHash);
   });
 
   ipcMain.handle(DESKTOP_IPC.verifyProjectClaim, async (event, input: unknown) => {
@@ -1244,6 +1251,17 @@ function assertVerifyProjectClaimInput(value: unknown): VerifyProjectClaimInput 
   assertString(input.repoId, "repoId");
   assertString(input.claimId, "claimId");
   return { repoId: input.repoId, claimId: input.claimId };
+}
+
+function assertDeleteProjectClaimInput(value: unknown): DeleteProjectClaimInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Delete project claim input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  assertString(input.claimId, "claimId");
+  assertString(input.expectedFileHash, "expectedFileHash");
+  return { repoId: input.repoId, claimId: input.claimId, expectedFileHash: input.expectedFileHash };
 }
 
 function assertOptionalTaskId(value: unknown): string | null {

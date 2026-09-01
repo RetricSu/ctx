@@ -282,6 +282,45 @@ test("repairing one claim is not blocked by sibling missing kickoff anchors", as
   assert.equal(after.canCreateTask, false);
 });
 
+test("deleting a broken kickoff claim unblocks the project", async () => {
+  const repo = makeRepo();
+  initializeProject(repo);
+  addClaimObject(repo, {
+    schema_version: 1,
+    id: "kickoff-intent",
+    type: "decision",
+    lifecycle: "active",
+    policy: "advisory",
+    claim: "The product is a local player.",
+    anchors: [{
+      kind: "file",
+      path: ".ctx/meetings/project-kickoff-2026-08-25-12-46-45-731.md",
+      watch: "file",
+    }],
+  });
+  git(repo, "add", ".ctx");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "add kickoff claim");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const before = await service.getProjectContext(preflight.repoId);
+  const intent = before.nodes.find((node) => node.id === "kickoff-intent");
+  assert.ok(intent);
+  assert.equal(preflight.canCreateTask, false);
+
+  await assert.rejects(
+    () => service.deleteProjectClaim(preflight.repoId, intent.id, "sha256:stale"),
+    /changed on disk/i,
+  );
+
+  const deleted = await service.deleteProjectClaim(preflight.repoId, intent.id, intent.fileHash);
+  assert.equal(deleted.nodes.length, 0);
+  git(repo, "add", ".ctx");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "delete kickoff claim");
+  const after = await service.refreshRepository(preflight.repoId);
+  assert.equal(after.ctxStatus, "empty");
+  assert.equal(after.canCreateTask, true);
+});
+
 test("wiping tracked ctx without committing it can start a new kickoff", async () => {
   const repo = makeRepo();
   initializeProject(repo);

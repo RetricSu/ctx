@@ -348,6 +348,40 @@ export function upsertClaimObject(
   return destination;
 }
 
+export function deleteClaimObject(repoRoot: string, claimId: string): string {
+  const loaded = loadClaims(repoRoot);
+  const target = loaded.claims.find((candidate) => candidate.claim.id === claimId) ?? null;
+  if (!target) {
+    throw new Error(`Claim no longer exists: ${claimId}`);
+  }
+
+  const dependents = loaded.claims
+    .filter((candidate) => candidate.claim.id !== claimId && claimReferences(candidate.claim, claimId))
+    .map((candidate) => candidate.claim.id)
+    .sort();
+  if (dependents.length > 0) {
+    throw new Error(`Cannot delete claim: ${dependents.join(", ")} still reference ${claimId}.`);
+  }
+
+  const contents = fs.readFileSync(target.file_path);
+  fs.unlinkSync(target.file_path);
+  try {
+    const loadedLock = loadVerificationLock(repoRoot);
+    const lockUnreadable = loadedLock.diagnostics.some((diagnostic) => (
+      diagnostic.code === "invalid_lock_json" || diagnostic.code === "invalid_lock"
+    ));
+    if (!lockUnreadable && Object.prototype.hasOwnProperty.call(loadedLock.lock.claims, claimId)) {
+      const claims = { ...loadedLock.lock.claims };
+      delete claims[claimId];
+      writeVerificationLock(repoRoot, { schema_version: 1, claims });
+    }
+  } catch (lockError) {
+    fs.writeFileSync(target.file_path, contents);
+    throw lockError;
+  }
+  return target.file_path;
+}
+
 export function verifyClaims(repoRoot: string, claimIds: string[]): string[] {
   if (claimIds.length === 0) {
     throw new Error("At least one claim id is required.");
@@ -624,6 +658,11 @@ function blocksClaimSave(diagnostic: Diagnostic, claimId: string): boolean {
   if (diagnostic.code !== "hard_edge_cycle") return false;
   const cycle = diagnostic.message.replace(/^Hard dependency cycle detected: /, "").split(" -> ");
   return cycle.includes(claimId);
+}
+
+function claimReferences(claim: ContextClaim, targetId: string): boolean {
+  if (!Array.isArray(claim.edges)) return false;
+  return claim.edges.some((edge) => isRecord(edge) && edge.target === targetId);
 }
 
 export function sha256Text(text: string): string {

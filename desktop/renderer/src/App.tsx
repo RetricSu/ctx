@@ -43,6 +43,7 @@ import type {
   RuntimeTarget,
   SaveWorkflowInput,
   SaveProjectClaimInput,
+  DeleteProjectClaimInput,
   SavedProject,
   SourceInventory,
   TaskAccessMode,
@@ -632,6 +633,23 @@ export function App(): ReactElement {
       setProjectContext(await api.saveProjectClaim(input));
       await refreshWorkspace();
       setNotice(`Saved ${input.claim.id}.`);
+    } catch (error) {
+      setNotice(errorMessage(error));
+      throw error;
+    } finally {
+      setBusyAction(null);
+    }
+  }, [refreshWorkspace]);
+
+  const deleteProjectClaim = useCallback(async (input: DeleteProjectClaimInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setBusyAction("delete-context-claim");
+    setNotice(null);
+    try {
+      setProjectContext(await api.deleteProjectClaim(input));
+      await refreshWorkspace();
+      setNotice(`Deleted ${input.claimId}.`);
     } catch (error) {
       setNotice(errorMessage(error));
       throw error;
@@ -1797,6 +1815,7 @@ export function App(): ReactElement {
                   needsAttention={activeProject.ctxStatus === "needs_attention"}
                   onReload={() => { void loadProjectContext(activeProject.repoId); }}
                   onSave={saveProjectClaim}
+                  onDelete={deleteProjectClaim}
                   onVerify={verifyProjectClaim}
                 />
                 <WorktreeManager
