@@ -785,6 +785,126 @@ test("side chat is multi-turn, read-only, role-agnostic, and isolated until expl
   assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_generalist");
 });
 
+test("side chat resumes after app shutdown by rejoining the persisted provider session", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ask another Agent", checkCommand: "" });
+  const sideAgent = new FakeOpenCodeRun();
+  const rejoinedAgent = new FakeOpenCodeRun();
+  const services = [sideAgent, rejoinedAgent];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+
+  const run = await runService.startSideChat({ taskId: task.id, agentId: "agent_builder", message: "What approach would you take?" });
+  sideAgent.emit({ kind: "text", sessionId: "session-run", text: "Start by preserving the boundary.", delta: "Start by preserving the boundary." });
+  sideAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+
+  await runService.shutdown();
+  assert.equal((await runService.listTaskAgentRuns(task.id)).find((candidate) => candidate.id === run.id)?.status, "needs_attention");
+
+  const resumed = await runService.resumeSideChat({ runId: run.id, message: "Anything else?" });
+  assert.equal(resumed.id, run.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(resumed.sessionId, "session-run");
+  assert.deepEqual(rejoinedAgent.resumes, ["session-run"]);
+  assert.equal(rejoinedAgent.sessions.length, 0);
+  assert.equal(rejoinedAgent.prompts.at(-1)?.sessionId, "session-run");
+  assert.equal(rejoinedAgent.prompts.at(-1)?.prompt, "Anything else?");
+  assert.equal(rejoinedAgent.starts[0]?.workspaceMode, "read_only");
+  assert.equal(rejoinedAgent.starts[0]?.accessMode, "ask");
+
+  rejoinedAgent.emit({ kind: "text", sessionId: "session-run", text: "Also guard the ordering.", delta: "Also guard the ordering." });
+  rejoinedAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+
+  // Multi-turn continues on the resumed session, and the chat can still be sent to main.
+  await runService.sendFollowup({ taskId: task.id, message: "One more check." });
+  assert.equal(rejoinedAgent.prompts.at(-1)?.prompt, "One more check.");
+  rejoinedAgent.emit({ kind: "text", sessionId: "session-run", text: "Done.", delta: "Done." });
+  rejoinedAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+  const summary = await runService.finishSideChat(run.id);
+  assert.equal(summary, "## Advice\n\n- Preserve the useful conclusion with evidence.");
+  const events = await runService.listRunEvents(run.id);
+  assert.ok(events.some((event) => event.kind === "followup" && event.payload.message === "Anything else?"));
+});
+
+test("side chat resume reseeds a fresh session from the transcript when rejoin fails", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ask another Agent", checkCommand: "" });
+  const sideAgent = new FakeOpenCodeRun();
+  const freshAgent = new FakeOpenCodeRun();
+  freshAgent.resumeSession = async () => { throw new Error("session is gone"); };
+  const services = [sideAgent, freshAgent];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+
+  const run = await runService.startSideChat({ taskId: task.id, agentId: "agent_builder", message: "What approach would you take?" });
+  sideAgent.emit({ kind: "text", sessionId: "session-run", text: "Start by preserving the boundary.", delta: "Start by preserving the boundary." });
+  sideAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+  await runService.shutdown();
+
+  const resumed = await runService.resumeSideChat({ runId: run.id, message: "What is the main risk?" });
+  assert.equal(resumed.status, "running");
+  assert.equal(freshAgent.sessions.length, 1);
+  const reseed = freshAgent.prompts.at(-1);
+  assert.match(reseed?.prompt ?? "", /Transcript so far/);
+  assert.match(reseed?.prompt ?? "", /User: What approach would you take\?/);
+  assert.match(reseed?.prompt ?? "", /Assistant: Start by preserving the boundary\./);
+  assert.match(reseed?.prompt ?? "", /Latest message from the user:\n\nWhat is the main risk\?/);
+  assert.match(reseed?.system ?? "", /advisory side chat/i);
+});
+
+test("side chat resume refuses a changed worktree and marks the run stale", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ask another Agent", checkCommand: "" });
+  const sideAgent = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => sideAgent));
+
+  const run = await runService.startSideChat({ taskId: task.id, agentId: "agent_builder", message: "What approach would you take?" });
+  sideAgent.emit({ kind: "text", sessionId: "session-run", text: "Start by preserving the boundary.", delta: "Start by preserving the boundary." });
+  sideAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+  await runService.shutdown();
+
+  writeFileSync(path.join(task.worktreePath, "drift.ts"), "export const drift = true;\n");
+  await assert.rejects(() => runService.resumeSideChat({ runId: run.id, message: "Continue." }), /worktree changed/i);
+  assert.equal((await runService.listTaskAgentRuns(task.id)).find((candidate) => candidate.id === run.id)?.status, "stale");
+});
+
+test("finishSideChat salvages the recorded reply when the session is gone", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ask another Agent", checkCommand: "" });
+  const sideAgent = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => sideAgent));
+
+  const run = await runService.startSideChat({ taskId: task.id, agentId: "agent_builder", message: "What approach would you take?" });
+  sideAgent.emit({ kind: "text", sessionId: "session-run", text: "Start by preserving the boundary.", delta: "Start by preserving the boundary." });
+  sideAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+  await runService.shutdown();
+
+  const summary = await runService.finishSideChat(run.id);
+  assert.equal(summary, "Start by preserving the boundary.");
+  const updated = (await runService.listTaskAgentRuns(task.id)).find((candidate) => candidate.id === run.id);
+  assert.equal(updated?.status, "completed");
+  const events = await runService.listRunEvents(run.id);
+  assert.equal(events.find((event) => event.kind === "side-chat-summary")?.payload.summary, summary);
+  // Idempotent: the stored summary is returned without a live session.
+  assert.equal(await runService.finishSideChat(run.id), summary);
+});
+
 test("sending a side chat summary to a resumed main session persists the user message before a fast reply", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

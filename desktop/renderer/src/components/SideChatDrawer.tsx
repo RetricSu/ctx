@@ -46,14 +46,19 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
   const [sending, setSending] = useState(false);
   const working = props.live && ["pending", "starting", "running", "needs_permission", "needs_input"].includes(props.run.status);
   const canReply = props.live && props.run.status === "idle";
-  const canSend = props.run.status === "completed" || canReply;
+  // A side chat whose session is gone (app restart, ended chat, failed run)
+  // can still be continued: the next message resumes it against the current
+  // snapshot, rejoining the persisted provider session when possible.
+  const canResume = !props.live && ["idle", "needs_attention", "stopped", "failed"].includes(props.run.status);
+  const canCompose = canReply || canResume;
+  const canSend = props.run.status === "completed" || canCompose;
   const agentName = props.agent?.name ?? props.run.agent.name;
   const status = sideChatStatus(props.run.status);
   const { Icon } = status;
   const sendFollowup = async (event: FormEvent) => {
     event.preventDefault();
     const next = message.trim();
-    if (!next || !canReply || props.busy || sending) return;
+    if (!next || !canCompose || props.busy || sending) return;
     setSending(true);
     try {
       if (await props.onFollowup(next)) setMessage("");
@@ -84,7 +89,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
         ) : null}
       </div>
       <footer>
-        {canReply ? (
+        {canCompose ? (
           <form className="side-chat-composer" onSubmit={sendFollowup}>
             <textarea
               rows={2}
@@ -104,6 +109,8 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
           </form>
         ) : null}
         <span>Read-only. The main Agent sees only the summary you send.</span>
+        {canResume ? <span>Session ended. Your next message resumes the chat against the current snapshot.</span> : null}
+        {props.run.status === "stale" ? <span>This chat inspected an older snapshot. Start a new side chat to continue.</span> : null}
         <div className="side-chat-actions">
           {working || canReply ? (
             <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={props.onStop}>End chat</button>
