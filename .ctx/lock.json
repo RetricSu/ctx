@@ -7,7 +7,7 @@
       "semantic_hash": "sha256:663f1e02f408ad94b0263c95c4d345831f948a75ce14fe7a876d950eeb58b964",
       "anchors": {
         "file:docs/adr/0005-ci-requires-resolved-context.md": "sha256:29fadbc6731380e714a9ff93abaeb16e0fd21af39ad0026fdddb349771d298f6",
-        "file:package.json": "sha256:711abd0ceec9ee3c38d38b29e2dfd32a4de1902fbc12df0b58ccbf38a305bf56",
+        "file:package.json": "sha256:c14010d76145f77b6c37b8059e4b0fe36c0060c7acfc42924881a1041c7f7fd5",
         "file:src/cli.ts": "sha256:9d9b689d39fcc514174e13846109d29a02b56416eb632ab722cd721c653ed0f3",
         "file:src/integration.test.ts": "sha256:4cae2c19bb81e9703ff447e59337b6662e1b64ad9ca0ca416202fc78e47771f0"
       },
@@ -33,7 +33,7 @@
       "semantic_hash": "sha256:0bbcf7ef2e85c31841e93f76381339a0eebed0487f613a806ec8a256cb0ebdce",
       "anchors": {
         "file:docs/adr/0001-deterministic-core.md": "sha256:728221bc24ee8c2e9ec507d754a2d97146afd56ed00cf4e27934767a0928f3f5",
-        "file:package.json": "sha256:711abd0ceec9ee3c38d38b29e2dfd32a4de1902fbc12df0b58ccbf38a305bf56"
+        "file:package.json": "sha256:c14010d76145f77b6c37b8059e4b0fe36c0060c7acfc42924881a1041c7f7fd5"
       },
       "dependencies": {
         "repo.identity": "sha256:b10216f33adbcfe05e479dac79032f43d00359824bee6b965cebd6f680bb838e"
