@@ -490,6 +490,17 @@ test("project context opens as a titlebar card with list-first claim management"
   assert.doesNotMatch(contextSource, /Claims and evidence/);
 });
 
+test("broken ctx evidence stays blocking but home and context point at repair", () => {
+  assert.match(appSource, /function projectHomeClaimLabel/);
+  assert.match(appSource, /node\.health === "invalid" \|\| node\.health === "impacted"/);
+  assert.match(appSource, /Open Context to repair/);
+  assert.match(appSource, /home-warning is-action/);
+  assert.match(appSource, /props\.project\.ctxStatus === "needs_attention"/);
+  assert.match(contextSource, /have missing or invalid evidence/);
+  assert.match(contextSource, /node\.health === "invalid"/);
+  assert.match(appStyles, /button\.home-warning/);
+});
+
 test("assistant copy renders markdown, runtime errors are parsed, and tool chains stack tightly", () => {
   assert.match(conversationSource, /export function MarkdownMessage/);
   assert.match(conversationSource, /export function friendlyErrorMessage/);

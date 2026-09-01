@@ -2134,7 +2134,7 @@ function ProjectHome(props: {
         {props.project.ctxStatus !== "uninitialized" ? (
           <button type="button" onClick={props.onOpenContext}>
             <Network size={17} />
-            <span>{props.context ? `${props.context.counts.total} claims · ${props.context.counts.impacted} need review` : props.project.ctxSummary}</span>
+            <span>{projectHomeClaimLabel(props.project, props.context)}</span>
           </button>
         ) : null}
         {props.project.ctxStatus === "uninitialized" ? (
@@ -2162,7 +2162,15 @@ function ProjectHome(props: {
       </div>
 
       {!props.project.canCreateTask && !(props.suppressDirtyWarning && props.project.dirty && props.project.hasCommit && props.project.ctxStatus !== "needs_attention") ? (
-        <div className="home-warning"><TriangleAlert size={18} /><span>{props.project.issue ?? props.project.ctxSummary}</span></div>
+        props.project.ctxStatus === "needs_attention" ? (
+          <button className="home-warning is-action" type="button" onClick={props.onOpenContext}>
+            <TriangleAlert size={18} />
+            <span>{props.project.issue ?? props.project.ctxSummary}</span>
+            <strong>Open Context to repair</strong>
+          </button>
+        ) : (
+          <div className="home-warning"><TriangleAlert size={18} /><span>{props.project.issue ?? props.project.ctxSummary}</span></div>
+        )
       ) : props.runtime.status === "blocked" ? (
         <div className="home-warning"><TriangleAlert size={18} /><span>{props.runtime.message}</span></div>
       ) : null}
@@ -2544,6 +2552,12 @@ function canComposePrimaryTask(project: SavedProject, tasks: TaskRecord[]): bool
   return project.hasCommit
     && project.ctxStatus !== "needs_attention"
     && !tasks.some((task) => task.repoId === project.repoId && taskOccupiesPrimaryCheckout(task));
+}
+
+function projectHomeClaimLabel(project: SavedProject, context: ProjectContextSnapshot | null): string {
+  if (!context) return project.ctxSummary;
+  const needsReview = context.nodes.filter((node) => node.health === "invalid" || node.health === "impacted").length;
+  return `${context.counts.total} claims · ${needsReview} need review`;
 }
 
 function getComposerMode(project: SavedProject | null, task: TaskRecord | null, memoryStage: MemoryStage): "new-task" | "memory-answer" | "follow-up" | "restart" | "disabled" {

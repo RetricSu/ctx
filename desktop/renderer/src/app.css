@@ -2502,6 +2502,28 @@ button.project-row {
   text-align: left;
 }
 
+button.home-warning {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+button.home-warning:hover {
+  filter: brightness(0.97);
+}
+
+.home-warning > span {
+  min-width: 0;
+}
+
+.home-warning > strong {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
 /* Composer */
 
 .composer-dock {
