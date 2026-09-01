@@ -278,7 +278,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                   value={acceptCheckDraft}
                                   onChange={(event) => setAcceptCheckDraft(event.target.value)}
                                 />
-                                <small className="accept-check-hint">Runs in each task worktree at delivery review; a non-zero exit or timeout blocks Accept delivery. Leave empty to disable.</small>
+                                <small className="accept-check-hint">Runs in the task worktree when you accept delivery; a non-zero exit or timeout fails Accept. Leave empty to disable.</small>
                                 <div className="accept-check-actions">
                                   <button className="button-primary" type="submit">Save</button>
                                   <button className="button-quiet" type="button" onClick={() => setEditingAcceptCheck(null)}>Cancel</button>

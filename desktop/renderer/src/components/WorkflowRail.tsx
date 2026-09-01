@@ -394,7 +394,7 @@ function DeliveryControl(props: {
       ) : null}
       <div className="agent-control-finish">
         <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>Accept delivery</button>
-        <small>{props.review.canAccept ? "This is the final human confirmation." : "Resolve the blockers above or send a follow-up first."}</small>
+        <small>{props.review.canAccept ? (props.review.check.command ? "Accept runs the check, then completes the task." : "This is the final human confirmation.") : "Resolve the blockers above or send a follow-up first."}</small>
       </div>
       <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
     </section>
@@ -411,6 +411,20 @@ function DeliveryCheckBlock(props: { check: CheckResult; busy: boolean; onRerun(
           <RotateCcw size={12} />
           Re-run
         </button>
+      </div>
+    );
+  }
+  if (check.ran === false) {
+    return (
+      <div className="delivery-check is-pending">
+        <div className="delivery-check-head">
+          <span className="run-status-pill">{props.busy ? "Running check" : "Runs on Accept"}</span>
+          <code title={check.command}>{check.command}</code>
+          <button className="button-quiet delivery-check-rerun" type="button" disabled={props.busy} onClick={props.onRerun}>
+            <RotateCcw size={12} />
+            Re-run
+          </button>
+        </div>
       </div>
     );
   }

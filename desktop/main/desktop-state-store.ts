@@ -32,7 +32,7 @@ export interface ProjectRecord {
   createdAt: string;
   updatedAt: string;
   lastPreflight: ProjectPreflight;
-  /** Trusted project-level acceptance check command; runs in each task worktree at delivery review. */
+  /** Trusted project-level acceptance check command; runs in each task worktree when accepting delivery. */
   acceptCheck?: string;
 }
 

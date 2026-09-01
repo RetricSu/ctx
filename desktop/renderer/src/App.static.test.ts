@@ -625,6 +625,9 @@ test("project acceptance check is configured from the sidebar menu and surfaced 
   assert.match(workflowRailSource, /DeliveryCheckBlock/);
   assert.match(workflowRailSource, /Check passed/);
   assert.match(workflowRailSource, /Check failed/);
+  assert.match(workflowRailSource, /Runs on Accept/);
+  assert.match(workflowRailSource, /Accept runs the check, then completes the task/);
+  assert.match(sidebarSource, /when you accept delivery/);
   assert.match(workflowRailSource, /Delivery blocked/);
   assert.match(workflowRailSource, /Re-run/);
   assert.match(workflowRailSource, /onRerunReview/);

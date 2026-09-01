@@ -1042,13 +1042,8 @@ export class ProjectService {
     }
     const previous = state.deliveryReviews[taskId] ?? null;
     const provisionalDecision = previous?.provisionalDecision ?? null;
-    const acceptBlockers = deliveryAcceptBlockers(
-      check,
-      snapshot.impacts,
-      snapshot.ctxDiagnostics,
-      provisionalDecision,
-      snapshot.snapshotStable,
-    );
+    const reviewBlockers = deliveryAcceptBlockers(snapshot.impacts, snapshot.ctxDiagnostics, snapshot.snapshotStable);
+    const acceptBlockers = [...reviewBlockers, ...checkCommandBlockers(check)];
     const now = this.isoNow();
     const review: DeliveryReview = {
       id: previous?.id ?? `review_${this.idGenerator()}`,
@@ -1065,7 +1060,7 @@ export class ProjectService {
       snapshotStable: snapshot.snapshotStable,
       resolutions: previous?.resolutions ?? [],
       provisionalDecision,
-      canAccept: acceptBlockers.length === 0,
+      canAccept: reviewBlockers.length === 0,
       acceptBlockers,
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
@@ -1078,7 +1073,7 @@ export class ProjectService {
       live.tasks[taskId] = {
         ...current,
         status: "delivery_review",
-        issue: acceptBlockers.length > 0 ? acceptBlockers.join(" ") : null,
+        issue: reviewBlockers.length > 0 ? reviewBlockers.join(" ") : null,
         updatedAt: now,
       };
     });
@@ -1108,26 +1103,17 @@ export class ProjectService {
       };
     });
 
-    let check: CheckResult;
-    try {
-      check = await this.runConfiguredProjectCheck(taskId, options);
-    } catch (error) {
-      if (options.signal?.aborted) {
-        await this.setTaskStatus(taskId, "needs_attention", "Delivery review was cancelled.");
-      }
-      throw error;
-    }
     if (options.signal?.aborted) {
       await this.setTaskStatus(taskId, "needs_attention", "Delivery review was cancelled.");
       throw new Error("Delivery review was cancelled.");
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    if (options.signal?.aborted) {
-      await this.setTaskStatus(taskId, "needs_attention", "Delivery review was cancelled.");
-      throw new Error("Delivery review was cancelled.");
-    }
+    const command = task.checkCommand.trim() || state.repos[task.repoId]?.acceptCheck?.trim() || "";
     const snapshot = await this.captureDeliverySnapshot(taskId);
-    return this.assembleDeliveryReview(taskId, snapshot, check);
+    if (options.signal?.aborted) {
+      await this.setTaskStatus(taskId, "needs_attention", "Delivery review was cancelled.");
+      throw new Error("Delivery review was cancelled.");
+    }
+    return this.assembleDeliveryReview(taskId, snapshot, pendingCheckResult(command));
   }
 
   async recordProvisionalDecision(taskId: string, decision: ProvisionalDecision): Promise<DeliveryReview> {
@@ -1139,11 +1125,12 @@ export class ProjectService {
     }
     const review = state.deliveryReviews[taskId];
     if (!review) throw new Error("Run delivery review before recording a provisional decision.");
-    const acceptBlockers = deliveryAcceptBlockers(review.check, review.impacts, review.ctxDiagnostics, decision, review.snapshotStable);
+    const reviewBlockers = deliveryAcceptBlockers(review.impacts, review.ctxDiagnostics, review.snapshotStable);
+    const acceptBlockers = [...reviewBlockers, ...checkCommandBlockers(review.check)];
     const updated: DeliveryReview = {
       ...review,
       provisionalDecision: decision,
-      canAccept: acceptBlockers.length === 0,
+      canAccept: reviewBlockers.length === 0,
       acceptBlockers,
       updatedAt: this.isoNow(),
     };
@@ -1178,15 +1165,9 @@ export class ProjectService {
       ...current,
       resolutions: [...current.resolutions, resolution],
     };
-    const acceptBlockers = deliveryAcceptBlockers(
-      updated.check,
-      updated.impacts,
-      updated.ctxDiagnostics,
-      updated.provisionalDecision,
-      updated.snapshotStable,
-    );
-    updated.acceptBlockers = acceptBlockers;
-    updated.canAccept = acceptBlockers.length === 0;
+    const reviewBlockers = deliveryAcceptBlockers(updated.impacts, updated.ctxDiagnostics, updated.snapshotStable);
+    updated.acceptBlockers = [...reviewBlockers, ...checkCommandBlockers(updated.check)];
+    updated.canAccept = reviewBlockers.length === 0;
     updated.updatedAt = this.isoNow();
     latest.deliveryReviews[taskId] = updated;
     const liveTask = latest.tasks[taskId] ?? task;
@@ -1194,7 +1175,7 @@ export class ProjectService {
       latest.tasks[taskId] = {
         ...liveTask,
         status: "delivery_review",
-        issue: acceptBlockers.length > 0 ? acceptBlockers.join(" ") : null,
+        issue: reviewBlockers.length > 0 ? reviewBlockers.join(" ") : null,
         updatedAt: updated.updatedAt,
       };
     }
@@ -1215,22 +1196,44 @@ export class ProjectService {
     const fingerprintBlocker = currentFingerprint === review.worktreeFingerprint
       ? []
       : ["Worktree changed after the last delivery review. Run delivery review again."];
-    const acceptBlockers = [
-      ...deliveryAcceptBlockers(review.check, review.impacts, review.ctxDiagnostics, review.provisionalDecision, review.snapshotStable),
+    const reviewBlockers = [
+      ...deliveryAcceptBlockers(review.impacts, review.ctxDiagnostics, review.snapshotStable),
       ...fingerprintBlocker,
     ];
-    if (acceptBlockers.length > 0) {
-      throw new Error(`Delivery cannot be accepted: ${acceptBlockers.join(" ")}`);
+    if (reviewBlockers.length > 0) {
+      throw new Error(`Delivery cannot be accepted: ${reviewBlockers.join(" ")}`);
+    }
+
+    const check = await this.runConfiguredProjectCheck(taskId);
+    const checkBlockers = checkCommandBlockers(check);
+    const now = this.isoNow();
+    const updated: DeliveryReview = {
+      ...review,
+      check,
+      acceptBlockers: [...reviewBlockers, ...checkBlockers],
+      canAccept: reviewBlockers.length === 0,
+      updatedAt: now,
+    };
+    state.deliveryReviews[taskId] = updated;
+    if (checkBlockers.length > 0) {
+      state.tasks[taskId] = {
+        ...task,
+        status: "delivery_review",
+        issue: checkBlockers.join(" "),
+        updatedAt: now,
+      };
+      await this.saveState(state);
+      throw new Error(`Delivery cannot be accepted: ${checkBlockers.join(" ")}`);
     }
 
     const receipt: DeliveryReceipt = {
       id: `receipt_${this.idGenerator()}`,
       taskId,
-      acceptedAt: this.isoNow(),
+      acceptedAt: now,
       baseHead: review.baseHead,
       worktreePath: review.worktreePath,
-      checkCommand: review.check.command,
-      checkExitCode: review.check.exitCode,
+      checkCommand: check.command,
+      checkExitCode: check.exitCode,
       changedFiles: review.changedFiles,
       impacts: review.impacts,
       ctxDiagnostics: review.ctxDiagnostics,
@@ -1860,19 +1863,11 @@ async function runCheckCommand(
       startedAt: started.toISOString(),
       completedAt: completed.toISOString(),
       timedOut: false,
+      ran: true,
     };
   }
 
-  return new Promise<{
-    command: string;
-    exitCode: number;
-    stdout: string;
-    stderr: string;
-    durationMs: number;
-    startedAt: string;
-    completedAt: string;
-    timedOut: boolean;
-  }>((resolve, reject) => {
+  return new Promise<CheckResult>((resolve, reject) => {
     let settled = false;
     let timedOut = false;
     let stdout = "";
@@ -1904,6 +1899,7 @@ async function runCheckCommand(
         startedAt: started.toISOString(),
         completedAt: completed.toISOString(),
         timedOut,
+        ran: true,
       });
     };
 
@@ -2117,16 +2113,49 @@ async function deliveryCtxState(
   };
 }
 
-function deliveryAcceptBlockers(
-  check: { exitCode: number; timedOut?: boolean },
-  impacts: DeliveryImpactCard[],
-  diagnostics: CtxDiagnosticCard[],
-  _provisionalDecision: ProvisionalDecision | null,
-  snapshotStable: boolean,
-): string[] {
+function pendingCheckResult(command: string): CheckResult {
+  const now = new Date().toISOString();
+  const trimmed = command.trim();
+  if (!trimmed) {
+    return {
+      command: "",
+      exitCode: 0,
+      stdout: "No check command configured.\n",
+      stderr: "",
+      durationMs: 0,
+      startedAt: now,
+      completedAt: now,
+      timedOut: false,
+      ran: true,
+    };
+  }
+  return {
+    command: trimmed,
+    exitCode: 0,
+    stdout: "",
+    stderr: "",
+    durationMs: 0,
+    startedAt: now,
+    completedAt: now,
+    timedOut: false,
+    ran: false,
+  };
+}
+
+function checkCommandBlockers(check: CheckResult): string[] {
+  if (check.ran === false) return [];
   const blockers: string[] = [];
   if (check.exitCode !== 0) blockers.push(`Check command exited ${check.exitCode}.`);
   if (check.timedOut) blockers.push("Check command timed out.");
+  return blockers;
+}
+
+function deliveryAcceptBlockers(
+  impacts: DeliveryImpactCard[],
+  diagnostics: CtxDiagnosticCard[],
+  snapshotStable: boolean,
+): string[] {
+  const blockers: string[] = [];
   if (!snapshotStable) blockers.push("Worktree changed during delivery evidence collection. Run delivery review again.");
   const diagnosticErrors = diagnostics.filter((diagnostic) => diagnostic.level === "error");
   if (diagnosticErrors.length > 0) blockers.push(`${diagnosticErrors.length} ctx error(s) must be fixed before accepting.`);

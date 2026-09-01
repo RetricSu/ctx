@@ -567,8 +567,8 @@ export class TaskRunService {
     if (step.action === "resolve_ctx") {
       const review = await this.projectService.runDeliveryReview(workflow.taskId);
       const blocking = review.impacts.filter((impact) => impact.policy === "blocking");
-      if (blocking.length || review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") || review.check.exitCode !== 0) {
-        throw new Error("Context impacts, diagnostics, or project checks still block this gate.");
+      if (blocking.length || review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error")) {
+        throw new Error("Context impacts or diagnostics still block this gate.");
       }
     }
     if (step.action === "accept_delivery") await this.projectService.acceptDelivery(workflow.taskId);
@@ -1391,12 +1391,9 @@ export class TaskRunService {
       await this.workflowService.advanceWorkflowStep(workflow.id, step.id);
       return true;
     }
-    await this.projectService.setTaskStatus(workflow.taskId, "checking");
-    const check = await this.projectService.runConfiguredProjectCheck(workflow.taskId);
-    const snapshot = await this.projectService.captureDeliverySnapshot(workflow.taskId);
-    const review = await this.projectService.assembleDeliveryReview(workflow.taskId, snapshot, check);
-    if (check.exitCode !== 0 || check.timedOut || !snapshot.snapshotStable || review.ctxDiagnostics.some((item) => item.level === "error")) {
-      await this.workflowService.setWorkflowStatus(workflow.id, "needs_attention", review.acceptBlockers.join(" ") || "Trusted project checks need attention.");
+    const review = await this.projectService.runDeliveryReview(workflow.taskId);
+    if (!review.snapshotStable || review.ctxDiagnostics.some((item) => item.level === "error")) {
+      await this.workflowService.setWorkflowStatus(workflow.id, "needs_attention", review.acceptBlockers.join(" ") || "Delivery review needs attention.");
       return false;
     }
     await this.workflowService.advanceWorkflowStep(workflow.id, step.id);

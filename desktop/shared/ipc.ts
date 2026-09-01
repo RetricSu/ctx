@@ -1140,6 +1140,8 @@ export interface CheckResult {
   startedAt: string;
   completedAt: string;
   timedOut: boolean;
+  /** False until Accept delivery runs the command. Missing means a stored already-run result. */
+  ran?: boolean;
 }
 
 export interface ChangedFileSummary {
