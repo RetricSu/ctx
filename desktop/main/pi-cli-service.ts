@@ -1,9 +1,4 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createServer, type Server as HttpServer } from "node:http";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { randomBytes } from "node:crypto";
-import os from "node:os";
-import path from "node:path";
 import { promisify } from "node:util";
 import type {
   ImageAttachmentInput,
@@ -24,6 +19,7 @@ import {
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
 import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
+import { runtimeToolAdapters } from "./agent-tools.js";
 
 const execFileAsync = promisify(execFile);
 export const MINIMUM_PI_VERSION = "0.70.0";
@@ -33,7 +29,6 @@ export const AGENT_SETTLED_MIN_VERSION = "0.80.4";
 
 const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const READ_ONLY_TOOLS = "read,grep,find,ls";
-const LOOPBACK_HOST = "127.0.0.1";
 
 interface PendingRequest {
   resolve(value: Record<string, unknown>): void;
@@ -84,8 +79,6 @@ export class PiCliService implements AgentRuntimeService {
   private stopping = false;
   private idleOnAgentEnd = true;
   private _status: AgentRuntimeStatus = "stopped";
-  private renameServer: HttpServer | null = null;
-  private renamePluginDir: string | null = null;
 
   constructor(options: PiCliServiceOptions = {}) {
     this.binaryPath = options.binaryPath ?? "pi";
@@ -122,10 +115,7 @@ export class PiCliService implements AgentRuntimeService {
     this.idleOnAgentEnd = inspection.version == null
       || compareSemanticVersions(inspection.version, AGENT_SETTLED_MIN_VERSION) < 0;
     this.setStatus("starting");
-    const renameExtension = options.onRenameTask && options.mode !== "candidate"
-      ? await this.prepareRenameExtension(options.onRenameTask)
-      : null;
-    const child = spawn(inspection.binaryPath, piSpawnArgs(options, renameExtension), {
+    const child = spawn(inspection.binaryPath, piSpawnArgs(options), {
       cwd: options.cwd,
       env: {
         ...await runtimeProcessEnvironment(inspection.binaryPath),
@@ -364,7 +354,6 @@ export class PiCliService implements AgentRuntimeService {
     this.settled = false;
     this.stdoutBuffer = "";
     this.stopping = false;
-    await this.cleanupRenameExtension();
     this.setStatus("stopped");
   }
 
@@ -621,59 +610,7 @@ export class PiCliService implements AgentRuntimeService {
     }
     this.synchronousTurns.clear();
     this.uiRequests.clear();
-    void this.cleanupRenameExtension();
     this.emit({ kind: "server", status: "crashed", detail: full });
-  }
-
-  private async prepareRenameExtension(onRenameTask: (title: string) => Promise<string>): Promise<string> {
-    await this.cleanupRenameExtension();
-    const token = randomBytes(24).toString("hex");
-    const pluginDir = path.join(os.tmpdir(), `ctx-pi-rename-${randomBytes(6).toString("hex")}`);
-    const server = createServer((request, response) => {
-      if (request.method !== "POST" || request.url !== "/rename" || request.headers.authorization !== `Bearer ${token}`) {
-        response.writeHead(404).end();
-        return;
-      }
-      const chunks: Buffer[] = [];
-      request.on("data", (chunk) => {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        if (chunks.reduce((total, item) => total + item.length, 0) > 4_096) request.destroy();
-      });
-      request.on("end", () => {
-        void (async () => {
-          try {
-            const title = JSON.parse(Buffer.concat(chunks).toString("utf8")).title;
-            if (typeof title !== "string") throw new Error("title required");
-            const renamed = await onRenameTask(title);
-            response.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(renamed);
-          } catch (error) {
-            response.writeHead(400, { "content-type": "text/plain; charset=utf-8" })
-              .end(error instanceof Error ? error.message : String(error));
-          }
-        })();
-      });
-    });
-    this.renameServer = server;
-    this.renamePluginDir = pluginDir;
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, LOOPBACK_HOST, () => resolve());
-    });
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Rename tool server failed to bind.");
-    await mkdir(pluginDir, { recursive: true });
-    const extensionPath = path.join(pluginDir, "rename_task.ts");
-    await writeFile(extensionPath, piRenameExtensionSource(address.port, token));
-    return extensionPath;
-  }
-
-  private async cleanupRenameExtension(): Promise<void> {
-    const server = this.renameServer;
-    const pluginDir = this.renamePluginDir;
-    this.renameServer = null;
-    this.renamePluginDir = null;
-    if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
-    if (pluginDir) await rm(pluginDir, { recursive: true, force: true }).catch(() => undefined);
   }
 
   private setStatus(status: AgentRuntimeStatus): void {
@@ -726,9 +663,10 @@ export async function inspectPiInstallation(
   }
 }
 
-function piSpawnArgs(options: AgentRuntimeStartOptions, renameExtension?: string | null): string[] {
+function piSpawnArgs(options: AgentRuntimeStartOptions): string[] {
   const args = ["--mode", "rpc"];
-  if (renameExtension) args.push("-e", renameExtension);
+  const adapters = runtimeToolAdapters(options);
+  if (adapters?.piExtensionPath) args.push("-e", adapters.piExtensionPath);
   if (options.mode === "candidate") {
     args.push("--no-tools", "--no-session", "--no-approve");
   } else if (options.workspaceMode === "read_only" || options.mode === "review" || options.mode === "test") {
@@ -744,41 +682,6 @@ function piSpawnArgs(options: AgentRuntimeStartOptions, renameExtension?: string
     args.push("--thinking", options.target.reasoningEffort);
   }
   return args;
-}
-
-function piRenameExtensionSource(port: number, token: string): string {
-  // Keep the keyword `import` out of this template. electron-vite's esm-shim
-  // regex-matches `import ... from` anywhere in the main chunk and injects CJS
-  // shims after the last hit; a match here crashes the packaged app on launch.
-  const im = "import";
-  return `${im} { Type } from "@earendil-works/pi-ai";
-${im} type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-
-export default function (pi: ExtensionAPI) {
-  pi.registerTool({
-    name: "rename_task",
-    label: "Rename task",
-    description: "Rename this ctx task. Call once after you understand the request so the Projects sidebar shows a short name instead of the first message.",
-    promptSnippet: "Rename the ctx task sidebar title",
-    promptGuidelines: [
-      "Use rename_task once after you understand the user request. Keep the title under 80 characters and name the work, do not paste the first message.",
-    ],
-    parameters: Type.Object({
-      title: Type.String({ description: "New task title, max 80 chars." }),
-    }),
-    async execute(_toolCallId, params) {
-      const response = await fetch("http://127.0.0.1:${port}/rename", {
-        method: "POST",
-        headers: { authorization: "Bearer ${token}", "content-type": "application/json" },
-        body: JSON.stringify({ title: String(params.title ?? "") }),
-      });
-      const text = await response.text();
-      if (!response.ok) throw new Error(text);
-      return { content: [{ type: "text", text }], details: {} };
-    },
-  });
-}
-`;
 }
 
 function sessionKeyFromState(state: Record<string, unknown>): string | null {

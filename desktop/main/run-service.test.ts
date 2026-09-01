@@ -207,8 +207,8 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.equal(fake.starts[0]?.accessMode, "auto");
   assert.equal(fake.starts[0]?.workspaceMode, "read_write");
   assert.deepEqual(fake.starts[0]?.target, task.runtimeTarget);
-  assert.equal(typeof fake.starts[0]?.onRenameTask, "function");
-  assert.equal(await fake.starts[0]?.onRenameTask?.("  Sidebar buttons  "), "Renamed to Sidebar buttons");
+  assert.equal(typeof fake.starts[0]?.toolSession?.invoke, "function");
+  assert.equal(await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "  Sidebar buttons  " }), "Renamed to Sidebar buttons");
   assert.equal((await projectService.getTask(task.id)).title, "Sidebar buttons");
   assert.equal(fake.prompts[0]?.sessionId, "session-run");
   assert.equal(fake.prompts[0]?.prompt.includes("Accepted ctx claims"), true);
@@ -736,7 +736,7 @@ test("side chat is multi-turn, read-only, role-agnostic, and isolated until expl
   assert.equal(sideAgent.starts[0]?.mode, "implementation");
   assert.equal(sideAgent.starts[0]?.workspaceMode, "read_only");
   assert.equal(sideAgent.starts[0]?.accessMode, "ask");
-  assert.equal(sideAgent.starts[0]?.onRenameTask, undefined);
+  assert.equal(sideAgent.starts[0]?.toolSession, undefined);
   assert.match(sideAgent.prompts[0]?.prompt ?? "", /What approach would you take\?/);
   assert.match(sideAgent.prompts[0]?.prompt ?? "", /consultation\.ts/);
   assert.match(sideAgent.prompts[0]?.system ?? "", /advisory side chat/i);

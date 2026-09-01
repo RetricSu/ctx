@@ -5,6 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import type { AgentRuntimeEvent } from "./agent-runtime.js";
 import { inspectPiInstallation, PiCliService } from "./pi-cli-service.js";
+import { openAgentToolSession } from "./agent-tools.js";
+import { renameTaskTool } from "./agent-tool-commands.js";
 
 test("Pi CLI accepts the minimum version and newer releases", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-version-"));
@@ -105,13 +107,11 @@ test("Pi RPC starts, lists models, streams a prompt, and applies read-only tools
 });
 
 test("generated runtime plugin templates do not embed static import declarations", () => {
-  for (const relative of ["desktop/main/pi-cli-service.ts", "desktop/main/rename-task-bridge.ts"]) {
-    const source = readFileSync(path.join(process.cwd(), relative), "utf8");
-    assert.doesNotMatch(source, /return `[ \t\n]*import\s/);
-  }
+  const source = readFileSync(path.join(process.cwd(), "desktop/main/agent-tool-adapters.ts"), "utf8");
+  assert.doesNotMatch(source, /return `[ \t\n]*import\s/);
 });
 
-test("Pi implementation mode injects a rename_task extension when a rename hook is provided", async () => {
+test("Pi implementation mode injects a rename_task extension when a tool session is provided", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-rename-"));
   const logPath = path.join(root, "requests.jsonl");
   const binaryPath = path.join(root, "fake-pi");
@@ -120,25 +120,30 @@ test("Pi implementation mode injects a rename_task extension when a rename hook 
   const previousLog = process.env.FAKE_PI_LOG;
   process.env.FAKE_PI_LOG = logPath;
   const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const session = await openAgentToolSession({
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main", purpose: "implement", mode: "implementation" },
+    tools: [renameTaskTool(async (title) => `Renamed to ${title.trim()}`)],
+  });
   try {
     await service.start({
       cwd: root,
       mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
-      onRenameTask: async (title) => `Renamed to ${title.trim()}`,
+      toolSession: session,
     });
     const spawnArgs = readLoggedRequests(logPath).find((request) => request.type === "spawn")?.argv as string[] | undefined;
     const extensionIndex = spawnArgs?.indexOf("-e") ?? -1;
     assert.ok(extensionIndex >= 0);
     const extensionPath = spawnArgs?.[extensionIndex + 1];
-    assert.ok(extensionPath);
+    assert.equal(extensionPath, session.adapters.piExtensionPath);
     const source = readFileSync(extensionPath, "utf8");
     assert.match(source, /^import \{ Type \} from "@earendil-works\/pi-ai";/);
     assert.match(source, /rename_task/);
     assert.match(source, /Projects sidebar/);
   } finally {
     await service.stop();
+    await session.close();
     if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
     else process.env.FAKE_PI_LOG = previousLog;
   }

@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
+import { parseRenameTaskInput, renameTaskTool, RENAME_TASK_NAME } from "./agent-tool-commands.js";
+
+const context: ToolContext = {
+  taskId: "task_test",
+  runId: "run_test",
+  agentId: "agent_test",
+  lane: "main",
+  purpose: "implement",
+  mode: "implementation",
+};
+
+function stubTool(overrides: Partial<ToolDefinition> & Pick<ToolDefinition, "name">): ToolDefinition {
+  return {
+    description: overrides.description ?? overrides.name,
+    inputSchema: overrides.inputSchema ?? {
+      type: "object",
+      additionalProperties: false,
+      properties: { title: { type: "string", description: "value" } },
+      required: ["title"],
+    },
+    policy: overrides.policy ?? { risk: "low", approval: "auto" },
+    parse: overrides.parse ?? ((input) => input),
+    execute: overrides.execute ?? (async () => "ok"),
+    ...overrides,
+  };
+}
+
+test("selectTools hides rename_task from side chats and candidate mode", () => {
+  const tool = renameTaskTool(async (title) => title);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), RENAME_TASK_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
+  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
+});
+
+test("parseRenameTaskInput requires a string title", () => {
+  assert.deepEqual(parseRenameTaskInput({ title: "  Hello  " }), { title: "  Hello  " });
+  assert.throws(() => parseRenameTaskInput({}), /title required/);
+  assert.throws(() => parseRenameTaskInput(null), /title required/);
+  assert.throws(() => parseRenameTaskInput({ title: 12 }), /title required/);
+});
+
+test("ToolHost invokes rename_task, rejects bad auth, and ignores a closed session", async () => {
+  const titles: string[] = [];
+  const session = await openAgentToolSession({
+    context,
+    tools: [renameTaskTool(async (title) => {
+      titles.push(title);
+      return `Renamed to ${title.trim()}`;
+    })],
+  });
+  try {
+    assert.equal(await session.invoke("rename_task", { title: "  Sidebar buttons  " }), "Renamed to Sidebar buttons");
+    const allowed = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "rename_task", arguments: { title: "Via HTTP" } }),
+    });
+    assert.equal(allowed.status, 200);
+    assert.equal(await allowed.text(), "Renamed to Via HTTP");
+    const denied = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: "Bearer wrong", "content-type": "application/json" },
+      body: JSON.stringify({ name: "rename_task", arguments: { title: "Nope" } }),
+    });
+    assert.equal(denied.status, 404);
+    const missing = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "rename_task", arguments: {} }),
+    });
+    assert.equal(missing.status, 400);
+    assert.match(await missing.text(), /title required/);
+    assert.deepEqual(titles, ["  Sidebar buttons  ", "Via HTTP"]);
+  } finally {
+    await session.close();
+  }
+  await assert.rejects(session.invoke("rename_task", { title: "Too late" }), /no longer active/);
+});
+
+test("ToolHost replays the same toolCallId and optional once policy", async () => {
+  let calls = 0;
+  const session = await openAgentToolSession({
+    context,
+    tools: [
+      renameTaskTool(async (title) => {
+        calls += 1;
+        return `Renamed to ${title.trim()}-${calls}`;
+      }),
+      stubTool({
+        name: "once_tool",
+        policy: { risk: "low", approval: "auto", once: true },
+        parse: () => ({}),
+        execute: async () => {
+          calls += 1;
+          return `once-${calls}`;
+        },
+      }),
+    ],
+  });
+  try {
+    assert.equal(await session.invoke("rename_task", { title: "A" }, "call-1"), "Renamed to A-1");
+    assert.equal(await session.invoke("rename_task", { title: "B" }, "call-1"), "Renamed to A-1");
+    assert.equal(await session.invoke("rename_task", { title: "C" }, "call-2"), "Renamed to C-2");
+    assert.equal(await session.invoke("once_tool", {}), "once-3");
+    assert.equal(await session.invoke("once_tool", {}), "once-3");
+  } finally {
+    await session.close();
+  }
+});
+
+test("adapters split Codex MCP servers by approval and keep import out of templates", async () => {
+  const session = await openAgentToolSession({
+    context,
+    tools: [
+      renameTaskTool(async (title) => title),
+      stubTool({
+        name: "create_agent",
+        description: "Create an Agent after human approval.",
+        policy: { risk: "high", approval: "human" },
+      }),
+    ],
+  });
+  try {
+    assert.deepEqual(session.adapters.mcpServers.map((server) => [server.name, server.approvalMode]), [
+      ["ctx_tools", "approve"],
+      ["ctx_tools_ask", "review"],
+    ]);
+    assert.equal(session.adapters.opencodePermissions.rename_task, "allow");
+    assert.equal(session.adapters.opencodePermissions.create_agent, undefined);
+    const autoMcp = readFileSync(session.adapters.mcpServers[0]?.path ?? "", "utf8");
+    const askMcp = readFileSync(session.adapters.mcpServers[1]?.path ?? "", "utf8");
+    assert.match(autoMcp, /rename_task/);
+    assert.doesNotMatch(autoMcp, /create_agent/);
+    assert.match(askMcp, /create_agent/);
+    assert.doesNotMatch(askMcp, /rename_task/);
+    const opencode = readFileSync(path.join(session.adapters.opencodePluginDir, "tools", "rename_task.js"), "utf8");
+    assert.match(opencode, /Projects sidebar/);
+    assert.match(opencode, /\/invoke/);
+    const pi = readFileSync(session.adapters.piExtensionPath, "utf8");
+    assert.match(pi, /^import \{ Type \} from "@earendil-works\/pi-ai";/);
+    assert.match(pi, /rename_task/);
+    const dsh = readFileSync(session.adapters.dshPatchPath, "utf8");
+    assert.match(dsh, /id: ctx-tools/);
+  } finally {
+    await session.close();
+  }
+});
+
+test("human-approval tools fail closed unless approve returns true", async () => {
+  let executed = 0;
+  const requests: string[] = [];
+  const human = stubTool({
+    name: "create_agent",
+    policy: { risk: "high", approval: "human" },
+    parse: (input) => input,
+    execute: async () => {
+      executed += 1;
+      return "created";
+    },
+  });
+  const blocked = await openAgentToolSession({ context, tools: [human] });
+  try {
+    await assert.rejects(blocked.invoke("create_agent", { name: "Scout" }), /requires human approval/);
+    const denied = await fetch(`http://127.0.0.1:${blocked.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${blocked.loopback.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "create_agent", arguments: { name: "Scout" } }),
+    });
+    assert.equal(denied.status, 400);
+    assert.match(await denied.text(), /requires human approval/);
+    assert.equal(executed, 0);
+  } finally {
+    await blocked.close();
+  }
+
+  const allowed = await openAgentToolSession({
+    context,
+    tools: [human],
+    approve: async (request) => {
+      requests.push(request.name);
+      return request.risk === "high";
+    },
+  });
+  try {
+    assert.equal(await allowed.invoke("create_agent", { name: "Scout" }), "created");
+    assert.deepEqual(requests, ["create_agent"]);
+    assert.equal(executed, 1);
+  } finally {
+    await allowed.close();
+  }
+});
+
+test("adapters render boolean and enum parameters", async () => {
+  const session = await openAgentToolSession({
+    context,
+    tools: [stubTool({
+      name: "draft_agent",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          name: { type: "string", description: "Agent name" },
+          role: { type: "string", enum: ["generalist", "builder"], description: "Role" },
+          isolated: { type: "boolean", description: "Isolated worktree" },
+        },
+        required: ["name"],
+      },
+    })],
+  });
+  try {
+    const pi = readFileSync(session.adapters.piExtensionPath, "utf8");
+    assert.match(pi, /Type\.Boolean/);
+    assert.match(pi, /Type\.Union/);
+    assert.match(pi, /Type\.Literal\("generalist"\)/);
+    const opencode = readFileSync(path.join(session.adapters.opencodePluginDir, "tools", "draft_agent.js"), "utf8");
+    assert.match(opencode, /"type":"boolean"/);
+    assert.match(opencode, /"enum":\["generalist","builder"\]/);
+  } finally {
+    await session.close();
+  }
+});
+
+test("generated runtime plugin templates do not embed static import declarations", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop/main/agent-tool-adapters.ts"), "utf8");
+  assert.doesNotMatch(source, /return `[ \t\n]*import\s/);
+});

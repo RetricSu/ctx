@@ -24,7 +24,8 @@ import {
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
 import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
-import { startRenameTaskBridge, type RenameTaskBridge } from "./rename-task-bridge.js";
+import { runtimeToolAdapters } from "./agent-tools.js";
+import type { AgentToolMcpServer } from "./agent-tool-adapters.js";
 
 const execFileAsync = promisify(execFile);
 export const MINIMUM_CODEX_VERSION = "0.149.0";
@@ -108,7 +109,6 @@ export class CodexCliService implements AgentRuntimeService {
   private profileConfig: Record<string, unknown> = {};
   private stopping = false;
   private _status: AgentRuntimeStatus = "stopped";
-  private renameBridge: RenameTaskBridge | null = null;
 
   constructor(options: CodexCliServiceOptions = {}) {
     this.binaryPath = options.binaryPath ?? "codex";
@@ -140,9 +140,6 @@ export class CodexCliService implements AgentRuntimeService {
     this.profileConfig = await readCodexProfileConfig(options.target.profileId);
     this.startOptions = options;
     this.stopping = false;
-    if (options.onRenameTask && options.mode !== "candidate") {
-      this.renameBridge = await startRenameTaskBridge(options.onRenameTask);
-    }
     this.setStatus("starting");
     const child = spawn(inspection.binaryPath, ["app-server", "--listen", "stdio://"], {
       cwd: options.cwd,
@@ -179,7 +176,7 @@ export class CodexCliService implements AgentRuntimeService {
 
   async createSession(title: string): Promise<string> {
     const options = this.requireStartOptions();
-    const config = mergeTargetConfig(this.profileConfig, options.target, this.renameBridge?.mcpPath);
+    const config = mergeTargetConfig(this.profileConfig, options.target, mcpServersFor(options));
     const access = codexAccess(options);
     const model = options.target.model;
     const result = await this.request("thread/start", {
@@ -200,7 +197,7 @@ export class CodexCliService implements AgentRuntimeService {
 
   async resumeSession(sessionId: string): Promise<void> {
     const options = this.requireStartOptions();
-    const config = mergeTargetConfig(this.profileConfig, options.target, this.renameBridge?.mcpPath);
+    const config = mergeTargetConfig(this.profileConfig, options.target, mcpServersFor(options));
     const access = codexAccess(options);
     const model = options.target.model;
     await this.request("thread/resume", {
@@ -370,9 +367,6 @@ export class CodexCliService implements AgentRuntimeService {
     this.activeTurns.clear();
     this.approvals.clear();
     this.questions.clear();
-    const renameBridge = this.renameBridge;
-    this.renameBridge = null;
-    if (renameBridge) await renameBridge.close();
     if (child && child.exitCode === null && child.signalCode === null) {
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
       child.kill("SIGTERM");
@@ -604,9 +598,6 @@ export class CodexCliService implements AgentRuntimeService {
     this.activeTurns.clear();
     this.approvals.clear();
     this.questions.clear();
-    const renameBridge = this.renameBridge;
-    this.renameBridge = null;
-    if (renameBridge) void renameBridge.close();
     this.emit({ kind: "server", status: "crashed", detail: full });
   }
 
@@ -726,29 +717,37 @@ async function readCodexProfileConfig(profileId: string | null): Promise<Record<
   return jsonSafeRecord(parsed);
 }
 
-function mergeTargetConfig(config: Record<string, unknown>, target: RuntimeTarget, renameMcpPath?: string | null): Record<string, unknown> {
+function mcpServersFor(options: AgentRuntimeStartOptions): AgentToolMcpServer[] {
+  return runtimeToolAdapters(options)?.mcpServers ?? [];
+}
+
+function mergeTargetConfig(config: Record<string, unknown>, target: RuntimeTarget, mcpServers: AgentToolMcpServer[] = []): Record<string, unknown> {
   const merged: Record<string, unknown> = {
     ...config,
     ...(target.model ? { model: target.model.modelId } : {}),
     ...(target.model?.providerId ? { model_provider: target.model.providerId } : {}),
     ...(target.reasoningEffort ? { model_reasoning_effort: target.reasoningEffort } : {}),
   };
-  if (!renameMcpPath) return merged;
+  if (mcpServers.length === 0) return merged;
   const existing = isRecord(merged.mcp_servers) ? merged.mcp_servers : {};
-  merged.mcp_servers = {
-    ...existing,
+  const injected: Record<string, unknown> = {};
+  for (const server of mcpServers) {
     // Electron's process.execPath is the GUI binary. Without this, Codex
-    // spawning the rename MCP on thread/start would open another Ctx window.
-    // Default MCP approval is Auto, which sends rename_task through Codex
-    // auto-review. That reviewer model is often missing on third-party
-    // providers and fails closed as "unacceptable risk".
-    ctx_rename: {
+    // spawning the MCP on thread/start would open another Ctx window.
+    // Auto-approved servers skip Codex auto-review, which often fails closed
+    // on third-party providers as "unacceptable risk".
+    injected[server.name] = {
       command: process.execPath,
-      args: [renameMcpPath],
+      args: [server.path],
       env: { ELECTRON_RUN_AS_NODE: "1" },
-      default_tools_approval_mode: "approve",
-    },
-  };
+      // Auto servers skip Codex auto-review, which often fails closed on
+      // third-party providers. Ask servers must not inherit "approve":
+      // ToolHost is the human-approval authority, and Codex's prompt-mode
+      // value is not yet verified on a real app-server.
+      ...(server.approvalMode === "approve" ? { default_tools_approval_mode: "approve" } : {}),
+    };
+  }
+  merged.mcp_servers = { ...existing, ...injected };
   return merged;
 }
 

@@ -11,6 +11,8 @@ import { AgentService, type PreparedAgentRun } from "./agent-service.js";
 import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-builder.js";
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
+import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
+import { renameTaskTool } from "./agent-tool-commands.js";
 import type {
   AgentRun,
   AgentStepDefinition,
@@ -69,6 +71,7 @@ interface ActiveRun {
   sendingFollowup: boolean;
   handoffSummary: HandoffSummaryRequest | null;
   suppressTextCapture: boolean;
+  toolSession: AgentToolSession | null;
 }
 
 interface HandoffSummaryRequest {
@@ -288,6 +291,7 @@ export class TaskRunService {
       sendingFollowup: false,
       handoffSummary: null,
       suppressTextCapture: false,
+      toolSession: null,
     };
     this.listenToService(resumed);
     this.setActive(resumed);
@@ -846,6 +850,7 @@ export class TaskRunService {
     if (active.sessionId) await active.service.abort(active.sessionId).catch(() => false);
     await active.service.stop();
     active.unsubscribe();
+    await this.closeToolSession(active);
     this.clearActive(active);
     await this.workflowService.updateAgentRun(active.runId, {
       status: "stopped",
@@ -869,6 +874,7 @@ export class TaskRunService {
       const park = await this.isParkedDeliverySession(active);
       await active.service.stop().catch(() => undefined);
       active.unsubscribe();
+      await this.closeToolSession(active);
       this.clearActive(active);
       if (active.lane === "side") {
         await this.workflowService.updateAgentRun(active.runId, {
@@ -932,18 +938,20 @@ export class TaskRunService {
       sendingFollowup: false,
       handoffSummary: null,
       suppressTextCapture: false,
+      toolSession: null,
     };
     this.listenToService(active);
     this.setActive(active);
     try {
       await this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null });
+      await this.attachToolSession(active);
       await service.start({
         cwd: prepared.task.worktreePath,
         mode: run.purpose === "review" ? "review" : run.purpose === "test" ? "test" : "implementation",
         accessMode: run.effectiveAccessMode,
         workspaceMode: run.lane === "side" ? "read_only" : run.agent.workspaceMode,
         target: run.runtimeTarget,
-        ...(run.lane === "side" ? {} : { onRenameTask: (title: string) => this.renameActiveTask(active, title) }),
+        ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
       const sessionId = await service.createSession(prepared.task.title.split(/\r?\n/, 1)[0]?.slice(0, 120) || "ctx task");
       active.sessionId = sessionId;
@@ -1241,6 +1249,7 @@ export class TaskRunService {
     await this.drainPendingFollowups(active);
     await active.service.stop().catch(() => undefined);
     active.unsubscribe();
+    await this.closeToolSession(active);
     this.clearActive(active);
   }
 
@@ -1767,6 +1776,7 @@ export class TaskRunService {
       sendingFollowup: false,
       handoffSummary: null,
       suppressTextCapture: false,
+      toolSession: null,
     };
     this.listenToService(active);
     this.setActive(active);
@@ -1775,13 +1785,14 @@ export class TaskRunService {
     let firstDelivered = false;
     try {
       await this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null });
+      await this.attachToolSession(active);
       await service.start({
         cwd: prepared.task.worktreePath,
         mode: run.purpose === "review" ? "review" : run.purpose === "test" ? "test" : "implementation",
         accessMode: run.effectiveAccessMode,
         workspaceMode: run.lane === "side" ? "read_only" : run.agent.workspaceMode,
         target: run.runtimeTarget,
-        ...(run.lane === "side" ? {} : { onRenameTask: (title: string) => this.renameActiveTask(active, title) }),
+        ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
       if (service.resumeSession) await service.resumeSession(conversation.sessionId);
       active.sessionId = conversation.sessionId;
@@ -1850,6 +1861,7 @@ export class TaskRunService {
       });
       await service.stop().catch(() => undefined);
       active.unsubscribe();
+      await this.closeToolSession(active);
       this.clearActive(active);
       throw new ResumeConversationFailedError(undelivered, { cause: error });
     }
@@ -1917,6 +1929,37 @@ export class TaskRunService {
     } catch {
       return false;
     }
+  }
+
+  private async attachToolSession(active: ActiveRun): Promise<void> {
+    if (active.lane === "side") return;
+    const context: ToolContext = {
+      taskId: active.taskId,
+      runId: active.runId,
+      agentId: active.agentId,
+      lane: active.lane,
+      purpose: active.purpose,
+      mode: active.purpose === "review" ? "review" : active.purpose === "test" ? "test" : "implementation",
+    };
+    const tools = selectTools([
+      renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
+    ], context);
+    if (tools.length === 0) return;
+    active.toolSession = await openAgentToolSession({ context, tools });
+  }
+
+  private async closeToolSession(active: ActiveRun): Promise<void> {
+    const session = active.toolSession;
+    active.toolSession = null;
+    if (session) await session.close().catch(() => undefined);
+  }
+
+  private async executeRenameTask(context: ToolContext, title: string): Promise<string> {
+    const active = this.activeRuns.get(context.taskId);
+    if (!active || active.runId !== context.runId || !this.isCurrentActive(active)) {
+      throw new Error("Task is no longer active.");
+    }
+    return this.renameActiveTask(active, title);
   }
 
   private async renameActiveTask(active: ActiveRun, title: string): Promise<string> {

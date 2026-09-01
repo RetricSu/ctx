@@ -19,7 +19,7 @@ import {
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
 import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
-import { startRenameTaskBridge, type RenameTaskBridge } from "./rename-task-bridge.js";
+import { runtimeToolAdapters } from "./agent-tools.js";
 
 const execFileAsync = promisify(execFile);
 export const MINIMUM_DSH_VERSION = "0.1.1-rc.2";
@@ -173,7 +173,6 @@ export class DshWebService implements AgentRuntimeService {
   private child: ChildProcessWithoutNullStreams | null = null;
   private client: DshHostClientPort | null = null;
   private startOptions: AgentRuntimeStartOptions | null = null;
-  private renameBridge: RenameTaskBridge | null = null;
   private readonly knownSessions = new Set<string>();
   private activeSessionId: string | null = null;
   private readonly systemPromptBySession = new Map<string, string>();
@@ -235,12 +234,10 @@ export class DshWebService implements AgentRuntimeService {
     this.setStatus("starting");
 
     try {
-      if (options.onRenameTask && options.mode !== "candidate") {
-        this.renameBridge = await startRenameTaskBridge(options.onRenameTask);
-      }
+      const adapters = runtimeToolAdapters(options);
       const args = [
         "--profile", "web",
-        ...(this.renameBridge ? ["--patch", this.renameBridge.dshPatchPath] : []),
+        ...(adapters ? ["--patch", adapters.dshPatchPath] : []),
         "--no-open", "--port", "0",
       ];
       const child = this.dependencies.spawnHost(inspection.binaryPath, args, { cwd: options.cwd, env: processEnv });
@@ -456,9 +453,6 @@ export class DshWebService implements AgentRuntimeService {
     this.client?.close();
     await this.terminateChild();
     this.cleanupState();
-    const renameBridge = this.renameBridge;
-    this.renameBridge = null;
-    if (renameBridge) await renameBridge.close();
     this.setStatus("stopped");
   }
 
@@ -761,9 +755,6 @@ export class DshWebService implements AgentRuntimeService {
     this.client?.close();
     await this.terminateChild();
     this.cleanupState();
-    const renameBridge = this.renameBridge;
-    this.renameBridge = null;
-    if (renameBridge) await renameBridge.close();
   }
 
   private cleanupState(): void {
