@@ -370,14 +370,23 @@ test("restart composer placeholder reflects whether the conversation can resume"
   assert.match(runtimePickerSource, /switchHint/);
 });
 
-test("switching runtime in an existing task chat shows a handoff notice and timeline status", () => {
-  assert.match(appSource, /Next message starts a new \$\{runtimeDisplayName\(effectiveRuntimeTarget\.runtimeId\)\} session with a handoff brief from/);
+test("switching runtime in an existing task chat shows a quiet pending hint and a brief viewer after send", () => {
+  assert.match(appSource, /\$\{runtimeDisplayName\(conversationRuntimeId\)\} → \$\{runtimeDisplayName\(effectiveRuntimeTarget\.runtimeId\)\} on next send/);
   assert.match(appSource, /runtimeHandoffNotice=\{runtimeHandoffNotice\}/);
   assert.match(appSource, /isVisibleRuntimeSwitchStatus/);
-  assert.match(appSource, /Send to start a new \$\{runtimeDisplayName\(taskRuntimeTarget\(task\)\?\.runtimeId\)\} session with a handoff brief/);
+  assert.match(appSource, /isCompletedRuntimeSwitchStatus/);
+  assert.match(appSource, /Send to continue on \$\{runtimeDisplayName\(taskRuntimeTarget\(task\)\?\.runtimeId\)\}/);
+  assert.match(appSource, /<RuntimeSwitchNotice/);
+  assert.match(appSource, /lastSwitchNoticeId/);
+  assert.match(appSource, /runtimeSwitchBrief/);
+  assert.match(appSource, /Continue this task after switching Agent runtimes/);
+  assert.match(conversationSource, /View brief/);
   assert.match(composerSource, /runtimeHandoffNotice/);
   assert.match(composerSource, /composer-handoff-notice/);
+  assert.doesNotMatch(composerSource, /ArrowRightLeft/);
   assert.match(appStyles, /\.composer-handoff-notice/);
+  assert.match(appStyles, /\.runtime-switch-notice/);
+  assert.doesNotMatch(appSource, /The next message starts a new session with a handoff brief/);
 });
 
 test("in-progress messages animate the text without a separate dot indicator", () => {

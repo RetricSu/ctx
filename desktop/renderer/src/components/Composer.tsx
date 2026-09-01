@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowRightLeft, ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square, X } from "lucide-react";
 import type {
   AgentDefinition,
   RuntimeInventory,
@@ -100,10 +100,7 @@ export function Composer(props: ComposerProps): ReactElement {
       </div>
       <div className="composer-card">
         {props.runtimeHandoffNotice ? (
-          <div className="composer-handoff-notice" role="status">
-            <ArrowRightLeft size={15} />
-            <span>{props.runtimeHandoffNotice}</span>
-          </div>
+          <p className="composer-handoff-notice" role="status">{props.runtimeHandoffNotice}</p>
         ) : null}
         {props.imageAttachments.length > 0 ? (
           <div className="composer-attachments" aria-label="Image attachments">

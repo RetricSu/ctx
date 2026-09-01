@@ -1103,7 +1103,7 @@ test("TaskRunService refuses a runtime switch mid-turn, then hands off the live 
   });
   assert.equal(switched.runtimeTarget?.runtimeId, "pi");
   assert.equal(previous.stopped, false);
-  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Switched from OpenCode to Pi")));
+  assert.equal(runEvents.some((event) => JSON.stringify(event).includes("Switched from OpenCode to Pi")), false);
 
   previous.promptHook = async (sessionId, prompt) => {
     if (!prompt.includes("handing this task off")) return;
@@ -1118,6 +1118,8 @@ test("TaskRunService refuses a runtime switch mid-turn, then hands off the live 
   assert.equal(next.sessions.length, 1);
   assert.match(next.prompts[0]?.prompt ?? "", /Keep the layered cache; skip the rewrite/);
   assert.match(next.prompts[0]?.prompt ?? "", /Continue on Pi/);
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Switched from OpenCode to Pi")));
+  assert.equal(runEvents.some((event) => JSON.stringify(event).includes("The next message starts a new session")), false);
 });
 
 test("TaskRunService keeps the live session when the runtime switch is reverted before send", async () => {

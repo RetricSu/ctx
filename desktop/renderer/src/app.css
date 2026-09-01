@@ -2688,23 +2688,15 @@ button.project-row {
 }
 
 .composer-handoff-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 12px 12px 0;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
-  border-radius: 10px;
-  background: var(--surface-subtle);
-  color: var(--text-primary);
-  font-size: 12px;
-  line-height: 1.45;
+  margin: 12px 20px 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
 }
 
-.composer-handoff-notice svg {
-  flex: 0 0 auto;
-  margin-top: 1px;
-  color: var(--text-muted);
+.composer-card:has(.composer-handoff-notice) textarea {
+  padding-top: 10px;
 }
 
 .composer-attachment {
@@ -3261,6 +3253,47 @@ button.project-row {
   min-width: 0;
   align-items: flex-start;
   gap: 11px;
+}
+
+.runtime-switch-notice {
+  display: grid;
+  gap: 6px;
+  max-width: 70ch;
+  margin: 4px 0 10px 37px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.runtime-switch-notice > p {
+  margin: 0;
+}
+
+.runtime-switch-notice summary {
+  cursor: pointer;
+  width: fit-content;
+  color: color-mix(in srgb, var(--text-muted) 72%, var(--text-primary));
+  font-size: 11px;
+  font-weight: 520;
+}
+
+.runtime-switch-notice summary:hover {
+  color: var(--text-primary);
+}
+
+.runtime-switch-notice .runtime-switch-brief {
+  max-height: 240px;
+  margin: 8px 0 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .thread-message.role-user {
