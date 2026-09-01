@@ -47,7 +47,7 @@ import {
   type TaskStatus,
   taskOccupiesPrimaryCheckout,
 } from "../shared/ipc.js";
-import { initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
+import { deleteClaimObject, initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
 import type { ContextClaim } from "../../src/types.js";
 import {
   acceptCandidateAsClaim,
@@ -1334,6 +1334,28 @@ export class ProjectService {
     }
 
     upsertClaimObject(repo.repoRoot, contextClaimFromDraft(draft), previousId);
+    await this.refreshRepository(repoId);
+    return this.getProjectContext(repoId);
+  }
+
+  async deleteProjectClaim(
+    repoId: string,
+    claimId: string,
+    expectedFileHash: string,
+  ): Promise<ProjectContextSnapshot> {
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    assertProjectContextIdle(state, repoId);
+
+    const current = inspectProject(repo.repoRoot).claims.find((loaded) => loaded.claim.id === claimId);
+    if (!current) throw new Error(`Claim no longer exists: ${claimId}`);
+    const currentHash = hashFile(current.file_path);
+    if (currentHash !== expectedFileHash) {
+      throw new Error("This claim changed on disk. Reload Context before deleting it.");
+    }
+
+    deleteClaimObject(repo.repoRoot, claimId);
     await this.refreshRepository(repoId);
     return this.getProjectContext(repoId);
   }

@@ -496,7 +496,9 @@ test("project context opens as a titlebar card with list-first claim management"
   assert.doesNotMatch(appSource, /aria-label="Refresh project"/);
   assert.doesNotMatch(appSource, /aria-label="Find action"/);
   assert.match(appSource, /api\.saveProjectClaim/);
+  assert.match(appSource, /api\.deleteProjectClaim/);
   assert.match(appSource, /api\.verifyProjectClaim/);
+  assert.match(contextSource, /Delete claim/);
   assert.match(contextSource, /className="context-control"/);
   assert.match(contextSource, /Needs review/);
   assert.match(contextSource, /ContextList/);

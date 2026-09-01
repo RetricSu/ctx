@@ -121,6 +121,7 @@ upstream claim itself changes meaning, dependents require verification.
 
 - `ctx init` creates `.ctx/`, including an empty verification lock and `.ctx/agent/SKILL.md`.
 - `ctx add <claim.json>` copies a claim into `.ctx/claims/`.
+- `ctx delete <claim-id>` removes a claim file and its lock entry.
 - `ctx check` validates the graph and reports unresolved impacts.
 - `ctx check --ci` exits 2 when blocking impacts remain; structural errors exit 1.
 - `ctx impact` compares the repository with `.ctx/lock.json`.
@@ -142,6 +143,6 @@ The repository's `ci` script builds the CLI, runs all tests, and then executes
 `ctx check --ci`. In an external repository, invoke the installed CLI directly.
 
 CI enforces resolution, not claim-text churn. An affected claim can remain
-unchanged and be reverified, be edited and verified, or leave the active
-lifecycle. Git remains the review and history mechanism for claim and lock-file
-changes.
+unchanged and be reverified, be edited and verified, leave the active
+lifecycle, or be deleted. Git remains the review and history mechanism for
+claim and lock-file changes.

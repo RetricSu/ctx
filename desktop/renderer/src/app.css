@@ -4839,7 +4839,9 @@ button.home-warning:hover {
 .claim-edge { grid-template-columns: 90px minmax(0, 1fr); }
 .claim-edge strong { overflow: hidden; font-family: var(--font-mono); font-size: 11px; font-weight: 540; text-overflow: ellipsis; white-space: nowrap; }
 .claim-cause { display: flex; align-items: flex-start; gap: 6px; border-radius: 8px; padding: 7px 8px; background: var(--warning-soft); color: #92511f !important; font-size: 11px; }
-.context-inspector-actions { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
+.context-inspector-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
+.context-inspector-actions .claim-delete-control { margin-right: auto; }
+.claim-delete-confirm { display: inline-flex; align-items: center; gap: 8px; }
 .context-inspector-actions button,
 .claim-editor-collection > button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .claim-file { display: block; margin-top: 12px; overflow-wrap: anywhere; }

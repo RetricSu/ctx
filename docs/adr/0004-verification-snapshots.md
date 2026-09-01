@@ -21,4 +21,6 @@ silently drifted.
 A downgrade from `blocking` to `advisory`, or a change out of the active
 lifecycle, remains subject to the last verified policy until that change is
 explicitly verified. Deleting a claim while its lock entry remains produces a
-`claim_missing` impact under that same policy.
+`claim_missing` impact under that same policy. An explicit delete removes the
+claim file and its lock entry together, so the graph forgets the claim instead
+of reporting `claim_missing`.

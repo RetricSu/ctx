@@ -21,6 +21,7 @@ import type {
   ContextGraphNode,
   ProjectContextSnapshot,
   SaveProjectClaimInput,
+  DeleteProjectClaimInput,
 } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 
@@ -35,6 +36,7 @@ interface ContextWorkspaceProps {
   needsAttention: boolean;
   onReload(): void;
   onSave(input: SaveProjectClaimInput): Promise<void>;
+  onDelete(input: DeleteProjectClaimInput): Promise<void>;
   onVerify(claimId: string): Promise<void>;
 }
 
@@ -133,6 +135,21 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
     setDraft(null);
     setPane("detail");
   };
+  const remove = async () => {
+    if (!selected || !props.snapshot) return;
+    try {
+      await props.onDelete({
+        repoId: props.snapshot.repoId,
+        claimId: selected.id,
+        expectedFileHash: selected.fileHash,
+      });
+    } catch {
+      return;
+    }
+    setSelectedId(null);
+    setDraft(null);
+    setPane("list");
+  };
 
   return (
     <details
@@ -198,6 +215,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
               onChange={setDraft}
               onCancel={cancelEdit}
               onSave={() => void save()}
+              {...(!props.readOnly && selected ? { onDelete: () => void remove() } : {})}
             />
           </div>
         ) : selected ? (
@@ -208,6 +226,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
               busy={props.busy}
               readOnly={props.readOnly}
               onEdit={beginEdit}
+              onDelete={() => void remove()}
               onVerify={() => { void props.onVerify(selected.id).catch(() => undefined); }}
             />
           </div>
@@ -475,6 +494,7 @@ function ClaimInspector(props: {
   busy: boolean;
   readOnly: boolean;
   onEdit(): void;
+  onDelete(): void;
   onVerify(): void;
 }): ReactElement {
   const node = props.node;
@@ -509,6 +529,7 @@ function ClaimInspector(props: {
         </section>
       ) : null}
       <div className="context-inspector-actions">
+        {!props.readOnly ? <ClaimDeleteControl busy={props.busy} onDelete={props.onDelete} /> : null}
         <button className="button-secondary" type="button" onClick={props.onEdit} disabled={props.readOnly || props.busy}>Edit</button>
         {node.health === "impacted" ? <button className="button-primary" type="button" onClick={props.onVerify} disabled={props.readOnly || props.busy}>Verify reviewed claim</button> : null}
       </div>
@@ -524,6 +545,7 @@ function ClaimEditor(props: {
   onChange(draft: ContextClaimDraft): void;
   onCancel(): void;
   onSave(): void;
+  onDelete?(): void;
 }): ReactElement {
   const update = <K extends keyof ContextClaimDraft>(key: K, value: ContextClaimDraft[K]) => props.onChange({ ...props.draft, [key]: value });
   return (
@@ -570,8 +592,24 @@ function ClaimEditor(props: {
           </div>
         ))}
       </EditorCollection>
-      <div className="context-inspector-actions"><button className="button-secondary" type="button" onClick={props.onCancel}>Cancel</button><button className="button-primary" type="submit" disabled={props.busy}>Save claim</button></div>
+      <div className="context-inspector-actions">{props.onDelete ? <ClaimDeleteControl busy={props.busy} onDelete={props.onDelete} /> : null}<button className="button-secondary" type="button" onClick={props.onCancel}>Cancel</button><button className="button-primary" type="submit" disabled={props.busy}>Save claim</button></div>
     </form>
+  );
+}
+
+function ClaimDeleteControl(props: { busy: boolean; onDelete(): void }): ReactElement {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <span className="claim-delete-control">
+      {confirming ? (
+        <span className="claim-delete-confirm">
+          <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={props.onDelete}>Delete claim</button>
+          <button className="button-quiet" type="button" disabled={props.busy} onClick={() => setConfirming(false)}>Keep</button>
+        </span>
+      ) : (
+        <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={() => setConfirming(true)}>Delete</button>
+      )}
+    </span>
   );
 }
 

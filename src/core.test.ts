@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   agentSkillPath,
   changedFileImpacts,
+  deleteClaimObject,
   initializeProject,
   inspectProject,
   relevantClaims,
@@ -165,6 +166,52 @@ test("deleting a verified blocking claim leaves a blocking missing-claim impact"
   assert.equal(state.impacts[0]?.claim_id, "a");
   assert.equal(state.impacts[0]?.policy, "blocking");
   assert.ok(state.impacts[0]?.causes.some((cause) => cause.reason === "claim_missing"));
+});
+
+test("deleteClaimObject removes the claim and lock entry without leaving claim_missing", () => {
+  const repo = fixtureRepo();
+  writeFile(repo, "a.md", "evidence\n");
+  writeFile(repo, "b.md", "evidence\n");
+  initializeProject(repo);
+  writeClaim(repo, claim("keep", "a.md"));
+  writeClaim(repo, claim("drop", "b.md"));
+  verifyClaims(repo, ["keep", "drop"]);
+
+  deleteClaimObject(repo, "drop");
+  const state = inspectProject(repo);
+  assert.equal(state.claims.some((loaded) => loaded.claim.id === "drop"), false);
+  assert.equal(fs.existsSync(path.join(repo, ".ctx", "claims", "drop.json")), false);
+  assert.equal(state.impacts.some((impact) => impact.claim_id === "drop"), false);
+  assert.equal(state.claims.map((loaded) => loaded.claim.id).join(","), "keep");
+  const lock = JSON.parse(fs.readFileSync(path.join(repo, ".ctx", "lock.json"), "utf8")) as { claims: Record<string, unknown> };
+  assert.deepEqual(Object.keys(lock.claims), ["keep"]);
+});
+
+test("deleteClaimObject can remove a claim whose anchors are missing", () => {
+  const repo = fixtureRepo();
+  initializeProject(repo);
+  writeClaim(repo, claim("broken", ".ctx/meetings/project-kickoff-2026"));
+
+  deleteClaimObject(repo, "broken");
+  const state = inspectProject(repo);
+  assert.equal(state.claims.length, 0);
+  assert.equal(state.diagnostics.filter((diagnostic) => diagnostic.level === "error").length, 0);
+  assert.throws(() => deleteClaimObject(repo, "broken"), /Claim no longer exists/);
+});
+
+test("deleteClaimObject refuses claims that other claims still reference", () => {
+  const repo = fixtureRepo();
+  writeFile(repo, "a.md", "a\n");
+  writeFile(repo, "b.md", "b\n");
+  initializeProject(repo);
+  writeClaim(repo, claim("base", "a.md"));
+  writeClaim(repo, claim("derived", "b.md", [{ type: "depends_on", target: "base" }]));
+
+  assert.throws(
+    () => deleteClaimObject(repo, "base"),
+    /still reference base/,
+  );
+  assert.equal(fs.existsSync(path.join(repo, ".ctx", "claims", "base.json")), true);
 });
 
 test("dependency taint clears after unchanged semantics and persists after semantic changes", () => {
