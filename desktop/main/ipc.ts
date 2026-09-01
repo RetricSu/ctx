@@ -13,7 +13,7 @@ import {
   type CompleteProjectMemoryInterviewInput,
   type GenerateCandidatesInput,
   type CreateHandoffTaskInput,
-  type StartSideReviewInput,
+  type StartSideChatInput,
   type ImageAttachmentInput,
   type InspectUsageInput,
   type SetUsageCredentialInput,
@@ -274,9 +274,15 @@ export function registerDesktopIpc(
     return runService.startWorkflow(assertStartWorkflowInput(input));
   });
 
-  ipcMain.handle(DESKTOP_IPC.startSideReview, async (event, input: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.startSideChat, async (event, input: unknown) => {
     assertTrustedSender(event);
-    return runService.startSideReview(assertStartSideReviewInput(input));
+    return runService.startSideChat(assertStartSideChatInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.finishSideChat, async (event, runId: unknown) => {
+    assertTrustedSender(event);
+    assertString(runId, "runId");
+    return runService.finishSideChat(runId);
   });
 
   ipcMain.handle(DESKTOP_IPC.createHandoffTask, async (event, input: unknown) => {
@@ -683,17 +689,17 @@ function assertStartWorkflowInput(value: unknown): StartWorkflowInput {
   return { taskId: input.taskId, workflowId: input.workflowId };
 }
 
-function assertStartSideReviewInput(value: unknown): StartSideReviewInput {
-  const input = assertObject(value, "Side review input", ["taskId", "agentId", "question", "runtimeOverride"]);
+function assertStartSideChatInput(value: unknown): StartSideChatInput {
+  const input = assertObject(value, "Side chat input", ["taskId", "agentId", "message", "runtimeOverride"]);
   assertString(input.taskId, "taskId");
   assertString(input.agentId, "agentId");
-  if (typeof input.question !== "string" || input.question.trim() === "" || input.question.length > 4_000) {
-    throw new Error("question must be text no longer than 4,000 characters.");
+  if (typeof input.message !== "string" || input.message.trim() === "" || input.message.length > 4_000) {
+    throw new Error("message must be text no longer than 4,000 characters.");
   }
   return {
     taskId: input.taskId,
     agentId: input.agentId,
-    question: input.question.trim(),
+    message: input.message.trim(),
     ...(input.runtimeOverride === undefined ? {} : { runtimeOverride: assertRuntimeTarget(input.runtimeOverride) }),
   };
 }

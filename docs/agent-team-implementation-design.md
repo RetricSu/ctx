@@ -69,7 +69,7 @@ repository's accepted intent or the human delivery decision.
 - An agent can have preferred runtime/model settings, but task-level explicit
   overrides remain possible.
 - Changing provider/model does not change agent identity.
-- Changing agents creates an explicit consultation or handoff; it does not
+- Involving another agent creates an explicit side chat or handoff; it does not
   silently replace the current agent inside an existing run.
 - Agent-to-agent handoffs carry durable artifacts, not an assumed shared chat
   history.
@@ -842,8 +842,9 @@ saveWorkflow(input: SaveWorkflowInput): Promise<WorkflowDefinition>;
 archiveWorkflow(id: string): Promise<WorkflowDefinition>;
 
 startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun>;
-handoffTask(input: HandoffTaskInput): Promise<AgentRun>;
-consultAgent(input: ConsultAgentInput): Promise<AgentRun>;
+startSideChat(input: StartSideChatInput): Promise<AgentRun>;
+finishSideChat(runId: string): Promise<string>;
+createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord>;
 respondWorkflowGate(input: WorkflowGateResponseInput): Promise<WorkflowRun>;
 retryAgentRun(runId: string): Promise<AgentRun>;
 stopAgentRun(runId: string): Promise<AgentRun>;
@@ -891,7 +892,9 @@ header. Runtime/profile/model remains a separate, secondary control.
 
 Agent actions use explicit verbs:
 
-- **Ask Agent** creates a consultation run and does not change task ownership;
+- **Side chat** opens an isolated, multi-turn, read-only conversation with any
+  active Agent role. It does not change task ownership, and only a summary the
+  human explicitly sends is relayed to the main Agent chat;
 - **Hand off to Agent** creates a new run, structured handoff, and ownership
   transition;
 - **Start new task with Agent** creates a separate task.
@@ -1000,17 +1003,20 @@ Acceptance:
 - continuity cannot change permissions or accepted ctx;
 - prompt input remains bounded after many tasks.
 
-### A3: Manual consultation and handoff
+### A3: Manual side chat and handoff
 
 - Persist `AgentRun`, run events, and `HandoffArtifact`.
-- Add Ask Agent and Hand off actions.
-- Run Reviewer read-only against the exact implementation fingerprint.
+- Add Side chat and Hand off actions.
+- Run every side chat read-only against the exact implementation fingerprint,
+  regardless of the selected Agent role or task access mode.
 - Nest run history inside the task.
-- Mark review results stale after worktree changes.
+- Mark side chat summaries stale after worktree changes.
 
 Acceptance:
 
-- consultation does not change owner;
+- side chat does not change owner or the main task status;
+- side chat and main chat exchange information only through an explicit human
+  send;
 - handoff changes owner and creates a new run;
 - no full provider conversation history is required for handoff;
 - Reviewer cannot modify the worktree even if task access is `full`;

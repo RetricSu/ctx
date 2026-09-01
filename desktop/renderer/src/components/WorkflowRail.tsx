@@ -49,9 +49,9 @@ interface AgentControlPanelProps {
   runtimeInventory: RuntimeInventory | null;
   open: boolean;
   onOpenChange(open: boolean): void;
-  onStartSideReview(agentId: string, question: string, runtimeTarget: RuntimeTarget): void;
+  onStartSideChat(agentId: string, message: string, runtimeTarget: RuntimeTarget): void;
   onCreateHandoffTask(agentId: string, note: string, runtimeTarget: RuntimeTarget): void;
-  onOpenSideReview(runId: string): void;
+  onOpenSideChat(runId: string): void;
   onSelectLinkedTask(taskId: string): void;
   onStartWorkflow(workflowId: string): void;
   onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
@@ -65,10 +65,11 @@ interface AgentControlPanelProps {
 export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const panelRef = useRef<HTMLDetailsElement>(null);
   useDismissibleDetails(panelRef);
-  const availableAgents = props.agents.filter((agent) => agent.status === "active" && agent.id !== props.task.ownerAgentId);
-  const [actionAgentId, setActionAgentId] = useState(availableAgents[0]?.id ?? "");
+  const availableAgents = props.agents.filter((agent) => agent.status === "active");
+  const defaultSideAgent = availableAgents.find((agent) => agent.id !== props.task.ownerAgentId) ?? availableAgents[0] ?? null;
+  const [actionAgentId, setActionAgentId] = useState(defaultSideAgent?.id ?? "");
   const [actionForm, setActionForm] = useState<null | "side" | "handoff">(null);
-  const [actionQuestion, setActionQuestion] = useState("");
+  const [sideChatMessage, setSideChatMessage] = useState("");
   const [actionNote, setActionNote] = useState("");
   const [actionRuntimeTarget, setActionRuntimeTarget] = useState<RuntimeTarget>(() => props.task.runtimeTarget ?? {
     runtimeId: "opencode",
@@ -84,6 +85,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const ownerName = props.agent?.name ?? "The current Agent";
   const sideRuns = props.runs.filter((run) => run.lane === "side");
   const latestSideRun = sideRuns.at(-1) ?? null;
+  const sideChatActive = sideRuns.some((run) => ["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(run.status));
   const latestMainRun = props.runs.filter((run) => run.lane !== "side").at(-1) ?? null;
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
   const failedExit = latestMainRun != null && isParkedRunStatus(latestMainRun.status);
@@ -92,8 +94,8 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
     && !failedExit;
 
   useEffect(() => {
-    if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(availableAgents[0]?.id ?? "");
-  }, [actionAgentId, availableAgents]);
+    if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(defaultSideAgent?.id ?? "");
+  }, [actionAgentId, availableAgents, defaultSideAgent]);
   useEffect(() => {
     if (!activeWorkflows.some((workflow) => workflow.id === actionWorkflowId)) setActionWorkflowId(activeWorkflows[0]?.id ?? "");
   }, [actionWorkflowId, activeWorkflows]);
@@ -109,14 +111,14 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
     <form
       id={`agent-action-${actionForm}-form`}
       className="agent-action-form"
-      aria-label={actionForm === "side" ? "Configure side review" : "Configure handoff"}
+      aria-label={actionForm === "side" ? "Configure side chat" : "Configure handoff"}
       onSubmit={(event) => {
         event.preventDefault();
-        if (props.busy || !mainInactive || actionCatalog.state !== "ready") return;
+        if (props.busy || !mainInactive || sideChatActive || actionCatalog.state !== "ready") return;
         if (actionForm === "side") {
-          if (!actionQuestion.trim()) return;
-          props.onStartSideReview(actionAgent.id, actionQuestion.trim(), actionRuntimeTarget);
-          setActionQuestion("");
+          if (!sideChatMessage.trim()) return;
+          props.onStartSideChat(actionAgent.id, sideChatMessage.trim(), actionRuntimeTarget);
+          setSideChatMessage("");
           setActionForm(null);
           return;
         }
@@ -127,7 +129,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
     >
       <div className="agent-action-config-grid">
         <label className="agent-control-target-picker">
-          <small>Agent role</small>
+          <small>Chat with</small>
           <span className="agent-control-agent-select">
             <i style={{ background: actionAgent.color }} />
             <select
@@ -136,7 +138,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
               disabled={props.busy}
               onChange={(event) => setActionAgentId(event.target.value)}
             >
-              {availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+              {availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.id === props.task.ownerAgentId ? " (responsible)" : ""}</option>)}
             </select>
           </span>
         </label>
@@ -152,15 +154,15 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         </div>
       </div>
       <label className="agent-action-prompt">
-        <small>{actionForm === "side" ? "Review focus" : "Handoff note"}{actionForm === "handoff" ? <em>Optional</em> : null}</small>
+        <small>{actionForm === "side" ? "Opening message" : "Handoff note"}{actionForm === "handoff" ? <em>Optional</em> : null}</small>
         {actionForm === "side" ? (
           <textarea
             rows={3}
             required
             maxLength={4000}
-            placeholder={`What should ${actionAgent.name} review?`}
-            value={actionQuestion}
-            onChange={(event) => setActionQuestion(event.target.value)}
+            placeholder={`What do you want to discuss with ${actionAgent.name}?`}
+            value={sideChatMessage}
+            onChange={(event) => setSideChatMessage(event.target.value)}
           />
         ) : (
           <textarea
@@ -172,12 +174,15 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           />
         )}
       </label>
+      {actionForm === "side" ? (
+        <p className="agent-action-boundary"><ShieldAlert size={13} />Can inspect this task and its snapshot. Cannot edit the worktree or take ownership.</p>
+      ) : null}
       <button
         className="button-primary"
         type="submit"
-        disabled={props.busy || !mainInactive || actionCatalog.state !== "ready" || (actionForm === "side" && !actionQuestion.trim())}
+        disabled={props.busy || !mainInactive || sideChatActive || actionCatalog.state !== "ready" || (actionForm === "side" && !sideChatMessage.trim())}
       >
-        {actionForm === "side" ? "Start side review" : "Open new chat"}
+        {actionForm === "side" ? "Start side chat" : "Open new chat"}
       </button>
     </form>
   ) : null;
@@ -212,13 +217,13 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                       type="button"
                       aria-expanded={actionForm === "side"}
                       aria-controls="agent-action-side-form"
-                      disabled={props.busy}
+                      disabled={props.busy || sideChatActive}
                       onClick={() => setActionForm(actionForm === "side" ? null : "side")}
                     >
                       <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
                       <span className="agent-action-copy">
-                        <strong>Side review</strong>
-                        <small>Read-only second opinion; {ownerName} stays responsible.</small>
+                        <strong>Side chat</strong>
+                        <small>Read-only advice; only what you send reaches {ownerName}.</small>
                       </span>
                       <ChevronRight className="agent-action-chevron" size={15} />
                     </button>
@@ -244,9 +249,9 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                   </div>
                 </div>
                 {latestSideRun ? (
-                  <button className="agent-control-chip is-review" type="button" onClick={() => props.onOpenSideReview(latestSideRun.id)}>
+                  <button className="agent-control-chip is-side" type="button" onClick={() => props.onOpenSideChat(latestSideRun.id)}>
                     <MessagesSquare size={12} />
-                    Side review · {latestSideRun.status.replaceAll("_", " ")}
+                    Side chat · {latestSideRun.status.replaceAll("_", " ")}
                   </button>
                 ) : null}
                 {props.task.handedOffToTaskId ? (

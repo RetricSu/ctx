@@ -2050,6 +2050,21 @@ button.project-row {
   font-style: normal;
 }
 
+.agent-action-boundary {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: -2px 0 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.agent-action-boundary svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
 .agent-action-form > .button-primary {
   justify-self: end;
 }
@@ -2073,19 +2088,19 @@ button.project-row {
   border-color: var(--border-strong);
 }
 
-.agent-control-chip.is-review {
+.agent-control-chip.is-side {
   border-color: rgba(95, 121, 223, 0.18);
   background: rgba(95, 121, 223, 0.08);
   color: #4d63b7;
 }
 
-.agent-control-chip.is-review:hover {
+.agent-control-chip.is-side:hover {
   border-color: rgba(95, 121, 223, 0.32);
   background: rgba(95, 121, 223, 0.12);
   color: #3f53a4;
 }
 
-.side-review-drawer {
+.side-chat-drawer {
   display: flex;
   width: clamp(340px, 30vw, 460px);
   min-width: 320px;
@@ -2098,7 +2113,7 @@ button.project-row {
   box-shadow: -12px 0 24px rgba(20, 23, 28, 0.035);
 }
 
-.side-review-drawer > header {
+.side-chat-drawer > header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
@@ -2109,18 +2124,18 @@ button.project-row {
   background: var(--surface-main);
 }
 
-.side-review-title {
+.side-chat-title {
   display: grid;
   min-width: 0;
   gap: 1px;
 }
 
-.side-review-drawer > header small {
+.side-chat-drawer > header small {
   color: var(--text-muted);
   font-size: 10px;
 }
 
-.side-review-drawer > header strong {
+.side-chat-drawer > header strong {
   overflow: hidden;
   font-size: 13px;
   font-weight: 620;
@@ -2128,7 +2143,7 @@ button.project-row {
   white-space: nowrap;
 }
 
-.side-review-status {
+.side-chat-status {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2141,27 +2156,27 @@ button.project-row {
   white-space: nowrap;
 }
 
-.side-review-status.is-working {
+.side-chat-status.is-working {
   background: rgba(95, 121, 223, 0.12);
   color: #4d63b7;
 }
 
-.side-review-status.is-success {
+.side-chat-status.is-success {
   background: rgba(38, 131, 93, 0.12);
   color: var(--success);
 }
 
-.side-review-status.is-danger {
+.side-chat-status.is-danger {
   background: var(--danger-soft);
   color: var(--danger);
 }
 
-.side-review-status.is-warning {
+.side-chat-status.is-warning {
   background: var(--warning-soft);
   color: var(--warning);
 }
 
-.side-review-thread {
+.side-chat-thread {
   display: flex;
   min-height: 0;
   flex: 1;
@@ -2171,35 +2186,35 @@ button.project-row {
   padding: 14px 14px 18px;
 }
 
-.side-review-thread .thread-message {
+.side-chat-thread .thread-message {
   gap: 8px;
 }
 
-.side-review-thread .thread-message.role-user {
+.side-chat-thread .thread-message.role-user {
   padding-left: 0;
 }
 
-.side-review-thread .thread-message.role-user .message-body {
+.side-chat-thread .thread-message.role-user .message-body {
   max-width: 100%;
 }
 
-.side-review-thread .message-avatar {
+.side-chat-thread .message-avatar {
   width: 24px;
   height: 24px;
 }
 
-.side-review-thread .message-body {
+.side-chat-thread .message-body {
   width: 100%;
   font-size: 12px;
 }
 
-.side-review-thread .message-body > p,
-.side-review-thread .message-body > small,
-.side-review-thread .markdown-body {
+.side-chat-thread .message-body > p,
+.side-chat-thread .message-body > small,
+.side-chat-thread .markdown-body {
   max-width: none;
 }
 
-.side-review-report {
+.side-chat-summary {
   display: grid;
   gap: 8px;
   border: 1px solid rgba(38, 131, 93, 0.16);
@@ -2208,7 +2223,7 @@ button.project-row {
   background: rgba(38, 131, 93, 0.055);
 }
 
-.side-review-report > small {
+.side-chat-summary > small {
   margin: 0;
   color: var(--success);
   font-size: 10px;
@@ -2216,7 +2231,7 @@ button.project-row {
   text-transform: uppercase;
 }
 
-.side-review-progress {
+.side-chat-progress {
   display: inline-flex;
   width: fit-content;
   align-items: center;
@@ -2231,7 +2246,7 @@ button.project-row {
   font-weight: 540;
 }
 
-.side-review-drawer > footer {
+.side-chat-drawer > footer {
   display: grid;
   gap: 8px;
   padding: 10px 14px 14px;
@@ -2239,7 +2254,7 @@ button.project-row {
   background: var(--surface-main);
 }
 
-.side-review-drawer > footer > span {
+.side-chat-drawer > footer > span {
   overflow: hidden;
   color: var(--text-muted);
   font-size: 10px;
@@ -2247,14 +2262,52 @@ button.project-row {
   white-space: nowrap;
 }
 
-.side-review-drawer > footer > div {
+.side-chat-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 7px;
+}
+
+.side-chat-composer textarea {
+  min-height: 48px;
+  max-height: 120px;
+  resize: vertical;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--surface-main);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.side-chat-composer textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.side-chat-composer .icon-button {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #4d63b7;
+  color: var(--surface-main);
+}
+
+.side-chat-composer .icon-button:disabled {
+  opacity: 0.42;
+}
+
+.side-chat-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
 
-.side-review-drawer > footer .button-primary {
+.side-chat-drawer > footer .button-primary {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -5210,7 +5263,7 @@ button.project-row {
     margin-top: 42px;
   }
 
-  .side-review-drawer {
+  .side-chat-drawer {
     position: absolute;
     z-index: 35;
     inset: 0 0 0 auto;

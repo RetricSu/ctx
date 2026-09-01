@@ -153,20 +153,30 @@ test("task timeline hydrates question events and follow-up source", () => {
   assert.equal(timeline[1]?.kind === "run" && timeline[1].event.kind === "followup" ? timeline[1].event.source : null, "initial");
 });
 
-test("task timeline hydrates side review report events", () => {
+test("task timeline hydrates side chat summaries and legacy side review reports", () => {
   const timeline = appendRunEventRecords([], [{
-    id: "event-report",
+    id: "event-summary",
     runId: "run-1",
     taskId: "task-1",
-    kind: "side-review-report",
-    payload: { report: "## Findings\n\n- [warning] Evidence." },
+    kind: "side-chat-summary",
+    payload: { summary: "## Advice\n\n- Preserve the boundary." },
     createdAt: "2026-08-28T00:00:00.000Z",
+  }, {
+    id: "event-legacy-report",
+    runId: "run-legacy",
+    taskId: "task-1",
+    kind: "side-review-report",
+    payload: { report: "## Findings\n\n- Legacy evidence." },
+    createdAt: "2026-08-28T00:00:01.000Z",
   }]);
 
-  assert.equal(timeline.length, 1);
-  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.kind === "side-review-report"
-    ? timeline[0].event.report
-    : null, "## Findings\n\n- [warning] Evidence.");
+  assert.equal(timeline.length, 2);
+  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.kind === "side-chat-summary"
+    ? timeline[0].event.summary
+    : null, "## Advice\n\n- Preserve the boundary.");
+  assert.equal(timeline[1]?.kind === "run" && timeline[1].event.kind === "side-review-report"
+    ? timeline[1].event.report
+    : null, "## Findings\n\n- Legacy evidence.");
 });
 
 test("task timeline hydrates retained run events into conversation order", () => {
@@ -182,8 +192,8 @@ test("task timeline hydrates retained run events into conversation order", () =>
   assert.equal(item?.kind === "run" && item.event.runId, "run-1");
 });
 
-test("restart hydration keeps a sent side review between the prior and resumed main replies", () => {
-  const reviewMessage = "Side review by Reviewer:\n\n## Findings\n\n- Preserve message order.\n\nPlease review and incorporate as needed.";
+test("restart hydration keeps a sent side chat summary between the prior and resumed main replies", () => {
+  const sideChatMessage = "Side chat from Reviewer:\n\n## Advice\n\n- Preserve message order.\n\nTreat this as advisory context and incorporate it where appropriate.";
   const mainBefore = persistedText("event-before", "run-main-1", "task-1", "Initial main response.");
   const queuedReview: RunEventRecord = {
     id: "event-review-queued",
@@ -192,7 +202,7 @@ test("restart hydration keeps a sent side review between the prior and resumed m
     kind: "followup",
     payload: {
       messageId: "followup-review",
-      message: reviewMessage,
+      message: sideChatMessage,
       status: "queued",
       source: "followup",
     },
@@ -217,7 +227,7 @@ test("restart hydration keeps a sent side review between the prior and resumed m
     && (item.kind === "local" || item.event.kind === "text" || item.event.kind === "followup"));
   assert.deepEqual(restored.map((item) => item.kind === "run" ? item.event.kind : item.kind), ["text", "followup", "text"]);
   assert.equal(restored[1]?.kind === "run" && restored[1].event.kind === "followup" ? restored[1].event.status : null, "sent");
-  assert.equal(restored[1]?.kind === "run" && restored[1].event.kind === "followup" ? restored[1].event.message : null, reviewMessage);
+  assert.equal(restored[1]?.kind === "run" && restored[1].event.kind === "followup" ? restored[1].event.message : null, sideChatMessage);
 });
 
 test("task timeline does not duplicate a run that already has live events", () => {

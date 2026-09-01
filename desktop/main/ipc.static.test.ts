@@ -107,12 +107,13 @@ test("Agent continuity stays explicit, bounded, and behind main-process validati
   assert.match(ipcSource, /input\.text\.length > 600/);
 });
 
-test("workflow, side review, handoff, and gates use narrow validated IPC", () => {
+test("workflow, side chat, handoff, and gates use narrow validated IPC", () => {
   assert.match(ipcSource, /return runService\.startWorkflow\(assertStartWorkflowInput\(input\)\)/);
-  assert.match(ipcSource, /return runService\.startSideReview\(assertStartSideReviewInput\(input\)\)/);
+  assert.match(ipcSource, /return runService\.startSideChat\(assertStartSideChatInput\(input\)\)/);
+  assert.match(ipcSource, /return runService\.finishSideChat\(runId\)/);
   assert.match(ipcSource, /return runService\.createHandoffTask\(assertCreateHandoffTaskInput\(input\)\)/);
   assert.match(ipcSource, /return runService\.respondWorkflowGate\(assertWorkflowGateResponseInput\(input\)\)/);
-  assert.match(ipcSource, /question must be text no longer than 4,000 characters/);
+  assert.match(ipcSource, /message must be text no longer than 4,000 characters/);
   assert.match(ipcSource, /note must be text no longer than 4,000 characters/);
   assert.match(ipcSource, /decision must be approve, reject, or retry/);
 });
