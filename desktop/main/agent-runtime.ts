@@ -10,6 +10,7 @@ import type {
   TaskPermissionRequest,
   TaskQuestionRequest,
 } from "../shared/ipc.js";
+import type { AgentToolSession } from "./agent-tools.js";
 
 export type AgentRuntimeMode = "candidate" | "implementation" | "review" | "test";
 export type AgentRuntimeStatus = "stopped" | "starting" | "running" | "stopping" | "crashed";
@@ -43,7 +44,7 @@ export interface AgentRuntimeStartOptions {
   accessMode?: TaskAccessMode;
   workspaceMode?: AgentWorkspaceMode;
   target: RuntimeTarget;
-  onRenameTask?(title: string): Promise<string>;
+  toolSession?: AgentToolSession;
 }
 
 export interface AgentRuntimeService {

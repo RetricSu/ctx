@@ -16,6 +16,8 @@ import {
   type OpenCodeClientPort,
   type OpenCodeServiceEvent,
 } from "./opencode-service.js";
+import { openAgentToolSession } from "./agent-tools.js";
+import { renameTaskTool } from "./agent-tool-commands.js";
 
 class FakeChild extends EventEmitter implements ChildProcessPort {
   readonly pid = 4812;
@@ -391,29 +393,32 @@ test("candidate mode denies mutating and broad-access permissions", async () => 
   await service.stop();
 });
 
-test("implementation mode injects a compact rename_task tool when a rename hook is provided", async () => {
+test("implementation mode injects a compact rename_task tool when a tool session is provided", async () => {
   const { service, spawns } = createHarness();
-  const titles: string[] = [];
-
-  await service.start({
-    cwd: process.cwd(),
-    mode: "implementation",
-    onRenameTask: async (title) => {
-      titles.push(title);
-      return title;
-    },
+  const session = await openAgentToolSession({
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main", purpose: "implement", mode: "implementation" },
+    tools: [renameTaskTool(async (title) => title)],
   });
+  try {
+    await service.start({
+      cwd: process.cwd(),
+      mode: "implementation",
+      toolSession: session,
+    });
 
-  const pluginDir = String(spawns[0]?.options.env.OPENCODE_CONFIG_DIR);
-  assert.match(pluginDir, /ctx-opencode-rename-/);
-  const config = JSON.parse(String(spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
-  assert.equal(config.permission.rename_task, "allow");
-  const toolSource = readFileSync(path.join(pluginDir, "tools", "rename_task.js"), "utf8");
-  assert.match(toolSource, /Rename this ctx task/);
-  assert.match(toolSource, /Projects sidebar/);
-  assert.doesNotMatch(toolSource, /You are working inside ctx Desktop/);
+    const pluginDir = String(spawns[0]?.options.env.OPENCODE_CONFIG_DIR);
+    assert.equal(pluginDir, session.adapters.opencodePluginDir);
+    const config = JSON.parse(String(spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
+    assert.equal(config.permission.rename_task, "allow");
+    const toolSource = readFileSync(path.join(pluginDir, "tools", "rename_task.js"), "utf8");
+    assert.match(toolSource, /Rename this ctx task/);
+    assert.match(toolSource, /Projects sidebar/);
+    assert.doesNotMatch(toolSource, /You are working inside ctx Desktop/);
 
-  await service.stop();
+    await service.stop();
+  } finally {
+    await session.close();
+  }
 });
 
 test("normalizes v2 text, tool, permission, reply, and idle events", async () => {

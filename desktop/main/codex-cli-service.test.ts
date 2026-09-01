@@ -5,6 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import type { AgentRuntimeEvent } from "./agent-runtime.js";
 import { CodexCliService, discoverCodexProfiles, inspectCodexInstallation } from "./codex-cli-service.js";
+import { openAgentToolSession } from "./agent-tools.js";
+import { renameTaskTool } from "./agent-tool-commands.js";
 
 test("Codex CLI accepts the minimum version and newer releases", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-version-"));
@@ -116,7 +118,7 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
   }
 });
 
-test("Codex implementation mode injects a rename_task MCP server when a rename hook is provided", async () => {
+test("Codex implementation mode injects an auto-approved ctx_tools MCP server when a tool session is provided", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-rename-"));
   const logPath = path.join(root, "requests.jsonl");
   const binaryPath = path.join(root, "fake-codex");
@@ -125,26 +127,83 @@ test("Codex implementation mode injects a rename_task MCP server when a rename h
   const previousLog = process.env.FAKE_CODEX_LOG;
   process.env.FAKE_CODEX_LOG = logPath;
   const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const session = await openAgentToolSession({
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main", purpose: "implement", mode: "implementation" },
+    tools: [renameTaskTool(async (title) => `Renamed to ${title.trim()}`)],
+  });
   try {
     await service.start({
       cwd: root,
       mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
-      onRenameTask: async (title) => `Renamed to ${title.trim()}`,
+      toolSession: session,
     });
     await service.createSession("Rename task");
     const requests = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
     const start = requests.find((request) => request.method === "thread/start");
     const servers = (start?.params.config as { mcp_servers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string>; default_tools_approval_mode?: string }> } | undefined)?.mcp_servers;
-    assert.equal(servers?.ctx_rename?.command, process.execPath);
-    assert.equal(servers?.ctx_rename?.env?.ELECTRON_RUN_AS_NODE, "1");
-    assert.equal(servers?.ctx_rename?.default_tools_approval_mode, "approve");
-    const script = servers?.ctx_rename?.args?.[0];
+    assert.equal(servers?.ctx_tools?.command, process.execPath);
+    assert.equal(servers?.ctx_tools?.env?.ELECTRON_RUN_AS_NODE, "1");
+    assert.equal(servers?.ctx_tools?.default_tools_approval_mode, "approve");
+    assert.equal(servers?.ctx_tools_ask, undefined);
+    const script = servers?.ctx_tools?.args?.[0];
+    assert.equal(script, session.adapters.mcpServers[0]?.path);
     assert.ok(script);
     assert.match(readFileSync(script, "utf8"), /rename_task/);
   } finally {
     await service.stop();
+    await session.close();
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
+  }
+});
+
+test("Codex ask MCP server is injected without auto-approval", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-ask-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-codex");
+  writeFileSync(binaryPath, fakeCodexBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_CODEX_LOG;
+  process.env.FAKE_CODEX_LOG = logPath;
+  const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const session = await openAgentToolSession({
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main", purpose: "implement", mode: "implementation" },
+    tools: [
+      renameTaskTool(async (title) => title),
+      {
+        name: "create_agent",
+        description: "Create an Agent.",
+        inputSchema: { type: "object", additionalProperties: false, properties: { name: { type: "string" } }, required: ["name"] },
+        policy: { risk: "high", approval: "human" },
+        parse: (input) => input,
+        execute: async () => "created",
+      },
+    ],
+  });
+  try {
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
+      toolSession: session,
+    });
+    await service.createSession("Ask tools");
+    const requests = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+    const start = requests.find((request) => request.method === "thread/start");
+    const servers = (start?.params.config as { mcp_servers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string>; default_tools_approval_mode?: string }> } | undefined)?.mcp_servers;
+    assert.equal(servers?.ctx_tools?.default_tools_approval_mode, "approve");
+    assert.equal(servers?.ctx_tools_ask?.command, process.execPath);
+    assert.equal(servers?.ctx_tools_ask?.default_tools_approval_mode, undefined);
+    const script = servers?.ctx_tools?.args?.[0];
+    assert.equal(script, session.adapters.mcpServers[0]?.path);
+    assert.ok(script);
+    assert.match(readFileSync(script, "utf8"), /rename_task/);
+  } finally {
+    await service.stop();
+    await session.close();
     if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
     else process.env.FAKE_CODEX_LOG = previousLog;
   }

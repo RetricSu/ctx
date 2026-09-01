@@ -1,9 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { createServer } from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
@@ -32,6 +30,7 @@ import {
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
 import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
+import { runtimeToolAdapters, type AgentToolSession } from "./agent-tools.js";
 
 const execFileAsync = promisify(execFile);
 const LOOPBACK_HOST = "127.0.0.1";
@@ -133,7 +132,7 @@ export interface StartOptions {
   accessMode?: TaskAccessMode;
   workspaceMode?: "read_only" | "read_write";
   target?: RuntimeTarget;
-  onRenameTask?(title: string): Promise<string>;
+  toolSession?: AgentToolSession;
 }
 
 export class OpenCodeService implements AgentRuntimeService {
@@ -149,8 +148,6 @@ export class OpenCodeService implements AgentRuntimeService {
   private eventAbort: AbortController | null = null;
   private eventLoop: Promise<void> | null = null;
   private currentDirectory: string | null = null;
-  private pluginDir: string | null = null;
-  private renameServer: HttpServer | null = null;
   private lifecycleGeneration = 0;
   private startAbort: AbortController | null = null;
   private stopPromise: Promise<void> | null = null;
@@ -228,10 +225,10 @@ export class OpenCodeService implements AgentRuntimeService {
       const password = this.dependencies.randomPassword();
       const baseUrl = `http://${LOOPBACK_HOST}:${port}`;
       const config = permissionConfig(options.mode, options.accessMode ?? "ask", options.workspaceMode ?? "read_write");
-      const renameTool = options.onRenameTask && options.mode !== "candidate"
-        ? await this.awaitStart(this.prepareRenameTool(options.onRenameTask), generation, startAbort.signal)
-        : null;
-      if (renameTool) Object.assign(config, { permission: mergePermission(config.permission, { rename_task: "allow" }) });
+      const adapters = runtimeToolAdapters(options);
+      if (adapters && Object.keys(adapters.opencodePermissions).length > 0) {
+        Object.assign(config, { permission: mergePermission(config.permission, adapters.opencodePermissions) });
+      }
       const serveArgs = [
         "serve",
         ...(options.mode === "candidate" ? ["--pure"] : []),
@@ -251,7 +248,7 @@ export class OpenCodeService implements AgentRuntimeService {
             OPENCODE_SERVER_USERNAME: "opencode",
             OPENCODE_SERVER_PASSWORD: password,
             OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
-            ...(renameTool ? { OPENCODE_CONFIG_DIR: renameTool.pluginDir } : {}),
+            ...(adapters ? { OPENCODE_CONFIG_DIR: adapters.opencodePluginDir } : {}),
           },
         },
       );
@@ -415,47 +412,7 @@ export class OpenCodeService implements AgentRuntimeService {
   }
 
   private hasResources(): boolean {
-    return Boolean(this.child || this.client || this.eventAbort || this.eventLoop || this.cleanupPromise || this.renameServer || this.pluginDir);
-  }
-
-  private async prepareRenameTool(onRenameTask: (title: string) => Promise<string>): Promise<{ pluginDir: string }> {
-    const token = this.dependencies.randomPassword();
-    const pluginDir = path.join(os.tmpdir(), `ctx-opencode-rename-${randomBytes(6).toString("hex")}`);
-    const server = createHttpServer((request, response) => {
-      if (request.method !== "POST" || request.url !== "/rename" || request.headers.authorization !== `Bearer ${token}`) {
-        response.writeHead(404).end();
-        return;
-      }
-      const chunks: Buffer[] = [];
-      request.on("data", (chunk) => {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        if (chunks.reduce((total, item) => total + item.length, 0) > 4_096) request.destroy();
-      });
-      request.on("end", () => {
-        void (async () => {
-          try {
-            const title = JSON.parse(Buffer.concat(chunks).toString("utf8")).title;
-            if (typeof title !== "string") throw new Error("title required");
-            const renamed = await onRenameTask(title);
-            response.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(renamed);
-          } catch (error) {
-            response.writeHead(400, { "content-type": "text/plain; charset=utf-8" })
-              .end(error instanceof Error ? error.message : String(error));
-          }
-        })();
-      });
-    });
-    this.renameServer = server;
-    this.pluginDir = pluginDir;
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, LOOPBACK_HOST, () => resolve());
-    });
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Rename tool server failed to bind.");
-    await mkdir(path.join(pluginDir, "tools"), { recursive: true });
-    await writeFile(path.join(pluginDir, "tools", "rename_task.js"), renameTaskToolSource(address.port, token));
-    return { pluginDir };
+    return Boolean(this.child || this.client || this.eventAbort || this.eventLoop || this.cleanupPromise);
   }
 
   private cleanupResources(): Promise<void> {
@@ -498,12 +455,6 @@ export class OpenCodeService implements AgentRuntimeService {
     this.eventAbort = null;
     this.eventLoop = null;
     this.currentDirectory = null;
-    const renameServer = this.renameServer;
-    this.renameServer = null;
-    if (renameServer) await new Promise<void>((resolve) => renameServer.close(() => resolve()));
-    const pluginDir = this.pluginDir;
-    this.pluginDir = null;
-    if (pluginDir) await rm(pluginDir, { recursive: true, force: true }).catch(() => undefined);
   }
 
   private assertStartCurrent(
@@ -740,24 +691,6 @@ function mergePermission(current: unknown, extra: Record<string, string>): unkno
   if (current === "allow") return { "*": "allow", ...extra };
   if (current && typeof current === "object" && !Array.isArray(current)) return { ...current, ...extra };
   return extra;
-}
-
-function renameTaskToolSource(port: number, token: string): string {
-  return `export default {
-  description: "Rename this ctx task. Call once after you understand the request so the Projects sidebar shows a short name instead of the first message.",
-  args: { title: { type: "string", description: "New task title, max 80 chars." } },
-  async execute(args) {
-    const response = await fetch("http://127.0.0.1:${port}/rename", {
-      method: "POST",
-      headers: { authorization: "Bearer ${token}", "content-type": "application/json" },
-      body: JSON.stringify({ title: String(args.title ?? "") }),
-    });
-    const text = await response.text();
-    if (!response.ok) throw new Error(text);
-    return text;
-  },
-};
-`;
 }
 
 function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {

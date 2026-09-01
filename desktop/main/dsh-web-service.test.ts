@@ -5,6 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import type { AgentRuntimeEvent } from "./agent-runtime.js";
 import { DshWebService, inspectDshInstallation, type DshHostClientPort } from "./dsh-web-service.js";
+import { openAgentToolSession } from "./agent-tools.js";
+import { renameTaskTool } from "./agent-tool-commands.js";
 
 interface LoggedRequest {
   argv?: string[];
@@ -150,6 +152,39 @@ test("DeepSeek Harness rejects releases older than the supported CLI contract", 
   const inspection = await inspectDshInstallation(binaryPath);
   assert.equal(inspection.compatible, false);
   assert.equal(inspection.issue, "DeepSeek Harness 0.1.1-rc.2 or newer is required; found 0.1.1-rc.1.");
+});
+
+test("DeepSeek Harness injects a ctx-tools patch when a tool session is provided", async () => {
+  const session = await openAgentToolSession({
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main", purpose: "implement", mode: "implementation" },
+    tools: [renameTaskTool(async (title) => title)],
+  });
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-dsh-tools-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-dsh");
+  writeFileSync(binaryPath, fakeDshWebBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_DSH_LOG;
+  process.env.FAKE_DSH_LOG = logPath;
+  const service = new DshWebService({ binaryPath, dependencies: { createClient: () => fakeClient() } });
+  try {
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      workspaceMode: "read_write",
+      target: { runtimeId: "dsh", profileId: null, model: null, reasoningEffort: null },
+      toolSession: session,
+    });
+    const requests = readLoggedRequests(logPath);
+    assert.deepEqual(requests[0]?.argv, ["--profile", "web", "--patch", session.adapters.dshPatchPath, "--no-open", "--port", "0"]);
+    assert.match(readFileSync(session.adapters.dshPatchPath, "utf8"), /id: ctx-tools/);
+  } finally {
+    await service.stop();
+    await session.close();
+    if (previousLog === undefined) delete process.env.FAKE_DSH_LOG;
+    else process.env.FAKE_DSH_LOG = previousLog;
+  }
 });
 
 test("DeepSeek Harness boots the web profile with loopback flags and the mapped permission mode", async () => {
