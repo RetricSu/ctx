@@ -2196,10 +2196,12 @@ function TaskThread(props: {
   return (
     <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
       {!props.projectKickoff ? (
-        <ThreadMessage role="user">
+        <div className="user-message-group">
           {initialAttachments.length > 0 ? <MessageAttachmentList attachments={initialAttachments} /> : null}
-          <p>{initialMessage}</p>
-        </ThreadMessage>
+          <ThreadMessage role="user">
+            <p>{initialMessage}</p>
+          </ThreadMessage>
+        </div>
       ) : null}
 
       {!props.projectKickoff && props.task.handedOffFromTaskId && props.handoff ? (
@@ -2397,10 +2399,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       flushText();
       flushTools();
       rendered.push(
-        <ThreadMessage role="user" key={item.id}>
+        <div className="user-message-group" key={item.id}>
           {item.attachments?.length ? <MessageAttachmentList attachments={item.attachments} /> : null}
-          {item.text ? <p>{item.text}</p> : null}
-        </ThreadMessage>,
+          {item.text ? (
+            <ThreadMessage role="user">
+              <p>{item.text}</p>
+            </ThreadMessage>
+          ) : null}
+        </div>,
       );
       continue;
     }
@@ -2458,17 +2464,19 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (event.kind === "followup") {
       if (event.source === "initial") continue;
       rendered.push(
-        <ThreadMessage role="user" key={item.id}>
+        <div className="user-message-group" key={item.id}>
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
-          {event.message ? <p>{event.message}</p> : null}
-          <small className={`followup-status status-${event.status}`}>
-            {event.status === "queued"
-              ? <>Queued, sends when the Agent finishes this turn<button className="button-quiet followup-send-now" type="button" disabled={props.busyAction !== null} onClick={() => props.onInterruptFollowup(event.messageId)}>Send now</button></>
-              : event.status === "sent"
-                ? <><Check size={12} />Delivered to the Agent</>
-                : "Not sent, the task stopped"}
-          </small>
-        </ThreadMessage>,
+          <ThreadMessage role="user">
+            {event.message ? <p>{event.message}</p> : null}
+            <small className={`followup-status status-${event.status}`}>
+              {event.status === "queued"
+                ? <>Queued, sends when the Agent finishes this turn<button className="button-quiet followup-send-now" type="button" disabled={props.busyAction !== null} onClick={() => props.onInterruptFollowup(event.messageId)}>Send now</button></>
+                : event.status === "sent"
+                  ? <><Check size={12} />Delivered to the Agent</>
+                  : "Not sent, the task stopped"}
+            </small>
+          </ThreadMessage>
+        </div>,
       );
     }
     if (event.kind === "permission" && !props.repliedPermissionIds.has(event.request.requestId)) {
