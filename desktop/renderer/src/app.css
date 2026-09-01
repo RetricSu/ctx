@@ -1270,7 +1270,6 @@ button.project-row {
   align-items: center;
   gap: 8px;
   margin: 0 16px;
-  -webkit-app-region: no-drag;
 }
 
 .main-titlebar-task-icon {
@@ -1308,6 +1307,7 @@ button.project-row {
 .task-title-menu {
   position: relative;
   flex: 0 0 auto;
+  -webkit-app-region: no-drag;
 }
 
 .task-title-menu > summary {
