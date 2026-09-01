@@ -3343,11 +3343,16 @@ button.project-row {
   color: var(--danger);
 }
 
+.user-message-group {
+  display: grid;
+  gap: 6px;
+}
+
 .message-attachments {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
-  margin-bottom: 6px;
 }
 
 .message-attachment {
