@@ -13,7 +13,7 @@ const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sideba
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
 const workflowManagerSource = readFileSync(path.join(rendererRoot, "components", "WorkflowManager.tsx"), "utf8");
 const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
-const sideReviewDrawerSource = readFileSync(path.join(rendererRoot, "components", "SideReviewDrawer.tsx"), "utf8");
+const sideChatDrawerSource = readFileSync(path.join(rendererRoot, "components", "SideChatDrawer.tsx"), "utf8");
 const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
 const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
@@ -153,22 +153,31 @@ test("Agent continuity requires an explicit retain or dismiss decision", () => {
 });
 
 test("task Agent actions choose the action before its Agent and runtime", () => {
-  assert.match(workflowRailSource, />Side review</);
+  assert.match(workflowRailSource, />Side chat</);
   assert.match(workflowRailSource, />Hand off</);
   assert.match(workflowRailSource, /\{mainInactive \? \(\s*<section className="agent-control-section">/);
-  assert.match(workflowRailSource, /className="agent-action-config-grid"[\s\S]*?<small>Agent role<\/small>[\s\S]*?<small>Run with<\/small>/);
+  assert.match(workflowRailSource, /className="agent-action-config-grid"[\s\S]*?<small>Chat with<\/small>[\s\S]*?<small>Run with<\/small>/);
   assert.match(workflowRailSource, /aria-expanded=\{actionForm === "side"\}/);
   assert.match(workflowRailSource, /\{actionForm === "side" \? actionConfiguration : null\}/);
   assert.match(workflowRailSource, /aria-label=\{`Run \$\{activeWorkflow\.name\} playbook`\}/);
   assert.doesNotMatch(workflowRailSource, /Agent to involve/);
   assert.doesNotMatch(workflowRailSource, /Choose an action, then set the Agent and model|This task is complete\. Start a new task|Optional playbook|Runs a repeatable sequence/);
-  assert.match(appSource, /api\.startSideReview/);
+  assert.match(appSource, /api\.startSideChat/);
+  assert.match(appSource, /api\.finishSideChat/);
   assert.match(appSource, /api\.createHandoffTask/);
-  assert.match(appSource, /Side review by/);
-  assert.match(appSource, /side-review-report/);
+  assert.match(appSource, /Side chat from/);
+  assert.match(appSource, /side-chat-summary/);
   assert.match(appSource, /event\.lane === "side"/);
   assert.match(appSource, /run\.lane === "side"/);
-  assert.match(sideReviewDrawerSource, /Review report/);
+  assert.match(appSource, /if \(!isSideEvent && event\.kind === "status"\)/);
+  assert.match(appSource, /if \(!isSideEvent && event\.kind === "permission"\)/);
+  assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive/);
+  assert.match(appSource, /Finish or send the side chat before continuing with the main Agent/);
+  assert.match(sideChatDrawerSource, /Shared summary/);
+  assert.match(sideChatDrawerSource, /The main Agent sees only the summary you send/);
+  assert.match(sideChatDrawerSource, /onFollowup/);
+  assert.match(workflowRailSource, /agent\.id === props\.task\.ownerAgentId \? " \(responsible\)"/);
+  assert.doesNotMatch(workflowRailSource, /agent\.id !== props\.task\.ownerAgentId\);/);
 });
 
 test("a handoff task shows the compact deliverables in its first message", () => {

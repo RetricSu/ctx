@@ -57,7 +57,8 @@ export const DESKTOP_IPC = {
   listRunEvents: "ctx-desktop:workflow:list-run-events",
   readImageAttachment: "ctx-desktop:attachment:read-image",
   startWorkflow: "ctx-desktop:workflow:start",
-  startSideReview: "ctx-desktop:workflow:side-review",
+  startSideChat: "ctx-desktop:workflow:side-chat",
+  finishSideChat: "ctx-desktop:workflow:finish-side-chat",
   createHandoffTask: "ctx-desktop:task:create-handoff",
   respondWorkflowGate: "ctx-desktop:workflow:respond-gate",
   retryAgentRun: "ctx-desktop:workflow:retry-run",
@@ -294,7 +295,8 @@ export interface DesktopApi {
   listRunEvents(runId: string): Promise<RunEventRecord[]>;
   readImageAttachment(storageId: string): Promise<Uint8Array>;
   startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun>;
-  startSideReview(input: StartSideReviewInput): Promise<AgentRun>;
+  startSideChat(input: StartSideChatInput): Promise<AgentRun>;
+  finishSideChat(runId: string): Promise<string>;
   createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord>;
   respondWorkflowGate(input: WorkflowGateResponseInput): Promise<WorkflowRun>;
   retryAgentRun(runId: string): Promise<AgentRun>;
@@ -703,10 +705,10 @@ export interface StartWorkflowInput {
   workflowId: string;
 }
 
-export interface StartSideReviewInput {
+export interface StartSideChatInput {
   taskId: string;
   agentId: string;
-  question: string;
+  message: string;
   runtimeOverride?: RuntimeTarget;
 }
 
@@ -728,7 +730,7 @@ export interface RunEventRecord {
   id: string;
   runId: string;
   taskId: string;
-  kind: "status" | "task-renamed" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "side-review-report" | "error" | "terminal";
+  kind: "status" | "task-renamed" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "side-chat-summary" | "side-review-report" | "error" | "terminal";
   payload: Record<string, unknown>;
   createdAt: string;
 }
@@ -996,6 +998,8 @@ export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
   | { kind: "question"; request: TaskQuestionRequest }
   | { kind: "question-replied"; sessionId: string; requestId: string; answers: Record<string, string[]>; rejected?: boolean }
+  | { kind: "side-chat-summary"; summary: string }
+  /** Retained so existing persisted side-review transcripts remain readable. */
   | { kind: "side-review-report"; report: string }
   | { kind: "idle"; sessionId: string }
   | { kind: "delivery-review"; review: DeliveryReview }

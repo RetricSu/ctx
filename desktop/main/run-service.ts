@@ -26,7 +26,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeTarget,
   SaveWorkflowInput,
-  StartSideReviewInput,
+  StartSideChatInput,
   StartWorkflowInput,
   TaskConversationOutboxMessage,
   TaskConversationState,
@@ -168,16 +168,17 @@ export class TaskRunService {
     return this.workflowService.getWorkflowRun(run.id);
   }
 
-  async startSideReview(input: StartSideReviewInput): Promise<AgentRun> {
+  async startSideChat(input: StartSideChatInput): Promise<AgentRun> {
     const task = await this.projectService.getTask(input.taskId);
     assertRunnableTask(task, true);
     const active = this.activeRun(input.taskId);
     if (active) {
-      if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before starting a side review.");
+      if (active.lane === "side") throw new Error("Finish or stop the current side chat before starting another one.");
+      if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before starting a side chat.");
       await this.completeAndReleaseActive(active, []);
     }
-    const question = input.question.trim();
-    if (!question) throw new Error("A side review needs a question.");
+    const message = input.message.trim();
+    if (!message) throw new Error("A side chat needs an opening message.");
     const inventory = await this.runtimeFactory.inspectAll();
     const base = await this.agentService.prepareAgentRun({
       taskId: input.taskId,
@@ -185,7 +186,8 @@ export class TaskRunService {
       inventory,
       runtimeOverride: input.runtimeOverride ?? null,
     });
-    // Side reviews share the main task worktree, so they are always read-only.
+    // Side chats share the main task worktree without owning it, so they are
+    // always read-only regardless of the selected Agent role or access ceiling.
     const prepared: PreparedAgentRun = {
       ...base,
       snapshot: { ...base.snapshot, workspaceMode: "read_only", accessCeiling: "ask" },
@@ -196,7 +198,7 @@ export class TaskRunService {
       taskId: input.taskId,
       workflowRunId: null,
       stepId: null,
-      purpose: "review",
+      purpose: "custom",
       lane: "side",
       prepared,
       inputFingerprint: snapshot.worktreeFingerprint,
@@ -204,12 +206,44 @@ export class TaskRunService {
     await this.executeAgentRun(
       run,
       prepared,
-      question,
+      message,
       null,
       snapshot,
-      { id: `question_${run.id}`, message: question, attachments: [] },
+      { id: `message_${run.id}`, message, attachments: [] },
     );
     return this.workflowService.getAgentRun(run.id);
+  }
+
+  async finishSideChat(runId: string): Promise<string> {
+    const run = await this.workflowService.getAgentRun(runId);
+    if (run.lane !== "side") throw new Error("Only a side chat can be sent to the main Agent.");
+    if (run.status === "stale") throw new Error("This side chat inspected an older worktree snapshot. Start a new side chat before sending advice to main.");
+    const stored = await this.sideChatSummary(run.id);
+    if (stored) return stored;
+    if (run.status === "completed") throw new Error("The completed side chat has no summary to send.");
+    const active = this.requireActive(run.taskId);
+    if (active.runId !== run.id || active.lane !== "side") throw new Error("This side chat is no longer active.");
+    if (!active.sessionIdle) throw new Error("Wait for the side Agent to finish responding before sending the chat to main.");
+    const currentFingerprint = await this.projectService.getWorktreeFingerprint(active.taskId);
+    if (currentFingerprint !== run.inputFingerprint) {
+      await this.workflowService.updateAgentRun(run.id, {
+        status: "stale",
+        completedAt: new Date().toISOString(),
+        issue: "Worktree changed while this read-only side chat was open.",
+      });
+      await this.releaseActive(active);
+      throw new Error("The worktree changed while this side chat was open. Start a new side chat against the current snapshot.");
+    }
+    const summary = await this.requestSideChatSummary(active);
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      runId: active.runId,
+      agentId: active.agentId,
+      kind: "side-chat-summary",
+      summary,
+    });
+    await this.completeAndReleaseActive(active, [], hashText(`${currentFingerprint}\0${active.outputText}`));
+    return summary;
   }
 
   async createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord> {
@@ -271,12 +305,19 @@ export class TaskRunService {
       throw new Error(`Agent Run ${runId} is ${previous.status} and cannot be retried.`);
     }
     const inventory = await this.runtimeFactory.inspectAll();
-    const prepared = await this.agentService.prepareAgentRun({
+    const basePrepared = await this.agentService.prepareAgentRun({
       taskId: previous.taskId,
       agentId: previous.agent.agentId,
       inventory,
       runtimeOverride: previous.runtimeTarget,
     });
+    const prepared: PreparedAgentRun = previous.lane === "side"
+      ? {
+          ...basePrepared,
+          snapshot: { ...basePrepared.snapshot, workspaceMode: "read_only", accessCeiling: "ask" },
+          effectiveAccessMode: "ask",
+        }
+      : basePrepared;
     let step: AgentStepDefinition | null = null;
     if (previous.workflowRunId && previous.stepId) {
       const workflow = await this.workflowService.getWorkflowRun(previous.workflowRunId);
@@ -295,7 +336,7 @@ export class TaskRunService {
         await this.workflowService.setWorkflowStatus(workflow.id, "running");
       }
     }
-    const snapshot = ["review", "test"].includes(previous.purpose)
+    const snapshot = previous.lane === "side" || ["review", "test"].includes(previous.purpose)
       ? await this.projectService.captureDeliverySnapshot(previous.taskId)
       : null;
     const fingerprint = snapshot?.worktreeFingerprint ?? await this.projectService.getWorktreeFingerprint(previous.taskId);
@@ -318,6 +359,10 @@ export class TaskRunService {
   async stopAgentRun(runId: string): Promise<AgentRun> {
     const run = await this.workflowService.getAgentRun(runId);
     if (this.activeRun(run.taskId)?.runId === runId) {
+      if (run.lane === "side") {
+        await this.haltActive(this.requireActive(run.taskId), "Side chat was ended by the user.");
+        return this.workflowService.getAgentRun(runId);
+      }
       await this.stopTask(run.taskId);
       return this.workflowService.getAgentRun(runId);
     }
@@ -532,7 +577,7 @@ export class TaskRunService {
 
   async runDeliveryReview(taskId: string): Promise<DeliveryReview> {
     const active = this.activeRun(taskId);
-    if (active) {
+    if (active && active.lane !== "side") {
       if (!active.sessionIdle) throw new Error("Agent session is not idle; wait for idle or stop before reviewing delivery.");
       return this.reviewActiveRun(active);
     }
@@ -552,10 +597,11 @@ export class TaskRunService {
   }
 
   async acceptDelivery(taskId: string): Promise<DeliveryReceipt> {
+    const active = this.activeRun(taskId);
+    if (active?.lane === "side") throw new Error("Finish or stop the side chat before accepting delivery.");
     this.assertDeliveryInspectionAllowed(taskId);
     const receipt = await this.projectService.acceptDelivery(taskId);
-    const active = this.activeRun(taskId);
-    if (active) await this.completeAndReleaseActive(active, [receipt.id]);
+    if (this.activeRun(taskId)) await this.completeAndReleaseActive(this.requireActive(taskId), [receipt.id]);
     return receipt;
   }
 
@@ -626,6 +672,14 @@ export class TaskRunService {
       await active.service.stop().catch(() => undefined);
       active.unsubscribe();
       this.clearActive(active);
+      if (active.lane === "side") {
+        await this.workflowService.updateAgentRun(active.runId, {
+          status: "needs_attention",
+          completedAt: new Date().toISOString(),
+          issue: "App shut down while this side chat was open. Retry it to continue against a fresh snapshot.",
+        }).catch(() => undefined);
+        return;
+      }
       // Idle delivery review is waiting on the human, not an in-flight Agent turn.
       // Closing the app should keep Accept delivery / follow-up, not look like a stop.
       if (park) return;
@@ -657,7 +711,7 @@ export class TaskRunService {
   ): Promise<TaskRunResult> {
     this.assertNoOtherActive(run.taskId);
     const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
-    const prompt = this.promptBuilder.build({ task: prepared.task, briefing, agent: prepared.snapshot, purpose: run.purpose, stageInstructions, handoff, repositorySnapshot });
+    const prompt = this.promptBuilder.build({ task: prepared.task, briefing, agent: prepared.snapshot, purpose: run.purpose, lane: run.lane, stageInstructions, handoff, repositorySnapshot });
     const service = this.runtimeFactory.createService(run.runtimeTarget);
     const active: ActiveRun = {
       taskId: run.taskId,
@@ -691,7 +745,7 @@ export class TaskRunService {
         accessMode: run.effectiveAccessMode,
         workspaceMode: run.lane === "side" ? "read_only" : run.agent.workspaceMode,
         target: run.runtimeTarget,
-        onRenameTask: (title) => this.renameActiveTask(active, title),
+        ...(run.lane === "side" ? {} : { onRenameTask: (title: string) => this.renameActiveTask(active, title) }),
       });
       const sessionId = await service.createSession(prepared.task.title.split(/\r?\n/, 1)[0]?.slice(0, 120) || "ctx task");
       active.sessionId = sessionId;
@@ -764,7 +818,7 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
       await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "permission", payload: { request: event.request } });
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
-      await this.projectService.setTaskStatus(active.taskId, "needs_permission");
+      if (active.lane !== "side") await this.projectService.setTaskStatus(active.taskId, "needs_permission");
       this.emit({ ...identity, kind: "permission", request: event.request });
       return;
     }
@@ -779,7 +833,7 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_input" });
-      await this.projectService.setTaskStatus(active.taskId, "needs_input");
+      if (active.lane !== "side") await this.projectService.setTaskStatus(active.taskId, "needs_input");
       await this.recordAndEmit(active, { ...identity, kind: "question", request: event.request });
       return;
     }
@@ -787,7 +841,7 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null });
-      await this.projectService.setTaskStatus(active.taskId, "running");
+      if (active.lane !== "side") await this.projectService.setTaskStatus(active.taskId, "running");
       await this.recordAndEmit(active, {
         ...identity,
         kind: "question-replied",
@@ -826,6 +880,10 @@ export class TaskRunService {
       try {
         await this.recordAndEmit(active, { ...identity, kind: "idle", sessionId: event.sessionId });
         if (await this.dispatchNextFollowup(active)) return;
+        if (active.lane === "side") {
+          await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
+          return;
+        }
         if (active.workflowRunId || active.purpose !== "implement") {
           await this.completeWorkflowAgentStage(active);
         } else {
@@ -959,10 +1017,6 @@ export class TaskRunService {
       return;
     }
     const outputFingerprint = hashText(`${currentFingerprint}\0${active.outputText}`);
-    if (active.lane === "side" && active.purpose === "review") {
-      const report = await this.requestSideReviewReport(active);
-      await this.recordAndEmit(active, { taskId: active.taskId, runId: active.runId, agentId: active.agentId, kind: "side-review-report", report });
-    }
     await this.completeAndReleaseActive(active, [], outputFingerprint);
     if (active.workflowRunId && active.stepId) {
       await this.workflowService.advanceWorkflowStep(active.workflowRunId, active.stepId);
@@ -992,36 +1046,49 @@ export class TaskRunService {
     this.clearActive(active);
   }
 
-  private async requestSideReviewReport(active: ActiveRun): Promise<string> {
-    if (!active.sessionId) throw new Error("The side review session is missing.");
+  private async requestSideChatSummary(active: ActiveRun): Promise<string> {
+    if (!active.sessionId) throw new Error("The side chat session is missing.");
     const prompt = [
-      "Create the side review report that will be sent to the main Agent.",
+      "Create the concise side chat summary that the user can send to the main Agent.",
       "Return only the structured value requested by the application.",
-      "The report field must be Markdown and must include:",
-      "- Findings, ordered by severity",
-      "- Concrete file, command, or behavior evidence for each finding",
-      "- Open questions or residual risk, if any",
-      "- A short recommendation for the main Agent",
+      "The summary field must be Markdown and preserve only useful information from the conversation:",
+      "- Conclusions, recommendations, or decisions",
+      "- Concrete file, command, or behavior evidence when relevant",
+      "- Caveats, disagreements, open questions, or residual risk",
+      "- A clear next step for the main Agent when one exists",
       "Do not include transcript filler, greetings, or commentary about this formatting request.",
     ].join("\n");
     const schema = {
       type: "object",
       additionalProperties: false,
-      required: ["report"],
+      required: ["summary"],
       properties: {
-        report: { type: "string", minLength: 1 },
+        summary: { type: "string", minLength: 1 },
       },
     };
     active.suppressTextCapture = true;
     try {
       const value = await active.service.promptStructured(active.sessionId, prompt, schema, undefined, active.target.model ?? undefined);
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Side review report was not an object.");
-      const report = (value as Record<string, unknown>).report;
-      if (typeof report !== "string" || !report.trim()) throw new Error("Side review report was empty.");
-      return report.trim().slice(0, 20_000);
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Side chat summary was not an object.");
+      const summary = (value as Record<string, unknown>).summary;
+      if (typeof summary !== "string" || !summary.trim()) throw new Error("Side chat summary was empty.");
+      return summary.trim().slice(0, 20_000);
     } finally {
       active.suppressTextCapture = false;
     }
+  }
+
+  private async sideChatSummary(runId: string): Promise<string | null> {
+    const events = await this.eventStore.list(runId);
+    for (const event of [...events].reverse()) {
+      if (event.kind === "side-chat-summary" && typeof event.payload.summary === "string" && event.payload.summary.trim()) {
+        return event.payload.summary.trim();
+      }
+      if (event.kind === "side-review-report" && typeof event.payload.report === "string" && event.payload.report.trim()) {
+        return event.payload.report.trim();
+      }
+    }
+    return null;
   }
 
   private async advanceWorkflow(workflowRunId: string): Promise<void> {
@@ -1403,7 +1470,7 @@ export class TaskRunService {
         accessMode: run.effectiveAccessMode,
         workspaceMode: run.lane === "side" ? "read_only" : run.agent.workspaceMode,
         target: run.runtimeTarget,
-        onRenameTask: (title) => this.renameActiveTask(active, title),
+        ...(run.lane === "side" ? {} : { onRenameTask: (title: string) => this.renameActiveTask(active, title) }),
       });
       if (service.resumeSession) await service.resumeSession(conversation.sessionId);
       active.sessionId = conversation.sessionId;
@@ -1488,7 +1555,7 @@ export class TaskRunService {
 
   private assertDeliveryInspectionAllowed(taskId: string): void {
     const active = this.activeRun(taskId);
-    if (!active) return;
+    if (!active || active.lane === "side") return;
     if (!active.sessionIdle) throw new Error("Agent session is not idle; delivery inspection is not available yet.");
   }
 
@@ -1510,6 +1577,7 @@ export class TaskRunService {
     await this.releaseActive(active);
     if (await this.taskIsTerminal(active.taskId)) return;
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
+    if (active.lane === "side") return;
     if (!active.workflowRunId && active.purpose === "implement") {
       try {
         const review = await this.projectService.runDeliveryReview(active.taskId);
@@ -1702,6 +1770,7 @@ function eventPayload(event: TaskRunEvent): Record<string, unknown> {
     answers: event.answers,
     rejected: event.rejected,
   };
+  if (event.kind === "side-chat-summary") return { summary: event.summary };
   if (event.kind === "side-review-report") return { report: event.report };
   if (event.kind === "error") return { sessionId: event.sessionId, message: event.message };
   return {};

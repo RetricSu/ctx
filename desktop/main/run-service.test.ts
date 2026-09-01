@@ -65,7 +65,7 @@ class FakeOpenCodeRun {
     model?: OpenCodeModelRef,
   ): Promise<unknown> {
     this.structuredPrompts.push({ sessionId, prompt, schema, ...(system ? { system } : {}), ...(model ? { model } : {}) });
-    return { report: "## Findings\n\n- [warning] Review report finding with evidence." };
+    return { summary: "## Advice\n\n- Preserve the useful conclusion with evidence." };
   }
 
   async respondPermission(_sessionId: string, requestId: string, reply: "once" | "reject"): Promise<boolean> {
@@ -677,36 +677,74 @@ test("handoff opens a new task chat, carries worktree changes, and keeps the sou
   await runService.stopTask(created.id);
 });
 
-test("side review stays read-only, keeps ownership, and attaches the snapshot", async () => {
+test("side chat is multi-turn, read-only, role-agnostic, and isolated until explicitly summarized", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
   const preflight = await projectService.selectRepository(repo);
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ask reviewer", checkCommand: "" });
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ask another Agent", checkCommand: "" });
   writeFileSync(path.join(task.worktreePath, "consultation.ts"), "export const evidence = true;\n");
-  const reviewer = new FakeOpenCodeRun();
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => reviewer));
+  const sideAgent = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => sideAgent));
 
-  const run = await runService.startSideReview({ taskId: task.id, agentId: "agent_reviewer", question: "Is this change safe?" });
+  const run = await runService.startSideChat({ taskId: task.id, agentId: "agent_builder", message: "What approach would you take?" });
   assert.equal(run.lane, "side");
-  assert.equal(run.purpose, "review");
+  assert.equal(run.purpose, "custom");
   assert.equal(run.effectiveAccessMode, "ask");
   assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_generalist");
-  assert.equal(reviewer.starts[0]?.mode, "review");
-  assert.equal(reviewer.starts[0]?.workspaceMode, "read_only");
-  assert.match(reviewer.prompts[0]?.prompt ?? "", /Is this change safe\?/);
-  assert.match(reviewer.prompts[0]?.prompt ?? "", /consultation\.ts/);
-  assert.ok(reviewer.prompts[0]?.prompt.includes(run.inputFingerprint));
-  reviewer.emit({ kind: "text", sessionId: "session-run", text: "Looks mostly safe.", delta: "Looks mostly safe." });
-  reviewer.emit({ kind: "idle", sessionId: "session-run" });
-  await waitForCondition(() => reviewer.structuredPrompts.length === 1);
-  assert.match(reviewer.structuredPrompts[0]?.prompt ?? "", /side review report/i);
+  assert.equal(sideAgent.starts[0]?.mode, "implementation");
+  assert.equal(sideAgent.starts[0]?.workspaceMode, "read_only");
+  assert.equal(sideAgent.starts[0]?.accessMode, "ask");
+  assert.equal(sideAgent.starts[0]?.onRenameTask, undefined);
+  assert.match(sideAgent.prompts[0]?.prompt ?? "", /What approach would you take\?/);
+  assert.match(sideAgent.prompts[0]?.prompt ?? "", /consultation\.ts/);
+  assert.match(sideAgent.prompts[0]?.system ?? "", /advisory side chat/i);
+  assert.doesNotMatch(sideAgent.prompts[0]?.prompt ?? "", /rename_task/);
+  assert.ok(sideAgent.prompts[0]?.prompt.includes(run.inputFingerprint));
+
+  sideAgent.emit({
+    kind: "permission",
+    request: {
+      requestId: "permission-side",
+      sessionId: "session-run",
+      action: "bash",
+      resources: ["pwd"],
+      metadata: { command: "pwd" },
+    },
+  });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "needs_permission"));
+  assert.equal((await projectService.getTask(task.id)).status, "ready_to_run");
+  assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_generalist");
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: run.id,
+    sessionId: "session-run",
+    requestId: "permission-side",
+    reply: "reject",
+  });
+
+  sideAgent.emit({ kind: "text", sessionId: "session-run", text: "Start by preserving the boundary.", delta: "Start by preserving the boundary." });
+  sideAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+  assert.equal(sideAgent.structuredPrompts.length, 0);
+  assert.equal((await projectService.getTask(task.id)).status, "ready_to_run");
+
+  await runService.sendFollowup({ taskId: task.id, message: "What is the main risk?" });
+  assert.equal(sideAgent.prompts.at(-1)?.prompt, "What is the main risk?");
+  sideAgent.emit({ kind: "text", sessionId: "session-run", text: "Crossing the ownership boundary.", delta: "Crossing the ownership boundary." });
+  sideAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+
+  const summary = await runService.finishSideChat(run.id);
+  assert.equal(summary, "## Advice\n\n- Preserve the useful conclusion with evidence.");
+  assert.match(sideAgent.structuredPrompts[0]?.prompt ?? "", /side chat summary/i);
   const events = await runService.listRunEvents(run.id);
-  const report = events.find((event) => event.kind === "side-review-report");
-  assert.equal(report?.payload.report, "## Findings\n\n- [warning] Review report finding with evidence.");
+  const summaryEvent = events.find((event) => event.kind === "side-chat-summary");
+  assert.equal(summaryEvent?.payload.summary, summary);
+  assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_generalist");
 });
 
-test("sending a side review to a resumed main session persists the user message before a fast reply", async () => {
+test("sending a side chat summary to a resumed main session persists the user message before a fast reply", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -723,46 +761,47 @@ test("sending a side review to a resumed main session persists the user message 
   main.emit({ kind: "idle", sessionId: "session-run" });
   await waitForStatus(projectService, task.id, "delivery_review");
 
-  const sideRun = await runService.startSideReview({
+  const sideRun = await runService.startSideChat({
     taskId: task.id,
     agentId: "agent_reviewer",
-    question: "Check the current implementation for ordering risks.",
+    message: "Check the current implementation for ordering risks.",
   });
   reviewer.emit({ kind: "text", sessionId: "session-run", text: "The transcript order needs protection." });
   reviewer.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id))
-    .some((run) => run.id === sideRun.id && run.status === "completed"));
-  const report = (await runService.listRunEvents(sideRun.id))
-    .find((event) => event.kind === "side-review-report")?.payload.report;
-  assert.equal(typeof report, "string");
+    .some((run) => run.id === sideRun.id && run.status === "idle"));
+  assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+  await assert.rejects(() => runService.acceptDelivery(task.id), /side chat/);
+  assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+  const summary = await runService.finishSideChat(sideRun.id);
 
-  const reviewMessage = `Side review by Reviewer:\n\n${String(report)}\n\nPlease review and incorporate as needed.`;
+  const sideChatMessage = `Side chat from Reviewer:\n\n${summary}\n\nTreat this as advisory context and incorporate it where appropriate.`;
   resumedMain.promptHook = async (sessionId, prompt) => {
-    if (prompt !== reviewMessage) return;
-    resumedMain.emit({ kind: "text", sessionId, text: "Fast main reply to the review." });
+    if (prompt !== sideChatMessage) return;
+    resumedMain.emit({ kind: "text", sessionId, text: "Fast main reply to the side chat." });
     await waitForCondition(async () => {
       const latest = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "main").at(-1);
       return latest ? (await runService.listRunEvents(latest.id)).some((event) => event.kind === "text") : false;
     });
   };
 
-  await runService.sendFollowup({ taskId: task.id, message: reviewMessage });
+  await runService.sendFollowup({ taskId: task.id, message: sideChatMessage });
 
   const mainRuns = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "main");
   assert.equal(mainRuns.length, 2);
   const originalEvents = await runService.listRunEvents(mainRuns[0]!.id);
   assert.ok(originalEvents.some((event) => event.kind === "text" && event.payload.text === "Initial main response."));
-  assert.equal(originalEvents.some((event) => event.kind === "followup" && event.payload.message === reviewMessage), false);
+  assert.equal(originalEvents.some((event) => event.kind === "followup" && event.payload.message === sideChatMessage), false);
 
   const resumedRun = mainRuns.at(-1);
   assert.ok(resumedRun);
   const events = await runService.listRunEvents(resumedRun.id);
   const queuedAt = events.findIndex((event) => event.kind === "followup"
-    && event.payload.message === reviewMessage
+    && event.payload.message === sideChatMessage
     && event.payload.status === "queued");
-  const replyAt = events.findIndex((event) => event.kind === "text" && event.payload.text === "Fast main reply to the review.");
+  const replyAt = events.findIndex((event) => event.kind === "text" && event.payload.text === "Fast main reply to the side chat.");
   const sentAt = events.findIndex((event) => event.kind === "followup"
-    && event.payload.message === reviewMessage
+    && event.payload.message === sideChatMessage
     && event.payload.status === "sent");
   assert.ok(queuedAt >= 0);
   assert.ok(replyAt > queuedAt);

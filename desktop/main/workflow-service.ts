@@ -349,7 +349,7 @@ export class WorkflowService {
       const stale: AgentRun[] = [];
       const now = this.isoNow();
       for (const run of Object.values(state.agentRuns)) {
-        if (run.taskId !== taskId || !["review", "test"].includes(run.purpose) || run.status !== "completed") continue;
+        if (run.taskId !== taskId || (run.lane !== "side" && !["review", "test"].includes(run.purpose)) || run.status !== "completed") continue;
         if (run.inputFingerprint === currentFingerprint) continue;
         const updated: AgentRun = { ...run, status: "stale", issue: "Worktree changed after this run inspected its input.", updatedAt: now };
         state.agentRuns[run.id] = updated;
@@ -488,8 +488,9 @@ export function aggregateTaskStatus(
 }
 
 function aggregateTaskRecord(task: TaskRecord, workflow: WorkflowRun | null, runs: AgentRun[], now: string): TaskRecord {
-  const relevant = runs.filter((run) => run.lane !== "side"
-    || ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(run.status));
+  // Side chats are advisory child runs. Their lifecycle must never replace the
+  // task status owned by the main Agent run.
+  const relevant = runs.filter((run) => run.lane !== "side");
   return { ...task, ...aggregateTaskStatus(task, workflow, relevant), updatedAt: now };
 }
 

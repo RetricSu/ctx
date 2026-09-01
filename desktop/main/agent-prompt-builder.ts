@@ -1,5 +1,6 @@
 import type {
   AgentContinuityKind,
+  AgentRunLane,
   AgentSnapshot,
   ChangedFileSummary,
   DeliveryImpactCard,
@@ -15,6 +16,7 @@ export interface AgentPromptInput {
   agent: AgentSnapshot;
   stageInstructions?: string;
   purpose?: WorkflowStepPurpose;
+  lane?: AgentRunLane;
   handoff?: HandoffArtifact | null;
   repositorySnapshot?: ExactRepositorySnapshot | null;
 }
@@ -54,6 +56,11 @@ export class AgentPromptBuilder {
       "",
       "Retained Agent continuity (non-authoritative):",
       continuity,
+      ...(input.lane === "side" ? [
+        "",
+        "This is an advisory side chat with its own context. Stay read-only, do not take task ownership, do not rename the task, and do not modify the worktree.",
+        "The main Agent does not automatically see this transcript. Only a summary explicitly sent by the user is relayed to the main chat.",
+      ] : []),
       ...(input.purpose === "review" || input.purpose === "test" ? [
         "",
         "This is an independent read-only stage. Do not edit the worktree, verify Context claims, or accept delivery.",
@@ -72,9 +79,11 @@ export class AgentPromptBuilder {
       "",
       "Stage instructions:",
       input.stageInstructions?.trim() || "Complete this implementation task within the Agent contract above.",
-      "",
-      "Task title:",
-      "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Use a short title (max 80 chars) that names the work, not a paste of the first message.",
+      ...(input.lane === "side" ? [] : [
+        "",
+        "Task title:",
+        "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Use a short title (max 80 chars) that names the work, not a paste of the first message.",
+      ]),
       "",
       "Required output contract:",
       input.agent.outputContract,

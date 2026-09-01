@@ -38,6 +38,18 @@ test("AgentPromptBuilder deterministically separates Agent identity from reposit
   assert.match(first.prompt, /Required output contract/);
   assert.match(first.prompt, /rename_task/);
   assert.doesNotMatch(first.prompt, /pending candidate/i);
+
+  const side = builder.build({
+    task,
+    briefing,
+    agent: { ...agent, role: "builder", workspaceMode: "read_only", accessCeiling: "ask" },
+    purpose: "custom",
+    lane: "side",
+  });
+  assert.match(side.system, /advisory side chat with its own context/i);
+  assert.match(side.system, /Only a summary explicitly sent by the user is relayed/i);
+  assert.match(side.system, /do not rename the task/i);
+  assert.doesNotMatch(side.prompt, /rename_task/);
 });
 
 function fakeTask(): TaskRecord {

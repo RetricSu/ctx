@@ -275,6 +275,9 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
   if (record.kind === "side-review-report" && typeof payload.report === "string") {
     return { ...base, kind: "side-review-report", report: payload.report };
   }
+  if (record.kind === "side-chat-summary" && typeof payload.summary === "string") {
+    return { ...base, kind: "side-chat-summary", summary: payload.summary };
+  }
   if (record.kind === "error" && typeof payload.message === "string") {
     return { ...base, kind: "error", sessionId: typeof payload.sessionId === "string" ? payload.sessionId : null, message: payload.message };
   }
