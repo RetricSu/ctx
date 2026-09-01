@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -18,13 +18,21 @@ import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binar
 const execFileAsync = promisify(execFile);
 const CODEX_USAGE_ENDPOINT = "https://chatgpt.com/backend-api/wham/usage";
 const CLAUDE_USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
-const GROK_USAGE_ENDPOINT = "https://cli-chat-proxy.grok.com/v1/billing";
+const GROK_USAGE_ENDPOINT = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
+const KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages";
+const OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/zen/go/v1/usage";
+const CONFIGURABLE_USAGE_PROVIDERS = new Set<UsageProviderId>(["grok", "kimi", "deepseek", "opencode"]);
 
 interface UsageServiceOptions {
   homeDir?: string;
   codexHome?: string;
   codexBinaryPath?: string;
   deepSeekApiKey?: string;
+  kimiApiKey?: string;
+  grokApiKey?: string;
+  openCodeApiKey?: string;
+  configuredSecrets?: Partial<Record<UsageProviderId, string>>;
+  credentialsPath?: string;
   fetchImpl?: typeof fetch;
   requestTimeoutMs?: number;
   now?: () => Date;
@@ -66,7 +74,8 @@ class UsageReadError extends Error {
 const PROVIDERS: Record<UsageProviderId, ProviderDefinition> = {
   codex: { id: "codex", label: "Codex", mark: "C", experimental: false },
   claude: { id: "claude", label: "Claude", mark: "Cl", experimental: true },
-  grok: { id: "grok", label: "Grok", mark: "G", experimental: true },
+  grok: { id: "grok", label: "Grok", mark: "G", experimental: false },
+  kimi: { id: "kimi", label: "Kimi", mark: "K", experimental: false },
   deepseek: { id: "deepseek", label: "DeepSeek", mark: "DS", experimental: false },
   opencode: { id: "opencode", label: "OpenCode", mark: "O", experimental: false },
 };
@@ -76,6 +85,11 @@ export class UsageService {
   private readonly codexHome: string;
   private readonly codexBinaryPath: string;
   private readonly deepSeekApiKey: string | null;
+  private readonly kimiApiKey: string | null;
+  private readonly grokApiKey: string | null;
+  private readonly openCodeApiKey: string | null;
+  private readonly credentialsPath: string | null;
+  private readonly configuredSecrets: Partial<Record<UsageProviderId, string>>;
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly now: () => Date;
@@ -87,9 +101,24 @@ export class UsageService {
       ?? path.join(this.homeDir, ".codex");
     this.codexBinaryPath = options.codexBinaryPath ?? "codex";
     this.deepSeekApiKey = options.deepSeekApiKey ?? process.env.DEEPSEEK_API_KEY?.trim() ?? null;
+    this.kimiApiKey = options.kimiApiKey ?? process.env.KIMI_API_KEY?.trim() ?? process.env.KIMI_CODE_API_KEY?.trim() ?? null;
+    this.grokApiKey = options.grokApiKey ?? process.env.GROK_API_KEY?.trim() ?? process.env.XAI_API_KEY?.trim() ?? null;
+    this.openCodeApiKey = options.openCodeApiKey ?? process.env.OPENCODE_API_KEY?.trim() ?? process.env.OPENCODE_GO_API_KEY?.trim() ?? null;
+    this.credentialsPath = options.credentialsPath ?? null;
+    this.configuredSecrets = { ...(options.configuredSecrets ?? {}) };
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
     this.now = options.now ?? (() => new Date());
+  }
+
+  async setConfiguredSecret(providerId: UsageProviderId, secret: string | null): Promise<void> {
+    if (!CONFIGURABLE_USAGE_PROVIDERS.has(providerId)) {
+      throw new Error("This provider cannot be connected with a pasted key.");
+    }
+    const trimmed = secret?.trim() ?? "";
+    if (trimmed) this.configuredSecrets[providerId] = trimmed;
+    else delete this.configuredSecrets[providerId];
+    if (this.credentialsPath) await saveConfiguredUsageSecrets(this.credentialsPath, this.configuredSecrets);
   }
 
   async read(options: UsageReadOptions = {}): Promise<UsageSnapshot> {
@@ -99,14 +128,10 @@ export class UsageService {
       includeExperimental
         ? this.readClaude()
         : Promise.resolve(this.experimentalDisabled(PROVIDERS.claude)),
-      includeExperimental
-        ? this.readGrok()
-        : Promise.resolve(this.experimentalDisabled(PROVIDERS.grok)),
+      this.readGrok(),
+      this.readKimi(),
       this.readDeepSeek(),
-      Promise.resolve(this.unsupported(
-        PROVIDERS.opencode,
-        "OpenCode usage depends on the selected provider.",
-      )),
+      this.readOpenCode(),
     ]);
     return {
       fetchedAt: this.now().toISOString(),
@@ -181,22 +206,17 @@ export class UsageService {
   }
 
   private async readGrok(): Promise<UsageProviderSnapshot> {
-    const token = await this.readTokenFile(path.join(this.homeDir, ".grok", "auth.json"), [
-      "key",
-      "access_token",
-      "accessToken",
-      "token",
-    ]);
+    const token = await this.readGrokToken();
     if (!token) {
-      return this.noCredentials(PROVIDERS.grok, "Grok CLI credentials were not found.");
+      return this.noCredentials(PROVIDERS.grok, "Paste a Grok token, or sign in with Grok CLI.");
     }
     try {
       const value = await this.fetchJson(GROK_USAGE_ENDPOINT, {
         Authorization: "Bearer " + token,
       });
       const parsed = normalizeGrokUsage(value, this.timestamp());
-      if (parsed.windows.length === 0 && !parsed.balance) {
-        return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", true);
+      if (parsed.status !== "ready") {
+        return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", false);
       }
       return parsed;
     } catch (error) {
@@ -204,13 +224,52 @@ export class UsageService {
     }
   }
 
+  private async readKimi(): Promise<UsageProviderSnapshot> {
+    const token = await this.readKimiToken();
+    if (!token) {
+      return this.noCredentials(PROVIDERS.kimi, "Kimi Code credentials were not found.");
+    }
+    try {
+      const value = await this.fetchJson(KIMI_USAGE_ENDPOINT, {
+        Authorization: "Bearer " + token,
+      });
+      const parsed = normalizeKimiUsage(value, this.timestamp());
+      if (parsed.windows.length === 0) {
+        return this.schemaChanged(PROVIDERS.kimi, "Kimi usage response changed.", false);
+      }
+      return parsed;
+    } catch (error) {
+      return this.errorSnapshot(PROVIDERS.kimi, error, "Kimi usage is unavailable.");
+    }
+  }
+
+  private async readOpenCode(): Promise<UsageProviderSnapshot> {
+    const token = await this.readOpenCodeGoToken();
+    if (!token) {
+      return this.noCredentials(PROVIDERS.opencode, "Paste an OpenCode Go API key, or connect OpenCode Go.");
+    }
+    try {
+      const value = await this.fetchJson(OPENCODE_GO_USAGE_ENDPOINT, {
+        Authorization: "Bearer " + token,
+      });
+      const parsed = normalizeOpenCodeGoUsage(value, this.timestamp());
+      if (parsed.windows.length === 0) {
+        return this.schemaChanged(PROVIDERS.opencode, "OpenCode Go usage response changed.", false);
+      }
+      return parsed;
+    } catch (error) {
+      return this.errorSnapshot(PROVIDERS.opencode, error, "OpenCode Go usage is unavailable.");
+    }
+  }
+
   private async readDeepSeek(): Promise<UsageProviderSnapshot> {
-    if (!this.deepSeekApiKey) {
-      return this.noCredentials(PROVIDERS.deepseek, "Set DEEPSEEK_API_KEY to read DeepSeek balance.");
+    const token = this.configuredSecrets.deepseek ?? this.deepSeekApiKey;
+    if (!token) {
+      return this.noCredentials(PROVIDERS.deepseek, "Paste a DeepSeek API key.");
     }
     try {
       const value = await this.fetchJson("https://api.deepseek.com/user/balance", {
-        Authorization: "Bearer " + this.deepSeekApiKey,
+        Authorization: "Bearer " + token,
       });
       const balance = normalizeDeepSeekBalance(value);
       if (!balance) {
@@ -226,6 +285,36 @@ export class UsageService {
     } catch (error) {
       return this.errorSnapshot(PROVIDERS.deepseek, error, "DeepSeek balance is unavailable.");
     }
+  }
+
+  private async readGrokToken(): Promise<string | null> {
+    const configured = this.configuredSecrets.grok ?? this.grokApiKey;
+    if (configured) return configured;
+    return this.readTokenFile(path.join(this.homeDir, ".grok", "auth.json"), [
+      "key",
+      "access_token",
+      "accessToken",
+      "token",
+    ]);
+  }
+
+  private async readOpenCodeGoToken(): Promise<string | null> {
+    const configured = this.configuredSecrets.opencode ?? this.openCodeApiKey;
+    if (configured) return configured;
+    return this.readOpenCodeProviderSecret("opencode-go", ["key", "api_key", "access_token", "token"]);
+  }
+
+  private async readKimiToken(): Promise<string | null> {
+    if (this.configuredSecrets.kimi) return this.configuredSecrets.kimi;
+    if (this.kimiApiKey) return this.kimiApiKey;
+    const fromOpenCode = await this.readOpenCodeProviderSecret("kimi-for-coding", ["key", "api_key", "access_token", "token"]);
+    if (fromOpenCode) return fromOpenCode;
+    return this.readTokenFile(path.join(this.homeDir, ".kimi", "credentials", "kimi-code.json"), [
+      "access_token",
+      "accessToken",
+      "token",
+      "key",
+    ]);
   }
 
   private async readClaudeToken(): Promise<string | null> {
@@ -255,6 +344,12 @@ export class UsageService {
     } catch {
       return null;
     }
+  }
+
+  private async readOpenCodeProviderSecret(providerKey: string, keys: string[]): Promise<string | null> {
+    const auth = await readJsonRecord(path.join(this.homeDir, ".local", "share", "opencode", "auth.json"));
+    const record = auth && isRecord(auth[providerKey]) ? auth[providerKey] : null;
+    return findStringByKeys(record, keys);
   }
 
   private async readTokenFile(filePath: string, keys: string[]): Promise<string | null> {
@@ -427,11 +522,19 @@ export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProv
   const config = recordByKeys(root, ["config"]) ?? root;
   const monthlyLimit = numberByKeys(config, ["monthlyLimit", "monthly_limit"]);
   const used = numberByKeys(config, ["used", "creditUsed", "credit_used"]);
-  const legacyPercent = numberByKeys(root, ["creditUsagePercent", "credit_usage_percent", "usedPercent", "used_percent"]);
-  const currentPeriod = recordByKeys(root, ["currentPeriod", "current_period"]);
+  const creditPercent = numberByKeys(config, ["creditUsagePercent", "credit_usage_percent", "usedPercent", "used_percent"])
+    ?? numberByKeys(root, ["creditUsagePercent", "credit_usage_percent", "usedPercent", "used_percent"])
+    ?? grokProductPercent(config);
+  const currentPeriod = recordByKeys(config, ["currentPeriod", "current_period"])
+    ?? recordByKeys(root, ["currentPeriod", "current_period"]);
   const usedPercent = monthlyLimit !== null && used !== null && monthlyLimit > 0
     ? clampPercent(used / monthlyLimit * 100)
-    : percentValue(legacyPercent);
+    : percentValue(creditPercent);
+  const start = epochSeconds(
+    valueAtKeys(currentPeriod ?? {}, ["start"])
+      ?? config.billingPeriodStart
+      ?? config.billing_period_start,
+  );
   const reset = epochSeconds(
     config.billingPeriodEnd
       ?? config.billing_period_end
@@ -439,17 +542,92 @@ export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProv
       ?? currentPeriod?.resetAt
       ?? currentPeriod?.reset_at,
   );
+  const durationMinutes = start !== null && reset !== null && reset > start
+    ? (reset - start) / 60
+    : null;
+  const recognizedQuota = monthlyLimit !== null && used !== null;
   const windows = usedPercent === null
     ? []
     : [{
-        id: "monthly",
-        label: "Monthly credits",
+        id: grokWindowId(currentPeriod, durationMinutes),
+        label: windowLabelWithDuration("Monthly credits", durationMinutes),
         usedPercent,
         resetsAt: reset,
-        windowDurationMinutes: null,
+        windowDurationMinutes: durationMinutes,
       }];
   const plan = stringByKeys(root, ["plan", "planName", "plan_name"])
     ?? stringByKeys(config, ["plan", "planName", "plan_name"]);
+  const ready = windows.length > 0 || recognizedQuota;
+  return {
+    id: provider.id,
+    label: provider.label,
+    mark: provider.mark,
+    status: ready ? "ready" : "schema-changed",
+    plan,
+    windows,
+    consumption: null,
+    balance: null,
+    source: "private-api",
+    confidence: "reported",
+    fetchedAt,
+    message: windows.length > 0
+      ? "Grok subscription"
+      : ready
+        ? "No monthly credit quota this period."
+        : "Grok usage response changed.",
+    experimental: false,
+  };
+}
+
+function grokProductPercent(config: Record<string, unknown>): number | null {
+  for (const entry of arrayByKeys(config, ["productUsage", "product_usage"])) {
+    if (!isRecord(entry)) continue;
+    const percent = numberByKeys(entry, ["usagePercent", "usage_percent", "usedPercent", "used_percent"]);
+    if (percent !== null) return percent;
+  }
+  return null;
+}
+
+function grokWindowId(currentPeriod: Record<string, unknown> | null, durationMinutes: number | null): string {
+  const type = currentPeriod ? stringByKeys(currentPeriod, ["type"]) : null;
+  if (type && /WEEKLY/i.test(type)) return "weekly";
+  if (durationMinutes !== null && Math.abs(durationMinutes - 10_080) < 1) return "weekly";
+  return "monthly";
+}
+
+export function normalizeKimiUsage(value: unknown, fetchedAt: string): UsageProviderSnapshot {
+  const provider = PROVIDERS.kimi;
+  const root = isRecord(value) ? value : {};
+  const windows: UsageWindow[] = [];
+  const limits = arrayByKeys(root, ["limits"]);
+  limits.forEach((entry, index) => {
+    if (!isRecord(entry)) return;
+    const detail = isRecord(entry.detail) ? entry.detail : entry;
+    const windowRecord = isRecord(entry.window) ? entry.window : {};
+    const durationMinutes = kimiDurationMinutes(windowRecord, entry, detail);
+    const label = stringByKeys(entry, ["name", "title", "scope"])
+      ?? stringByKeys(detail, ["name", "title", "scope"])
+      ?? "Current window";
+    const window = kimiSubscriptionWindow(detail, "limit-" + index, label, durationMinutes);
+    if (window) windows.push(window);
+  });
+  const usage = isRecord(root.usage) ? root.usage : null;
+  if (usage) {
+    const summary = kimiSubscriptionWindow(
+      usage,
+      "weekly",
+      stringByKeys(usage, ["name", "title"]) ?? "Weekly window",
+      null,
+    );
+    if (summary && !windows.some((window) => window.usedPercent === summary.usedPercent && window.resetsAt === summary.resetsAt)) {
+      windows.push(summary);
+    }
+  }
+  const user = isRecord(root.user) ? root.user : null;
+  const membership = user && isRecord(user.membership) ? user.membership : null;
+  const plan = humanizeKimiPlan(
+    (membership ? stringByKeys(membership, ["level"]) : null) ?? stringByKeys(root, ["subType", "plan"]),
+  );
   return {
     id: provider.id,
     label: provider.label,
@@ -459,11 +637,52 @@ export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProv
     windows,
     consumption: null,
     balance: null,
-    source: "private-api",
+    source: "official-api",
     confidence: "reported",
     fetchedAt,
-    message: windows.length > 0 ? "CLI billing (experimental)" : "Grok usage response changed.",
-    experimental: true,
+    message: windows.length > 0 ? "Kimi Code subscription" : "Kimi usage response changed.",
+    experimental: false,
+  };
+}
+
+export function normalizeOpenCodeGoUsage(value: unknown, fetchedAt: string): UsageProviderSnapshot {
+  const provider = PROVIDERS.opencode;
+  const root = isRecord(value) ? value : {};
+  const usage = isRecord(root.usage) ? root.usage : root;
+  const windows: UsageWindow[] = [];
+  const specs: Array<[string, string, number | null]> = [
+    ["rolling", "Current window", 300],
+    ["weekly", "Weekly window", 10_080],
+    ["monthly", "Monthly window", null],
+  ];
+  for (const [id, label, durationMinutes] of specs) {
+    const record = isRecord(usage[id]) ? usage[id] : null;
+    if (!record) continue;
+    const percent = numberByKeys(record, ["percent", "usedPercent", "used_percent", "utilization"]);
+    const resetsAt = epochSeconds(valueAtKeys(record, ["resetsAt", "resets_at", "resetAt", "reset_at", "resetTime", "reset_time"]));
+    if (percent === null && resetsAt === null) continue;
+    windows.push({
+      id,
+      label: windowLabelWithDuration(label, durationMinutes),
+      usedPercent: percent === null ? null : clampPercent(percent),
+      resetsAt,
+      windowDurationMinutes: durationMinutes,
+    });
+  }
+  return {
+    id: provider.id,
+    label: provider.label,
+    mark: provider.mark,
+    status: windows.length > 0 ? "ready" : "schema-changed",
+    plan: "Go",
+    windows,
+    consumption: null,
+    balance: null,
+    source: "official-api",
+    confidence: "reported",
+    fetchedAt,
+    message: windows.length > 0 ? "OpenCode Go subscription" : "OpenCode Go usage response changed.",
+    experimental: false,
   };
 }
 
@@ -619,6 +838,29 @@ class JsonRpcLineClient {
   }
 }
 
+export async function loadConfiguredUsageSecrets(filePath: string): Promise<Partial<Record<UsageProviderId, string>>> {
+  const record = await readJsonRecord(filePath);
+  if (!record) return {};
+  const secrets: Partial<Record<UsageProviderId, string>> = {};
+  for (const id of CONFIGURABLE_USAGE_PROVIDERS) {
+    if (typeof record[id] === "string" && record[id].trim()) secrets[id] = record[id].trim();
+  }
+  return secrets;
+}
+
+export async function saveConfiguredUsageSecrets(
+  filePath: string,
+  secrets: Partial<Record<UsageProviderId, string>>,
+): Promise<void> {
+  const payload: Record<string, string> = {};
+  for (const id of CONFIGURABLE_USAGE_PROVIDERS) {
+    const secret = secrets[id];
+    if (secret?.trim()) payload[id] = secret.trim();
+  }
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
+}
+
 async function readJsonRecord(filePath: string): Promise<Record<string, unknown> | null> {
   try {
     const value = JSON.parse(await readFile(filePath, "utf8")) as unknown;
@@ -770,6 +1012,56 @@ function sumTokenNumbers(values: TokenNumbers[]): TokenNumbers {
   };
 }
 
+function kimiSubscriptionWindow(
+  value: Record<string, unknown>,
+  id: string,
+  label: string,
+  durationMinutes: number | null,
+): UsageWindow | null {
+  const limit = numberByKeys(value, ["limit"]);
+  let used = numberByKeys(value, ["used"]);
+  const remaining = numberByKeys(value, ["remaining"]);
+  if (used === null && remaining !== null && limit !== null) used = limit - remaining;
+  const usedPercent = limit !== null && limit > 0 && used !== null
+    ? clampPercent(Math.round(used / limit * 100))
+    : percentValue(numberByKeys(value, ["usedPercent", "used_percent", "utilization", "percentage"]));
+  const resetsAt = epochSeconds(valueAtKeys(value, [
+    "resetTime",
+    "reset_time",
+    "resetAt",
+    "reset_at",
+    "resetsAt",
+    "resets_at",
+  ]));
+  if (usedPercent === null && resetsAt === null && durationMinutes === null) return null;
+  return {
+    id,
+    label: windowLabelWithDuration(label, durationMinutes),
+    usedPercent,
+    resetsAt,
+    windowDurationMinutes: durationMinutes,
+  };
+}
+
+function kimiDurationMinutes(...records: Record<string, unknown>[]): number | null {
+  for (const record of records) {
+    const duration = numberByKeys(record, ["duration"]);
+    if (duration === null) continue;
+    const unit = stringByKeys(record, ["timeUnit", "time_unit"]) ?? "";
+    if (/HOUR/i.test(unit)) return duration * 60;
+    if (/DAY/i.test(unit)) return duration * 1_440;
+    return duration;
+  }
+  return null;
+}
+
+function humanizeKimiPlan(value: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.replace(/^(LEVEL|TYPE)_/i, "").replaceAll("_", " ").trim();
+  if (!trimmed) return null;
+  return trimmed.toLowerCase().replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
 function normalizeDeepSeekBalance(value: unknown): UsageBalance | null {
   const root = unwrapUsageRecord(value);
   const balances = arrayByKeys(root, ["balance_infos", "balanceInfos"]);
@@ -810,10 +1102,16 @@ function valueAtKeys(value: Record<string, unknown>, keys: string[]): unknown {
 
 function numberByKeys(value: Record<string, unknown>, keys: string[]): number | null {
   for (const key of keys) {
-    const candidate = value[key];
-    if (typeof candidate === "number" && Number.isFinite(candidate)) return candidate;
-    if (typeof candidate === "string" && candidate.trim() && Number.isFinite(Number(candidate))) return Number(candidate);
+    const parsed = parseFiniteNumber(value[key]);
+    if (parsed !== null) return parsed;
   }
+  return null;
+}
+
+function parseFiniteNumber(value: unknown, depth = 0): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
+  if (depth < 2 && isRecord(value)) return parseFiniteNumber(value.val ?? value.value, depth + 1);
   return null;
 }
 

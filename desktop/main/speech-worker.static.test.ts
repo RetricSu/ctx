@@ -5,6 +5,14 @@ import test from "node:test";
 
 const workerSource = readFileSync(path.join(process.cwd(), "desktop", "main", "speech-worker.ts"), "utf8");
 
+test("local STT uses whisper-small, detects language, and chunks long recordings", () => {
+  assert.match(workerSource, /onnx-community\/whisper-small/);
+  assert.match(workerSource, /detectSpeechLanguage/);
+  assert.match(workerSource, /decoder_input_ids: \[startToken\]/);
+  assert.match(workerSource, /chunk_length_s: 30/);
+  assert.match(workerSource, /audioHasSpeech/);
+});
+
 test("local TTS uses the worker-safe synchronous sherpa path and the complete bilingual text rules", () => {
   assert.match(workerSource, /synthesizer\.generate\(\{/);
   assert.doesNotMatch(workerSource, /synthesizer\.generateAsync\(/);

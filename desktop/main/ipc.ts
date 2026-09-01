@@ -16,6 +16,7 @@ import {
   type StartSideChatInput,
   type ImageAttachmentInput,
   type InspectUsageInput,
+  type SetUsageCredentialInput,
   type ListRuntimeModelsInput,
   type RuntimeTarget,
   type SaveWorkflowInput,
@@ -85,6 +86,12 @@ export function registerDesktopIpc(
     return usageService.read(assertInspectUsageInput(input));
   });
 
+  ipcMain.handle(DESKTOP_IPC.setUsageCredential, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertSetUsageCredentialInput(input);
+    await usageService.setConfiguredSecret(parsed.providerId, parsed.secret);
+  });
+
   ipcMain.handle(DESKTOP_IPC.inspectSpeech, async (event) => {
     assertTrustedSender(event);
     return speechService.inspect();
@@ -99,6 +106,11 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertSynthesizeSpeechInput(input);
     return speechService.synthesize(parsed.text, parsed.language);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.getPreferredSystemLanguages, async (event) => {
+    assertTrustedSender(event);
+    return preferredSystemLanguages();
   });
 
   ipcMain.handle(DESKTOP_IPC.chooseProject, async (event) => {
@@ -569,6 +581,14 @@ function assertTrustedSender(event: IpcMainInvokeEvent): void {
   }
 }
 
+function preferredSystemLanguages(): string[] {
+  // The renderer's navigator.languages is pinned to "en-US" in a packaged app
+  // that ships no .lproj locale bundles, so the main process OS list is authoritative.
+  const preferred = app.getPreferredSystemLanguages?.() ?? [];
+  const locales = preferred.filter((locale): locale is string => typeof locale === "string" && locale.length > 0);
+  return locales.length > 0 ? locales : [app.getLocale()].filter((locale): locale is string => locale.length > 0);
+}
+
 function assertString(value: unknown, name: string): asserts value is string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`${name} must be a non-empty string.`);
@@ -855,6 +875,23 @@ function assertInspectUsageInput(value: unknown): InspectUsageInput {
   const input = assertObject(value, "Usage input", ["includeExperimental"]);
   if (typeof input.includeExperimental !== "boolean") throw new Error("includeExperimental must be a boolean.");
   return { includeExperimental: input.includeExperimental };
+}
+
+function assertSetUsageCredentialInput(value: unknown): SetUsageCredentialInput {
+  const input = assertObject(value, "Usage credential", ["providerId", "secret"]);
+  if (
+    input.providerId !== "grok"
+    && input.providerId !== "kimi"
+    && input.providerId !== "deepseek"
+    && input.providerId !== "opencode"
+  ) {
+    throw new Error("providerId is not configurable.");
+  }
+  if (typeof input.secret !== "string") throw new Error("secret must be text.");
+  const secret = input.secret.trim();
+  if (!secret) throw new Error("secret is required.");
+  if (secret.length > 8_192) throw new Error("secret is too long.");
+  return { providerId: input.providerId, secret };
 }
 
 function assertTaskFollowupInput(value: unknown): TaskFollowupInput {

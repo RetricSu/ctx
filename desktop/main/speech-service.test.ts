@@ -39,7 +39,7 @@ test("speech transcription posts WAV audio to whisper.cpp and returns only recog
       method: init?.method,
       body: init?.body instanceof FormData ? init.body : null,
     });
-    return new Response(JSON.stringify({ text: "  先确认产品目标。  " }), {
+    return new Response(JSON.stringify({ text: "  先確認產品目標。  " }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -61,6 +61,19 @@ test("speech transcription posts WAV audio to whisper.cpp and returns only recog
   assert.equal(request.body?.get("response_format"), "json");
   assert.equal(request.body?.get("language"), "auto");
   assert.equal(request.body?.get("file") instanceof Blob, true);
+});
+
+test("speech transcription drops Whisper silence hallucinations", async () => {
+  const fetcher = (async () => new Response(JSON.stringify({ text: " you " }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  const service = new LocalSpeechService(new WhisperCppHttpProvider({ fetcher }));
+
+  await assert.rejects(
+    () => service.transcribe({ audio: new Uint8Array(64), mimeType: "audio/wav", language: "auto" }),
+    /No speech detected/,
+  );
 });
 
 test("default local provider resolves worker transcription without exposing model I/O", async () => {
@@ -85,7 +98,7 @@ test("default local provider resolves worker transcription without exposing mode
   const result = await provider.transcribe({ audio: new Uint8Array(64), mimeType: "audio/wav", language: "zh" });
 
   assert.equal(inspection.ready, true);
-  assert.equal(inspection.model, "onnx-community/whisper-base");
+  assert.equal(inspection.model, "onnx-community/whisper-small");
   assert.equal(result.text, "本地转写完成");
   await provider.stop();
 });

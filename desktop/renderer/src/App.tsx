@@ -70,6 +70,7 @@ import {
   HandoffSummary,
   isAnalysisMessage,
   MarkdownMessage,
+  RuntimeSwitchNotice,
   PermissionPrompt,
   QuestionPrompt,
   ThreadMessage,
@@ -84,6 +85,7 @@ import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import { useDismissibleDetails } from "./hooks/useDismissibleDetails.js";
 import {
+  appendLocalMessage,
   appendRunEventRecords,
   appendRunEvent,
   buildMessageTimings,
@@ -166,6 +168,7 @@ export function App(): ReactElement {
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
   const [composerImageAttachments, setComposerImageAttachments] = useState<ComposerImageAttachment[]>([]);
+  const [optimisticInitial, setOptimisticInitial] = useState<{ taskId: string; attachments: ImageAttachmentMetadata[] } | null>(null);
   const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>(() => lastProjectComposerPrefs().accessMode);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
@@ -248,6 +251,9 @@ export function App(): ReactElement {
         data: new Uint8Array(await file.arrayBuffer()),
         previewUrl: URL.createObjectURL(file),
       })));
+      for (const attachment of additions) {
+        rememberAttachmentPreview({ name: attachment.name, mimeType: attachment.mimeType, size: attachment.data.byteLength }, attachment.previewUrl);
+      }
       setComposerImageAttachments((latest) => [...latest, ...additions].slice(0, MAX_IMAGE_ATTACHMENTS));
       setNotice(null);
     } catch (error) {
@@ -256,7 +262,7 @@ export function App(): ReactElement {
   }, []);
 
   const appendVoiceTranscript = useCallback((text: string) => {
-    setComposerValue((current) => current.trim() ? `${current.trimEnd()} ${text}` : text);
+    setComposerValue((current) => joinVoiceTranscript(current, text));
   }, []);
   const quoteMessage = useCallback((text: string) => {
     const quoted = text.split(/\r?\n/).map((line) => `> ${line}`).join("\n");
@@ -282,6 +288,10 @@ export function App(): ReactElement {
   const inheritedRuntimeTarget = selectedDraftAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
   const effectiveRuntimeTarget = taskRuntimeTarget(selectedTask)
     ?? (newTaskRuntimeOverride ? selectedRuntimeTarget : inheritedRuntimeTarget);
+  const conversationRuntimeId = selectedTask?.conversation?.runtimeId;
+  const runtimeHandoffNotice = conversationRuntimeId && conversationRuntimeId !== effectiveRuntimeTarget.runtimeId
+    ? `${runtimeDisplayName(conversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
+    : null;
   const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
   const hasActiveRun = tasks.some((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
   const primaryCheckoutReady = Boolean(activeProject && canComposePrimaryTask(activeProject, tasks));
@@ -407,6 +417,17 @@ export function App(): ReactElement {
     }
     void inspectUsage(next);
   }, [experimentalUsageEnabled, inspectUsage]);
+
+  const connectUsage = useCallback(async (providerId: UsageSnapshot["providers"][number]["id"], secret: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      await api.setUsageCredential({ providerId, secret });
+      await inspectUsage();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, [inspectUsage]);
 
   const chooseProject = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -886,6 +907,7 @@ export function App(): ReactElement {
     const prompt = composerValue.trim();
     const pendingAttachments = composerImageAttachments;
     const attachments = imageAttachmentInputs(pendingAttachments);
+    const pendingMetadata = imageAttachmentMetadata(pendingAttachments);
     setBusyAction("create-task");
     setNotice(null);
     // Clear the composer right away so sending feels instant, then restore the draft if the send fails.
@@ -907,15 +929,22 @@ export function App(): ReactElement {
       });
       setPendingPrimaryTask(false);
       composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, task.id);
+      retainComposerPreviews(pendingAttachments);
       setSelectedTaskId(task.id);
       setTasks((current) => [task, ...current]);
+      if (pendingMetadata.length > 0) setOptimisticInitial({ taskId: task.id, attachments: pendingMetadata });
+      if (attachments.length > 0) await yieldForPaint();
       const started = await startTask(task, "", attachments, true);
       if (started) {
         for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
       } else {
+        releaseRetainedPreviews(pendingAttachments);
+        setOptimisticInitial((current) => current?.taskId === task.id ? null : current);
         setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
       }
     } catch (error) {
+      releaseRetainedPreviews(pendingAttachments);
+      setOptimisticInitial((current) => current?.attachments === pendingMetadata ? null : current);
       setComposerValue((current) => current.trim() ? current : prompt);
       setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
       setNotice(errorMessage(error));
@@ -931,15 +960,24 @@ export function App(): ReactElement {
     const text = composerValue.trim();
     const pendingAttachments = composerImageAttachments;
     const attachments = imageAttachmentInputs(pendingAttachments);
+    const pendingMetadata = imageAttachmentMetadata(pendingAttachments);
+    const localId = `local-${++timelineIdRef.current}`;
     setNotice(null);
-    // Clear the composer right away so sending feels instant, then restore the draft if the send fails.
+    // Clear the composer and show the message immediately so sending does not wait on IPC.
     setComposerValue("");
     setComposerImageAttachments([]);
+    retainComposerPreviews(pendingAttachments);
+    setTaskTimeline((current) => appendLocalMessage(current, selectedTask.id, text, localId, {
+      ...(pendingMetadata.length ? { attachments: pendingMetadata } : {}),
+    }));
     try {
+      if (attachments.length > 0) await yieldForPaint();
       await api.sendTaskFollowup({ taskId: selectedTask.id, message: text, ...(attachments.length ? { attachments } : {}) });
       for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
       await refreshWorkspace();
     } catch (error) {
+      releaseRetainedPreviews(pendingAttachments);
+      setTaskTimeline((current) => current.filter((item) => item.id !== localId));
       setNotice(errorMessage(error));
       setComposerValue((current) => current.trim() ? current : text);
       setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
@@ -1658,6 +1696,7 @@ export function App(): ReactElement {
         onOpenUsage={() => void inspectUsage()}
         onRefreshUsage={() => void inspectUsage()}
         onToggleExperimentalUsage={toggleExperimentalUsage}
+        onConnectUsage={(providerId, secret) => void connectUsage(providerId, secret)}
       />
 
       <main className="main-surface">
@@ -1791,6 +1830,7 @@ export function App(): ReactElement {
               task={selectedTask}
               projectKickoff={false}
               timeline={selectedTimeline}
+              optimisticInitialAttachments={optimisticInitial?.taskId === selectedTask.id ? optimisticInitial.attachments : []}
               handoff={taskHandoff}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
@@ -1921,11 +1961,13 @@ export function App(): ReactElement {
             runtimeDisabled={modelCatalogState !== "ready"
               || busyAction !== null
               || Boolean(selectedTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(selectedTask.status))}
-            runtimeSwitchHint={selectedTask?.conversation
-              ? (selectedTask.conversation.runtimeId === "dsh"
-                ? "DeepSeek Harness cannot resume conversations, so switching will not carry prior context."
-                : "After you switch, the next session will include a context brief from the previous conversation.")
-              : null}
+            runtimeSwitchHint={runtimeHandoffNotice
+              ?? (selectedTask?.conversation
+                ? (selectedTask.conversation.runtimeId === "dsh"
+                  ? "DeepSeek Harness cannot resume conversations, so switching will not carry prior context."
+                  : "After you switch, the next session will include a context brief from the previous conversation.")
+                : null)}
+            runtimeHandoffNotice={runtimeHandoffNotice}
             voiceStatus={voiceInput.status}
             voiceElapsedSeconds={voiceInput.elapsedSeconds}
             voiceDisabled={composerDisabled || busyAction !== null}
@@ -2132,6 +2174,7 @@ function TaskThread(props: {
   task: TaskRecord;
   projectKickoff: boolean;
   timeline: TaskTimelineItem[];
+  optimisticInitialAttachments?: ImageAttachmentMetadata[];
   handoff: HandoffArtifact | null;
   sourceInventory: SourceInventory | null;
   memoryInterview: MemoryInterview | null;
@@ -2169,15 +2212,20 @@ function TaskThread(props: {
   const initialMessage = props.task.initialMessage
     ?? initialEvents[0]?.message
     ?? props.task.title;
-  const initialAttachments = initialEvents.flatMap((event) => event.attachments ?? []);
+  const persistedInitialAttachments = initialEvents.flatMap((event) => event.attachments ?? []);
+  const initialAttachments = persistedInitialAttachments.length > 0
+    ? persistedInitialAttachments
+    : (props.optimisticInitialAttachments ?? []);
 
   return (
     <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
       {!props.projectKickoff ? (
-        <ThreadMessage role="user">
+        <div className="user-message-group">
           {initialAttachments.length > 0 ? <MessageAttachmentList attachments={initialAttachments} /> : null}
-          <p>{initialMessage}</p>
-        </ThreadMessage>
+          <ThreadMessage role="user">
+            <p>{initialMessage}</p>
+          </ThreadMessage>
+        </div>
       ) : null}
 
       {!props.projectKickoff && props.task.handedOffFromTaskId && props.handoff ? (
@@ -2332,6 +2380,9 @@ function TaskThread(props: {
 
 function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[] {
   const rendered: ReactElement[] = [];
+  const lastSwitchNoticeId = [...props.timeline].reverse().find((item) => (
+    item.kind === "run" && item.event.kind === "status" && isCompletedRuntimeSwitchStatus(item.event.message)
+  ))?.id ?? null;
   const timings = buildMessageTimings(props.timeline, props.agentRuns, props.task);
   let textBuffer = "";
   let textKey = "";
@@ -2371,10 +2422,31 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (item.kind === "local") {
       flushText();
       flushTools();
-      rendered.push(<ThreadMessage role="user" key={item.id}><p>{item.text}</p></ThreadMessage>);
+      rendered.push(
+        <div className="user-message-group" key={item.id}>
+          {item.attachments?.length ? <MessageAttachmentList attachments={item.attachments} /> : null}
+          {item.text ? (
+            <ThreadMessage role="user">
+              <p>{item.text}</p>
+            </ThreadMessage>
+          ) : null}
+        </div>,
+      );
       continue;
     }
     const event = item.event;
+    if (event.kind === "status" && isVisibleRuntimeSwitchStatus(event.message)) {
+      flushText();
+      flushTools();
+      rendered.push(
+        <RuntimeSwitchNotice
+          key={item.id}
+          message={event.message}
+          brief={item.id === lastSwitchNoticeId ? runtimeSwitchBrief(props.handoff) : null}
+        />,
+      );
+      continue;
+    }
     if (event.kind === "text") {
       if (!textKey) {
         flushTools();
@@ -2416,17 +2488,19 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (event.kind === "followup") {
       if (event.source === "initial") continue;
       rendered.push(
-        <ThreadMessage role="user" key={item.id}>
+        <div className="user-message-group" key={item.id}>
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
-          {event.message ? <p>{event.message}</p> : null}
-          <small className={`followup-status status-${event.status}`}>
-            {event.status === "queued"
-              ? <>Queued, sends when the Agent finishes this turn<button className="button-quiet followup-send-now" type="button" disabled={props.busyAction !== null} onClick={() => props.onInterruptFollowup(event.messageId)}>Send now</button></>
-              : event.status === "sent"
-                ? <><Check size={12} />Delivered to the Agent</>
-                : "Not sent, the task stopped"}
-          </small>
-        </ThreadMessage>,
+          <ThreadMessage role="user">
+            {event.message ? <p>{event.message}</p> : null}
+            <small className={`followup-status status-${event.status}`}>
+              {event.status === "queued"
+                ? <>Queued, sends when the Agent finishes this turn<button className="button-quiet followup-send-now" type="button" disabled={props.busyAction !== null} onClick={() => props.onInterruptFollowup(event.messageId)}>Send now</button></>
+                : event.status === "sent"
+                  ? <><Check size={12} />Delivered to the Agent</>
+                  : "Not sent, the task stopped"}
+            </small>
+          </ThreadMessage>
+        </div>,
       );
     }
     if (event.kind === "permission" && !props.repliedPermissionIds.has(event.request.requestId)) {
@@ -2491,7 +2565,12 @@ function composerPlaceholder(
 ): string {
   if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
-  if (mode === "follow-up") return "Ask for a change or send a follow-up";
+  if (mode === "follow-up") {
+    if (task?.conversation && taskRuntimeTarget(task)?.runtimeId !== task.conversation.runtimeId) {
+      return `Send to continue on ${runtimeDisplayName(taskRuntimeTarget(task)?.runtimeId)}`;
+    }
+    return "Ask for a change or send a follow-up";
+  }
   if (mode === "restart") {
     if (!task) return "Add an instruction to continue";
     const failed = latestRun != null && ["failed", "stopped", "stale", "needs_attention"].includes(latestRun.status);
@@ -2517,11 +2596,25 @@ function taskRuntimeTarget(task: TaskRecord | null): RuntimeTarget | null {
   return { ...DEFAULT_RUNTIME_TARGET, model: task.model ?? null };
 }
 
-function runtimeDisplayName(runtimeId: RuntimeId | undefined): string {
+function runtimeDisplayName(runtimeId: string | undefined): string {
   if (runtimeId === "codex") return "Codex";
   if (runtimeId === "pi") return "Pi";
   if (runtimeId === "dsh") return "DeepSeek Harness";
   return "OpenCode";
+}
+
+function isVisibleRuntimeSwitchStatus(message: string): boolean {
+  return /switching runtimes|runtime changed|handoff brief|Switched from /i.test(message);
+}
+
+function isCompletedRuntimeSwitchStatus(message: string): boolean {
+  return /Switched from |runtime changed/i.test(message);
+}
+
+function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
+  const brief = handoff?.summaryDocument?.trim() || null;
+  if (!brief || !handoff?.successCriteria.includes("Continue this task after switching Agent runtimes.")) return null;
+  return brief;
 }
 
 function defaultProjectComposerPrefs(): ProjectComposerPrefs {
@@ -2729,10 +2822,17 @@ function MessageAttachmentList(props: { attachments: ImageAttachmentMetadata[] }
 
 function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): ReactElement {
   const { attachment } = props;
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const cached = peekAttachmentPreview(attachment);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(cached ?? null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    const remembered = peekAttachmentPreview(attachment);
+    if (remembered) {
+      setPreviewUrl(remembered);
+      setFailed(false);
+      return;
+    }
     let disposed = false;
     let objectUrl: string | null = null;
     setPreviewUrl(null);
@@ -2752,10 +2852,10 @@ function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): Reac
       disposed = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [attachment.mimeType, attachment.storageId]);
+  }, [attachment.mimeType, attachment.name, attachment.size, attachment.storageId]);
 
   return (
-    <figure className={`message-attachment${previewUrl && !failed ? " has-preview" : ""}`}>
+    <figure className={`message-attachment${previewUrl && !failed ? " has-preview" : ""}`} title={attachment.name}>
       {previewUrl && !failed ? (
         <ImagePreview
           className="message-attachment-preview"
@@ -2765,8 +2865,7 @@ function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): Reac
         />
       ) : (
         <span className="message-attachment-fallback" title={attachment.name}>
-          <ImageIcon size={15} />
-          <span>{attachment.name}</span>
+          <ImageIcon size={11} />
         </span>
       )}
     </figure>
@@ -2777,7 +2876,52 @@ function imageAttachmentInputs(attachments: ComposerImageAttachment[]): ImageAtt
   return attachments.map(({ name, mimeType, data }) => ({ name, mimeType, data }));
 }
 
+function imageAttachmentMetadata(attachments: ComposerImageAttachment[]): ImageAttachmentMetadata[] {
+  return attachments.map(({ name, mimeType, data }) => ({ name, mimeType, size: data.byteLength }));
+}
+
+function retainComposerPreviews(attachments: ComposerImageAttachment[]): void {
+  for (const attachment of attachments) {
+    rememberAttachmentPreview({ name: attachment.name, mimeType: attachment.mimeType, size: attachment.data.byteLength }, attachment.previewUrl);
+    retainAttachmentPreview(attachment.previewUrl);
+  }
+}
+
+function releaseRetainedPreviews(attachments: ComposerImageAttachment[]): void {
+  for (const attachment of attachments) releaseRetainedPreview(attachment.previewUrl);
+}
+
+function yieldForPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0);
+  });
+}
+
+const attachmentPreviewCache = new Map<string, string>();
+const retainedPreviewUrls = new Set<string>();
+
+function attachmentCacheKey(attachment: { name: string; mimeType: string; size: number }): string {
+  return `${attachment.mimeType}:${attachment.size}:${attachment.name}`;
+}
+
+function rememberAttachmentPreview(attachment: { name: string; mimeType: string; size: number }, previewUrl: string): void {
+  attachmentPreviewCache.set(attachmentCacheKey(attachment), previewUrl);
+}
+
+function peekAttachmentPreview(attachment: { name: string; mimeType: string; size: number }): string | undefined {
+  return attachmentPreviewCache.get(attachmentCacheKey(attachment));
+}
+
+function retainAttachmentPreview(previewUrl: string): void {
+  retainedPreviewUrls.add(previewUrl);
+}
+
+function releaseRetainedPreview(previewUrl: string): void {
+  retainedPreviewUrls.delete(previewUrl);
+}
+
 function releasePreviewUrl(value: string): void {
+  if (retainedPreviewUrls.has(value)) return;
   if (value.startsWith("blob:")) URL.revokeObjectURL(value);
 }
 
@@ -2804,6 +2948,16 @@ function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, r
     updatedAt: now,
     issue: null,
   };
+}
+
+function joinVoiceTranscript(current: string, addition: string): string {
+  const left = current.trimEnd();
+  const text = addition.trim();
+  if (!left) return text;
+  if (!text) return left;
+  const leftLatin = /[A-Za-z0-9]$/.test(left);
+  const rightLatin = /^[A-Za-z0-9]/.test(text);
+  return leftLatin || rightLatin ? `${left} ${text}` : `${left}${text}`;
 }
 
 function errorMessage(error: unknown): string {

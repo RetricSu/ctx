@@ -1106,7 +1106,88 @@ test("TaskRunService starts a fresh run when the previous session cannot write a
 
   assert.equal(next.sessions.length, 1);
   assert.match(next.prompts[0]?.prompt ?? "", /Continue after a failed brief/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Conversation transcript excerpt/);
+  assert.match(next.prompts[0]?.prompt ?? "", /User: Brief fails/);
   assert.equal((next.prompts[0]?.prompt ?? "").includes("Keep the layered cache"), false);
+});
+
+test("TaskRunService refuses a runtime switch mid-turn, then hands off the live idle session on the next message", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Idle switch", checkCommand: "" });
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, fakeSwitchFactory(previous, next, "pi"));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  await assert.rejects(
+    () => runService.updateTaskRuntimeTarget({
+      taskId: task.id,
+      runtimeTarget: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+    }),
+    /finish this turn before switching runtimes/,
+  );
+
+  previous.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  assert.equal(previous.stopped, false);
+
+  const switched = await runService.updateTaskRuntimeTarget({
+    taskId: task.id,
+    runtimeTarget: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+  });
+  assert.equal(switched.runtimeTarget?.runtimeId, "pi");
+  assert.equal(previous.stopped, false);
+  assert.equal(runEvents.some((event) => JSON.stringify(event).includes("Switched from OpenCode to Pi")), false);
+
+  previous.promptHook = async (sessionId, prompt) => {
+    if (!prompt.includes("handing this task off")) return;
+    previous.emit({ kind: "text", sessionId, text: "Keep the layered cache; skip the rewrite." });
+    previous.emit({ kind: "idle", sessionId });
+  };
+
+  await runService.sendFollowup({ taskId: task.id, message: "Continue on Pi." });
+
+  assert.ok(previous.prompts.some((item) => item.prompt.includes("handing this task off")));
+  assert.equal(previous.stopped, true);
+  assert.equal(next.sessions.length, 1);
+  assert.match(next.prompts[0]?.prompt ?? "", /Keep the layered cache; skip the rewrite/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Continue on Pi/);
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Switched from OpenCode to Pi")));
+  assert.equal(runEvents.some((event) => JSON.stringify(event).includes("The next message starts a new session")), false);
+});
+
+test("TaskRunService keeps the live session when the runtime switch is reverted before send", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Revert switch", checkCommand: "" });
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeSwitchFactory(previous, next, "pi"));
+
+  await runService.runTask(task.id);
+  previous.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  await runService.updateTaskRuntimeTarget({
+    taskId: task.id,
+    runtimeTarget: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+  });
+  await runService.updateTaskRuntimeTarget({
+    taskId: task.id,
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null },
+  });
+  await runService.sendFollowup({ taskId: task.id, message: "Stay on OpenCode." });
+
+  await waitForCondition(() => previous.prompts.some((item) => item.prompt === "Stay on OpenCode."));
+  assert.equal(next.sessions.length, 0);
+  assert.equal(previous.stopped, false);
 });
 
 test("TaskRunService starts a fresh run for Codex because it cannot resume conversations", async () => {

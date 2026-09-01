@@ -121,16 +121,21 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.match(sidebarSource, /onOpenUsage/);
   assert.match(appSource, /const inspectUsage = useCallback/);
   assert.match(appSource, /api\.inspectUsage\(\{/);
+  assert.match(appSource, /api\.setUsageCredential\(\{ providerId, secret \}\)/);
+  assert.match(usagePanelSource, /Grok token/);
+  assert.match(usagePanelSource, /OpenCode Go API key/);
   assert.match(appSource, /experimentalUsageEnabled/);
   assert.match(appSource, /usage=\{usageSnapshot\}/);
-  assert.match(usagePanelSource, /Subscription windows/);
   assert.match(usagePanelSource, /Experimental sources/);
   assert.match(usagePanelSource, /aria-pressed=\{props\.experimentalEnabled\}/);
-  assert.match(usagePanelSource, /Read-only compatibility source/);
+  assert.match(usagePanelSource, /partitionUsageProviders/);
   assert.match(usagePanelSource, /schema-changed/);
+  assert.doesNotMatch(usagePanelSource, /usage-provider-mark/);
+  assert.doesNotMatch(usagePanelSource, /Read-only compatibility source/);
   assert.match(appStyles, /\.usage-provider \{/);
   assert.match(appStyles, /\.usage-experimental-toggle \{/);
   assert.match(appStyles, /\.usage-progress \{/);
+  assert.doesNotMatch(appStyles, /\.usage-provider-mark/);
 });
 
 test("menu-like details dismiss on outside interaction and Escape", () => {
@@ -291,6 +296,12 @@ test("message and composer image thumbnails open the shared accessible preview",
   assert.match(imagePreviewSource, /showModal\(\)/);
   assert.match(imagePreviewSource, /Close image preview/);
   assert.match(appStyles, /\.image-lightbox::backdrop/);
+  assert.match(appStyles, /\.message-attachment-preview \{[^}]*width: 48px;[^}]*height: 32px;/);
+  assert.match(appSource, /appendLocalMessage/);
+  assert.match(appSource, /rememberAttachmentPreview/);
+  assert.match(appSource, /peekAttachmentPreview/);
+  assert.match(appSource, /await yieldForPaint\(\)/);
+  assert.match(appSource, /optimisticInitialAttachments/);
 });
 
 test("task title is read-only in the titlebar and can be renamed from its Codex-style menu", () => {
@@ -368,6 +379,25 @@ test("restart composer placeholder reflects whether the conversation can resume"
   assert.match(appSource, /supportsConversationResume/);
   assert.match(composerSource, /runtimeSwitchHint/);
   assert.match(runtimePickerSource, /switchHint/);
+});
+
+test("switching runtime in an existing task chat shows a quiet pending hint and a brief viewer after send", () => {
+  assert.match(appSource, /\$\{runtimeDisplayName\(conversationRuntimeId\)\} → \$\{runtimeDisplayName\(effectiveRuntimeTarget\.runtimeId\)\} on next send/);
+  assert.match(appSource, /runtimeHandoffNotice=\{runtimeHandoffNotice\}/);
+  assert.match(appSource, /isVisibleRuntimeSwitchStatus/);
+  assert.match(appSource, /isCompletedRuntimeSwitchStatus/);
+  assert.match(appSource, /Send to continue on \$\{runtimeDisplayName\(taskRuntimeTarget\(task\)\?\.runtimeId\)\}/);
+  assert.match(appSource, /<RuntimeSwitchNotice/);
+  assert.match(appSource, /lastSwitchNoticeId/);
+  assert.match(appSource, /runtimeSwitchBrief/);
+  assert.match(appSource, /Continue this task after switching Agent runtimes/);
+  assert.match(conversationSource, /View brief/);
+  assert.match(composerSource, /runtimeHandoffNotice/);
+  assert.match(composerSource, /composer-handoff-notice/);
+  assert.doesNotMatch(composerSource, /ArrowRightLeft/);
+  assert.match(appStyles, /\.composer-handoff-notice/);
+  assert.match(appStyles, /\.runtime-switch-notice/);
+  assert.doesNotMatch(appSource, /The next message starts a new session with a handoff brief/);
 });
 
 test("in-progress messages animate the text without a separate dot indicator", () => {
@@ -475,7 +505,8 @@ test("voice input records locally, normalizes audio, and uses the speech IPC bou
   assert.match(voiceSource, /navigator\.mediaDevices\.getUserMedia/);
   assert.match(voiceSource, /new OfflineAudioContext\(1, frameCount, TARGET_SAMPLE_RATE\)/);
   assert.match(voiceSource, /api\.transcribeSpeech\(\{/);
-  assert.match(voiceSource, /language: preferredSpeechLanguage\(\)/);
+  assert.match(voiceSource, /language: "auto"/);
+  assert.match(appSource, /joinVoiceTranscript/);
 });
 
 test("titlebar workspace tools manage worktrees, a project terminal, and a file tree overview", () => {

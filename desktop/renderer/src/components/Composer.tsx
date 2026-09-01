@@ -32,6 +32,7 @@ interface ComposerProps {
   modelCatalog: RuntimeModelCatalog | null;
   runtimeDisabled?: boolean;
   runtimeSwitchHint?: string | null;
+  runtimeHandoffNotice?: string | null;
   voiceStatus: VoiceInputStatus;
   voiceElapsedSeconds: number;
   voiceDisabled?: boolean;
@@ -98,6 +99,9 @@ export function Composer(props: ComposerProps): ReactElement {
         <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
       </div>
       <div className="composer-card">
+        {props.runtimeHandoffNotice ? (
+          <p className="composer-handoff-notice" role="status">{props.runtimeHandoffNotice}</p>
+        ) : null}
         {props.imageAttachments.length > 0 ? (
           <div className="composer-attachments" aria-label="Image attachments">
             {props.imageAttachments.map((attachment) => (
@@ -275,7 +279,7 @@ function accessIcon(mode: TaskAccessMode): ReactElement {
 
 function voiceLabel(status: VoiceInputStatus, elapsedSeconds: number): string {
   if (status === "recording") return `Stop recording, ${formatDuration(elapsedSeconds)}`;
-  if (status === "checking") return "Checking local speech recognition";
+  if (status === "checking") return "Preparing local speech recognition";
   if (status === "transcribing") return "Transcribing locally";
   return "Dictate with local speech recognition";
 }

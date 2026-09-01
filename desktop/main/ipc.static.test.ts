@@ -45,6 +45,8 @@ test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.inspectUsage/);
   assert.match(ipcSource, /return usageService\.read\(assertInspectUsageInput\(input\)\);/);
   assert.match(ipcSource, /includeExperimental must be a boolean/);
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.setUsageCredential/);
+  assert.match(ipcSource, /usageService\.setConfiguredSecret\(parsed\.providerId, parsed\.secret\)/);
   assert.match(ipcSource, /import \{ UsageService \} from "\.\/usage-service\.js";/);
 });
 
@@ -61,6 +63,12 @@ test("local speech audio stays behind validated size, type, and sender checks", 
   assert.match(ipcSource, /input\.mimeType !== "audio\/wav"/);
   assert.match(ipcSource, /speechService\.synthesize\(parsed\.text, parsed\.language\)/);
   assert.match(ipcSource, /text\.length > 1_200/);
+});
+
+test("speech language preference comes from the OS list in main, not the renderer locale", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.getPreferredSystemLanguages/);
+  assert.match(ipcSource, /app\.getPreferredSystemLanguages/);
+  assert.match(ipcSource, /preferredSystemLanguages\(\)/);
 });
 
 test("saved project navigation is exposed through a narrow read-only IPC", () => {

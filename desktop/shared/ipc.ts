@@ -24,9 +24,11 @@ export const DESKTOP_IPC = {
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectUsage: "ctx-desktop:usage:inspect",
+  setUsageCredential: "ctx-desktop:usage:set-credential",
   inspectSpeech: "ctx-desktop:speech:inspect",
   transcribeSpeech: "ctx-desktop:speech:transcribe",
   synthesizeSpeech: "ctx-desktop:speech:synthesize",
+  getPreferredSystemLanguages: "ctx-desktop:system:preferred-languages",
   chooseProject: "ctx-desktop:project:choose",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
@@ -129,7 +131,7 @@ export interface RuntimeInventory {
   runtimes: RuntimeDescriptor[];
 }
 
-export type UsageProviderId = "codex" | "claude" | "grok" | "deepseek" | "opencode";
+export type UsageProviderId = "codex" | "claude" | "grok" | "kimi" | "deepseek" | "opencode";
 
 export type UsageProviderStatus =
   | "ready"
@@ -185,6 +187,11 @@ export interface UsageSnapshot {
 
 export interface InspectUsageInput {
   includeExperimental: boolean;
+}
+
+export interface SetUsageCredentialInput {
+  providerId: UsageProviderId;
+  secret: string;
 }
 
 export interface RuntimeModelRef {
@@ -262,9 +269,11 @@ export interface DesktopApi {
   inspectRuntimes(): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;
+  setUsageCredential(input: SetUsageCredentialInput): Promise<void>;
   inspectSpeech(): Promise<SpeechInspection>;
   transcribeSpeech(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
   synthesizeSpeech(input: SynthesizeSpeechInput): Promise<SpeechSynthesis>;
+  getPreferredSystemLanguages(): Promise<string[]>;
   chooseProject(): Promise<ProjectSelectionResult>;
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;

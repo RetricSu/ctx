@@ -8,8 +8,9 @@ import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import type { AutomaticSpeechRecognitionPipeline } from "@huggingface/transformers";
+import { audioHasSpeech } from "./speech-text.js";
 
-const MODEL_ID = "onnx-community/whisper-base";
+const MODEL_ID = "onnx-community/whisper-small";
 const KOKORO_MODEL_ID = "sherpa-onnx/kokoro-int8-multi-lang-v1_1";
 const KOKORO_DIRECTORY = "kokoro-int8-multi-lang-v1_1";
 const KOKORO_ARCHIVE_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2";
@@ -18,6 +19,12 @@ const execFileAsync = promisify(execFile);
 let transcriberPromise: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
 let synthesizerPromise: Promise<OfflineTts> | null = null;
 let configuredCacheDir: string | null = null;
+
+interface PrepareWorkerRequest {
+  id: number;
+  type: "prepare";
+  cacheDir: string;
+}
 
 interface TranscriptionWorkerRequest {
   id: number;
@@ -35,13 +42,14 @@ interface SynthesisWorkerRequest {
   language: string;
 }
 
-type SpeechWorkerRequest = TranscriptionWorkerRequest | SynthesisWorkerRequest;
+type SpeechWorkerRequest = PrepareWorkerRequest | TranscriptionWorkerRequest | SynthesisWorkerRequest;
 
 interface SpeechWorkerResponse {
   id: number;
   text?: string;
   audio?: ArrayBuffer;
   mimeType?: "audio/wav";
+  prepared?: boolean;
   error?: string;
 }
 
@@ -66,25 +74,62 @@ interface SherpaOnnxModule {
 if (!parentPort) throw new Error("Speech worker must run inside a worker thread.");
 
 parentPort.on("message", (request: SpeechWorkerRequest) => {
-  const operation: Promise<SpeechWorkerResponse> = request.type === "transcribe"
-    ? transcribe(request).then((text) => ({ id: request.id, text } satisfies SpeechWorkerResponse))
-    : synthesize(request).then((audio) => ({ id: request.id, audio: audio.buffer as ArrayBuffer, mimeType: "audio/wav" as const }));
+  const operation: Promise<SpeechWorkerResponse> = request.type === "prepare"
+    ? requireTranscriber(request.cacheDir).then(() => ({ id: request.id, prepared: true } satisfies SpeechWorkerResponse))
+    : request.type === "transcribe"
+      ? transcribe(request).then((text) => ({ id: request.id, text } satisfies SpeechWorkerResponse))
+      : synthesize(request).then((audio) => ({ id: request.id, audio: audio.buffer as ArrayBuffer, mimeType: "audio/wav" as const }));
   void operation.then(
     (response) => parentPort?.postMessage(response, response.audio ? [response.audio] : []),
     (error) => parentPort?.postMessage({ id: request.id, error: errorMessage(error) } satisfies SpeechWorkerResponse),
   );
 });
 
-async function transcribe(request: SpeechWorkerRequest): Promise<string> {
-  if (request.type !== "transcribe") throw new Error("Unknown speech worker request.");
+async function transcribe(request: TranscriptionWorkerRequest): Promise<string> {
   const transcriber = await requireTranscriber(request.cacheDir);
   const audio = decodePcm16Wav(request.audio);
-  const options = request.language === "auto"
-    ? { task: "transcribe" as const }
-    : { task: "transcribe" as const, language: request.language };
-  const result = await transcriber(audio, options);
+  if (!audioHasSpeech(audio)) throw new Error("No speech detected. Try recording again.");
+  const language = request.language === "auto"
+    ? await detectSpeechLanguage(transcriber, audio)
+    : request.language;
+  const result = await transcriber(audio, {
+    task: "transcribe",
+    language,
+    chunk_length_s: 30,
+    stride_length_s: 5,
+  });
   if (Array.isArray(result)) throw new Error("Local speech model returned an unexpected batch result.");
   return result.text.trim();
+}
+
+async function detectSpeechLanguage(transcriber: AutomaticSpeechRecognitionPipeline, audio: Float32Array): Promise<string> {
+  const whisper = transcriber as unknown as {
+    processor: (samples: Float32Array) => Promise<{ input_features: unknown }>;
+    model: {
+      generation_config: {
+        decoder_start_token_id: number;
+        lang_to_id: Record<string, number> | null;
+      };
+      generate(options: Record<string, unknown>): Promise<{ 0: { tolist(): Array<number | bigint> } }>;
+    };
+  };
+  const languageIds = whisper.model.generation_config.lang_to_id;
+  const startToken = whisper.model.generation_config.decoder_start_token_id;
+  if (!languageIds || !Number.isFinite(startToken)) return "en";
+  const features = await whisper.processor(audio);
+  const output = await whisper.model.generate({
+    inputs: features.input_features,
+    decoder_input_ids: [startToken],
+    max_new_tokens: 1,
+    language: "en",
+    task: "transcribe",
+    return_timestamps: false,
+  });
+  const tokens = output[0].tolist().map(Number);
+  const detectedId = tokens[tokens.length - 1];
+  const token = Object.entries(languageIds).find(([, id]) => Number(id) === detectedId)?.[0];
+  const code = token?.match(/^<\|([a-z]{2})\|>$/)?.[1];
+  return code ?? "en";
 }
 
 async function synthesize(request: SynthesisWorkerRequest): Promise<Uint8Array> {
