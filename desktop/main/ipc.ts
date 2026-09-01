@@ -886,7 +886,6 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
   }
   let model: RuntimeTarget["model"] = null;
   if (target.model !== null && target.model !== undefined) {
-    if (target.runtimeId === "dsh") throw new Error("DeepSeek Harness model selection is owned by the active dsh profile.");
     if (typeof target.model !== "object" || Array.isArray(target.model)) throw new Error("runtimeTarget.model must be an object or null.");
     const rawModel = target.model as Record<string, unknown>;
     assertString(rawModel.modelId, "runtimeTarget.model.modelId");
@@ -900,9 +899,6 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
   }
   if (target.reasoningEffort !== null && target.reasoningEffort !== undefined && typeof target.reasoningEffort !== "string") {
     throw new Error("runtimeTarget.reasoningEffort must be a string or null.");
-  }
-  if (target.runtimeId === "dsh" && typeof target.reasoningEffort === "string" && target.reasoningEffort.trim()) {
-    throw new Error("DeepSeek Harness reasoning effort is owned by the active dsh profile.");
   }
   return {
     runtimeId: target.runtimeId,

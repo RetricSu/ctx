@@ -1,7 +1,7 @@
 import type { RuntimeInventory, RuntimeTarget } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { CodexCliService, inspectCodexInstallation } from "./codex-cli-service.js";
-import { DshCliService, inspectDshInstallation } from "./dsh-cli-service.js";
+import { DshWebService, inspectDshInstallation } from "./dsh-web-service.js";
 import { inspectOpenCodeInstallation, OpenCodeService } from "./opencode-service.js";
 import { inspectPiInstallation, PiCliService } from "./pi-cli-service.js";
 
@@ -40,7 +40,7 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
       : target.runtimeId === "pi"
         ? new PiCliService()
         : target.runtimeId === "dsh"
-          ? new DshCliService()
+          ? new DshWebService()
           : new OpenCodeService();
     this.services.add(service);
     const stop = service.stop.bind(service);
@@ -54,8 +54,8 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
     return service;
   }
 
-  supportsConversationResume(target: RuntimeTarget): boolean {
-    return target.runtimeId !== "dsh";
+  supportsConversationResume(_target: RuntimeTarget): boolean {
+    return true;
   }
 
   async stopAll(): Promise<void> {

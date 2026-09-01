@@ -1373,7 +1373,7 @@ export class TaskRunService {
 
   private runtimeSupportsResume(target: RuntimeTarget): boolean {
     return this.runtimeFactory.supportsConversationResume?.(target)
-      ?? (target.runtimeId !== "codex" && target.runtimeId !== "dsh");
+      ?? target.runtimeId !== "codex";
   }
 
   private sessionRuntimeDiffers(active: ActiveRun, task: TaskRecord): boolean {
