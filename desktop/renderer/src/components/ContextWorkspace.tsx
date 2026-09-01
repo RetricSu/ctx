@@ -204,6 +204,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
           <div className="context-control-body">
             <ClaimInspector
               node={selected}
+              diagnostics={props.snapshot?.diagnostics.filter((diagnostic) => diagnostic.claimId === selected.id) ?? []}
               busy={props.busy}
               readOnly={props.readOnly}
               onEdit={beginEdit}
@@ -468,7 +469,14 @@ function ClaimGraph(props: {
   );
 }
 
-function ClaimInspector(props: { node: ContextGraphNode; busy: boolean; readOnly: boolean; onEdit(): void; onVerify(): void }): ReactElement {
+function ClaimInspector(props: {
+  node: ContextGraphNode;
+  diagnostics: ProjectContextSnapshot["diagnostics"];
+  busy: boolean;
+  readOnly: boolean;
+  onEdit(): void;
+  onVerify(): void;
+}): ReactElement {
   const node = props.node;
   return (
     <div className="claim-inspector-copy">
@@ -491,7 +499,15 @@ function ClaimInspector(props: { node: ContextGraphNode; busy: boolean; readOnly
           <div className="claim-edge" key={`${edge.target}-${index}`}><span>{edge.type.replaceAll("_", " ")}</span><strong>{edge.target}</strong></div>
         )) : <p className="context-muted">No outgoing relationships.</p>}
       </section>
-      {node.causes.length > 0 ? <section><h3>Needs attention</h3>{node.causes.map((cause, index) => <p className="claim-cause" key={index}><CircleAlert size={14} />{cause.reason.replaceAll("_", " ")}{cause.anchor ? ` · ${cause.anchor}` : ""}{cause.via ? ` · via ${cause.via}` : ""}</p>)}</section> : null}
+      {node.causes.length > 0 || props.diagnostics.length > 0 ? (
+        <section>
+          <h3>Needs attention</h3>
+          {props.diagnostics.map((diagnostic, index) => (
+            <p className="claim-cause" key={`diagnostic-${index}`}><CircleAlert size={14} />{diagnostic.message}</p>
+          ))}
+          {node.causes.map((cause, index) => <p className="claim-cause" key={`cause-${index}`}><CircleAlert size={14} />{cause.reason.replaceAll("_", " ")}{cause.anchor ? ` · ${cause.anchor}` : ""}{cause.via ? ` · via ${cause.via}` : ""}</p>)}
+        </section>
+      ) : null}
       <div className="context-inspector-actions">
         <button className="button-secondary" type="button" onClick={props.onEdit} disabled={props.readOnly || props.busy}>Edit</button>
         {node.health === "impacted" ? <button className="button-primary" type="button" onClick={props.onVerify} disabled={props.readOnly || props.busy}>Verify reviewed claim</button> : null}

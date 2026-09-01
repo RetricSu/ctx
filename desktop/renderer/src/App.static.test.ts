@@ -498,7 +498,15 @@ test("broken ctx evidence stays blocking but home and context point at repair", 
   assert.match(appSource, /props\.project\.ctxStatus === "needs_attention"/);
   assert.match(contextSource, /have missing or invalid evidence/);
   assert.match(contextSource, /node\.health === "invalid"/);
+  assert.match(contextSource, /diagnostic\.claimId === selected\.id/);
   assert.match(appStyles, /button\.home-warning/);
+});
+
+test("a wiped ctx checkout can start a new kickoff without committing the deletion first", () => {
+  assert.match(appSource, /function canStartProjectKickoff/);
+  assert.match(appSource, /Start a new kickoff/);
+  assert.match(appSource, /canStartProjectKickoff\(props\.project\) && props\.project\.ctxStatus === "uninitialized"/);
+  assert.match(appSource, /disabled=\{!canStartProjectKickoff\(props\.project\) \|\| props\.kickoffDisabled\}/);
 });
 
 test("assistant copy renders markdown, runtime errors are parsed, and tool chains stack tightly", () => {

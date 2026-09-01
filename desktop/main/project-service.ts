@@ -1359,13 +1359,14 @@ export class ProjectService {
     const dirty = dirtySummary.length > 0;
     const hasCommit = Boolean(head);
     const inbox = await this.isInboxRepoRoot(resolvedRoot);
+    const ctxRemoved = isCtxRemovalDirty(ctx.status, dirtySummary);
     const issue = !hasCommit
       ? "Repository must have at least one commit before creating a task."
       : inbox
         ? null
         : dirty
-          ? ctx.status === "uninitialized" && dirtySummary.every(isCtxScopedDirtyEntry)
-            ? "ctx was removed in this checkout. Restore it from git, or commit the deletion and start a new kickoff."
+          ? ctxRemoved
+            ? "ctx was removed in this checkout. Restore it from git, or start a new kickoff."
             : "Primary checkout is dirty. Commit, stash, or discard changes before creating a task."
           : ctx.status === "needs_attention"
             ? ctx.summary
@@ -1384,6 +1385,7 @@ export class ProjectService {
       ctxStatus: ctx.status,
       ctxSummary: ctx.summary,
       canCreateTask: hasCommit && (inbox || (!dirty && ctx.status !== "needs_attention")),
+      canStartKickoff: hasCommit && (inbox || ctxRemoved || (!dirty && ctx.status !== "needs_attention")),
       issue,
       checkedAt: this.isoNow(),
     };
@@ -1416,7 +1418,7 @@ export class ProjectService {
     const repo = state.repos[repoId];
     if (!repo) throw new Error(`Unknown repository: ${repoId}`);
     const preflight = requireClean ? await this.inspectRepository(repo.repoRoot) : repo.lastPreflight;
-    if (requireClean && (!preflight.hasCommit || preflight.dirty || preflight.ctxStatus === "needs_attention")) {
+    if (requireClean && !preflight.canStartKickoff) {
       throw new Error(preflight.issue ?? "Commit or stash project changes before starting the kickoff meeting.");
     }
     const now = this.isoNow();
@@ -1537,6 +1539,7 @@ export class ProjectService {
       ...repo.lastPreflight,
       name: kind === "inbox" ? "Inbox" : repo.lastPreflight.name,
       kind,
+      canStartKickoff: repo.lastPreflight.canStartKickoff ?? repo.lastPreflight.canCreateTask,
       updatedAt: repo.updatedAt,
     };
   }
@@ -2170,6 +2173,10 @@ function isCtxScopedDirtyEntry(entry: string): boolean {
   const match = /^(?:[ MADRCU?!]{2}|[MADRCU?!]) (.*)$/.exec(entry);
   const filePath = (match?.[1] ?? entry).replaceAll("\\", "/");
   return filePath === ".ctx" || filePath.startsWith(".ctx/");
+}
+
+function isCtxRemovalDirty(status: CtxStatus, dirtySummary: string[]): boolean {
+  return status === "uninitialized" && dirtySummary.length > 0 && dirtySummary.every(isCtxScopedDirtyEntry);
 }
 
 function inspectCtx(repoRoot: string): { status: CtxStatus; summary: string } {
