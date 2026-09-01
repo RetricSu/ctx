@@ -25,6 +25,7 @@ import type {
   AgentDefinition,
   AgentRun,
   AgentRunStatus,
+  CheckResult,
   DeliveryReview,
   LiveAgentSession,
   RuntimeInventory,
@@ -65,6 +66,7 @@ interface AgentControlPanelProps {
   onAbandon(): void;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
+  onRerunReview(): void;
 }
 
 export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
@@ -295,6 +297,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             canResolve={props.canResolveDelivery}
             onVerifyImpact={props.onVerifyImpact}
             onFinish={props.onFinish}
+            onRerun={props.onRerunReview}
             onAbandon={props.onAbandon}
           />
         ) : null}
@@ -337,6 +340,7 @@ function DeliveryControl(props: {
   canResolve: boolean;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
+  onRerun(): void;
   onAbandon(): void;
 }): ReactElement {
   if (props.task.status === "accepted") {
@@ -354,15 +358,19 @@ function DeliveryControl(props: {
     );
   }
   const noChanges = props.review.changedFiles.length === 0 && props.review.impacts.length === 0;
+  const heading = props.review.canAccept
+    ? "Delivery ready"
+    : props.review.impacts.length > 0 ? "Context review needed" : "Delivery blocked";
   return (
     <section className="agent-control-section delivery-control">
       <header>
         <span className="agent-control-section-title">
-          <strong>{props.review.impacts.length > 0 ? "Context review needed" : "Delivery ready"}</strong>
+          <strong>{heading}</strong>
           <small>{noChanges ? "No project changes" : `${props.review.changedFiles.length} files · ${props.review.impacts.length} Context impacts`}</small>
         </span>
       </header>
       <p className="delivery-control-explainer">Review the summary, then accept to mark the task complete and release the Agent session.</p>
+      <DeliveryCheckBlock check={props.review.check} busy={props.busy} onRerun={props.onRerun} />
       {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
       ) : null}
@@ -379,12 +387,55 @@ function DeliveryControl(props: {
           ))}
         </div>
       ) : null}
+      {!props.review.canAccept && props.review.acceptBlockers.length > 0 ? (
+        <ul className="delivery-blockers">
+          {props.review.acceptBlockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
+        </ul>
+      ) : null}
       <div className="agent-control-finish">
         <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>Accept delivery</button>
-        <small>{props.review.canAccept ? "This is the final human confirmation." : "Resolve blocking Context impacts or send a follow-up first."}</small>
+        <small>{props.review.canAccept ? "This is the final human confirmation." : "Resolve the blockers above or send a follow-up first."}</small>
       </div>
       <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
     </section>
+  );
+}
+
+function DeliveryCheckBlock(props: { check: CheckResult; busy: boolean; onRerun(): void }): ReactElement {
+  const check = props.check;
+  if (!check.command) {
+    return (
+      <div className="delivery-check is-none">
+        <small>No acceptance check configured. Set one in the project's sidebar menu to gate delivery on it.</small>
+        <button className="button-quiet delivery-check-rerun" type="button" disabled={props.busy} onClick={props.onRerun}>
+          <RotateCcw size={12} />
+          Re-run
+        </button>
+      </div>
+    );
+  }
+  const failed = check.timedOut || check.exitCode !== 0;
+  const label = check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
+  const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim();
+  const seconds = Math.round(check.durationMs / 100) / 10;
+  return (
+    <div className="delivery-check">
+      <div className="delivery-check-head">
+        <span className={`run-status-pill is-${failed ? "danger" : "success"}`}>{label}</span>
+        <code title={check.command}>{check.command}</code>
+        <small>{seconds}s</small>
+        <button className="button-quiet delivery-check-rerun" type="button" disabled={props.busy} onClick={props.onRerun}>
+          <RotateCcw size={12} />
+          Re-run
+        </button>
+      </div>
+      {output ? (
+        <details className="delivery-check-output">
+          <summary>Check output</summary>
+          <pre>{output}</pre>
+        </details>
+      ) : null}
+    </div>
   );
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, PanelLeft, Plus, Search, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, PanelLeft, Plus, Search, ShieldCheck, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -30,6 +30,7 @@ interface SidebarProps {
   onSelectProject(repoId: string): void;
   onRevealProject(repoId: string): void;
   onRemoveProject(repoId: string): void;
+  onUpdateAcceptCheck(repoId: string, acceptCheck: string): void;
   onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenCommands(): void;
@@ -116,6 +117,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const remindersRef = useRef<HTMLDetailsElement>(null);
   const [expandedTaskLists, setExpandedTaskLists] = useState<string[]>([]);
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
+  const [editingAcceptCheck, setEditingAcceptCheck] = useState<string | null>(null);
+  const [acceptCheckDraft, setAcceptCheckDraft] = useState("");
   const [agentDockPane, setAgentDockPane] = useState<"team" | "usage">("team");
   const [seenReminderIds, setSeenReminderIds] = useState<string[]>(() => loadSeenReminderIds());
   const projectMenuRef = useRef<HTMLDetailsElement>(null);
@@ -245,23 +248,63 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           open={openProjectMenu === project.repoId}
                           onToggle={(event) => {
                             if (event.currentTarget.open) setOpenProjectMenu(project.repoId);
-                            else setOpenProjectMenu((current) => current === project.repoId ? null : current);
+                            else {
+                              setOpenProjectMenu((current) => current === project.repoId ? null : current);
+                              setEditingAcceptCheck((current) => current === project.repoId ? null : current);
+                            }
                           }}
                         >
                           <summary className="icon-button compact" aria-label={`More actions for ${project.name}`}>
                             <Ellipsis size={15} />
                           </summary>
                           <div className="project-menu-panel">
-                            <PrimaryTaskMenuButton
-                              project={project}
-                              tasks={allProjectTasks}
-                              onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
-                            />
-                            <div className="project-menu-separator" />
-                            <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
-                              <Trash2 size={14} />
-                              <span>Remove from sidebar</span>
-                            </button>
+                            {editingAcceptCheck === project.repoId ? (
+                              <form
+                                className="accept-check-form"
+                                aria-label={`Acceptance check for ${project.name}`}
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  props.onUpdateAcceptCheck(project.repoId, acceptCheckDraft);
+                                  setEditingAcceptCheck(null);
+                                  setOpenProjectMenu(null);
+                                }}
+                              >
+                                <small>Acceptance check</small>
+                                <textarea
+                                  rows={3}
+                                  maxLength={2000}
+                                  autoFocus
+                                  placeholder={"e.g. cargo fmt --check && cargo clippy"}
+                                  value={acceptCheckDraft}
+                                  onChange={(event) => setAcceptCheckDraft(event.target.value)}
+                                />
+                                <small className="accept-check-hint">Runs in each task worktree at delivery review; a non-zero exit or timeout blocks Accept delivery. Leave empty to disable.</small>
+                                <div className="accept-check-actions">
+                                  <button className="button-primary" type="submit">Save</button>
+                                  <button className="button-quiet" type="button" onClick={() => setEditingAcceptCheck(null)}>Cancel</button>
+                                </div>
+                              </form>
+                            ) : (
+                              <>
+                                <PrimaryTaskMenuButton
+                                  project={project}
+                                  tasks={allProjectTasks}
+                                  onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => { setAcceptCheckDraft(project.acceptCheck); setEditingAcceptCheck(project.repoId); }}
+                                >
+                                  <ShieldCheck size={14} />
+                                  <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
+                                </button>
+                                <div className="project-menu-separator" />
+                                <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                                  <Trash2 size={14} />
+                                  <span>Remove from sidebar</span>
+                                </button>
+                              </>
+                            )}
                           </div>
                         </details>
                       )}

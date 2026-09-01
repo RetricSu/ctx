@@ -162,3 +162,13 @@ test("worktree, file tree, and terminal stay behind validated IPC without render
   assert.doesNotMatch(ipcSource, /input\.(cwd|command|shell|repoRoot)/);
   assert.match(ipcSource, /channel !== DESKTOP_IPC\.terminalEvent/);
 });
+
+test("project acceptance check updates stay behind validated IPC", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.updateProjectAcceptCheck/);
+  assert.match(ipcSource, /assertString\(parsed\.repoId, "repoId"\)/);
+  // Clearing the gate sends an empty string, which must pass validation.
+  assert.match(ipcSource, /assertPossiblyEmptyString\(parsed\.acceptCheck, "acceptCheck"\)/);
+  assert.doesNotMatch(ipcSource, /assertString\(parsed\.acceptCheck/);
+  assert.match(ipcSource, /projectService\.updateProjectAcceptCheck\(parsed\.repoId, parsed\.acceptCheck\)/);
+  assert.match(ipcSource, /return runService\.getLatestDeliveryReview\(taskId\)/);
+});

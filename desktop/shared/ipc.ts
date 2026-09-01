@@ -39,6 +39,7 @@ export const DESKTOP_IPC = {
   refreshProject: "ctx-desktop:project:refresh",
   revealProject: "ctx-desktop:project:reveal",
   removeProject: "ctx-desktop:project:remove",
+  updateProjectAcceptCheck: "ctx-desktop:project:update-accept-check",
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
   setTaskTitle: "ctx-desktop:task:set-title",
@@ -96,6 +97,7 @@ export const DESKTOP_IPC = {
   respondTaskQuestion: "ctx-desktop:task:respond-question",
   taskEvent: "ctx-desktop:task:event",
   runDeliveryReview: "ctx-desktop:delivery:run-review",
+  getLatestDeliveryReview: "ctx-desktop:delivery:latest-review",
   verifyImpactedClaim: "ctx-desktop:delivery:verify-claim",
   acceptDelivery: "ctx-desktop:delivery:accept",
   getProjectContext: "ctx-desktop:context:get",
@@ -305,6 +307,7 @@ export interface DesktopApi {
   refreshProject(repoId: string): Promise<ProjectPreflight>;
   revealProject(repoId: string): Promise<void>;
   removeProject(repoId: string): Promise<void>;
+  updateProjectAcceptCheck(input: UpdateProjectAcceptCheckInput): Promise<SavedProject>;
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
   setTaskTitle(input: SetTaskTitleInput): Promise<TaskRecord>;
@@ -362,6 +365,7 @@ export interface DesktopApi {
   respondTaskQuestion(input: TaskQuestionResponseInput): Promise<boolean>;
   onTaskEvent(listener: (event: TaskRunEvent) => void): () => void;
   runDeliveryReview(taskId: string): Promise<DeliveryReview>;
+  getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null>;
   verifyImpactedClaim(input: VerifyImpactedClaimInput): Promise<DeliveryReview>;
   acceptDelivery(taskId: string): Promise<DeliveryReceipt>;
   getProjectContext(repoId: string): Promise<ProjectContextSnapshot>;
@@ -527,6 +531,13 @@ export interface ProjectSelectionResult {
 export interface SavedProject extends ProjectPreflight {
   updatedAt: string;
   kind: ProjectKind;
+  /** Project-level acceptance check command; empty string means none. */
+  acceptCheck: string;
+}
+
+export interface UpdateProjectAcceptCheckInput {
+  repoId: string;
+  acceptCheck: string;
 }
 
 export interface TaskConversationState {

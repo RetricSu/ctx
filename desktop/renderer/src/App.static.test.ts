@@ -601,3 +601,25 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(appStyles, /\.terminal-panel/);
   assert.match(appStyles, /\.workspace-tool/);
 });
+
+test("project acceptance check is configured from the sidebar menu and surfaced in the delivery panel", () => {
+  assert.match(sidebarSource, /Acceptance check/);
+  assert.match(sidebarSource, /onUpdateAcceptCheck/);
+  assert.match(sidebarSource, /accept-check-form/);
+  assert.match(sidebarSource, /ShieldCheck/);
+  assert.match(appSource, /api\.updateProjectAcceptCheck\(\{ repoId, acceptCheck \}\)/);
+  assert.match(appSource, /onUpdateAcceptCheck=\{/);
+  assert.match(appSource, /acceptCheck: project\.acceptCheck/);
+  assert.match(workflowRailSource, /DeliveryCheckBlock/);
+  assert.match(workflowRailSource, /Check passed/);
+  assert.match(workflowRailSource, /Check failed/);
+  assert.match(workflowRailSource, /Delivery blocked/);
+  assert.match(workflowRailSource, /Re-run/);
+  assert.match(workflowRailSource, /onRerunReview/);
+  assert.match(workflowRailSource, /delivery-blockers/);
+  assert.match(appSource, /onRerunReview=\{/)  ;
+  assert.match(appSource, /api\.getLatestDeliveryReview/);
+  assert.match(appStyles, /\.accept-check-form/);
+  assert.match(appStyles, /\.delivery-check/);
+  assert.match(appStyles, /\.delivery-blockers/);
+});

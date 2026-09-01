@@ -393,6 +393,44 @@ button.project-row {
   pointer-events: none;
 }
 
+.accept-check-form {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  min-width: 240px;
+}
+
+.accept-check-form > small {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.accept-check-form textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--surface-subtle);
+}
+
+.accept-check-hint {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.accept-check-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
 .project-row:hover,
 .project-row.is-selected {
   background: var(--surface-selected);
@@ -2393,6 +2431,90 @@ button.project-row {
 .agent-control-finish small {
   color: var(--text-muted);
   font-size: 10px;
+}
+
+.delivery-check {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.delivery-check.is-none {
+  border-style: dashed;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.delivery-check.is-none small {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.delivery-check-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.delivery-check-head code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.delivery-check-head > small {
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.delivery-check-rerun {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.delivery-check-output summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.delivery-check-output pre {
+  margin: 6px 0 0;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.delivery-blockers {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0 0 0 16px;
+  color: var(--warning);
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 .main-scroll {

@@ -1256,6 +1256,84 @@ test("delivery review blocks acceptance when the saved check command fails", asy
   await assert.rejects(() => service.acceptDelivery(ready.id), /exited 7/);
 });
 
+test("delivery review falls back to the project acceptance check when the task has none", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Project check fallback", checkCommand: "" });
+
+  const saved = await service.updateProjectAcceptCheck(preflight.repoId, "exit 9");
+  assert.equal(saved.acceptCheck, "exit 9");
+  assert.equal((await service.listProjects()).find((project) => project.repoId === preflight.repoId)?.acceptCheck, "exit 9");
+
+  const review = await service.runDeliveryReview(task.id);
+
+  assert.equal(review.check.command, "exit 9");
+  assert.equal(review.check.exitCode, 9);
+  assert.equal(review.canAccept, false);
+  assert.match(review.acceptBlockers.join(" "), /exited 9/);
+});
+
+test("a task check command overrides the project acceptance check", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  await service.updateProjectAcceptCheck(preflight.repoId, "exit 9");
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Task check wins", checkCommand: "printf task" });
+
+  const review = await service.runDeliveryReview(task.id);
+
+  assert.equal(review.check.command, "printf task");
+  assert.equal(review.check.exitCode, 0);
+  assert.equal(review.canAccept, true);
+});
+
+test("clearing the project acceptance check disables the gate again", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Clear project check", checkCommand: "" });
+  await service.updateProjectAcceptCheck(preflight.repoId, "exit 9");
+
+  const cleared = await service.updateProjectAcceptCheck(preflight.repoId, "   ");
+  assert.equal(cleared.acceptCheck, "");
+  assert.equal((await service.listProjects()).find((project) => project.repoId === preflight.repoId)?.acceptCheck, "");
+
+  const review = await service.runDeliveryReview(task.id);
+
+  assert.equal(review.check.exitCode, 0);
+  assert.match(review.check.stdout, /No check command configured/);
+  assert.equal(review.canAccept, true);
+});
+
+test("the project acceptance check survives preflight rebuilds", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  await service.updateProjectAcceptCheck(preflight.repoId, "exit 9");
+
+  // Every path that rebuilds the project record from a fresh preflight must keep the gate.
+  await service.createTask({ repoId: preflight.repoId, title: "Keep the gate", checkCommand: "" });
+  await service.refreshRepository(preflight.repoId);
+  await service.selectRepository(repo);
+
+  const project = (await service.listProjects()).find((candidate) => candidate.repoId === preflight.repoId);
+  assert.equal(project?.acceptCheck, "exit 9");
+
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Gate still applies", checkCommand: "" });
+  const review = await service.runDeliveryReview(task.id);
+  assert.equal(review.check.command, "exit 9");
+  assert.equal(review.check.exitCode, 9);
+  assert.equal(review.canAccept, false);
+});
+
+test("the inbox project has no acceptance check", async () => {
+  const service = makeService();
+  const inbox = await service.ensureInboxProject();
+
+  await assert.rejects(() => service.updateProjectAcceptCheck(inbox.repoId, "exit 1"), /Inbox has no acceptance check/);
+});
+
 test("delivery review treats a deliberately uninitialized ctx worktree as empty memory", async () => {
   const repo = makeRepo();
   const service = makeService();
