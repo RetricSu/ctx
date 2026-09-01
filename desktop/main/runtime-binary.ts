@@ -55,12 +55,14 @@ export async function runtimeProcessEnvironment(
   const loginEnv = options.loginEnv ?? (options.env ? {} : await loadLoginShellEnvironment());
   const env = { ...loginEnv, ...inherited };
   const homeDir = runtimeHomeDirectory(env, options.homeDir);
-  const inheritedDirectories = splitPath(env.PATH ?? env.Path).map((entry) => expandHome(entry, homeDir));
+  const inheritedDirectories = splitPath(inherited.PATH ?? inherited.Path).map((entry) => expandHome(entry, homeDir));
+  const loginDirectories = splitPath(loginEnv.PATH ?? loginEnv.Path).map((entry) => expandHome(entry, homeDir));
   const nvmDirectories = await discoverNvmBinDirectories(homeDir, env);
   const preferredDirectory = binaryPath ? path.dirname(path.resolve(binaryPath)) : null;
   const directories = uniqueDirectories([
     preferredDirectory,
     ...inheritedDirectories,
+    ...loginDirectories,
     env.NVM_BIN,
     env.PNPM_HOME,
     env.VOLTA_HOME ? path.join(env.VOLTA_HOME, "bin") : null,
@@ -70,6 +72,7 @@ export async function runtimeProcessEnvironment(
     path.join(homeDir, ".pi", "bin"),
     path.join(homeDir, ".local", "bin"),
     path.join(homeDir, "Library", "pnpm"),
+    path.join(homeDir, ".cargo", "bin"),
     path.join(homeDir, ".bun", "bin"),
     path.join(homeDir, ".volta", "bin"),
     path.join(homeDir, ".asdf", "shims"),

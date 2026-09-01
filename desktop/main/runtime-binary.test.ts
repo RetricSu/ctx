@@ -42,11 +42,24 @@ test("fills runtime secrets from the login shell when Finder-launched env is mis
   const env = await runtimeProcessEnvironment(undefined, {
     homeDir,
     env: { HOME: homeDir, PATH: "/usr/bin:/bin" },
-    loginEnv: { TOKENAPI_API_KEY: "from-shell", PATH: "/opt/homebrew/bin" },
+    loginEnv: { TOKENAPI_API_KEY: "from-shell", PATH: "/opt/homebrew/bin:/Users/me/.cargo/bin" },
   });
 
   assert.equal(env.TOKENAPI_API_KEY, "from-shell");
   assert.equal(env.PATH?.split(path.delimiter)[0], "/usr/bin");
+  assert.ok(env.PATH?.split(path.delimiter).includes("/opt/homebrew/bin"));
+  assert.ok(env.PATH?.split(path.delimiter).includes("/Users/me/.cargo/bin"));
+});
+
+test("keeps cargo and pnpm user bins on a Finder-style PATH", async () => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-runtime-tool-bins-"));
+  const env = await runtimeProcessEnvironment(undefined, {
+    homeDir,
+    env: { HOME: homeDir, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+  });
+  const directories = env.PATH?.split(path.delimiter) ?? [];
+  assert.ok(directories.includes(path.join(homeDir, ".cargo", "bin")));
+  assert.ok(directories.includes(path.join(homeDir, "Library", "pnpm")));
 });
 
 test("parses NUL-separated env dumps from env -0", () => {

@@ -48,6 +48,7 @@ import {
   taskOccupiesPrimaryCheckout,
 } from "../shared/ipc.js";
 import { deleteClaimObject, initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
+import { runtimeProcessEnvironment } from "./runtime-binary.js";
 import type { ContextClaim } from "../../src/types.js";
 import {
   acceptCandidateAsClaim,
@@ -93,6 +94,7 @@ export interface ProjectServiceOptions {
   idGenerator?: () => string;
   candidateGenerator?: CandidateGeneratorPort;
   checkTimeoutMs?: number;
+  checkEnvironment?: NodeJS.ProcessEnv;
 }
 
 export interface CapturedDeliverySnapshot {
@@ -116,6 +118,7 @@ export class ProjectService {
   private readonly idGenerator: () => string;
   private readonly candidateGenerator: CandidateGeneratorPort | null;
   private readonly checkTimeoutMs: number;
+  private readonly checkEnvironment: NodeJS.ProcessEnv | undefined;
   private readonly candidatePreviews = new Map<string, {
     repoId: string;
     taskId: string | null;
@@ -131,6 +134,7 @@ export class ProjectService {
     this.idGenerator = options.idGenerator ?? (() => randomBytes(5).toString("hex"));
     this.candidateGenerator = options.candidateGenerator ?? null;
     this.checkTimeoutMs = options.checkTimeoutMs ?? 120_000;
+    this.checkEnvironment = options.checkEnvironment;
   }
 
   async selectRepository(inputPath: string): Promise<ProjectPreflight> {
@@ -1025,6 +1029,7 @@ export class ProjectService {
     const command = task.checkCommand.trim() || state.repos[task.repoId]?.acceptCheck?.trim() || "";
     return runCheckCommand(task.worktreePath, command, {
       timeoutMs: this.checkTimeoutMs,
+      env: this.checkEnvironment ?? await runtimeProcessEnvironment(),
       ...(options.signal ? { signal: options.signal } : {}),
     });
   }
@@ -1847,7 +1852,7 @@ function assertTaskContextMutable(task: TaskRecord, action: string): void {
 async function runCheckCommand(
   worktreePath: string,
   command: string,
-  options: { timeoutMs: number; signal?: AbortSignal },
+  options: { timeoutMs: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal },
 ) {
   const started = new Date();
   const startMs = Date.now();
@@ -1872,9 +1877,10 @@ async function runCheckCommand(
     let timedOut = false;
     let stdout = "";
     let stderr = "";
-    const child = spawn("/bin/zsh", ["-lc", trimmed], {
+    const child = spawn("/bin/zsh", ["-c", trimmed], {
       cwd: worktreePath,
       detached: true,
+      env: options.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
 
