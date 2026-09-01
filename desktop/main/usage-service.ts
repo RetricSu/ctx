@@ -18,7 +18,7 @@ import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binar
 const execFileAsync = promisify(execFile);
 const CODEX_USAGE_ENDPOINT = "https://chatgpt.com/backend-api/wham/usage";
 const CLAUDE_USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
-const GROK_USAGE_ENDPOINT = "https://cli-chat-proxy.grok.com/v1/billing";
+const GROK_USAGE_ENDPOINT = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 const KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages";
 const OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/zen/go/v1/usage";
 const CONFIGURABLE_USAGE_PROVIDERS = new Set<UsageProviderId>(["grok", "kimi", "deepseek", "opencode"]);
@@ -215,7 +215,7 @@ export class UsageService {
         Authorization: "Bearer " + token,
       });
       const parsed = normalizeGrokUsage(value, this.timestamp());
-      if (parsed.windows.length === 0 && !parsed.balance) {
+      if (parsed.status !== "ready") {
         return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", false);
       }
       return parsed;
@@ -522,11 +522,19 @@ export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProv
   const config = recordByKeys(root, ["config"]) ?? root;
   const monthlyLimit = numberByKeys(config, ["monthlyLimit", "monthly_limit"]);
   const used = numberByKeys(config, ["used", "creditUsed", "credit_used"]);
-  const legacyPercent = numberByKeys(root, ["creditUsagePercent", "credit_usage_percent", "usedPercent", "used_percent"]);
-  const currentPeriod = recordByKeys(root, ["currentPeriod", "current_period"]);
+  const creditPercent = numberByKeys(config, ["creditUsagePercent", "credit_usage_percent", "usedPercent", "used_percent"])
+    ?? numberByKeys(root, ["creditUsagePercent", "credit_usage_percent", "usedPercent", "used_percent"])
+    ?? grokProductPercent(config);
+  const currentPeriod = recordByKeys(config, ["currentPeriod", "current_period"])
+    ?? recordByKeys(root, ["currentPeriod", "current_period"]);
   const usedPercent = monthlyLimit !== null && used !== null && monthlyLimit > 0
     ? clampPercent(used / monthlyLimit * 100)
-    : percentValue(legacyPercent);
+    : percentValue(creditPercent);
+  const start = epochSeconds(
+    valueAtKeys(currentPeriod ?? {}, ["start"])
+      ?? config.billingPeriodStart
+      ?? config.billing_period_start,
+  );
   const reset = epochSeconds(
     config.billingPeriodEnd
       ?? config.billing_period_end
@@ -534,22 +542,27 @@ export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProv
       ?? currentPeriod?.resetAt
       ?? currentPeriod?.reset_at,
   );
+  const durationMinutes = start !== null && reset !== null && reset > start
+    ? (reset - start) / 60
+    : null;
+  const recognizedQuota = monthlyLimit !== null && used !== null;
   const windows = usedPercent === null
     ? []
     : [{
-        id: "monthly",
-        label: "Monthly credits",
+        id: grokWindowId(currentPeriod, durationMinutes),
+        label: windowLabelWithDuration("Monthly credits", durationMinutes),
         usedPercent,
         resetsAt: reset,
-        windowDurationMinutes: null,
+        windowDurationMinutes: durationMinutes,
       }];
   const plan = stringByKeys(root, ["plan", "planName", "plan_name"])
     ?? stringByKeys(config, ["plan", "planName", "plan_name"]);
+  const ready = windows.length > 0 || recognizedQuota;
   return {
     id: provider.id,
     label: provider.label,
     mark: provider.mark,
-    status: windows.length > 0 ? "ready" : "schema-changed",
+    status: ready ? "ready" : "schema-changed",
     plan,
     windows,
     consumption: null,
@@ -557,9 +570,29 @@ export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProv
     source: "private-api",
     confidence: "reported",
     fetchedAt,
-    message: windows.length > 0 ? "Grok subscription" : "Grok usage response changed.",
+    message: windows.length > 0
+      ? "Grok subscription"
+      : ready
+        ? "No monthly credit quota this period."
+        : "Grok usage response changed.",
     experimental: false,
   };
+}
+
+function grokProductPercent(config: Record<string, unknown>): number | null {
+  for (const entry of arrayByKeys(config, ["productUsage", "product_usage"])) {
+    if (!isRecord(entry)) continue;
+    const percent = numberByKeys(entry, ["usagePercent", "usage_percent", "usedPercent", "used_percent"]);
+    if (percent !== null) return percent;
+  }
+  return null;
+}
+
+function grokWindowId(currentPeriod: Record<string, unknown> | null, durationMinutes: number | null): string {
+  const type = currentPeriod ? stringByKeys(currentPeriod, ["type"]) : null;
+  if (type && /WEEKLY/i.test(type)) return "weekly";
+  if (durationMinutes !== null && Math.abs(durationMinutes - 10_080) < 1) return "weekly";
+  return "monthly";
 }
 
 export function normalizeKimiUsage(value: unknown, fetchedAt: string): UsageProviderSnapshot {
@@ -1069,10 +1102,16 @@ function valueAtKeys(value: Record<string, unknown>, keys: string[]): unknown {
 
 function numberByKeys(value: Record<string, unknown>, keys: string[]): number | null {
   for (const key of keys) {
-    const candidate = value[key];
-    if (typeof candidate === "number" && Number.isFinite(candidate)) return candidate;
-    if (typeof candidate === "string" && candidate.trim() && Number.isFinite(Number(candidate))) return Number(candidate);
+    const parsed = parseFiniteNumber(value[key]);
+    if (parsed !== null) return parsed;
   }
+  return null;
+}
+
+function parseFiniteNumber(value: unknown, depth = 0): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
+  if (depth < 2 && isRecord(value)) return parseFiniteNumber(value.val ?? value.value, depth + 1);
   return null;
 }
 

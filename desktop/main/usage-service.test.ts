@@ -82,8 +82,41 @@ test("normalizes Claude OAuth usage windows from nested usage payloads", () => {
   assert.equal(snapshot.windows[1]?.usedPercent, 42);
 });
 
+test("normalizes Grok weekly SuperGrok credits from the format=credits payload", () => {
+  const snapshot = normalizeGrokUsage({
+    config: {
+      currentPeriod: {
+        type: "USAGE_PERIOD_TYPE_WEEKLY",
+        start: "2026-08-29T01:42:51.532025+00:00",
+        end: "2026-09-05T01:42:51.532025+00:00",
+      },
+      creditUsagePercent: 57,
+      productUsage: [
+        { product: "GrokBuild", usagePercent: 57 },
+        { product: "GrokChat" },
+      ],
+      billingPeriodStart: "2026-08-29T01:42:51.532025+00:00",
+      billingPeriodEnd: "2026-09-05T01:42:51.532025+00:00",
+    },
+  }, "2026-08-31T00:00:00.000Z");
+
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.windows[0]?.id, "weekly");
+  assert.equal(snapshot.windows[0]?.label, "Weekly window");
+  assert.equal(snapshot.windows[0]?.usedPercent, 57);
+  assert.equal(snapshot.windows[0]?.resetsAt, 1_788_572_572);
+  assert.equal(snapshot.windows[0]?.windowDurationMinutes, 10_080);
+});
+
 test("normalizes both current and legacy Grok billing shapes", () => {
   const current = normalizeGrokUsage({
+    config: {
+      monthlyLimit: { val: 100 },
+      used: { val: 35 },
+      billingPeriodEnd: "2026-09-01T00:00:00+00:00",
+    },
+  }, "2026-08-31T00:00:00.000Z");
+  const bare = normalizeGrokUsage({
     config: { monthlyLimit: 100, used: 35, billingPeriodEnd: 1_800_000_000 },
   }, "2026-08-31T00:00:00.000Z");
   const legacy = normalizeGrokUsage({
@@ -94,8 +127,25 @@ test("normalizes both current and legacy Grok billing shapes", () => {
   assert.equal(current.status, "ready");
   assert.equal(current.windows[0]?.usedPercent, 35);
   assert.equal(current.windows[0]?.label, "Monthly credits");
+  assert.equal(current.windows[0]?.resetsAt, 1_788_220_800);
+  assert.equal(bare.status, "ready");
+  assert.equal(bare.windows[0]?.usedPercent, 35);
   assert.equal(legacy.status, "ready");
   assert.equal(legacy.windows[0]?.usedPercent, 63);
+});
+
+test("treats a Grok zero monthly credit quota as ready, not a schema change", () => {
+  const snapshot = normalizeGrokUsage({
+    config: {
+      monthlyLimit: { val: 0 },
+      used: { val: 0 },
+      onDemandCap: { val: 0 },
+      billingPeriodEnd: "2026-09-01T00:00:00+00:00",
+    },
+  }, "2026-08-31T00:00:00.000Z");
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.windows.length, 0);
+  assert.equal(snapshot.message, "No monthly credit quota this period.");
 });
 
 test("reports schema changes instead of showing a false zero", () => {
@@ -265,8 +315,36 @@ test("reads Grok usage from a pasted token", async () => {
 
   const snapshot = await service.read();
   const grok = snapshot.providers.find((provider) => provider.id === "grok");
-  assert.equal(requested, "https://cli-chat-proxy.grok.com/v1/billing");
+  assert.equal(requested, "https://cli-chat-proxy.grok.com/v1/billing?format=credits");
   assert.equal(grok?.status, "ready");
   assert.equal(grok?.windows[0]?.usedPercent, 22);
   assert.equal(grok?.experimental, false);
+});
+
+test("does not treat Grok wrapped-zero monthly credits as a schema change", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-zero-usage-"));
+  const service = new UsageService({
+    homeDir,
+    codexHome: path.join(homeDir, ".codex"),
+    codexBinaryPath: path.join(homeDir, "missing-codex"),
+    deepSeekApiKey: "",
+    kimiApiKey: "",
+    grokApiKey: "",
+    openCodeApiKey: "",
+    fetchImpl: async () => new Response(JSON.stringify({
+      config: {
+        monthlyLimit: { val: 0 },
+        used: { val: 0 },
+        onDemandCap: { val: 0 },
+        billingPeriodEnd: "2026-09-01T00:00:00+00:00",
+      },
+    }), { headers: { "Content-Type": "application/json" } }),
+  });
+  await service.setConfiguredSecret("grok", "grok-test-token");
+
+  const snapshot = await service.read();
+  const grok = snapshot.providers.find((provider) => provider.id === "grok");
+  assert.equal(grok?.status, "ready");
+  assert.equal(grok?.windows.length, 0);
+  assert.equal(grok?.message, "No monthly credit quota this period.");
 });
