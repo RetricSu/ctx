@@ -26,12 +26,14 @@ import type {
   AgentRun,
   AgentRunStatus,
   DeliveryReview,
+  LiveAgentSession,
   RuntimeInventory,
   RuntimeTarget,
   TaskRecord,
   WorkflowDefinition,
   WorkflowRun,
 } from "../../../shared/ipc.js";
+import { hasLiveRun, hasLiveSideSession } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { ImpactCard, isTransportFailure } from "./Conversation.js";
 import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
@@ -43,6 +45,7 @@ interface AgentControlPanelProps {
   workflows: WorkflowDefinition[];
   workflow: WorkflowRun | null;
   runs: AgentRun[];
+  liveSessions: readonly LiveAgentSession[];
   deliveryReview: DeliveryReview | null;
   busy: boolean;
   canResolveDelivery: boolean;
@@ -85,7 +88,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const ownerName = props.agent?.name ?? "The current Agent";
   const sideRuns = props.runs.filter((run) => run.lane === "side");
   const latestSideRun = sideRuns.at(-1) ?? null;
-  const sideChatActive = sideRuns.some((run) => ["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(run.status));
+  const sideChatActive = hasLiveSideSession(props.liveSessions, props.task.id);
   const latestMainRun = props.runs.filter((run) => run.lane !== "side").at(-1) ?? null;
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
   const failedExit = latestMainRun != null && isParkedRunStatus(latestMainRun.status);
@@ -297,6 +300,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         <RunHistory
           workflow={props.workflow}
           runs={props.runs.filter((run) => run.lane !== "side")}
+          liveSessions={props.liveSessions}
           reviewEndAt={props.deliveryReview?.createdAt ?? null}
           busy={props.busy}
           terminalTask={["accepted", "abandoned"].includes(props.task.status)}
@@ -383,6 +387,7 @@ function DeliveryControl(props: {
 function RunHistory(props: {
   workflow: WorkflowRun | null;
   runs: AgentRun[];
+  liveSessions: readonly LiveAgentSession[];
   reviewEndAt: string | null;
   busy: boolean;
   terminalTask: boolean;
@@ -457,7 +462,7 @@ function RunHistory(props: {
           <div className="run-inspector-actions">
             {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
             {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <AbandonTaskControl key={selectedRun.id} busy={props.busy} onAbandon={props.onAbandon} /> : null}
-            {!props.terminalTask && ["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(selectedRun.status) ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this attempt and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
+            {!props.terminalTask && hasLiveRun(props.liveSessions, selectedRun.id) ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this attempt and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
           </div>
         </div>
       ) : null}

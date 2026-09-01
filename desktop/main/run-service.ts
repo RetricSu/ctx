@@ -21,6 +21,8 @@ import type {
   HandoffFinding,
   ImageAttachmentInput,
   ImageAttachmentMetadata,
+  LiveAgentSession,
+  LiveSessionSnapshot,
   ProvisionalDecision,
   RunEventRecord,
   RuntimeModelCatalog,
@@ -80,8 +82,11 @@ interface QueuedFollowup {
 }
 
 export class TaskRunService {
+  /** Process-local sessions. Persisted AgentRun.status can remain `idle` after this map is empty. */
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly listeners = new Set<(event: TaskRunEvent) => void>();
+  private readonly liveListeners = new Set<(snapshot: LiveSessionSnapshot) => void>();
+  private liveRevision = 0;
   private readonly modelCatalogRequests = new Map<string, Promise<RuntimeModelCatalog>>();
   private readonly agentService: AgentService;
   private readonly promptBuilder = new AgentPromptBuilder();
@@ -109,6 +114,15 @@ export class TaskRunService {
 
   subscribeWorkflow(listener: (event: WorkflowEvent) => void): () => void {
     return this.workflowService.subscribe(listener);
+  }
+
+  subscribeLiveSessions(listener: (snapshot: LiveSessionSnapshot) => void): () => void {
+    this.liveListeners.add(listener);
+    return () => this.liveListeners.delete(listener);
+  }
+
+  listLiveSessions(): LiveSessionSnapshot {
+    return this.snapshotLiveSessions();
   }
 
   inspectRuntimes() {
@@ -366,12 +380,14 @@ export class TaskRunService {
       await this.stopTask(run.taskId);
       return this.workflowService.getAgentRun(runId);
     }
-    if (!["pending", "needs_attention"].includes(run.status)) throw new Error(`Agent Run is ${run.status} and is not active.`);
-    return this.workflowService.updateAgentRun(runId, {
-      status: "stopped",
-      completedAt: new Date().toISOString(),
-      issue: "Agent Run was stopped by the user.",
-    });
+    if (["pending", "needs_attention"].includes(run.status)) {
+      return this.workflowService.updateAgentRun(runId, {
+        status: "stopped",
+        completedAt: new Date().toISOString(),
+        issue: "Agent Run was stopped by the user.",
+      });
+    }
+    return run;
   }
 
   async respondWorkflowGate(input: WorkflowGateResponseInput): Promise<WorkflowRun> {
@@ -646,7 +662,9 @@ export class TaskRunService {
   }
 
   async stopTask(taskId: string): Promise<TaskRecord> {
-    const active = this.requireActive(taskId);
+    const active = this.activeRun(taskId);
+    // Idempotent: no live session means the process is already gone.
+    if (!active) return this.projectService.getTask(taskId);
     await this.haltActive(active, "Agent Run was stopped by the user.");
     if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", "Agent Run was stopped by the user.");
     const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "Agent session was stopped by the user.");
@@ -1292,10 +1310,30 @@ export class TaskRunService {
 
   private setActive(active: ActiveRun): void {
     this.activeRuns.set(active.taskId, active);
+    this.emitLiveSessions();
   }
 
   private clearActive(active: ActiveRun): void {
-    if (this.activeRuns.get(active.taskId) === active) this.activeRuns.delete(active.taskId);
+    if (this.activeRuns.get(active.taskId) !== active) return;
+    this.activeRuns.delete(active.taskId);
+    this.emitLiveSessions();
+  }
+
+  private snapshotLiveSessions(): LiveSessionSnapshot {
+    return {
+      revision: this.liveRevision,
+      sessions: [...this.activeRuns.values()].map((active): LiveAgentSession => ({
+        taskId: active.taskId,
+        runId: active.runId,
+        lane: active.lane,
+      })),
+    };
+  }
+
+  private emitLiveSessions(): void {
+    this.liveRevision += 1;
+    const snapshot = this.snapshotLiveSessions();
+    for (const listener of this.liveListeners) listener(snapshot);
   }
 
   private isCurrentActive(active: ActiveRun): boolean {

@@ -70,6 +70,8 @@ export const DESKTOP_IPC = {
   respondWorkflowGate: "ctx-desktop:workflow:respond-gate",
   retryAgentRun: "ctx-desktop:workflow:retry-run",
   stopAgentRun: "ctx-desktop:workflow:stop-run",
+  listLiveSessions: "ctx-desktop:session:list",
+  liveSessionEvent: "ctx-desktop:session:event",
   workflowEvent: "ctx-desktop:workflow:event",
   discoverProjectSources: "ctx-desktop:project:discover-sources",
   startProjectMemoryInterview: "ctx-desktop:project:start-memory-interview",
@@ -332,6 +334,8 @@ export interface DesktopApi {
   respondWorkflowGate(input: WorkflowGateResponseInput): Promise<WorkflowRun>;
   retryAgentRun(runId: string): Promise<AgentRun>;
   stopAgentRun(runId: string): Promise<AgentRun>;
+  listLiveSessions(): Promise<LiveSessionSnapshot>;
+  onLiveSessions(listener: (snapshot: LiveSessionSnapshot) => void): () => void;
   onWorkflowEvent(listener: (event: WorkflowEvent) => void): () => void;
   discoverProjectSources(repoId: string): Promise<SourceInventory>;
   startProjectMemoryInterview(input: StartProjectMemoryInterviewInput): Promise<MemoryInterview>;
@@ -701,6 +705,30 @@ export interface AgentRun {
   updatedAt: string;
   completedAt: string | null;
   issue: string | null;
+}
+
+/** Process-local presence of an Agent session. Not persisted; never infer this from AgentRun.status. */
+export interface LiveAgentSession {
+  taskId: string;
+  runId: string;
+  lane: AgentRunLane;
+}
+
+export interface LiveSessionSnapshot {
+  revision: number;
+  sessions: LiveAgentSession[];
+}
+
+export function hasLiveMainSession(sessions: readonly LiveAgentSession[], taskId: string): boolean {
+  return sessions.some((session) => session.taskId === taskId && session.lane === "main");
+}
+
+export function hasLiveSideSession(sessions: readonly LiveAgentSession[], taskId: string): boolean {
+  return sessions.some((session) => session.taskId === taskId && session.lane === "side");
+}
+
+export function hasLiveRun(sessions: readonly LiveAgentSession[], runId: string): boolean {
+  return sessions.some((session) => session.runId === runId);
 }
 
 export interface HandoffFinding {

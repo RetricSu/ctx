@@ -31,6 +31,7 @@ import {
   type TaskPermissionResponseInput,
   type TaskQuestionResponseInput,
   type TaskRunInput,
+  type LiveSessionSnapshot,
   type TaskRunEvent,
   type VerifyProjectClaimInput,
   type VerifyImpactedClaimInput,
@@ -103,6 +104,12 @@ const api: DesktopApi = Object.freeze({
   respondWorkflowGate: (input: WorkflowGateResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondWorkflowGate, input),
   retryAgentRun: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.retryAgentRun, runId),
   stopAgentRun: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopAgentRun, runId),
+  listLiveSessions: () => ipcRenderer.invoke(DESKTOP_IPC.listLiveSessions),
+  onLiveSessions: (listener: (snapshot: LiveSessionSnapshot) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: LiveSessionSnapshot) => listener(payload);
+    ipcRenderer.on(DESKTOP_IPC.liveSessionEvent, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.liveSessionEvent, wrapped);
+  },
   onWorkflowEvent: (listener: (event: WorkflowEvent) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: WorkflowEvent) => listener(payload);
     ipcRenderer.on(DESKTOP_IPC.workflowEvent, wrapped);

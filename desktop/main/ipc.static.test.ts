@@ -77,6 +77,13 @@ test("streaming speech channels validate chunks and broadcast partial events", (
   assert.match(ipcSource, /channel !== DESKTOP_IPC\.speechStreamEvent/);
 });
 
+test("live session snapshots are broadcast separately from persisted run events", () => {
+  assert.match(ipcSource, /runService\.subscribeLiveSessions/);
+  assert.match(ipcSource, /DESKTOP_IPC\.liveSessionEvent, snapshot/);
+  assert.match(ipcSource, /return runService\.listLiveSessions\(\);/);
+  assert.match(ipcSource, /channel !== DESKTOP_IPC\.liveSessionEvent/);
+});
+
 test("speech language preference comes from the OS list in main, not the renderer locale", () => {
   assert.match(ipcSource, /DESKTOP_IPC\.getPreferredSystemLanguages/);
   assert.match(ipcSource, /app\.getPreferredSystemLanguages/);

@@ -32,6 +32,8 @@ import type {
   ImageAttachmentInput,
   ImageAttachmentMetadata,
   ImageAttachmentMimeType,
+  LiveAgentSession,
+  LiveSessionSnapshot,
   MemoryInterview,
   ProjectContextSnapshot,
   RuntimeId,
@@ -53,6 +55,9 @@ import {
   MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
+  hasLiveMainSession,
+  hasLiveRun,
+  hasLiveSideSession,
   isInboxProject,
   taskOccupiesPrimaryCheckout,
 } from "../../shared/ipc.js";
@@ -152,6 +157,8 @@ export function App(): ReactElement {
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
   const [workflowRun, setWorkflowRun] = useState<WorkflowRun | null>(null);
   const [agentRuns, setAgentRuns] = useState<AgentRun[]>([]);
+  const [liveSessions, setLiveSessions] = useState<LiveAgentSession[]>([]);
+  const liveSessionsRevisionRef = useRef(-1);
   const [taskHandoff, setTaskHandoff] = useState<HandoffArtifact | null>(null);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -316,13 +323,8 @@ export function App(): ReactElement {
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
   const selectedRunIds = useMemo(() => agentRuns.map((run) => run.id).join("\0"), [agentRuns]);
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
-  const canStopTask = Boolean(
-    selectedTask
-    && latestMainRun
-    && ["running", "needs_permission", "needs_input", "checking"].includes(selectedTask.status)
-    && ["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(latestMainRun.status),
-  );
-  const sideChatActive = sideRuns.some((run) => ["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"].includes(run.status));
+  const canStopTask = Boolean(selectedTask && hasLiveMainSession(liveSessions, selectedTask.id));
+  const sideChatActive = Boolean(selectedTask && hasLiveSideSession(liveSessions, selectedTask.id));
   const canResolveDelivery = selectedTask?.status === "delivery_review" && !sideChatActive;
   const canSendFollowup = selectedTask && !sideChatActive
     ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
@@ -1558,6 +1560,19 @@ export function App(): ReactElement {
   }, [loadTaskOrchestration, refreshWorkspace, selectedTaskId]);
 
   useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    const apply = (snapshot: LiveSessionSnapshot) => {
+      if (snapshot.revision <= liveSessionsRevisionRef.current) return;
+      liveSessionsRevisionRef.current = snapshot.revision;
+      setLiveSessions(snapshot.sessions);
+    };
+    const unsubscribe = api.onLiveSessions(apply);
+    void api.listLiveSessions().then(apply).catch(() => undefined);
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
     const question = currentMemoryQuestion(memoryInterview);
     if (!kickoffVoiceEnabled || memoryStage !== "asking" || !question) return;
     if (spokenKickoffQuestionRef.current === question.id) return;
@@ -1731,6 +1746,7 @@ export function App(): ReactElement {
                 workflows={workflows}
                 workflow={workflowRun}
                 runs={agentRuns}
+                liveSessions={liveSessions}
                 deliveryReview={deliveryReview}
                 busy={busyAction !== null}
                 canResolveDelivery={canResolveDelivery}
@@ -1999,6 +2015,7 @@ export function App(): ReactElement {
         {selectedTask && sideChatRun ? (
           <SideChatDrawer
             run={sideChatRun}
+            live={hasLiveRun(liveSessions, sideChatRun.id)}
             agent={agents.find((agent) => agent.id === sideChatRun.agent.agentId) ?? null}
             timeline={selectedSideTimeline}
             busy={busyAction !== null}
