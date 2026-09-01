@@ -186,6 +186,16 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.doesNotMatch(workflowRailSource, /agent\.id !== props\.task\.ownerAgentId\);/);
 });
 
+test("side chat launch and transfer keep the main conversation responsive", () => {
+  assert.match(appSource, /<SideChatLaunchingDrawer/);
+  assert.match(appSource, /await yieldForPaint\(\);[\s\S]*?api\.startSideChat/);
+  assert.match(appSource, /setSideChatByTask\(\(current\) => \(\{ \.\.\.current, \[taskId\]: null \}\)\);[\s\S]*?api\.finishSideChat/);
+  assert.match(appSource, /if \(isSideEvent\) startTransition\(append\)/);
+  assert.match(appSource, /if \(event\.agentRun\.lane === "side"\) return/);
+  assert.match(appSource, /const TaskThread = memo\(/);
+  assert.match(appStyles, /\.side-chat-drawer \{[^}]*position: absolute;[^}]*contain: layout paint;/);
+});
+
 test("a handoff task shows the compact deliverables in its first message", () => {
   assert.match(appSource, /api\.getTaskHandoff\(taskId\)/);
   assert.match(appSource, /handedOffFromTaskId/);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
   Bookmark,
@@ -86,7 +86,7 @@ import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { WorkflowManager } from "./components/WorkflowManager.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
-import { SideChatDrawer } from "./components/SideChatDrawer.js";
+import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import { useDismissibleDetails } from "./hooks/useDismissibleDetails.js";
@@ -128,10 +128,18 @@ interface ComposerImageAttachment extends ImageAttachmentInput {
   previewUrl: string;
 }
 
+interface StartingSideChat {
+  taskId: string;
+  agentName: string;
+  message: string;
+}
+
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
 const EXPERIMENTAL_USAGE_KEY = "ctx-desktop:usage-experimental";
 const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
 const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
+const EMPTY_IMAGE_ATTACHMENTS: ImageAttachmentMetadata[] = [];
+const SIDE_CHAT_BUSY_ACTIONS = new Set(["side-chat", "side-chat-message", "send-side-chat"]);
 
 interface ProjectComposerPrefs {
   accessMode: TaskAccessMode;
@@ -188,6 +196,7 @@ export function App(): ReactElement {
   // Per-task side chat selection: runId when the drawer is open, null when the
   // user closed it. Keyed by task so switching chats and back restores the panel.
   const [sideChatByTask, setSideChatByTask] = useState<Record<string, string | null>>({});
+  const [startingSideChat, setStartingSideChat] = useState<StartingSideChat | null>(null);
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -208,6 +217,7 @@ export function App(): ReactElement {
   const timelineIdRef = useRef(0);
   const stickToBottomRef = useRef(false);
   const sideRunIdsRef = useRef(new Set<string>());
+  const hiddenSideChatLaunchTaskRef = useRef<string | null>(null);
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
@@ -307,21 +317,28 @@ export function App(): ReactElement {
   const contextReadOnly = Boolean(activeProject && tasks.some((task) => task.repoId === activeProject.repoId
     && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
-  const sideRuns = agentRuns.filter((run) => run.lane === "side");
-  const latestMainRun = agentRuns.filter((run) => run.lane !== "side").at(-1) ?? null;
-  const selectedTimeline = selectedTask
+  const sideRuns = useMemo(() => agentRuns.filter((run) => run.lane === "side"), [agentRuns]);
+  const sideRunIdKey = sideRuns.map((run) => run.id).join("\0");
+  const sideRunIds = useMemo(() => new Set(sideRuns.map((run) => run.id)), [sideRunIdKey]);
+  const mainRunVersion = agentRuns
+    .filter((run) => run.lane !== "side")
+    .map((run) => `${run.id}:${run.updatedAt}`)
+    .join("\0");
+  const mainRuns = useMemo(() => agentRuns.filter((run) => run.lane !== "side"), [mainRunVersion]);
+  const latestMainRun = mainRuns.at(-1) ?? null;
+  const selectedTimeline = useMemo(() => selectedTask
     ? taskTimeline.filter((item) => item.taskId === selectedTask.id
-      && !(item.kind === "run" && item.event.runId != null && sideRuns.some((run) => run.id === item.event.runId)))
-    : [];
+      && !(item.kind === "run" && item.event.runId != null && sideRunIds.has(item.event.runId)))
+    : [], [selectedTask, sideRunIds, taskTimeline]);
   const sideChatRun = useMemo(() => {
     if (!selectedTask) return null;
     const runId = sideChatByTask[selectedTask.id];
     if (!runId) return null;
     return sideRuns.find((run) => run.id === runId && run.taskId === selectedTask.id) ?? null;
   }, [selectedTask, sideChatByTask, sideRuns]);
-  const selectedSideTimeline = sideChatRun
+  const selectedSideTimeline = useMemo(() => sideChatRun
     ? sideTimeline.filter((item) => item.kind === "run" && item.event.runId === sideChatRun.id)
-    : [];
+    : [], [sideChatRun, sideTimeline]);
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
   const selectedRunIds = useMemo(() => agentRuns.map((run) => run.id).join("\0"), [agentRuns]);
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
@@ -331,6 +348,7 @@ export function App(): ReactElement {
   const canSendFollowup = selectedTask && !sideChatActive
     ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
     : false;
+  const mainThreadBusyAction = busyAction && SIDE_CHAT_BUSY_ACTIONS.has(busyAction) ? null : busyAction;
   const repliedPermissionIds = useMemo(() => new Set(
     selectedTimeline
       .flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []),
@@ -1154,25 +1172,34 @@ export function App(): ReactElement {
   const startSideChat = useCallback(async (agentId: string, message: string, runtimeTarget: RuntimeTarget) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
+    const taskId = selectedTask.id;
+    const agentName = agents.find((agent) => agent.id === agentId)?.name ?? "Agent";
+    hiddenSideChatLaunchTaskRef.current = null;
+    setAgentPanelOpen(false);
+    setFileTreeOpen(false);
+    setStartingSideChat({ taskId, agentName, message });
     setBusyAction("side-chat");
     setNotice(null);
     try {
+      await yieldForPaint();
       const run = await api.startSideChat({
-        taskId: selectedTask.id,
+        taskId,
         agentId,
         message,
         runtimeOverride: runtimeTarget,
       });
       sideRunIdsRef.current.add(run.id);
-      setAgentRuns((current) => current.some((item) => item.id === run.id) ? current : [...current, run]);
-      setSideChatByTask((current) => ({ ...current, [selectedTask.id]: run.id }));
-      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+      setAgentRuns((current) => upsertAgentRun(current, run));
+      if (hiddenSideChatLaunchTaskRef.current !== taskId) {
+        setSideChatByTask((current) => ({ ...current, [taskId]: run.id }));
+      }
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
+      setStartingSideChat((current) => current?.taskId === taskId ? null : current);
       setBusyAction(null);
     }
-  }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+  }, [agents, selectedTask]);
 
   const sendSideChatMessage = useCallback(async (message: string) => {
     const api = window.ctxDesktop;
@@ -1218,6 +1245,8 @@ export function App(): ReactElement {
   const sendSideChatToMain = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || !sideChatRun) return;
+    const taskId = selectedTask.id;
+    const runId = sideChatRun.id;
     const summaryEvent = [...selectedSideTimeline].reverse().find((item) => item.kind === "run"
       && (item.event.kind === "side-chat-summary" || item.event.kind === "side-review-report"));
     const storedSummary = summaryEvent?.kind === "run"
@@ -1227,22 +1256,34 @@ export function App(): ReactElement {
           ? summaryEvent.event.report.trim()
           : ""
       : "";
+    let optimisticMessageId: string | null = null;
     setBusyAction("send-side-chat");
-    setNotice(null);
+    setSideChatByTask((current) => ({ ...current, [taskId]: null }));
+    setNotice("Preparing the side chat summary…");
     try {
-      const summary = storedSummary || await api.finishSideChat(sideChatRun.id);
+      await yieldForPaint();
+      const summary = storedSummary || await api.finishSideChat(runId);
+      const message = `Side chat from ${sideChatRun.agent.name}:\n\n${summary}\n\nTreat this as advisory context and incorporate it where appropriate.`;
+      optimisticMessageId = `local-${++timelineIdRef.current}`;
+      setTaskTimeline((current) => appendLocalMessage(current, taskId, message, optimisticMessageId!));
+      setNotice("Sending the side chat summary to the main Agent…");
+      await yieldForPaint();
       await api.sendTaskFollowup({
-        taskId: selectedTask.id,
-        message: `Side chat from ${sideChatRun.agent.name}:\n\n${summary}\n\nTreat this as advisory context and incorporate it where appropriate.`,
+        taskId,
+        message,
       });
-      setSideChatByTask((current) => ({ ...current, [selectedTask.id]: null }));
-      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+      setNotice(null);
     } catch (error) {
+      if (optimisticMessageId) {
+        const failedMessageId = optimisticMessageId;
+        setTaskTimeline((current) => current.filter((item) => item.id !== failedMessageId));
+      }
+      setSideChatByTask((current) => ({ ...current, [taskId]: runId }));
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
     }
-  }, [loadTaskOrchestration, refreshWorkspace, selectedSideTimeline, selectedTask, sideChatRun]);
+  }, [selectedSideTimeline, selectedTask, sideChatRun]);
 
   const startProtectedWorkflow = useCallback(async (workflowId: string) => {
     const api = window.ctxDesktop;
@@ -1543,15 +1584,19 @@ export function App(): ReactElement {
     return api.onTaskEvent((event) => {
       if (event.lane === "side" && event.runId) sideRunIdsRef.current.add(event.runId);
       const isSideEvent = event.lane === "side" || Boolean(event.runId && sideRunIdsRef.current.has(event.runId));
-      const appendTo = isSideEvent
-        ? setSideTimeline
-        : setTaskTimeline;
-      appendTo((current) => appendRunEvent(
-        current,
-        event,
-        `run-${++timelineIdRef.current}`,
-        event.occurredAt,
-      ));
+      const append = () => {
+        const appendTo = isSideEvent ? setSideTimeline : setTaskTimeline;
+        appendTo((current) => appendRunEvent(
+          current,
+          event,
+          `run-${++timelineIdRef.current}`,
+          event.occurredAt,
+        ));
+      };
+      // Side-chat streaming is advisory UI. Keep it at transition priority so
+      // typing, closing, and sending remain responsive under a dense event flow.
+      if (isSideEvent) startTransition(append);
+      else append();
       if (!isSideEvent && event.kind === "status") {
         setTasks((current) => current.map((task) => {
           if (task.id !== event.taskId) return task;
@@ -1602,21 +1647,35 @@ export function App(): ReactElement {
           updatedAt: event.review.updatedAt,
         } : task));
       }
-      if (["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
+      if (!isSideEvent && ["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
-        if (event.taskId === selectedTaskId) void loadTaskOrchestration(event.taskId);
       }
     });
-  }, [loadTaskOrchestration, refreshWorkspace, selectedTaskId]);
+  }, [refreshWorkspace]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
     if (!api) return;
     return api.onWorkflowEvent((event) => {
-      if (event.taskId === selectedTaskId) void loadTaskOrchestration(event.taskId);
+      if (event.kind === "agent-run") {
+        if (event.agentRun.lane === "side") sideRunIdsRef.current.add(event.agentRun.id);
+        if (event.taskId === selectedTaskId) {
+          setAgentRuns((current) => upsertAgentRun(current, event.agentRun));
+          if (event.agentRun.lane === "side"
+            && startingSideChat?.taskId === event.taskId
+            && hiddenSideChatLaunchTaskRef.current !== event.taskId) {
+            setSideChatByTask((current) => ({ ...current, [event.taskId]: event.agentRun.id }));
+          }
+        }
+        // Side runs never own task status. Updating their local run record is
+        // sufficient and avoids reloading every project, task, Agent, and flow.
+        if (event.agentRun.lane === "side") return;
+      }
+      if (event.kind === "workflow-run" && event.taskId === selectedTaskId) setWorkflowRun(event.workflowRun);
+      if (event.kind === "handoff" && event.taskId === selectedTaskId) setTaskHandoff(event.handoff);
       void refreshWorkspace();
     });
-  }, [loadTaskOrchestration, refreshWorkspace, selectedTaskId]);
+  }, [refreshWorkspace, selectedTaskId, startingSideChat?.taskId]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -1733,6 +1792,15 @@ export function App(): ReactElement {
     if (composerMode === "follow-up" || composerMode === "restart") void sendFollowup();
   };
 
+  const skipMemoryQuestion = useCallback(() => { void submitMemoryAnswer(""); }, [submitMemoryAnswer]);
+  const startSelectedTask = useCallback(() => {
+    if (selectedTask) void startTask(selectedTask);
+  }, [selectedTask, startTask]);
+  const openAgentDetails = useCallback((runId?: string | null) => {
+    setFocusedAgentRunId(runId ?? null);
+    setAgentPanelOpen(true);
+  }, []);
+
   const composerDisabled = composerMode === "disabled"
     || !effectiveRuntimeReady
     || sideChatActive
@@ -1825,7 +1893,11 @@ export function App(): ReactElement {
                 onCreateHandoffTask={(agentId, note, runtimeTarget) => void createHandoffTask(agentId, note, runtimeTarget)}
                 onOpenSideChat={(runId) => {
                   const run = agentRuns.find((item) => item.id === runId);
-                  if (run) setSideChatByTask((current) => ({ ...current, [run.taskId]: run.id }));
+                  if (run) {
+                    setAgentPanelOpen(false);
+                    setFileTreeOpen(false);
+                    setSideChatByTask((current) => ({ ...current, [run.taskId]: run.id }));
+                  }
                 }}
                 onOpenRun={(runId) => {
                   setAgentPanelOpen(false);
@@ -1922,7 +1994,7 @@ export function App(): ReactElement {
               task={selectedTask}
               projectKickoff={false}
               timeline={selectedTimeline}
-              optimisticInitialAttachments={optimisticInitial?.taskId === selectedTask.id ? optimisticInitial.attachments : []}
+              optimisticInitialAttachments={optimisticInitial?.taskId === selectedTask.id ? optimisticInitial.attachments : EMPTY_IMAGE_ATTACHMENTS}
               handoff={taskHandoff}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
@@ -1932,24 +2004,21 @@ export function App(): ReactElement {
               candidates={candidates}
               repliedPermissionIds={repliedPermissionIds}
               repliedQuestionIds={repliedQuestionIds}
-              busyAction={busyAction}
+              busyAction={mainThreadBusyAction}
               canStartTask={canStartTask}
               agentName={currentAgent?.name ?? "Agent"}
-              agentRuns={agentRuns}
-              onStartInterview={() => void startMemoryInterview()}
-              onSkipQuestion={() => void submitMemoryAnswer("")}
-              onFinishInterview={() => void finishMemoryInterview()}
+              agentRuns={mainRuns}
+              onStartInterview={startMemoryInterview}
+              onSkipQuestion={skipMemoryQuestion}
+              onFinishInterview={finishMemoryInterview}
               onToggleKickoffVoice={toggleKickoffVoice}
-              onCandidateDecision={(id, decision) => void decideCandidate(id, decision)}
-              onStartTask={() => void startTask(selectedTask)}
-              onPermission={(event, reply) => void respondPermission(event, reply)}
-              onQuestion={(event, answers, reject) => void respondQuestion(event, answers, reject)}
-              onInterruptFollowup={(messageId) => void interruptQueuedFollowup(messageId)}
+              onCandidateDecision={decideCandidate}
+              onStartTask={startSelectedTask}
+              onPermission={respondPermission}
+              onQuestion={respondQuestion}
+              onInterruptFollowup={interruptQueuedFollowup}
               onQuoteMessage={quoteMessage}
-              onOpenAgentDetails={(runId) => {
-                setFocusedAgentRunId(runId ?? null);
-                setAgentPanelOpen(true);
-              }}
+              onOpenAgentDetails={openAgentDetails}
             />
           ) : memoryStage !== "idle" ? (
             <TaskThread
@@ -2089,7 +2158,17 @@ export function App(): ReactElement {
           />
         ) : null}
         </div>
-        {selectedTask && sideChatRun ? (
+        {selectedTask && startingSideChat?.taskId === selectedTask.id ? (
+          <SideChatLaunchingDrawer
+            agentName={startingSideChat.agentName}
+            message={startingSideChat.message}
+            onClose={() => {
+              hiddenSideChatLaunchTaskRef.current = selectedTask.id;
+              setSideChatByTask((current) => ({ ...current, [selectedTask.id]: null }));
+              setStartingSideChat(null);
+            }}
+          />
+        ) : selectedTask && sideChatRun ? (
           <SideChatDrawer
             run={sideChatRun}
             live={hasLiveRun(liveSessions, sideChatRun.id)}
@@ -2099,7 +2178,8 @@ export function App(): ReactElement {
             repliedPermissionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []))}
             repliedQuestionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []))}
             onClose={() => {
-              if (selectedTask) setSideChatByTask((current) => ({ ...current, [selectedTask.id]: null }));
+              hiddenSideChatLaunchTaskRef.current = selectedTask.id;
+              setSideChatByTask((current) => ({ ...current, [selectedTask.id]: null }));
             }}
             onFollowup={sendSideChatMessage}
             onSendToMain={() => void sendSideChatToMain()}
@@ -2279,7 +2359,7 @@ function ProjectHome(props: {
   );
 }
 
-function TaskThread(props: {
+const TaskThread = memo(function TaskThread(props: {
   task: TaskRecord;
   projectKickoff: boolean;
   timeline: TaskTimelineItem[];
@@ -2485,7 +2565,7 @@ function TaskThread(props: {
       ) : null}
     </section>
   );
-}
+});
 
 function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[] {
   const rendered: ReactElement[] = [];
@@ -3038,6 +3118,13 @@ function yieldForPaint(): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, 0);
   });
+}
+
+function upsertAgentRun(current: AgentRun[], incoming: AgentRun): AgentRun[] {
+  const index = current.findIndex((run) => run.id === incoming.id);
+  if (index < 0) return [...current, incoming];
+  if (current[index]?.updatedAt === incoming.updatedAt) return current;
+  return current.map((run, runIndex) => runIndex === index ? incoming : run);
 }
 
 const attachmentPreviewCache = new Map<string, string>();

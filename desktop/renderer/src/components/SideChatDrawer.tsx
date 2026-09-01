@@ -41,6 +41,40 @@ interface SideChatDrawerProps {
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
 }
 
+interface SideChatLaunchingDrawerProps {
+  agentName: string;
+  message: string;
+  onClose(): void;
+}
+
+export function SideChatLaunchingDrawer(props: SideChatLaunchingDrawerProps): ReactElement {
+  return (
+    <aside className="side-chat-drawer" aria-label="Side chat">
+      <header>
+        <span className="side-chat-title">
+          <small>Side chat</small>
+          <strong>{props.agentName}</strong>
+        </span>
+        <span className="side-chat-status is-working">
+          <LoaderCircle size={12} className="run-status-spin" />
+          Starting
+        </span>
+        <button className="icon-button" type="button" onClick={props.onClose} aria-label="Close side chat"><X size={16} /></button>
+      </header>
+      <div className="side-chat-thread">
+        <ThreadMessage role="user"><p>{props.message}</p></ThreadMessage>
+        <div className="side-chat-progress" role="status">
+          <LoaderCircle size={14} className="run-status-spin" />
+          <span>Starting {props.agentName}</span>
+        </div>
+      </div>
+      <footer>
+        <span>Read-only. Preparing an isolated chat against the current snapshot.</span>
+      </footer>
+    </aside>
+  );
+}
+
 export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
