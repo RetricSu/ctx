@@ -617,6 +617,8 @@ test("project acceptance check is configured from the sidebar menu and surfaced 
   assert.match(sidebarSource, /onUpdateAcceptCheck/);
   assert.match(sidebarSource, /accept-check-form/);
   assert.match(sidebarSource, /ShieldCheck/);
+  assert.match(appStyles, /\.project-menu-panel:has\(\.accept-check-form\) \{[^}]*right: -26px;[^}]*width: calc\(var\(--sidebar-width, 258px\) - 24px\);[^}]*min-width: 0;/);
+  assert.match(appStyles, /\.accept-check-form \{[^}]*min-width: 0;/);
   assert.match(appSource, /api\.updateProjectAcceptCheck\(\{ repoId, acceptCheck \}\)/);
   assert.match(appSource, /onUpdateAcceptCheck=\{/);
   assert.match(appSource, /acceptCheck: project\.acceptCheck/);
