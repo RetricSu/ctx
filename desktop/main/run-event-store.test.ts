@@ -21,6 +21,16 @@ test("RunEventStore persists JSONL outside metadata and trims bounded history", 
   assert.equal(events.length <= 3, true);
   assert.match(String(events.at(-1)?.payload.text), /event-7/);
   assert.equal(events.every((event) => event.runId === "agent_run_one"), true);
+  assert.equal(events.every((event, eventIndex) => eventIndex === 0 || event.sequence! > events[eventIndex - 1]!.sequence!), true);
+});
+
+test("RunEventStore keeps sequence monotonic across instances", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-sequence-"));
+  const options = { stateRoot, now: () => new Date("2026-08-26T08:00:00.000Z") };
+  const first = await new RunEventStore(options).append({ runId: "run_one", taskId: "task_one", kind: "status", payload: { status: "running" } });
+  const second = await new RunEventStore(options).append({ runId: "run_two", taskId: "task_one", kind: "status", payload: { status: "running" } });
+
+  assert.ok(second.sequence! > first.sequence!);
 });
 
 test("RunEventStore rejects path-like run ids", async () => {

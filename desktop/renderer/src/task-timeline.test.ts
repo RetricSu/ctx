@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AgentRun, RunEventRecord, TaskRecord, TaskRunEvent } from "../../shared/ipc.js";
 import { appendLocalMessage, appendRunEvent, appendRunEventRecords, buildMessageTimings, shouldShowAgentWorkingHint, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
-test("task timeline keeps a follow-up between the prior answer and the next streamed answer", () => {
+test("task timeline keeps canonical text events around a follow-up", () => {
   let timeline: TaskTimelineItem[] = [];
   for (let index = 0; index < 300; index += 1) {
     timeline = appendRunEvent(timeline, textEvent(String(index % 10)), `delta-${index}`);
@@ -19,16 +19,11 @@ test("task timeline keeps a follow-up between the prior answer and the next stre
     timeline = appendRunEvent(timeline, textEvent("x"), `next-delta-${index}`);
   }
 
-  assert.equal(timeline.length, 4);
-  assert.equal(timeline[0]?.kind, "run");
-  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.kind === "text"
-    ? timeline[0].event.text.length
-    : 0, 300);
-  assert.deepEqual(timeline.map((item) => item.kind), ["run", "local", "run", "run"]);
-  assert.equal(timeline[1]?.kind === "local" ? timeline[1].text : null, "Follow-up");
-  assert.equal(timeline[3]?.kind === "run" && timeline[3].event.kind === "text"
-    ? timeline[3].event.text.length
-    : 0, 300);
+  assert.equal(timeline.length, 602);
+  assert.equal(timeline[299]?.kind === "run" && timeline[299].event.kind === "text", true);
+  assert.equal(timeline[300]?.kind === "local" ? timeline[300].text : null, "Follow-up");
+  assert.equal(timeline[301]?.kind === "run" && timeline[301].event.kind === "status", true);
+  assert.equal(timeline[302]?.kind === "run" && timeline[302].event.kind === "text", true);
 });
 
 test("task timeline does not merge streamed text across a user message", () => {
@@ -185,11 +180,10 @@ test("task timeline hydrates retained run events into conversation order", () =>
     persistedText("event-2", "run-1", "task-1", " world"),
   ]);
 
-  assert.equal(timeline.length, 1);
-  const item = timeline[0];
-  assert.equal(item?.id, "persisted-event-1");
-  assert.equal(item?.kind === "run" && item.event.kind === "text" ? item.event.text : null, "Hello world");
-  assert.equal(item?.kind === "run" && item.event.runId, "run-1");
+  assert.equal(timeline.length, 2);
+  assert.equal(timeline[0]?.id, "persisted-event-1");
+  assert.equal(timeline.map((item) => item.kind === "run" && item.event.kind === "text" ? item.event.text : "").join(""), "Hello world");
+  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.runId, "run-1");
 });
 
 test("restart hydration keeps a sent side chat summary between the prior and resumed main replies", () => {
@@ -230,13 +224,67 @@ test("restart hydration keeps a sent side chat summary between the prior and res
   assert.equal(restored[1]?.kind === "run" && restored[1].event.kind === "followup" ? restored[1].event.message : null, sideChatMessage);
 });
 
-test("task timeline does not duplicate a run that already has live events", () => {
-  const live = appendRunEvent([], { ...textEvent("live"), runId: "run-1" }, "live-1");
-  const timeline = appendRunEventRecords(live, [persistedText("event-1", "run-1", "task-1", "persisted")]);
+test("task timeline does not duplicate the same record from live and hydration", () => {
+  const live = appendRunEvent([], { ...textEvent("live"), runId: "run-1", recordId: "event-1", sequence: 10 }, "live-1");
+  const timeline = appendRunEventRecords(live, [{ ...persistedText("event-1", "run-1", "task-1", "live"), sequence: 10 }]);
 
   assert.equal(timeline.length, 1);
   const item = timeline[0];
   assert.equal(item?.kind === "run" && item.event.kind === "text" ? item.event.text : null, "live");
+});
+
+test("late hydration inserts older records before the newest live reply", () => {
+  const newest = { ...persistedText("event-new", "run-2", "task-1", "Newest reply."), sequence: 300, createdAt: "2026-08-28T00:00:03.000Z" };
+  let timeline = appendRunEvent([], {
+    ...textEvent("Newest reply."),
+    runId: "run-2",
+    recordId: newest.id,
+    sequence: newest.sequence,
+  }, "live-new", newest.createdAt);
+
+  timeline = appendRunEventRecords(timeline, [
+    { ...persistedText("event-old", "run-1", "task-1", "Old reply."), sequence: 100, createdAt: "2026-08-28T00:00:01.000Z" },
+    { ...persistedText("event-middle", "run-1", "task-1", "Middle reply."), sequence: 200, createdAt: "2026-08-28T00:00:02.000Z" },
+    newest,
+  ]);
+
+  assert.deepEqual(timeline.map((item) => item.kind === "run" && item.event.kind === "text" ? item.event.text : null), [
+    "Old reply.",
+    "Middle reply.",
+    "Newest reply.",
+  ]);
+});
+
+test("a late queued record keeps a sent follow-up ahead of its fast reply", () => {
+  const message = "Please simplify this.";
+  const queued: RunEventRecord = {
+    id: "event-queued",
+    sequence: 100,
+    runId: "run-2",
+    taskId: "task-1",
+    kind: "followup",
+    payload: { messageId: "followup-1", message, status: "queued", source: "followup" },
+    createdAt: "2026-08-28T00:00:01.000Z",
+  };
+  const reply = { ...persistedText("event-reply", "run-2", "task-1", "Fast reply."), sequence: 200, createdAt: "2026-08-28T00:00:02.000Z" };
+  const sent: RunEventRecord = {
+    ...queued,
+    id: "event-sent",
+    sequence: 300,
+    payload: { ...queued.payload, status: "sent" },
+    createdAt: "2026-08-28T00:00:03.000Z",
+  };
+  let timeline = appendRunEvent([], {
+    ...textEvent("Fast reply."),
+    runId: reply.runId,
+    recordId: reply.id,
+    sequence: reply.sequence,
+  }, "live-reply", reply.createdAt);
+
+  timeline = appendRunEventRecords(timeline, [queued, reply, sent]);
+
+  assert.deepEqual(timeline.map((item) => item.kind === "run" ? item.event.kind : item.kind), ["followup", "text"]);
+  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.kind === "followup" ? timeline[0].event.status : null, "sent");
 });
 
 test("stripContinuityCandidates removes the trailing machine-contract line only", () => {

@@ -1466,7 +1466,7 @@ test("TaskRunService does not let idle overtake in-flight streamed text", async 
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Order task", checkCommand: "" });
   const fake = new FakeOpenCodeRun();
   class SlowTextEventStore extends RunEventStore {
-    override append(input: Omit<RunEventRecord, "id" | "createdAt">): Promise<RunEventRecord> {
+    override append(input: Omit<RunEventRecord, "id" | "sequence" | "createdAt">): Promise<RunEventRecord> {
       if (input.kind === "text") {
         return new Promise((resolve, reject) => {
           setTimeout(() => {
@@ -1485,8 +1485,12 @@ test("TaskRunService does not let idle overtake in-flight streamed text", async 
     new SlowTextEventStore({ stateRoot }),
   );
   const sequence: string[] = [];
+  const liveRecords: Array<{ id: string; sequence: number | undefined }> = [];
   runService.subscribe((event) => {
-    if (event.kind === "text") sequence.push(event.text);
+    if (event.kind === "text") {
+      sequence.push(event.text);
+      liveRecords.push({ id: event.recordId ?? "", sequence: event.sequence });
+    }
     if (event.kind === "idle") sequence.push("idle");
   });
 
@@ -1502,6 +1506,9 @@ test("TaskRunService does not let idle overtake in-flight streamed text", async 
     "/master` by 4). Not pushed.",
     "idle",
   ]);
+  const run = (await runService.listTaskAgentRuns(task.id)).at(-1)!;
+  const persistedTextEvents = (await runService.listRunEvents(run.id)).filter((event) => event.kind === "text");
+  assert.deepEqual(liveRecords, persistedTextEvents.map((event) => ({ id: event.id, sequence: event.sequence })));
   await waitForStatus(projectService, task.id, "delivery_review");
 });
 

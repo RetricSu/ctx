@@ -124,6 +124,33 @@ test("idle Agent Runs are not interrupted by restart recovery", async () => {
   assert.equal((await workflows.getAgentRun(run.id)).status, "idle");
 });
 
+test("task Agent Runs keep start order when an older run is updated later", async () => {
+  const { store, workflows, agents } = await setup();
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
+  const first = await workflows.createAgentRun({
+    taskId: "task_flow",
+    workflowRunId: null,
+    stepId: null,
+    purpose: "implement",
+    prepared,
+    inputFingerprint: "sha256:first",
+  });
+  const second = await workflows.createAgentRun({
+    taskId: "task_flow",
+    workflowRunId: null,
+    stepId: null,
+    purpose: "implement",
+    prepared,
+    inputFingerprint: "sha256:second",
+  });
+  await store.update((state) => {
+    state.agentRuns[first.id] = { ...state.agentRuns[first.id]!, startedAt: "2026-08-26T08:00:01.000Z", updatedAt: "2026-08-26T08:00:03.000Z" };
+    state.agentRuns[second.id] = { ...state.agentRuns[second.id]!, startedAt: "2026-08-26T08:00:02.000Z", updatedAt: "2026-08-26T08:00:02.000Z" };
+  });
+
+  assert.deepEqual((await workflows.listTaskAgentRuns("task_flow")).map((run) => run.id), [first.id, second.id]);
+});
+
 test("task aggregation keeps permission, human gate, and human acceptance distinct", () => {
   const task = fakeTask();
   assert.equal(aggregateTaskStatus(task, null, [{ status: "needs_permission", updatedAt: NOW } as never]).status, "needs_permission");

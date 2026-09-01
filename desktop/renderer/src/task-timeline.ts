@@ -7,10 +7,8 @@ export interface MessageTiming {
 }
 
 export type TaskTimelineItem =
-  | { id: string; kind: "local"; taskId: string; text: string; attachments?: ImageAttachmentMetadata[]; createdAt: string; updatedAt: string }
-  | { id: string; kind: "run"; taskId: string; event: TaskRunEvent; createdAt: string; updatedAt: string };
-
-const MAX_TIMELINE_ITEMS = 500;
+  | { id: string; kind: "local"; taskId: string; text: string; attachments?: ImageAttachmentMetadata[]; sequence?: number | undefined; createdAt: string; updatedAt: string }
+  | { id: string; kind: "run"; taskId: string; event: TaskRunEvent; sequence?: number | undefined; createdAt: string; updatedAt: string };
 
 const CONTINUES_ASSISTANT_TEXT = new Set<TaskRunEvent["kind"]>([
   "text",
@@ -144,7 +142,7 @@ export function appendLocalMessage(
   options?: { occurredAt?: string; attachments?: ImageAttachmentMetadata[] },
 ): TaskTimelineItem[] {
   const occurredAt = options?.occurredAt ?? new Date().toISOString();
-  return trimTimeline([...current, {
+  return sortTimeline([...current, {
     id,
     kind: "local",
     taskId,
@@ -161,14 +159,26 @@ export function appendRunEvent(
   id: string,
   occurredAt = new Date().toISOString(),
 ): TaskTimelineItem[] {
+  const stableId = event.recordId ? `persisted-${event.recordId}` : id;
+  if (event.recordId && current.some((item) => item.kind === "run" && item.event.recordId === event.recordId)) return current;
   if (event.kind === "followup") {
     const existingIndex = current.findIndex((item) => item.kind === "run"
       && item.event.kind === "followup"
       && item.event.messageId === event.messageId);
     if (existingIndex >= 0) {
-      return current.map((item, index) => index === existingIndex
-        ? { ...item, event, updatedAt: occurredAt }
-        : item);
+      const existing = current[existingIndex];
+      if (existing?.kind !== "run") return current;
+      const incomingIsNewer = compareEventOrder(event, occurredAt, existing.event, existing.updatedAt) >= 0;
+      return sortTimeline(current.map((item, index) => index === existingIndex
+        ? {
+            ...item,
+            id: incomingIsNewer ? stableId : item.id,
+            event: incomingIsNewer ? event : existing.event,
+            sequence: earliestSequence(item.sequence, event.sequence),
+            createdAt: earlierTime(item.createdAt, occurredAt),
+            updatedAt: incomingIsNewer ? occurredAt : item.updatedAt,
+          }
+        : item));
     }
     if (event.source !== "initial") {
       const localIndex = current.findIndex((item) => item.kind === "local"
@@ -176,9 +186,9 @@ export function appendRunEvent(
         && item.text === event.message
         && sameLocalAttachments(item.attachments, event.attachments));
       if (localIndex >= 0) {
-        return current.map((item, index) => index === localIndex
-          ? { id, kind: "run" as const, taskId: event.taskId, event, createdAt: item.createdAt, updatedAt: occurredAt }
-          : item);
+        return sortTimeline(current.map((item, index) => index === localIndex
+          ? { id: stableId, kind: "run" as const, taskId: event.taskId, event, sequence: event.sequence, createdAt: item.createdAt, updatedAt: occurredAt }
+          : item));
       }
     }
   }
@@ -186,38 +196,36 @@ export function appendRunEvent(
     const existingIndex = findToolEvent(current, event);
     const existing = existingIndex >= 0 ? current[existingIndex] : null;
     if (existing?.kind === "run" && existing.event.kind === "tool") {
-      const callId = event.callId ?? existing.event.callId;
-      const detail = mergeToolDetail(existing.event.detail, event.detail);
+      const incomingIsNewer = compareEventOrder(event, occurredAt, existing.event, existing.updatedAt) >= 0;
+      const older = incomingIsNewer ? existing.event : event;
+      const newer = incomingIsNewer ? event : existing.event;
+      const callId = newer.callId ?? older.callId;
+      const detail = mergeToolDetail(older.detail, newer.detail);
       const merged: TaskRunEvent = {
-        ...existing.event,
-        ...event,
-        title: event.title ?? existing.event.title,
+        ...older,
+        ...newer,
+        title: newer.title ?? older.title,
         ...(callId !== undefined ? { callId } : {}),
         ...(detail !== undefined ? { detail } : {}),
       };
-      return current.map((item, index) => index === existingIndex
-        ? { ...item, event: merged, updatedAt: occurredAt }
-        : item);
+      return sortTimeline(current.map((item, index) => index === existingIndex
+        ? {
+            ...item,
+            id: incomingIsNewer ? stableId : item.id,
+            event: merged,
+            sequence: earliestSequence(item.sequence, event.sequence),
+            createdAt: earlierTime(item.createdAt, occurredAt),
+            updatedAt: incomingIsNewer ? occurredAt : item.updatedAt,
+          }
+        : item));
     }
   }
-  const last = current.at(-1);
-  if (
-    last?.kind === "run"
-    && last.event.kind === "text"
-    && event.kind === "text"
-    && last.taskId === event.taskId
-    && last.event.sessionId === event.sessionId
-  ) {
-    return [
-      ...current.slice(0, -1),
-      { ...last, event: { ...last.event, text: last.event.text + event.text }, updatedAt: occurredAt },
-    ];
-  }
-  return trimTimeline([...current, {
-    id,
+  return sortTimeline([...current, {
+    id: stableId,
     kind: "run",
     taskId: event.taskId,
     event,
+    sequence: event.sequence,
     createdAt: occurredAt,
     updatedAt: occurredAt,
   }]);
@@ -227,10 +235,8 @@ export function appendRunEventRecords(
   current: TaskTimelineItem[],
   records: RunEventRecord[],
 ): TaskTimelineItem[] {
-  const existingRunIds = new Set(current.flatMap((item) => item.kind === "run" && item.event.runId ? [item.event.runId] : []));
   let next = current;
   for (const record of records) {
-    if (existingRunIds.has(record.runId)) continue;
     const event = taskRunEventFromRecord(record);
     if (!event) continue;
     next = appendRunEvent(next, event, `persisted-${record.id}`, record.createdAt);
@@ -239,7 +245,7 @@ export function appendRunEventRecords(
 }
 
 function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
-  const base = { taskId: record.taskId, runId: record.runId, occurredAt: record.createdAt };
+  const base = { taskId: record.taskId, runId: record.runId, recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt };
   const payload = record.payload;
   if (record.kind === "status" && isTaskStatus(payload.status) && typeof payload.message === "string") {
     return { ...base, kind: "status", status: payload.status, message: payload.message };
@@ -402,6 +408,26 @@ function findToolEvent(current: TaskTimelineItem[], event: Extract<TaskRunEvent,
   return sameTool && priorStillActive && compatibleTitle ? lastIndex : -1;
 }
 
-function trimTimeline(items: TaskTimelineItem[]): TaskTimelineItem[] {
-  return items.length > MAX_TIMELINE_ITEMS ? items.slice(-MAX_TIMELINE_ITEMS) : items;
+function compareEventOrder(left: TaskRunEvent, leftAt: string, right: TaskRunEvent, rightAt: string): number {
+  return timelineOrder(left.sequence, leftAt) - timelineOrder(right.sequence, rightAt);
+}
+
+function sortTimeline(items: TaskTimelineItem[]): TaskTimelineItem[] {
+  return [...items].sort((left, right) => {
+    return timelineOrder(left.sequence, left.createdAt) - timelineOrder(right.sequence, right.createdAt);
+  });
+}
+
+function earliestSequence(left: number | undefined, right: number | undefined): number | undefined {
+  return left === undefined || right === undefined ? undefined : Math.min(left, right);
+}
+
+function earlierTime(left: string, right: string): string {
+  return left.localeCompare(right) <= 0 ? left : right;
+}
+
+function timelineOrder(sequence: number | undefined, occurredAt: string): number {
+  if (sequence !== undefined) return sequence;
+  const timestamp = Date.parse(occurredAt);
+  return Number.isFinite(timestamp) ? timestamp * 1_000 : 0;
 }

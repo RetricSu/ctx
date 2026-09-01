@@ -790,6 +790,8 @@ export interface WorkflowGateResponseInput {
 
 export interface RunEventRecord {
   id: string;
+  /** Stable task-wide order. Missing only on records written by older app versions. */
+  sequence?: number | undefined;
   runId: string;
   taskId: string;
   kind: "status" | "task-renamed" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "side-chat-summary" | "side-review-report" | "error" | "terminal";
@@ -1031,6 +1033,9 @@ export interface TaskRunEventIdentity {
   runId?: string;
   agentId?: string;
   stepId?: string | null;
+  /** Identity shared by the persisted record and its live IPC notification. */
+  recordId?: string;
+  sequence?: number | undefined;
   occurredAt?: string;
   lane?: AgentRunLane;
 }
