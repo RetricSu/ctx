@@ -25,3 +25,32 @@ test("local TTS uses the worker-safe synchronous sherpa path and the complete bi
   assert.match(workerSource, /ɚ \$\{schwaId\}/);
   assert.match(workerSource, /TTS settlement failed/);
 });
+
+test("streaming STT runs sherpa zipformer partials with a SenseVoice final pass", () => {
+  assert.match(workerSource, /"stream-start"/);
+  assert.match(workerSource, /"stream-chunk"/);
+  assert.match(workerSource, /"stream-end"/);
+  assert.match(workerSource, /"stream-cancel"/);
+  assert.match(workerSource, /new sherpa\.OnlineRecognizer\(/);
+  assert.match(workerSource, /new sherpa\.OfflineRecognizer\(/);
+  assert.match(workerSource, /senseVoice: \{/);
+  assert.match(workerSource, /useInverseTextNormalization: 1/);
+  assert.match(workerSource, /STREAMING_ZIPFORMER_MODEL/);
+  assert.match(workerSource, /SENSE_VOICE_MODEL/);
+  assert.match(workerSource, /recognizer\.isEndpoint\(session\.stream\)/);
+  assert.match(workerSource, /recognizer\.reset\(session\.stream\)/);
+  assert.match(workerSource, /inputFinished\(\)/);
+  assert.match(workerSource, /audioHasSpeech\(samples\)/);
+  // Offline final-pass failure must keep the streaming transcript.
+  assert.match(workerSource, /catch \{\n\s+\/\/ The streaming transcript below remains the final result\./);
+});
+
+test("sherpa model archives download over the guarded tar.bz2 path", () => {
+  const modelsSource = readFileSync(path.join(process.cwd(), "desktop", "main", "speech-models.ts"), "utf8");
+  assert.match(modelsSource, /sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20-mobile\.tar\.bz2/);
+  assert.match(modelsSource, /sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17\.tar\.bz2/);
+  assert.match(modelsSource, /encoder-epoch-99-avg-1\.int8\.onnx/);
+  assert.match(modelsSource, /model\.int8\.onnx", "tokens\.txt/);
+  assert.match(modelsSource, /maxArchiveBytes/);
+  assert.match(modelsSource, /execFileAsync\("tar", \["-xjf"/);
+});

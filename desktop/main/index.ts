@@ -12,6 +12,7 @@ import { AgentService } from "./agent-service.js";
 import {
   LocalSpeechService,
   KokoroSpeechProvider,
+  SherpaStreamingSpeechProvider,
   TransformersJsSpeechProvider,
   WhisperCppHttpProvider,
 } from "./speech-service.js";
@@ -106,9 +107,18 @@ app.whenReady().then(async () => {
     workerPath: path.join(import.meta.dirname, "speech-worker.js"),
     cacheDir: path.join(app.getPath("userData"), "speech-models"),
   });
+  const sherpaSpeechProvider = new SherpaStreamingSpeechProvider({
+    workerPath: path.join(import.meta.dirname, "speech-worker.js"),
+    cacheDir: path.join(app.getPath("userData"), "speech-models"),
+  });
+  // Default STT streams sherpa-onnx partials with a SenseVoice final pass.
+  // CTX_STT_ENDPOINT selects a user-hosted whisper.cpp endpoint instead;
+  // CTX_STT_PROVIDER=transformers keeps the legacy Whisper batch provider.
   const transcriptionProvider = process.env.CTX_STT_ENDPOINT
     ? new WhisperCppHttpProvider()
-    : workerSpeechProvider;
+    : process.env.CTX_STT_PROVIDER === "transformers"
+      ? workerSpeechProvider
+      : sherpaSpeechProvider;
   speechService = new LocalSpeechService(
     transcriptionProvider,
     new KokoroSpeechProvider(workerSpeechProvider),

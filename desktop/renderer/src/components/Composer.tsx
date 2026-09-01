@@ -35,6 +35,8 @@ interface ComposerProps {
   runtimeHandoffNotice?: string | null;
   voiceStatus: VoiceInputStatus;
   voiceElapsedSeconds: number;
+  /** Live partial transcript shown while streaming recognition runs. */
+  voicePartial?: string;
   voiceDisabled?: boolean;
   imageAttachments: ComposerImageAttachment[];
   imageAttachmentsDisabled?: boolean;
@@ -130,6 +132,9 @@ export function Composer(props: ComposerProps): ReactElement {
           rows={3}
           value={props.value}
         />
+        {props.voiceStatus === "recording" && props.voicePartial ? (
+          <p className="composer-voice-partial" role="status">{props.voicePartial}</p>
+        ) : null}
         <div className="composer-toolbar">
           <div className="composer-toolbar-left">
             <button className="composer-icon-button" type="button" onClick={props.onOpenProject} aria-label="Open another project">

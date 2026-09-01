@@ -1947,6 +1947,7 @@ export function App(): ReactElement {
             runtimeHandoffNotice={runtimeHandoffNotice}
             voiceStatus={voiceInput.status}
             voiceElapsedSeconds={voiceInput.elapsedSeconds}
+            voicePartial={voiceInput.partialText}
             voiceDisabled={composerDisabled || busyAction !== null}
             imageAttachments={composerImageAttachments}
             imageAttachmentsDisabled={composerMode === "memory-answer" || composerDisabled}

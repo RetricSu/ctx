@@ -65,6 +65,18 @@ test("local speech audio stays behind validated size, type, and sender checks", 
   assert.match(ipcSource, /text\.length > 1_200/);
 });
 
+test("streaming speech channels validate chunks and broadcast partial events", () => {
+  assert.match(ipcSource, /speechService\.startStream\(\)/);
+  assert.match(ipcSource, /speechService\.pushStreamChunk\(assertSpeechStreamChunkInput\(input\)\.samples\)/);
+  assert.match(ipcSource, /speechService\.endStream\(\)/);
+  assert.match(ipcSource, /speechService\.cancelStream\(\)/);
+  assert.match(ipcSource, /samples exceed the 1 MiB chunk limit/);
+  assert.match(ipcSource, /samples must contain 16-bit PCM data/);
+  assert.match(ipcSource, /speechService\.onStreamEvent/);
+  assert.match(ipcSource, /DESKTOP_IPC\.speechStreamEvent, event/);
+  assert.match(ipcSource, /channel !== DESKTOP_IPC\.speechStreamEvent/);
+});
+
 test("speech language preference comes from the OS list in main, not the renderer locale", () => {
   assert.match(ipcSource, /DESKTOP_IPC\.getPreferredSystemLanguages/);
   assert.match(ipcSource, /app\.getPreferredSystemLanguages/);

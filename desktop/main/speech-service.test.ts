@@ -4,6 +4,7 @@ import {
   KokoroSpeechProvider,
   LOCAL_KOKORO_MODEL,
   LocalSpeechService,
+  SherpaStreamingSpeechProvider,
   TransformersJsSpeechProvider,
   WhisperCppHttpProvider,
 } from "./speech-service.js";
@@ -139,4 +140,161 @@ test("Kokoro provider returns locally generated WAV audio through the shared spe
   assert.equal(result.model, LOCAL_KOKORO_MODEL);
   assert.equal(new TextDecoder().decode(result.audio).startsWith("RIFF"), true);
   await service.stop();
+});
+
+interface FakeStreamRequest {
+  id: number;
+  type: string;
+  samples?: ArrayBuffer;
+}
+
+function createFakeStreamingWorker(options: { finalText?: string; startError?: string } = {}) {
+  const posted: FakeStreamRequest[] = [];
+  const listeners: Partial<Record<"message" | "error" | "exit", (value: unknown) => void>> = {};
+  const worker = {
+    posted,
+    postMessage(request: FakeStreamRequest): void {
+      posted.push(request);
+      const chunkIndex = posted.filter((entry) => entry.type === "stream-chunk").length;
+      queueMicrotask(() => {
+        if (request.type === "stream-start" && options.startError) {
+          listeners.message?.({ id: request.id, error: options.startError });
+          return;
+        }
+        if (request.type === "stream-prepare" || request.type === "stream-start" || request.type === "stream-cancel") {
+          listeners.message?.({ id: request.id, prepared: true });
+        } else if (request.type === "stream-chunk") {
+          listeners.message?.({ id: request.id, partial: `部分 ${chunkIndex}` });
+        } else if (request.type === "stream-end") {
+          listeners.message?.({ id: request.id, text: options.finalText ?? "  最終確認產品目標。  " });
+        }
+      });
+    },
+    on(event: "message" | "error" | "exit", listener: (value: unknown) => void) {
+      listeners[event] = listener;
+      return worker;
+    },
+    async terminate(): Promise<number> { return 0; },
+  };
+  return worker;
+}
+
+function minimalWav(seconds = 0.5): Uint8Array {
+  const sampleCount = Math.floor(16_000 * seconds);
+  const buffer = new ArrayBuffer(44 + sampleCount * 2);
+  const view = new DataView(buffer);
+  const write = (offset: number, value: string) => {
+    for (let index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index));
+  };
+  write(0, "RIFF");
+  view.setUint32(4, 36 + sampleCount * 2, true);
+  write(8, "WAVE");
+  write(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16_000, true);
+  view.setUint32(28, 32_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  write(36, "data");
+  view.setUint32(40, sampleCount * 2, true);
+  for (let index = 0; index < sampleCount; index += 1) {
+    view.setInt16(44 + index * 2, Math.round(Math.sin(index / 25) * 8_000), true);
+  }
+  return new Uint8Array(buffer);
+}
+
+test("sherpa streaming provider streams partials and returns a finalized final transcript", async () => {
+  const fakeWorker = createFakeStreamingWorker();
+  const provider = new SherpaStreamingSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/app/speech-models",
+    createWorker: () => fakeWorker as never,
+  });
+  const partials: string[] = [];
+  const service = new LocalSpeechService(provider);
+  const unsubscribe = service.onStreamEvent((event) => {
+    if (event.kind === "partial") partials.push(event.text);
+  });
+
+  const inspection = await service.inspect();
+  assert.equal(inspection.transcription.ready, true);
+  assert.equal(inspection.transcription.provider, "sherpa-onnx");
+
+  await service.startStream();
+  service.pushStreamChunk(new Uint8Array(8_000));
+  service.pushStreamChunk(new Uint8Array(8_000));
+  await new Promise((resolve) => setImmediate(resolve));
+  const result = await service.endStream();
+
+  assert.deepEqual(partials, ["部分 1", "部分 2"]);
+  // Final text goes through the same traditional-to-simplified finalization.
+  assert.equal(result.text, "最终确认产品目标。");
+  assert.equal(result.provider, "sherpa-onnx");
+  const types = fakeWorker.posted.map((request) => request.type);
+  assert.deepEqual(types, ["stream-prepare", "stream-start", "stream-chunk", "stream-chunk", "stream-end"]);
+  unsubscribe();
+  await service.stop();
+});
+
+test("sherpa streaming provider batch shim routes WAV through start-chunk-end", async () => {
+  const fakeWorker = createFakeStreamingWorker({ finalText: "批量结果" });
+  const provider = new SherpaStreamingSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/app/speech-models",
+    createWorker: () => fakeWorker as never,
+  });
+  const service = new LocalSpeechService(provider);
+
+  const result = await service.transcribe({ audio: minimalWav(), mimeType: "audio/wav", language: "auto" });
+
+  assert.equal(result.text, "批量结果");
+  const types = fakeWorker.posted.map((request) => request.type);
+  assert.deepEqual(types, ["stream-start", "stream-chunk", "stream-end"]);
+  await service.stop();
+});
+
+test("sherpa streaming provider rejects end without start and surfaces worker errors", async () => {
+  const fakeWorker = createFakeStreamingWorker({ startError: "model download failed" });
+  const provider = new SherpaStreamingSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/app/speech-models",
+    createWorker: () => fakeWorker as never,
+  });
+
+  await assert.rejects(() => provider.endStream(), /No active speech stream/);
+  await assert.rejects(() => provider.startStream(), /model download failed/);
+  // A failed start leaves no active stream behind.
+  await assert.rejects(() => provider.endStream(), /No active speech stream/);
+  await provider.stop();
+});
+
+test("non-streaming providers fail stream calls so the renderer can fall back to batch", async () => {
+  const fetcher = (async () => new Response("ok", { status: 200 })) as typeof fetch;
+  const service = new LocalSpeechService(new WhisperCppHttpProvider({ fetcher }));
+
+  assert.equal(service.supportsStreaming(), false);
+  await assert.rejects(() => service.startStream(), /does not support streaming/);
+  await assert.rejects(() => service.endStream(), /does not support streaming/);
+  // Partial subscription is a harmless no-op for batch providers.
+  const unsubscribe = service.onStreamEvent(() => undefined);
+  unsubscribe();
+});
+
+test("sherpa streaming provider stops accepting chunks beyond the duration cap", async () => {
+  const fakeWorker = createFakeStreamingWorker();
+  const provider = new SherpaStreamingSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/app/speech-models",
+    createWorker: () => fakeWorker as never,
+  });
+  await provider.startStream();
+  const oneSecond = new Uint8Array(32_000);
+  for (let second = 0; second < 130; second += 1) provider.pushStreamChunk(oneSecond);
+  await provider.cancelStream();
+
+  const chunks = fakeWorker.posted.filter((request) => request.type === "stream-chunk");
+  assert.equal(chunks.length, 120);
+  await provider.stop();
 });

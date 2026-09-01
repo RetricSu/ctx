@@ -4,10 +4,13 @@ import { Worker } from "node:worker_threads";
 import type {
   SpeechCapability,
   SpeechInspection,
+  SpeechStreamEvent,
   SpeechSynthesis,
   SpeechTranscription,
   TranscribeSpeechInput,
 } from "../shared/ipc.js";
+import { SENSE_VOICE_MODEL, STREAMING_ZIPFORMER_MODEL } from "./speech-models.js";
+import { decodePcm16Wav, float32ToInt16Bytes } from "./speech-pcm.js";
 import { finalizeTranscript } from "./speech-text.js";
 
 const DEFAULT_WHISPER_ENDPOINT = "http://127.0.0.1:8080/inference";
@@ -22,6 +25,22 @@ export interface SpeechToTextProvider {
   inspect(): Promise<SpeechCapability>;
   transcribe(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
   stop?(): Promise<void>;
+}
+
+/** Providers that can transcribe incrementally while the user is still speaking. */
+export interface StreamingSpeechToTextProvider extends SpeechToTextProvider {
+  startStream(): Promise<void>;
+  /** Mono 16 kHz int16 PCM, headerless. Fire-and-forget; partials arrive via onStreamPartial. */
+  pushStreamChunk(samples: Uint8Array): void;
+  endStream(): Promise<SpeechTranscription>;
+  cancelStream(): Promise<void>;
+  onStreamPartial(listener: (text: string) => void): () => void;
+}
+
+export function isStreamingSpeechProvider(
+  provider: SpeechToTextProvider,
+): provider is StreamingSpeechToTextProvider {
+  return "startStream" in provider && "pushStreamChunk" in provider && "endStream" in provider;
 }
 
 export interface TextToSpeechProvider {
@@ -51,6 +70,36 @@ export class LocalSpeechService {
     return { ...result, text };
   }
 
+  async startStream(): Promise<void> {
+    return requireStreamingProvider(this.transcription).startStream();
+  }
+
+  pushStreamChunk(samples: Uint8Array): void {
+    requireStreamingProvider(this.transcription).pushStreamChunk(samples);
+  }
+
+  async endStream(): Promise<SpeechTranscription> {
+    const result = await requireStreamingProvider(this.transcription).endStream();
+    const text = finalizeTranscript(result.text);
+    if (!text) throw new Error("No speech detected. Try recording again.");
+    return { ...result, text };
+  }
+
+  async cancelStream(): Promise<void> {
+    return requireStreamingProvider(this.transcription).cancelStream();
+  }
+
+  /** Streams live partial transcripts when the transcription provider supports it. */
+  onStreamEvent(listener: (event: SpeechStreamEvent) => void): () => void {
+    if (!isStreamingSpeechProvider(this.transcription)) return () => undefined;
+    return this.transcription.onStreamPartial((text) => listener({ kind: "partial", text }));
+  }
+
+  /** Whether voice input can stream partial transcripts instead of batch-transcribing. */
+  supportsStreaming(): boolean {
+    return isStreamingSpeechProvider(this.transcription);
+  }
+
   synthesize(text: string, language?: string): Promise<SpeechSynthesis> {
     if (!this.synthesis) throw new Error("Local speech synthesis is not configured.");
     return this.synthesis.synthesize(text, language);
@@ -62,6 +111,13 @@ export class LocalSpeechService {
       this.synthesis?.stop?.(),
     ]);
   }
+}
+
+function requireStreamingProvider(provider: SpeechToTextProvider): StreamingSpeechToTextProvider {
+  if (!isStreamingSpeechProvider(provider)) {
+    throw new Error("The configured speech provider does not support streaming transcription.");
+  }
+  return provider;
 }
 
 interface PrepareWorkerRequest {
@@ -295,6 +351,266 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
       pending.reject(error);
     }
     this.pendingPrepare.clear();
+  }
+}
+
+interface StreamPrepareRequest {
+  id: number;
+  type: "stream-prepare";
+  cacheDir: string;
+}
+
+interface StreamStartRequest {
+  id: number;
+  type: "stream-start";
+  cacheDir: string;
+}
+
+interface StreamChunkRequest {
+  id: number;
+  type: "stream-chunk";
+  samples: ArrayBuffer;
+}
+
+interface StreamEndRequest {
+  id: number;
+  type: "stream-end";
+  cacheDir: string;
+}
+
+interface StreamCancelRequest {
+  id: number;
+  type: "stream-cancel";
+}
+
+type StreamingWorkerRequest =
+  | StreamPrepareRequest
+  | StreamStartRequest
+  | StreamChunkRequest
+  | StreamEndRequest
+  | StreamCancelRequest;
+
+interface StreamingWorkerResponse {
+  id: number;
+  prepared?: boolean;
+  partial?: string;
+  text?: string;
+  partialText?: string;
+  error?: string;
+}
+
+interface StreamingWorkerPort {
+  postMessage(value: StreamingWorkerRequest, transferList?: readonly ArrayBuffer[]): void;
+  on(event: "message", listener: (response: StreamingWorkerResponse) => void): this;
+  on(event: "error", listener: (error: Error) => void): this;
+  on(event: "exit", listener: (code: number) => void): this;
+  terminate(): Promise<number>;
+}
+
+const STREAM_PROVIDER_NAME = "sherpa-onnx";
+/** Defensive cap mirroring the renderer's 120 s recording limit (int16 bytes). */
+const MAX_STREAM_CHUNK_BYTES_TOTAL = 16_000 * 120 * 2;
+
+/**
+ * Default STT: sherpa-onnx streaming zipformer (bilingual zh/en) for live
+ * partials, with a SenseVoice offline pass producing the final transcript when
+ * recording stops. Runs fully local and offline after a one-time download.
+ */
+export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvider {
+  private worker: StreamingWorkerPort | null = null;
+  private nextRequestId = 1;
+  private streaming = false;
+  private pushedChunkBytes = 0;
+  private readonly pendingPrepare = new Map<number, {
+    resolve(): void;
+    reject(error: Error): void;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
+  private readonly pendingEnd = new Map<number, {
+    resolve(value: SpeechTranscription): void;
+    reject(error: Error): void;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
+  private readonly partialListeners = new Set<(text: string) => void>();
+
+  constructor(private readonly options: {
+    workerPath: string;
+    cacheDir: string;
+    createWorker?: (workerPath: string) => StreamingWorkerPort;
+  }) {}
+
+  async inspect(): Promise<SpeechCapability> {
+    try {
+      await this.prepare();
+      return {
+        ready: true,
+        provider: STREAM_PROVIDER_NAME,
+        model: STREAMING_ZIPFORMER_MODEL.modelId,
+        detail: "Local streaming speech recognition is ready and runs offline; a SenseVoice final pass refines the transcript when you stop.",
+      };
+    } catch (error) {
+      return {
+        ready: false,
+        provider: STREAM_PROVIDER_NAME,
+        model: STREAMING_ZIPFORMER_MODEL.modelId,
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  prepare(): Promise<void> {
+    const worker = this.requireWorker();
+    const id = this.nextRequestId++;
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingPrepare.delete(id);
+        reject(new Error("Local streaming speech recognition timed out while loading."));
+      }, TRANSCRIPTION_TIMEOUT_MS);
+      timer.unref?.();
+      this.pendingPrepare.set(id, { resolve, reject, timer });
+      worker.postMessage({ id, type: "stream-prepare", cacheDir: this.options.cacheDir });
+    });
+  }
+
+  async startStream(): Promise<void> {
+    if (this.streaming) throw new Error("A speech stream is already active.");
+    const worker = this.requireWorker();
+    const id = this.nextRequestId++;
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingPrepare.delete(id);
+        reject(new Error("Local streaming speech recognition timed out while starting."));
+      }, TRANSCRIPTION_TIMEOUT_MS);
+      timer.unref?.();
+      this.pendingPrepare.set(id, {
+        resolve: () => {
+          this.streaming = true;
+          this.pushedChunkBytes = 0;
+          resolve();
+        },
+        reject,
+        timer,
+      });
+      worker.postMessage({ id, type: "stream-start", cacheDir: this.options.cacheDir });
+    });
+  }
+
+  pushStreamChunk(samples: Uint8Array): void {
+    const worker = this.worker;
+    if (!this.streaming || !worker) return;
+    if (this.pushedChunkBytes >= MAX_STREAM_CHUNK_BYTES_TOTAL) return;
+    this.pushedChunkBytes += samples.byteLength;
+    const copy = samples.slice().buffer as ArrayBuffer;
+    worker.postMessage({ id: this.nextRequestId++, type: "stream-chunk", samples: copy }, [copy]);
+  }
+
+  async endStream(): Promise<SpeechTranscription> {
+    if (!this.streaming) throw new Error("No active speech stream to finish.");
+    this.streaming = false;
+    const worker = this.requireWorker();
+    const id = this.nextRequestId++;
+    return new Promise<SpeechTranscription>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingEnd.delete(id);
+        reject(new Error("Local speech recognition timed out."));
+      }, TRANSCRIPTION_TIMEOUT_MS);
+      timer.unref?.();
+      this.pendingEnd.set(id, { resolve, reject, timer });
+      worker.postMessage({ id, type: "stream-end", cacheDir: this.options.cacheDir });
+    });
+  }
+
+  async cancelStream(): Promise<void> {
+    if (!this.streaming) return;
+    this.streaming = false;
+    this.worker?.postMessage({ id: this.nextRequestId++, type: "stream-cancel" });
+  }
+
+  onStreamPartial(listener: (text: string) => void): () => void {
+    this.partialListeners.add(listener);
+    return () => this.partialListeners.delete(listener);
+  }
+
+  /** Batch compatibility: routes a finished WAV recording through the stream path. */
+  async transcribe(input: TranscribeSpeechInput): Promise<SpeechTranscription> {
+    const wav = input.audio.buffer.slice(
+      input.audio.byteOffset,
+      input.audio.byteOffset + input.audio.byteLength,
+    ) as ArrayBuffer;
+    const samples = decodePcm16Wav(wav);
+    await this.startStream();
+    try {
+      this.pushStreamChunk(float32ToInt16Bytes(samples));
+      return await this.endStream();
+    } catch (error) {
+      await this.cancelStream();
+      throw error;
+    }
+  }
+
+  async stop(): Promise<void> {
+    const worker = this.worker;
+    this.worker = null;
+    this.streaming = false;
+    this.rejectPending(new Error("Local speech worker stopped."));
+    if (worker) await worker.terminate().catch(() => undefined);
+  }
+
+  private requireWorker(): StreamingWorkerPort {
+    if (this.worker) return this.worker;
+    const worker = this.options.createWorker?.(this.options.workerPath)
+      ?? new Worker(this.options.workerPath);
+    worker.on("message", (response) => {
+      if (Object.prototype.hasOwnProperty.call(response, "partial")) {
+        const text = response.partial ?? "";
+        if (text) for (const listener of this.partialListeners) listener(text);
+        return;
+      }
+      const prepare = this.pendingPrepare.get(response.id);
+      if (prepare) {
+        clearTimeout(prepare.timer);
+        this.pendingPrepare.delete(response.id);
+        if (response.error) prepare.reject(new Error(response.error));
+        else prepare.resolve();
+        return;
+      }
+      const pending = this.pendingEnd.get(response.id);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      this.pendingEnd.delete(response.id);
+      if (response.error) pending.reject(new Error(response.error));
+      else if (response.text?.trim()) pending.resolve({
+        text: response.text.trim(),
+        provider: STREAM_PROVIDER_NAME,
+        model: `${STREAMING_ZIPFORMER_MODEL.modelId} + ${SENSE_VOICE_MODEL.modelId}`,
+      });
+      else pending.reject(new Error("Local speech recognition returned no text."));
+    });
+    worker.on("error", (error) => {
+      if (this.worker === worker) this.worker = null;
+      this.streaming = false;
+      this.rejectPending(error);
+    });
+    worker.on("exit", (code) => {
+      if (this.worker === worker) this.worker = null;
+      this.streaming = false;
+      if (code !== 0) this.rejectPending(new Error(`Local speech worker exited with code ${code}.`));
+    });
+    this.worker = worker;
+    return worker;
+  }
+
+  private rejectPending(error: Error): void {
+    for (const pending of this.pendingPrepare.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pendingPrepare.clear();
+    for (const pending of this.pendingEnd.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pendingEnd.clear();
   }
 }
 

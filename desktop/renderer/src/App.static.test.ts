@@ -498,6 +498,22 @@ test("voice input records locally, normalizes audio, and uses the speech IPC bou
   assert.match(appSource, /joinVoiceTranscript/);
 });
 
+test("voice input streams PCM chunks and renders live partial transcripts", () => {
+  assert.match(voiceSource, /api\.startSpeechStream\(\{ language: "auto" \}\)/);
+  assert.match(voiceSource, /api\.pushSpeechStreamChunk\(\{ samples: float32ToInt16Bytes\(samples\) \}\)/);
+  assert.match(voiceSource, /api\.endSpeechStream\(\)/);
+  assert.match(voiceSource, /api\.onSpeechStreamEvent/);
+  assert.match(voiceSource, /cancelSpeechStream/);
+  assert.match(voiceSource, /new AudioContext\(\{ sampleRate: TARGET_SAMPLE_RATE \}\)/);
+  assert.match(voiceSource, /createScriptProcessor/);
+  // The batch MediaRecorder path stays as the fallback for non-streaming providers.
+  assert.match(voiceSource, /new MediaRecorder\(stream/);
+  assert.match(composerSource, /voicePartial/);
+  assert.match(composerSource, /className="composer-voice-partial"/);
+  assert.match(appSource, /voicePartial=\{voiceInput\.partialText\}/);
+  assert.match(appStyles, /\.composer-voice-partial/);
+});
+
 test("titlebar workspace tools manage worktrees, a project terminal, and a file tree overview", () => {
   const worktreeSource = readFileSync(path.join(rendererRoot, "components", "WorktreeManager.tsx"), "utf8");
   const fileTreeSource = readFileSync(path.join(rendererRoot, "components", "FileTree.tsx"), "utf8");

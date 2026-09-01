@@ -97,7 +97,7 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
 
 function UsageProviderRow(props: {
   provider: UsageProviderSnapshot;
-  onConnect?(providerId: UsageProviderId, secret: string): void;
+  onConnect?: ((providerId: UsageProviderId, secret: string) => void) | undefined;
 }): ReactElement {
   const { provider } = props;
   const canConnect = Boolean(props.onConnect) && isConfigurableUsageProvider(provider.id)

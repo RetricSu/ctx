@@ -28,6 +28,11 @@ export const DESKTOP_IPC = {
   inspectSpeech: "ctx-desktop:speech:inspect",
   transcribeSpeech: "ctx-desktop:speech:transcribe",
   synthesizeSpeech: "ctx-desktop:speech:synthesize",
+  startSpeechStream: "ctx-desktop:speech:stream-start",
+  pushSpeechStreamChunk: "ctx-desktop:speech:stream-chunk",
+  endSpeechStream: "ctx-desktop:speech:stream-end",
+  cancelSpeechStream: "ctx-desktop:speech:stream-cancel",
+  speechStreamEvent: "ctx-desktop:speech:stream-event",
   getPreferredSystemLanguages: "ctx-desktop:system:preferred-languages",
   chooseProject: "ctx-desktop:project:choose",
   listProjects: "ctx-desktop:project:list",
@@ -252,6 +257,18 @@ export interface SpeechTranscription {
   model: string | null;
 }
 
+export interface StartSpeechStreamInput {
+  language?: string;
+}
+
+/** One streaming audio chunk: mono, 16 kHz, 16-bit little-endian PCM (headerless). */
+export interface SpeechStreamChunkInput {
+  samples: Uint8Array;
+}
+
+export type SpeechStreamEvent =
+  | { kind: "partial"; text: string };
+
 export interface SynthesizeSpeechInput {
   text: string;
   language?: string;
@@ -272,6 +289,11 @@ export interface DesktopApi {
   inspectSpeech(): Promise<SpeechInspection>;
   transcribeSpeech(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
   synthesizeSpeech(input: SynthesizeSpeechInput): Promise<SpeechSynthesis>;
+  startSpeechStream(input: StartSpeechStreamInput): Promise<void>;
+  pushSpeechStreamChunk(input: SpeechStreamChunkInput): void;
+  endSpeechStream(): Promise<SpeechTranscription>;
+  cancelSpeechStream(): Promise<void>;
+  onSpeechStreamEvent(listener: (event: SpeechStreamEvent) => void): () => void;
   getPreferredSystemLanguages(): Promise<string[]>;
   chooseProject(): Promise<ProjectSelectionResult>;
   listProjects(): Promise<SavedProject[]>;
