@@ -34,6 +34,8 @@ export interface ProjectRecord {
   lastPreflight: ProjectPreflight;
   /** Trusted project-level acceptance check command; runs in each task worktree when accepting delivery. */
   acceptCheck?: string;
+  /** Project-level acceptance check timeout. Missing records use the application default. */
+  acceptCheckTimeoutMs?: number;
 }
 
 export interface DesktopStateV3 {

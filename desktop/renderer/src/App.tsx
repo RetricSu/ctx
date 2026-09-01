@@ -113,6 +113,13 @@ type RuntimeState =
   | { status: "ready"; inspection: RuntimeInventory; message: string }
   | { status: "blocked"; inspection: RuntimeInventory | null; message: string };
 
+interface LiveDeliveryCheck {
+  taskId: string;
+  command: string;
+  timeoutMs: number;
+  output: string;
+}
+
 type MemoryStage = "idle" | "discovering" | "preview" | "planning" | "asking" | "thinking" | "synthesizing" | "candidates";
 
 interface CommandItem {
@@ -198,6 +205,7 @@ export function App(): ReactElement {
   const [sideChatByTask, setSideChatByTask] = useState<Record<string, string | null>>({});
   const [startingSideChat, setStartingSideChat] = useState<StartingSideChat | null>(null);
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
+  const [liveDeliveryCheck, setLiveDeliveryCheck] = useState<LiveDeliveryCheck | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [verifyBlocker, setVerifyBlocker] = useState<{ dependencyId: string; claimId: string } | null>(null);
@@ -480,7 +488,13 @@ export function App(): ReactElement {
     try {
       const refreshed = await api.refreshProject(repoId);
       setProjects((current) => current.map((project) => project.repoId === repoId
-        ? { ...refreshed, kind: refreshed.kind ?? project.kind, updatedAt: new Date().toISOString(), acceptCheck: project.acceptCheck }
+        ? {
+            ...refreshed,
+            kind: refreshed.kind ?? project.kind,
+            updatedAt: new Date().toISOString(),
+            acceptCheck: project.acceptCheck,
+            acceptCheckTimeoutMs: project.acceptCheckTimeoutMs,
+          }
         : project));
     } catch (error) {
       setNotice(errorMessage(error));
@@ -506,11 +520,11 @@ export function App(): ReactElement {
     }
   }, []);
 
-  const updateAcceptCheck = useCallback(async (repoId: string, acceptCheck: string) => {
+  const updateAcceptCheck = useCallback(async (repoId: string, acceptCheck: string, acceptCheckTimeoutMs: number) => {
     const api = window.ctxDesktop;
     if (!api) return;
     try {
-      const updated = await api.updateProjectAcceptCheck({ repoId, acceptCheck });
+      const updated = await api.updateProjectAcceptCheck({ repoId, acceptCheck, acceptCheckTimeoutMs });
       setProjects((current) => current.map((project) => project.repoId === repoId ? updated : project));
       setNotice(acceptCheck.trim() ? "Acceptance check saved. It runs when you accept delivery." : "Acceptance check disabled.");
     } catch (error) {
@@ -1401,6 +1415,7 @@ export function App(): ReactElement {
       if (stored) setDeliveryReview(stored);
       await refreshWorkspace();
     } finally {
+      setLiveDeliveryCheck(null);
       setBusyAction(null);
     }
   }, [refreshWorkspace, selectedTask]);
@@ -1515,6 +1530,7 @@ export function App(): ReactElement {
     }
     setCandidates([]);
     setDeliveryReview(null);
+    setLiveDeliveryCheck(null);
     setWorkflowRun(null);
     setAgentRuns([]);
     setSideTimeline([]);
@@ -1580,6 +1596,27 @@ export function App(): ReactElement {
     });
     return () => { cancelled = true; };
   }, [selectedTask?.id, selectedRunIds]);
+
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    return api.onDeliveryCheckEvent((event) => {
+      if (event.kind === "started") {
+        setLiveDeliveryCheck({ taskId: event.taskId, command: event.command, timeoutMs: event.timeoutMs, output: "" });
+        return;
+      }
+      setLiveDeliveryCheck((current) => {
+        const sameTask = current?.taskId === event.taskId;
+        const output = `${sameTask ? current.output : ""}${event.text}`;
+        return {
+          taskId: event.taskId,
+          command: sameTask ? current.command : "",
+          timeoutMs: sameTask ? current.timeoutMs : 0,
+          output: output.slice(-40_000),
+        };
+      });
+    });
+  }, []);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -1826,7 +1863,7 @@ export function App(): ReactElement {
         onSelectProject={(repoId) => void selectProject(repoId)}
         onRevealProject={(repoId) => void revealProject(repoId)}
         onRemoveProject={(repoId) => void removeProject(repoId)}
-        onUpdateAcceptCheck={(repoId, acceptCheck) => void updateAcceptCheck(repoId, acceptCheck)}
+        onUpdateAcceptCheck={(repoId, acceptCheck, acceptCheckTimeoutMs) => void updateAcceptCheck(repoId, acceptCheck, acceptCheckTimeoutMs)}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
         onOpenCommands={() => setPaletteOpen(true)}
@@ -1879,6 +1916,7 @@ export function App(): ReactElement {
                 runs={agentRuns}
                 liveSessions={liveSessions}
                 deliveryReview={deliveryReview}
+                liveDeliveryCheck={liveDeliveryCheck?.taskId === selectedTask.id ? liveDeliveryCheck : null}
                 busy={busyAction !== null}
                 canResolveDelivery={canResolveDelivery}
                 runtimeInventory={runtime.inspection}

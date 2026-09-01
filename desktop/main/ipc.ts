@@ -195,7 +195,8 @@ export function registerDesktopIpc(
     assertString(parsed.repoId, "repoId");
     // Empty acceptCheck clears the project gate, so it must pass validation.
     assertPossiblyEmptyString(parsed.acceptCheck, "acceptCheck");
-    return projectService.updateProjectAcceptCheck(parsed.repoId, parsed.acceptCheck);
+    assertIntegerInRange(parsed.acceptCheckTimeoutMs, "acceptCheckTimeoutMs", 1_000, 24 * 60 * 60 * 1_000);
+    return projectService.updateProjectAcceptCheck(parsed.repoId, parsed.acceptCheck, parsed.acceptCheckTimeoutMs);
   });
 
   ipcMain.handle(DESKTOP_IPC.listTasks, async (event) => {
@@ -549,7 +550,11 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.acceptDelivery, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
-    return runService.acceptDelivery(taskId);
+    return runService.acceptDelivery(taskId, {
+      onCheckEvent: (payload) => {
+        if (!event.sender.isDestroyed()) event.sender.send(DESKTOP_IPC.deliveryCheckEvent, payload);
+      },
+    });
   });
 
   ipcMain.handle(DESKTOP_IPC.getProjectContext, async (event, repoId: unknown) => {
@@ -639,6 +644,7 @@ export function registerDesktopIpc(
         channel !== DESKTOP_IPC.taskEvent
         && channel !== DESKTOP_IPC.workflowEvent
         && channel !== DESKTOP_IPC.liveSessionEvent
+        && channel !== DESKTOP_IPC.deliveryCheckEvent
         && channel !== DESKTOP_IPC.terminalEvent
         && channel !== DESKTOP_IPC.speechStreamEvent
       ) ipcMain.removeHandler(channel);
@@ -670,6 +676,12 @@ function assertString(value: unknown, name: string): asserts value is string {
 function assertPossiblyEmptyString(value: unknown, name: string): asserts value is string {
   if (typeof value !== "string") {
     throw new Error(`${name} must be a string.`);
+  }
+}
+
+function assertIntegerInRange(value: unknown, name: string, minimum: number, maximum: number): asserts value is number {
+  if (!Number.isInteger(value) || Number(value) < minimum || Number(value) > maximum) {
+    throw new Error(`${name} must be an integer from ${minimum} to ${maximum}.`);
   }
 }
 

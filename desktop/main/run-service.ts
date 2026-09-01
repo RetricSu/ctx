@@ -17,6 +17,7 @@ import type {
   CreateHandoffTaskInput,
   DeliveryReceipt,
   DeliveryReview,
+  DeliveryCheckEvent,
   HandoffArtifact,
   HandoffFinding,
   ImageAttachmentInput,
@@ -788,11 +789,14 @@ export class TaskRunService {
     return this.projectService.verifyImpactedClaim(taskId, claimId);
   }
 
-  async acceptDelivery(taskId: string): Promise<DeliveryReceipt> {
+  async acceptDelivery(
+    taskId: string,
+    options: { onCheckEvent?: (event: DeliveryCheckEvent) => void } = {},
+  ): Promise<DeliveryReceipt> {
     const active = this.activeRun(taskId);
     if (active?.lane === "side") throw new Error("Finish or stop the side chat before accepting delivery.");
     this.assertDeliveryInspectionAllowed(taskId);
-    const receipt = await this.projectService.acceptDelivery(taskId);
+    const receipt = await this.projectService.acceptDelivery(taskId, options);
     if (this.activeRun(taskId)) await this.completeAndReleaseActive(this.requireActive(taskId), [receipt.id]);
     return receipt;
   }

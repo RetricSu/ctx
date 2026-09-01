@@ -26,7 +26,7 @@ test("project memory interview keeps preview and answer validation in main", () 
 test("task result IPC transitions are owned by TaskRunService", () => {
   assert.match(ipcSource, /return runService\.runDeliveryReview\(taskId\);/);
   assert.match(ipcSource, /return runService\.verifyImpactedClaim\(parsed\.taskId, parsed\.claimId\);/);
-  assert.match(ipcSource, /return runService\.acceptDelivery\(taskId\);/);
+  assert.match(ipcSource, /return runService\.acceptDelivery\(taskId, \{/);
   assert.match(ipcSource, /return runService\.abandonTask\(taskId\)/);
   assert.doesNotMatch(ipcSource, /return projectService\.(runDeliveryReview|verifyImpactedClaim|acceptDelivery|setTaskStatus)/);
   assert.doesNotMatch(ipcSource, /recordProvisionalDecision/);
@@ -169,6 +169,8 @@ test("project acceptance check updates stay behind validated IPC", () => {
   // Clearing the gate sends an empty string, which must pass validation.
   assert.match(ipcSource, /assertPossiblyEmptyString\(parsed\.acceptCheck, "acceptCheck"\)/);
   assert.doesNotMatch(ipcSource, /assertString\(parsed\.acceptCheck/);
-  assert.match(ipcSource, /projectService\.updateProjectAcceptCheck\(parsed\.repoId, parsed\.acceptCheck\)/);
+  assert.match(ipcSource, /assertIntegerInRange\(parsed\.acceptCheckTimeoutMs/);
+  assert.match(ipcSource, /projectService\.updateProjectAcceptCheck\(parsed\.repoId, parsed\.acceptCheck, parsed\.acceptCheckTimeoutMs\)/);
+  assert.match(ipcSource, /event\.sender\.send\(DESKTOP_IPC\.deliveryCheckEvent, payload\)/);
   assert.match(ipcSource, /return runService\.getLatestDeliveryReview\(taskId\)/);
 });

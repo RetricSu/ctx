@@ -36,6 +36,7 @@ import {
   type TaskRunInput,
   type LiveSessionSnapshot,
   type TaskRunEvent,
+  type DeliveryCheckEvent,
   type VerifyProjectClaimInput,
   type VerifyImpactedClaimInput,
   type ListProjectFileTreeInput,
@@ -149,6 +150,11 @@ const api: DesktopApi = Object.freeze({
   getLatestDeliveryReview: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.getLatestDeliveryReview, taskId),
   verifyImpactedClaim: (input: VerifyImpactedClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.verifyImpactedClaim, input),
   acceptDelivery: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.acceptDelivery, taskId),
+  onDeliveryCheckEvent: (listener: (event: DeliveryCheckEvent) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: DeliveryCheckEvent) => listener(payload);
+    ipcRenderer.on(DESKTOP_IPC.deliveryCheckEvent, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.deliveryCheckEvent, wrapped);
+  },
   getProjectContext: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.getProjectContext, repoId),
   saveProjectClaim: (input: SaveProjectClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.saveProjectClaim, input),
   deleteProjectClaim: (input: DeleteProjectClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.deleteProjectClaim, input),

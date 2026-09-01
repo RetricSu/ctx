@@ -21,6 +21,7 @@ import {
   type ContextClaimDraft,
   type ContextGraphNode,
   type DeliveryImpactCard,
+  type DeliveryCheckEvent,
   type DeliveryReceipt,
   type DeliveryResolution,
   type DeliveryReview,
@@ -72,6 +73,8 @@ import {
 
 const execFileAsync = promisify(execFile);
 const MAX_RECORDED_CANDIDATES = 12;
+const MIN_ACCEPT_CHECK_TIMEOUT_MS = 1_000;
+const MAX_ACCEPT_CHECK_TIMEOUT_MS = 24 * 60 * 60 * 1_000;
 
 interface MemoryInterviewSession {
   repoId: string;
@@ -226,15 +229,19 @@ export class ProjectService {
     return repo.repoRoot;
   }
 
-  async updateProjectAcceptCheck(repoId: string, acceptCheck: string): Promise<SavedProject> {
+  async updateProjectAcceptCheck(repoId: string, acceptCheck: string, acceptCheckTimeoutMs?: number): Promise<SavedProject> {
     const trimmed = acceptCheck.trim().slice(0, 2_000);
     const state = await this.loadState();
     const repo = state.repos[repoId];
     if (!repo) throw new Error(`Unknown repository: ${repoId}`);
     if (this.projectKind(repo) === "inbox") throw new Error("Inbox has no acceptance check.");
+    const timeoutMs = acceptCheckTimeoutMs === undefined
+      ? repo.acceptCheckTimeoutMs ?? this.checkTimeoutMs
+      : validateAcceptCheckTimeoutMs(acceptCheckTimeoutMs);
     state.repos[repoId] = {
       ...repo,
       ...(trimmed ? { acceptCheck: trimmed } : {}),
+      acceptCheckTimeoutMs: timeoutMs,
       updatedAt: this.isoNow(),
     };
     if (!trimmed) delete state.repos[repoId]!.acceptCheck;
@@ -1021,15 +1028,29 @@ export class ProjectService {
     };
   }
 
-  async runConfiguredProjectCheck(taskId: string, options: { signal?: AbortSignal } = {}): Promise<CheckResult> {
+  async runConfiguredProjectCheck(
+    taskId: string,
+    options: { signal?: AbortSignal; onEvent?: (event: DeliveryCheckEvent) => void } = {},
+  ): Promise<CheckResult> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
     // A task-level check command wins; otherwise fall back to the project's acceptance check.
     const command = task.checkCommand.trim() || state.repos[task.repoId]?.acceptCheck?.trim() || "";
+    const timeoutMs = state.repos[task.repoId]?.acceptCheckTimeoutMs ?? this.checkTimeoutMs;
+    const baseEnvironment = this.checkEnvironment ?? await runtimeProcessEnvironment();
+    const currentBranch = await git(task.worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"])
+      .then((value) => value.trim())
+      .catch(() => task.branchName);
+    options.onEvent?.({ taskId, kind: "started", command, timeoutMs });
     return runCheckCommand(task.worktreePath, command, {
-      timeoutMs: this.checkTimeoutMs,
-      env: this.checkEnvironment ?? await runtimeProcessEnvironment(),
+      timeoutMs,
+      env: {
+        ...baseEnvironment,
+        CTX_WORKTREE: task.worktreePath,
+        CTX_BRANCH: currentBranch,
+      },
+      onOutput: (stream, text) => options.onEvent?.({ taskId, kind: "output", stream, text }),
       ...(options.signal ? { signal: options.signal } : {}),
     });
   }
@@ -1188,7 +1209,10 @@ export class ProjectService {
     return updated;
   }
 
-  async acceptDelivery(taskId: string): Promise<DeliveryReceipt> {
+  async acceptDelivery(
+    taskId: string,
+    options: { onCheckEvent?: (event: DeliveryCheckEvent) => void } = {},
+  ): Promise<DeliveryReceipt> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
@@ -1209,7 +1233,9 @@ export class ProjectService {
       throw new Error(`Delivery cannot be accepted: ${reviewBlockers.join(" ")}`);
     }
 
-    const check = await this.runConfiguredProjectCheck(taskId);
+    const check = await this.runConfiguredProjectCheck(taskId, {
+      ...(options.onCheckEvent ? { onEvent: options.onCheckEvent } : {}),
+    });
     const checkBlockers = checkCommandBlockers(check);
     const now = this.isoNow();
     const updated: DeliveryReview = {
@@ -1592,6 +1618,7 @@ export class ProjectService {
       canStartKickoff: repo.lastPreflight.canStartKickoff ?? repo.lastPreflight.canCreateTask,
       updatedAt: repo.updatedAt,
       acceptCheck: repo.acceptCheck ?? "",
+      acceptCheckTimeoutMs: repo.acceptCheckTimeoutMs ?? this.checkTimeoutMs,
     };
   }
 
@@ -1608,6 +1635,7 @@ export class ProjectService {
       lastPreflight: { ...preflight, name, kind },
       // Project settings (e.g. the acceptance check) survive preflight rebuilds.
       ...(existing?.acceptCheck ? { acceptCheck: existing.acceptCheck } : {}),
+      ...(existing?.acceptCheckTimeoutMs !== undefined ? { acceptCheckTimeoutMs: existing.acceptCheckTimeoutMs } : {}),
     };
   }
 
@@ -1852,7 +1880,12 @@ function assertTaskContextMutable(task: TaskRecord, action: string): void {
 async function runCheckCommand(
   worktreePath: string,
   command: string,
-  options: { timeoutMs: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal },
+  options: {
+    timeoutMs: number;
+    env?: NodeJS.ProcessEnv;
+    signal?: AbortSignal;
+    onOutput?: (stream: "stdout" | "stderr", text: string) => void;
+  },
 ) {
   const started = new Date();
   const startMs = Date.now();
@@ -1920,10 +1953,14 @@ async function runCheckCommand(
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (chunk) => {
-      stdout = boundedAppend(stdout, String(chunk));
+      const text = String(chunk);
+      stdout = boundedAppend(stdout, text);
+      options.onOutput?.("stdout", text);
     });
     child.stderr?.on("data", (chunk) => {
-      stderr = boundedAppend(stderr, String(chunk));
+      const text = String(chunk);
+      stderr = boundedAppend(stderr, text);
+      options.onOutput?.("stderr", text);
     });
     child.on("error", (error) => {
       if (settled) return;
@@ -1944,6 +1981,13 @@ async function runCheckCommand(
       options.signal?.addEventListener("abort", abort, { once: true });
     }
   });
+}
+
+function validateAcceptCheckTimeoutMs(value: number): number {
+  if (!Number.isInteger(value) || value < MIN_ACCEPT_CHECK_TIMEOUT_MS || value > MAX_ACCEPT_CHECK_TIMEOUT_MS) {
+    throw new Error("Acceptance check timeout must be an integer from 1 second to 24 hours.");
+  }
+  return value;
 }
 
 function boundedAppend(current: string, chunk: string): string {
