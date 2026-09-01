@@ -763,6 +763,10 @@ export class TaskRunService {
     return result;
   }
 
+  async getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null> {
+    return this.projectService.getLatestDeliveryReview(taskId);
+  }
+
   async runDeliveryReview(taskId: string): Promise<DeliveryReview> {
     const active = this.activeRun(taskId);
     if (active && active.lane !== "side") {

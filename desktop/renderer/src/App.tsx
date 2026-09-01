@@ -461,7 +461,7 @@ export function App(): ReactElement {
     try {
       const refreshed = await api.refreshProject(repoId);
       setProjects((current) => current.map((project) => project.repoId === repoId
-        ? { ...refreshed, kind: refreshed.kind ?? project.kind, updatedAt: new Date().toISOString() }
+        ? { ...refreshed, kind: refreshed.kind ?? project.kind, updatedAt: new Date().toISOString(), acceptCheck: project.acceptCheck }
         : project));
     } catch (error) {
       setNotice(errorMessage(error));
@@ -482,6 +482,18 @@ export function App(): ReactElement {
     if (!api) return;
     try {
       await api.revealProject(repoId);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, []);
+
+  const updateAcceptCheck = useCallback(async (repoId: string, acceptCheck: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      const updated = await api.updateProjectAcceptCheck({ repoId, acceptCheck });
+      setProjects((current) => current.map((project) => project.repoId === repoId ? updated : project));
+      setNotice(acceptCheck.trim() ? "Acceptance check saved. It applies to open tasks at their next delivery review." : "Acceptance check disabled.");
     } catch (error) {
       setNotice(errorMessage(error));
     }
@@ -1348,6 +1360,20 @@ export function App(): ReactElement {
     }
   }, [refreshWorkspace, selectedTask]);
 
+  const rerunDeliveryReview = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask || selectedTask.status !== "delivery_review") return;
+    setBusyAction("rerun-delivery-review");
+    try {
+      setDeliveryReview(await api.runDeliveryReview(selectedTask.id));
+      await refreshWorkspace();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [refreshWorkspace, selectedTask]);
+
   const abandonTask = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
@@ -1470,8 +1496,17 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || selectedTask.status !== "delivery_review" || deliveryReview?.taskId === selectedTask.id) return;
     let cancelled = false;
-    void api.runDeliveryReview(selectedTask.id).then((review) => {
-      if (!cancelled) setDeliveryReview(review);
+    // Load the stored review instead of re-running the (possibly slow) check on every open.
+    // Only tasks without any stored review (legacy) fall back to a fresh run.
+    void api.getLatestDeliveryReview(selectedTask.id).then((stored) => {
+      if (cancelled) return;
+      if (stored) {
+        setDeliveryReview(stored);
+        return;
+      }
+      return api.runDeliveryReview(selectedTask.id).then((review) => {
+        if (!cancelled) setDeliveryReview(review);
+      });
     }).catch((error) => {
       if (!cancelled) setNotice(errorMessage(error));
     });
@@ -1718,6 +1753,7 @@ export function App(): ReactElement {
         onSelectProject={(repoId) => void selectProject(repoId)}
         onRevealProject={(repoId) => void revealProject(repoId)}
         onRemoveProject={(repoId) => void removeProject(repoId)}
+        onUpdateAcceptCheck={(repoId, acceptCheck) => void updateAcceptCheck(repoId, acceptCheck)}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
         onOpenCommands={() => setPaletteOpen(true)}
@@ -1798,6 +1834,7 @@ export function App(): ReactElement {
                 onAbandon={() => void abandonTask()}
                 onVerifyImpact={(claimId) => void verifyImpact(claimId)}
                 onFinish={() => void finishTask()}
+                onRerunReview={() => void rerunDeliveryReview()}
               />
             ) : null}
             {activeProject ? (

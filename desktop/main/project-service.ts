@@ -222,6 +222,22 @@ export class ProjectService {
     return repo.repoRoot;
   }
 
+  async updateProjectAcceptCheck(repoId: string, acceptCheck: string): Promise<SavedProject> {
+    const trimmed = acceptCheck.trim().slice(0, 2_000);
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    if (this.projectKind(repo) === "inbox") throw new Error("Inbox has no acceptance check.");
+    state.repos[repoId] = {
+      ...repo,
+      ...(trimmed ? { acceptCheck: trimmed } : {}),
+      updatedAt: this.isoNow(),
+    };
+    if (!trimmed) delete state.repos[repoId]!.acceptCheck;
+    await this.saveState(state);
+    return this.toSavedProject(state.repos[repoId]!);
+  }
+
   async removeProject(repoId: string): Promise<void> {
     const state = await this.loadState();
     const repo = state.repos[repoId];
@@ -1002,8 +1018,12 @@ export class ProjectService {
   }
 
   async runConfiguredProjectCheck(taskId: string, options: { signal?: AbortSignal } = {}): Promise<CheckResult> {
-    const task = await this.requireTask(taskId);
-    return runCheckCommand(task.worktreePath, task.checkCommand, {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    // A task-level check command wins; otherwise fall back to the project's acceptance check.
+    const command = task.checkCommand.trim() || state.repos[task.repoId]?.acceptCheck?.trim() || "";
+    return runCheckCommand(task.worktreePath, command, {
       timeoutMs: this.checkTimeoutMs,
       ...(options.signal ? { signal: options.signal } : {}),
     });
@@ -1563,6 +1583,7 @@ export class ProjectService {
       kind,
       canStartKickoff: repo.lastPreflight.canStartKickoff ?? repo.lastPreflight.canCreateTask,
       updatedAt: repo.updatedAt,
+      acceptCheck: repo.acceptCheck ?? "",
     };
   }
 
@@ -1577,6 +1598,8 @@ export class ProjectService {
       createdAt: existing?.createdAt ?? updatedAt,
       updatedAt,
       lastPreflight: { ...preflight, name, kind },
+      // Project settings (e.g. the acceptance check) survive preflight rebuilds.
+      ...(existing?.acceptCheck ? { acceptCheck: existing.acceptCheck } : {}),
     };
   }
 

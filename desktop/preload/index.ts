@@ -25,6 +25,7 @@ import {
   type SynthesizeSpeechInput,
   type TranscribeSpeechInput,
   type TaskFollowupInput,
+  type UpdateProjectAcceptCheckInput,
   type UpdateTaskRuntimeTargetInput,
   type UpdateTaskRuntimeSelectionInput,
   type UpdateTaskAccessModeInput,
@@ -75,6 +76,7 @@ const api: DesktopApi = Object.freeze({
   refreshProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.refreshProject, repoId),
   revealProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.revealProject, repoId),
   removeProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.removeProject, repoId),
+  updateProjectAcceptCheck: (input: UpdateProjectAcceptCheckInput) => ipcRenderer.invoke(DESKTOP_IPC.updateProjectAcceptCheck, input),
   listTasks: () => ipcRenderer.invoke(DESKTOP_IPC.listTasks),
   createTask: (input: CreateTaskInput) => ipcRenderer.invoke(DESKTOP_IPC.createTask, input),
   setTaskTitle: (input: SetTaskTitleInput) => ipcRenderer.invoke(DESKTOP_IPC.setTaskTitle, input),
@@ -144,6 +146,7 @@ const api: DesktopApi = Object.freeze({
     return () => ipcRenderer.removeListener(DESKTOP_IPC.taskEvent, wrapped);
   },
   runDeliveryReview: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.runDeliveryReview, taskId),
+  getLatestDeliveryReview: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.getLatestDeliveryReview, taskId),
   verifyImpactedClaim: (input: VerifyImpactedClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.verifyImpactedClaim, input),
   acceptDelivery: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.acceptDelivery, taskId),
   getProjectContext: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.getProjectContext, repoId),

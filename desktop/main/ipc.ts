@@ -186,6 +186,18 @@ export function registerDesktopIpc(
     await projectService.removeProject(repoId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.updateProjectAcceptCheck, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    if (typeof input !== "object" || input === null || Array.isArray(input)) {
+      throw new Error("Accept check input must be an object.");
+    }
+    const parsed = input as Record<string, unknown>;
+    assertString(parsed.repoId, "repoId");
+    // Empty acceptCheck clears the project gate, so it must pass validation.
+    assertPossiblyEmptyString(parsed.acceptCheck, "acceptCheck");
+    return projectService.updateProjectAcceptCheck(parsed.repoId, parsed.acceptCheck);
+  });
+
   ipcMain.handle(DESKTOP_IPC.listTasks, async (event) => {
     assertTrustedSender(event);
     return projectService.listTasks();
@@ -522,6 +534,12 @@ export function registerDesktopIpc(
     return runService.runDeliveryReview(taskId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.getLatestDeliveryReview, async (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    assertString(taskId, "taskId");
+    return runService.getLatestDeliveryReview(taskId);
+  });
+
   ipcMain.handle(DESKTOP_IPC.verifyImpactedClaim, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertVerifyImpactedClaimInput(input);
@@ -646,6 +664,12 @@ function preferredSystemLanguages(): string[] {
 function assertString(value: unknown, name: string): asserts value is string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`${name} must be a non-empty string.`);
+  }
+}
+
+function assertPossiblyEmptyString(value: unknown, name: string): asserts value is string {
+  if (typeof value !== "string") {
+    throw new Error(`${name} must be a string.`);
   }
 }
 
