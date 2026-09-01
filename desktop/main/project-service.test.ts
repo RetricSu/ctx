@@ -10,6 +10,7 @@ import type { ContextClaim } from "../../src/types.js";
 import type { CandidateDraft } from "../shared/ipc.js";
 import { discoverHighSignalSources, readInventorySourceContents } from "./candidates.js";
 import { ProjectService, type ProjectServiceOptions } from "./project-service.js";
+import { runtimeProcessEnvironment } from "./runtime-binary.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
 import { AgentService } from "./agent-service.js";
 
@@ -62,7 +63,7 @@ function makeMainRepo(prefix = "ctx-desktop-main-repo-"): string {
 
 function makeService(
   stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-")),
-  options: Pick<ProjectServiceOptions, "candidateGenerator" | "checkTimeoutMs"> = {},
+  options: Pick<ProjectServiceOptions, "candidateGenerator" | "checkTimeoutMs" | "checkEnvironment"> = {},
 ): ProjectService {
   let counter = 0;
   return new ProjectService({
@@ -1293,6 +1294,30 @@ test("a task check command overrides the project acceptance check", async () => 
   const receipt = await service.acceptDelivery(task.id);
   assert.equal(receipt.checkCommand, "printf task");
   assert.equal(receipt.checkExitCode, 0);
+});
+
+test("acceptance check finds cargo on a Finder-style PATH", async () => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-check-home-"));
+  const cargoDir = path.join(homeDir, ".cargo", "bin");
+  fs.mkdirSync(cargoDir, { recursive: true });
+  const cargoPath = path.join(cargoDir, "cargo");
+  fs.writeFileSync(cargoPath, "#!/bin/sh\necho cargo-ok\n");
+  fs.chmodSync(cargoPath, 0o755);
+  const checkEnvironment = await runtimeProcessEnvironment(undefined, {
+    homeDir,
+    env: { HOME: homeDir, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+  });
+
+  const repo = makeRepo();
+  const service = makeService(undefined, { checkEnvironment });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Cargo check", checkCommand: "cargo" });
+
+  await service.runDeliveryReview(task.id);
+  const receipt = await service.acceptDelivery(task.id);
+  assert.equal(receipt.checkExitCode, 0);
+  const review = await service.getLatestDeliveryReview(task.id);
+  assert.match(review?.check.stdout ?? "", /cargo-ok/);
 });
 
 test("clearing the project acceptance check disables the gate again", async () => {
