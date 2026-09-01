@@ -24,6 +24,7 @@ import {
   type StartMemoryInterviewInput,
   type StartWorkflowInput,
   type StartProjectMemoryInterviewInput,
+  type SpeechStreamChunkInput,
   type SynthesizeSpeechInput,
   type TaskFollowupInput,
   type TaskPermissionResponseInput,
@@ -69,6 +70,11 @@ export function registerDesktopIpc(
       window.webContents.send(DESKTOP_IPC.workflowEvent, event);
     }
   });
+  const unsubscribeSpeechStreamEvents = speechService.onStreamEvent((event) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(DESKTOP_IPC.speechStreamEvent, event);
+    }
+  });
 
   ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event) => {
     assertTrustedSender(event);
@@ -106,6 +112,27 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertSynthesizeSpeechInput(input);
     return speechService.synthesize(parsed.text, parsed.language);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.startSpeechStream, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    assertStartSpeechStreamInput(input);
+    return speechService.startStream();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.pushSpeechStreamChunk, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    speechService.pushStreamChunk(assertSpeechStreamChunkInput(input).samples);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.endSpeechStream, async (event) => {
+    assertTrustedSender(event);
+    return speechService.endStream();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.cancelSpeechStream, async (event) => {
+    assertTrustedSender(event);
+    return speechService.cancelStream();
   });
 
   ipcMain.handle(DESKTOP_IPC.getPreferredSystemLanguages, async (event) => {
@@ -563,12 +590,14 @@ export function registerDesktopIpc(
   return () => {
     unsubscribeRunEvents();
     unsubscribeWorkflowEvents();
+    unsubscribeSpeechStreamEvents();
     void terminalService.stopAll();
     for (const channel of Object.values(DESKTOP_IPC)) {
       if (
         channel !== DESKTOP_IPC.taskEvent
         && channel !== DESKTOP_IPC.workflowEvent
         && channel !== DESKTOP_IPC.terminalEvent
+        && channel !== DESKTOP_IPC.speechStreamEvent
       ) ipcMain.removeHandler(channel);
     }
   };
@@ -1025,6 +1054,29 @@ function assertTranscribeSpeechInput(value: unknown): TranscribeSpeechInput {
     mimeType: input.mimeType,
     ...(typeof input.language === "string" ? { language: input.language.slice(0, 24) } : {}),
   };
+}
+
+function assertStartSpeechStreamInput(value: unknown): void {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Speech stream input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  if (input.language !== undefined && typeof input.language !== "string") {
+    throw new Error("language must be a string when provided.");
+  }
+}
+
+function assertSpeechStreamChunkInput(value: unknown): SpeechStreamChunkInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Speech stream chunk must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  if (!(input.samples instanceof Uint8Array)) throw new Error("samples must be a byte array.");
+  if (input.samples.byteLength === 0 || input.samples.byteLength % 2 !== 0) {
+    throw new Error("samples must contain 16-bit PCM data.");
+  }
+  if (input.samples.byteLength > 1024 * 1024) throw new Error("samples exceed the 1 MiB chunk limit.");
+  return { samples: input.samples };
 }
 
 function assertSynthesizeSpeechInput(value: unknown): SynthesizeSpeechInput {

@@ -1,24 +1,55 @@
 import { parentPort } from "node:worker_threads";
-import { execFile } from "node:child_process";
-import { createWriteStream } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { Readable } from "node:stream";
-import { pipeline as streamPipeline } from "node:stream/promises";
-import { promisify } from "node:util";
 import type { AutomaticSpeechRecognitionPipeline } from "@huggingface/transformers";
+import {
+  SENSE_VOICE_MODEL,
+  STREAMING_ZIPFORMER_MODEL,
+  ensureModelArchive,
+  type ModelArchiveSpec,
+} from "./speech-models.js";
+import { decodePcm16Wav, encodePcm16Wav, int16BytesToFloat32 } from "./speech-pcm.js";
 import { audioHasSpeech } from "./speech-text.js";
 
 const MODEL_ID = "onnx-community/whisper-small";
 const KOKORO_MODEL_ID = "sherpa-onnx/kokoro-int8-multi-lang-v1_1";
-const KOKORO_DIRECTORY = "kokoro-int8-multi-lang-v1_1";
-const KOKORO_ARCHIVE_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2";
-const MAX_KOKORO_ARCHIVE_BYTES = 220 * 1024 * 1024;
-const execFileAsync = promisify(execFile);
+const KOKORO_MODEL: ModelArchiveSpec = {
+  modelId: KOKORO_MODEL_ID,
+  directory: "kokoro-int8-multi-lang-v1_1",
+  archiveUrl: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
+  maxArchiveBytes: 220 * 1024 * 1024,
+  requiredFiles: [
+    "model.int8.onnx",
+    "voices.bin",
+    "tokens.txt",
+    "lexicon-us-en.txt",
+    "lexicon-zh.txt",
+    "espeak-ng-data",
+    "dict",
+    "phone-zh.fst",
+    "date-zh.fst",
+    "number-zh.fst",
+  ],
+};
+const SAMPLE_RATE = 16_000;
+/** Mirrors the renderer's 120 s recording cap; bounds stream memory defensively. */
+const MAX_STREAM_SAMPLES = SAMPLE_RATE * 120;
 let transcriberPromise: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
 let synthesizerPromise: Promise<OfflineTts> | null = null;
+let onlineRecognizerPromise: Promise<OnlineRecognizer> | null = null;
+let onlineRecognizerInstance: OnlineRecognizer | null = null;
+let offlineRecognizerPromise: Promise<OfflineRecognizer> | null = null;
 let configuredCacheDir: string | null = null;
+
+interface ActiveSpeechStream {
+  stream: OnlineStream;
+  committedText: string;
+  chunks: Float32Array[];
+  sampleCount: number;
+}
+
+let activeStream: ActiveSpeechStream | null = null;
 
 interface PrepareWorkerRequest {
   id: number;
@@ -42,7 +73,44 @@ interface SynthesisWorkerRequest {
   language: string;
 }
 
-type SpeechWorkerRequest = PrepareWorkerRequest | TranscriptionWorkerRequest | SynthesisWorkerRequest;
+interface StreamStartWorkerRequest {
+  id: number;
+  type: "stream-start";
+  cacheDir: string;
+}
+
+interface StreamPrepareWorkerRequest {
+  id: number;
+  type: "stream-prepare";
+  cacheDir: string;
+}
+
+interface StreamChunkWorkerRequest {
+  id: number;
+  type: "stream-chunk";
+  /** Mono 16 kHz int16 PCM bytes, transferred for zero-copy. */
+  samples: ArrayBuffer;
+}
+
+interface StreamEndWorkerRequest {
+  id: number;
+  type: "stream-end";
+  cacheDir: string;
+}
+
+interface StreamCancelWorkerRequest {
+  id: number;
+  type: "stream-cancel";
+}
+
+type SpeechWorkerRequest = PrepareWorkerRequest
+  | TranscriptionWorkerRequest
+  | SynthesisWorkerRequest
+  | StreamPrepareWorkerRequest
+  | StreamStartWorkerRequest
+  | StreamChunkWorkerRequest
+  | StreamEndWorkerRequest
+  | StreamCancelWorkerRequest;
 
 interface SpeechWorkerResponse {
   id: number;
@@ -50,6 +118,10 @@ interface SpeechWorkerResponse {
   audio?: ArrayBuffer;
   mimeType?: "audio/wav";
   prepared?: boolean;
+  /** Live partial transcript emitted in response to a stream chunk. */
+  partial?: string;
+  /** The streaming recognizer's own final text when the offline pass refined it. */
+  partialText?: string;
   error?: string;
 }
 
@@ -66,9 +138,35 @@ interface OfflineTts {
   }): GeneratedAudio;
 }
 
+interface OnlineStream {
+  acceptWaveform(input: { samples: Float32Array; sampleRate: number }): void;
+  inputFinished(): void;
+}
+
+interface OnlineRecognizer {
+  createStream(): OnlineStream;
+  isReady(stream: OnlineStream): boolean;
+  decode(stream: OnlineStream): void;
+  isEndpoint(stream: OnlineStream): boolean;
+  reset(stream: OnlineStream): void;
+  getResult(stream: OnlineStream): { text?: string };
+}
+
+interface OfflineStream {
+  acceptWaveform(input: { samples: Float32Array; sampleRate: number }): void;
+}
+
+interface OfflineRecognizer {
+  createStream(): OfflineStream;
+  decode(stream: OfflineStream): void;
+  getResult(stream: OfflineStream): { text?: string };
+}
+
 interface SherpaOnnxModule {
   OfflineTts: { createAsync(config: Record<string, unknown>): Promise<OfflineTts> };
   GenerationConfig: new (options: Record<string, unknown>) => unknown;
+  OnlineRecognizer: new (config: Record<string, unknown>) => OnlineRecognizer;
+  OfflineRecognizer: new (config: Record<string, unknown>) => OfflineRecognizer;
 }
 
 if (!parentPort) throw new Error("Speech worker must run inside a worker thread.");
@@ -78,12 +176,114 @@ parentPort.on("message", (request: SpeechWorkerRequest) => {
     ? requireTranscriber(request.cacheDir).then(() => ({ id: request.id, prepared: true } satisfies SpeechWorkerResponse))
     : request.type === "transcribe"
       ? transcribe(request).then((text) => ({ id: request.id, text } satisfies SpeechWorkerResponse))
-      : synthesize(request).then((audio) => ({ id: request.id, audio: audio.buffer as ArrayBuffer, mimeType: "audio/wav" as const }));
+      : request.type === "synthesize"
+        ? synthesize(request).then((audio) => ({ id: request.id, audio: audio.buffer as ArrayBuffer, mimeType: "audio/wav" as const }))
+        : request.type === "stream-prepare"
+          ? requireOnlineRecognizer(request.cacheDir)
+            .then(() => {
+              // Best-effort warm of the offline final-pass model; failures here
+              // must not block streaming readiness.
+              void requireOfflineRecognizer(request.cacheDir).catch(() => undefined);
+              return { id: request.id, prepared: true } satisfies SpeechWorkerResponse;
+            })
+          : request.type === "stream-start"
+            ? startStream(request.cacheDir).then(() => ({ id: request.id, prepared: true } satisfies SpeechWorkerResponse))
+          : request.type === "stream-chunk"
+            ? Promise.resolve(pushStreamChunk(request))
+            : request.type === "stream-end"
+              ? endStream(request.cacheDir).then((result) => ({
+                id: request.id,
+                text: result.text,
+                partialText: result.partialText,
+              } satisfies SpeechWorkerResponse))
+              : Promise.resolve(cancelStream(request.id));
   void operation.then(
     (response) => parentPort?.postMessage(response, response.audio ? [response.audio] : []),
     (error) => parentPort?.postMessage({ id: request.id, error: errorMessage(error) } satisfies SpeechWorkerResponse),
   );
 });
+
+async function startStream(cacheDir: string): Promise<void> {
+  const recognizer = await requireOnlineRecognizer(cacheDir);
+  activeStream = { stream: recognizer.createStream(), committedText: "", chunks: [], sampleCount: 0 };
+  // Warm the offline final-pass model in the background; streaming still works
+  // without it, so a download failure here must not fail the stream.
+  void requireOfflineRecognizer(cacheDir).catch(() => undefined);
+}
+
+function pushStreamChunk(request: StreamChunkWorkerRequest): SpeechWorkerResponse {
+  const session = activeStream;
+  if (!session) throw new Error("No active speech stream. Start one before pushing audio.");
+  const recognizer = requireLoadedOnlineRecognizer();
+  // The wire format is int16 PCM (half the IPC bytes of float32).
+  let samples = int16BytesToFloat32(new Uint8Array(request.samples));
+  if (session.sampleCount + samples.length > MAX_STREAM_SAMPLES) {
+    const remaining = Math.max(0, MAX_STREAM_SAMPLES - session.sampleCount);
+    samples = samples.subarray(0, remaining);
+  }
+  if (samples.length > 0) {
+    session.chunks.push(samples);
+    session.sampleCount += samples.length;
+    session.stream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE });
+    while (recognizer.isReady(session.stream)) recognizer.decode(session.stream);
+    if (recognizer.isEndpoint(session.stream)) {
+      session.committedText = joinTranscript(session.committedText, recognizer.getResult(session.stream).text ?? "");
+      recognizer.reset(session.stream);
+    }
+  }
+  const current = recognizer.getResult(session.stream).text ?? "";
+  return { id: request.id, partial: joinTranscript(session.committedText, current) };
+}
+
+async function endStream(cacheDir: string): Promise<{ text: string; partialText: string }> {
+  const session = activeStream;
+  activeStream = null;
+  if (!session) throw new Error("No active speech stream to finish.");
+  const recognizer = requireLoadedOnlineRecognizer();
+  session.stream.inputFinished();
+  // Tail padding so the recognizer flushes the final frames.
+  session.stream.acceptWaveform({ samples: new Float32Array(Math.floor(SAMPLE_RATE * 0.5)), sampleRate: SAMPLE_RATE });
+  while (recognizer.isReady(session.stream)) recognizer.decode(session.stream);
+  const partialText = joinTranscript(session.committedText, recognizer.getResult(session.stream).text ?? "");
+  const samples = concatSamples(session.chunks, session.sampleCount);
+  if (!audioHasSpeech(samples)) throw new Error("No speech detected. Try recording again.");
+  // High-quality final pass with SenseVoice on the whole utterance. Fall back to
+  // the streaming transcript when the offline model is unavailable or fails.
+  try {
+    const offline = await requireOfflineRecognizer(cacheDir);
+    const offlineStream = offline.createStream();
+    offlineStream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE });
+    offline.decode(offlineStream);
+    const refined = offline.getResult(offlineStream).text ?? "";
+    if (refined.trim()) return { text: refined, partialText };
+  } catch {
+    // The streaming transcript below remains the final result.
+  }
+  return { text: partialText, partialText };
+}
+
+function cancelStream(id: number): SpeechWorkerResponse {
+  activeStream = null;
+  return { id, prepared: true };
+}
+
+function joinTranscript(committed: string, current: string): string {
+  const head = committed.trim();
+  const tail = current.trim();
+  if (!head) return tail;
+  if (!tail) return head;
+  return /[\u3400-\u9fff]$/u.test(head) && /^[\u3400-\u9fff]/u.test(tail) ? `${head}${tail}` : `${head} ${tail}`;
+}
+
+function concatSamples(chunks: Float32Array[], total: number): Float32Array {
+  const samples = new Float32Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    samples.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return samples;
+}
 
 async function transcribe(request: TranscriptionWorkerRequest): Promise<string> {
   const transcriber = await requireTranscriber(request.cacheDir);
@@ -165,6 +365,84 @@ function normalizeKokoroText(value: string): string {
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
+}
+
+async function requireOnlineRecognizer(cacheDir: string): Promise<OnlineRecognizer> {
+  assertStableCacheDir(cacheDir);
+  if (!onlineRecognizerPromise) {
+    onlineRecognizerPromise = ensureModelArchive(cacheDir, STREAMING_ZIPFORMER_MODEL).then((modelRoot) => {
+      const sherpa = requireSherpaOnnx();
+      const recognizer = new sherpa.OnlineRecognizer({
+        featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
+        modelConfig: {
+          transducer: {
+            encoder: path.join(modelRoot, "encoder-epoch-99-avg-1.int8.onnx"),
+            decoder: path.join(modelRoot, "decoder-epoch-99-avg-1.onnx"),
+            joiner: path.join(modelRoot, "joiner-epoch-99-avg-1.int8.onnx"),
+          },
+          tokens: path.join(modelRoot, "tokens.txt"),
+          numThreads: 2,
+          provider: "cpu",
+          debug: false,
+        },
+        // greedy_search can lock onto all-blank output for some voices
+        // (observed on synthetic English); beam search recovers those clips.
+        decodingMethod: "modified_beam_search",
+        maxActivePaths: 4,
+        enableEndpoint: true,
+        rule1MinTrailingSilence: 2.4,
+        rule2MinTrailingSilence: 1.2,
+        rule3MinUtteranceLength: 20,
+      });
+      onlineRecognizerInstance = recognizer;
+      return recognizer;
+    }).catch((error) => {
+      onlineRecognizerPromise = null;
+      onlineRecognizerInstance = null;
+      throw error;
+    });
+  }
+  return onlineRecognizerPromise;
+}
+
+function requireLoadedOnlineRecognizer(): OnlineRecognizer {
+  // stream-start awaits requireOnlineRecognizer before activeStream is set, so
+  // any chunk/end handled while a stream exists always sees the instance.
+  if (!onlineRecognizerInstance) throw new Error("Streaming speech recognizer is not loaded.");
+  return onlineRecognizerInstance;
+}
+
+async function requireOfflineRecognizer(cacheDir: string): Promise<OfflineRecognizer> {
+  assertStableCacheDir(cacheDir);
+  if (!offlineRecognizerPromise) {
+    offlineRecognizerPromise = ensureModelArchive(cacheDir, SENSE_VOICE_MODEL).then((modelRoot) => {
+      const sherpa = requireSherpaOnnx();
+      return new sherpa.OfflineRecognizer({
+        featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
+        modelConfig: {
+          senseVoice: {
+            model: path.join(modelRoot, "model.int8.onnx"),
+            useInverseTextNormalization: 1,
+          },
+          tokens: path.join(modelRoot, "tokens.txt"),
+          numThreads: 2,
+          provider: "cpu",
+          debug: false,
+        },
+      });
+    }).catch((error) => {
+      offlineRecognizerPromise = null;
+      throw error;
+    });
+  }
+  return offlineRecognizerPromise;
+}
+
+function assertStableCacheDir(cacheDir: string): void {
+  if (configuredCacheDir && configuredCacheDir !== cacheDir) {
+    throw new Error("Local speech cache directory cannot change while the worker is running.");
+  }
+  configuredCacheDir = cacheDir;
 }
 
 async function requireTranscriber(cacheDir: string): Promise<AutomaticSpeechRecognitionPipeline> {
@@ -260,138 +538,12 @@ async function ensureCompatibleTokens(modelRoot: string): Promise<string> {
 }
 
 async function ensureKokoroModel(cacheDir: string): Promise<string> {
-  const modelRoot = path.join(cacheDir, KOKORO_DIRECTORY);
-  if (await modelIsReady(modelRoot)) return modelRoot;
-  await mkdir(cacheDir, { recursive: true });
-  const staging = await mkdtemp(path.join(cacheDir, ".kokoro-download-"));
-  const archivePath = path.join(staging, "model.tar.bz2");
-  try {
-    await downloadModelArchive(archivePath);
-    try {
-      await execFileAsync("tar", ["-xjf", archivePath, "-C", staging]);
-    } catch (error) {
-      throw new Error(`Could not extract the local Kokoro model. Ensure the system tar command supports bzip2. ${errorMessage(error)}`);
-    }
-    const extracted = path.join(staging, KOKORO_DIRECTORY);
-    if (!(await modelIsReady(extracted))) throw new Error("Downloaded Kokoro model is incomplete.");
-    await rm(modelRoot, { recursive: true, force: true });
-    await rename(extracted, modelRoot);
-    return modelRoot;
-  } finally {
-    await rm(staging, { recursive: true, force: true }).catch(() => undefined);
-  }
-}
-
-async function downloadModelArchive(destination: string): Promise<void> {
-  const response = await fetch(KOKORO_ARCHIVE_URL, { redirect: "follow" });
-  if (!response.ok || !response.body) {
-    throw new Error(`Could not download ${KOKORO_MODEL_ID}: HTTP ${response.status}.`);
-  }
-  const declaredSize = Number(response.headers.get("content-length") ?? "0");
-  if (declaredSize > MAX_KOKORO_ARCHIVE_BYTES) throw new Error("Kokoro model archive exceeds the download limit.");
-  let received = 0;
-  const source = Readable.fromWeb(response.body as never);
-  source.on("data", (chunk: Buffer) => {
-    received += chunk.byteLength;
-    if (received > MAX_KOKORO_ARCHIVE_BYTES) source.destroy(new Error("Kokoro model archive exceeds the download limit."));
-  });
-  await streamPipeline(source, createWriteStream(destination, { flags: "wx" }));
-}
-
-async function modelIsReady(modelRoot: string): Promise<boolean> {
-  const required = [
-    "model.int8.onnx",
-    "voices.bin",
-    "tokens.txt",
-    "lexicon-us-en.txt",
-    "lexicon-zh.txt",
-    "espeak-ng-data",
-    "dict",
-    "phone-zh.fst",
-    "date-zh.fst",
-    "number-zh.fst",
-  ];
-  return Promise.all(required.map((entry) => access(path.join(modelRoot, entry)).then(() => true, () => false)))
-    .then((results) => results.every(Boolean));
+  return ensureModelArchive(cacheDir, KOKORO_MODEL);
 }
 
 function requireSherpaOnnx(): SherpaOnnxModule {
   const require = createRequire(import.meta.url);
   return require("sherpa-onnx-node") as SherpaOnnxModule;
-}
-
-function decodePcm16Wav(buffer: ArrayBuffer): Float32Array {
-  const view = new DataView(buffer);
-  if (buffer.byteLength < 44 || ascii(view, 0, 4) !== "RIFF" || ascii(view, 8, 4) !== "WAVE") {
-    throw new Error("Recorded audio is not a valid WAV file.");
-  }
-  let offset = 12;
-  let format: { channels: number; sampleRate: number; bitsPerSample: number } | null = null;
-  let dataOffset = -1;
-  let dataLength = 0;
-  while (offset + 8 <= view.byteLength) {
-    const chunkId = ascii(view, offset, 4);
-    const chunkLength = view.getUint32(offset + 4, true);
-    const chunkData = offset + 8;
-    if (chunkData + chunkLength > view.byteLength) throw new Error("Recorded WAV contains a truncated chunk.");
-    if (chunkId === "fmt " && chunkLength >= 16) {
-      if (view.getUint16(chunkData, true) !== 1) throw new Error("Recorded WAV must use PCM audio.");
-      format = {
-        channels: view.getUint16(chunkData + 2, true),
-        sampleRate: view.getUint32(chunkData + 4, true),
-        bitsPerSample: view.getUint16(chunkData + 14, true),
-      };
-    }
-    if (chunkId === "data") {
-      dataOffset = chunkData;
-      dataLength = chunkLength;
-      break;
-    }
-    offset = chunkData + chunkLength + (chunkLength % 2);
-  }
-  if (!format || dataOffset < 0) throw new Error("Recorded WAV is missing format or sample data.");
-  if (format.channels !== 1 || format.sampleRate !== 16_000 || format.bitsPerSample !== 16) {
-    throw new Error("Recorded WAV must be mono, 16 kHz, 16-bit PCM.");
-  }
-  const samples = new Float32Array(Math.floor(dataLength / 2));
-  for (let index = 0; index < samples.length; index += 1) {
-    const sample = view.getInt16(dataOffset + index * 2, true);
-    samples[index] = sample < 0 ? sample / 0x8000 : sample / 0x7fff;
-  }
-  return samples;
-}
-
-function encodePcm16Wav(samples: Float32Array, sampleRate: number): Uint8Array {
-  const buffer = new ArrayBuffer(44 + samples.length * 2);
-  const view = new DataView(buffer);
-  writeAscii(view, 0, "RIFF");
-  view.setUint32(4, 36 + samples.length * 2, true);
-  writeAscii(view, 8, "WAVE");
-  writeAscii(view, 12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeAscii(view, 36, "data");
-  view.setUint32(40, samples.length * 2, true);
-  for (let index = 0; index < samples.length; index += 1) {
-    const sample = Math.max(-1, Math.min(1, samples[index] ?? 0));
-    view.setInt16(44 + index * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
-  }
-  return new Uint8Array(buffer);
-}
-
-function writeAscii(view: DataView, offset: number, value: string): void {
-  for (let index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index));
-}
-
-function ascii(view: DataView, offset: number, length: number): string {
-  let value = "";
-  for (let index = 0; index < length; index += 1) value += String.fromCharCode(view.getUint8(offset + index));
-  return value;
 }
 
 function errorMessage(error: unknown): string {

@@ -3078,6 +3078,17 @@ button.home-warning:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.composer-voice-partial {
+  margin: 0;
+  padding: 6px 10px 0;
+  color: #8a8d91;
+  font-size: 13px;
+  font-style: italic;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .voice-spinner {
   animation: voice-spin 800ms linear infinite;
 }

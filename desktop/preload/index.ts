@@ -38,6 +38,9 @@ import {
   type ProjectTerminalEvent,
   type RemoveProjectWorktreeInput,
   type StartProjectTerminalInput,
+  type SpeechStreamChunkInput,
+  type SpeechStreamEvent,
+  type StartSpeechStreamInput,
   type WriteProjectTerminalInput,
   type WorkflowEvent,
   type WorkflowGateResponseInput,
@@ -51,6 +54,18 @@ const api: DesktopApi = Object.freeze({
   inspectSpeech: () => ipcRenderer.invoke(DESKTOP_IPC.inspectSpeech),
   transcribeSpeech: (input: TranscribeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.transcribeSpeech, input),
   synthesizeSpeech: (input: SynthesizeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.synthesizeSpeech, input),
+  startSpeechStream: (input: StartSpeechStreamInput) => ipcRenderer.invoke(DESKTOP_IPC.startSpeechStream, input),
+  pushSpeechStreamChunk: (input: SpeechStreamChunkInput) => {
+    // Fire-and-forget: partial transcripts stream back through speechStreamEvent.
+    void ipcRenderer.invoke(DESKTOP_IPC.pushSpeechStreamChunk, input).catch(() => undefined);
+  },
+  endSpeechStream: () => ipcRenderer.invoke(DESKTOP_IPC.endSpeechStream),
+  cancelSpeechStream: () => ipcRenderer.invoke(DESKTOP_IPC.cancelSpeechStream),
+  onSpeechStreamEvent: (listener: (event: SpeechStreamEvent) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: SpeechStreamEvent) => listener(payload);
+    ipcRenderer.on(DESKTOP_IPC.speechStreamEvent, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.speechStreamEvent, wrapped);
+  },
   getPreferredSystemLanguages: () => ipcRenderer.invoke(DESKTOP_IPC.getPreferredSystemLanguages),
   chooseProject: () => ipcRenderer.invoke(DESKTOP_IPC.chooseProject),
   listProjects: () => ipcRenderer.invoke(DESKTOP_IPC.listProjects),
