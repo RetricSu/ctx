@@ -240,6 +240,21 @@ function humanizeErrorName(name: string): string {
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : name;
 }
 
+export function RuntimeSwitchNotice(props: { message: string; brief?: string | null }): ReactElement {
+  const brief = props.brief?.trim() || null;
+  return (
+    <div className="runtime-switch-notice">
+      <p>{props.message}</p>
+      {brief ? (
+        <details>
+          <summary>View brief</summary>
+          <p className="runtime-switch-brief">{brief}</p>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 export function HandoffSummary(props: { handoff: HandoffArtifact }): ReactElement {
   const { handoff } = props;
   const changedFiles = handoff.changedFiles.slice(0, 14);
