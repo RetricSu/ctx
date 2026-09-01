@@ -126,14 +126,16 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.match(usagePanelSource, /OpenCode Go API key/);
   assert.match(appSource, /experimentalUsageEnabled/);
   assert.match(appSource, /usage=\{usageSnapshot\}/);
-  assert.match(usagePanelSource, /Subscription windows/);
   assert.match(usagePanelSource, /Experimental sources/);
   assert.match(usagePanelSource, /aria-pressed=\{props\.experimentalEnabled\}/);
-  assert.match(usagePanelSource, /Read-only compatibility source/);
+  assert.match(usagePanelSource, /partitionUsageProviders/);
   assert.match(usagePanelSource, /schema-changed/);
+  assert.doesNotMatch(usagePanelSource, /usage-provider-mark/);
+  assert.doesNotMatch(usagePanelSource, /Read-only compatibility source/);
   assert.match(appStyles, /\.usage-provider \{/);
   assert.match(appStyles, /\.usage-experimental-toggle \{/);
   assert.match(appStyles, /\.usage-progress \{/);
+  assert.doesNotMatch(appStyles, /\.usage-provider-mark/);
 });
 
 test("menu-like details dismiss on outside interaction and Escape", () => {
