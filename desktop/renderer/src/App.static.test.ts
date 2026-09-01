@@ -197,11 +197,14 @@ test("a handoff task shows the compact deliverables in its first message", () =>
   assert.doesNotMatch(conversationSource, /Response transcript|pasted.*conversation/i);
 });
 
-test("protected linear playbooks expose snapshots, run history, retries, and human gates", () => {
+test("protected linear playbooks expose snapshots, run controls, retries, and human gates", () => {
   assert.match(sidebarSource, /Playbooks/);
   assert.match(workflowManagerSource, /Save new version/);
   assert.match(workflowManagerSource, /Transition limit/);
-  assert.match(workflowRailSource, /Run history/);
+  assert.match(workflowRailSource, /Playbook runs/);
+  assert.match(workflowRailSource, /View in conversation/);
+  assert.match(workflowRailSource, /Run needs attention/);
+  assert.match(appSource, /data-run-id/);
   assert.match(workflowRailSource, /Retry run/);
   assert.match(workflowRailSource, /Stop run/);
   assert.match(workflowRailSource, /run-stop-button/);

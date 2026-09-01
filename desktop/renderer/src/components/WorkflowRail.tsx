@@ -51,10 +51,12 @@ interface AgentControlPanelProps {
   canResolveDelivery: boolean;
   runtimeInventory: RuntimeInventory | null;
   open: boolean;
+  focusedRunId: string | null;
   onOpenChange(open: boolean): void;
   onStartSideChat(agentId: string, message: string, runtimeTarget: RuntimeTarget): void;
   onCreateHandoffTask(agentId: string, note: string, runtimeTarget: RuntimeTarget): void;
   onOpenSideChat(runId: string): void;
+  onOpenRun(runId: string): void;
   onSelectLinkedTask(taskId: string): void;
   onStartWorkflow(workflowId: string): void;
   onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
@@ -303,12 +305,14 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           liveSessions={props.liveSessions}
           reviewEndAt={props.deliveryReview?.createdAt ?? null}
           busy={props.busy}
+          focusedRunId={props.focusedRunId}
           terminalTask={["accepted", "abandoned"].includes(props.task.status)}
           canAcceptDelivery={props.task.status === "delivery_review"}
           onGate={props.onGate}
           onRetry={props.onRetry}
           onStop={props.onStop}
           onAbandon={props.onAbandon}
+          onOpenRun={props.onOpenRun}
         />
         {showLeaveTask ? (
           <section className="agent-control-section abandon-control">
@@ -390,30 +394,42 @@ function RunHistory(props: {
   liveSessions: readonly LiveAgentSession[];
   reviewEndAt: string | null;
   busy: boolean;
+  focusedRunId: string | null;
   terminalTask: boolean;
   canAcceptDelivery: boolean;
   onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
   onAbandon(): void;
-}): ReactElement {
+  onOpenRun(runId: string): void;
+}): ReactElement | null {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const selectedRun = props.runs.find((run) => run.id === selectedRunId) ?? props.runs.at(-1) ?? null;
 
   useEffect(() => {
-    if (!selectedRun) return;
-    setSelectedRunId(selectedRun.id);
-  }, [selectedRun?.id]);
+    const focusedRun = props.focusedRunId
+      ? props.runs.find((run) => run.id === props.focusedRunId)
+      : null;
+    if (focusedRun) {
+      setSelectedRunId(focusedRun.id);
+      return;
+    }
+    if (selectedRun) setSelectedRunId(selectedRun.id);
+  }, [props.focusedRunId, selectedRun?.id]);
 
   const gate = props.workflow?.definitionSnapshot.steps[props.workflow.currentStepIndex];
   const retryTarget = props.workflow?.definitionSnapshot.steps.find((step) => step.kind === "agent" && step.purpose === "implement");
+  const selectedRunIsLive = selectedRun ? hasLiveRun(props.liveSessions, selectedRun.id) : false;
+  const heading = runSectionHeading(props.runs.length, selectedRun, selectedRunIsLive, props.workflow !== null);
+
+  if (!props.workflow && props.runs.length === 0) return null;
 
   return (
     <section className="agent-control-section run-history">
       <header>
         <span className="agent-control-section-title">
-          <strong><History size={13} /> Run history</strong>
-          <small>{props.runs.length > 0 ? `${props.runs.length} attempt${props.runs.length === 1 ? "" : "s"} · select one to inspect` : "Each Agent attempt appears here"}</small>
+          <strong><History size={13} /> {heading.title}</strong>
+          <small>{heading.detail}</small>
         </span>
         {props.workflow ? <span className={`workflow-status is-${props.workflow.status}`}>{props.workflow.status.replaceAll("_", " ")}</span> : null}
       </header>
@@ -426,14 +442,14 @@ function RunHistory(props: {
           })}
         </ol>
       ) : null}
-      {props.runs.length > 0 ? (
+      {props.runs.length > 1 ? (
         <div className="agent-run-tabs">
           {props.runs.map((run) => {
             const presentation = runStatusPresentation(run.status);
             const duration = runDurationText(run, props.reviewEndAt);
             const { Icon } = presentation;
             return (
-              <button key={run.id} type="button" className={run.id === selectedRun?.id ? "is-selected" : ""} title={`${run.agent.name} · attempt ${run.attempt} · ${presentation.label}`} onClick={() => setSelectedRunId(run.id)}>
+              <button key={run.id} type="button" className={run.id === selectedRun?.id ? "is-selected" : ""} aria-pressed={run.id === selectedRun?.id} title={`${run.agent.name} · attempt ${run.attempt} · ${presentation.label}`} onClick={() => setSelectedRunId(run.id)}>
                 <span className={`run-status-icon is-${presentation.tone}`}><Icon size={13} className={presentation.spin ? "run-status-spin" : undefined} /></span>
                 <span className="run-card-copy">
                   <strong>{run.agent.name}</strong>
@@ -443,7 +459,7 @@ function RunHistory(props: {
             );
           })}
         </div>
-      ) : <p className="agent-control-empty">No Agent runs yet.</p>}
+      ) : props.runs.length === 0 ? <p className="agent-control-empty">Waiting for the first Agent run.</p> : null}
       {selectedRun ? (
         <div className="run-inspector">
           {(() => {
@@ -457,9 +473,15 @@ function RunHistory(props: {
               </div>
             );
           })()}
+          <dl className="run-inspector-facts">
+            <div><dt>Agent</dt><dd>{selectedRun.agent.name}</dd></div>
+            <div><dt>Run with</dt><dd title={runTargetLabel(selectedRun)}>{runTargetLabel(selectedRun)}</dd></div>
+            <div><dt>Access</dt><dd className="run-access-value">{selectedRun.effectiveAccessMode.replaceAll("_", " ")}</dd></div>
+          </dl>
           {selectedRun.issue ? <p className="agent-form-issue">{selectedRun.issue}</p> : null}
           {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <p className="run-failure-guidance">{failedRunGuidance(selectedRun.issue, props.canAcceptDelivery)}</p> : null}
           <div className="run-inspector-actions">
+            <button className="button-secondary run-open-conversation" type="button" onClick={() => props.onOpenRun(selectedRun.id)}><MessagesSquare size={14} />View in conversation</button>
             {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
             {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <AbandonTaskControl key={selectedRun.id} busy={props.busy} onAbandon={props.onAbandon} /> : null}
             {!props.terminalTask && hasLiveRun(props.liveSessions, selectedRun.id) ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this attempt and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
@@ -471,6 +493,38 @@ function RunHistory(props: {
       ) : null}
     </section>
   );
+}
+
+function runSectionHeading(
+  runCount: number,
+  selectedRun: AgentRun | null,
+  selectedRunIsLive: boolean,
+  hasWorkflow: boolean,
+): { title: string; detail: string } {
+  if (hasWorkflow) return {
+    title: "Playbook runs",
+    detail: runCount > 0 ? `${runCount} attempt${runCount === 1 ? "" : "s"} across this playbook` : "Waiting for the first playbook step",
+  };
+  if (runCount > 1) return { title: "Attempts", detail: `${runCount} attempts · select one to inspect` };
+  if (selectedRunIsLive && selectedRun) return {
+    title: "Current run",
+    detail: `${selectedRun.agent.name} · ${runStatusPresentation(selectedRun.status).label}`,
+  };
+  if (selectedRun && isParkedRunStatus(selectedRun.status)) return { title: "Run needs attention", detail: "Review the issue, retry, or leave the task" };
+  return { title: "Run details", detail: "Agent, model, access, and transcript" };
+}
+
+function runTargetLabel(run: AgentRun): string {
+  const runtime = run.runtimeTarget.runtimeId === "codex"
+    ? "Codex"
+    : run.runtimeTarget.runtimeId === "pi"
+      ? "Pi"
+      : run.runtimeTarget.runtimeId === "dsh"
+        ? "DeepSeek Harness"
+        : "OpenCode";
+  const model = run.runtimeTarget.model?.modelId;
+  const reasoning = run.runtimeTarget.reasoningEffort ? `${run.runtimeTarget.reasoningEffort} reasoning` : null;
+  return [runtime, model, reasoning].filter(Boolean).join(" · ");
 }
 
 function taskStatusPresentation(status: TaskRecord["status"]): { label: string; tone: "idle" | "working" | "attention" | "complete" } {

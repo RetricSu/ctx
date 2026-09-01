@@ -28,6 +28,7 @@ export type { MessageTiming };
 export function ThreadMessage(props: {
   role?: "user" | "assistant" | "system";
   icon?: "ctx" | "success" | "warning";
+  runId?: string | null;
   children: ReactNode;
   copyText?: string;
   timing?: MessageTiming | null;
@@ -54,7 +55,7 @@ export function ThreadMessage(props: {
   };
 
   return (
-    <article className={`thread-message role-${role}`}>
+    <article className={`thread-message role-${role}`} data-run-id={props.runId || undefined}>
       {role !== "user" ? (
         <div className={`message-avatar avatar-${props.icon ?? "ctx"}`}>
           {props.icon === "success" ? <Check size={15} /> : props.icon === "warning" ? <TriangleAlert size={15} /> : <Bot size={15} />}

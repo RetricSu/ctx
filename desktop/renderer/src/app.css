@@ -4908,15 +4908,13 @@ button.home-warning:hover {
 .run-inspector { display: grid; gap: 9px; border-top: 1px solid var(--border-subtle); padding-top: 10px; }
 .run-inspector-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .run-inspector small { overflow: hidden; color: var(--text-muted); font-family: var(--font-mono); text-overflow: ellipsis; }
+.run-inspector-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 1px 0 2px; }
+.run-inspector-facts > div { display: grid; min-width: 0; gap: 2px; }
+.run-inspector-facts dt { color: var(--text-muted); font-size: 9px; }
+.run-inspector-facts dd { overflow: hidden; margin: 0; color: var(--text-primary); font-size: 11px; font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
+.run-inspector-facts .run-access-value { text-transform: capitalize; }
 .run-status-pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 3px 8px; background: var(--surface-subtle); color: var(--text-muted); font-size: 10px; font-weight: 560; white-space: nowrap; }
-.run-inspector pre { max-height: 240px; overflow: auto; border-radius: 9px; padding: 10px; background: var(--surface-subtle); white-space: pre-wrap; }
 .run-inspector > p { margin: 0; color: var(--text-muted); font-size: 11px; }
-.run-response { border-radius: 9px; background: var(--surface-subtle); }
-.run-response > summary { padding: 8px 9px; color: var(--text-secondary); font-size: 11px; cursor: pointer; list-style: none; }
-.run-response > summary::-webkit-details-marker { display: none; }
-.run-response > summary::after { content: " +"; color: var(--text-muted); }
-.run-response[open] > summary::after { content: " −"; }
-.run-response pre { margin: 0; border-top: 1px solid var(--border-subtle); border-radius: 0 0 9px 9px; }
 .run-failure-guidance {
   margin: 0;
   color: var(--text-secondary);
@@ -4930,6 +4928,7 @@ button.home-warning:hover {
   flex: 1 1 auto;
   justify-content: center;
 }
+.run-inspector-actions .run-open-conversation { flex-basis: 100%; }
 .abandon-confirm {
   display: grid;
   gap: 8px;

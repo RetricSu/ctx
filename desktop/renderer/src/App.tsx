@@ -197,6 +197,7 @@ export function App(): ReactElement {
   const [commandQuery, setCommandQuery] = useState("");
   const [activeCommand, setActiveCommand] = useState(0);
   const [agentPanelOpen, setAgentPanelOpen] = useState(false);
+  const [focusedAgentRunId, setFocusedAgentRunId] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const commandInputRef = useRef<HTMLInputElement>(null);
@@ -1448,6 +1449,7 @@ export function App(): ReactElement {
     setAgentRuns([]);
     setSideTimeline([]);
     setAgentPanelOpen(false);
+    setFocusedAgentRunId(null);
     setContextPanelOpen(false);
     setWorktreePanelOpen(false);
     if (!activeRepoId) {
@@ -1774,8 +1776,10 @@ export function App(): ReactElement {
                 canResolveDelivery={canResolveDelivery}
                 runtimeInventory={runtime.inspection}
                 open={agentPanelOpen}
+                focusedRunId={focusedAgentRunId}
                 onOpenChange={(open) => {
                   setAgentPanelOpen(open);
+                  if (!open) setFocusedAgentRunId(null);
                   if (open) {
                     setContextPanelOpen(false);
                     setWorktreePanelOpen(false);
@@ -1786,6 +1790,18 @@ export function App(): ReactElement {
                 onOpenSideChat={(runId) => {
                   const run = agentRuns.find((item) => item.id === runId);
                   if (run) setSideChatByTask((current) => ({ ...current, [run.taskId]: run.id }));
+                }}
+                onOpenRun={(runId) => {
+                  setAgentPanelOpen(false);
+                  setFocusedAgentRunId(null);
+                  requestAnimationFrame(() => {
+                    const scroller = scrollRef.current;
+                    if (!scroller) return;
+                    const target = Array.from(scroller.querySelectorAll<HTMLElement>("[data-run-id]"))
+                      .find((element) => element.dataset.runId === runId);
+                    if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+                    else scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+                  });
                 }}
                 onSelectLinkedTask={(taskId) => {
                   const linked = tasks.find((task) => task.id === taskId);
@@ -1893,7 +1909,10 @@ export function App(): ReactElement {
               onQuestion={(event, answers, reject) => void respondQuestion(event, answers, reject)}
               onInterruptFollowup={(messageId) => void interruptQueuedFollowup(messageId)}
               onQuoteMessage={quoteMessage}
-              onOpenAgentDetails={() => setAgentPanelOpen(true)}
+              onOpenAgentDetails={(runId) => {
+                setFocusedAgentRunId(runId ?? null);
+                setAgentPanelOpen(true);
+              }}
             />
           ) : memoryStage !== "idle" ? (
             <TaskThread
@@ -2251,7 +2270,7 @@ function TaskThread(props: {
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
   onInterruptFollowup(messageId: string): void;
   onQuoteMessage(text: string): void;
-  onOpenAgentDetails(): void;
+  onOpenAgentDetails(runId?: string | null): void;
 }): ReactElement {
   const currentQuestion = currentMemoryQuestion(props.memoryInterview);
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
@@ -2440,20 +2459,30 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   let textBuffer = "";
   let textKey = "";
   let textTimingKey = "";
+  let textRunId: string | null = null;
   let toolBuffer: ReactElement[] = [];
   let toolStackKey = "";
+  let toolStackRunId: string | null = null;
   const flushText = () => {
-    if (!textBuffer.trim()) return;
+    if (!textBuffer.trim()) {
+      textBuffer = "";
+      textKey = "";
+      textTimingKey = "";
+      textRunId = null;
+      return;
+    }
     const copyText = stripContinuityCandidates(textBuffer).trim();
-    if (!copyText) { textBuffer = ""; textKey = ""; textTimingKey = ""; return; }
+    if (!copyText) { textBuffer = ""; textKey = ""; textTimingKey = ""; textRunId = null; return; }
+    const runId = textRunId;
     rendered.push(
       <ThreadMessage
         role="assistant"
         key={`text-${textKey}`}
         copyText={copyText}
         timing={timings.get(textTimingKey) ?? null}
+        runId={runId}
         onQuote={props.onQuoteMessage}
-        onOpenDetails={props.onOpenAgentDetails}
+        onOpenDetails={() => props.onOpenAgentDetails(runId)}
       >
         {isAnalysisMessage(copyText)
           ? <AnalysisMessage text={copyText} />
@@ -2463,12 +2492,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     textBuffer = "";
     textKey = "";
     textTimingKey = "";
+    textRunId = null;
   };
   const flushTools = () => {
     if (toolBuffer.length === 0) return;
-    rendered.push(<div className="tool-event-stack" key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
+    rendered.push(<div className="tool-event-stack" data-run-id={toolStackRunId || undefined} key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
     toolBuffer = [];
     toolStackKey = "";
+    toolStackRunId = null;
   };
 
   for (const item of props.timeline) {
@@ -2501,9 +2532,12 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       continue;
     }
     if (event.kind === "text") {
+      const eventRunId = event.runId ?? null;
+      if (textKey && textRunId !== eventRunId) flushText();
       if (!textKey) {
         flushTools();
         textKey = item.id;
+        textRunId = eventRunId;
       }
       textTimingKey = item.id;
       textBuffer += event.text;
@@ -2512,7 +2546,12 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (!splitsAssistantText(event.kind)) continue;
     flushText();
     if (event.kind === "tool") {
-      if (!toolStackKey) toolStackKey = item.id;
+      const eventRunId = event.runId ?? null;
+      if (toolStackKey && toolStackRunId !== eventRunId) flushTools();
+      if (!toolStackKey) {
+        toolStackKey = item.id;
+        toolStackRunId = eventRunId;
+      }
       toolBuffer.push(
         <ToolEvent
           key={item.id}
@@ -2525,7 +2564,12 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       continue;
     }
     if (event.kind === "permission-replied") {
-      if (!toolStackKey) toolStackKey = `reply-${event.requestId}`;
+      const eventRunId = event.runId ?? null;
+      if (toolStackKey && toolStackRunId !== eventRunId) flushTools();
+      if (!toolStackKey) {
+        toolStackKey = `reply-${event.requestId}`;
+        toolStackRunId = eventRunId;
+      }
       toolBuffer.push(
         <ToolEvent
           key={`reply-${event.requestId}`}
@@ -2541,7 +2585,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (event.kind === "followup") {
       if (event.source === "initial") continue;
       rendered.push(
-        <div className="user-message-group" key={item.id}>
+        <div className="user-message-group" data-run-id={event.runId || undefined} key={item.id}>
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
           <ThreadMessage role="user">
             {event.message ? <p>{event.message}</p> : null}
@@ -2558,7 +2602,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     }
     if (event.kind === "permission" && !props.repliedPermissionIds.has(event.request.requestId)) {
       rendered.push(
-        <ThreadMessage role="system" icon="warning" key={`permission-${event.request.requestId}`}>
+        <ThreadMessage role="system" icon="warning" runId={event.runId ?? null} key={`permission-${event.request.requestId}`}>
           <PermissionPrompt
             request={event.request}
             busy={props.busyAction === event.request.requestId}
@@ -2570,7 +2614,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     }
     if (event.kind === "question" && !props.repliedQuestionIds.has(event.request.requestId)) {
       rendered.push(
-        <ThreadMessage role="system" icon="warning" key={`question-${event.request.requestId}`}>
+        <ThreadMessage role="system" icon="warning" runId={event.runId ?? null} key={`question-${event.request.requestId}`}>
           <QuestionPrompt
             request={event.request}
             busy={props.busyAction === event.request.requestId}
@@ -2580,7 +2624,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       );
     }
     if (event.kind === "error") {
-      rendered.push(<ThreadMessage role="system" icon="warning" key={item.id}><p>{friendlyErrorMessage(event.message)}</p></ThreadMessage>);
+      rendered.push(<ThreadMessage role="system" icon="warning" runId={event.runId ?? null} key={item.id}><p>{friendlyErrorMessage(event.message)}</p></ThreadMessage>);
     }
   }
   flushText();
