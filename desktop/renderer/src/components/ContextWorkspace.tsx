@@ -235,6 +235,7 @@ function ListPane(props: {
 }): ReactElement {
   const totalVisible = props.groups.review.length + props.groups.verified.length + props.groups.inactive.length;
   const hasAnyClaims = (props.snapshot?.nodes.length ?? 0) > 0;
+  const invalidCount = props.snapshot?.nodes.filter((node) => node.health === "invalid").length ?? 0;
   const showEmpty = !props.loading && props.snapshot !== null && (props.view === "list" ? totalVisible === 0 : !hasAnyClaims);
   return (
     <>
@@ -246,7 +247,9 @@ function ListPane(props: {
               ? `${props.snapshot.counts.blockingImpacted} blocking claim${props.snapshot.counts.blockingImpacted === 1 ? "" : "s"} need review before CI can pass.`
               : props.snapshot.counts.impacted > 0
                 ? `${props.snapshot.counts.impacted} claim${props.snapshot.counts.impacted === 1 ? "" : "s"} need review against current evidence.`
-                : `${props.snapshot.counts.active} active claim${props.snapshot.counts.active === 1 ? "" : "s"} · verified against current evidence.`}
+                : invalidCount > 0
+                  ? `${invalidCount} claim${invalidCount === 1 ? "" : "s"} have missing or invalid evidence.`
+                  : `${props.snapshot.counts.active} active claim${props.snapshot.counts.active === 1 ? "" : "s"} · verified against current evidence.`}
         </p>
       ) : props.loading ? (
         <p className="context-control-summary">Loading the project context graph…</p>
@@ -752,7 +755,11 @@ function cloneClaim(node: ContextGraphNode): ContextClaimDraft {
 
 function contextStatus(snapshot: ProjectContextSnapshot | null): { tone: "attention" | "empty" | "ready"; label: string } {
   if (!snapshot || snapshot.counts.total === 0) return { tone: "empty", label: "Empty" };
-  if (snapshot.counts.impacted > 0 || snapshot.counts.blockingImpacted > 0) return { tone: "attention", label: "Needs review" };
+  const invalid = snapshot.nodes.some((node) => node.health === "invalid")
+    || snapshot.diagnostics.some((diagnostic) => diagnostic.level === "error");
+  if (invalid || snapshot.counts.impacted > 0 || snapshot.counts.blockingImpacted > 0) {
+    return { tone: "attention", label: "Needs review" };
+  }
   return { tone: "ready", label: `${snapshot.counts.active} verified` };
 }
 

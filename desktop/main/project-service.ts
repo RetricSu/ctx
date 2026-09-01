@@ -1364,7 +1364,9 @@ export class ProjectService {
       : inbox
         ? null
         : dirty
-          ? "Primary checkout is dirty. Commit, stash, or discard changes before creating a task."
+          ? ctx.status === "uninitialized" && dirtySummary.every(isCtxScopedDirtyEntry)
+            ? "ctx was removed in this checkout. Restore it from git, or commit the deletion and start a new kickoff."
+            : "Primary checkout is dirty. Commit, stash, or discard changes before creating a task."
           : ctx.status === "needs_attention"
             ? ctx.summary
             : null;
@@ -2162,6 +2164,12 @@ async function gitStatusPorcelain(repoRoot: string): Promise<string[]> {
     .split("\0")
     .filter(Boolean)
     .map((entry) => entry.trim());
+}
+
+function isCtxScopedDirtyEntry(entry: string): boolean {
+  const match = /^(?:[ MADRCU?!]{2}|[MADRCU?!]) (.*)$/.exec(entry);
+  const filePath = (match?.[1] ?? entry).replaceAll("\\", "/");
+  return filePath === ".ctx" || filePath.startsWith(".ctx/");
 }
 
 function inspectCtx(repoRoot: string): { status: CtxStatus; summary: string } {

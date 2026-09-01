@@ -178,6 +178,57 @@ test("project context snapshots keep malformed claims visible through diagnostic
   assert.equal(snapshot.diagnostics.some((diagnostic) => diagnostic.level === "error"), true);
 });
 
+test("missing kickoff meeting anchors block new tasks but stay inspectable", async () => {
+  const repo = makeRepo();
+  initializeProject(repo);
+  addClaimObject(repo, {
+    schema_version: 1,
+    id: "kickoff-intent",
+    type: "decision",
+    lifecycle: "active",
+    policy: "advisory",
+    claim: "The product is a local player.",
+    why: "Owner confirmed this in kickoff.",
+    anchors: [{
+      kind: "file",
+      path: ".ctx/meetings/project-kickoff-2026-08-25-12-46-45-731.md",
+      watch: "file",
+    }],
+  });
+  git(repo, "add", ".ctx");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "add kickoff claim");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const snapshot = await service.getProjectContext(preflight.repoId);
+
+  assert.equal(preflight.dirty, false);
+  assert.equal(preflight.ctxStatus, "needs_attention");
+  assert.equal(preflight.canCreateTask, false);
+  assert.match(preflight.issue ?? "", /Anchor file does not exist/);
+  assert.equal(snapshot.nodes[0]?.health, "invalid");
+  assert.equal(snapshot.counts.impacted, 0);
+  await assert.rejects(
+    () => service.createTask({ repoId: preflight.repoId, title: "Next change" }),
+    /Anchor file does not exist/,
+  );
+});
+
+test("wiping tracked ctx without committing it is a recoverable reset, not a generic dirty checkout", async () => {
+  const repo = makeRepo();
+  initializeProject(repo);
+  git(repo, "add", ".ctx");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "init ctx");
+  fs.rmSync(path.join(repo, ".ctx"), { recursive: true, force: true });
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  assert.equal(preflight.dirty, true);
+  assert.equal(preflight.ctxStatus, "uninitialized");
+  assert.equal(preflight.canCreateTask, false);
+  assert.match(preflight.issue ?? "", /restore it from git/i);
+  assert.match(preflight.issue ?? "", /start a new kickoff/i);
+});
+
 test("blocks task creation when the primary checkout is dirty", async () => {
   const repo = makeRepo();
   writeFileSync(path.join(repo, "dirty.txt"), "dirty\n");
