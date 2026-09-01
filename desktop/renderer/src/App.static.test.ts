@@ -177,6 +177,7 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /if \(!isSideEvent && event\.kind === "status"\)/);
   assert.match(appSource, /if \(!isSideEvent && event\.kind === "permission"\)/);
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive/);
+  assert.match(appSource, /hasLiveSideSession\(liveSessions, selectedTask\.id\)/);
   assert.match(appSource, /Finish or send the side chat before continuing with the main Agent/);
   assert.match(sideChatDrawerSource, /Shared summary/);
   assert.match(sideChatDrawerSource, /The main Agent sees only the summary you send/);
@@ -219,7 +220,7 @@ test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(workflowRailSource, /provider or channel failure/);
   assert.match(workflowRailSource, /still accept delivery if the work is done/);
   assert.match(workflowRailSource, /Send a follow-up, retry, or abandon the task/);
-  assert.match(appSource, /latestMainRun\.status/);
+  assert.match(appSource, /latestRun\.status/);
   assert.match(appSource, /api\.abandonTask/);
   assert.match(appSource, /Switch the model if the channel is down, then send to retry/);
   assert.match(appSource, /Send a follow-up to retry — or abandon this task from Agent actions/);
@@ -354,6 +355,24 @@ test("permission, stop, and follow-up remain part of the conversation loop", () 
   assert.match(appSource, /api\.sendTaskFollowup/);
   assert.match(appSource, /<PermissionPrompt/);
   assert.match(composerSource, /showStop \? props\.onStop : props\.onSubmit/);
+});
+
+test("stop buttons follow live sessions instead of persisted idle or checking status", () => {
+  assert.match(appSource, /hasLiveMainSession\(liveSessions, selectedTask\.id\)/);
+  assert.match(appSource, /api\.onLiveSessions/);
+  assert.match(appSource, /api\.listLiveSessions/);
+  assert.match(appSource, /liveSessions=\{liveSessions\}/);
+  assert.match(workflowRailSource, /hasLiveRun\(props\.liveSessions, selectedRun\.id\)/);
+  assert.match(workflowRailSource, /hasLiveSideSession\(props\.liveSessions, props\.task\.id\)/);
+  assert.match(sideChatDrawerSource, /props\.live && props\.run\.status === "idle"/);
+  assert.doesNotMatch(
+    workflowRailSource,
+    /\["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"\]\.includes\(/,
+  );
+  assert.doesNotMatch(
+    appSource,
+    /\["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"\]\.includes\(/,
+  );
 });
 
 test("question cards, queued send-now, and first-message attachments are part of the conversation", () => {

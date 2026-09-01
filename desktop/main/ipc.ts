@@ -70,6 +70,11 @@ export function registerDesktopIpc(
       window.webContents.send(DESKTOP_IPC.workflowEvent, event);
     }
   });
+  const unsubscribeLiveSessions = runService.subscribeLiveSessions((snapshot) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(DESKTOP_IPC.liveSessionEvent, snapshot);
+    }
+  });
   const unsubscribeSpeechStreamEvents = speechService.onStreamEvent((event) => {
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.speechStreamEvent, event);
@@ -334,6 +339,11 @@ export function registerDesktopIpc(
     return runService.stopAgentRun(runId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.listLiveSessions, async (event) => {
+    assertTrustedSender(event);
+    return runService.listLiveSessions();
+  });
+
   ipcMain.handle(DESKTOP_IPC.updateTaskRuntimeTarget, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.updateTaskRuntimeTarget(assertUpdateTaskRuntimeTargetInput(input));
@@ -590,12 +600,14 @@ export function registerDesktopIpc(
   return () => {
     unsubscribeRunEvents();
     unsubscribeWorkflowEvents();
+    unsubscribeLiveSessions();
     unsubscribeSpeechStreamEvents();
     void terminalService.stopAll();
     for (const channel of Object.values(DESKTOP_IPC)) {
       if (
         channel !== DESKTOP_IPC.taskEvent
         && channel !== DESKTOP_IPC.workflowEvent
+        && channel !== DESKTOP_IPC.liveSessionEvent
         && channel !== DESKTOP_IPC.terminalEvent
         && channel !== DESKTOP_IPC.speechStreamEvent
       ) ipcMain.removeHandler(channel);

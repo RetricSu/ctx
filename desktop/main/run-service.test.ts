@@ -378,6 +378,47 @@ test("TaskRunService shutdown lets a parked delivery session resume on follow-up
   assert.equal((await projectService.getTask(task.id)).status, "running");
 });
 
+test("live session snapshots are the stoppable handle; idle status without one is a no-op stop", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Live session snapshot", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const snapshots: Array<{ revision: number; runIds: string[] }> = [];
+  runService.subscribeLiveSessions((snapshot) => {
+    snapshots.push({ revision: snapshot.revision, runIds: snapshot.sessions.map((session) => session.runId) });
+  });
+
+  assert.deepEqual(runService.listLiveSessions(), { revision: 0, sessions: [] });
+  const started = await runService.runTask(task.id);
+  const live = runService.listLiveSessions();
+  assert.equal(live.sessions.length, 1);
+  assert.equal(live.sessions[0]?.taskId, task.id);
+  assert.equal(live.sessions[0]?.runId, started.runId);
+  assert.equal(live.sessions[0]?.lane, "main");
+  assert.equal(live.revision, 1);
+  assert.deepEqual(snapshots.at(-1), { revision: 1, runIds: [started.runId] });
+
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+  assert.equal((await runService.listTaskAgentRuns(task.id)).at(-1)?.status, "idle");
+
+  await runService.shutdown();
+  assert.deepEqual(runService.listLiveSessions().sessions, []);
+  assert.ok(snapshots.at(-1)!.revision > live.revision);
+  assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+  assert.equal((await runService.listTaskAgentRuns(task.id)).at(-1)?.status, "idle");
+
+  const stoppedTask = await runService.stopTask(task.id);
+  assert.equal(stoppedTask.status, "delivery_review");
+  const stoppedRun = await runService.stopAgentRun(started.runId!);
+  assert.equal(stoppedRun.status, "idle");
+  assert.deepEqual(runService.listLiveSessions().sessions, []);
+});
+
 test("TaskRunService shutdown still flags in-flight sessions as needing attention", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

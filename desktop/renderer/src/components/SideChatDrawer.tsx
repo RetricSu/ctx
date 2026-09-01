@@ -27,6 +27,7 @@ import { splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem }
 
 interface SideChatDrawerProps {
   run: AgentRun;
+  live: boolean;
   agent: AgentDefinition | null;
   timeline: TaskTimelineItem[];
   busy: boolean;
@@ -43,9 +44,9 @@ interface SideChatDrawerProps {
 export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
-  const working = ["pending", "starting", "running", "needs_permission", "needs_input"].includes(props.run.status);
-  const canSend = ["completed", "idle"].includes(props.run.status);
-  const canReply = props.run.status === "idle";
+  const working = props.live && ["pending", "starting", "running", "needs_permission", "needs_input"].includes(props.run.status);
+  const canReply = props.live && props.run.status === "idle";
+  const canSend = props.run.status === "completed" || canReply;
   const agentName = props.agent?.name ?? props.run.agent.name;
   const status = sideChatStatus(props.run.status);
   const { Icon } = status;
