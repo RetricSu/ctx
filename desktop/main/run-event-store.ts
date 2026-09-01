@@ -20,6 +20,7 @@ export class RunEventStore {
   private readonly now: () => Date;
   private readonly idGenerator: () => string;
   private tail: Promise<void> = Promise.resolve();
+  private lastSequence: number | null = null;
 
   constructor(private readonly options: RunEventStoreOptions) {
     this.maxEvents = options.maxEvents ?? DEFAULT_MAX_EVENTS;
@@ -28,12 +29,14 @@ export class RunEventStore {
     this.idGenerator = options.idGenerator ?? (() => randomBytes(6).toString("hex"));
   }
 
-  append(input: Omit<RunEventRecord, "id" | "createdAt">): Promise<RunEventRecord> {
+  append(input: Omit<RunEventRecord, "id" | "sequence" | "createdAt">): Promise<RunEventRecord> {
     return this.serialized(async () => {
+      const now = this.now();
       const record: RunEventRecord = {
         ...structuredClone(input),
         id: `event_${this.idGenerator()}`,
-        createdAt: this.now().toISOString(),
+        sequence: await this.reserveSequence(now),
+        createdAt: now.toISOString(),
       };
       const filePath = this.eventsPath(record.runId);
       await mkdir(path.dirname(filePath), { recursive: true });
@@ -127,6 +130,30 @@ export class RunEventStore {
     return path.join(this.options.stateRoot, "image-attachments", storageId ?? "");
   }
 
+  private async reserveSequence(now: Date): Promise<number> {
+    const filePath = path.join(this.options.stateRoot, "run-event-sequence");
+    if (this.lastSequence === null) {
+      const raw = await readFile(filePath, "utf8").catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      });
+      const stored = Number(raw.trim());
+      this.lastSequence = Number.isSafeInteger(stored) && stored >= 0 ? stored : 0;
+    }
+    const sequence = Math.max(this.lastSequence + 1, now.getTime() * 1_000);
+    const temporary = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    await mkdir(this.options.stateRoot, { recursive: true });
+    try {
+      await writeFile(temporary, String(sequence), "utf8");
+      await rename(temporary, filePath);
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    this.lastSequence = sequence;
+    return sequence;
+  }
+
   private serialized<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.tail.then(operation, operation);
     this.tail = result.then(() => undefined, () => undefined);
@@ -138,6 +165,7 @@ function isRunEventRecord(value: unknown): value is RunEventRecord {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   return typeof record.id === "string"
+    && (record.sequence === undefined || (typeof record.sequence === "number" && Number.isSafeInteger(record.sequence) && record.sequence >= 0))
     && typeof record.runId === "string"
     && typeof record.taskId === "string"
     && ["status", "task-renamed", "text", "tool", "followup", "permission", "permission-replied", "question", "question-replied", "side-chat-summary", "side-review-report", "error", "terminal"].includes(String(record.kind))

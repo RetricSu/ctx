@@ -1006,10 +1006,10 @@ export class TaskRunService {
     }
     if (event.kind === "permission") {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
-      await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "permission", payload: { request: event.request } });
+      const record = await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "permission", payload: { request: event.request } });
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
       if (active.lane !== "side") await this.projectService.setTaskStatus(active.taskId, "needs_permission");
-      this.emit({ ...identity, kind: "permission", request: event.request });
+      this.emit({ ...identity, kind: "permission", request: event.request, recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt });
       return;
     }
     if (event.kind === "permission-replied") {
@@ -1924,8 +1924,17 @@ export class TaskRunService {
   private async recordAndEmit(active: ActiveRun, event: TaskRunEvent): Promise<void> {
     const stamped = { ...event, occurredAt: event.occurredAt ?? new Date().toISOString() } as TaskRunEvent;
     const kind = persistedKind(stamped);
-    if (kind) await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind, payload: eventPayload(stamped) });
-    this.emit({ runId: active.runId, agentId: active.agentId, stepId: active.stepId, lane: active.lane, ...stamped });
+    const record = kind
+      ? await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind, payload: eventPayload(stamped) })
+      : null;
+    this.emit({
+      runId: active.runId,
+      agentId: active.agentId,
+      stepId: active.stepId,
+      lane: active.lane,
+      ...stamped,
+      ...(record ? { recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt } : {}),
+    });
   }
 
   private emit(event: TaskRunEvent): void {
@@ -1933,10 +1942,8 @@ export class TaskRunService {
   }
 
   private async emitStatusEvent(taskId: string, runId: string, agentId: string, status: TaskRecord["status"], message: string): Promise<void> {
-    const occurredAt = new Date().toISOString();
-    const event: TaskRunEvent = { taskId, runId, agentId, kind: "status", status, message, occurredAt };
-    await this.eventStore.append({ runId, taskId, kind: "status", payload: { status, message } });
-    this.emit(event);
+    const record = await this.eventStore.append({ runId, taskId, kind: "status", payload: { status, message } });
+    this.emit({ taskId, runId, agentId, kind: "status", status, message, recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt });
   }
 
   private async drainPendingFollowups(active: ActiveRun): Promise<void> {

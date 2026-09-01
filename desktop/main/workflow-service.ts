@@ -151,7 +151,7 @@ export class WorkflowService {
     if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
     return Object.values(state.agentRuns)
       .filter((run) => run.taskId === taskId)
-      .sort((left, right) => left.updatedAt.localeCompare(right.updatedAt) || left.id.localeCompare(right.id));
+      .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
   }
 
   async getTaskWorkflowRun(taskId: string): Promise<WorkflowRun | null> {
