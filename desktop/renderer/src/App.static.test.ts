@@ -393,7 +393,6 @@ test("restart-mode typed messages go through sendTaskFollowup, not runTask", () 
 test("restart composer placeholder reflects whether the conversation can resume", () => {
   assert.match(appSource, /Continue the conversation — your message goes to the same Agent session/);
   assert.match(appSource, /Start a new run — the task contract will be rebuilt with a context brief from the previous conversation/);
-  assert.match(appSource, /DeepSeek Harness cannot resume conversations, so switching will not carry prior context/);
   assert.match(appSource, /const effectiveRuntime = taskRuntimeTarget\(task\)\?\.runtimeId/);
   assert.match(appSource, /supportsConversationResume/);
   assert.match(composerSource, /runtimeSwitchHint/);
