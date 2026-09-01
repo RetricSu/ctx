@@ -51,7 +51,7 @@ export function useVoiceInput(options: {
       const result = await api.transcribeSpeech({
         audio: wav,
         mimeType: "audio/wav",
-        language: await preferredSpeechLanguage(),
+        language: "auto",
       });
       if (mountedRef.current) options.onTranscript(result.text);
     } catch (error) {
@@ -70,9 +70,7 @@ export function useVoiceInput(options: {
     if (!api) throw new Error("Desktop speech API is unavailable.");
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("Microphone capture is unavailable in this environment.");
     setStatus("checking");
-    const inspection = await api.inspectSpeech();
-    if (!inspection.transcription.ready) throw new Error(inspection.transcription.detail);
-    const stream = await navigator.mediaDevices.getUserMedia({
+    const streamPromise = navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
         echoCancellation: true,
@@ -81,6 +79,14 @@ export function useVoiceInput(options: {
       },
       video: false,
     });
+    try {
+      const inspection = await api.inspectSpeech();
+      if (!inspection.transcription.ready) throw new Error(inspection.transcription.detail);
+    } catch (error) {
+      void streamPromise.then((stream) => stream.getTracks().forEach((track) => track.stop())).catch(() => undefined);
+      throw error;
+    }
+    const stream = await streamPromise;
     const mimeType = preferredRecordingMimeType();
     const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     chunksRef.current = [];
@@ -135,22 +141,6 @@ export function useVoiceInput(options: {
 function preferredRecordingMimeType(): string | undefined {
   return ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"]
     .find((mimeType) => MediaRecorder.isTypeSupported(mimeType));
-}
-
-async function preferredSpeechLanguage(): Promise<string> {
-  const locales = await preferredSystemLanguages();
-  const locale = locales.find(Boolean) ?? navigator.languages.find(Boolean) ?? navigator.language ?? "en";
-  return locale.toLowerCase().split("-", 1)[0] || "en";
-}
-
-async function preferredSystemLanguages(): Promise<string[]> {
-  const api = window.ctxDesktop;
-  if (!api?.getPreferredSystemLanguages) return [];
-  try {
-    return await api.getPreferredSystemLanguages();
-  } catch {
-    return [];
-  }
 }
 
 async function audioBlobToWav(blob: Blob): Promise<Uint8Array> {

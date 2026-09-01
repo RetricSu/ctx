@@ -282,7 +282,7 @@ function accessIcon(mode: TaskAccessMode): ReactElement {
 
 function voiceLabel(status: VoiceInputStatus, elapsedSeconds: number): string {
   if (status === "recording") return `Stop recording, ${formatDuration(elapsedSeconds)}`;
-  if (status === "checking") return "Checking local speech recognition";
+  if (status === "checking") return "Preparing local speech recognition";
   if (status === "transcribing") return "Transcribing locally";
   return "Dictate with local speech recognition";
 }

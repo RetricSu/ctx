@@ -8,12 +8,13 @@ import type {
   SpeechTranscription,
   TranscribeSpeechInput,
 } from "../shared/ipc.js";
+import { finalizeTranscript } from "./speech-text.js";
 
 const DEFAULT_WHISPER_ENDPOINT = "http://127.0.0.1:8080/inference";
 const INSPECTION_TIMEOUT_MS = 1_200;
 const TRANSCRIPTION_TIMEOUT_MS = 120_000;
 const SYNTHESIS_TIMEOUT_MS = 300_000;
-const LOCAL_WHISPER_MODEL = "onnx-community/whisper-base";
+const LOCAL_WHISPER_MODEL = "onnx-community/whisper-small";
 export const LOCAL_KOKORO_MODEL = "sherpa-onnx/kokoro-int8-multi-lang-v1_1";
 const LOCAL_KOKORO_DIRECTORY = "kokoro-int8-multi-lang-v1_1";
 
@@ -43,8 +44,11 @@ export class LocalSpeechService {
     return { transcription, synthesis };
   }
 
-  transcribe(input: TranscribeSpeechInput): Promise<SpeechTranscription> {
-    return this.transcription.transcribe(input);
+  async transcribe(input: TranscribeSpeechInput): Promise<SpeechTranscription> {
+    const result = await this.transcription.transcribe(input);
+    const text = finalizeTranscript(result.text);
+    if (!text) throw new Error("No speech detected. Try recording again.");
+    return { ...result, text };
   }
 
   synthesize(text: string, language?: string): Promise<SpeechSynthesis> {
@@ -58,6 +62,12 @@ export class LocalSpeechService {
       this.synthesis?.stop?.(),
     ]);
   }
+}
+
+interface PrepareWorkerRequest {
+  id: number;
+  type: "prepare";
+  cacheDir: string;
 }
 
 interface TranscriptionWorkerRequest {
@@ -76,13 +86,14 @@ interface SynthesisWorkerRequest {
   language: string;
 }
 
-type SpeechWorkerRequest = TranscriptionWorkerRequest | SynthesisWorkerRequest;
+type SpeechWorkerRequest = PrepareWorkerRequest | TranscriptionWorkerRequest | SynthesisWorkerRequest;
 
 interface SpeechWorkerResponse {
   id: number;
   text?: string;
   audio?: ArrayBuffer;
   mimeType?: "audio/wav";
+  prepared?: boolean;
   error?: string;
 }
 
@@ -107,6 +118,11 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     reject(error: Error): void;
     timer: ReturnType<typeof setTimeout>;
   }>();
+  private readonly pendingPrepare = new Map<number, {
+    resolve(): void;
+    reject(error: Error): void;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
 
   constructor(private readonly options: {
     workerPath: string;
@@ -115,12 +131,40 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
   }) {}
 
   async inspect(): Promise<SpeechCapability> {
-    return {
-      ready: true,
-      provider: "Transformers.js",
-      model: LOCAL_WHISPER_MODEL,
-      detail: "Local Whisper is ready. The model downloads once on first use, then runs offline in an isolated worker.",
-    };
+    try {
+      await this.prepare();
+      return {
+        ready: true,
+        provider: "Transformers.js",
+        model: LOCAL_WHISPER_MODEL,
+        detail: "Local Whisper small is ready and runs offline after a one-time 260 MB download.",
+      };
+    } catch (error) {
+      return {
+        ready: false,
+        provider: "Transformers.js",
+        model: LOCAL_WHISPER_MODEL,
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  prepare(): Promise<void> {
+    const worker = this.requireWorker();
+    const id = this.nextRequestId++;
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingPrepare.delete(id);
+        reject(new Error("Local speech recognition timed out while loading."));
+      }, TRANSCRIPTION_TIMEOUT_MS);
+      timer.unref?.();
+      this.pendingPrepare.set(id, { resolve, reject, timer });
+      worker.postMessage({
+        id,
+        type: "prepare",
+        cacheDir: this.options.cacheDir,
+      });
+    });
   }
 
   transcribe(input: TranscribeSpeechInput): Promise<SpeechTranscription> {
@@ -189,6 +233,14 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     const worker = this.options.createWorker?.(this.options.workerPath)
       ?? new Worker(this.options.workerPath);
     worker.on("message", (response) => {
+      const prepare = this.pendingPrepare.get(response.id);
+      if (prepare) {
+        clearTimeout(prepare.timer);
+        this.pendingPrepare.delete(response.id);
+        if (response.error) prepare.reject(new Error(response.error));
+        else prepare.resolve();
+        return;
+      }
       const synthesis = this.pendingSynthesis.get(response.id);
       if (synthesis) {
         clearTimeout(synthesis.timer);
@@ -238,6 +290,11 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
       pending.reject(error);
     }
     this.pendingSynthesis.clear();
+    for (const pending of this.pendingPrepare.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pendingPrepare.clear();
   }
 }
 

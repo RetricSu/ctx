@@ -485,8 +485,8 @@ test("voice input records locally, normalizes audio, and uses the speech IPC bou
   assert.match(voiceSource, /navigator\.mediaDevices\.getUserMedia/);
   assert.match(voiceSource, /new OfflineAudioContext\(1, frameCount, TARGET_SAMPLE_RATE\)/);
   assert.match(voiceSource, /api\.transcribeSpeech\(\{/);
-  assert.match(voiceSource, /language: await preferredSpeechLanguage\(\)/);
-  assert.match(voiceSource, /api\.getPreferredSystemLanguages/);
+  assert.match(voiceSource, /language: "auto"/);
+  assert.match(appSource, /joinVoiceTranscript/);
 });
 
 test("titlebar workspace tools manage worktrees, a project terminal, and a file tree overview", () => {

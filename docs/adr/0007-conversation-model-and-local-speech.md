@@ -35,9 +35,13 @@ provider contracts.
   PCM WAV.
 - IPC accepts only WAV bytes, caps the payload at 16 MiB, and validates the
   sender.
-- The default STT provider runs `onnx-community/whisper-base` through
+- The default STT provider runs `onnx-community/whisper-small` through
   Transformers.js in an isolated Node worker. The model downloads to the app's
-  user-data cache on first use, then inference runs locally and offline.
+  user-data cache on first use (~260 MB), then inference runs locally and offline.
+  Transformers.js does not detect language itself, so the worker asks Whisper for
+  the language token before transcribing. That keeps Chinese and English dictation
+  working in the same composer. Traditional Chinese output is converted to
+  simplified for the transcript.
 - Setting `CTX_STT_ENDPOINT` switches STT to a user-hosted whisper.cpp
   `/inference` endpoint. Only loopback HTTP(S) URLs are accepted.
 - The default TTS provider runs the int8 Chinese-English Kokoro v1.1 model

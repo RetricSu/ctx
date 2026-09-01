@@ -261,7 +261,7 @@ export function App(): ReactElement {
   }, []);
 
   const appendVoiceTranscript = useCallback((text: string) => {
-    setComposerValue((current) => current.trim() ? `${current.trimEnd()} ${text}` : text);
+    setComposerValue((current) => joinVoiceTranscript(current, text));
   }, []);
   const quoteMessage = useCallback((text: string) => {
     const quoted = text.split(/\r?\n/).map((line) => `> ${line}`).join("\n");
@@ -2900,6 +2900,16 @@ function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, r
     updatedAt: now,
     issue: null,
   };
+}
+
+function joinVoiceTranscript(current: string, addition: string): string {
+  const left = current.trimEnd();
+  const text = addition.trim();
+  if (!left) return text;
+  if (!text) return left;
+  const leftLatin = /[A-Za-z0-9]$/.test(left);
+  const rightLatin = /^[A-Za-z0-9]/.test(text);
+  return leftLatin || rightLatin ? `${left} ${text}` : `${left}${text}`;
 }
 
 function errorMessage(error: unknown): string {
