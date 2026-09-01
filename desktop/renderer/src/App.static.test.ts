@@ -499,6 +499,10 @@ test("project context opens as a titlebar card with list-first claim management"
   assert.match(appSource, /api\.verifyProjectClaim/);
   assert.match(contextSource, /Delete claim/);
   assert.match(contextSource, /className="context-control"/);
+  assert.match(appSource, /<Bookmark size=\{17\} \/>/);
+  assert.match(contextSource, /<Bookmark size=\{16\} \/>/);
+  assert.match(contextSource, /context-control-avatar"><Bookmark/);
+  assert.doesNotMatch(contextSource, /Network|GitFork|FolderGit/);
   assert.match(contextSource, /Needs review/);
   assert.match(contextSource, /ContextList/);
   assert.match(contextSource, /ClaimInspector/);
@@ -573,6 +577,7 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(appSource, /<FileTree/);
   assert.match(appSource, /aria-label="Terminal"/);
   assert.match(appSource, /aria-label="File tree"/);
+  assert.match(worktreeSource, /<FolderGit2 size=\{16\} \/>/);
   assert.match(worktreeSource, /Remove stale/);
   assert.match(worktreeSource, /api\.removeProjectWorktree/);
   assert.match(worktreeSource, /api\.removeStaleProjectWorktrees/);

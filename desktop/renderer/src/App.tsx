@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
+  Bookmark,
   Check,
   Copy,
   Ellipsis,
@@ -8,7 +9,6 @@ import {
   Image as ImageIcon,
   Inbox,
   LoaderCircle,
-  Network,
   PanelBottom,
   PanelLeft,
   PanelRight,
@@ -2172,7 +2172,7 @@ function ProjectHome(props: {
       <div className="home-suggestions">
         {props.project.ctxStatus !== "uninitialized" ? (
           <button type="button" onClick={props.onOpenContext}>
-            <Network size={17} />
+            <Bookmark size={17} />
             <span>{projectHomeClaimLabel(props.project, props.context)}</span>
           </button>
         ) : null}
