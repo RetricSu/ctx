@@ -1167,7 +1167,11 @@ export function App(): ReactElement {
     setBusyAction("side-chat-message");
     setNotice(null);
     try {
-      await api.sendTaskFollowup({ taskId: selectedTask.id, message });
+      // resumeSideChat is the single entry point for side chat messages: it queues
+      // onto the live session when there is one, and otherwise reactivates the run
+      // against the current snapshot (rejoining the persisted provider session).
+      await api.resumeSideChat({ runId: sideChatRun.id, message });
+      await loadTaskOrchestration(selectedTask.id);
       return true;
     } catch (error) {
       setNotice(errorMessage(error));
@@ -1175,7 +1179,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [selectedTask, sideChatRun]);
+  }, [loadTaskOrchestration, selectedTask, sideChatRun]);
 
   const createHandoffTask = useCallback(async (agentId: string, note: string, runtimeTarget: RuntimeTarget) => {
     const api = window.ctxDesktop;

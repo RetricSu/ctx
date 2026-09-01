@@ -14,6 +14,7 @@ import {
   type GenerateCandidatesInput,
   type CreateHandoffTaskInput,
   type StartSideChatInput,
+  type ResumeSideChatInput,
   type ImageAttachmentInput,
   type InspectUsageInput,
   type SetUsageCredentialInput,
@@ -310,6 +311,11 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.startSideChat, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.startSideChat(assertStartSideChatInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.resumeSideChat, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.resumeSideChat(assertResumeSideChatInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.finishSideChat, async (event, runId: unknown) => {
@@ -750,6 +756,15 @@ function assertStartSideChatInput(value: unknown): StartSideChatInput {
     message: input.message.trim(),
     ...(input.runtimeOverride === undefined ? {} : { runtimeOverride: assertRuntimeTarget(input.runtimeOverride) }),
   };
+}
+
+function assertResumeSideChatInput(value: unknown): ResumeSideChatInput {
+  const input = assertObject(value, "Side chat resume input", ["runId", "message"]);
+  assertString(input.runId, "runId");
+  if (typeof input.message !== "string" || input.message.trim() === "" || input.message.length > 4_000) {
+    throw new Error("message must be text no longer than 4,000 characters.");
+  }
+  return { runId: input.runId, message: input.message.trim() };
 }
 
 function assertCreateHandoffTaskInput(value: unknown): CreateHandoffTaskInput {

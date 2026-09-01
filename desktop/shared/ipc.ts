@@ -65,6 +65,7 @@ export const DESKTOP_IPC = {
   readImageAttachment: "ctx-desktop:attachment:read-image",
   startWorkflow: "ctx-desktop:workflow:start",
   startSideChat: "ctx-desktop:workflow:side-chat",
+  resumeSideChat: "ctx-desktop:workflow:resume-side-chat",
   finishSideChat: "ctx-desktop:workflow:finish-side-chat",
   createHandoffTask: "ctx-desktop:task:create-handoff",
   respondWorkflowGate: "ctx-desktop:workflow:respond-gate",
@@ -330,6 +331,7 @@ export interface DesktopApi {
   readImageAttachment(storageId: string): Promise<Uint8Array>;
   startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun>;
   startSideChat(input: StartSideChatInput): Promise<AgentRun>;
+  resumeSideChat(input: ResumeSideChatInput): Promise<AgentRun>;
   finishSideChat(runId: string): Promise<string>;
   createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord>;
   respondWorkflowGate(input: WorkflowGateResponseInput): Promise<WorkflowRun>;
@@ -772,6 +774,11 @@ export interface StartSideChatInput {
   agentId: string;
   message: string;
   runtimeOverride?: RuntimeTarget;
+}
+
+export interface ResumeSideChatInput {
+  runId: string;
+  message: string;
 }
 
 export interface CreateHandoffTaskInput {

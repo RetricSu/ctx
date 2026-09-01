@@ -27,6 +27,7 @@ import type {
   RunEventRecord,
   RuntimeModelCatalog,
   RuntimeTarget,
+  ResumeSideChatInput,
   SaveWorkflowInput,
   StartSideChatInput,
   StartWorkflowInput,
@@ -228,6 +229,129 @@ export class TaskRunService {
     return this.workflowService.getAgentRun(run.id);
   }
 
+  async resumeSideChat(input: ResumeSideChatInput): Promise<AgentRun> {
+    const run = await this.workflowService.getAgentRun(input.runId);
+    if (run.lane !== "side") throw new Error("Only a side chat can be resumed.");
+    const message = input.message.trim();
+    if (!message) throw new Error("A message is required to resume the side chat.");
+    const active = this.activeRun(run.taskId);
+    if (active) {
+      // The session is still live: a follow-up on the same side chat just queues.
+      if (active.runId === run.id && active.lane === "side") {
+        await this.sendFollowup({ taskId: run.taskId, message });
+        return this.workflowService.getAgentRun(run.id);
+      }
+      if (active.lane === "side") throw new Error("Finish or stop the current side chat before resuming another one.");
+      if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before resuming a side chat.");
+      await this.completeAndReleaseActive(active, []);
+    }
+    if (run.status === "stale") throw new Error("This side chat inspected an older worktree snapshot. Start a new side chat instead.");
+    if (run.status === "completed") throw new Error("This side chat was already sent to the main Agent. Start a new side chat instead.");
+    if (!["idle", "needs_attention", "stopped", "failed"].includes(run.status)) {
+      throw new Error("Wait for the side chat to finish responding before resuming it.");
+    }
+    const task = await this.projectService.getTask(run.taskId);
+    assertRunnableTask(task, true);
+    const currentFingerprint = await this.projectService.getWorktreeFingerprint(run.taskId);
+    if (currentFingerprint !== run.inputFingerprint) {
+      await this.workflowService.updateAgentRun(run.id, {
+        status: "stale",
+        completedAt: new Date().toISOString(),
+        issue: "Worktree changed while this read-only side chat was open.",
+      });
+      throw new Error("The worktree changed since this side chat was opened. Start a new side chat against the current snapshot.");
+    }
+    // Reactivate the same AgentRun so the drawer keeps one continuous timeline.
+    // The runtime process is gone, so rejoin the persisted provider session when
+    // the runtime supports it; otherwise start a fresh session re-seeded with
+    // the recorded transcript.
+    const service = this.runtimeFactory.createService(run.runtimeTarget);
+    const resumed: ActiveRun = {
+      taskId: run.taskId,
+      runId: run.id,
+      agentId: run.agent.agentId,
+      workflowRunId: run.workflowRunId,
+      stepId: run.stepId,
+      purpose: run.purpose,
+      lane: "side",
+      sessionId: null,
+      service,
+      unsubscribe: () => undefined,
+      checkAbort: null,
+      sessionIdle: false,
+      stopping: false,
+      target: run.runtimeTarget,
+      outputText: "",
+      pendingFollowups: [],
+      idleHandling: false,
+      sendingFollowup: false,
+      handoffSummary: null,
+      suppressTextCapture: false,
+    };
+    this.listenToService(resumed);
+    this.setActive(resumed);
+    try {
+      await this.workflowService.updateAgentRun(run.id, { status: "starting", issue: null, completedAt: null });
+      await service.start({
+        cwd: task.worktreePath,
+        mode: run.purpose === "review" ? "review" : run.purpose === "test" ? "test" : "implementation",
+        accessMode: run.effectiveAccessMode,
+        workspaceMode: "read_only",
+        target: run.runtimeTarget,
+      });
+      let rejoined = false;
+      let sessionId: string | null = null;
+      if (run.sessionId && service.resumeSession) {
+        try {
+          await service.resumeSession(run.sessionId);
+          sessionId = run.sessionId;
+          rejoined = true;
+        } catch {
+          sessionId = null;
+        }
+      }
+      if (!sessionId) sessionId = await service.createSession(`${run.agent.name} side chat`);
+      resumed.sessionId = sessionId;
+      // Capture the transcript before the new user message is recorded, so the
+      // re-seed prompt never echoes the message it is about to deliver.
+      const transcript = rejoined ? "" : await this.sideChatTranscript(run.id);
+      await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
+      await this.recordAndEmit(resumed, {
+        taskId: run.taskId,
+        kind: "status",
+        status: "running",
+        message: rejoined
+          ? `Resumed the side chat with ${runtimeLabel(run.runtimeTarget)}.`
+          : `Restarted the side chat with ${runtimeLabel(run.runtimeTarget)} from the recorded transcript.`,
+      });
+      await this.recordAndEmit(resumed, {
+        taskId: run.taskId,
+        kind: "followup",
+        messageId: `followup_${randomBytes(6).toString("hex")}`,
+        message,
+        attachments: [],
+        status: "sent",
+        source: "followup",
+      });
+      if (rejoined) {
+        await service.prompt(sessionId, message, undefined, resumed.target.model ?? undefined);
+      } else {
+        const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
+        const stageInstructions = [
+          "This side chat was restarted after its previous session ended. Continue the advisory conversation from the recorded transcript.",
+          ...(transcript ? [`Transcript so far:\n\n${transcript}`] : []),
+          `Latest message from the user:\n\n${message}`,
+        ].join("\n\n");
+        const prompt = this.promptBuilder.build({ task, briefing, agent: run.agent, purpose: run.purpose, lane: "side", stageInstructions, handoff: null, repositorySnapshot: null });
+        await service.prompt(sessionId, prompt.prompt, prompt.system, resumed.target.model ?? undefined);
+      }
+    } catch (error) {
+      await this.failActiveRun(resumed, error);
+      throw error;
+    }
+    return this.workflowService.getAgentRun(run.id);
+  }
+
   async finishSideChat(runId: string): Promise<string> {
     const run = await this.workflowService.getAgentRun(runId);
     if (run.lane !== "side") throw new Error("Only a side chat can be sent to the main Agent.");
@@ -235,8 +359,43 @@ export class TaskRunService {
     const stored = await this.sideChatSummary(run.id);
     if (stored) return stored;
     if (run.status === "completed") throw new Error("The completed side chat has no summary to send.");
-    const active = this.requireActive(run.taskId);
-    if (active.runId !== run.id || active.lane !== "side") throw new Error("This side chat is no longer active.");
+    const active = this.activeRun(run.taskId);
+    if (!active || active.runId !== run.id || active.lane !== "side") {
+      // The session is gone (app restart, ended chat, or a failed run) but the
+      // recorded transcript may still hold advice worth sending to main.
+      if (["pending", "starting", "running", "checking", "needs_permission", "needs_input"].includes(run.status)) {
+        throw new Error("This side chat is no longer active.");
+      }
+      const currentFingerprint = await this.projectService.getWorktreeFingerprint(run.taskId);
+      if (currentFingerprint !== run.inputFingerprint) {
+        await this.workflowService.updateAgentRun(run.id, {
+          status: "stale",
+          completedAt: new Date().toISOString(),
+          issue: "Worktree changed while this read-only side chat was open.",
+        });
+        throw new Error("The worktree changed while this side chat was open. Start a new side chat against the current snapshot.");
+      }
+      const summary = await this.sideChatTranscriptSummary(run.id);
+      if (!summary) throw new Error("This side chat has no recorded reply to send.");
+      await this.workflowService.updateAgentRun(run.id, {
+        status: "completed",
+        outputFingerprint: hashText(`${currentFingerprint}\0${summary}`),
+        completedAt: new Date().toISOString(),
+        issue: null,
+      });
+      await this.eventStore.append({ runId: run.id, taskId: run.taskId, kind: "side-chat-summary", payload: { summary } });
+      this.emit({
+        taskId: run.taskId,
+        runId: run.id,
+        agentId: run.agent.agentId,
+        stepId: run.stepId,
+        lane: run.lane,
+        kind: "side-chat-summary",
+        summary,
+        occurredAt: new Date().toISOString(),
+      });
+      return summary;
+    }
     if (!active.sessionIdle) throw new Error("Wait for the side Agent to finish responding before sending the chat to main.");
     const currentFingerprint = await this.projectService.getWorktreeFingerprint(active.taskId);
     if (currentFingerprint !== run.inputFingerprint) {
@@ -1120,6 +1279,50 @@ export class TaskRunService {
       }
     }
     return null;
+  }
+
+  /** Rebuild a readable transcript from the recorded side chat events. */
+  private async sideChatTranscript(runId: string): Promise<string> {
+    const events = await this.eventStore.list(runId);
+    const lines: string[] = [];
+    let assistant = "";
+    const flushAssistant = () => {
+      const text = assistant.trim();
+      assistant = "";
+      if (text) lines.push(`Assistant: ${text}`);
+    };
+    for (const event of events) {
+      if (event.kind === "text" && typeof event.payload.text === "string") {
+        assistant += event.payload.text;
+        continue;
+      }
+      if (event.kind === "followup" && typeof event.payload.message === "string" && event.payload.message.trim()) {
+        flushAssistant();
+        lines.push(`User: ${event.payload.message.trim()}`);
+      }
+    }
+    flushAssistant();
+    const transcript = lines.join("\n\n");
+    return transcript.length > 12_000 ? `…\n\n${transcript.slice(-12_000)}` : transcript;
+  }
+
+  /** Salvage a sendable summary from a side chat whose session is already gone. */
+  private async sideChatTranscriptSummary(runId: string): Promise<string | null> {
+    const events = await this.eventStore.list(runId);
+    let assistant = "";
+    let lastReply = "";
+    for (const event of events) {
+      if (event.kind === "text" && typeof event.payload.text === "string") {
+        assistant += event.payload.text;
+        continue;
+      }
+      if (event.kind === "followup") {
+        if (assistant.trim()) lastReply = assistant.trim();
+        assistant = "";
+      }
+    }
+    if (assistant.trim()) lastReply = assistant.trim();
+    return lastReply ? lastReply.slice(-20_000) : null;
   }
 
   private async advanceWorkflow(workflowRunId: string): Promise<void> {
