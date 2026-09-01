@@ -427,10 +427,6 @@ export class TaskRunService {
           strandedAfterResume = error instanceof ResumeConversationFailedError ? error.undelivered : [];
         }
       }
-      if (continuity.mode === "fresh" && task.conversation && continuity.reason !== "first-run") {
-        const reasonMessage = continuityReasonMessage(switchedRuntime ? "runtime-changed" : continuity.reason);
-        await this.emitStatusEvent(run.taskId, run.id, run.agent.agentId, "running", reasonMessage);
-      }
       let handoff = await this.workflowService.latestHandoff(task.id, task.ownerAgentId);
       const alreadyCaptured = Boolean(handoff?.summaryDocument && handoff.successCriteria.includes(RUNTIME_SWITCH_INSTRUCTIONS));
       if (continuity.mode === "fresh" && switchedRuntime && task.conversation && !alreadyCaptured) {
@@ -442,6 +438,12 @@ export class TaskRunService {
           "Summarizing the previous conversation before switching runtimes.",
         );
         handoff = await this.captureConversationBrief(task, task.conversation) ?? handoff;
+      }
+      if (continuity.mode === "fresh" && task.conversation && continuity.reason !== "first-run") {
+        const reasonMessage = switchedRuntime
+          ? `Switched from ${runtimeIdLabel(task.conversation.runtimeId)} to ${runtimeLabel(prepared.runtimeTarget)}.`
+          : continuityReasonMessage(continuity.reason);
+        await this.emitStatusEvent(run.taskId, run.id, run.agent.agentId, "running", reasonMessage);
       }
       const outboxText = continuity.mode === "fresh"
         ? (task.conversationOutbox ?? []).map((entry) => entry.message.trim()).filter(Boolean).join("\n\n")
@@ -505,21 +507,8 @@ export class TaskRunService {
     if (active && runtimeChanged && !active.sessionIdle) {
       throw new Error("Wait for the Agent to finish this turn before switching runtimes.");
     }
-    const fromRuntimeId = task.conversation?.runtimeId ?? null;
     const updated = await this.projectService.setTaskRuntimeTarget(input.taskId, input.runtimeTarget);
     if (active && !runtimeChanged) active.target = input.runtimeTarget;
-    if (fromRuntimeId && fromRuntimeId !== input.runtimeTarget.runtimeId) {
-      const latest = (await this.workflowService.listTaskAgentRuns(input.taskId)).at(-1);
-      if (latest) {
-        await this.emitStatusEvent(
-          updated.id,
-          latest.id,
-          latest.agent.agentId,
-          updated.status,
-          `Switched from ${runtimeIdLabel(fromRuntimeId)} to ${runtimeLabel(input.runtimeTarget)}. The next message starts a new session with a handoff brief.`,
-        );
-      }
-    }
     return updated;
   }
 

@@ -70,6 +70,7 @@ import {
   HandoffSummary,
   isAnalysisMessage,
   MarkdownMessage,
+  RuntimeSwitchNotice,
   PermissionPrompt,
   QuestionPrompt,
   ThreadMessage,
@@ -289,7 +290,7 @@ export function App(): ReactElement {
     ?? (newTaskRuntimeOverride ? selectedRuntimeTarget : inheritedRuntimeTarget);
   const conversationRuntimeId = selectedTask?.conversation?.runtimeId;
   const runtimeHandoffNotice = conversationRuntimeId && conversationRuntimeId !== effectiveRuntimeTarget.runtimeId
-    ? `Next message starts a new ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} session with a handoff brief from ${runtimeDisplayName(conversationRuntimeId)}.`
+    ? `${runtimeDisplayName(conversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
     : null;
   const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
   const hasActiveRun = tasks.some((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
@@ -2353,6 +2354,9 @@ function TaskThread(props: {
 
 function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[] {
   const rendered: ReactElement[] = [];
+  const lastSwitchNoticeId = [...props.timeline].reverse().find((item) => (
+    item.kind === "run" && item.event.kind === "status" && isCompletedRuntimeSwitchStatus(item.event.message)
+  ))?.id ?? null;
   const timings = buildMessageTimings(props.timeline, props.agentRuns, props.task);
   let textBuffer = "";
   let textKey = "";
@@ -2405,9 +2409,11 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       flushText();
       flushTools();
       rendered.push(
-        <ThreadMessage role="system" key={item.id}>
-          <p>{event.message}</p>
-        </ThreadMessage>,
+        <RuntimeSwitchNotice
+          key={item.id}
+          message={event.message}
+          brief={item.id === lastSwitchNoticeId ? runtimeSwitchBrief(props.handoff) : null}
+        />,
       );
       continue;
     }
@@ -2529,7 +2535,7 @@ function composerPlaceholder(
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
   if (mode === "follow-up") {
     if (task?.conversation && taskRuntimeTarget(task)?.runtimeId !== task.conversation.runtimeId) {
-      return `Send to start a new ${runtimeDisplayName(taskRuntimeTarget(task)?.runtimeId)} session with a handoff brief`;
+      return `Send to continue on ${runtimeDisplayName(taskRuntimeTarget(task)?.runtimeId)}`;
     }
     return "Ask for a change or send a follow-up";
   }
@@ -2567,6 +2573,16 @@ function runtimeDisplayName(runtimeId: string | undefined): string {
 
 function isVisibleRuntimeSwitchStatus(message: string): boolean {
   return /switching runtimes|runtime changed|handoff brief|Switched from /i.test(message);
+}
+
+function isCompletedRuntimeSwitchStatus(message: string): boolean {
+  return /Switched from |runtime changed/i.test(message);
+}
+
+function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
+  const brief = handoff?.summaryDocument?.trim() || null;
+  if (!brief || !handoff?.successCriteria.includes("Continue this task after switching Agent runtimes.")) return null;
+  return brief;
 }
 
 function defaultProjectComposerPrefs(): ProjectComposerPrefs {
