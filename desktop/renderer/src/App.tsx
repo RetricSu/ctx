@@ -512,7 +512,7 @@ export function App(): ReactElement {
     try {
       const updated = await api.updateProjectAcceptCheck({ repoId, acceptCheck });
       setProjects((current) => current.map((project) => project.repoId === repoId ? updated : project));
-      setNotice(acceptCheck.trim() ? "Acceptance check saved. It applies to open tasks at their next delivery review." : "Acceptance check disabled.");
+      setNotice(acceptCheck.trim() ? "Acceptance check saved. It runs when you accept delivery." : "Acceptance check disabled.");
     } catch (error) {
       setNotice(errorMessage(error));
     }
@@ -1397,6 +1397,9 @@ export function App(): ReactElement {
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
+      const stored = await api.getLatestDeliveryReview(selectedTask.id).catch(() => null);
+      if (stored) setDeliveryReview(stored);
+      await refreshWorkspace();
     } finally {
       setBusyAction(null);
     }
