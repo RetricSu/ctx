@@ -425,10 +425,33 @@ button.project-row {
   background: var(--surface-subtle);
 }
 
+.accept-check-timeout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.accept-check-timeout input {
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 6px 7px;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font: inherit;
+}
+
 .accept-check-hint {
   color: var(--text-muted);
   font-size: 10px;
   line-height: 1.45;
+}
+
+.accept-check-hint code {
+  font-size: inherit;
 }
 
 .accept-check-actions {
@@ -2516,6 +2539,30 @@ button.project-row {
   padding: 8px;
   background: var(--surface-subtle);
   color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.delivery-check-live {
+  display: grid;
+  gap: 4px;
+}
+
+.delivery-check-live > small {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.delivery-check-live pre {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: 8px;
+  padding: 8px;
+  background: #17191d;
+  color: #d6dae2;
   font-size: 10px;
   line-height: 1.5;
   white-space: pre-wrap;

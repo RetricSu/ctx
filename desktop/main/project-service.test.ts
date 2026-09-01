@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { addClaimObject, initializeProject, inspectProject, sha256Text, verifyClaims } from "../../src/core.js";
 import type { ContextClaim } from "../../src/types.js";
-import type { CandidateDraft } from "../shared/ipc.js";
+import type { CandidateDraft, DeliveryCheckEvent } from "../shared/ipc.js";
 import { discoverHighSignalSources, readInventorySourceContents } from "./candidates.js";
 import { ProjectService, type ProjectServiceOptions } from "./project-service.js";
 import { runtimeProcessEnvironment } from "./runtime-binary.js";
@@ -1280,6 +1280,38 @@ test("delivery review falls back to the project acceptance check when the task h
   await assert.rejects(() => service.acceptDelivery(task.id), /exited 9/);
 });
 
+test("acceptance check uses the saved timeout, streams output, and exposes task worktree variables", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const command = "printf '%s\\n%s\\n' \"$CTX_WORKTREE\" \"$CTX_BRANCH\"; printf warning >&2";
+  const saved = await service.updateProjectAcceptCheck(preflight.repoId, command, 4_321);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Script environment", checkCommand: "" });
+  git(task.worktreePath, "checkout", "-b", "post-check-branch");
+  const events: DeliveryCheckEvent[] = [];
+
+  await service.runDeliveryReview(task.id);
+  await service.acceptDelivery(task.id, { onCheckEvent: (event) => events.push(event) });
+
+  assert.equal(saved.acceptCheckTimeoutMs, 4_321);
+  assert.deepEqual(events[0], { taskId: task.id, kind: "started", command, timeoutMs: 4_321 });
+  assert.equal(events.some((event) => event.kind === "output" && event.stream === "stdout" && event.text.includes(task.worktreePath)), true);
+  assert.equal(events.some((event) => event.kind === "output" && event.stream === "stdout" && event.text.includes("post-check-branch")), true);
+  assert.equal(events.some((event) => event.kind === "output" && event.stream === "stderr" && event.text.includes("warning")), true);
+  const review = await service.getLatestDeliveryReview(task.id);
+  assert.match(review?.check.stdout ?? "", /post-check-branch/);
+  assert.match(review?.check.stderr ?? "", /warning/);
+});
+
+test("acceptance check timeout settings reject unsafe values", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  await assert.rejects(() => service.updateProjectAcceptCheck(preflight.repoId, "true", 999), /1 second to 24 hours/);
+  await assert.rejects(() => service.updateProjectAcceptCheck(preflight.repoId, "true", 86_400_001), /1 second to 24 hours/);
+});
+
 test("a task check command overrides the project acceptance check", async () => {
   const repo = makeRepo();
   const service = makeService();
@@ -1345,7 +1377,7 @@ test("the project acceptance check survives preflight rebuilds", async () => {
   const repo = makeRepo();
   const service = makeService();
   const preflight = await service.selectRepository(repo);
-  await service.updateProjectAcceptCheck(preflight.repoId, "exit 9");
+  await service.updateProjectAcceptCheck(preflight.repoId, "exit 9", 9_000);
 
   // Every path that rebuilds the project record from a fresh preflight must keep the gate.
   await service.createTask({ repoId: preflight.repoId, title: "Keep the gate", checkCommand: "" });
@@ -1354,6 +1386,7 @@ test("the project acceptance check survives preflight rebuilds", async () => {
 
   const project = (await service.listProjects()).find((candidate) => candidate.repoId === preflight.repoId);
   assert.equal(project?.acceptCheck, "exit 9");
+  assert.equal(project?.acceptCheckTimeoutMs, 9_000);
 
   const task = await service.createTask({ repoId: preflight.repoId, title: "Gate still applies", checkCommand: "" });
   const review = await service.runDeliveryReview(task.id);

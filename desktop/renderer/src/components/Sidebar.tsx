@@ -30,7 +30,7 @@ interface SidebarProps {
   onSelectProject(repoId: string): void;
   onRevealProject(repoId: string): void;
   onRemoveProject(repoId: string): void;
-  onUpdateAcceptCheck(repoId: string, acceptCheck: string): void;
+  onUpdateAcceptCheck(repoId: string, acceptCheck: string, acceptCheckTimeoutMs: number): void;
   onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenCommands(): void;
@@ -119,6 +119,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
   const [editingAcceptCheck, setEditingAcceptCheck] = useState<string | null>(null);
   const [acceptCheckDraft, setAcceptCheckDraft] = useState("");
+  const [acceptCheckTimeoutSeconds, setAcceptCheckTimeoutSeconds] = useState("120");
   const [agentDockPane, setAgentDockPane] = useState<"team" | "usage">("team");
   const [seenReminderIds, setSeenReminderIds] = useState<string[]>(() => loadSeenReminderIds());
   const projectMenuRef = useRef<HTMLDetailsElement>(null);
@@ -264,7 +265,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 aria-label={`Acceptance check for ${project.name}`}
                                 onSubmit={(event) => {
                                   event.preventDefault();
-                                  props.onUpdateAcceptCheck(project.repoId, acceptCheckDraft);
+                                  props.onUpdateAcceptCheck(project.repoId, acceptCheckDraft, Number(acceptCheckTimeoutSeconds) * 1_000);
                                   setEditingAcceptCheck(null);
                                   setOpenProjectMenu(null);
                                 }}
@@ -278,7 +279,20 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                   value={acceptCheckDraft}
                                   onChange={(event) => setAcceptCheckDraft(event.target.value)}
                                 />
-                                <small className="accept-check-hint">Runs in the task worktree when you accept delivery; a non-zero exit or timeout fails Accept. Leave empty to disable.</small>
+                                <label className="accept-check-timeout">
+                                  <span>Timeout</span>
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    max="86400"
+                                    step="1"
+                                    required
+                                    value={acceptCheckTimeoutSeconds}
+                                    onChange={(event) => setAcceptCheckTimeoutSeconds(event.target.value)}
+                                  />
+                                  <span>seconds</span>
+                                </label>
+                                <small className="accept-check-hint">Runs in the task worktree when you accept delivery, with <code>CTX_WORKTREE</code> and <code>CTX_BRANCH</code>. A non-zero exit or timeout fails Accept; leave the command empty to disable.</small>
                                 <div className="accept-check-actions">
                                   <button className="button-primary" type="submit">Save</button>
                                   <button className="button-quiet" type="button" onClick={() => setEditingAcceptCheck(null)}>Cancel</button>
@@ -293,7 +307,11 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 />
                                 <button
                                   type="button"
-                                  onClick={() => { setAcceptCheckDraft(project.acceptCheck); setEditingAcceptCheck(project.repoId); }}
+                                  onClick={() => {
+                                    setAcceptCheckDraft(project.acceptCheck);
+                                    setAcceptCheckTimeoutSeconds(String(project.acceptCheckTimeoutMs / 1_000));
+                                    setEditingAcceptCheck(project.repoId);
+                                  }}
                                 >
                                   <ShieldCheck size={14} />
                                   <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>

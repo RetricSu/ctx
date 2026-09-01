@@ -619,10 +619,16 @@ test("project acceptance check is configured from the sidebar menu and surfaced 
   assert.match(sidebarSource, /ShieldCheck/);
   assert.match(appStyles, /\.project-menu-panel:has\(\.accept-check-form\) \{[^}]*right: -26px;[^}]*width: calc\(var\(--sidebar-width, 258px\) - 24px\);[^}]*min-width: 0;/);
   assert.match(appStyles, /\.accept-check-form \{[^}]*min-width: 0;/);
-  assert.match(appSource, /api\.updateProjectAcceptCheck\(\{ repoId, acceptCheck \}\)/);
+  assert.match(appSource, /api\.updateProjectAcceptCheck\(\{ repoId, acceptCheck, acceptCheckTimeoutMs \}\)/);
   assert.match(appSource, /onUpdateAcceptCheck=\{/);
   assert.match(appSource, /acceptCheck: project\.acceptCheck/);
+  assert.match(appSource, /acceptCheckTimeoutMs: project\.acceptCheckTimeoutMs/);
+  assert.match(sidebarSource, /acceptCheckTimeoutSeconds/);
+  assert.match(sidebarSource, /CTX_WORKTREE/);
+  assert.match(sidebarSource, /CTX_BRANCH/);
   assert.match(workflowRailSource, /DeliveryCheckBlock/);
+  assert.match(workflowRailSource, /Live output/);
+  assert.match(appSource, /api\.onDeliveryCheckEvent/);
   assert.match(workflowRailSource, /Check passed/);
   assert.match(workflowRailSource, /Check failed/);
   assert.match(workflowRailSource, /Runs on Accept/);

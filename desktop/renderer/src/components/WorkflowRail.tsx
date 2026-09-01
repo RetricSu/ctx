@@ -48,6 +48,7 @@ interface AgentControlPanelProps {
   runs: AgentRun[];
   liveSessions: readonly LiveAgentSession[];
   deliveryReview: DeliveryReview | null;
+  liveDeliveryCheck: { command: string; timeoutMs: number; output: string } | null;
   busy: boolean;
   canResolveDelivery: boolean;
   runtimeInventory: RuntimeInventory | null;
@@ -293,6 +294,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           <DeliveryControl
             task={props.task}
             review={props.deliveryReview}
+            liveDeliveryCheck={props.liveDeliveryCheck}
             busy={props.busy}
             canResolve={props.canResolveDelivery}
             onVerifyImpact={props.onVerifyImpact}
@@ -336,6 +338,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
 function DeliveryControl(props: {
   task: TaskRecord;
   review: DeliveryReview | null;
+  liveDeliveryCheck: { command: string; timeoutMs: number; output: string } | null;
   busy: boolean;
   canResolve: boolean;
   onVerifyImpact(claimId: string): void;
@@ -370,7 +373,7 @@ function DeliveryControl(props: {
         </span>
       </header>
       <p className="delivery-control-explainer">Review the summary, then accept to mark the task complete and release the Agent session.</p>
-      <DeliveryCheckBlock check={props.review.check} busy={props.busy} onRerun={props.onRerun} />
+      <DeliveryCheckBlock check={props.review.check} live={props.liveDeliveryCheck} busy={props.busy} onRerun={props.onRerun} />
       {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
       ) : null}
@@ -401,9 +404,15 @@ function DeliveryControl(props: {
   );
 }
 
-function DeliveryCheckBlock(props: { check: CheckResult; busy: boolean; onRerun(): void }): ReactElement {
+function DeliveryCheckBlock(props: {
+  check: CheckResult;
+  live: { command: string; timeoutMs: number; output: string } | null;
+  busy: boolean;
+  onRerun(): void;
+}): ReactElement {
   const check = props.check;
-  if (!check.command) {
+  const command = props.live?.command ?? check.command;
+  if (!command) {
     return (
       <div className="delivery-check is-none">
         <small>No acceptance check configured. Set one in the project's sidebar menu to gate delivery on it.</small>
@@ -415,35 +424,39 @@ function DeliveryCheckBlock(props: { check: CheckResult; busy: boolean; onRerun(
     );
   }
   if (check.ran === false) {
+    const running = props.live !== null;
     return (
       <div className="delivery-check is-pending">
         <div className="delivery-check-head">
-          <span className="run-status-pill">{props.busy ? "Running check" : "Runs on Accept"}</span>
-          <code title={check.command}>{check.command}</code>
+          <span className="run-status-pill">{running ? "Running check" : "Runs on Accept"}</span>
+          <code title={command}>{command}</code>
+          {running ? <small>{formatCheckTimeout(props.live!.timeoutMs)}</small> : null}
           <button className="button-quiet delivery-check-rerun" type="button" disabled={props.busy} onClick={props.onRerun}>
             <RotateCcw size={12} />
             Re-run
           </button>
         </div>
+        {running ? <LiveCheckOutput output={props.live!.output} /> : null}
       </div>
     );
   }
+  const running = props.live !== null;
   const failed = check.timedOut || check.exitCode !== 0;
-  const label = check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
+  const label = running ? "Running check" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
   const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim();
   const seconds = Math.round(check.durationMs / 100) / 10;
   return (
     <div className="delivery-check">
       <div className="delivery-check-head">
-        <span className={`run-status-pill is-${failed ? "danger" : "success"}`}>{label}</span>
-        <code title={check.command}>{check.command}</code>
-        <small>{seconds}s</small>
+        <span className={`run-status-pill${running ? "" : ` is-${failed ? "danger" : "success"}`}`}>{label}</span>
+        <code title={command}>{command}</code>
+        <small>{running ? formatCheckTimeout(props.live!.timeoutMs) : `${seconds}s`}</small>
         <button className="button-quiet delivery-check-rerun" type="button" disabled={props.busy} onClick={props.onRerun}>
           <RotateCcw size={12} />
           Re-run
         </button>
       </div>
-      {output ? (
+      {running ? <LiveCheckOutput output={props.live!.output} /> : output ? (
         <details className="delivery-check-output">
           <summary>Check output</summary>
           <pre>{output}</pre>
@@ -451,6 +464,25 @@ function DeliveryCheckBlock(props: { check: CheckResult; busy: boolean; onRerun(
       ) : null}
     </div>
   );
+}
+
+function LiveCheckOutput(props: { output: string }): ReactElement {
+  const outputRef = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    const element = outputRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [props.output]);
+  return (
+    <div className="delivery-check-live" role="log" aria-live="polite">
+      <small>Live output</small>
+      <pre ref={outputRef}>{props.output || "Waiting for output…"}</pre>
+    </div>
+  );
+}
+
+function formatCheckTimeout(timeoutMs: number): string {
+  const seconds = timeoutMs / 1_000;
+  return `${seconds}s timeout`;
 }
 
 function RunHistory(props: {

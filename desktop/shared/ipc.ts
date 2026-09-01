@@ -100,6 +100,7 @@ export const DESKTOP_IPC = {
   getLatestDeliveryReview: "ctx-desktop:delivery:latest-review",
   verifyImpactedClaim: "ctx-desktop:delivery:verify-claim",
   acceptDelivery: "ctx-desktop:delivery:accept",
+  deliveryCheckEvent: "ctx-desktop:delivery:check-event",
   getProjectContext: "ctx-desktop:context:get",
   saveProjectClaim: "ctx-desktop:context:save-claim",
   deleteProjectClaim: "ctx-desktop:context:delete-claim",
@@ -368,6 +369,7 @@ export interface DesktopApi {
   getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null>;
   verifyImpactedClaim(input: VerifyImpactedClaimInput): Promise<DeliveryReview>;
   acceptDelivery(taskId: string): Promise<DeliveryReceipt>;
+  onDeliveryCheckEvent(listener: (event: DeliveryCheckEvent) => void): () => void;
   getProjectContext(repoId: string): Promise<ProjectContextSnapshot>;
   saveProjectClaim(input: SaveProjectClaimInput): Promise<ProjectContextSnapshot>;
   deleteProjectClaim(input: DeleteProjectClaimInput): Promise<ProjectContextSnapshot>;
@@ -533,11 +535,14 @@ export interface SavedProject extends ProjectPreflight {
   kind: ProjectKind;
   /** Project-level acceptance check command; empty string means none. */
   acceptCheck: string;
+  /** Maximum runtime for the acceptance check. */
+  acceptCheckTimeoutMs: number;
 }
 
 export interface UpdateProjectAcceptCheckInput {
   repoId: string;
   acceptCheck: string;
+  acceptCheckTimeoutMs: number;
 }
 
 export interface TaskConversationState {
@@ -1143,6 +1148,10 @@ export interface CheckResult {
   /** False until Accept delivery runs the command. Missing means a stored already-run result. */
   ran?: boolean;
 }
+
+export type DeliveryCheckEvent =
+  | { taskId: string; kind: "started"; command: string; timeoutMs: number }
+  | { taskId: string; kind: "output"; stream: "stdout" | "stderr"; text: string };
 
 export interface ChangedFileSummary {
   path: string;
