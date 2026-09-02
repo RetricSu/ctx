@@ -1,6 +1,8 @@
 :root {
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --main-content-gutter: 26px;
+  --conversation-copy-measure: 100ch;
 
   --surface-main: #ffffff;
   --surface-sidebar: #fcfcfc;
