@@ -721,7 +721,7 @@ button.project-row {
 .agent-dock > summary {
   display: grid;
   min-height: 44px;
-  grid-template-columns: 31px minmax(0, 1fr) 16px;
+  grid-template-columns: minmax(0, 1fr) 16px;
   align-items: center;
   gap: 8px;
   border-radius: 10px;
@@ -733,7 +733,6 @@ button.project-row {
 .agent-dock > summary::-webkit-details-marker { display: none; }
 .agent-dock > summary:hover,
 .agent-dock[open] > summary { background: var(--surface-hover); }
-.agent-dock-avatar { display: inline-grid; width: 29px; height: 29px; place-items: center; border-radius: 9px; background: var(--surface-subtle); color: var(--text-secondary); }
 .agent-dock-panel {
   position: absolute;
   z-index: 60;
@@ -756,10 +755,50 @@ button.project-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 0 2px 2px;
 }
 
 .agent-dock-heading strong { font-size: 13px; font-weight: 650; }
+
+.agent-default-select {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 2px 1px;
+  border-radius: 8px;
+  padding: 0 6px 0 8px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.agent-default-select:focus-within {
+  box-shadow: 0 0 0 2px rgba(91, 110, 225, 0.08);
+}
+
+.agent-default-select span {
+  flex: 0 0 auto;
+}
+
+.agent-default-select select {
+  min-width: 0;
+  max-width: 145px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-align: right;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.agent-default-select select:hover:not(:disabled) {
+  color: var(--text-primary);
+}
 
 .agent-dock-manage {
   min-height: 28px;
@@ -784,53 +823,25 @@ button.project-row {
 }
 
 .agent-dock-entry {
-  display: grid;
-  grid-template-columns: minmax(0,1fr) auto;
-  align-items: center;
-  gap: 4px;
-}
-
-.agent-dock-entry > button { border: 0; background: transparent; cursor: pointer; }
-.agent-dock-entry > button:first-child {
-  display: grid;
+  display: flex;
+  width: 100%;
   min-height: 40px;
-  grid-template-columns: 30px minmax(0,1fr);
   align-items: center;
-  gap: 9px;
   border-radius: 9px;
   padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
   text-align: left;
+  cursor: pointer;
 }
 
-.agent-dock-entry > button:first-child:hover { background: var(--surface-hover); }
-.agent-dock-entry i { display: grid; width: 27px; height: 27px; place-items: center; border-radius: 8px; background: var(--surface-subtle); color: var(--text-secondary); font-style: normal; }
-.agent-dock-entry span { display: grid; min-width: 0; }
-.agent-dock-entry strong { font-size: 12px; font-weight: 560; }
-.agent-dock-entry small { overflow: hidden; color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-
-.agent-default-action {
-  display: inline-flex;
-  min-height: 28px;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  border-radius: var(--radius-xs);
-  padding: 0 8px;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 560;
-  white-space: nowrap;
-}
-
-.agent-default-action:hover {
+.agent-dock-entry:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
 
-.agent-default-action.is-default {
-  background: var(--surface-subtle);
-  color: var(--text-secondary);
-}
+.agent-dock-entry strong { overflow: hidden; font-size: 12px; font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
 
 .agent-dock-tools {
   display: grid;
