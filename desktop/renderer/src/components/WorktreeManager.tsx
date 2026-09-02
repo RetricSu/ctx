@@ -111,7 +111,6 @@ export function WorktreeManager(props: WorktreeManagerProps): ReactElement {
                 : "Every extra worktree is still in use."
             : "Loading worktrees…"}
         </p>
-        <small className="worktree-history-note">Removing a worktree does not delete its task or chat history.</small>
         {error ? <p className="worktree-error">{error}</p> : null}
         {snapshot && snapshot.removableCount > 0 ? (
           <div className="worktree-toolbar">
