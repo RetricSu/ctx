@@ -516,7 +516,7 @@ test("TaskRunService leaves a permission request pending when OpenCode rejects t
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Rejected permission reply", checkCommand: "" });
   const fake = new FakeOpenCodeRun();
   fake.permissionResult = false;
-  const runEvents: unknown[] = [];
+  const runEvents: TaskRunEvent[] = [];
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
   runService.subscribe((event) => runEvents.push(event));
 
@@ -532,6 +532,7 @@ test("TaskRunService leaves a permission request pending when OpenCode rejects t
     },
   });
   await waitForStatus(projectService, task.id, "needs_permission");
+  await waitForCondition(() => runEvents.some((event) => event.kind === "permission" && event.request.requestId === "permission-rejected"));
   const eventCount = runEvents.length;
 
   assert.equal(await runService.respondPermission({
