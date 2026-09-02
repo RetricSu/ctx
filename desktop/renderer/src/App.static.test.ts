@@ -165,6 +165,11 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(workflowRailSource, /aria-expanded=\{actionForm === "side"\}/);
   assert.match(workflowRailSource, /\{actionForm === "side" \? actionConfiguration : null\}/);
   assert.match(workflowRailSource, /aria-label=\{`Run \$\{activeWorkflow\.name\} playbook`\}/);
+  assert.doesNotMatch(workflowRailSource, /<header><strong>Agent actions<\/strong><\/header>/);
+  assert.match(appStyles, /\.agent-control-actions \{[^}]*gap: 0;/);
+  assert.match(appStyles, /\.agent-action-option \+ \.agent-action-option \{[^}]*border-top: 1px solid var\(--border-subtle\);/);
+  assert.match(appStyles, /\.agent-action \{[\s\S]*?border: 0;[\s\S]*?background: transparent;/);
+  assert.match(appStyles, /\.agent-action-icon \{[\s\S]*?width: 24px;[\s\S]*?height: 24px;[\s\S]*?place-items: center;/);
   assert.doesNotMatch(workflowRailSource, /Agent to involve/);
   assert.doesNotMatch(workflowRailSource, /Choose an action, then set the Agent and model|This task is complete\. Start a new task|Optional playbook|Runs a repeatable sequence/);
   assert.match(appSource, /api\.startSideChat/);
@@ -235,6 +240,7 @@ test("protected linear playbooks expose snapshots, run controls, retries, and hu
   assert.match(workflowRailSource, /Stop run/);
   assert.match(workflowRailSource, /run-stop-button/);
   assert.match(appStyles, /\.run-inspector-actions \.run-stop-button \{[^}]*width: 100%;/);
+  assert.match(appStyles, /\.run-inspector-actions \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(workflowRailSource, /Accept delivery/);
   assert.match(appSource, /api\.startWorkflow/);
   assert.match(appSource, /api\.respondWorkflowGate/);
@@ -256,6 +262,20 @@ test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(appSource, /task.status === "accepted" \|\| task.status === "abandoned"\) && event.status !== "accepted"/);
   assert.match(workflowRailSource, /terminalTask=\{\["accepted", "abandoned"\]\.includes\(props.task.status\)\}/);
   assert.match(conversationSource, /export function isTransportFailure/);
+
+  const runHistoryStart = workflowRailSource.indexOf("function RunHistory");
+  const runHistoryEnd = workflowRailSource.indexOf("function runSectionHeading", runHistoryStart);
+  assert.ok(runHistoryStart >= 0 && runHistoryEnd > runHistoryStart, "RunHistory should remain a distinct section");
+  assert.doesNotMatch(workflowRailSource.slice(runHistoryStart, runHistoryEnd), /AbandonTaskControl|onAbandon/);
+  const deliveryControlStart = workflowRailSource.indexOf("function DeliveryControl");
+  const deliveryControlEnd = workflowRailSource.indexOf("function DeliveryCheckRecord", deliveryControlStart);
+  assert.ok(deliveryControlStart >= 0 && deliveryControlEnd > deliveryControlStart, "DeliveryControl should remain a distinct section");
+  assert.doesNotMatch(workflowRailSource.slice(deliveryControlStart, deliveryControlEnd), /AbandonTaskControl|onAbandon/);
+  assert.match(workflowRailSource, /const showLeaveTask = canAbandonTask\(props\.task\.status\);/);
+  assert.match(appStyles, /\.agent-control-finish \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(appStyles, /\.abandon-control \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\) auto;/);
+  assert.doesNotMatch(workflowRailSource, /agent-control-heading/);
+  assert.match(appStyles, /\.agent-control-panel > \.agent-control-section:first-child/);
 });
 
 test("new project language uses Context rather than project memory", () => {
