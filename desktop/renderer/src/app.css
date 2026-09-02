@@ -886,8 +886,8 @@ button.project-row {
   display: grid;
   min-width: 0;
   gap: 14px;
-  max-height: min(470px, calc(100vh - 220px));
-  overflow: auto;
+  max-height: none;
+  overflow: visible;
   padding: 2px 2px 4px;
 }
 
