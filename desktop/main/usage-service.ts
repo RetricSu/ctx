@@ -1,5 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -19,9 +20,13 @@ const execFileAsync = promisify(execFile);
 const CODEX_USAGE_ENDPOINT = "https://chatgpt.com/backend-api/wham/usage";
 const CLAUDE_USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
 const GROK_USAGE_ENDPOINT = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
+const GROK_OAUTH_TOKEN_ENDPOINT = "https://auth.x.ai/oauth2/token";
+const GROK_OAUTH_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828";
+const GROK_TOKEN_REFRESH_SKEW_SECONDS = 300;
 const KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages";
 const OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/zen/go/v1/usage";
 const CONFIGURABLE_USAGE_PROVIDERS = new Set<UsageProviderId>(["grok", "kimi", "deepseek", "opencode"]);
+const GROK_TOKEN_KEYS = ["key", "access_token", "accessToken", "token"];
 
 interface UsageServiceOptions {
   homeDir?: string;
@@ -61,6 +66,43 @@ interface PendingRpcRequest {
   timeout: NodeJS.Timeout;
 }
 
+interface UsageRequestOptions {
+  method?: "GET" | "POST";
+  body?: string;
+}
+
+interface GrokAuthFile {
+  filePath: string;
+  document: Record<string, unknown>;
+  entryPath: string[];
+  entry: Record<string, unknown>;
+  tokenKey: string;
+  clientId: string;
+  principalType: string | null;
+  principalId: string | null;
+  refreshable: boolean;
+}
+
+interface LocatedGrokAuthEntry {
+  path: string[];
+  entry: Record<string, unknown>;
+  tokenKey: string;
+}
+
+interface GrokCredential {
+  token: string;
+  refreshToken: string | null;
+  expiresAt: number | null;
+  authFile: GrokAuthFile | null;
+}
+
+interface GrokTokenResponse {
+  access_token?: unknown;
+  refresh_token?: unknown;
+  expires_in?: unknown;
+  expires_at?: unknown;
+}
+
 class UsageReadError extends Error {
   constructor(
     readonly kind: UsageProviderStatus,
@@ -93,6 +135,7 @@ export class UsageService {
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly now: () => Date;
+  private grokRefreshPromise: Promise<GrokCredential | null> | null = null;
 
   constructor(options: UsageServiceOptions = {}) {
     this.homeDir = options.homeDir ?? os.homedir();
@@ -206,20 +249,36 @@ export class UsageService {
   }
 
   private async readGrok(): Promise<UsageProviderSnapshot> {
-    const token = await this.readGrokToken();
-    if (!token) {
+    const credential = await this.readGrokCredential();
+    if (!credential) {
       return this.noCredentials(PROVIDERS.grok, "Paste a Grok token, or sign in with Grok CLI.");
     }
     try {
-      const value = await this.fetchJson(GROK_USAGE_ENDPOINT, {
-        Authorization: "Bearer " + token,
-      });
+      const value = await this.fetchGrokUsage(credential.token);
       const parsed = normalizeGrokUsage(value, this.timestamp());
       if (parsed.status !== "ready") {
         return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", false);
       }
       return parsed;
     } catch (error) {
+      if (errorStatus(error) === "auth-expired") {
+        const authCredential = credential.authFile ? credential : await this.readGrokAuthCredential();
+        const refreshed = authCredential?.authFile?.refreshable && authCredential.refreshToken
+          ? await this.refreshGrokCredential(authCredential)
+          : authCredential;
+        if (refreshed && refreshed.token !== credential.token) {
+          try {
+            const value = await this.fetchGrokUsage(refreshed.token);
+            const parsed = normalizeGrokUsage(value, this.timestamp());
+            if (parsed.status !== "ready") {
+              return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", false);
+            }
+            return parsed;
+          } catch (retryError) {
+            return this.errorSnapshot(PROVIDERS.grok, retryError, "Grok usage is unavailable.", false);
+          }
+        }
+      }
       return this.errorSnapshot(PROVIDERS.grok, error, "Grok usage is unavailable.");
     }
   }
@@ -287,15 +346,148 @@ export class UsageService {
     }
   }
 
-  private async readGrokToken(): Promise<string | null> {
+  private async readGrokCredential(): Promise<GrokCredential | null> {
     const configured = this.configuredSecrets.grok ?? this.grokApiKey;
-    if (configured) return configured;
-    return this.readTokenFile(path.join(this.homeDir, ".grok", "auth.json"), [
-      "key",
-      "access_token",
-      "accessToken",
-      "token",
-    ]);
+    const configuredCredential = configured ? {
+      token: configured,
+      refreshToken: null,
+      expiresAt: grokCredentialExpiry({}, configured),
+      authFile: null,
+    } : null;
+    const configuredExpiry = configuredCredential?.expiresAt ?? null;
+    const now = Math.floor(this.now().getTime() / 1_000);
+    if (configuredCredential && (configuredExpiry === null || configuredExpiry > now + GROK_TOKEN_REFRESH_SKEW_SECONDS)) {
+      return configuredCredential;
+    }
+
+    const credential = await this.readGrokAuthCredential();
+    if (credential) {
+      const refreshed = await this.refreshGrokCredentialIfNeeded(credential);
+      if (refreshed) return refreshed;
+      const expired = credential.expiresAt !== null && credential.expiresAt <= now;
+      if (!configuredCredential || !expired) return credential;
+    }
+    return configuredCredential;
+  }
+
+  private async readGrokAuthCredential(): Promise<GrokCredential | null> {
+    const authFile = await this.readGrokAuthFile();
+    if (!authFile) return null;
+    const token = stringByKeys(authFile.entry, GROK_TOKEN_KEYS) ?? "";
+    if (!token) return null;
+    return {
+      token,
+      refreshToken: stringByKeys(authFile.entry, ["refresh_token", "refreshToken"]),
+      expiresAt: grokCredentialExpiry(authFile.entry, token),
+      authFile,
+    };
+  }
+
+  private async readGrokAuthFile(): Promise<GrokAuthFile | null> {
+    const filePath = path.join(this.homeDir, ".grok", "auth.json");
+    const document = await readJsonRecord(filePath);
+    const located = findGrokAuthEntry(document);
+    if (!document || !located) return null;
+    const issuer = stringByKeys(located.entry, ["oidc_issuer", "oidcIssuer", "issuer"]);
+    const authMode = stringByKeys(located.entry, ["auth_mode", "authMode"])?.toLowerCase();
+    return {
+      filePath,
+      document,
+      entryPath: located.path,
+      entry: located.entry,
+      tokenKey: located.tokenKey,
+      clientId: stringByKeys(located.entry, ["oidc_client_id", "oidcClientId", "client_id", "clientId"])
+        ?? grokClientIdFromScope(located.path)
+        ?? GROK_OAUTH_CLIENT_ID,
+      principalType: stringByKeys(located.entry, ["principal_type", "principalType"]),
+      principalId: stringByKeys(located.entry, ["principal_id", "principalId"]),
+      refreshable: Boolean(stringByKeys(located.entry, ["refresh_token", "refreshToken"]))
+        && (!issuer || isXaiIssuer(issuer))
+        && authMode !== "api_key",
+    };
+  }
+
+  private async refreshGrokCredentialIfNeeded(credential: GrokCredential): Promise<GrokCredential | null> {
+    const authFile = credential.authFile;
+    if (!authFile?.refreshable || !credential.refreshToken || credential.expiresAt === null) return credential;
+    const now = Math.floor(this.now().getTime() / 1_000);
+    if (credential.expiresAt > now + GROK_TOKEN_REFRESH_SKEW_SECONDS) return credential;
+    return this.refreshGrokCredential(credential);
+  }
+
+  private refreshGrokCredential(credential: GrokCredential): Promise<GrokCredential | null> {
+    if (this.grokRefreshPromise) return this.grokRefreshPromise;
+    const promise = this.performGrokCredentialRefresh(credential);
+    this.grokRefreshPromise = promise;
+    void promise.then(
+      () => {
+        if (this.grokRefreshPromise === promise) this.grokRefreshPromise = null;
+      },
+      () => {
+        if (this.grokRefreshPromise === promise) this.grokRefreshPromise = null;
+      },
+    );
+    return promise;
+  }
+
+  private async performGrokCredentialRefresh(credential: GrokCredential): Promise<GrokCredential | null> {
+    const authFile = credential.authFile;
+    const refreshToken = credential.refreshToken;
+    if (!authFile?.refreshable || !refreshToken) return null;
+    try {
+      const params = new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+        client_id: authFile.clientId,
+      });
+      if (authFile.principalType) params.set("principal_type", authFile.principalType);
+      if (authFile.principalId) params.set("principal_id", authFile.principalId);
+      const value = await this.fetchJson(GROK_OAUTH_TOKEN_ENDPOINT, {
+        "Content-Type": "application/x-www-form-urlencoded",
+      }, {
+        method: "POST",
+        body: params.toString(),
+      });
+      const responseRecord = isRecord(value) ? value : {};
+      const response = responseRecord as GrokTokenResponse;
+      const token = typeof response.access_token === "string" ? response.access_token.trim() : "";
+      if (!token) return null;
+      const nextRefreshToken = typeof response.refresh_token === "string" && response.refresh_token.trim()
+        ? response.refresh_token.trim()
+        : refreshToken;
+      const expiresIn = parseFiniteNumber(response.expires_in);
+      const expiresAt = epochSeconds(valueAtKeys(responseRecord, ["expires_at", "expiresAt"]))
+        ?? (expiresIn !== null && expiresIn >= 0
+          ? Math.floor(this.now().getTime() / 1_000) + Math.floor(expiresIn)
+          : credential.expiresAt);
+      const updatedEntry: Record<string, unknown> = {
+        ...authFile.entry,
+        [authFile.tokenKey]: token,
+        refresh_token: nextRefreshToken,
+        ...(expiresAt === null ? {} : { expires_at: new Date(expiresAt * 1_000).toISOString() }),
+      };
+      const updatedDocument = replaceRecordAtPath(authFile.document, authFile.entryPath, updatedEntry);
+      await writeJsonAtomically(authFile.filePath, updatedDocument);
+      return {
+        token,
+        refreshToken: nextRefreshToken,
+        expiresAt,
+        authFile: {
+          ...authFile,
+          document: updatedDocument,
+          entry: updatedEntry,
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchGrokUsage(token: string): Promise<unknown> {
+    return this.fetchJson(GROK_USAGE_ENDPOINT, {
+      Authorization: "Bearer " + token,
+      "X-XAI-Token-Auth": "xai-grok-cli",
+    });
   }
 
   private async readOpenCodeGoToken(): Promise<string | null> {
@@ -356,11 +548,13 @@ export class UsageService {
     return findStringByKeys(await readJsonRecord(filePath), keys);
   }
 
-  private async fetchJson(url: string, headers: Record<string, string>): Promise<unknown> {
+  private async fetchJson(url: string, headers: Record<string, string>, options: UsageRequestOptions = {}): Promise<unknown> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     try {
       const response = await this.fetchImpl(url, {
+        ...(options.method ? { method: options.method } : {}),
+        ...(options.body === undefined ? {} : { body: options.body }),
         headers: {
           Accept: "application/json",
           ...headers,
@@ -868,6 +1062,72 @@ async function readJsonRecord(filePath: string): Promise<Record<string, unknown>
   } catch {
     return null;
   }
+}
+
+async function writeJsonAtomically(filePath: string, value: Record<string, unknown>): Promise<void> {
+  const temporary = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    await writeFile(temporary, JSON.stringify(value), { encoding: "utf8", mode: 0o600 });
+    await rename(temporary, filePath);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+function findGrokAuthEntry(value: unknown, path: string[] = []): LocatedGrokAuthEntry | null {
+  if (!isRecord(value)) return null;
+  const tokenKey = GROK_TOKEN_KEYS.find((key) => typeof value[key] === "string" && value[key].trim());
+  if (tokenKey) return { path, entry: value, tokenKey };
+  for (const [key, child] of Object.entries(value)) {
+    const found = findGrokAuthEntry(child, [...path, key]);
+    if (found) return found;
+  }
+  return null;
+}
+
+function grokCredentialExpiry(entry: Record<string, unknown>, token: string): number | null {
+  return epochSeconds(valueAtKeys(entry, ["expires_at", "expiresAt", "expires", "expired"]))
+    ?? jwtExpirySeconds(token);
+}
+
+function jwtExpirySeconds(token: string): number | null {
+  const payload = token.split(".")[1];
+  if (!payload) return null;
+  try {
+    const value = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as unknown;
+    return isRecord(value) ? parseFiniteNumber(value.exp) : null;
+  } catch {
+    return null;
+  }
+}
+
+function grokClientIdFromScope(path: string[]): string | null {
+  const scope = [...path].reverse().find((part) => part.includes("::"));
+  if (!scope) return null;
+  const separator = scope.lastIndexOf("::");
+  const clientId = scope.slice(separator + 2).trim();
+  return clientId && clientId !== "api_key" ? clientId : null;
+}
+
+function isXaiIssuer(value: string): boolean {
+  return value.replace(/\/+$/, "") === "https://auth.x.ai";
+}
+
+function replaceRecordAtPath(
+  root: Record<string, unknown>,
+  path: string[],
+  replacement: Record<string, unknown>,
+  index = 0,
+): Record<string, unknown> {
+  const key = path[index];
+  if (key === undefined) return replacement;
+  const child = root[key];
+  if (!isRecord(child)) return root;
+  return {
+    ...root,
+    [key]: replaceRecordAtPath(child, path, replacement, index + 1),
+  };
 }
 
 function normalizeNamedWindows(value: unknown, names: Array<[string, string]>): UsageWindow[] {
