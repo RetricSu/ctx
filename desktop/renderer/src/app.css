@@ -1913,7 +1913,7 @@ button.project-row {
 
 .agent-control-actions {
   display: grid;
-  gap: 6px;
+  gap: 0;
 }
 
 .agent-action-option {
@@ -1922,27 +1922,26 @@ button.project-row {
 }
 
 .agent-action-option + .agent-action-option {
-  border-top: 0;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .agent-action {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
-  min-height: 52px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  padding: 9px 10px;
-  background: var(--surface-main);
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 8px 2px;
+  background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
 }
 
 .agent-action:hover:not(:disabled) {
-  border-color: var(--border-strong);
   background: var(--surface-subtle);
 }
 
@@ -1957,11 +1956,9 @@ button.project-row {
 
 .agent-action-icon {
   display: inline-grid;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   place-items: center;
-  border-radius: 8px;
-  background: var(--surface-subtle);
 }
 
 .agent-action-icon.is-consult,
@@ -1998,8 +1995,6 @@ button.project-row {
 }
 
 .agent-action.is-selected {
-  border-color: var(--focus);
-  border-radius: 10px 10px 0 0;
   background: var(--surface-subtle);
 }
 
@@ -2011,12 +2006,8 @@ button.project-row {
 .agent-action-form {
   display: grid;
   gap: 10px;
-  margin: -6px 0 2px;
-  border: 1px solid var(--border-subtle);
-  border-top: 0;
-  border-radius: 0 0 10px 10px;
-  padding: 8px 10px 10px 48px;
-  background: var(--surface-subtle);
+  margin: 0 2px 8px 32px;
+  padding: 2px 0 4px;
 }
 
 .agent-action-config-grid {
@@ -5765,7 +5756,6 @@ button.home-warning:hover {
 @media (max-width: 460px) {
   .agent-action-form {
     margin-left: 0;
-    padding-left: 10px;
   }
 
   .agent-action-config-grid {

@@ -165,6 +165,11 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(workflowRailSource, /aria-expanded=\{actionForm === "side"\}/);
   assert.match(workflowRailSource, /\{actionForm === "side" \? actionConfiguration : null\}/);
   assert.match(workflowRailSource, /aria-label=\{`Run \$\{activeWorkflow\.name\} playbook`\}/);
+  assert.doesNotMatch(workflowRailSource, /<header><strong>Agent actions<\/strong><\/header>/);
+  assert.match(appStyles, /\.agent-control-actions \{[^}]*gap: 0;/);
+  assert.match(appStyles, /\.agent-action-option \+ \.agent-action-option \{[^}]*border-top: 1px solid var\(--border-subtle\);/);
+  assert.match(appStyles, /\.agent-action \{[\s\S]*?border: 0;[\s\S]*?background: transparent;/);
+  assert.match(appStyles, /\.agent-action-icon \{[\s\S]*?width: 24px;[\s\S]*?height: 24px;[\s\S]*?place-items: center;/);
   assert.doesNotMatch(workflowRailSource, /Agent to involve/);
   assert.doesNotMatch(workflowRailSource, /Choose an action, then set the Agent and model|This task is complete\. Start a new task|Optional playbook|Runs a repeatable sequence/);
   assert.match(appSource, /api\.startSideChat/);

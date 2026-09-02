@@ -211,7 +211,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       <section className="agent-control-panel" aria-label="Agent controls">
         {mainInactive ? (
           <section className="agent-control-section">
-            <header><strong>Agent actions</strong></header>
             {availableAgents.length > 0 && actionAgent ? (
               <>
                 <div className="agent-control-actions">
