@@ -155,16 +155,19 @@ pnpm install && ./scripts/accept-check-fast.sh && ./scripts/accept-and-merge-mas
 ```
 
 The fast gate runs the repository checks, the desktop typecheck, and the
-desktop tests except for `project-service.test.ts` and `run-service.test.ts`.
-Those two suites create real Git repositories and worktrees and are the main
-slow path, so run the full release gate before publishing:
+default `pnpm run test:desktop` suite. It excludes
+`project-service.test.ts` and `run-service.test.ts`, which create real Git
+repositories and worktrees and are the main slow path. The complete desktop
+suite is available as `pnpm run test:desktop:full`; run the full release gate
+before publishing. The existing `pnpm run check:desktop` command also keeps
+the full suite and adds the Desktop build:
 
 ```bash
 pnpm install && ./scripts/pre-release-check.sh
 ```
 
-The release gate runs the complete `test:desktop` suite and does not merge or
-push. The Agent must commit the task changes before the acceptance command
+The release gate runs the complete `test:desktop:full` suite and does not merge
+or push. The Agent must commit the task changes before the acceptance command
 runs. `accept-and-merge-master.sh` only verifies that the task worktree is
 clean, the primary checkout is clean and on `master`, and merges the task
 branch with `--no-ff`. It does not create commits, push, or remove the

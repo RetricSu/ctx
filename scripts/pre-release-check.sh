@@ -7,5 +7,5 @@ set -euo pipefail
 print "Running full pre-release checks"
 pnpm run check
 pnpm run typecheck:desktop
-pnpm run test:desktop
+pnpm run test:desktop:full
 print "Full pre-release checks passed."
