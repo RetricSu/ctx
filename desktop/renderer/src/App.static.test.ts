@@ -193,7 +193,23 @@ test("side chat launch and transfer keep the main conversation responsive", () =
   assert.match(appSource, /if \(isSideEvent\) startTransition\(append\)/);
   assert.match(appSource, /if \(event\.agentRun\.lane === "side"\) return/);
   assert.match(appSource, /const TaskThread = memo\(/);
-  assert.match(appStyles, /\.side-chat-drawer \{[^}]*position: absolute;[^}]*contain: layout paint;/);
+  assert.match(appStyles, /\.workspace-body \{[^}]*display: flex;/);
+  assert.match(appStyles, /\.side-chat-drawer \{[^}]*position: relative;[^}]*flex: 0 0 clamp\(340px, 30vw, 460px\);/);
+  assert.doesNotMatch(appStyles, /\.side-chat-drawer \{[^}]*position: absolute;/);
+});
+
+test("side chat transfer shows progress in the main conversation instead of a toast", () => {
+  assert.match(appSource, /const \[sideChatTransfer, setSideChatTransfer\]/);
+  assert.match(appSource, /phase: "summarizing"/);
+  assert.match(appSource, /phase: "sending"/);
+  assert.match(appSource, /sideChatTransfer=\{sideChatTransfer\?\.taskId === selectedTask\.id \? sideChatTransfer : null\}/);
+  assert.match(appSource, /Summarizing the side chat for the main Agent…/);
+  assert.match(appSource, /Sending the side chat summary to the main Agent…/);
+  assert.doesNotMatch(appSource, /setNotice\("Preparing the side chat summary…"\)/);
+  assert.doesNotMatch(appSource, /setNotice\("Sending the side chat summary to the main Agent…"\)/);
+  assert.match(conversationSource, /loading\?: boolean/);
+  assert.match(conversationSource, /className="run-status-spin"/);
+  assert.match(appStyles, /\.runtime-switch-notice\.is-loading/);
 });
 
 test("a handoff task shows the compact deliverables in its first message", () => {
@@ -342,6 +358,15 @@ test("message and composer image thumbnails open the shared accessible preview",
   assert.match(appSource, /optimisticInitialAttachments/);
 });
 
+test("agent-shared images render inline in the task thread with a caption", () => {
+  assert.match(appSource, /event\.kind === "image"/);
+  assert.match(appSource, /<AgentSharedImage attachment=\{event\.attachment\} caption=\{event\.caption\} \/>/);
+  assert.match(appSource, /function AgentSharedImage/);
+  assert.match(appSource, /function useImageAttachmentUrl/);
+  assert.match(appStyles, /\.agent-image-frame/);
+  assert.match(appStyles, /\.agent-image-caption/);
+});
+
 test("task title is read-only in the titlebar and can be renamed from its Codex-style menu", () => {
   assert.match(appSource, /<TaskTitleMenu/);
   assert.match(appSource, /<Ellipsis size=\{16\}/);
@@ -414,13 +439,28 @@ test("stop buttons follow live sessions instead of persisted idle or checking st
   );
 });
 
-test("question cards, queued send-now, and first-message attachments are part of the conversation", () => {
+test("question cards, queued follow-up strip, and first-message attachments are part of the conversation", () => {
   assert.match(appSource, /api\.respondTaskQuestion/);
   assert.match(appSource, /<QuestionPrompt/);
-  assert.match(appSource, /Send now/);
   assert.match(appSource, /source === "initial"/);
   assert.match(appSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>/);
   assert.match(conversationSource, /Agent has a question/);
+});
+
+test("queued follow-ups swap the composer context bar for a Codex-style strip with steer, discard, and edit", () => {
+  assert.match(appSource, /event\.status === "queued"[\s\S]{0,120}messageId: item\.event\.messageId/);
+  assert.match(appSource, /queuedFollowups=\{composerMode === "follow-up"/);
+  assert.match(appSource, /message: "", messageId, interrupt: true/);
+  assert.match(appSource, /message: "", messageId, discard: true/);
+  assert.match(appSource, /setComposerValue\(\(current\) => current\.trim\(\) \? `\$\{current\.trimEnd\(\)\}\\n\\n\$\{queued\.message\}` : queued\.message\)/);
+  assert.match(composerSource, /props\.queuedFollowups\.length > 0/);
+  assert.match(composerSource, /composer-queued/);
+  assert.match(composerSource, /Steer/);
+  assert.match(composerSource, /Edit message/);
+  assert.match(composerSource, /Trash2/);
+  assert.match(appStyles, /\.composer-queued-row/);
+  assert.match(appStyles, /\.composer-queued-menu-list/);
+  assert.doesNotMatch(appSource, /Send now/);
 });
 
 test("restart-mode typed messages go through sendTaskFollowup, not runTask", () => {

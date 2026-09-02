@@ -253,6 +253,14 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
   if (record.kind === "task-renamed" && typeof payload.title === "string") {
     return { ...base, kind: "task-renamed", title: payload.title };
   }
+  if (record.kind === "image" && isImageAttachment(payload.attachment)) {
+    return {
+      ...base,
+      kind: "image",
+      attachment: payload.attachment,
+      caption: typeof payload.caption === "string" && payload.caption.trim() ? payload.caption : null,
+    };
+  }
   if (record.kind === "text" && typeof payload.sessionId === "string" && typeof payload.text === "string") {
     return { ...base, kind: "text", sessionId: payload.sessionId, text: payload.text };
   }
@@ -338,14 +346,16 @@ function sameLocalAttachments(
 }
 
 function isImageAttachments(value: unknown): value is ImageAttachmentMetadata[] {
-  return Array.isArray(value) && value.every((entry) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-    const attachment = entry as Record<string, unknown>;
-    return typeof attachment.name === "string"
-      && typeof attachment.mimeType === "string"
-      && typeof attachment.size === "number"
-      && (attachment.storageId === undefined || typeof attachment.storageId === "string");
-  });
+  return Array.isArray(value) && value.every((entry) => isImageAttachment(entry));
+}
+
+function isImageAttachment(value: unknown): value is ImageAttachmentMetadata {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const attachment = value as Record<string, unknown>;
+  return typeof attachment.name === "string"
+    && typeof attachment.mimeType === "string"
+    && typeof attachment.size === "number"
+    && (attachment.storageId === undefined || typeof attachment.storageId === "string");
 }
 
 function isPermissionRequest(value: unknown): value is TaskPermissionRequest {

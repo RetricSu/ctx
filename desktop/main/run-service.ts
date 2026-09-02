@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
+import { readFile, realpath, stat } from "node:fs/promises";
+import path from "node:path";
 import {
   runtimeTargetKey,
   type AgentRuntimeEvent,
@@ -12,7 +14,8 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { renameTaskTool } from "./agent-tool-commands.js";
+import { renameTaskTool, showImageTool, type ShowImageInput } from "./agent-tool-commands.js";
+import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import type {
   AgentRun,
   AgentStepDefinition,
@@ -24,6 +27,7 @@ import type {
   HandoffFinding,
   ImageAttachmentInput,
   ImageAttachmentMetadata,
+  ImageAttachmentMimeType,
   LiveAgentSession,
   LiveSessionSnapshot,
   ProvisionalDecision,
@@ -629,6 +633,14 @@ export class TaskRunService {
       if (!sent) throw new Error("The queued follow-up could not be sent as an interruption.");
       return;
     }
+    if (input.discard) {
+      const active = this.requireActive(input.taskId);
+      if (!input.messageId) throw new Error("A discarded follow-up must identify a queued message.");
+      if (message || attachments.length) throw new Error("A discarded follow-up cannot replace the queued message content.");
+      const discarded = await this.discardPendingFollowup(active, input.messageId);
+      if (!discarded) throw new Error("The queued follow-up could not be discarded.");
+      return;
+    }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
     const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
     const live = this.activeRun(input.taskId);
@@ -1219,6 +1231,24 @@ export class TaskRunService {
     } finally {
       active.sendingFollowup = false;
     }
+  }
+
+  private async discardPendingFollowup(active: ActiveRun, messageId: string): Promise<boolean> {
+    if (!this.isCurrentActive(active)) return false;
+    const index = active.pendingFollowups.findIndex((followup) => followup.id === messageId);
+    if (index < 0) return false;
+    const [followup] = active.pendingFollowups.splice(index, 1);
+    if (!followup) return false;
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "followup",
+      messageId: followup.id,
+      message: followup.message,
+      attachments: await this.attachmentMetadata(followup.attachments),
+      status: "cancelled",
+      source: "followup",
+    });
+    return true;
   }
 
   private async completeWorkflowAgentStage(active: ActiveRun): Promise<void> {
@@ -1950,6 +1980,7 @@ export class TaskRunService {
     };
     const tools = selectTools([
       renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
+      showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
     ], context);
     if (tools.length === 0) return;
     active.toolSession = await openAgentToolSession({ context, tools });
@@ -1974,6 +2005,37 @@ export class TaskRunService {
     const updated = await this.projectService.setTaskTitle(active.taskId, title);
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "task-renamed", title: updated.title });
     return `Renamed to ${updated.title}`;
+  }
+
+  private async executeShowImage(context: ToolContext, input: ShowImageInput): Promise<string> {
+    const active = this.activeRuns.get(context.taskId);
+    if (!active || active.runId !== context.runId || !this.isCurrentActive(active)) {
+      throw new Error("Task is no longer active.");
+    }
+    const task = await this.projectService.getTask(active.taskId);
+    const attachment = await this.storeWorktreeImage(task.worktreePath, input.path);
+    await this.recordAndEmit(active, { taskId: active.taskId, kind: "image", attachment, caption: input.caption });
+    return `Shown in the conversation: ${attachment.name} (${Math.ceil(attachment.size / 1024)} KB)`;
+  }
+
+  private async storeWorktreeImage(worktreePath: string, imagePath: string): Promise<ImageAttachmentMetadata> {
+    if (!path.isAbsolute(imagePath)) throw new Error("show_image path must be absolute.");
+    const realRoot = await realpath(worktreePath);
+    const resolved = await realpath(path.resolve(imagePath)).catch(() => null);
+    if (!resolved || (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep))) {
+      throw new Error("show_image path must be a file inside the task worktree.");
+    }
+    const mimeType = imageMimeTypeForPath(resolved);
+    if (!mimeType) throw new Error("show_image supports PNG, JPEG, WebP, or GIF files.");
+    const info = await stat(resolved);
+    if (!info.isFile()) throw new Error("show_image path is not a file.");
+    if (info.size === 0 || info.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+      throw new Error(`show_image file must be between 1 byte and ${MAX_IMAGE_ATTACHMENT_BYTES} bytes.`);
+    }
+    const data = await readFile(resolved);
+    const [attachment] = await this.eventStore.saveImageAttachments([{ name: path.basename(resolved), mimeType, data }]);
+    if (!attachment) throw new Error("show_image could not store the image.");
+    return attachment;
   }
 
   private async recordAndEmit(active: ActiveRun, event: TaskRunEvent): Promise<void> {
@@ -2116,9 +2178,19 @@ function persistedKind(event: TaskRunEvent): RunEventRecord["kind"] | null {
   return event.kind;
 }
 
+function imageMimeTypeForPath(filePath: string): ImageAttachmentMimeType | null {
+  const extension = path.extname(filePath).toLowerCase();
+  if (extension === ".png") return "image/png";
+  if (extension === ".jpg" || extension === ".jpeg") return "image/jpeg";
+  if (extension === ".webp") return "image/webp";
+  if (extension === ".gif") return "image/gif";
+  return null;
+}
+
 function eventPayload(event: TaskRunEvent): Record<string, unknown> {
   if (event.kind === "status") return { status: event.status, message: event.message };
   if (event.kind === "task-renamed") return { title: event.title };
+  if (event.kind === "image") return { attachment: event.attachment, caption: event.caption };
   if (event.kind === "text") return { sessionId: event.sessionId, text: event.text };
   if (event.kind === "tool") return {
     sessionId: event.sessionId,

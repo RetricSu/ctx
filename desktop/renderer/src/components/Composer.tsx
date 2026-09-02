@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Plus, Shield, ShieldAlert, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, CornerUpLeft, Ellipsis, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
+  ImageAttachmentMetadata,
   RuntimeInventory,
   RuntimeModelCatalog,
   RuntimeTarget,
@@ -41,6 +42,11 @@ interface ComposerProps {
   voiceDisabled?: boolean;
   imageAttachments: ComposerImageAttachment[];
   imageAttachmentsDisabled?: boolean;
+  /** Follow-ups waiting for the Agent to finish the current turn. Shown in place of the context bar. */
+  queuedFollowups: QueuedFollowupPreview[];
+  onSteerQueuedFollowup(messageId: string): void;
+  onDiscardQueuedFollowup(messageId: string): void;
+  onEditQueuedFollowup(messageId: string): void;
   onChange(value: string): void;
   onPasteImages(files: File[]): void;
   onRemoveImageAttachment(id: string): void;
@@ -58,6 +64,12 @@ export interface ComposerImageAttachment {
   id: string;
   name: string;
   previewUrl: string;
+}
+
+export interface QueuedFollowupPreview {
+  messageId: string;
+  message: string;
+  attachments: ImageAttachmentMetadata[];
 }
 
 export function Composer(props: ComposerProps): ReactElement {
@@ -96,11 +108,26 @@ export function Composer(props: ComposerProps): ReactElement {
 
   return (
     <div className="composer-wrap">
-      <div className="composer-context" aria-label="Task context">
-        <span><Folder size={17} />{props.projectName ?? "No project"}</span>
-        <span><Laptop size={17} />Local</span>
-        <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
-      </div>
+      {props.queuedFollowups.length > 0 ? (
+        <div className="composer-queued" aria-label="Queued messages">
+          {props.queuedFollowups.map((queued) => (
+            <QueuedFollowupRow
+              busy={props.busy === true}
+              key={queued.messageId}
+              onDiscard={() => props.onDiscardQueuedFollowup(queued.messageId)}
+              onEdit={() => props.onEditQueuedFollowup(queued.messageId)}
+              onSteer={() => props.onSteerQueuedFollowup(queued.messageId)}
+              queued={queued}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="composer-context" aria-label="Task context">
+          <span><Folder size={17} />{props.projectName ?? "No project"}</span>
+          <span><Laptop size={17} />Local</span>
+          <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
+        </div>
+      )}
       <div className="composer-card">
         {props.runtimeHandoffNotice ? (
           <p className="composer-handoff-notice" role="status">{props.runtimeHandoffNotice}</p>
@@ -246,6 +273,65 @@ export function Composer(props: ComposerProps): ReactElement {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function QueuedFollowupRow(props: {
+  queued: QueuedFollowupPreview;
+  busy: boolean;
+  onSteer(): void;
+  onDiscard(): void;
+  onEdit(): void;
+}): ReactElement {
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  useDismissibleDetails(menuRef);
+  const label = props.queued.message || "Image attachment";
+  return (
+    <div className="composer-queued-row">
+      <span className="composer-queued-icon" aria-hidden="true"><CornerUpLeft size={14} /></span>
+      <span className="composer-queued-text" title={label}>{label}</span>
+      {props.queued.attachments.length > 0 ? (
+        <span className="composer-queued-attachments" title={`${props.queued.attachments.length} image attachment(s)`}>
+          <ImageIcon size={12} />{props.queued.attachments.length}
+        </span>
+      ) : null}
+      <button
+        className="composer-queued-steer"
+        type="button"
+        disabled={props.busy}
+        title="Send now, interrupting the current turn"
+        onClick={props.onSteer}
+      >
+        Steer
+      </button>
+      <button
+        className="composer-queued-icon-button"
+        type="button"
+        aria-label="Discard queued message"
+        title="Discard queued message"
+        disabled={props.busy}
+        onClick={props.onDiscard}
+      >
+        <Trash2 size={14} />
+      </button>
+      <details className="composer-queued-menu" ref={menuRef}>
+        <summary aria-label="More actions for queued message" title="More actions"><Ellipsis size={14} /></summary>
+        <div className="composer-queued-menu-list" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            disabled={props.busy}
+            onClick={() => {
+              menuRef.current?.removeAttribute("open");
+              props.onEdit();
+            }}
+          >
+            <Pencil size={14} />
+            <span>Edit message</span>
+          </button>
+        </div>
+      </details>
     </div>
   );
 }

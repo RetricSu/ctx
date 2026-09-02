@@ -148,6 +148,39 @@ test("task timeline hydrates question events and follow-up source", () => {
   assert.equal(timeline[1]?.kind === "run" && timeline[1].event.kind === "followup" ? timeline[1].event.source : null, "initial");
 });
 
+test("task timeline hydrates agent-shared image events and splits assistant text", () => {
+  const timeline = appendRunEventRecords([], [
+    persistedText("event-1", "run-1", "task-1", "Here is the screenshot."),
+    {
+      id: "event-image",
+      runId: "run-1",
+      taskId: "task-1",
+      kind: "image",
+      payload: {
+        attachment: { name: "home.png", mimeType: "image/png", size: 68, storageId: "abc123" },
+        caption: "Home page",
+      },
+      createdAt: "2026-08-28T00:00:01.000Z",
+    },
+    {
+      id: "event-image-bad",
+      runId: "run-1",
+      taskId: "task-1",
+      kind: "image",
+      payload: { attachment: { name: "broken" }, caption: null },
+      createdAt: "2026-08-28T00:00:02.000Z",
+    },
+  ]);
+
+  assert.equal(timeline.length, 2);
+  const imageItem = timeline[1];
+  assert.equal(imageItem?.kind, "run");
+  if (imageItem?.kind !== "run" || imageItem.event.kind !== "image") assert.fail("image event missing");
+  assert.deepEqual(imageItem.event.attachment, { name: "home.png", mimeType: "image/png", size: 68, storageId: "abc123" });
+  assert.equal(imageItem.event.caption, "Home page");
+  assert.equal(splitsAssistantText("image"), true);
+});
+
 test("task timeline hydrates side chat summaries and legacy side review reports", () => {
   const timeline = appendRunEventRecords([], [{
     id: "event-summary",
