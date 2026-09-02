@@ -37,7 +37,6 @@ interface SidebarProps {
   onOpenCommands(): void;
   onOpenContext(): void;
   onInspectRuntime(): void;
-  onStartWithAgent(agentId: string): void;
   onSetDefaultAgent(agentId: string): void;
   onManageAgents(): void;
   onManageWorkflows(): void;
@@ -373,18 +372,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                   {activeAgents.length === 0 ? <option value="">No active agents</option> : activeAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                 </select>
               </label>
-              <div className="agent-dock-roster">
-                {activeAgents.map((agent) => (
-                  <button className="agent-dock-entry" key={agent.id} type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }} title={`Start a new task with ${agent.name}`}>
-                    <i className="agent-dock-entry-dot" style={{ backgroundColor: agent.color || "var(--text-faint)" }} aria-hidden="true" />
-                    <strong>{agent.name}</strong>
-                    <span className="agent-dock-entry-side">
-                      {agent.id === defaultAgent?.id ? <em>Default</em> : null}
-                      <Plus className="agent-dock-entry-plus" size={13} aria-hidden="true" />
-                    </span>
-                  </button>
-                ))}
-              </div>
               <div className="agent-dock-tools">
                 <button
                   className="agent-dock-tool"

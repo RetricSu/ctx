@@ -485,7 +485,6 @@ function AgentDockFixture(props: {
         onOpenCommands={noop}
         onOpenContext={noop}
         onInspectRuntime={noop}
-        onStartWithAgent={noop}
         onSetDefaultAgent={noop}
         onManageAgents={noop}
         onManageWorkflows={noop}

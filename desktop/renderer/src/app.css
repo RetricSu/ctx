@@ -849,62 +849,6 @@ button.project-row {
   color: var(--text-primary);
 }
 
-.agent-dock-roster {
-  display: grid;
-  gap: 1px;
-}
-
-.agent-dock-entry {
-  display: grid;
-  width: 100%;
-  min-height: 30px;
-  grid-template-columns: 12px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  border: 0;
-  border-radius: 8px;
-  padding: 4px 8px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.agent-dock-entry:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.agent-dock-entry-dot {
-  width: 6px;
-  height: 6px;
-  justify-self: center;
-  border-radius: 50%;
-}
-
-.agent-dock-entry strong { overflow: hidden; font-size: 12px; font-weight: 540; text-overflow: ellipsis; white-space: nowrap; }
-
-.agent-dock-entry-side {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.agent-dock-entry-side em {
-  color: #956814;
-  font-size: 9px;
-  font-style: normal;
-}
-
-.agent-dock-entry-plus {
-  color: var(--text-faint);
-  opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-
-.agent-dock-entry:hover .agent-dock-entry-plus,
-.agent-dock-entry:focus-visible .agent-dock-entry-plus { opacity: 1; }
-
 .agent-dock-tools {
   display: grid;
   gap: 1px;

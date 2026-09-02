@@ -596,14 +596,6 @@ export function App(): ReactElement {
     setNotice(null);
   }, [agentPreferences?.defaultAgentId, inboxProject]);
 
-  const startNewTaskWithAgent = useCallback((agentId: string) => {
-    setSelectedAgentId(agentId);
-    setSelectedTaskId(null);
-    setPendingPrimaryTask(false);
-    setContextPanelOpen(false);
-    setNotice(null);
-  }, []);
-
   const startPrimaryTask = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
     setSelectedTaskId(null);
@@ -1984,7 +1976,6 @@ export function App(): ReactElement {
         onOpenCommands={() => setPaletteOpen(true)}
         onOpenContext={openContext}
         onInspectRuntime={() => void inspectRuntime()}
-        onStartWithAgent={startNewTaskWithAgent}
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
         onManageAgents={() => setAgentManagerOpen(true)}
         onManageWorkflows={() => setWorkflowManagerOpen(true)}
