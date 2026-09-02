@@ -2456,8 +2456,20 @@ button.project-row {
 
 .agent-control-finish {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
+}
+
+.agent-control-finish .button-primary {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+}
+
+.agent-control-finish .run-abandon-button {
+  flex: 0 0 auto;
 }
 
 .delivery-check {
@@ -2469,7 +2481,12 @@ button.project-row {
 }
 
 .delivery-check.is-none {
-  border-style: dashed;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  padding: 0 2px;
+  color: var(--text-faint);
 }
 
 .delivery-check.is-none small {
@@ -5166,8 +5183,8 @@ button.home-warning:hover {
   gap: 6px;
 }
 .abandon-control .run-abandon-button,
-.delivery-control .run-abandon-button {
-  justify-content: center;
+.delivery-control > .run-abandon-button {
+  justify-self: start;
 }
 .run-inspector-actions .run-stop-button {
   width: 100%;
