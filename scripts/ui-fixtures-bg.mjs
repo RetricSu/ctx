@@ -32,6 +32,7 @@ while (Date.now() - started < readyMs) {
     const origin = match[1].replace(/\/$/, "");
     console.log(`${origin}/fixtures.html`);
     console.log(`pid ${child.pid}`);
+    console.log(`When finished, kill ${child.pid} to stop the server.`);
     process.exit(0);
   }
   if (child.exitCode != null) {
