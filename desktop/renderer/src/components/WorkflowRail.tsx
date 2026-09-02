@@ -7,6 +7,7 @@ import {
   Check,
   ChevronRight,
   CircleCheck,
+  CircleDashed,
   CircleStop,
   CircleX,
   Clipboard,
@@ -405,8 +406,8 @@ function DeliveryControl(props: {
       ) : null}
       <div className="agent-control-finish">
         <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>Accept delivery</button>
+        <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
       </div>
-      <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
     </section>
   );
 }
@@ -470,6 +471,7 @@ function DeliveryCheckBlock(props: {
   if (!command) {
     return (
       <div className="delivery-check is-none">
+        <CircleDashed size={13} />
         <small>No acceptance check configured</small>
       </div>
     );
