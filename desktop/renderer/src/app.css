@@ -772,7 +772,7 @@ button.project-row {
   left: 0;
   display: grid;
   max-height: calc(100vh - 132px);
-  gap: 10px;
+  gap: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--border-strong);
@@ -794,16 +794,16 @@ button.project-row {
 
 .agent-default-select {
   display: flex;
-  min-height: 30px;
+  min-height: 32px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin: 0 2px 1px;
   border-radius: 8px;
-  padding: 0 6px 0 8px;
+  padding: 0 7px 0 9px;
   background: var(--surface-subtle);
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .agent-default-select:focus-within {
@@ -821,7 +821,8 @@ button.project-row {
   padding: 0;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 540;
   text-align: right;
   cursor: pointer;
   white-space: nowrap;
@@ -848,49 +849,23 @@ button.project-row {
   color: var(--text-primary);
 }
 
-.agent-dock-roster {
-  display: grid;
-  gap: 3px;
-}
-
-.agent-dock-entry {
-  display: flex;
-  width: 100%;
-  min-height: 40px;
-  align-items: center;
-  border-radius: 9px;
-  padding: 5px 6px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.agent-dock-entry:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.agent-dock-entry strong { overflow: hidden; font-size: 12px; font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
-
 .agent-dock-tools {
   display: grid;
-  gap: 2px;
+  gap: 1px;
   border-top: 1px solid var(--border-subtle);
-  padding-top: 8px;
+  padding-top: 6px;
 }
 
 .agent-dock-tool {
   display: grid;
   width: 100%;
-  min-height: 42px;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-height: 36px;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   border: 0;
-  border-radius: 9px;
-  padding: 5px 6px;
+  border-radius: 8px;
+  padding: 5px 8px;
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -900,7 +875,11 @@ button.project-row {
   background: var(--surface-hover);
 }
 
-.agent-dock-tool > .lucide {
+.agent-dock-tool > .lucide:first-child {
+  color: var(--text-secondary);
+}
+
+.agent-dock-tool > .lucide:last-child {
   color: var(--text-faint);
 }
 
@@ -921,21 +900,6 @@ button.project-row {
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.agent-dock-tool-icon {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--surface-subtle);
-  color: var(--text-secondary);
-}
-
-.agent-dock-tool-icon.is-primary {
-  background: var(--surface-inverse);
-  color: var(--text-inverse);
 }
 
 .runtime-status-line {

@@ -10,13 +10,16 @@ import type {
   AgentSnapshot,
   CheckResult,
   DeliveryReview,
+  RuntimeInventory,
   RuntimeTarget,
+  SavedProject,
   TaskRecord,
   TaskRunEvent,
   TaskStatus,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
 import type { QueuedFollowupPreview } from "./components/Composer.js";
+import { Sidebar } from "./components/Sidebar.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SideChatDrawer } from "./components/SideChatDrawer.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
@@ -381,6 +384,123 @@ function ComposerPanel(props: { queuedFollowups: QueuedFollowupPreview[] }): Rea
 }
 
 // ---------------------------------------------------------------------------
+// Sidebar / agent dock. Renders the real Sidebar in a fixed-height frame and
+// forces the dock <details> open so the popover panel is visible.
+// ---------------------------------------------------------------------------
+
+const builder: AgentDefinition = {
+  ...generalist,
+  id: "agent-builder",
+  name: "Builder",
+  role: "builder",
+  color: "#b4690e",
+  icon: "hammer",
+};
+
+const qa: AgentDefinition = {
+  ...generalist,
+  id: "agent-qa",
+  name: "QA",
+  role: "qa",
+  color: "#7a5af8",
+  icon: "check",
+};
+
+const teamAgents = [builder, generalist, qa, reviewer];
+
+const sidebarProjects: SavedProject[] = [
+  {
+    repoId: "repo-fixture",
+    repoRoot: "/tmp/ctx-fixture",
+    name: "ctx",
+    kind: "repo",
+    branch: "main",
+    head: "6259768",
+    hasCommit: true,
+    dirty: false,
+    dirtySummary: [],
+    ctxStatus: "clean",
+    ctxSummary: "",
+    canCreateTask: true,
+    issue: null,
+    checkedAt: now,
+    updatedAt: now,
+    acceptCheck: "",
+    acceptCheckTimeoutMs: 120_000,
+  },
+];
+
+const sidebarTasks: TaskRecord[] = [
+  makeTask("running"),
+  { ...makeTask("delivery_review"), id: "task-fixture-2", title: "Polish the agent dock panel" },
+];
+
+function makeRuntimeInventory(compatible: boolean): RuntimeInventory {
+  const descriptor = (id: "opencode" | "codex" | "pi" | "dsh", label: string) => ({
+    id,
+    label,
+    profiles: [],
+    installed: true,
+    compatible,
+    expectedVersion: "1.0.0",
+    binaryPath: `/usr/local/bin/${id}`,
+    version: "1.0.0",
+    issue: compatible ? null : `${label} needs an update.`,
+  });
+  return {
+    runtimes: [descriptor("opencode", "opencode"), descriptor("codex", "codex"), descriptor("pi", "pi"), descriptor("dsh", "dsh")],
+  };
+}
+
+function AgentDockFixture(props: {
+  agents?: AgentDefinition[];
+  defaultAgentId?: string | null;
+  blocked?: boolean;
+}): ReactElement {
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    hostRef.current?.querySelector("details.agent-dock")?.setAttribute("open", "");
+  }, []);
+  return (
+    <div ref={hostRef} className="fixture-sidebar-host">
+      <Sidebar
+        projects={sidebarProjects}
+        tasks={sidebarTasks}
+        activeRepoId="repo-fixture"
+        selectedTaskId={null}
+        runtime={props.blocked
+          ? { status: "blocked", inspection: makeRuntimeInventory(false) }
+          : { status: "ready", inspection: makeRuntimeInventory(true) }}
+        agents={props.agents ?? teamAgents}
+        defaultAgentId={props.defaultAgentId === undefined ? generalist.id : props.defaultAgentId}
+        collapsed={false}
+        onNewTask={noop}
+        onOpenProject={noop}
+        onSelectProject={noop}
+        onRevealProject={noop}
+        onRemoveProject={noop}
+        onUpdateAcceptCheck={noop}
+        onNewPrimaryTask={noop}
+        onSelectTask={noop}
+        onOpenCommands={noop}
+        onOpenContext={noop}
+        onInspectRuntime={noop}
+        onSetDefaultAgent={noop}
+        onManageAgents={noop}
+        onManageWorkflows={noop}
+        usage={null}
+        usageLoading={false}
+        experimentalUsageEnabled={false}
+        onOpenUsage={noop}
+        onRefreshUsage={noop}
+        onToggleExperimentalUsage={noop}
+        onConnectUsage={noop}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Catalog. One section per component, one fixture per state.
 // Deep link: #section/id   Chrome-less capture: ?shot=section/id
 // ---------------------------------------------------------------------------
@@ -390,7 +510,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
-  frame?: "side-chat" | "composer";
+  frame?: "side-chat" | "composer" | "sidebar";
   render(): ReactElement;
 }
 
@@ -403,6 +523,17 @@ interface FixtureSection {
 }
 
 const catalog: FixtureSection[] = [
+  {
+    id: "agent-dock",
+    title: "Agent dock",
+    component: "Sidebar",
+    files: ["Sidebar.tsx"],
+    fixtures: [
+      { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
+      { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
+      { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
+    ],
+  },
   {
     id: "delivery",
     title: "Delivery panel",

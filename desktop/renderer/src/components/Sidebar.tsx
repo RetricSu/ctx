@@ -37,7 +37,6 @@ interface SidebarProps {
   onOpenCommands(): void;
   onOpenContext(): void;
   onInspectRuntime(): void;
-  onStartWithAgent(agentId: string): void;
   onSetDefaultAgent(agentId: string): void;
   onManageAgents(): void;
   onManageWorkflows(): void;
@@ -373,13 +372,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                   {activeAgents.length === 0 ? <option value="">No active agents</option> : activeAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                 </select>
               </label>
-              <div className="agent-dock-roster">
-                {activeAgents.map((agent) => (
-                  <button className="agent-dock-entry" key={agent.id} type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }} title={`Start a new task with ${agent.name}`}>
-                    <strong>{agent.name}</strong>
-                  </button>
-                ))}
-              </div>
               <div className="agent-dock-tools">
                 <button
                   className="agent-dock-tool"
@@ -390,7 +382,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                     props.onOpenUsage();
                   }}
                 >
-                  <span className="agent-dock-tool-icon is-primary"><Gauge size={15} /></span>
+                  <Gauge size={15} />
                   <span className="agent-dock-tool-copy"><strong>Usage</strong><small>{usageSummary(props.usage)}</small></span>
                   <ChevronRight size={15} aria-hidden="true" />
                 </button>
@@ -400,7 +392,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                   onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}
                   aria-label={`Check runtimes, ${runtimeSummary}`}
                 >
-                  <span className="agent-dock-tool-icon"><Activity size={15} /></span>
+                  <Activity size={15} />
                   <span className="agent-dock-tool-copy">
                     <strong>Runtimes</strong>
                     <span className="runtime-status-line">
@@ -425,7 +417,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                   <ChevronRight size={15} aria-hidden="true" />
                 </button>
                 <button className="agent-dock-tool" type="button" aria-label="Manage playbooks" onClick={() => { closeAgentDock(); props.onManageWorkflows(); }}>
-                  <span className="agent-dock-tool-icon"><Network size={15} /></span>
+                  <Network size={15} />
                   <span className="agent-dock-tool-copy"><strong>Playbooks</strong><small>Protected workflows</small></span>
                   <ChevronRight size={15} aria-hidden="true" />
                 </button>

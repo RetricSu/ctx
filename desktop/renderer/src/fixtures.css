@@ -300,6 +300,22 @@ body {
   padding-inline: 16px;
 }
 
+/* The sidebar sizes to the app window; give the fixture frame the real
+   sidebar width and a fixed height so the agent dock popover has room. */
+.fixture-frame-sidebar {
+  display: flex;
+  width: 258px;
+  height: 620px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--surface-main);
+}
+
+.fixture-frame-sidebar .sidebar {
+  border-right: 0;
+}
+
 html.is-shot,
 html.is-shot body,
 html.is-shot #root {
