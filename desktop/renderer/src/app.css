@@ -4058,23 +4058,6 @@ button.home-warning:hover {
   color: var(--success);
 }
 
-.thread-message.role-user .followup-status.status-cancelled {
-  color: #7c7e81;
-}
-
-.user-message-group.followup-discarded {
-  opacity: 0.55;
-}
-
-.user-message-group.followup-discarded .thread-message.role-user .message-body {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px rgba(31, 33, 35, 0.12);
-}
-
-.user-message-group.followup-discarded .thread-message.role-user .message-body > p {
-  text-decoration: line-through;
-  text-decoration-color: rgba(31, 33, 35, 0.45);
-}
 
 .user-message-group {
   display: grid;

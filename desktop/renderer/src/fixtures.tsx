@@ -17,8 +17,6 @@ import type {
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
 import type { QueuedFollowupPreview } from "./components/Composer.js";
-import { ThreadMessage } from "./components/Conversation.js";
-import { Check, Trash2 } from "lucide-react";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SideChatDrawer } from "./components/SideChatDrawer.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
@@ -405,41 +403,6 @@ interface FixtureSection {
 }
 
 const catalog: FixtureSection[] = [
-  {
-    id: "conversation",
-    title: "Conversation",
-    component: "ThreadMessage",
-    files: ["Conversation.tsx"],
-    fixtures: [
-      {
-        id: "followup-sent",
-        title: "Follow-up · delivered",
-        width: 520,
-        render: () => (
-          <div className="user-message-group">
-            <ThreadMessage role="user">
-              <p>把那四个 agent 的名字去掉，不要平铺展示。</p>
-              <small className="followup-status status-sent"><Check size={12} />Delivered to the Agent</small>
-            </ThreadMessage>
-          </div>
-        ),
-      },
-      {
-        id: "followup-discarded",
-        title: "Follow-up · discarded",
-        note: "trash-can result must not read as sent",
-        width: 520,
-        render: () => (
-          <div className="user-message-group followup-discarded">
-            <ThreadMessage role="user">
-              <p>不用，我觉得那四个agent没必要平铺出来展示名字，可以去掉</p>
-              <small className="followup-status status-cancelled"><Trash2 size={12} />Not sent to the Agent</small>
-            </ThreadMessage>
-          </div>
-        ),
-      },
-    ],
-  },
   {
     id: "delivery",
     title: "Delivery panel",
