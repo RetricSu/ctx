@@ -66,6 +66,19 @@ test("the sidebar brand is uppercase CTX without a dummy dropdown, and reminders
   assert.match(appStyles, /\.reminders-list \{[^}]*min-height: 0;[^}]*overflow-y: auto;/);
 });
 
+test("sidebar toggle stays on one shell titlebar baseline across visibility states", () => {
+  assert.match(appSource, /className="icon-button sidebar-toggle global-sidebar-toggle"/);
+  assert.match(appSource, /setSidebarCollapsed\(\(current\) => !current\)/);
+  assert.match(appSource, /aria-expanded=\{!sidebarCollapsed\}/);
+  assert.doesNotMatch(sidebarSource, /PanelLeft/);
+  assert.match(appStyles, /\.desktop-shell \{[^}]*--titlebar-height: 42px;/);
+  assert.match(appStyles, /\.sidebar-titlebar \{[^}]*height: var\(--titlebar-height\);[^}]*flex: 0 0 var\(--titlebar-height\);/);
+  assert.match(appStyles, /\.main-titlebar \{[^}]*height: var\(--titlebar-height\);[^}]*flex: 0 0 var\(--titlebar-height\);/);
+  assert.match(appStyles, /\.global-sidebar-toggle \{[^}]*position: absolute;[^}]*top: calc\(\(var\(--titlebar-height\) - 28px\) \/ 2\);/);
+  assert.match(appStyles, /\.sidebar-brand-row \{[^}]*height: 32px;[^}]*flex: 0 0 32px;/);
+  assert.match(appStyles, /\.sidebar-scroll \{[^}]*padding: 4px 8px 24px;/);
+});
+
 test("saved projects and tasks drive the sidebar instead of a single transient project", () => {
   assert.match(appSource, /api\.listProjects\(\)/);
   assert.match(appSource, /api\.listTasks\(\)/);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Activity, Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, PanelLeft, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Activity, Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -26,7 +26,6 @@ interface SidebarProps {
   agents: AgentDefinition[];
   defaultAgentId: string | null;
   collapsed: boolean;
-  onToggle(): void;
   onNewTask(): void;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
@@ -165,11 +164,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
     <>
       <aside className={`sidebar${props.collapsed ? " is-collapsed" : ""}`} aria-label="Workspace navigation">
       <div className="sidebar-inner">
-        <div className="sidebar-titlebar">
-          <button className="icon-button sidebar-toggle" type="button" onClick={props.onToggle} aria-label="Hide sidebar">
-            <PanelLeft size={16} />
-          </button>
-        </div>
+        <div className="sidebar-titlebar" aria-hidden="true" />
 
         <div className="sidebar-brand-row">
           <div className="brand">
