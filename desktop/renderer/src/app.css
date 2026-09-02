@@ -2169,9 +2169,7 @@ button.project-row {
 }
 
 .side-chat-drawer {
-  position: absolute;
-  z-index: 35;
-  inset: 0 0 0 auto;
+  position: relative;
   display: flex;
   width: clamp(340px, 30vw, 460px);
   min-width: 320px;
@@ -2181,13 +2179,11 @@ button.project-row {
   flex-direction: column;
   border-left: 1px solid var(--border-subtle);
   background: var(--surface-subtle);
-  box-shadow: -12px 0 24px rgba(20, 23, 28, 0.035);
-  contain: layout paint;
   animation: side-chat-enter var(--duration-fast) var(--ease-out);
 }
 
 @keyframes side-chat-enter {
-  from { opacity: 0.92; transform: translateX(10px); }
+  from { opacity: 0.92; }
 }
 
 .side-chat-drawer > header {
@@ -5671,7 +5667,6 @@ button.home-warning:hover {
     width: min(380px, 100%);
     min-width: 0;
     flex-basis: auto;
-    box-shadow: -18px 0 42px rgba(20, 23, 28, 0.12);
   }
 }
 
