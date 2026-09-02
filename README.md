@@ -142,6 +142,31 @@ pnpm run ci
 The repository's `ci` script builds the CLI, runs all tests, and then executes
 `ctx check --ci`. In an external repository, invoke the installed CLI directly.
 
+## Accept and merge from a task worktree
+
+The Desktop acceptance field runs one shell command in the task worktree. It
+supports a command chain or a multiline shell script. If you want acceptance
+to run the checks and then merge the task branch into the project's primary
+`master` checkout, copy `scripts/accept-and-merge-master.sh` into the project
+and configure the acceptance command as:
+
+```bash
+pnpm install && pnpm run check && pnpm run typecheck:desktop && pnpm run test:desktop && ./scripts/accept-and-merge-master.sh
+```
+
+The Agent must commit the task changes before this command runs. The script
+only verifies that the task worktree is clean, the primary checkout is clean
+and on `master`, and merges the task branch with `--no-ff`. It does not create
+commits, push, or remove the worktree. Any failed check, dirty checkout, wrong
+branch, or merge conflict fails acceptance. Review the merge before pushing.
+
+To create a handoff artifact for a future automatic or manual Agent
+follow-up, set `CTX_FEEDBACK_FILE` in the command environment. On a merge
+precondition or merge failure, the script writes a short Markdown diagnosis
+there and exits non-zero. The current Desktop UI does not automatically send
+that file back into the main Agent conversation; paste its contents as a
+follow-up, or add that explicit UI action later.
+
 CI enforces resolution, not claim-text churn. An affected claim can remain
 unchanged and be reverified, be edited and verified, leave the active
 lifecycle, or be deleted. Git remains the review and history mechanism for

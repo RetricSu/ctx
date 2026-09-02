@@ -9,6 +9,7 @@ import {
   CircleCheck,
   CircleStop,
   CircleX,
+  Clipboard,
   Clock3,
   History,
   Hourglass,
@@ -68,6 +69,7 @@ interface AgentControlPanelProps {
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
   onRerunReview(): void;
+  onSendDeliveryFeedback(message: string): void;
 }
 
 export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
@@ -301,6 +303,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             onFinish={props.onFinish}
             onRerun={props.onRerunReview}
             onAbandon={props.onAbandon}
+            onSendDeliveryFeedback={props.onSendDeliveryFeedback}
           />
         ) : null}
 
@@ -345,6 +348,7 @@ function DeliveryControl(props: {
   onFinish(): void;
   onRerun(): void;
   onAbandon(): void;
+  onSendDeliveryFeedback(message: string): void;
 }): ReactElement {
   if (props.task.status === "accepted") {
     return <section className="agent-control-section delivery-control is-complete"><header><span className="agent-control-section-title"><strong><CircleCheck size={15} /> Task complete</strong><small>The worktree remains available locally.</small></span></header></section>;
@@ -373,7 +377,7 @@ function DeliveryControl(props: {
         </span>
       </header>
       <p className="delivery-control-explainer">Review the summary, then accept to mark the task complete and release the Agent session.</p>
-      <DeliveryCheckBlock check={props.review.check} live={props.liveDeliveryCheck} busy={props.busy} onRerun={props.onRerun} />
+      <DeliveryCheckBlock check={props.review.check} blockers={props.review.acceptBlockers} live={props.liveDeliveryCheck} busy={props.busy} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} />
       {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
       ) : null}
@@ -406,12 +410,36 @@ function DeliveryControl(props: {
 
 function DeliveryCheckBlock(props: {
   check: CheckResult;
+  blockers: string[];
   live: { command: string; timeoutMs: number; output: string } | null;
   busy: boolean;
   onRerun(): void;
+  onSendDeliveryFeedback(message: string): void;
 }): ReactElement {
+  const [autoRelay, setAutoRelay] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const relayedCheckRef = useRef<string | null>(null);
   const check = props.check;
   const command = props.live?.command ?? check.command;
+  const running = props.live !== null;
+  const failed = check.timedOut || check.exitCode !== 0;
+  const feedback = deliveryCheckFeedback(check, props.blockers);
+  const checkKey = `${check.completedAt}:${check.exitCode}:${check.timedOut}:${check.stderr.length}:${check.stdout.length}`;
+  useEffect(() => {
+    if (!failed || !autoRelay || props.live || relayedCheckRef.current === checkKey) return;
+    relayedCheckRef.current = checkKey;
+    props.onSendDeliveryFeedback(feedback);
+  }, [autoRelay, checkKey, failed, feedback, props.live, props.onSendDeliveryFeedback]);
+
+  const copyFeedback = async () => {
+    try {
+      await navigator.clipboard?.writeText(feedback);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1_500);
+    } catch {
+      setCopied(false);
+    }
+  };
   if (!command) {
     return (
       <div className="delivery-check is-none">
@@ -424,7 +452,6 @@ function DeliveryCheckBlock(props: {
     );
   }
   if (check.ran === false) {
-    const running = props.live !== null;
     return (
       <div className="delivery-check is-pending">
         <div className="delivery-check-head">
@@ -440,13 +467,11 @@ function DeliveryCheckBlock(props: {
       </div>
     );
   }
-  const running = props.live !== null;
-  const failed = check.timedOut || check.exitCode !== 0;
   const label = running ? "Running check" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
   const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim();
   const seconds = Math.round(check.durationMs / 100) / 10;
   return (
-    <div className="delivery-check">
+    <div className={`delivery-check${failed && !running ? " is-failed" : ""}`}>
       <div className="delivery-check-head">
         <span className={`run-status-pill${running ? "" : ` is-${failed ? "danger" : "success"}`}`}>{label}</span>
         <code title={command}>{command}</code>
@@ -462,8 +487,41 @@ function DeliveryCheckBlock(props: {
           <pre>{output}</pre>
         </details>
       ) : null}
+      {failed && !running ? (
+        <div className="delivery-check-recovery">
+          <div className="delivery-check-recovery-copy">
+            <strong>Give the Agent the failure</strong>
+            <small>It can inspect the worktree, fix the issue, commit, and retry this check.</small>
+          </div>
+          <label className="delivery-check-auto">
+            <input type="checkbox" checked={autoRelay} onChange={(event) => setAutoRelay(event.target.checked)} disabled={props.busy} />
+            <span>Auto-send next failure</span>
+          </label>
+          <div className="delivery-check-recovery-actions">
+            <button className="button-secondary" type="button" onClick={() => props.onSendDeliveryFeedback(feedback)} disabled={props.busy}><MessagesSquare size={13} />Send to Agent</button>
+            <button className="button-quiet" type="button" onClick={() => void copyFeedback()}><Clipboard size={13} />{copied ? "Copied" : "Copy feedback"}</button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
+}
+
+function deliveryCheckFeedback(check: CheckResult, blockers: string[]): string {
+  const status = check.timedOut ? `timed out after ${Math.round(check.durationMs / 1_000)}s` : `exited with code ${check.exitCode}`;
+  const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim() || "(no output)";
+  return [
+    "The delivery acceptance check failed. Please inspect the task worktree, fix the issue, commit the changes, and ask me to retry the check.",
+    "",
+    `Command: ${check.command}`,
+    `Result: ${status}`,
+    blockers.length > 0 ? `Blockers: ${blockers.join(" ")}` : "",
+    "",
+    "Check output:",
+    "```text",
+    output,
+    "```",
+  ].filter(Boolean).join("\n");
 }
 
 function LiveCheckOutput(props: { output: string }): ReactElement {

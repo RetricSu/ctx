@@ -2545,6 +2545,59 @@ button.project-row {
   word-break: break-word;
 }
 
+.delivery-check.is-failed {
+  border-color: color-mix(in srgb, var(--danger, #d66) 42%, var(--border-subtle));
+  background: color-mix(in srgb, var(--danger, #d66) 5%, transparent);
+}
+
+.delivery-check-recovery {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.delivery-check-recovery-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.delivery-check-recovery-copy strong {
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.delivery-check-recovery-copy small,
+.delivery-check-auto {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.delivery-check-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  cursor: pointer;
+}
+
+.delivery-check-auto input {
+  accent-color: var(--accent);
+}
+
+.delivery-check-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.delivery-check-recovery-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .delivery-check-live {
   display: grid;
   gap: 4px;

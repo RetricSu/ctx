@@ -1049,6 +1049,22 @@ export function App(): ReactElement {
     }
   }, [canSendFollowup, composerImageAttachments, composerValue, refreshWorkspace, selectedTask]);
 
+  const sendDeliveryFeedback = useCallback(async (message: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask || !message.trim() || !canSendFollowup) return;
+    setBusyAction("delivery-feedback");
+    setNotice(null);
+    try {
+      await api.sendTaskFollowup({ taskId: selectedTask.id, message });
+      await refreshWorkspace();
+      setNotice("Failure feedback sent to the main Agent.");
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [canSendFollowup, refreshWorkspace, selectedTask]);
+
   const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
     if (!selectedTask) {
       setSelectedRuntimeTarget(target);
@@ -1964,6 +1980,7 @@ export function App(): ReactElement {
                 onVerifyImpact={(claimId) => void verifyImpact(claimId)}
                 onFinish={() => void finishTask()}
                 onRerunReview={() => void rerunDeliveryReview()}
+                onSendDeliveryFeedback={(message) => void sendDeliveryFeedback(message)}
               />
             ) : null}
             {activeProject ? (
