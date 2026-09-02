@@ -14,6 +14,7 @@ import {
 import ctxLogoUrl from "../assets/ctx-logo.png";
 import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { UsagePanel } from "./UsagePanel.js";
 
@@ -51,8 +52,8 @@ interface SidebarProps {
   onConnectUsage(providerId: UsageProviderId, secret: string): void;
 }
 
-const SIDEBAR_TASK_PREVIEW_COUNT = 6;
 const SEEN_REMINDERS_KEY = "ctx-desktop:seen-reminders";
+const SIDEBAR_TASK_PREVIEW_COUNT = SIDEBAR_TASK_PAGE_SIZE;
 const WAITING_TASK_STATUSES: TaskRecord["status"][] = [
   "needs_permission",
   "needs_input",
@@ -117,7 +118,7 @@ function buildReminders(props: SidebarProps): ReminderItem[] {
 export function Sidebar(props: SidebarProps): ReactElement {
   const agentDockRef = useRef<HTMLDetailsElement>(null);
   const remindersRef = useRef<HTMLDetailsElement>(null);
-  const [expandedTaskLists, setExpandedTaskLists] = useState<string[]>([]);
+  const [visibleTaskCounts, setVisibleTaskCounts] = useState<Record<string, number>>({});
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
   const [acceptCheckProject, setAcceptCheckProject] = useState<SavedProject | null>(null);
   const [agentDockPane, setAgentDockPane] = useState<"team" | "usage">("team");
@@ -230,10 +231,13 @@ export function Sidebar(props: SidebarProps): ReactElement {
           <div className="project-list">
             {props.projects.map((project) => {
               const active = project.repoId === props.activeRepoId;
-              const allProjectTasks = props.tasks.filter((task) => task.repoId === project.repoId);
-              const expanded = expandedTaskLists.includes(project.repoId)
-                || allProjectTasks.slice(SIDEBAR_TASK_PREVIEW_COUNT).some((task) => task.id === props.selectedTaskId);
-              const projectTasks = expanded ? allProjectTasks : allProjectTasks.slice(0, SIDEBAR_TASK_PREVIEW_COUNT);
+              const allProjectTasks = orderSidebarTasks(props.tasks.filter((task) => task.repoId === project.repoId));
+              const selectedTaskIndex = allProjectTasks.findIndex((task) => task.id === props.selectedTaskId);
+              const requestedVisibleCount = visibleTaskCounts[project.repoId] ?? SIDEBAR_TASK_PREVIEW_COUNT;
+              const visibleTaskCount = selectedTaskIndex >= requestedVisibleCount
+                ? selectedTaskIndex + 1
+                : requestedVisibleCount;
+              const projectTasks = allProjectTasks.slice(0, visibleTaskCount);
               const hiddenCount = allProjectTasks.length - projectTasks.length;
               return (
                 <div className="project-group" key={project.repoId}>
@@ -310,7 +314,10 @@ export function Sidebar(props: SidebarProps): ReactElement {
                         <button
                           className="task-show-more"
                           type="button"
-                          onClick={() => setExpandedTaskLists((current) => current.includes(project.repoId) ? current : [...current, project.repoId])}
+                          onClick={() => setVisibleTaskCounts((current) => ({
+                            ...current,
+                            [project.repoId]: nextSidebarTaskCount(current[project.repoId], allProjectTasks.length),
+                          }))}
                         >
                           Show more
                         </button>
