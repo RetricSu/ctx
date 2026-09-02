@@ -18,12 +18,6 @@ pnpm ui:fixtures
 # chrome-less:   http://localhost:5173/fixtures.html?shot=delivery/check-failed
 ```
 
-`pnpm ui:fixtures` is a long-running Vite server for **humans in a terminal**.
-It never exits. Agents must not start it: ctx Desktop marks Agent shells with
-`CTX_DESKTOP_AGENT=1`, and the command then exits immediately instead of
-blocking the turn. If the server is already running, open the hash URL; if it
-is not, ask the human to start it.
-
 The page renders **real components with the real `app.css`** against
 hand-built fixture data. Vite HMR applies: edit a component or stylesheet and
 the page updates instantly. Browser devtools work (hover states, measuring,
@@ -70,7 +64,7 @@ Rules:
 When a change needs visual sign-off in a chat or PR, screenshot **only the
 component you changed**:
 
-1. A human starts `pnpm ui:fixtures` in a terminal. Agents do not start it.
+1. Start `pnpm ui:fixtures`.
 2. Load the isolated URL (`#section`, `#section/id`, or `?shot=section/id`)
    in a hidden `BrowserWindow` (`webPreferences: { offscreen: true }`).
 3. Use `webContents.capturePage(rect)` per `.fixture` element, or capture

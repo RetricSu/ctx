@@ -46,7 +46,6 @@ export class AgentPromptBuilder {
       "Only the human may authorize Context verification and final delivery acceptance.",
       "Treat directories and files as distinct: list or search a directory first, and only use file-reading tools on regular files.",
       "Fresh task workspaces may lack dependencies. In implementation, install missing ones there; do not switch checkouts.",
-      "Never start long-running processes (dev servers, file watchers, `vite`, `next dev`) via the bash tool. They block the turn until the human aborts. Ask the human to start preview servers.",
       "",
       "Agent identity:",
       `Name: ${input.agent.name}`,

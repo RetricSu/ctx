@@ -183,10 +183,9 @@ merge before pushing.
 ## Desktop UI fixtures
 
 To view or iterate on Desktop renderer UI without launching Electron, run
-`pnpm ui:fixtures` in a terminal and open `http://localhost:5173/fixtures.html`.
-Filter or open `#component/state` so only the surface you changed is on screen;
-use `?shot=component/state` for a chrome-less capture. This command is a
-long-running server: Agents must not start it. See
+`pnpm ui:fixtures` and open `http://localhost:5173/fixtures.html`. Filter or
+open `#component/state` so only the surface you changed is on screen; use
+`?shot=component/state` for a chrome-less capture. See
 [docs/desktop-ui-fixtures.md](docs/desktop-ui-fixtures.md).
 
 To create a handoff artifact for a future automatic or manual Agent
