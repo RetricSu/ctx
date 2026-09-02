@@ -15,6 +15,7 @@ import {
   Pencil,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   Sparkles,
   TriangleAlert,
   Volume2,
@@ -2871,14 +2872,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       // Queued follow-ups live above the composer (Codex-style strip) until they are sent.
       if (event.source === "initial" || event.status === "queued") continue;
       rendered.push(
-        <div className="user-message-group" data-run-id={event.runId || undefined} key={item.id}>
+        <div className={`user-message-group${event.status === "cancelled" ? " followup-discarded" : ""}`} data-run-id={event.runId || undefined} key={item.id}>
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
           <ThreadMessage role="user">
             {event.message ? <p>{event.message}</p> : null}
             <small className={`followup-status status-${event.status}`}>
               {event.status === "sent"
                 ? <><Check size={12} />Delivered to the Agent</>
-                : "Not sent"}
+                : <><Trash2 size={12} />Not sent to the Agent</>}
             </small>
           </ThreadMessage>
         </div>,
