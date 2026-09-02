@@ -304,7 +304,6 @@ test("starts official serve mode with loopback auth and implementation permissio
   assert.equal(spawns[0]?.options.cwd, process.cwd());
   assert.equal(spawns[0]?.options.env.OPENCODE_SERVER_USERNAME, "opencode");
   assert.equal(spawns[0]?.options.env.OPENCODE_SERVER_PASSWORD, "test-password");
-  assert.equal(spawns[0]?.options.env.CTX_DESKTOP_AGENT, "1");
   assert.equal(spawns[0]?.args.includes("--auto"), false);
   assert.equal(spawns[0]?.args.includes("session.init"), false);
 

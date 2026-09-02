@@ -29,7 +29,7 @@ import {
   type AgentRuntimeService,
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
-import { resolveRuntimeBinary, runtimeProcessEnvironment, withAgentRuntimeEnv } from "./runtime-binary.js";
+import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 import { runtimeToolAdapters, type AgentToolSession } from "./agent-tools.js";
 
 const execFileAsync = promisify(execFile);
@@ -243,13 +243,13 @@ export class OpenCodeService implements AgentRuntimeService {
         serveArgs,
         {
           cwd,
-          env: withAgentRuntimeEnv({
+          env: {
             ...await runtimeProcessEnvironment(inspection.binaryPath),
             OPENCODE_SERVER_USERNAME: "opencode",
             OPENCODE_SERVER_PASSWORD: password,
             OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
             ...(adapters ? { OPENCODE_CONFIG_DIR: adapters.opencodePluginDir } : {}),
-          }),
+          },
         },
       );
       this.child = child;

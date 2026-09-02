@@ -18,7 +18,7 @@ import {
   type AgentRuntimeStartOptions,
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
-import { resolveRuntimeBinary, runtimeProcessEnvironment, withAgentRuntimeEnv } from "./runtime-binary.js";
+import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 import { runtimeToolAdapters } from "./agent-tools.js";
 
 const execFileAsync = promisify(execFile);
@@ -117,11 +117,11 @@ export class PiCliService implements AgentRuntimeService {
     this.setStatus("starting");
     const child = spawn(inspection.binaryPath, piSpawnArgs(options), {
       cwd: options.cwd,
-      env: withAgentRuntimeEnv({
+      env: {
         ...await runtimeProcessEnvironment(inspection.binaryPath),
         PI_SKIP_VERSION_CHECK: "1",
         PI_TELEMETRY: "0",
-      }),
+      },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = child;

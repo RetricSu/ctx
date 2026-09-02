@@ -11,7 +11,8 @@ or one state** at a time. Do not screenshot the whole catalog.
 ## Run
 
 ```bash
-pnpm ui:fixtures
+pnpm ui:fixtures:bg    # start in the background, print the URL, exit
+pnpm ui:fixtures:sync  # stay in the foreground (logs, Ctrl+C stops it)
 # index:        http://localhost:5173/fixtures.html
 # one component: http://localhost:5173/fixtures.html#delivery
 # one state:     http://localhost:5173/fixtures.html#delivery/check-failed
@@ -64,7 +65,7 @@ Rules:
 When a change needs visual sign-off in a chat or PR, screenshot **only the
 component you changed**:
 
-1. Start `pnpm ui:fixtures`.
+1. Start `pnpm ui:fixtures:bg` or `pnpm ui:fixtures:sync`.
 2. Load the isolated URL (`#section`, `#section/id`, or `?shot=section/id`)
    in a hidden `BrowserWindow` (`webPreferences: { offscreen: true }`).
 3. Use `webContents.capturePage(rect)` per `.fixture` element, or capture

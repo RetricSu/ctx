@@ -23,7 +23,7 @@ import {
   type AgentRuntimeStartOptions,
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
-import { resolveRuntimeBinary, runtimeProcessEnvironment, withAgentRuntimeEnv } from "./runtime-binary.js";
+import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 import { runtimeToolAdapters } from "./agent-tools.js";
 import type { AgentToolMcpServer } from "./agent-tool-adapters.js";
 
@@ -143,7 +143,7 @@ export class CodexCliService implements AgentRuntimeService {
     this.setStatus("starting");
     const child = spawn(inspection.binaryPath, ["app-server", "--listen", "stdio://"], {
       cwd: options.cwd,
-      env: withAgentRuntimeEnv(await runtimeProcessEnvironment(inspection.binaryPath)),
+      env: await runtimeProcessEnvironment(inspection.binaryPath),
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = child;
