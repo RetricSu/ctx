@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { FormEvent, ReactElement } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent, ReactElement, UIEvent } from "react";
 import {
   ArrowRight,
   CircleCheck,
@@ -78,6 +78,10 @@ export function SideChatLaunchingDrawer(props: SideChatLaunchingDrawerProps): Re
 export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
+  const threadRef = useRef<HTMLDivElement | null>(null);
+  // While stuck, the tail of the conversation follows new content. Scrolling
+  // up releases the stick so reading earlier messages is not yanked back down.
+  const stickToBottomRef = useRef(true);
   const working = props.live && ["pending", "starting", "running", "needs_permission", "needs_input"].includes(props.run.status);
   const canReply = props.live && props.run.status === "idle";
   // A side chat whose session is gone (app restart, ended chat, failed run)
@@ -93,12 +97,24 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
     event.preventDefault();
     const next = message.trim();
     if (!next || !canCompose || props.busy || sending) return;
+    stickToBottomRef.current = true;
     setSending(true);
     try {
       if (await props.onFollowup(next)) setMessage("");
     } finally {
       setSending(false);
     }
+  };
+  // Keep the newest message fully visible: streaming appends timeline items
+  // without this, a long reply grows past the fold and its tail stays hidden.
+  useEffect(() => {
+    const scroller = threadRef.current;
+    if (!scroller || !stickToBottomRef.current) return;
+    requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
+  }, [props.timeline, working]);
+  const trackThreadStick = (event: UIEvent<HTMLDivElement>) => {
+    const scroller = event.currentTarget;
+    stickToBottomRef.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   };
   return (
     <aside className="side-chat-drawer" aria-label="Side chat">
@@ -113,7 +129,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
         </span>
         <button className="icon-button" type="button" onClick={props.onClose} aria-label="Close side chat"><X size={16} /></button>
       </header>
-      <div className="side-chat-thread">
+      <div className="side-chat-thread" ref={threadRef} onScroll={trackThreadStick}>
         {renderSideTimeline(props)}
         {working ? (
           <div className="side-chat-progress" role="status">

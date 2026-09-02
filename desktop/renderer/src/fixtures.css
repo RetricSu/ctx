@@ -69,3 +69,14 @@ body {
   max-height: none;
   overflow: visible;
 }
+
+/* The side chat drawer sizes to its flex container in the real workspace;
+   give the fixture frame an explicit height so the thread area scrolls. */
+.fixture-frame-side-chat {
+  display: flex;
+  height: 620px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--surface-main);
+}
