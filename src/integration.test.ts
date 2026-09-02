@@ -109,6 +109,7 @@ type AcceptanceFixture = {
   primary: string;
   task: string;
   feedback: string;
+  branch: string;
 };
 
 function acceptanceFixture(kind: "clean" | "conflict"): AcceptanceFixture {
@@ -134,7 +135,7 @@ function acceptanceFixture(kind: "clean" | "conflict"): AcceptanceFixture {
     git(primary, "add", "shared.txt");
     git(primary, "commit", "-m", "master change");
   }
-  return { root, primary, task, feedback };
+  return { root, primary, task, feedback, branch };
 }
 
 function cleanupAcceptanceFixture(fixture: AcceptanceFixture): void {
@@ -151,7 +152,13 @@ function runAcceptance(fixture: AcceptanceFixture): { status: number | null; std
   const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "accept-and-merge-master.sh");
   const result = spawnSync(script, [], {
     cwd: fixture.task,
-    env: { ...process.env, CTX_FEEDBACK_FILE: fixture.feedback, CTX_WORKTREE: fixture.task, GIT_EDITOR: "true" },
+    env: {
+      ...process.env,
+      CTX_BRANCH: fixture.branch,
+      CTX_FEEDBACK_FILE: fixture.feedback,
+      CTX_WORKTREE: fixture.task,
+      GIT_EDITOR: "true",
+    },
     encoding: "utf8",
   });
   return {
