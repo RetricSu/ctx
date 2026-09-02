@@ -98,12 +98,8 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const sideRuns = props.runs.filter((run) => run.lane === "side");
   const latestSideRun = sideRuns.at(-1) ?? null;
   const sideChatActive = hasLiveSideSession(props.liveSessions, props.task.id);
-  const latestMainRun = props.runs.filter((run) => run.lane !== "side").at(-1) ?? null;
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
-  const failedExit = latestMainRun != null && isParkedRunStatus(latestMainRun.status);
-  const showLeaveTask = canAbandonTask(props.task.status)
-    && props.task.status !== "delivery_review"
-    && !failedExit;
+  const showLeaveTask = canAbandonTask(props.task.status);
 
   useEffect(() => {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(defaultSideAgent?.id ?? "");
@@ -213,12 +209,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         <span className={`agent-control-status-dot is-${status.tone}`} />
       </summary>
       <section className="agent-control-panel" aria-label="Agent controls">
-        <header className="agent-control-heading">
-          <span className="agent-control-avatar" style={{ background: props.agent?.color ?? "#5b6ee1" }}><Bot size={17} /></span>
-          <span><small>Responsible Agent</small><strong>{props.agent?.name ?? props.task.ownerAgentId}</strong></span>
-          <span className={`agent-control-status is-${status.tone}`}>{status.label}</span>
-        </header>
-
         {mainInactive ? (
           <section className="agent-control-section">
             <header><strong>Agent actions</strong></header>
@@ -296,7 +286,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           </section>
         ) : null}
 
-        {props.deliveryReview || props.deliveryAccepting || ["accepted", "abandoned"].includes(props.task.status) ? (
+        {props.deliveryReview || props.deliveryAccepting || ["accepted", "abandoned", "delivery_review"].includes(props.task.status) ? (
           <DeliveryControl
             task={props.task}
             review={props.deliveryReview}
@@ -307,7 +297,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             onVerifyImpact={props.onVerifyImpact}
             onFinish={props.onFinish}
             onRerun={props.onRerunReview}
-            onAbandon={props.onAbandon}
             onSendDeliveryFeedback={props.onSendDeliveryFeedback}
           />
         ) : null}
@@ -325,7 +314,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           onGate={props.onGate}
           onRetry={props.onRetry}
           onStop={props.onStop}
-          onAbandon={props.onAbandon}
           onOpenRun={props.onOpenRun}
         />
         {showLeaveTask ? (
@@ -354,7 +342,6 @@ function DeliveryControl(props: {
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
   onRerun(): void;
-  onAbandon(): void;
   onSendDeliveryFeedback(message: string): void;
 }): ReactElement {
   if (props.task.status === "accepted") {
@@ -373,7 +360,6 @@ function DeliveryControl(props: {
       <section className="agent-control-section delivery-control">
         <header><span className="agent-control-section-title"><strong>{props.acceptingDelivery ? "Accepting delivery" : "Delivery review"}</strong><small>{props.acceptingDelivery ? "Finalizing delivery…" : "Preparing a change and Context check…"}</small></span></header>
         {props.acceptingDelivery ? <DeliveryAcceptanceProgress /> : null}
-        <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
       </section>
     );
   }
@@ -418,7 +404,6 @@ function DeliveryControl(props: {
       ) : null}
       <div className="agent-control-finish">
         <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>{props.acceptingDelivery ? "Accepting delivery…" : "Accept delivery"}</button>
-        <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
       </div>
     </section>
   );
@@ -623,7 +608,6 @@ function RunHistory(props: {
   onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
-  onAbandon(): void;
   onOpenRun(runId: string): void;
 }): ReactElement | null {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
@@ -706,7 +690,6 @@ function RunHistory(props: {
           <div className="run-inspector-actions">
             <button className="button-secondary run-open-conversation" type="button" onClick={() => props.onOpenRun(selectedRun.id)}><MessagesSquare size={14} />View in conversation</button>
             {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
-            {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <AbandonTaskControl key={selectedRun.id} busy={props.busy} onAbandon={props.onAbandon} /> : null}
             {!props.terminalTask && hasLiveRun(props.liveSessions, selectedRun.id) && isAgentRunInProgress(selectedRun.status) ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this attempt and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
           </div>
         </div>
