@@ -3582,7 +3582,14 @@ button.home-warning:hover {
 }
 
 .runtime-switch-notice > p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
+}
+
+.runtime-switch-notice.is-loading > p > svg {
+  flex: 0 0 auto;
 }
 
 .runtime-switch-notice summary {

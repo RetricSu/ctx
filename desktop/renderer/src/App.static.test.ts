@@ -198,6 +198,20 @@ test("side chat launch and transfer keep the main conversation responsive", () =
   assert.doesNotMatch(appStyles, /\.side-chat-drawer \{[^}]*position: absolute;/);
 });
 
+test("side chat transfer shows progress in the main conversation instead of a toast", () => {
+  assert.match(appSource, /const \[sideChatTransfer, setSideChatTransfer\]/);
+  assert.match(appSource, /phase: "summarizing"/);
+  assert.match(appSource, /phase: "sending"/);
+  assert.match(appSource, /sideChatTransfer=\{sideChatTransfer\?\.taskId === selectedTask\.id \? sideChatTransfer : null\}/);
+  assert.match(appSource, /Summarizing the side chat for the main Agent…/);
+  assert.match(appSource, /Sending the side chat summary to the main Agent…/);
+  assert.doesNotMatch(appSource, /setNotice\("Preparing the side chat summary…"\)/);
+  assert.doesNotMatch(appSource, /setNotice\("Sending the side chat summary to the main Agent…"\)/);
+  assert.match(conversationSource, /loading\?: boolean/);
+  assert.match(conversationSource, /className="run-status-spin"/);
+  assert.match(appStyles, /\.runtime-switch-notice\.is-loading/);
+});
+
 test("a handoff task shows the compact deliverables in its first message", () => {
   assert.match(appSource, /api\.getTaskHandoff\(taskId\)/);
   assert.match(appSource, /handedOffFromTaskId/);

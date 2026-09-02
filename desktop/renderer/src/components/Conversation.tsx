@@ -241,11 +241,15 @@ function humanizeErrorName(name: string): string {
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : name;
 }
 
-export function RuntimeSwitchNotice(props: { message: string; brief?: string | null }): ReactElement {
+export function RuntimeSwitchNotice(props: { message: string; brief?: string | null; loading?: boolean }): ReactElement {
   const brief = props.brief?.trim() || null;
+  const loading = props.loading === true;
   return (
-    <div className="runtime-switch-notice">
-      <p>{props.message}</p>
+    <div className={`runtime-switch-notice${loading ? " is-loading" : ""}`} role={loading ? "status" : undefined} aria-live={loading ? "polite" : undefined}>
+      <p>
+        {loading ? <LoaderCircle className="run-status-spin" size={14} aria-hidden="true" /> : null}
+        <span>{props.message}</span>
+      </p>
       {brief ? (
         <details>
           <summary>View brief</summary>

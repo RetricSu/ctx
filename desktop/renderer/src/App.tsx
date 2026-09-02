@@ -142,6 +142,13 @@ interface StartingSideChat {
   message: string;
 }
 
+type SideChatTransferPhase = "summarizing" | "sending";
+
+interface SideChatTransfer {
+  taskId: string;
+  phase: SideChatTransferPhase;
+}
+
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
 const EXPERIMENTAL_USAGE_KEY = "ctx-desktop:usage-experimental";
 const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
@@ -205,6 +212,7 @@ export function App(): ReactElement {
   // user closed it. Keyed by task so switching chats and back restores the panel.
   const [sideChatByTask, setSideChatByTask] = useState<Record<string, string | null>>({});
   const [startingSideChat, setStartingSideChat] = useState<StartingSideChat | null>(null);
+  const [sideChatTransfer, setSideChatTransfer] = useState<SideChatTransfer | null>(null);
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
   const [liveDeliveryCheck, setLiveDeliveryCheck] = useState<LiveDeliveryCheck | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -1322,19 +1330,20 @@ export function App(): ReactElement {
     let optimisticMessageId: string | null = null;
     setBusyAction("send-side-chat");
     setSideChatByTask((current) => ({ ...current, [taskId]: null }));
-    setNotice("Preparing the side chat summary…");
+    setSideChatTransfer({ taskId, phase: "summarizing" });
     try {
       await yieldForPaint();
       const summary = storedSummary || await api.finishSideChat(runId);
       const message = `Side chat from ${sideChatRun.agent.name}:\n\n${summary}\n\nTreat this as advisory context and incorporate it where appropriate.`;
       optimisticMessageId = `local-${++timelineIdRef.current}`;
       setTaskTimeline((current) => appendLocalMessage(current, taskId, message, optimisticMessageId!));
-      setNotice("Sending the side chat summary to the main Agent…");
+      setSideChatTransfer({ taskId, phase: "sending" });
       await yieldForPaint();
       await api.sendTaskFollowup({
         taskId,
         message,
       });
+      setSideChatTransfer(null);
       setNotice(null);
     } catch (error) {
       if (optimisticMessageId) {
@@ -1342,6 +1351,7 @@ export function App(): ReactElement {
         setTaskTimeline((current) => current.filter((item) => item.id !== failedMessageId));
       }
       setSideChatByTask((current) => ({ ...current, [taskId]: runId }));
+      setSideChatTransfer(null);
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
@@ -1809,7 +1819,7 @@ export function App(): ReactElement {
     }
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     if (distanceFromBottom < 180) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }));
-  }, [selectedTimeline.length, selectedTimelineTail, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview]);
+  }, [selectedTimeline.length, selectedTimelineTail, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview, sideChatTransfer?.phase]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -2089,6 +2099,7 @@ export function App(): ReactElement {
               projectKickoff={false}
               timeline={selectedTimeline}
               optimisticInitialAttachments={optimisticInitial?.taskId === selectedTask.id ? optimisticInitial.attachments : EMPTY_IMAGE_ATTACHMENTS}
+              sideChatTransfer={sideChatTransfer?.taskId === selectedTask.id ? sideChatTransfer : null}
               handoff={taskHandoff}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
@@ -2118,6 +2129,7 @@ export function App(): ReactElement {
               task={projectKickoffTask(activeProject, selectedAccessMode, selectedRuntimeTarget, selectedDraftAgent?.id ?? agentPreferences?.defaultAgentId ?? "agent_generalist")}
               projectKickoff
               timeline={[]}
+              sideChatTransfer={null}
               handoff={null}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
@@ -2460,6 +2472,7 @@ const TaskThread = memo(function TaskThread(props: {
   projectKickoff: boolean;
   timeline: TaskTimelineItem[];
   optimisticInitialAttachments?: ImageAttachmentMetadata[];
+  sideChatTransfer: SideChatTransfer | null;
   handoff: HandoffArtifact | null;
   sourceInventory: SourceInventory | null;
   memoryInterview: MemoryInterview | null;
@@ -2647,6 +2660,15 @@ const TaskThread = memo(function TaskThread(props: {
       ) : null}
 
       {renderTimeline(props)}
+
+      {props.sideChatTransfer ? (
+        <RuntimeSwitchNotice
+          loading
+          message={props.sideChatTransfer.phase === "summarizing"
+            ? "Summarizing the side chat for the main Agent…"
+            : "Sending the side chat summary to the main Agent…"}
+        />
+      ) : null}
 
       {shouldShowAgentWorkingHint({
         timeline: props.timeline,
