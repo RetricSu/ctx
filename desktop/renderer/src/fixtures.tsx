@@ -313,7 +313,7 @@ interface PanelFixtureProps {
   runs?: AgentRun[];
   focusedRunId?: string | null;
   review?: DeliveryReview | null;
-  live?: { command: string; timeoutMs: number; output: string } | null;
+  live?: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
 }
 
 function PanelFixture(props: PanelFixtureProps): ReactElement {
@@ -378,7 +378,7 @@ function FixturesApp(): ReactElement {
           note="live output"
           status="delivery_review"
           review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })}
-          live={{ command: "pnpm test", timeoutMs: 120_000, output: "> ctx@0.1.0 test\n> node --test\n\n▶ core\n  ✔ validates context (4.2ms)\n  ✔ pins claims (1.1ms)\n…" }}
+          live={{ command: "pnpm test", timeoutMs: 120_000, startedAt: Date.now() - 74_000, output: "> ctx@0.1.0 test\n> node --test\n\n▶ core\n  ✔ validates context (4.2ms)\n  ✔ pins claims (1.1ms)\n…" }}
         />
         <PanelFixture title="Delivery · context impacts" note="blocking claim" status="delivery_review" review={impactReview} />
         <PanelFixture title="Accepted · task complete" status="accepted" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} />
