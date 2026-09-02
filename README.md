@@ -158,6 +158,13 @@ The Agent must commit the task changes before this command runs. The script
 only verifies that the task worktree is clean, the primary checkout is clean
 and on `master`, and merges the task branch with `--no-ff`. It does not create
 commits, push, or remove the worktree. Any failed check, dirty checkout, wrong
+
+## Desktop UI fixtures
+
+To view or iterate on Desktop renderer UI without launching Electron, run
+`pnpm ui:fixtures` and open `http://localhost:5173/fixtures.html`. The page
+renders real components with real styles against hand-built states, with HMR.
+See [docs/desktop-ui-fixtures.md](docs/desktop-ui-fixtures.md).
 branch, or merge conflict fails acceptance. Review the merge before pushing.
 
 To create a handoff artifact for a future automatic or manual Agent

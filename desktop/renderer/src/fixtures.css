@@ -1,0 +1,71 @@
+html,
+body,
+#root {
+  height: auto;
+  overflow: auto;
+}
+
+body {
+  background: #e4e5e7;
+  padding: 28px 32px 64px;
+}
+
+.fixtures-header {
+  margin: 0 0 24px;
+}
+
+.fixtures-header h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.fixtures-header p {
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.fixture-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(440px, 1fr));
+  gap: 30px;
+  align-items: start;
+}
+
+.fixture {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  margin: 0;
+}
+
+.fixture > figcaption {
+  color: #6a6b6e;
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.fixture > figcaption > span {
+  margin-left: 8px;
+  color: #9a9b9d;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.fixture-frame {
+  width: 420px;
+  max-width: 100%;
+}
+
+/* The panel is an absolutely-positioned popover in the real titlebar;
+   in fixtures it renders in flow so states can sit side by side. */
+.fixture-frame .agent-control-panel {
+  position: static;
+  width: 100%;
+  max-height: none;
+  overflow: visible;
+}
