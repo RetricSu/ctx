@@ -2839,12 +2839,12 @@ button.home-warning:hover {
   position: relative;
   z-index: 12;
   flex: 0 0 auto;
-  padding: 0 26px 12px;
+  padding: 0 var(--main-content-gutter) 12px;
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0), var(--surface-main) 18px);
 }
 
 .composer-wrap {
-  width: min(100%, 734px);
+  width: 100%;
   margin: 0 auto;
 }
 
@@ -3641,10 +3641,10 @@ button.home-warning:hover {
 
 .thread {
   display: grid;
-  width: min(100%, 720px);
-  gap: 19px;
+  width: 100%;
+  gap: 16px;
   margin: 0 auto;
-  padding: 20px 12px 54px;
+  padding: 20px var(--main-content-gutter) 54px;
 }
 
 .thread-message {
@@ -3657,7 +3657,7 @@ button.home-warning:hover {
 .runtime-switch-notice {
   display: grid;
   gap: 6px;
-  max-width: 70ch;
+  max-width: var(--conversation-copy-measure);
   margin: 4px 0 10px 37px;
   color: var(--text-muted);
   font-size: 12px;
@@ -3828,7 +3828,7 @@ button.home-warning:hover {
 
 .agent-image-caption {
   margin: 0;
-  max-width: 70ch;
+  max-width: var(--conversation-copy-measure);
   color: var(--text-muted);
   font-size: 12px;
 }
@@ -3864,7 +3864,7 @@ button.home-warning:hover {
 
 .message-body > p,
 .message-body > small {
-  max-width: 70ch;
+  max-width: var(--conversation-copy-measure);
 }
 
 .message-body p {
@@ -3942,7 +3942,7 @@ button.home-warning:hover {
 }
 
 .markdown-body {
-  max-width: 70ch;
+  max-width: var(--conversation-copy-measure);
 }
 
 .markdown-body > :first-child {
@@ -4035,7 +4035,7 @@ button.home-warning:hover {
 
 .analysis-message {
   display: grid;
-  max-width: 70ch;
+  max-width: var(--conversation-copy-measure);
   gap: 12px;
 }
 
@@ -4186,7 +4186,7 @@ button.home-warning:hover {
 
 .handoff-summary {
   display: grid;
-  max-width: 72ch;
+  max-width: var(--conversation-copy-measure);
   gap: 11px;
 }
 
@@ -5815,6 +5815,7 @@ button.home-warning:hover {
 
 @media (max-width: 900px) {
   .desktop-shell {
+    --main-content-gutter: 18px;
     --sidebar-width: 230px;
     grid-template-columns: 230px minmax(0, 1fr);
   }
@@ -5824,7 +5825,7 @@ button.home-warning:hover {
   }
 
   .composer-dock {
-    padding-inline: 18px;
+    padding-inline: var(--main-content-gutter);
   }
 
   .home-suggestions {
