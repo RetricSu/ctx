@@ -120,6 +120,7 @@ interface LiveDeliveryCheck {
   command: string;
   timeoutMs: number;
   output: string;
+  startedAt: number;
 }
 
 type MemoryStage = "idle" | "discovering" | "preview" | "planning" | "asking" | "thinking" | "synthesizing" | "candidates";
@@ -1706,7 +1707,7 @@ export function App(): ReactElement {
       if (event.kind === "started") {
         setLiveDeliveryChecks((current) => ({
           ...current,
-          [event.taskId]: { taskId: event.taskId, command: event.command, timeoutMs: event.timeoutMs, output: "" },
+          [event.taskId]: { taskId: event.taskId, command: event.command, timeoutMs: event.timeoutMs, output: "", startedAt: Date.now() },
         }));
         return;
       }
@@ -1717,6 +1718,7 @@ export function App(): ReactElement {
           command: previous?.command ?? "",
           timeoutMs: previous?.timeoutMs ?? 0,
           output: `${previous?.output ?? ""}${event.text}`.slice(-40_000),
+          startedAt: previous?.startedAt ?? Date.now(),
         };
         return { ...current, [event.taskId]: next };
       });

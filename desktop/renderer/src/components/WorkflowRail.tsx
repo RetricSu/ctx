@@ -20,6 +20,7 @@ import {
   MessagesSquare,
   RotateCcw,
   ShieldAlert,
+  SquareTerminal,
   TriangleAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -50,7 +51,7 @@ interface AgentControlPanelProps {
   runs: AgentRun[];
   liveSessions: readonly LiveAgentSession[];
   deliveryReview: DeliveryReview | null;
-  liveDeliveryCheck: { command: string; timeoutMs: number; output: string } | null;
+  liveDeliveryCheck: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
   busy: boolean;
   deliveryAccepting: boolean;
   canResolveDelivery: boolean;
@@ -334,7 +335,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
 function DeliveryControl(props: {
   task: TaskRecord;
   review: DeliveryReview | null;
-  liveDeliveryCheck: { command: string; timeoutMs: number; output: string } | null;
+  liveDeliveryCheck: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
   busy: boolean;
   acceptingDelivery: boolean;
   canResolve: boolean;
@@ -356,8 +357,12 @@ function DeliveryControl(props: {
   }
   if (!props.review) {
     return (
-      <section className="agent-control-section delivery-control">
-        <header><span className="agent-control-section-title"><strong>{props.acceptingDelivery ? "Accepting delivery" : "Delivery review"}</strong><small>{props.acceptingDelivery ? "Finalizing delivery…" : "Preparing a change and Context check…"}</small></span></header>
+      <section className={`agent-control-section delivery-control${props.acceptingDelivery ? " is-running" : ""}`}>
+        <DeliveryControlHeader
+          heading={props.acceptingDelivery ? "Accepting delivery" : "Delivery review"}
+          detail={props.acceptingDelivery ? "Running the final acceptance steps" : "Preparing a change and Context check…"}
+          running={props.acceptingDelivery}
+        />
         {props.acceptingDelivery ? <DeliveryAcceptanceProgress /> : null}
       </section>
     );
@@ -372,13 +377,8 @@ function DeliveryControl(props: {
     ? "Running the final acceptance steps"
     : noChanges ? "No project changes" : `${props.review.changedFiles.length} files · ${props.review.impacts.length} Context impacts`;
   return (
-    <section className="agent-control-section delivery-control">
-      <header>
-        <span className="agent-control-section-title">
-          <strong>{heading}</strong>
-          <small>{detail}</small>
-        </span>
-      </header>
+    <section className={`agent-control-section delivery-control${props.acceptingDelivery ? " is-running" : ""}`}>
+      <DeliveryControlHeader heading={heading} detail={detail} running={props.acceptingDelivery} />
       <DeliveryCheckBlock check={props.review.check} blockers={props.review.acceptBlockers} live={props.liveDeliveryCheck} busy={props.busy} acceptingDelivery={props.acceptingDelivery} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} />
       {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
@@ -408,6 +408,19 @@ function DeliveryControl(props: {
   );
 }
 
+function DeliveryControlHeader(props: { heading: string; detail: string; running: boolean }): ReactElement {
+  return (
+    <header className="delivery-control-header">
+      <span className="agent-control-section-title">
+        {props.running ? <small className="delivery-control-kicker"><span aria-hidden="true" />CI acceptance</small> : null}
+        <strong>{props.heading}</strong>
+        <small>{props.detail}</small>
+      </span>
+      {props.running ? <span className="delivery-control-live"><span aria-hidden="true" />Live</span> : null}
+    </header>
+  );
+}
+
 function DeliveryCheckRecord(props: { check: CheckResult }): ReactElement | null {
   const check = props.check;
   if (!check.command || check.ran === false) return null;
@@ -434,11 +447,15 @@ function DeliveryCheckRecord(props: { check: CheckResult }): ReactElement | null
 
 function DeliveryAcceptanceProgress(): ReactElement {
   return (
-    <div className="delivery-check is-pending" role="status">
-      <div className="delivery-check-head">
-        <span className="run-status-pill is-working"><LoaderCircle size={11} className="run-status-spin" />Accepting delivery</span>
-        <small>Finalizing delivery…</small>
+    <div className="delivery-check delivery-check-ci is-pending" role="status">
+      <div className="delivery-check-ci-header">
+        <div className="delivery-check-ci-title">
+          <span className="delivery-check-ci-icon is-working"><LoaderCircle size={14} className="run-status-spin" /></span>
+          <span><strong>Acceptance check</strong><small>Starting in the task worktree</small></span>
+        </div>
+        <span className="delivery-check-elapsed is-starting"><small>Preparing</small></span>
       </div>
+      <div className="delivery-check-progress" aria-hidden="true"><span /></div>
     </div>
   );
 }
@@ -446,7 +463,7 @@ function DeliveryAcceptanceProgress(): ReactElement {
 function DeliveryCheckBlock(props: {
   check: CheckResult;
   blockers: string[];
-  live: { command: string; timeoutMs: number; output: string } | null;
+  live: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
   busy: boolean;
   acceptingDelivery: boolean;
   onRerun(): void;
@@ -478,15 +495,20 @@ function DeliveryCheckBlock(props: {
   };
   if (running) {
     return (
-      <div className="delivery-check is-pending" role="status">
-        <div className="delivery-check-head">
-          <span className="run-status-pill is-working">
-            {props.acceptingDelivery ? <LoaderCircle size={11} className="run-status-spin" /> : null}
-            {props.acceptingDelivery ? "Accepting delivery" : "Running check"}
-          </span>
-          {command ? <code title={command}>{command}</code> : <small>No check configured · finalizing delivery</small>}
-          <small>{formatCheckTimeout(props.live!.timeoutMs)}</small>
+      <div className="delivery-check delivery-check-ci is-pending" role="status">
+        <div className="delivery-check-ci-header">
+          <div className="delivery-check-ci-title">
+            <span className="delivery-check-ci-icon is-working"><SquareTerminal size={14} /></span>
+            <span><strong>Acceptance check</strong><small>{props.acceptingDelivery ? "Running in the task worktree" : "Running check"}</small></span>
+          </div>
+          <DeliveryCheckElapsed startedAt={props.live!.startedAt} />
         </div>
+        <div className="delivery-check-command">
+          <span className="delivery-check-command-icon" aria-hidden="true"><SquareTerminal size={12} /></span>
+          {command ? <code title={command}>{command}</code> : <span className="delivery-check-command-empty">No check configured · finalizing delivery</span>}
+          <span className="delivery-check-timeout">{formatCheckTimeout(props.live!.timeoutMs)}</span>
+        </div>
+        <div className="delivery-check-progress" aria-hidden="true"><span /></div>
         <LiveCheckOutput output={props.live!.output} />
       </div>
     );
@@ -583,10 +605,37 @@ function LiveCheckOutput(props: { output: string }): ReactElement {
   }, [props.output]);
   return (
     <div className="delivery-check-live" role="log" aria-live="polite">
-      <small>Live output</small>
+      <div className="delivery-check-live-heading"><small><span aria-hidden="true" />Live output</small><span>Auto-scrolling</span></div>
       <pre ref={outputRef}>{props.output || "Waiting for output…"}</pre>
     </div>
   );
+}
+
+function DeliveryCheckElapsed(props: { startedAt: number }): ReactElement {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [props.startedAt]);
+
+  const elapsedMilliseconds = Math.max(0, now - props.startedAt);
+  return (
+    <time className="delivery-check-elapsed" dateTime={`PT${Math.floor(elapsedMilliseconds / 1_000)}S`} aria-live="off">
+      <small>Running for</small>
+      <strong>{formatElapsedDuration(elapsedMilliseconds)}</strong>
+    </time>
+  );
+}
+
+function formatElapsedDuration(milliseconds: number): string {
+  const totalSeconds = Math.floor(milliseconds / 1_000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
+  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
 function formatCheckTimeout(timeoutMs: number): string {

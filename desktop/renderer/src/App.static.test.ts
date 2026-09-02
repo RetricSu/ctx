@@ -335,6 +335,7 @@ test("delivery acceptance keeps other task composers and controls available", ()
   assert.match(appSource, /busy=\{selectedTaskBusy\}/);
   assert.match(appSource, /liveDeliveryChecks\[selectedTask\.id\]/);
   assert.match(appSource, /\[event\.taskId\]: \{ taskId: event\.taskId, command: event\.command/);
+  assert.match(appSource, /startedAt: Date\.now\(\)/);
 });
 
 test("switching back to an accepting task keeps its in-progress state visible", () => {
@@ -346,6 +347,11 @@ test("switching back to an accepting task keeps its in-progress state visible", 
   assert.match(workflowRailSource, /props\.deliveryReview \|\| props\.deliveryAccepting/);
   assert.match(workflowRailSource, /if \(running\) \{[\s\S]*?No check configured · finalizing delivery/);
   assert.match(workflowRailSource, /props\.acceptingDelivery \? "Accepting delivery…" : "Accept delivery"/);
+  assert.match(workflowRailSource, /Running for/);
+  assert.match(workflowRailSource, /formatElapsedDuration/);
+  assert.match(workflowRailSource, /CI acceptance/);
+  assert.match(appStyles, /\.delivery-check-elapsed/);
+  assert.match(appStyles, /\.delivery-check-progress/);
 });
 
 test("sidebar keeps the full task title available when the preview is truncated", () => {
