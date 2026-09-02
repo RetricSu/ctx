@@ -1955,6 +1955,15 @@ export function App(): ReactElement {
 
   return (
     <div className={`desktop-shell${sidebarCollapsed ? " sidebar-hidden" : ""}`}>
+      <button
+        className="icon-button sidebar-toggle global-sidebar-toggle"
+        type="button"
+        onClick={() => setSidebarCollapsed((current) => !current)}
+        aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+        aria-expanded={!sidebarCollapsed}
+      >
+        <PanelLeft size={16} />
+      </button>
       <Sidebar
         projects={projects}
         tasks={tasks}
@@ -1964,7 +1973,6 @@ export function App(): ReactElement {
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         collapsed={sidebarCollapsed}
-        onToggle={() => setSidebarCollapsed(true)}
         onNewTask={startInboxTask}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
@@ -1991,11 +1999,6 @@ export function App(): ReactElement {
 
       <main className="main-surface">
         <header className="main-titlebar">
-          {sidebarCollapsed ? (
-            <button className="icon-button sidebar-toggle" type="button" onClick={() => setSidebarCollapsed(false)} aria-label="Show sidebar">
-              <PanelLeft size={16} />
-            </button>
-          ) : <span />}
           {selectedTask ? (
             <TaskTitleMenu
               key={selectedTask.id}
