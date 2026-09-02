@@ -1000,7 +1000,10 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
   const messageId = input.messageId === undefined ? null : (assertString(input.messageId, "messageId"), input.messageId);
   const interrupt = input.interrupt === true;
   if (input.interrupt !== undefined && typeof input.interrupt !== "boolean") throw new Error("interrupt must be a boolean.");
-  if (!input.message.trim() && attachments.length === 0 && !(interrupt && messageId)) {
+  const discard = input.discard === true;
+  if (input.discard !== undefined && typeof input.discard !== "boolean") throw new Error("discard must be a boolean.");
+  if (interrupt && discard) throw new Error("A follow-up cannot be both interrupted and discarded.");
+  if (!input.message.trim() && attachments.length === 0 && !((interrupt || discard) && messageId)) {
     throw new Error("A follow-up message or image attachment is required.");
   }
   return {
@@ -1009,6 +1012,7 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
     ...(attachments.length ? { attachments } : {}),
     ...(messageId ? { messageId } : {}),
     ...(interrupt ? { interrupt: true } : {}),
+    ...(discard ? { discard: true } : {}),
   };
 }
 

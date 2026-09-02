@@ -349,6 +349,11 @@ export function App(): ReactElement {
     ? sideTimeline.filter((item) => item.kind === "run" && item.event.runId === sideChatRun.id)
     : [], [sideChatRun, sideTimeline]);
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
+  const queuedFollowups = useMemo(() => selectedTimeline.flatMap((item) => (
+    item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
+      ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
+      : []
+  )), [selectedTimeline]);
   const selectedRunIds = useMemo(() => agentRuns.map((run) => run.id).join("\0"), [agentRuns]);
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
   const canStopTask = Boolean(selectedTask
@@ -1202,6 +1207,30 @@ export function App(): ReactElement {
       setBusyAction(null);
     }
   }, [selectedTask]);
+
+  const discardQueuedFollowup = useCallback(async (messageId: string): Promise<boolean> => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return false;
+    setBusyAction(`discard-${messageId}`);
+    setNotice(null);
+    try {
+      await api.sendTaskFollowup({ taskId: selectedTask.id, message: "", messageId, discard: true });
+      return true;
+    } catch (error) {
+      setNotice(errorMessage(error));
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  }, [selectedTask]);
+
+  const editQueuedFollowup = useCallback(async (messageId: string) => {
+    const queued = queuedFollowups.find((item) => item.messageId === messageId);
+    if (!queued) return;
+    if (await discardQueuedFollowup(messageId)) {
+      setComposerValue((current) => current.trim() ? `${current.trimEnd()}\n\n${queued.message}` : queued.message);
+    }
+  }, [discardQueuedFollowup, queuedFollowups]);
 
   const startSideChat = useCallback(async (agentId: string, message: string, runtimeTarget: RuntimeTarget) => {
     const api = window.ctxDesktop;
@@ -2081,7 +2110,6 @@ export function App(): ReactElement {
               onStartTask={startSelectedTask}
               onPermission={respondPermission}
               onQuestion={respondQuestion}
-              onInterruptFollowup={interruptQueuedFollowup}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
             />
@@ -2111,7 +2139,6 @@ export function App(): ReactElement {
               onStartTask={cancelMemoryLearning}
               onPermission={() => undefined}
               onQuestion={() => undefined}
-              onInterruptFollowup={() => undefined}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={() => undefined}
             />
@@ -2201,6 +2228,10 @@ export function App(): ReactElement {
             voiceDisabled={composerDisabled || busyAction !== null}
             imageAttachments={composerImageAttachments}
             imageAttachmentsDisabled={composerMode === "memory-answer" || composerDisabled}
+            queuedFollowups={composerMode === "follow-up" && !sideChatActive ? queuedFollowups : []}
+            onSteerQueuedFollowup={(messageId) => void interruptQueuedFollowup(messageId)}
+            onDiscardQueuedFollowup={(messageId) => void discardQueuedFollowup(messageId)}
+            onEditQueuedFollowup={(messageId) => void editQueuedFollowup(messageId)}
             onChange={setComposerValue}
             onPasteImages={(files) => { void addPastedImages(files); }}
             onRemoveImageAttachment={removeComposerImageAttachment}
@@ -2450,7 +2481,6 @@ const TaskThread = memo(function TaskThread(props: {
   onStartTask(): void;
   onPermission(event: Extract<TaskRunEvent, { kind: "permission" }>, reply: "once" | "reject"): void;
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
-  onInterruptFollowup(messageId: string): void;
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
 }): ReactElement {
@@ -2765,18 +2795,17 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     }
     flushTools();
     if (event.kind === "followup") {
-      if (event.source === "initial") continue;
+      // Queued follow-ups live above the composer (Codex-style strip) until they are sent.
+      if (event.source === "initial" || event.status === "queued") continue;
       rendered.push(
         <div className="user-message-group" data-run-id={event.runId || undefined} key={item.id}>
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
           <ThreadMessage role="user">
             {event.message ? <p>{event.message}</p> : null}
             <small className={`followup-status status-${event.status}`}>
-              {event.status === "queued"
-                ? <>Queued, sends when the Agent finishes this turn<button className="button-quiet followup-send-now" type="button" disabled={props.busyAction !== null} onClick={() => props.onInterruptFollowup(event.messageId)}>Send now</button></>
-                : event.status === "sent"
-                  ? <><Check size={12} />Delivered to the Agent</>
-                  : "Not sent, the task stopped"}
+              {event.status === "sent"
+                ? <><Check size={12} />Delivered to the Agent</>
+                : "Not sent"}
             </small>
           </ThreadMessage>
         </div>,

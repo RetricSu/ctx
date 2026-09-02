@@ -394,13 +394,28 @@ test("stop buttons follow live sessions instead of persisted idle or checking st
   );
 });
 
-test("question cards, queued send-now, and first-message attachments are part of the conversation", () => {
+test("question cards, queued follow-up strip, and first-message attachments are part of the conversation", () => {
   assert.match(appSource, /api\.respondTaskQuestion/);
   assert.match(appSource, /<QuestionPrompt/);
-  assert.match(appSource, /Send now/);
   assert.match(appSource, /source === "initial"/);
   assert.match(appSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>/);
   assert.match(conversationSource, /Agent has a question/);
+});
+
+test("queued follow-ups swap the composer context bar for a Codex-style strip with steer, discard, and edit", () => {
+  assert.match(appSource, /event\.status === "queued"[\s\S]{0,120}messageId: item\.event\.messageId/);
+  assert.match(appSource, /queuedFollowups=\{composerMode === "follow-up"/);
+  assert.match(appSource, /message: "", messageId, interrupt: true/);
+  assert.match(appSource, /message: "", messageId, discard: true/);
+  assert.match(appSource, /setComposerValue\(\(current\) => current\.trim\(\) \? `\$\{current\.trimEnd\(\)\}\\n\\n\$\{queued\.message\}` : queued\.message\)/);
+  assert.match(composerSource, /props\.queuedFollowups\.length > 0/);
+  assert.match(composerSource, /composer-queued/);
+  assert.match(composerSource, /Steer/);
+  assert.match(composerSource, /Edit message/);
+  assert.match(composerSource, /Trash2/);
+  assert.match(appStyles, /\.composer-queued-row/);
+  assert.match(appStyles, /\.composer-queued-menu-list/);
+  assert.doesNotMatch(appSource, /Send now/);
 });
 
 test("restart-mode typed messages go through sendTaskFollowup, not runTask", () => {

@@ -629,6 +629,14 @@ export class TaskRunService {
       if (!sent) throw new Error("The queued follow-up could not be sent as an interruption.");
       return;
     }
+    if (input.discard) {
+      const active = this.requireActive(input.taskId);
+      if (!input.messageId) throw new Error("A discarded follow-up must identify a queued message.");
+      if (message || attachments.length) throw new Error("A discarded follow-up cannot replace the queued message content.");
+      const discarded = await this.discardPendingFollowup(active, input.messageId);
+      if (!discarded) throw new Error("The queued follow-up could not be discarded.");
+      return;
+    }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
     const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
     const live = this.activeRun(input.taskId);
@@ -1219,6 +1227,24 @@ export class TaskRunService {
     } finally {
       active.sendingFollowup = false;
     }
+  }
+
+  private async discardPendingFollowup(active: ActiveRun, messageId: string): Promise<boolean> {
+    if (!this.isCurrentActive(active)) return false;
+    const index = active.pendingFollowups.findIndex((followup) => followup.id === messageId);
+    if (index < 0) return false;
+    const [followup] = active.pendingFollowups.splice(index, 1);
+    if (!followup) return false;
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "followup",
+      messageId: followup.id,
+      message: followup.message,
+      attachments: await this.attachmentMetadata(followup.attachments),
+      status: "cancelled",
+      source: "followup",
+    });
+    return true;
   }
 
   private async completeWorkflowAgentStage(active: ActiveRun): Promise<void> {

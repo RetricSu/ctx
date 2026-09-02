@@ -1120,6 +1120,8 @@ export interface TaskFollowupInput {
   /** Send an already queued follow-up as an interruption of the active turn. */
   messageId?: string;
   interrupt?: boolean;
+  /** Remove an already queued follow-up without ever sending it. */
+  discard?: boolean;
 }
 
 export interface TaskPermissionResponseInput {
