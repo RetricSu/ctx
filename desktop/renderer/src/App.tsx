@@ -101,6 +101,7 @@ import {
   stripContinuityCandidates,
   type TaskTimelineItem,
 } from "./task-timeline.js";
+import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
   composerDraftKey,
   disposeComposerDrafts,
@@ -214,8 +215,10 @@ export function App(): ReactElement {
   const [startingSideChat, setStartingSideChat] = useState<StartingSideChat | null>(null);
   const [sideChatTransfer, setSideChatTransfer] = useState<SideChatTransfer | null>(null);
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
-  const [liveDeliveryCheck, setLiveDeliveryCheck] = useState<LiveDeliveryCheck | null>(null);
+  const [liveDeliveryChecks, setLiveDeliveryChecks] = useState<Record<string, LiveDeliveryCheck>>({});
+  // App-wide work uses busyAction; task work must not lock another task's chat.
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [taskBusyActions, setTaskBusyActions] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [verifyBlocker, setVerifyBlocker] = useState<{ dependencyId: string; claimId: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -242,6 +245,13 @@ export function App(): ReactElement {
   const composerImageAttachmentsRef = useRef<ComposerImageAttachment[]>([]);
   const composerDraftsRef = useRef(new Map<string, ComposerDraft<ComposerImageAttachment>>());
   const composerSessionKeyRef = useRef<string | null>(null);
+
+  const beginTaskAction = useCallback((taskId: string, action: string) => {
+    setTaskBusyActions((current) => markTaskBusy(current, taskId, action));
+  }, []);
+  const endTaskAction = useCallback((taskId: string, action: string) => {
+    setTaskBusyActions((current) => clearTaskBusy(current, taskId, action));
+  }, []);
 
   const clearComposerImageAttachments = useCallback(() => {
     setComposerImageAttachments((current) => {
@@ -373,7 +383,10 @@ export function App(): ReactElement {
   const canSendFollowup = selectedTask && !sideChatActive
     ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
     : false;
-  const mainThreadBusyAction = busyAction && SIDE_CHAT_BUSY_ACTIONS.has(busyAction) ? null : busyAction;
+  const selectedTaskBusyAction = taskBusyAction(taskBusyActions, selectedTask?.id ?? null) ?? busyAction;
+  const selectedTaskBusy = selectedTaskBusyAction !== null;
+  const deliveryAccepting = selectedTaskBusyAction === "finish-task" || selectedTaskBusyAction === "accept-delivery";
+  const mainThreadBusyAction = selectedTaskBusyAction && SIDE_CHAT_BUSY_ACTIONS.has(selectedTaskBusyAction) ? null : selectedTaskBusyAction;
   const repliedPermissionIds = useMemo(() => new Set(
     selectedTimeline
       .flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []),
@@ -956,7 +969,8 @@ export function App(): ReactElement {
   ): Promise<boolean> => {
     const api = window.ctxDesktop;
     if (!api) return false;
-    setBusyAction("run-task");
+    const taskId = task.id;
+    beginTaskAction(taskId, "run-task");
     setNotice(null);
     try {
       await api.runTask({
@@ -979,9 +993,9 @@ export function App(): ReactElement {
       setNotice(errorMessage(error));
       return false;
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "run-task");
     }
-  }, [clearComposerImageAttachments, refreshWorkspace]);
+  }, [beginTaskAction, clearComposerImageAttachments, endTaskAction, refreshWorkspace]);
 
   const createTask = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1069,18 +1083,19 @@ export function App(): ReactElement {
   const sendDeliveryFeedback = useCallback(async (message: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || !message.trim() || !canSendFollowup) return;
-    setBusyAction("delivery-feedback");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "delivery-feedback");
     setNotice(null);
     try {
-      await api.sendTaskFollowup({ taskId: selectedTask.id, message });
+      await api.sendTaskFollowup({ taskId, message });
       await refreshWorkspace();
       setNotice("Failure feedback sent to the main Agent.");
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "delivery-feedback");
     }
-  }, [canSendFollowup, refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, canSendFollowup, endTaskAction, refreshWorkspace, selectedTask]);
 
   const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
     if (!selectedTask) {
@@ -1091,18 +1106,19 @@ export function App(): ReactElement {
     }
     const api = window.ctxDesktop;
     if (!api) return;
-    setBusyAction("update-runtime-target");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "update-runtime-target");
     setNotice(null);
     try {
-      const updated = await api.updateTaskRuntimeTarget({ taskId: selectedTask.id, runtimeTarget: target });
+      const updated = await api.updateTaskRuntimeTarget({ taskId, runtimeTarget: target });
       setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
       persistProjectComposerPrefs(updated.repoId, { runtimeOverride: true, runtimeTarget: target });
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "update-runtime-target");
     }
-  }, [activeRepoId, selectedTask]);
+  }, [activeRepoId, beginTaskAction, endTaskAction, selectedTask]);
 
   const useInheritedRuntime = useCallback(async () => {
     if (!selectedTask) {
@@ -1112,11 +1128,12 @@ export function App(): ReactElement {
     }
     const api = window.ctxDesktop;
     if (!api) return;
-    setBusyAction("inherit-runtime");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "inherit-runtime");
     setNotice(null);
     try {
       const updated = await api.updateTaskRuntimeSelection({
-        taskId: selectedTask.id,
+        taskId,
         runtimeSelection: { mode: "inherit", target: null },
       });
       setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
@@ -1124,9 +1141,9 @@ export function App(): ReactElement {
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "inherit-runtime");
     }
-  }, [activeRepoId, selectedRuntimeTarget, selectedTask]);
+  }, [activeRepoId, beginTaskAction, endTaskAction, selectedRuntimeTarget, selectedTask]);
 
   const changeAccessMode = useCallback(async (accessMode: TaskAccessMode) => {
     if (!selectedTask) {
@@ -1136,18 +1153,19 @@ export function App(): ReactElement {
     }
     const api = window.ctxDesktop;
     if (!api) return;
-    setBusyAction("update-access");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "update-access");
     setNotice(null);
     try {
-      const updated = await api.updateTaskAccessMode({ taskId: selectedTask.id, accessMode });
+      const updated = await api.updateTaskAccessMode({ taskId, accessMode });
       setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
       persistProjectComposerPrefs(updated.repoId, { accessMode });
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "update-access");
     }
-  }, [activeRepoId, selectedTask]);
+  }, [activeRepoId, beginTaskAction, endTaskAction, selectedTask]);
 
   const renameTask = useCallback(async (title: string) => {
     const api = window.ctxDesktop;
@@ -1165,16 +1183,17 @@ export function App(): ReactElement {
   const stopTask = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
-    setBusyAction("stop-task");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "stop-task");
     try {
-      await api.stopTask(selectedTask.id);
+      await api.stopTask(taskId);
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "stop-task");
     }
-  }, [refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
   const respondQuestion = useCallback(async (
     event: Extract<TaskRunEvent, { kind: "question" }>,
@@ -1183,11 +1202,13 @@ export function App(): ReactElement {
   ) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || !event.runId) return;
-    setBusyAction(event.request.requestId);
+    const taskId = selectedTask.id;
+    const action = event.request.requestId;
+    beginTaskAction(taskId, action);
     setNotice(null);
     try {
       const accepted = await api.respondTaskQuestion({
-        taskId: selectedTask.id,
+        taskId,
         runId: event.runId,
         sessionId: event.request.sessionId,
         requestId: event.request.requestId,
@@ -1198,23 +1219,25 @@ export function App(): ReactElement {
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, action);
     }
-  }, [selectedTask]);
+  }, [beginTaskAction, endTaskAction, selectedTask]);
 
   const interruptQueuedFollowup = useCallback(async (messageId: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
-    setBusyAction(`interrupt-${messageId}`);
+    const taskId = selectedTask.id;
+    const action = `interrupt-${messageId}`;
+    beginTaskAction(taskId, action);
     setNotice(null);
     try {
-      await api.sendTaskFollowup({ taskId: selectedTask.id, message: "", messageId, interrupt: true });
+      await api.sendTaskFollowup({ taskId, message: "", messageId, interrupt: true });
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, action);
     }
-  }, [selectedTask]);
+  }, [beginTaskAction, endTaskAction, selectedTask]);
 
   const discardQueuedFollowup = useCallback(async (messageId: string): Promise<boolean> => {
     const api = window.ctxDesktop;
@@ -1249,7 +1272,7 @@ export function App(): ReactElement {
     setAgentPanelOpen(false);
     setFileTreeOpen(false);
     setStartingSideChat({ taskId, agentName, message });
-    setBusyAction("side-chat");
+    beginTaskAction(taskId, "side-chat");
     setNotice(null);
     try {
       await yieldForPaint();
@@ -1268,38 +1291,40 @@ export function App(): ReactElement {
       setNotice(errorMessage(error));
     } finally {
       setStartingSideChat((current) => current?.taskId === taskId ? null : current);
-      setBusyAction(null);
+      endTaskAction(taskId, "side-chat");
     }
-  }, [agents, selectedTask]);
+  }, [agents, beginTaskAction, endTaskAction, selectedTask]);
 
   const sendSideChatMessage = useCallback(async (message: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || !sideChatRun) return false;
-    setBusyAction("side-chat-message");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "side-chat-message");
     setNotice(null);
     try {
       // resumeSideChat is the single entry point for side chat messages: it queues
       // onto the live session when there is one, and otherwise reactivates the run
       // against the current snapshot (rejoining the persisted provider session).
       await api.resumeSideChat({ runId: sideChatRun.id, message });
-      await loadTaskOrchestration(selectedTask.id);
+      await loadTaskOrchestration(taskId);
       return true;
     } catch (error) {
       setNotice(errorMessage(error));
       return false;
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "side-chat-message");
     }
-  }, [loadTaskOrchestration, selectedTask, sideChatRun]);
+  }, [beginTaskAction, endTaskAction, loadTaskOrchestration, selectedTask, sideChatRun]);
 
   const createHandoffTask = useCallback(async (agentId: string, note: string, runtimeTarget: RuntimeTarget) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
-    setBusyAction("handoff-task");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "handoff-task");
     setNotice(null);
     try {
       const created = await api.createHandoffTask({
-        taskId: selectedTask.id,
+        taskId,
         agentId,
         note,
         runtimeTarget,
@@ -1309,9 +1334,9 @@ export function App(): ReactElement {
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "handoff-task");
     }
-  }, [refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
   const sendSideChatToMain = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1328,7 +1353,7 @@ export function App(): ReactElement {
           : ""
       : "";
     let optimisticMessageId: string | null = null;
-    setBusyAction("send-side-chat");
+    beginTaskAction(taskId, "send-side-chat");
     setSideChatByTask((current) => ({ ...current, [taskId]: null }));
     setSideChatTransfer({ taskId, phase: "summarizing" });
     try {
@@ -1354,71 +1379,76 @@ export function App(): ReactElement {
       setSideChatTransfer(null);
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "send-side-chat");
     }
-  }, [selectedSideTimeline, selectedTask, sideChatRun]);
+  }, [beginTaskAction, endTaskAction, selectedSideTimeline, selectedTask, sideChatRun]);
 
   const startProtectedWorkflow = useCallback(async (workflowId: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
-    setBusyAction("start-workflow");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "start-workflow");
     setNotice(null);
     try {
-      await api.startWorkflow({ taskId: selectedTask.id, workflowId });
-      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+      await api.startWorkflow({ taskId, workflowId });
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(taskId)]);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "start-workflow");
     }
-  }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
   const respondGate = useCallback(async (decision: "approve" | "reject" | "retry", targetStepId?: string) => {
     const api = window.ctxDesktop;
     if (!api || !workflowRun || !selectedTask) return;
+    const taskId = selectedTask.id;
     const step = workflowRun.definitionSnapshot.steps[workflowRun.currentStepIndex];
     if (!step) return;
-    setBusyAction("workflow-gate");
+    const action = step.kind === "human_gate" && step.action === "accept_delivery" ? "accept-delivery" : "workflow-gate";
+    beginTaskAction(taskId, action);
     setNotice(null);
     try {
       await api.respondWorkflowGate({ workflowRunId: workflowRun.id, stepId: step.id, decision, ...(targetStepId ? { targetStepId } : {}) });
-      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(taskId)]);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, action);
     }
-  }, [loadTaskOrchestration, refreshWorkspace, selectedTask, workflowRun]);
+  }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask, workflowRun]);
 
   const retryRun = useCallback(async (runId: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
-    setBusyAction("retry-run");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "retry-run");
     setNotice(null);
     try {
       await api.retryAgentRun(runId);
-      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(taskId)]);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "retry-run");
     }
-  }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
   const stopRun = useCallback(async (runId: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
-    setBusyAction("stop-run");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "stop-run");
     setNotice(null);
     try {
       await api.stopAgentRun(runId);
-      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(taskId)]);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "stop-run");
     }
-  }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
   const respondPermission = useCallback(async (
     event: Extract<TaskRunEvent, { kind: "permission" }>,
@@ -1430,10 +1460,12 @@ export function App(): ReactElement {
       setNotice("Permission request is missing its Agent Run identity.");
       return;
     }
-    setBusyAction(event.request.requestId);
+    const taskId = event.taskId;
+    const action = event.request.requestId;
+    beginTaskAction(taskId, action);
     try {
       await api.respondTaskPermission({
-        taskId: event.taskId,
+        taskId,
         runId: event.runId,
         sessionId: event.request.sessionId,
         requestId: event.request.requestId,
@@ -1443,70 +1475,79 @@ export function App(): ReactElement {
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, action);
     }
-  }, [refreshWorkspace]);
+  }, [beginTaskAction, endTaskAction, refreshWorkspace]);
 
   const verifyImpact = useCallback(async (claimId: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
-    setBusyAction(claimId);
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, claimId);
     try {
-      setDeliveryReview(await api.verifyImpactedClaim({ taskId: selectedTask.id, claimId }));
+      setDeliveryReview(await api.verifyImpactedClaim({ taskId, claimId }));
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, claimId);
     }
-  }, [refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
   const finishTask = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
-    setBusyAction("finish-task");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "finish-task");
     try {
-      await api.acceptDelivery(selectedTask.id);
+      await api.acceptDelivery(taskId);
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
-      const stored = await api.getLatestDeliveryReview(selectedTask.id).catch(() => null);
+      const stored = await api.getLatestDeliveryReview(taskId).catch(() => null);
       if (stored) setDeliveryReview(stored);
       await refreshWorkspace();
     } finally {
-      setLiveDeliveryCheck(null);
-      setBusyAction(null);
+      setLiveDeliveryChecks((current) => {
+        if (!current[taskId]) return current;
+        const next = { ...current };
+        delete next[taskId];
+        return next;
+      });
+      endTaskAction(taskId, "finish-task");
     }
-  }, [refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
   const rerunDeliveryReview = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || selectedTask.status !== "delivery_review") return;
-    setBusyAction("rerun-delivery-review");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "rerun-delivery-review");
     try {
-      setDeliveryReview(await api.runDeliveryReview(selectedTask.id));
+      setDeliveryReview(await api.runDeliveryReview(taskId));
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "rerun-delivery-review");
     }
-  }, [refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
   const abandonTask = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
-    setBusyAction("abandon-task");
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "abandon-task");
     setNotice(null);
     try {
-      await api.abandonTask(selectedTask.id);
-      await Promise.all([refreshWorkspace(), loadTaskOrchestration(selectedTask.id)]);
+      await api.abandonTask(taskId);
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(taskId)]);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
-      setBusyAction(null);
+      endTaskAction(taskId, "abandon-task");
     }
-  }, [loadTaskOrchestration, refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
   useEffect(() => {
     void Promise.all([inspectRuntime(), refreshWorkspace()]);
@@ -1589,7 +1630,6 @@ export function App(): ReactElement {
     }
     setCandidates([]);
     setDeliveryReview(null);
-    setLiveDeliveryCheck(null);
     setWorkflowRun(null);
     setAgentRuns([]);
     setSideTimeline([]);
@@ -1664,18 +1704,21 @@ export function App(): ReactElement {
     if (!api) return;
     return api.onDeliveryCheckEvent((event) => {
       if (event.kind === "started") {
-        setLiveDeliveryCheck({ taskId: event.taskId, command: event.command, timeoutMs: event.timeoutMs, output: "" });
+        setLiveDeliveryChecks((current) => ({
+          ...current,
+          [event.taskId]: { taskId: event.taskId, command: event.command, timeoutMs: event.timeoutMs, output: "" },
+        }));
         return;
       }
-      setLiveDeliveryCheck((current) => {
-        const sameTask = current?.taskId === event.taskId;
-        const output = `${sameTask ? current.output : ""}${event.text}`;
-        return {
+      setLiveDeliveryChecks((current) => {
+        const previous = current[event.taskId];
+        const next = {
           taskId: event.taskId,
-          command: sameTask ? current.command : "",
-          timeoutMs: sameTask ? current.timeoutMs : 0,
-          output: output.slice(-40_000),
+          command: previous?.command ?? "",
+          timeoutMs: previous?.timeoutMs ?? 0,
+          output: `${previous?.output ?? ""}${event.text}`.slice(-40_000),
         };
+        return { ...current, [event.taskId]: next };
       });
     });
   }, []);
@@ -1977,9 +2020,10 @@ export function App(): ReactElement {
                 workflow={workflowRun}
                 runs={agentRuns}
                 liveSessions={liveSessions}
-                deliveryReview={deliveryReview}
-                liveDeliveryCheck={liveDeliveryCheck?.taskId === selectedTask.id ? liveDeliveryCheck : null}
-                busy={busyAction !== null}
+                deliveryReview={deliveryReview?.taskId === selectedTask.id ? deliveryReview : null}
+                liveDeliveryCheck={liveDeliveryChecks[selectedTask.id] ?? null}
+                busy={selectedTaskBusy}
+                deliveryAccepting={deliveryAccepting}
                 canResolveDelivery={canResolveDelivery}
                 runtimeInventory={runtime.inspection}
                 open={agentPanelOpen}
@@ -2209,25 +2253,27 @@ export function App(): ReactElement {
             projectName={activeProject?.name ?? null}
             branch={selectedTask?.branchName ?? activeProject?.branch ?? null}
             value={composerValue}
-            placeholder={sideChatActive
+            placeholder={deliveryAccepting
+              ? "Accepting delivery… You can chat again when it finishes"
+              : sideChatActive
               ? "Finish or send the side chat before continuing with the main Agent"
               : composerPlaceholder(composerMode, currentQuestion, modelCatalogState, selectedTask, runtime.inspection, latestMainRun)}
-            disabled={composerDisabled}
-            busy={busyAction !== null}
+            disabled={composerDisabled || deliveryAccepting}
+            busy={selectedTaskBusy}
             canStop={canStopTask}
             accessMode={selectedTask?.accessMode ?? selectedAccessMode}
-            accessDisabled={busyAction !== null
+            accessDisabled={selectedTaskBusy
               || memoryStage !== "idle"
               || Boolean(selectedTask && !["ready_to_run", "needs_attention", "context_review"].includes(selectedTask.status))}
             agents={agents}
             agentId={currentAgent?.id ?? null}
-            agentDisabled={Boolean(selectedTask) || busyAction !== null || memoryStage !== "idle"}
+            agentDisabled={Boolean(selectedTask) || selectedTaskBusy || memoryStage !== "idle"}
             runtimeInventory={runtime.inspection}
             runtimeTarget={effectiveRuntimeTarget}
             runtimeInherited={selectedTask ? selectedTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
             modelCatalog={modelCatalog}
             runtimeDisabled={modelCatalogState !== "ready"
-              || busyAction !== null
+              || selectedTaskBusy
               || Boolean(selectedTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(selectedTask.status))}
             runtimeSwitchHint={runtimeHandoffNotice
               ?? (selectedTask?.conversation
@@ -2237,9 +2283,9 @@ export function App(): ReactElement {
             voiceStatus={voiceInput.status}
             voiceElapsedSeconds={voiceInput.elapsedSeconds}
             voicePartial={voiceInput.partialText}
-            voiceDisabled={composerDisabled || busyAction !== null}
+            voiceDisabled={composerDisabled || selectedTaskBusy}
             imageAttachments={composerImageAttachments}
-            imageAttachmentsDisabled={composerMode === "memory-answer" || composerDisabled}
+            imageAttachmentsDisabled={composerMode === "memory-answer" || composerDisabled || deliveryAccepting}
             queuedFollowups={composerMode === "follow-up" && !sideChatActive ? queuedFollowups : []}
             onSteerQueuedFollowup={(messageId) => void interruptQueuedFollowup(messageId)}
             onDiscardQueuedFollowup={(messageId) => void discardQueuedFollowup(messageId)}
@@ -2282,7 +2328,7 @@ export function App(): ReactElement {
             live={hasLiveRun(liveSessions, sideChatRun.id)}
             agent={agents.find((agent) => agent.id === sideChatRun.agent.agentId) ?? null}
             timeline={selectedSideTimeline}
-            busy={busyAction !== null}
+            busy={selectedTaskBusy}
             repliedPermissionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []))}
             repliedQuestionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []))}
             onClose={() => {
