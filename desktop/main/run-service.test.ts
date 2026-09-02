@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { initializeProject } from "../../src/core.js";
-import type { DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskRecord } from "../shared/ipc.js";
+import type { DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskRecord, TaskRunEvent } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
@@ -289,6 +289,63 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.equal(fake.stopped, true);
   assert.equal(runEvents.some((event) => String(JSON.stringify(event)).includes("permission-one")), true);
   assert.deepEqual(events, []);
+});
+
+test("TaskRunService show_image stores a worktree image and emits a persisted image event", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Show image task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const result = await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  // 1x1 transparent PNG.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const imagePath = path.join(task.worktreePath, "shots", "home.png");
+  fs.mkdirSync(path.dirname(imagePath), { recursive: true });
+  fs.writeFileSync(imagePath, png);
+
+  const text = await toolSession.invoke("show_image", { path: imagePath, caption: "  Home page  " });
+  assert.match(text, /Shown in the conversation: home\.png/);
+
+  const imageEvent = runEvents.find((event) => event.kind === "image");
+  if (imageEvent?.kind !== "image") assert.fail("image event missing");
+  assert.equal(imageEvent.attachment.name, "home.png");
+  assert.equal(imageEvent.attachment.mimeType, "image/png");
+  assert.equal(imageEvent.attachment.size, png.byteLength);
+  assert.equal(imageEvent.caption, "Home page");
+  assert.ok(imageEvent.attachment.storageId);
+
+  const stored = await runService.readImageAttachment(imageEvent.attachment.storageId ?? "");
+  assert.deepEqual(Buffer.from(stored), png);
+
+  const records = await runService.listRunEvents(result.runId ?? "");
+  const record = records.find((entry) => entry.kind === "image");
+  assert.ok(record);
+  assert.equal((record.payload.attachment as { name?: unknown }).name, "home.png");
+  assert.equal(record.payload.caption, "Home page");
+
+  const outside = path.join(repo, "outside.png");
+  fs.writeFileSync(outside, png);
+  await assert.rejects(toolSession.invoke("show_image", { path: outside }), /inside the task worktree/);
+  const note = path.join(task.worktreePath, "note.txt");
+  fs.writeFileSync(note, "hello");
+  await assert.rejects(toolSession.invoke("show_image", { path: note }), /PNG, JPEG, WebP, or GIF/);
+  await assert.rejects(toolSession.invoke("show_image", { path: "relative.png" }), /absolute/);
+
+  await runService.stopTask(task.id).catch(() => undefined);
 });
 
 test("TaskRunService keeps idle delivery sessions for follow-up and releases them only after accept", async () => {

@@ -822,7 +822,7 @@ export interface RunEventRecord {
   sequence?: number | undefined;
   runId: string;
   taskId: string;
-  kind: "status" | "task-renamed" | "text" | "tool" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "side-chat-summary" | "side-review-report" | "error" | "terminal";
+  kind: "status" | "task-renamed" | "text" | "tool" | "image" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "side-chat-summary" | "side-review-report" | "error" | "terminal";
   payload: Record<string, unknown>;
   createdAt: string;
 }
@@ -1072,6 +1072,7 @@ export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "status"; status: TaskStatus; message: string }
   | { kind: "task-renamed"; title: string }
   | { kind: "text"; sessionId: string; text: string }
+  | { kind: "image"; attachment: ImageAttachmentMetadata; caption: string | null }
   | {
       kind: "tool";
       sessionId: string;

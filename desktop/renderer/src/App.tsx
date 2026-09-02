@@ -2833,6 +2833,13 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         </div>,
       );
     }
+    if (event.kind === "image") {
+      rendered.push(
+        <ThreadMessage role="assistant" runId={event.runId ?? null} key={item.id}>
+          <AgentSharedImage attachment={event.attachment} caption={event.caption} />
+        </ThreadMessage>,
+      );
+    }
     if (event.kind === "permission" && !props.repliedPermissionIds.has(event.request.requestId)) {
       rendered.push(
         <ThreadMessage role="system" icon="warning" runId={event.runId ?? null} key={`permission-${event.request.requestId}`}>
@@ -3161,6 +3168,54 @@ function MessageAttachmentList(props: { attachments: ImageAttachmentMetadata[] }
 
 function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): ReactElement {
   const { attachment } = props;
+  const { previewUrl, failed, markFailed } = useImageAttachmentUrl(attachment);
+
+  return (
+    <figure className={`message-attachment${previewUrl && !failed ? " has-preview" : ""}`} title={attachment.name}>
+      {previewUrl && !failed ? (
+        <ImagePreview
+          className="message-attachment-preview"
+          src={previewUrl}
+          name={attachment.name}
+          onError={markFailed}
+        />
+      ) : (
+        <span className="message-attachment-fallback" title={attachment.name}>
+          <ImageIcon size={11} />
+        </span>
+      )}
+    </figure>
+  );
+}
+
+/** Image shared by the Agent via the show_image tool, rendered inline on the assistant side. */
+function AgentSharedImage(props: { attachment: ImageAttachmentMetadata; caption: string | null }): ReactElement {
+  const { attachment } = props;
+  const { previewUrl, failed, markFailed } = useImageAttachmentUrl(attachment);
+
+  return (
+    <div className="agent-image">
+      <figure className={`agent-image-frame${previewUrl && !failed ? " has-preview" : ""}`} title={attachment.name}>
+        {previewUrl && !failed ? (
+          <ImagePreview
+            className="agent-image-preview"
+            src={previewUrl}
+            name={attachment.name}
+            onError={markFailed}
+          />
+        ) : (
+          <span className="agent-image-fallback" title={attachment.name}>
+            <ImageIcon size={14} />
+            <small>{attachment.name}</small>
+          </span>
+        )}
+      </figure>
+      {props.caption ? <p className="agent-image-caption">{props.caption}</p> : null}
+    </div>
+  );
+}
+
+function useImageAttachmentUrl(attachment: ImageAttachmentMetadata): { previewUrl: string | null; failed: boolean; markFailed(): void } {
   const cached = peekAttachmentPreview(attachment);
   const [previewUrl, setPreviewUrl] = useState<string | null>(cached ?? null);
   const [failed, setFailed] = useState(false);
@@ -3193,22 +3248,7 @@ function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): Reac
     };
   }, [attachment.mimeType, attachment.name, attachment.size, attachment.storageId]);
 
-  return (
-    <figure className={`message-attachment${previewUrl && !failed ? " has-preview" : ""}`} title={attachment.name}>
-      {previewUrl && !failed ? (
-        <ImagePreview
-          className="message-attachment-preview"
-          src={previewUrl}
-          name={attachment.name}
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <span className="message-attachment-fallback" title={attachment.name}>
-          <ImageIcon size={11} />
-        </span>
-      )}
-    </figure>
-  );
+  return { previewUrl, failed, markFailed: () => setFailed(true) };
 }
 
 function imageAttachmentInputs(attachments: ComposerImageAttachment[]): ImageAttachmentInput[] {
