@@ -158,8 +158,15 @@ export class TaskRunService {
   }
 
   async listTaskAgentRuns(taskId: string): Promise<AgentRun[]> {
-    const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
-    await this.workflowService.refreshStaleness(taskId, fingerprint);
+    try {
+      const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
+      await this.workflowService.refreshStaleness(taskId, fingerprint);
+    } catch (error) {
+      // Removing a stale worktree must not hide the task's persisted run history.
+      // There is no current input to compare when the directory is gone, so leave
+      // historical run statuses unchanged and let the task remain inspectable.
+      if (!isMissingDirectoryError(error)) throw error;
+    }
     return this.workflowService.listTaskAgentRuns(taskId);
   }
 
@@ -2154,4 +2161,8 @@ function errorMessage(error: unknown): string {
   return /EISDIR|illegal operation on a directory, read/i.test(message)
     ? "The Agent tried to read a folder as a file. List the folder first, then read an individual file."
     : message;
+}
+
+function isMissingDirectoryError(error: unknown): boolean {
+  return error instanceof Error && /^Directory does not exist: /.test(error.message);
 }

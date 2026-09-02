@@ -115,6 +115,19 @@ const DEFAULT_TARGET: RuntimeTarget = {
   reasoningEffort: null,
 };
 
+test("keeps task run history listable after its worktree is removed", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-missing-worktree-state-"));
+  const projectService = new ProjectService({ stateRoot });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "History survives cleanup", checkCommand: "" });
+  fs.rmSync(task.worktreePath, { recursive: true, force: true });
+
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => new FakeOpenCodeRun()));
+  assert.deepEqual(await runService.listTaskAgentRuns(task.id), []);
+  assert.equal((await projectService.listTasks()).some((candidate) => candidate.id === task.id), true);
+});
+
 function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
   return {
     inspectAll: async () => ({ runtimes: [{
