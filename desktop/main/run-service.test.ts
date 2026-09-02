@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { initializeProject } from "../../src/core.js";
-import type { DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskRecord } from "../shared/ipc.js";
+import type { DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskRecord, TaskRunEvent } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
@@ -459,7 +459,7 @@ test("TaskRunService leaves a permission request pending when OpenCode rejects t
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Rejected permission reply", checkCommand: "" });
   const fake = new FakeOpenCodeRun();
   fake.permissionResult = false;
-  const runEvents: unknown[] = [];
+  const runEvents: TaskRunEvent[] = [];
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
   runService.subscribe((event) => runEvents.push(event));
 
@@ -475,6 +475,7 @@ test("TaskRunService leaves a permission request pending when OpenCode rejects t
     },
   });
   await waitForStatus(projectService, task.id, "needs_permission");
+  await waitForCondition(() => runEvents.some((event) => event.kind === "permission" && event.request.requestId === "permission-rejected"));
   const eventCount = runEvents.length;
 
   assert.equal(await runService.respondPermission({
