@@ -135,6 +135,7 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.match(appStyles, /\.usage-provider \{/);
   assert.match(appStyles, /\.usage-experimental-toggle \{/);
   assert.match(appStyles, /\.usage-progress \{/);
+  assert.match(appStyles, /\.usage-provider-list \{[^}]*max-height: none;[^}]*overflow: visible;/);
   assert.doesNotMatch(appStyles, /\.usage-provider-mark/);
 });
 
