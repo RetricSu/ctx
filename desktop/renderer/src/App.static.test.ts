@@ -102,7 +102,10 @@ test("Agent Dock separates the new-task default from task ownership and runtime 
 test("Agent Dock popover stays inside the sidebar and keeps its controls visible", () => {
   assert.match(appStyles, /\.agent-dock-panel \{[^}]*right: 0;[^}]*left: 0;/);
   assert.doesNotMatch(appStyles, /\.agent-dock-panel \{[^}]*width: 272px;/);
-  assert.match(sidebarSource, /Read only/);
+  assert.doesNotMatch(sidebarSource, /Read only|Read\/write/);
+  assert.doesNotMatch(sidebarSource, /agent-dock-avatar|agent-default-action|agentGlyph/);
+  assert.match(sidebarSource, /className="agent-default-select"/);
+  assert.match(sidebarSource, /aria-label="Default agent"/);
   assert.match(sidebarSource, />Manage<\/button>/);
   assert.match(sidebarSource, /className="runtime-status-list"/);
   assert.match(sidebarSource, /className="runtime-status-dot"/);
@@ -113,7 +116,7 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.doesNotMatch(sidebarSource, /<Star/);
   assert.doesNotMatch(sidebarSource, /<Settings/);
   assert.match(sidebarSource, /<ChevronRight size=\{15\}/);
-  assert.match(sidebarSource, /Set default/);
+  assert.doesNotMatch(sidebarSource, /Set default/);
 });
 
 test("Agent Dock exposes a provider-aware usage view with explicit unavailable states", () => {

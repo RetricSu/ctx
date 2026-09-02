@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Activity, Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, PanelLeft, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Activity, Bell, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, PanelLeft, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -12,7 +12,6 @@ import {
   type UsageSnapshot,
 } from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
-import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { UsagePanel } from "./UsagePanel.js";
@@ -136,8 +135,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         ? `${readyRuntimeCount} ready`
         : `${readyRuntimeCount} of ${runtimes.length} ready`;
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
-  const defaultAgent = props.agents.find((agent) => agent.id === props.defaultAgentId) ?? activeAgents[0] ?? null;
-  const DefaultAgentGlyph = agentGlyph(defaultAgent?.icon);
+  const defaultAgent = activeAgents.find((agent) => agent.id === props.defaultAgentId) ?? activeAgents[0] ?? null;
   const activeRuns = props.tasks.filter((task) => ["running", "needs_permission", "needs_input", "checking"].includes(task.status)).length;
   const waitingRuns = props.tasks.filter((task) => task.status === "delivery_review").length;
   const reminders = buildReminders(props);
@@ -337,7 +335,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
         <div className="sidebar-footer">
           <details className={`agent-dock runtime-${props.runtime.status}`} ref={agentDockRef}>
             <summary>
-              <span className="agent-dock-avatar" style={defaultAgent ? agentTileStyle(defaultAgent.color) : undefined}><DefaultAgentGlyph size={15} /></span>
               <span className="runtime-copy">
                 <strong>{defaultAgent?.name ?? "Agent team"}</strong>
                 <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>
@@ -361,27 +358,25 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 <strong>Agent team</strong>
                 <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
               </div>
+              <label className="agent-default-select">
+                <span>Default agent</span>
+                <select
+                  aria-label="Default agent"
+                  disabled={activeAgents.length === 0}
+                  value={defaultAgent?.id ?? ""}
+                  onChange={(event) => {
+                    if (event.target.value && event.target.value !== defaultAgent?.id) props.onSetDefaultAgent(event.target.value);
+                  }}
+                >
+                  {activeAgents.length === 0 ? <option value="">No active agents</option> : activeAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                </select>
+              </label>
               <div className="agent-dock-roster">
-                {activeAgents.map((agent) => {
-                  const AgentGlyph = agentGlyph(agent.icon);
-                  return (
-                  <div className="agent-dock-entry" key={agent.id}>
-                    <button type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }} title={`Start a new task with ${agent.name}`}>
-                      <i style={agentTileStyle(agent.color)}><AgentGlyph size={14} /></i>
-                      <span><strong>{agent.name}</strong><small>{agent.workspaceMode === "read_only" ? "Read only" : "Read/write"}</small></span>
-                    </button>
-                    <button
-                      className={`agent-default-action${agent.id === props.defaultAgentId ? " is-default" : ""}`}
-                      type="button"
-                      aria-label={agent.id === props.defaultAgentId ? `${agent.name} is the default Agent` : `Make ${agent.name} the default Agent`}
-                      aria-pressed={agent.id === props.defaultAgentId}
-                      onClick={() => props.onSetDefaultAgent(agent.id)}
-                    >
-                      {agent.id === props.defaultAgentId ? <><Check size={12} /> Default</> : "Set default"}
-                    </button>
-                  </div>
-                  );
-                })}
+                {activeAgents.map((agent) => (
+                  <button className="agent-dock-entry" key={agent.id} type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }} title={`Start a new task with ${agent.name}`}>
+                    <strong>{agent.name}</strong>
+                  </button>
+                ))}
               </div>
               <div className="agent-dock-tools">
                 <button
