@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
-import { parseRenameTaskInput, renameTaskTool, RENAME_TASK_NAME } from "./agent-tool-commands.js";
+import { parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME } from "./agent-tool-commands.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -36,6 +36,50 @@ test("selectTools hides rename_task from side chats and candidate mode", () => {
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
   assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
+});
+
+test("selectTools hides show_image from side chats and candidate mode", () => {
+  const tool = showImageTool(async () => "ok");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), SHOW_IMAGE_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
+  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
+});
+
+test("parseShowImageInput requires a path and normalizes the caption", () => {
+  assert.deepEqual(parseShowImageInput({ path: "/repo/shot.png" }), { path: "/repo/shot.png", caption: null });
+  assert.deepEqual(parseShowImageInput({ path: "/repo/shot.png", caption: "  Home page  " }), { path: "/repo/shot.png", caption: "Home page" });
+  assert.deepEqual(parseShowImageInput({ path: "/repo/shot.png", caption: null }), { path: "/repo/shot.png", caption: null });
+  assert.throws(() => parseShowImageInput({}), /path required/);
+  assert.throws(() => parseShowImageInput(null), /path required/);
+  assert.throws(() => parseShowImageInput({ path: "   " }), /path required/);
+  assert.throws(() => parseShowImageInput({ path: 12 }), /path required/);
+  assert.throws(() => parseShowImageInput({ path: "/repo/shot.png", caption: 3 }), /caption must be text/);
+});
+
+test("ToolHost invokes show_image over HTTP", async () => {
+  const session = await openAgentToolSession({
+    context,
+    tools: [showImageTool(async (input) => `Shown ${input.path}${input.caption ? ` (${input.caption})` : ""}`)],
+  });
+  try {
+    const response = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "show_image", arguments: { path: "/repo/shot.png", caption: " Home " } }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "Shown /repo/shot.png (Home)");
+    const missing = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "show_image", arguments: {} }),
+    });
+    assert.equal(missing.status, 400);
+    assert.match(await missing.text(), /path required/);
+  } finally {
+    await session.close();
+  }
 });
 
 test("parseRenameTaskInput requires a string title", () => {

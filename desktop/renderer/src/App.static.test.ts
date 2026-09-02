@@ -324,6 +324,15 @@ test("message and composer image thumbnails open the shared accessible preview",
   assert.match(appSource, /optimisticInitialAttachments/);
 });
 
+test("agent-shared images render inline in the task thread with a caption", () => {
+  assert.match(appSource, /event\.kind === "image"/);
+  assert.match(appSource, /<AgentSharedImage attachment=\{event\.attachment\} caption=\{event\.caption\} \/>/);
+  assert.match(appSource, /function AgentSharedImage/);
+  assert.match(appSource, /function useImageAttachmentUrl/);
+  assert.match(appStyles, /\.agent-image-frame/);
+  assert.match(appStyles, /\.agent-image-caption/);
+});
+
 test("task title is read-only in the titlebar and can be renamed from its Codex-style menu", () => {
   assert.match(appSource, /<TaskTitleMenu/);
   assert.match(appSource, /<Ellipsis size=\{16\}/);

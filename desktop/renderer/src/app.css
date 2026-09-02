@@ -3694,6 +3694,55 @@ button.home-warning:hover {
   color: #c4c5c7;
 }
 
+.agent-image {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-top: 4px;
+}
+
+.agent-image-frame {
+  margin: 0;
+  max-width: min(420px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.agent-image-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+}
+
+.agent-image-fallback {
+  display: grid;
+  min-width: 140px;
+  min-height: 64px;
+  place-items: center;
+  align-content: center;
+  gap: 4px;
+  padding: 10px;
+  color: var(--text-muted);
+}
+
+.agent-image-fallback small {
+  max-width: 220px;
+  overflow: hidden;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-image-caption {
+  margin: 0;
+  max-width: 70ch;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 
 .message-avatar {
   display: inline-grid;
