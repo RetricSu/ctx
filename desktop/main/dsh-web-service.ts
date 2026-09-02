@@ -18,7 +18,7 @@ import {
   type AgentRuntimeStartOptions,
   type AgentRuntimeStatus,
 } from "./agent-runtime.js";
-import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
+import { resolveRuntimeBinary, runtimeProcessEnvironment, withAgentRuntimeEnv } from "./runtime-binary.js";
 import { runtimeToolAdapters } from "./agent-tools.js";
 
 const execFileAsync = promisify(execFile);
@@ -225,10 +225,10 @@ export class DshWebService implements AgentRuntimeService {
     if (!inspection.compatible || !inspection.binaryPath) {
       throw new Error(inspection.issue ?? `DeepSeek Harness ${this.expectedVersion} or newer is required.`);
     }
-    const processEnv = {
+    const processEnv = withAgentRuntimeEnv({
       ...await runtimeProcessEnvironment(inspection.binaryPath),
       DSH_PERMISSION_MODE: dshPermissionMode(options),
-    };
+    });
     this.startOptions = options;
     this.stopping = false;
     this.setStatus("starting");

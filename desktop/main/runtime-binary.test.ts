@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { parseEnvironmentDump, resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
+import { parseEnvironmentDump, resolveRuntimeBinary, runtimeProcessEnvironment, withAgentRuntimeEnv } from "./runtime-binary.js";
 
 test("discovers user-local OpenCode, Pi, and NVM Codex with a Finder-style PATH", async () => {
   const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-runtime-home-"));
@@ -60,6 +60,12 @@ test("keeps cargo and pnpm user bins on a Finder-style PATH", async () => {
   const directories = env.PATH?.split(path.delimiter) ?? [];
   assert.ok(directories.includes(path.join(homeDir, ".cargo", "bin")));
   assert.ok(directories.includes(path.join(homeDir, "Library", "pnpm")));
+});
+
+test("marks Agent runtime env so long-running scripts can refuse", () => {
+  const env = withAgentRuntimeEnv({ PATH: "/usr/bin" });
+  assert.equal(env.CTX_DESKTOP_AGENT, "1");
+  assert.equal(env.PATH, "/usr/bin");
 });
 
 test("parses NUL-separated env dumps from env -0", () => {

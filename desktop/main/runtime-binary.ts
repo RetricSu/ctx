@@ -19,6 +19,13 @@ export interface ResolvedRuntimeBinary {
   env: NodeJS.ProcessEnv;
 }
 
+/** Set on Agent runtime processes so long-running scripts can refuse to block a turn. */
+export const CTX_DESKTOP_AGENT = "CTX_DESKTOP_AGENT";
+
+export function withAgentRuntimeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...env, [CTX_DESKTOP_AGENT]: "1" };
+}
+
 export async function resolveRuntimeBinary(
   binaryPath: string,
   options: RuntimePathOptions = {},
