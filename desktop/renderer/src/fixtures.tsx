@@ -14,6 +14,8 @@ import type {
   TaskRunEvent,
   TaskStatus,
 } from "../../shared/ipc.js";
+import { Composer } from "./components/Composer.js";
+import type { QueuedFollowupPreview } from "./components/Composer.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SideChatDrawer } from "./components/SideChatDrawer.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
@@ -305,6 +307,58 @@ function SideChatFixture(props: { title: string; note?: string; status: AgentRun
   );
 }
 
+function ComposerFixture(props: {
+  title: string;
+  note?: string;
+  width?: number;
+  queuedFollowups: QueuedFollowupPreview[];
+}): ReactElement {
+  return (
+    <figure className="fixture">
+      <figcaption>
+        {props.title}
+        {props.note ? <span>{props.note}</span> : null}
+      </figcaption>
+      <div className="fixture-frame fixture-frame-composer" style={{ width: props.width ?? 520 }}>
+        <div className="composer-dock">
+          <Composer
+            projectName="ctx"
+            branch="ctx/task-fixture"
+            value=""
+            placeholder="Ask for a change or send a follow-up"
+            busy={false}
+            canStop={true}
+            accessMode="full"
+            agents={[generalist]}
+            agentId={generalist.id}
+            runtimeInventory={null}
+            runtimeTarget={runtimeTarget}
+            modelCatalog={null}
+            voiceStatus="idle"
+            voiceElapsedSeconds={0}
+            imageAttachments={[]}
+            queuedFollowups={props.queuedFollowups}
+            onSteerQueuedFollowup={noop}
+            onDiscardQueuedFollowup={noop}
+            onEditQueuedFollowup={noop}
+            onChange={noop}
+            onPasteImages={noop}
+            onRemoveImageAttachment={noop}
+            onSubmit={noop}
+            onStop={noop}
+            onOpenProject={noop}
+            onAccessModeChange={noop}
+            onAgentChange={noop}
+            onRuntimeTargetChange={noop}
+            onUseInheritedRuntime={noop}
+            onVoiceClick={noop}
+          />
+        </div>
+      </div>
+    </figure>
+  );
+}
+
 interface PanelFixtureProps {
   title: string;
   note?: string;
@@ -397,6 +451,34 @@ function FixturesApp(): ReactElement {
         <PanelFixture title="Delivery · check failed" note="narrow 340px" width={340} status="delivery_review" review={failedReview} />
         <SideChatFixture title="Side chat · ready" note="long thread sticks to bottom" status="idle" />
         <SideChatFixture title="Side chat · responding" note="working state" status="running" />
+        <ComposerFixture
+          title="Composer · queued follow-up"
+          note="long message keeps Steer in view"
+          queuedFollowups={[
+            {
+              messageId: "queued-1",
+              message: "然后我觉得这个 pnpm run test:desktop 是否也可以考虑分层拆分，因为很多agent日常开发工作还是会习惯去跑这个大的测试。可能没必要每次都跑全量。",
+              attachments: [],
+            },
+          ]}
+        />
+        <ComposerFixture
+          title="Composer · two queued follow-ups"
+          note="narrow 360px"
+          width={360}
+          queuedFollowups={[
+            {
+              messageId: "queued-1",
+              message: "然后我觉得这个 pnpm run test:desktop 是否也可以考虑分层拆分，因为很多agent日常开发工作还是会习惯去跑这个大的测试。可能没必要每次都跑全量。",
+              attachments: [],
+            },
+            {
+              messageId: "queued-2",
+              message: "第二条排队消息也要能看到 Steer，不能把按钮顶出画面。",
+              attachments: [],
+            },
+          ]}
+        />
       </main>
     </>
   );

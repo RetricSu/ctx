@@ -494,10 +494,14 @@ test("queued follow-ups swap the composer context bar for a Codex-style strip wi
   assert.match(appSource, /setComposerValue\(\(current\) => current\.trim\(\) \? `\$\{current\.trimEnd\(\)\}\\n\\n\$\{queued\.message\}` : queued\.message\)/);
   assert.match(composerSource, /props\.queuedFollowups\.length > 0/);
   assert.match(composerSource, /composer-queued/);
+  assert.match(composerSource, /composer-queued-actions/);
   assert.match(composerSource, /Steer/);
   assert.match(composerSource, /Edit message/);
   assert.match(composerSource, /Trash2/);
-  assert.match(appStyles, /\.composer-queued-row/);
+  assert.match(appStyles, /\.composer-queued \{[\s\S]*?minmax\(0, 1fr\)/);
+  assert.match(appStyles, /\.composer-queued-row \{[\s\S]*?min-width: 0/);
+  assert.match(appStyles, /\.composer-queued-text \{[\s\S]*?flex: 1 1 0%/);
+  assert.match(appStyles, /\.composer-queued-actions/);
   assert.match(appStyles, /\.composer-queued-menu-list/);
   assert.doesNotMatch(appSource, /Send now/);
 });

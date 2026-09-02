@@ -80,3 +80,15 @@ body {
   border-radius: 14px;
   background: var(--surface-main);
 }
+
+.fixture-frame-composer {
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding-top: 24px;
+  background: var(--surface-main);
+}
+
+.fixture-frame-composer .composer-dock {
+  padding-inline: 16px;
+}

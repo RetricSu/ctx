@@ -3144,12 +3144,15 @@ button.home-warning:hover {
   position: relative;
   z-index: 12;
   flex: 0 0 auto;
+  min-width: 0;
   padding: 0 var(--main-content-gutter) 12px;
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0), var(--surface-main) 18px);
 }
 
 .composer-wrap {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   margin: 0 auto;
 }
 
@@ -3183,7 +3186,10 @@ button.home-warning:hover {
 
 .composer-queued {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid #eeeeee;
   border-bottom: 0;
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
@@ -3194,6 +3200,8 @@ button.home-warning:hover {
 
 .composer-queued-row {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   min-height: 32px;
   align-items: center;
   gap: 10px;
@@ -3207,7 +3215,8 @@ button.home-warning:hover {
 }
 
 .composer-queued-text {
-  flex: 1 1 auto;
+  display: block;
+  flex: 1 1 0%;
   min-width: 0;
   overflow: hidden;
   font-size: 13px;
@@ -3222,6 +3231,13 @@ button.home-warning:hover {
   gap: 3px;
   color: #8a8d90;
   font-size: 11px;
+}
+
+.composer-queued-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
 }
 
 .composer-queued-steer {
