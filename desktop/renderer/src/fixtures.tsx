@@ -1,5 +1,6 @@
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -213,16 +214,51 @@ const impactReview = makeReview(noCheck, {
   ],
 });
 
-// ---------------------------------------------------------------------------
-// Harness
-// ---------------------------------------------------------------------------
-
 const noop = () => undefined;
 const noopAsync = async () => true;
 
-// ---------------------------------------------------------------------------
-// Side chat fixtures
-// ---------------------------------------------------------------------------
+function DeliveryPanel(props: {
+  status: TaskStatus;
+  runs?: AgentRun[];
+  focusedRunId?: string | null;
+  review?: DeliveryReview | null;
+  live?: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
+}): ReactElement {
+  return (
+    <AgentControlPanel
+      task={makeTask(props.status)}
+      agent={generalist}
+      agents={[generalist, reviewer]}
+      workflows={[]}
+      workflow={null}
+      runs={props.runs ?? [defaultRun]}
+      liveSessions={[]}
+      deliveryReview={props.review ?? null}
+      liveDeliveryCheck={props.live ?? null}
+      busy={false}
+      deliveryAccepting={false}
+      canResolveDelivery={true}
+      runtimeInventory={null}
+      open={true}
+      focusedRunId={props.focusedRunId ?? null}
+      onOpenChange={noop}
+      onStartSideChat={noop}
+      onCreateHandoffTask={noop}
+      onOpenSideChat={noop}
+      onOpenRun={noop}
+      onSelectLinkedTask={noop}
+      onStartWorkflow={noop}
+      onGate={noop}
+      onRetry={noop}
+      onStop={noop}
+      onAbandon={noop}
+      onVerifyImpact={noop}
+      onFinish={noop}
+      onRerunReview={noop}
+      onSendDeliveryFeedback={noop}
+    />
+  );
+}
 
 const reviewerSnapshot: AgentSnapshot = {
   ...agentSnapshot,
@@ -279,208 +315,484 @@ const sideTimelineBase: TaskTimelineItem[] = [
   sideItem({ kind: "text", sessionId: "s-side", text: sideReplyTwo }),
 ];
 
-function SideChatFixture(props: { title: string; note?: string; status: AgentRunStatus; live?: boolean }): ReactElement {
+function SideChatPanel(props: { status: AgentRunStatus; live?: boolean }): ReactElement {
   return (
-    <figure className="fixture">
-      <figcaption>
-        {props.title}
-        {props.note ? <span>{props.note}</span> : null}
-      </figcaption>
-      <div className="fixture-frame fixture-frame-side-chat">
-        <SideChatDrawer
-          run={makeRun(1, props.status, { id: "run-side-1", lane: "side", purpose: "review", agent: reviewerSnapshot })}
-          live={props.live ?? true}
-          agent={reviewer}
-          timeline={sideTimelineBase}
-          busy={false}
-          repliedPermissionIds={new Set<string>()}
-          repliedQuestionIds={new Set<string>()}
-          onClose={noop}
-          onFollowup={noopAsync}
-          onSendToMain={noop}
-          onStop={noop}
-          onPermission={noop}
-          onQuestion={noop}
-        />
-      </div>
-    </figure>
+    <SideChatDrawer
+      run={makeRun(1, props.status, { id: "run-side-1", lane: "side", purpose: "review", agent: reviewerSnapshot })}
+      live={props.live ?? true}
+      agent={reviewer}
+      timeline={sideTimelineBase}
+      busy={false}
+      repliedPermissionIds={new Set<string>()}
+      repliedQuestionIds={new Set<string>()}
+      onClose={noop}
+      onFollowup={noopAsync}
+      onSendToMain={noop}
+      onStop={noop}
+      onPermission={noop}
+      onQuestion={noop}
+    />
   );
 }
 
-function ComposerFixture(props: {
+const queuedFollowupLong: QueuedFollowupPreview = {
+  messageId: "queued-1",
+  message: "然后我觉得这个 pnpm run test:desktop 是否也可以考虑分层拆分，因为很多agent日常开发工作还是会习惯去跑这个大的测试。可能没必要每次都跑全量。",
+  attachments: [],
+};
+
+function ComposerPanel(props: { queuedFollowups: QueuedFollowupPreview[] }): ReactElement {
+  return (
+    <div className="composer-dock">
+      <Composer
+        projectName="ctx"
+        branch="ctx/task-fixture"
+        value=""
+        placeholder="Ask for a change or send a follow-up"
+        busy={false}
+        canStop={true}
+        accessMode="full"
+        agents={[generalist]}
+        agentId={generalist.id}
+        runtimeInventory={null}
+        runtimeTarget={runtimeTarget}
+        modelCatalog={null}
+        voiceStatus="idle"
+        voiceElapsedSeconds={0}
+        imageAttachments={[]}
+        queuedFollowups={props.queuedFollowups}
+        onSteerQueuedFollowup={noop}
+        onDiscardQueuedFollowup={noop}
+        onEditQueuedFollowup={noop}
+        onChange={noop}
+        onPasteImages={noop}
+        onRemoveImageAttachment={noop}
+        onSubmit={noop}
+        onStop={noop}
+        onOpenProject={noop}
+        onAccessModeChange={noop}
+        onAgentChange={noop}
+        onRuntimeTargetChange={noop}
+        onUseInheritedRuntime={noop}
+        onVoiceClick={noop}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Catalog. One section per component, one fixture per state.
+// Deep link: #section/id   Chrome-less capture: ?shot=section/id
+// ---------------------------------------------------------------------------
+
+interface FixtureEntry {
+  id: string;
   title: string;
   note?: string;
   width?: number;
-  queuedFollowups: QueuedFollowupPreview[];
-}): ReactElement {
-  return (
-    <figure className="fixture">
-      <figcaption>
-        {props.title}
-        {props.note ? <span>{props.note}</span> : null}
-      </figcaption>
-      <div className="fixture-frame fixture-frame-composer" style={{ width: props.width ?? 520 }}>
-        <div className="composer-dock">
-          <Composer
-            projectName="ctx"
-            branch="ctx/task-fixture"
-            value=""
-            placeholder="Ask for a change or send a follow-up"
-            busy={false}
-            canStop={true}
-            accessMode="full"
-            agents={[generalist]}
-            agentId={generalist.id}
-            runtimeInventory={null}
-            runtimeTarget={runtimeTarget}
-            modelCatalog={null}
-            voiceStatus="idle"
-            voiceElapsedSeconds={0}
-            imageAttachments={[]}
-            queuedFollowups={props.queuedFollowups}
-            onSteerQueuedFollowup={noop}
-            onDiscardQueuedFollowup={noop}
-            onEditQueuedFollowup={noop}
-            onChange={noop}
-            onPasteImages={noop}
-            onRemoveImageAttachment={noop}
-            onSubmit={noop}
-            onStop={noop}
-            onOpenProject={noop}
-            onAccessModeChange={noop}
-            onAgentChange={noop}
-            onRuntimeTargetChange={noop}
-            onUseInheritedRuntime={noop}
-            onVoiceClick={noop}
+  frame?: "side-chat" | "composer";
+  render(): ReactElement;
+}
+
+interface FixtureSection {
+  id: string;
+  title: string;
+  component: string;
+  files: string[];
+  fixtures: FixtureEntry[];
+}
+
+const catalog: FixtureSection[] = [
+  {
+    id: "delivery",
+    title: "Delivery panel",
+    component: "AgentControlPanel",
+    files: ["WorkflowRail.tsx"],
+    fixtures: [
+      { id: "no-check", title: "No check", note: "empty state", render: () => <DeliveryPanel status="delivery_review" review={makeReview(noCheck)} /> },
+      { id: "check-passed", title: "Check passed", render: () => <DeliveryPanel status="delivery_review" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
+      { id: "check-failed", title: "Check failed", render: () => <DeliveryPanel status="delivery_review" review={failedReview} /> },
+      { id: "runs-on-accept", title: "Runs on accept", note: "check not run yet", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      {
+        id: "check-running",
+        title: "Check running",
+        note: "live output",
+        render: () => (
+          <DeliveryPanel
+            status="delivery_review"
+            review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })}
+            live={{ command: "pnpm test", timeoutMs: 120_000, startedAt: Date.now() - 74_000, output: "> ctx@0.1.0 test\n> node --test\n\n▶ core\n  ✔ validates context (4.2ms)\n  ✔ pins claims (1.1ms)\n…" }}
           />
-        </div>
+        ),
+      },
+      { id: "context-impacts", title: "Context impacts", note: "blocking claim", render: () => <DeliveryPanel status="delivery_review" review={impactReview} /> },
+      { id: "accepted", title: "Accepted", note: "task complete", render: () => <DeliveryPanel status="accepted" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
+      {
+        id: "failed-attempts",
+        title: "Failed attempts",
+        note: "retry / abandon",
+        render: () => (
+          <DeliveryPanel
+            status="delivery_review"
+            review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })}
+            focusedRunId="run-2"
+            runs={[
+              makeRun(1, "failed", { issue: "Provider request failed: rate limited." }),
+              makeRun(2, "failed", { issue: "The Agent stopped responding for 5 minutes." }),
+              makeRun(3, "completed"),
+            ]}
+          />
+        ),
+      },
+      { id: "check-failed-narrow", title: "Check failed · narrow", note: "340px", width: 340, render: () => <DeliveryPanel status="delivery_review" review={failedReview} /> },
+    ],
+  },
+  {
+    id: "side-chat",
+    title: "Side chat",
+    component: "SideChatDrawer",
+    files: ["SideChatDrawer.tsx"],
+    fixtures: [
+      { id: "ready", title: "Ready", note: "long thread sticks to bottom", frame: "side-chat", render: () => <SideChatPanel status="idle" /> },
+      { id: "responding", title: "Responding", note: "working state", frame: "side-chat", render: () => <SideChatPanel status="running" /> },
+    ],
+  },
+  {
+    id: "composer",
+    title: "Composer",
+    component: "Composer",
+    files: ["Composer.tsx"],
+    fixtures: [
+      {
+        id: "queued-followup",
+        title: "Queued follow-up",
+        note: "long message keeps Steer in view",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel queuedFollowups={[queuedFollowupLong]} />,
+      },
+      {
+        id: "two-queued",
+        title: "Two queued follow-ups",
+        note: "narrow 360px",
+        width: 360,
+        frame: "composer",
+        render: () => (
+          <ComposerPanel
+            queuedFollowups={[
+              queuedFollowupLong,
+              { messageId: "queued-2", message: "第二条排队消息也要能看到 Steer，不能把按钮顶出画面。", attachments: [] },
+            ]}
+          />
+        ),
+      },
+    ],
+  },
+];
+
+interface FixtureIndexEntry {
+  component: string;
+  files: string[];
+  section: string;
+  id: string;
+  title: string;
+  path: string;
+  hash: string;
+  shot: string;
+}
+
+const fixtureIndex: FixtureIndexEntry[] = catalog.flatMap((section) =>
+  section.fixtures.map((fixture) => ({
+    component: section.component,
+    files: section.files,
+    section: section.id,
+    id: fixture.id,
+    title: fixture.title,
+    path: `${section.id}/${fixture.id}`,
+    hash: `#${section.id}/${fixture.id}`,
+    shot: `?shot=${section.id}/${fixture.id}`,
+  })),
+);
+
+Object.assign(window, { __FIXTURES__: fixtureIndex });
+
+interface FixtureRoute {
+  shot: boolean;
+  sectionId: string | null;
+  fixtureId: string | null;
+}
+
+function parsePath(path: string, shot: boolean): FixtureRoute {
+  const clean = path.replace(/^[/#]+/, "").trim();
+  if (!clean) return { shot, sectionId: null, fixtureId: null };
+  const [sectionId, fixtureId] = clean.split("/");
+  return { shot, sectionId: sectionId || null, fixtureId: fixtureId || null };
+}
+
+function readRoute(): FixtureRoute {
+  const shot = new URLSearchParams(window.location.search).get("shot");
+  if (shot) return parsePath(shot, true);
+  return parsePath(window.location.hash, false);
+}
+
+function haystack(section: FixtureSection, fixture?: FixtureEntry): string {
+  return [section.id, section.title, section.component, ...section.files, fixture?.id, fixture?.title, fixture?.note]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+function sectionQueryMatch(section: FixtureSection, query: string): boolean {
+  return haystack(section).includes(query);
+}
+
+function fixtureQueryMatch(section: FixtureSection, fixture: FixtureEntry, query: string): boolean {
+  return sectionQueryMatch(section, query) || haystack(section, fixture).includes(query);
+}
+
+function FixtureView(props: {
+  section: FixtureSection;
+  fixture: FixtureEntry;
+}): ReactElement {
+  const path = `${props.section.id}/${props.fixture.id}`;
+  return (
+    <figure className="fixture" data-fixture={path} id={`fixture-${props.section.id}-${props.fixture.id}`}>
+      <figcaption>
+        {props.fixture.title}
+        {props.fixture.note ? <span>{props.fixture.note}</span> : null}
+      </figcaption>
+      <div
+        className={`fixture-frame${props.fixture.frame ? ` fixture-frame-${props.fixture.frame}` : ""}`}
+        style={props.fixture.width ? { width: props.fixture.width } : undefined}
+      >
+        {props.fixture.render()}
       </div>
     </figure>
   );
 }
 
-interface PanelFixtureProps {
-  title: string;
-  note?: string;
-  width?: number;
-  status: TaskStatus;
-  runs?: AgentRun[];
-  focusedRunId?: string | null;
-  review?: DeliveryReview | null;
-  live?: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
-}
-
-function PanelFixture(props: PanelFixtureProps): ReactElement {
+function FixtureGroup(props: { section: FixtureSection; fixtures: FixtureEntry[] }): ReactElement {
   return (
-    <figure className="fixture">
-      <figcaption>
-        {props.title}
-        {props.note ? <span>{props.note}</span> : null}
-      </figcaption>
-      <div className="fixture-frame" style={props.width ? { width: props.width } : undefined}>
-        <AgentControlPanel
-          task={makeTask(props.status)}
-          agent={generalist}
-          agents={[generalist, reviewer]}
-          workflows={[]}
-          workflow={null}
-          runs={props.runs ?? [defaultRun]}
-          liveSessions={[]}
-          deliveryReview={props.review ?? null}
-          liveDeliveryCheck={props.live ?? null}
-          busy={false}
-          deliveryAccepting={false}
-          canResolveDelivery={true}
-          runtimeInventory={null}
-          open={true}
-          focusedRunId={props.focusedRunId ?? null}
-          onOpenChange={noop}
-          onStartSideChat={noop}
-          onCreateHandoffTask={noop}
-          onOpenSideChat={noop}
-          onOpenRun={noop}
-          onSelectLinkedTask={noop}
-          onStartWorkflow={noop}
-          onGate={noop}
-          onRetry={noop}
-          onStop={noop}
-          onAbandon={noop}
-          onVerifyImpact={noop}
-          onFinish={noop}
-          onRerunReview={noop}
-          onSendDeliveryFeedback={noop}
-        />
-      </div>
-    </figure>
+    <div className="fixture-stack">
+      {props.fixtures.map((fixture) => (
+        <FixtureView key={`${props.section.id}/${fixture.id}`} section={props.section} fixture={fixture} />
+      ))}
+    </div>
   );
 }
 
 function FixturesApp(): ReactElement {
-  return (
+  const filterRef = useRef<HTMLInputElement>(null);
+  const [route, setRoute] = useState<FixtureRoute>(readRoute);
+  const [query, setQuery] = useState("");
+  const normalizedQuery = query.trim().toLowerCase();
+
+  useEffect(() => {
+    const sync = () => setRoute(readRoute());
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("is-shot", route.shot);
+    return () => document.documentElement.classList.remove("is-shot");
+  }, [route.shot]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      const typing = target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+      if (event.key === "/" && !typing) {
+        event.preventDefault();
+        filterRef.current?.focus();
+        filterRef.current?.select();
+      }
+      if (event.key === "Escape" && document.activeElement === filterRef.current) {
+        setQuery("");
+        filterRef.current?.blur();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const visibleSections = useMemo(() => {
+    return catalog
+      .map((section) => ({
+        ...section,
+        fixtures: normalizedQuery
+          ? section.fixtures.filter((fixture) => fixtureQueryMatch(section, fixture, normalizedQuery))
+          : section.fixtures,
+      }))
+      .filter((section) => section.fixtures.length > 0);
+  }, [normalizedQuery]);
+
+  const selectedSection = catalog.find((section) => section.id === route.sectionId) ?? null;
+  const selectedFixture = selectedSection?.fixtures.find((fixture) => fixture.id === route.fixtureId) ?? null;
+  const selectedSectionVisible = visibleSections.find((section) => section.id === route.sectionId) ?? null;
+  const selectedFixtureVisible = selectedSectionVisible?.fixtures.find((fixture) => fixture.id === route.fixtureId) ?? null;
+
+  useEffect(() => {
+    if (selectedFixture && selectedSection) {
+      document.title = `${selectedFixture.title} · ${selectedSection.title}`;
+    } else if (selectedSection) {
+      document.title = `${selectedSection.title} · fixtures`;
+    } else {
+      document.title = "ctx Desktop · UI fixtures";
+    }
+  }, [selectedFixture, selectedSection]);
+
+  function go(sectionId: string | null, fixtureId: string | null = null) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("shot");
+    url.hash = sectionId ? (fixtureId ? `${sectionId}/${fixtureId}` : sectionId) : "";
+    history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    setRoute(readRoute());
+  }
+
+  let canvas: ReactNode;
+  let canvasTitle = "UI fixtures";
+  let canvasNote: ReactNode = (
     <>
-      <header className="fixtures-header">
-        <h1>ctx Desktop · UI fixtures</h1>
-        <p>Real components + real app.css, rendered in the browser with HMR. Edit a component or stylesheet and this page updates instantly.</p>
-      </header>
-      <main className="fixture-grid">
-        <PanelFixture title="Delivery · no check" note="empty state" status="delivery_review" review={makeReview(noCheck)} />
-        <PanelFixture title="Delivery · check passed" status="delivery_review" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} />
-        <PanelFixture title="Delivery · check failed" status="delivery_review" review={failedReview} />
-        <PanelFixture title="Delivery · runs on accept" note="check not run yet" status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} />
-        <PanelFixture
-          title="Delivery · check running"
-          note="live output"
-          status="delivery_review"
-          review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })}
-          live={{ command: "pnpm test", timeoutMs: 120_000, startedAt: Date.now() - 74_000, output: "> ctx@0.1.0 test\n> node --test\n\n▶ core\n  ✔ validates context (4.2ms)\n  ✔ pins claims (1.1ms)\n…" }}
-        />
-        <PanelFixture title="Delivery · context impacts" note="blocking claim" status="delivery_review" review={impactReview} />
-        <PanelFixture title="Accepted · task complete" status="accepted" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} />
-        <PanelFixture
-          title="Run history · failed attempt"
-          note="retry / abandon"
-          status="delivery_review"
-          review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })}
-          focusedRunId="run-2"
-          runs={[
-            makeRun(1, "failed", { issue: "Provider request failed: rate limited." }),
-            makeRun(2, "failed", { issue: "The Agent stopped responding for 5 minutes." }),
-            makeRun(3, "completed"),
-          ]}
-        />
-        <PanelFixture title="Delivery · check failed" note="narrow 340px" width={340} status="delivery_review" review={failedReview} />
-        <SideChatFixture title="Side chat · ready" note="long thread sticks to bottom" status="idle" />
-        <SideChatFixture title="Side chat · responding" note="working state" status="running" />
-        <ComposerFixture
-          title="Composer · queued follow-up"
-          note="long message keeps Steer in view"
-          queuedFollowups={[
-            {
-              messageId: "queued-1",
-              message: "然后我觉得这个 pnpm run test:desktop 是否也可以考虑分层拆分，因为很多agent日常开发工作还是会习惯去跑这个大的测试。可能没必要每次都跑全量。",
-              attachments: [],
-            },
-          ]}
-        />
-        <ComposerFixture
-          title="Composer · two queued follow-ups"
-          note="narrow 360px"
-          width={360}
-          queuedFollowups={[
-            {
-              messageId: "queued-1",
-              message: "然后我觉得这个 pnpm run test:desktop 是否也可以考虑分层拆分，因为很多agent日常开发工作还是会习惯去跑这个大的测试。可能没必要每次都跑全量。",
-              attachments: [],
-            },
-            {
-              messageId: "queued-2",
-              message: "第二条排队消息也要能看到 Steer，不能把按钮顶出画面。",
-              attachments: [],
-            },
-          ]}
-        />
-      </main>
+      Pick a component, or filter. Deep link <code>#component/state</code>
+      {" · "}
+      chrome-less capture <code>?shot=component/state</code>.
     </>
+  );
+  let isolated = false;
+
+  if (route.shot && selectedSection && selectedFixture) {
+    isolated = true;
+    canvasTitle = selectedFixture.title;
+    canvas = <FixtureView section={selectedSection} fixture={selectedFixture} />;
+  } else if (selectedFixtureVisible && selectedSectionVisible) {
+    isolated = true;
+    canvasTitle = `${selectedSectionVisible.title} / ${selectedFixtureVisible.title}`;
+    canvasNote = (
+      <>
+        {selectedSectionVisible.component} · {selectedSectionVisible.files.join(", ")}
+        {selectedFixtureVisible.note ? ` · ${selectedFixtureVisible.note}` : ""}
+        {" · "}
+        <code>{`#${selectedSectionVisible.id}/${selectedFixtureVisible.id}`}</code>
+      </>
+    );
+    canvas = <FixtureView section={selectedSectionVisible} fixture={selectedFixtureVisible} />;
+  } else if (selectedSectionVisible) {
+    canvasTitle = selectedSectionVisible.title;
+    canvasNote = (
+      <>
+        {selectedSectionVisible.component} · {selectedSectionVisible.files.join(", ")} · {selectedSectionVisible.fixtures.length} states · <code>{`#${selectedSectionVisible.id}`}</code>
+      </>
+    );
+    canvas = <FixtureGroup section={selectedSectionVisible} fixtures={selectedSectionVisible.fixtures} />;
+  } else if (normalizedQuery && visibleSections.length > 0) {
+    const count = visibleSections.reduce((sum, section) => sum + section.fixtures.length, 0);
+    canvasTitle = "Matching states";
+    canvasNote = `${count} match${count === 1 ? "" : "es"} for “${query.trim()}”`;
+    canvas = (
+      <div className="fixture-stack">
+        {visibleSections.map((section) => (
+          <FixtureGroup key={section.id} section={section} fixtures={section.fixtures} />
+        ))}
+      </div>
+    );
+  } else if (normalizedQuery) {
+    canvasTitle = "No matches";
+    canvasNote = `Nothing matches “${query.trim()}”. Try a component name or state.`;
+    canvas = <p className="fixtures-empty">Filter the sidebar, or open a component from the index.</p>;
+  } else if (route.sectionId) {
+    canvasTitle = "Unknown fixture";
+    canvasNote = (
+      <>
+        No catalog entry for <code>{`#${route.sectionId}${route.fixtureId ? `/${route.fixtureId}` : ""}`}</code>.
+      </>
+    );
+    canvas = (
+      <p className="fixtures-empty">
+        Open <code>window.__FIXTURES__</code> in the console for the path list.
+      </p>
+    );
+  } else {
+    canvas = (
+      <div className="fixtures-index">
+        {catalog.map((section) => (
+          <button className="fixtures-index-card" key={section.id} type="button" onClick={() => go(section.id)}>
+            <strong>{section.title}</strong>
+            <span>
+              {section.component} · {section.files.join(", ")} · {section.fixtures.length} states · #{section.id}
+            </span>
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className={`fixtures-shell${route.shot ? " is-shot" : ""}`}>
+      <nav className="fixtures-nav" aria-label="Fixture catalog">
+        <div className="fixtures-nav-header">
+          <h1>UI fixtures</h1>
+          <p>One component at a time. Press / to filter.</p>
+          <input
+            ref={filterRef}
+            className="fixtures-filter"
+            type="search"
+            value={query}
+            placeholder="Filter components…"
+            aria-label="Filter components and states"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+        <div className="fixtures-nav-list">
+          {visibleSections.length === 0 ? (
+            <p className="fixtures-nav-empty">No matching components.</p>
+          ) : (
+            visibleSections.map((section) => {
+              const sectionActive = route.sectionId === section.id && !route.fixtureId;
+              return (
+                <div className="fixtures-nav-section" key={section.id}>
+                  <button
+                    className={`fixtures-nav-component${sectionActive ? " is-active" : ""}`}
+                    type="button"
+                    aria-current={sectionActive ? "page" : undefined}
+                    onClick={() => go(section.id)}
+                  >
+                    <span>{section.title}</span>
+                    <small>{section.fixtures.length}</small>
+                  </button>
+                  {section.fixtures.map((fixture) => {
+                    const active = route.sectionId === section.id && route.fixtureId === fixture.id;
+                    return (
+                      <button
+                        className={`fixtures-nav-fixture${active ? " is-active" : ""}`}
+                        key={fixture.id}
+                        type="button"
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => go(section.id, fixture.id)}
+                      >
+                        {fixture.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </nav>
+      <main className={`fixtures-canvas${isolated ? " is-isolated" : ""}`}>
+        <header className="fixtures-canvas-header">
+          <h2>{canvasTitle}</h2>
+          <p>{canvasNote}</p>
+        </header>
+        {canvas}
+      </main>
+    </div>
   );
 }
 

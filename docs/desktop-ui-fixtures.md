@@ -5,11 +5,17 @@ without launching Electron and without driving the real app into a specific
 state. Use this whenever you change `desktop/renderer/**` visuals and need to
 see or show the result.
 
+This is a local, zero-dependency catalog — not Storybook. Open **one component
+or one state** at a time. Do not screenshot the whole catalog.
+
 ## Run
 
 ```bash
 pnpm ui:fixtures
-# open http://localhost:5173/fixtures.html
+# index:        http://localhost:5173/fixtures.html
+# one component: http://localhost:5173/fixtures.html#delivery
+# one state:     http://localhost:5173/fixtures.html#delivery/check-failed
+# chrome-less:   http://localhost:5173/fixtures.html?shot=delivery/check-failed
 ```
 
 The page renders **real components with the real `app.css`** against
@@ -24,12 +30,25 @@ absent (components degrade to an idle catalog or no-op callbacks).
 (`desktop/renderer/vite.fixtures.config.ts`). electron-vite builds never read
 it, and the fixtures entry is not part of the packaged app.
 
+## Find the state you care about
+
+The sidebar lists **components**, then their states. Filter with the search
+field or press `/`.
+
+- Click a component to stack only that component's states (`#delivery`).
+- Click a state to isolate it (`#delivery/check-failed`).
+- Typing in the filter shows matching states immediately — component name,
+  file (`WorkflowRail.tsx`), or state (`failed`).
+
+Agents should open the hash for the component they touched, not the index.
+Each fixture node has `data-fixture="section/id"` (for example
+`data-fixture="delivery/check-failed"`). The catalog is also on
+`window.__FIXTURES__`.
+
 ## Add or change a fixture
 
-Fixtures live in `desktop/renderer/src/fixtures.tsx`. Each panel is one
-`<PanelFixture ... />` with hand-built `TaskRecord` / `DeliveryReview` /
-`AgentRun` data. To cover a new state, add a line; to cover a new component,
-write a small fixture wrapper like `PanelFixture`.
+Fixtures live in `desktop/renderer/src/fixtures.tsx`. Add a **section** per
+component and a **fixture** per state. Deep links are `#section/id`.
 
 Rules:
 
@@ -42,14 +61,14 @@ Rules:
 
 ## Capture screenshots for review
 
-When a change needs visual sign-off in a chat or PR, screenshot the fixtures
-page with the repo's own Electron binary in offscreen mode:
+When a change needs visual sign-off in a chat or PR, screenshot **only the
+component you changed**:
 
 1. Start `pnpm ui:fixtures`.
-2. Load `http://localhost:5173/fixtures.html` in a hidden `BrowserWindow`
-   (`webPreferences: { offscreen: true }`).
-3. Use `webContents.capturePage(rect)` per `.fixture` element to get one
-   image per state.
+2. Load the isolated URL (`#section`, `#section/id`, or `?shot=section/id`)
+   in a hidden `BrowserWindow` (`webPreferences: { offscreen: true }`).
+3. Use `webContents.capturePage(rect)` per `.fixture` element, or capture
+   the window in `?shot=` mode.
 
 No extra dependencies are required; Electron is already in `node_modules`.
 Do not commit screenshots.

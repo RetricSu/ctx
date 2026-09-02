@@ -183,9 +183,10 @@ merge before pushing.
 ## Desktop UI fixtures
 
 To view or iterate on Desktop renderer UI without launching Electron, run
-`pnpm ui:fixtures` and open `http://localhost:5173/fixtures.html`. The page
-renders real components with real styles against hand-built states, with HMR.
-See [docs/desktop-ui-fixtures.md](docs/desktop-ui-fixtures.md).
+`pnpm ui:fixtures` and open `http://localhost:5173/fixtures.html`. Filter or
+open `#component/state` so only the surface you changed is on screen; use
+`?shot=component/state` for a chrome-less capture. See
+[docs/desktop-ui-fixtures.md](docs/desktop-ui-fixtures.md).
 
 To create a handoff artifact for a future automatic or manual Agent
 follow-up, set `CTX_FEEDBACK_FILE` in the command environment. On a merge
