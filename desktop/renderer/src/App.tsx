@@ -1576,13 +1576,16 @@ export function App(): ReactElement {
 
   useEffect(() => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || selectedTask.status !== "delivery_review" || deliveryReview?.taskId === selectedTask.id) return;
+    if (!api || !selectedTask || deliveryReview?.taskId === selectedTask.id) return;
+    const status = selectedTask.status;
+    if (status !== "delivery_review" && status !== "accepted") return;
     let cancelled = false;
     // Load the stored review instead of re-running the (possibly slow) check on every open.
-    // Only tasks without any stored review (legacy) fall back to a fresh run.
+    // Accepted tasks keep their final review (with the last acceptance check result) for reference.
+    // Only delivery_review tasks without any stored review (legacy) fall back to a fresh run.
     void api.getLatestDeliveryReview(selectedTask.id).then((stored) => {
       if (cancelled) return;
-      if (stored) {
+      if (stored || status === "accepted") {
         setDeliveryReview(stored);
         return;
       }

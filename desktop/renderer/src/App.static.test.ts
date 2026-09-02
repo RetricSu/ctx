@@ -638,14 +638,15 @@ test("project acceptance check is configured from the sidebar menu and surfaced 
   assert.match(workflowRailSource, /Check passed/);
   assert.match(workflowRailSource, /Check failed/);
   assert.match(workflowRailSource, /Runs on Accept/);
-  assert.match(workflowRailSource, /Accept runs the check, then completes the task/);
+  assert.match(workflowRailSource, /DeliveryCheckRecord/);
   assert.match(sidebarSource, /when you accept delivery/);
   assert.match(workflowRailSource, /Delivery blocked/);
   assert.match(workflowRailSource, /Re-run/);
   assert.match(workflowRailSource, /onRerunReview/);
   assert.match(workflowRailSource, /delivery-blockers/);
-  assert.match(appSource, /onRerunReview=\{/)  ;
+  assert.match(appSource, /onRerunReview=\{/);
   assert.match(appSource, /api\.getLatestDeliveryReview/);
+  assert.match(appSource, /status !== "delivery_review" && status !== "accepted"/);
   assert.match(appStyles, /\.accept-check-form/);
   assert.match(appStyles, /\.delivery-check/);
   assert.match(appStyles, /\.delivery-blockers/);

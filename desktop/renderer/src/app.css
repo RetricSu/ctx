@@ -2435,13 +2435,6 @@ button.project-row {
   color: var(--warning);
 }
 
-.delivery-control-explainer {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.45;
-}
-
 .agent-control-warning {
   display: flex;
   align-items: flex-start;
@@ -2466,11 +2459,6 @@ button.project-row {
   gap: 9px;
 }
 
-.agent-control-finish small {
-  color: var(--text-muted);
-  font-size: 10px;
-}
-
 .delivery-check {
   display: grid;
   gap: 6px;
@@ -2481,17 +2469,11 @@ button.project-row {
 
 .delivery-check.is-none {
   border-style: dashed;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .delivery-check.is-none small {
-  flex: 1;
-  min-width: 0;
   color: var(--text-muted);
   font-size: 11px;
-  line-height: 1.45;
 }
 
 .delivery-check-head {

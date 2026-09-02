@@ -351,7 +351,12 @@ function DeliveryControl(props: {
   onSendDeliveryFeedback(message: string): void;
 }): ReactElement {
   if (props.task.status === "accepted") {
-    return <section className="agent-control-section delivery-control is-complete"><header><span className="agent-control-section-title"><strong><CircleCheck size={15} /> Task complete</strong><small>The worktree remains available locally.</small></span></header></section>;
+    return (
+      <section className="agent-control-section delivery-control is-complete">
+        <header><span className="agent-control-section-title"><strong><CircleCheck size={15} /> Task complete</strong><small>The worktree remains available locally.</small></span></header>
+        {props.review ? <DeliveryCheckRecord check={props.review.check} /> : null}
+      </section>
+    );
   }
   if (props.task.status === "abandoned") {
     return <section className="agent-control-section delivery-control is-stopped"><header><span className="agent-control-section-title"><strong><ShieldAlert size={15} /> Task abandoned</strong><small>The worktree was left untouched.</small></span></header></section>;
@@ -376,7 +381,6 @@ function DeliveryControl(props: {
           <small>{noChanges ? "No project changes" : `${props.review.changedFiles.length} files · ${props.review.impacts.length} Context impacts`}</small>
         </span>
       </header>
-      <p className="delivery-control-explainer">Review the summary, then accept to mark the task complete and release the Agent session.</p>
       <DeliveryCheckBlock check={props.review.check} blockers={props.review.acceptBlockers} live={props.liveDeliveryCheck} busy={props.busy} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} />
       {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
@@ -401,10 +405,33 @@ function DeliveryControl(props: {
       ) : null}
       <div className="agent-control-finish">
         <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>Accept delivery</button>
-        <small>{props.review.canAccept ? (props.review.check.command ? "Accept runs the check, then completes the task." : "This is the final human confirmation.") : "Resolve the blockers above or send a follow-up first."}</small>
       </div>
       <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
     </section>
+  );
+}
+
+function DeliveryCheckRecord(props: { check: CheckResult }): ReactElement | null {
+  const check = props.check;
+  if (!check.command || check.ran === false) return null;
+  const failed = check.timedOut || check.exitCode !== 0;
+  const label = check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
+  const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim();
+  const seconds = Math.round(check.durationMs / 100) / 10;
+  return (
+    <div className={`delivery-check${failed ? " is-failed" : ""}`}>
+      <div className="delivery-check-head">
+        <span className={`run-status-pill is-${failed ? "danger" : "success"}`}>{label}</span>
+        <code title={check.command}>{check.command}</code>
+        <small>{seconds}s</small>
+      </div>
+      {output ? (
+        <details className="delivery-check-output">
+          <summary>Check output</summary>
+          <pre>{output}</pre>
+        </details>
+      ) : null}
+    </div>
   );
 }
 
@@ -443,11 +470,7 @@ function DeliveryCheckBlock(props: {
   if (!command) {
     return (
       <div className="delivery-check is-none">
-        <small>No acceptance check configured. Set one in the project's sidebar menu to gate delivery on it.</small>
-        <button className="button-quiet delivery-check-rerun" type="button" disabled={props.busy} onClick={props.onRerun}>
-          <RotateCcw size={12} />
-          Re-run
-        </button>
+        <small>No acceptance check configured</small>
       </div>
     );
   }
