@@ -347,33 +347,63 @@ button.project-row {
 .project-menu-panel {
   position: absolute;
   z-index: 40;
-  top: calc(100% + 4px);
+  top: calc(100% + 7px);
   right: 0;
   display: grid;
-  min-width: 188px;
+  min-width: 224px;
+  gap: 2px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  padding: 6px;
-  background: rgba(255, 255, 255, 0.98);
+  border-radius: 13px;
+  padding: 7px;
+  background: var(--surface-raised);
   box-shadow: var(--shadow-popover);
+}
+
+.project-menu-group {
+  display: grid;
+  gap: 2px;
 }
 
 .project-menu-panel button {
   display: flex;
+  width: 100%;
+  min-height: 35px;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   border: 0;
   border-radius: 8px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   background: transparent;
   color: #4a4b4d;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   text-align: left;
+}
+
+.project-menu-panel button .lucide {
+  width: 16px;
+  height: 16px;
+  color: var(--text-secondary);
+  stroke-width: 1.8;
 }
 
 .project-menu-panel button:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+
+.project-menu-panel button:hover .lucide {
+  color: currentColor;
+}
+
+.project-menu-panel button.is-destructive {
+  color: var(--text-secondary);
+}
+
+.project-menu-panel button.is-destructive:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .project-menu-panel button:disabled {
@@ -388,7 +418,7 @@ button.project-row {
 
 .project-menu-separator {
   height: 1px;
-  margin: 4px 6px;
+  margin: 5px 6px;
   background: var(--border-strong);
   pointer-events: none;
 }

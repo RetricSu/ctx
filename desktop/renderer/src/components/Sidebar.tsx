@@ -260,26 +260,30 @@ export function Sidebar(props: SidebarProps): ReactElement {
                             <Ellipsis size={15} />
                           </summary>
                           <div className="project-menu-panel">
-                            <PrimaryTaskMenuButton
-                              project={project}
-                              tasks={allProjectTasks}
-                              onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenProjectMenu(null);
-                                setAcceptCheckProject(project);
-                              }}
-                            >
-                              <ShieldCheck size={14} />
-                              <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
-                            </button>
-                            <div className="project-menu-separator" />
-                            <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
-                              <Trash2 size={14} />
-                              <span>Remove from sidebar</span>
-                            </button>
+                            <div className="project-menu-group">
+                              <PrimaryTaskMenuButton
+                                project={project}
+                                tasks={allProjectTasks}
+                                onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenProjectMenu(null);
+                                  setAcceptCheckProject(project);
+                                }}
+                              >
+                                <ShieldCheck size={14} />
+                                <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
+                              </button>
+                            </div>
+                            <div className="project-menu-separator" role="separator" />
+                            <div className="project-menu-group">
+                              <button className="is-destructive" type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                                <Trash2 size={14} />
+                                <span>Remove from sidebar</span>
+                              </button>
+                            </div>
                           </div>
                         </details>
                       )}
