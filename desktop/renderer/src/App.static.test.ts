@@ -248,6 +248,14 @@ test("protected linear playbooks expose snapshots, run controls, retries, and hu
   assert.match(workflowRailSource, /aria-label="Playbook"/);
 });
 
+test("run history keeps attempt selection compact", () => {
+  assert.doesNotMatch(workflowRailSource, /select one to inspect/);
+  assert.match(workflowRailSource, /<strong>Attempt \{run\.attempt\}<\/strong>/);
+  assert.match(workflowRailSource, /props\.runs\.length === 1\s*\?/);
+  assert.match(appStyles, /\.agent-run-tabs button \{[^}]*border: 0;/);
+  assert.match(appStyles, /\.agent-run-tabs button\.is-selected \{ background: var\(--surface-subtle\); \}/);
+});
+
 test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(workflowRailSource, /Retry run/);
   assert.match(workflowRailSource, /Abandon task/);

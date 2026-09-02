@@ -5295,11 +5295,11 @@ button.home-warning:hover {
 .workflow-stages small { color: var(--text-muted); font-size: 9px; }
 .workflow-stages .is-completed > i { color: var(--success); }
 .workflow-stages .is-stale > i, .workflow-stages .is-failed > i, .workflow-stages .is-needs_attention > i { color: var(--warning); }
-.agent-run-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
-.agent-run-tabs button { display: flex; min-width: 150px; align-items: center; gap: 8px; border: 1px solid var(--border-subtle); border-radius: 10px; padding: 7px 9px; background: var(--surface-main); text-align: left; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out); }
+.agent-run-tabs { display: flex; gap: 2px; overflow-x: auto; padding-bottom: 2px; }
+.agent-run-tabs button { display: flex; min-width: 128px; align-items: center; gap: 7px; border: 0; border-radius: var(--radius-sm); padding: 6px 7px; background: transparent; text-align: left; cursor: pointer; transition: background var(--duration-fast) var(--ease-out); }
 .agent-run-tabs button:hover { background: var(--surface-subtle); }
-.agent-run-tabs button.is-selected { border-color: var(--focus); background: var(--surface-subtle); }
-.run-status-icon { display: inline-grid; flex: 0 0 auto; width: 24px; height: 24px; place-items: center; border-radius: 8px; background: var(--surface-subtle); color: var(--text-muted); }
+.agent-run-tabs button.is-selected { background: var(--surface-subtle); }
+.run-status-icon { display: inline-grid; flex: 0 0 auto; width: 22px; height: 22px; place-items: center; border-radius: 6px; background: transparent; color: var(--text-muted); }
 .run-status-icon.is-working, .run-status-pill.is-working { background: rgba(95, 121, 223, 0.12); color: #4d63b7; }
 .run-status-icon.is-success, .run-status-pill.is-success { background: rgba(38, 131, 93, 0.12); color: var(--success); }
 .run-status-icon.is-danger, .run-status-pill.is-danger { background: var(--danger-soft); color: var(--danger); }

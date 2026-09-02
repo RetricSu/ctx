@@ -634,8 +634,7 @@ function RunHistory(props: {
     <section className="agent-control-section run-history">
       <header>
         <span className="agent-control-section-title">
-          <strong><History size={13} /> {heading.title}</strong>
-          <small>{heading.detail}</small>
+          <strong><History size={13} /> {heading}</strong>
         </span>
         {props.workflow ? <span className={`workflow-status is-${props.workflow.status}`}>{props.workflow.status.replaceAll("_", " ")}</span> : null}
       </header>
@@ -658,7 +657,7 @@ function RunHistory(props: {
               <button key={run.id} type="button" className={run.id === selectedRun?.id ? "is-selected" : ""} aria-pressed={run.id === selectedRun?.id} title={`${run.agent.name} · attempt ${run.attempt} · ${presentation.label}`} onClick={() => setSelectedRunId(run.id)}>
                 <span className={`run-status-icon is-${presentation.tone}`}><Icon size={13} className={presentation.spin ? "run-status-spin" : undefined} /></span>
                 <span className="run-card-copy">
-                  <strong>{run.agent.name}</strong>
+                  <strong>Attempt {run.attempt}</strong>
                   <small>{runPurposeLabel(run.purpose)} · <em className={`is-${presentation.tone}`}>{presentation.label}</em>{duration ? ` · ${duration}` : ""}</small>
                 </span>
               </button>
@@ -668,17 +667,19 @@ function RunHistory(props: {
       ) : props.runs.length === 0 ? <p className="agent-control-empty">Waiting for the first Agent run.</p> : null}
       {selectedRun ? (
         <div className="run-inspector">
-          {(() => {
-            const presentation = runStatusPresentation(selectedRun.status);
-            const duration = runDurationText(selectedRun, props.reviewEndAt);
-            const { Icon } = presentation;
-            return (
-              <div className="run-inspector-meta">
-                <span className={`run-status-pill is-${presentation.tone}`}><Icon size={12} className={presentation.spin ? "run-status-spin" : undefined} />{presentation.label}</span>
-                <small>attempt {selectedRun.attempt} · {runPurposeLabel(selectedRun.purpose)}{duration ? ` · ${duration}` : ""}</small>
-              </div>
-            );
-          })()}
+          {props.runs.length === 1
+            ? (() => {
+                const presentation = runStatusPresentation(selectedRun.status);
+                const duration = runDurationText(selectedRun, props.reviewEndAt);
+                const { Icon } = presentation;
+                return (
+                  <div className="run-inspector-meta">
+                    <span className={`run-status-pill is-${presentation.tone}`}><Icon size={12} className={presentation.spin ? "run-status-spin" : undefined} />{presentation.label}</span>
+                    <small>attempt {selectedRun.attempt} · {runPurposeLabel(selectedRun.purpose)}{duration ? ` · ${duration}` : ""}</small>
+                  </div>
+                );
+              })()
+            : null}
           <dl className="run-inspector-facts">
             <div><dt>Agent</dt><dd>{selectedRun.agent.name}</dd></div>
             <div><dt>Run with</dt><dd title={runTargetLabel(selectedRun)}>{runTargetLabel(selectedRun)}</dd></div>
@@ -705,18 +706,12 @@ function runSectionHeading(
   selectedRun: AgentRun | null,
   selectedRunIsLive: boolean,
   hasWorkflow: boolean,
-): { title: string; detail: string } {
-  if (hasWorkflow) return {
-    title: "Playbook runs",
-    detail: runCount > 0 ? `${runCount} attempt${runCount === 1 ? "" : "s"} across this playbook` : "Waiting for the first playbook step",
-  };
-  if (runCount > 1) return { title: "Attempts", detail: `${runCount} attempts · select one to inspect` };
-  if (selectedRunIsLive && selectedRun) return {
-    title: "Current run",
-    detail: `${selectedRun.agent.name} · ${runStatusPresentation(selectedRun.status).label}`,
-  };
-  if (selectedRun && isParkedRunStatus(selectedRun.status)) return { title: "Run needs attention", detail: "Review the issue, retry, or leave the task" };
-  return { title: "Run details", detail: "Agent, model, access, and transcript" };
+): string {
+  if (hasWorkflow) return runCount > 0 ? `Playbook runs (${runCount})` : "Playbook runs";
+  if (runCount > 1) return `Attempts (${runCount})`;
+  if (selectedRunIsLive && selectedRun) return "Current run";
+  if (selectedRun && isParkedRunStatus(selectedRun.status)) return "Run needs attention";
+  return "Run details";
 }
 
 function runTargetLabel(run: AgentRun): string {
