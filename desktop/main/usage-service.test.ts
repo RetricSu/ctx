@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -319,6 +319,107 @@ test("reads Grok usage from a pasted token", async () => {
   assert.equal(grok?.status, "ready");
   assert.equal(grok?.windows[0]?.usedPercent, 22);
   assert.equal(grok?.experimental, false);
+});
+
+test("refreshes an expired Grok CLI token and persists the rotated credential", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-refresh-"));
+  const grokDir = path.join(homeDir, ".grok");
+  const authPath = path.join(grokDir, "auth.json");
+  await mkdir(grokDir, { recursive: true });
+  await writeFile(authPath, JSON.stringify({
+    "https://auth.x.ai::test-client": {
+      key: "old-grok-token",
+      refresh_token: "old-refresh-token",
+      expires_at: "2026-09-01T00:01:00.000Z",
+      oidc_issuer: "https://auth.x.ai",
+      oidc_client_id: "test-client",
+    },
+  }));
+  const requests: Array<{ url: string; init: RequestInit }> = [];
+  const service = new UsageService({
+    homeDir,
+    codexHome: path.join(homeDir, ".codex"),
+    codexBinaryPath: path.join(homeDir, "missing-codex"),
+    deepSeekApiKey: "",
+    kimiApiKey: "",
+    grokApiKey: "",
+    openCodeApiKey: "",
+    now: () => new Date("2026-09-01T00:00:00.000Z"),
+    fetchImpl: async (url, init) => {
+      requests.push({ url: String(url), init: init ?? {} });
+      if (String(url) === "https://auth.x.ai/oauth2/token") {
+        return new Response(JSON.stringify({
+          access_token: "new-grok-token",
+          refresh_token: "new-refresh-token",
+          expires_in: 3_600,
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({
+        config: { monthlyLimit: 100, used: 22, billingPeriodEnd: 1_800_000_000 },
+      }), { headers: { "Content-Type": "application/json" } });
+    },
+  });
+
+  const snapshot = await service.read();
+  const grok = snapshot.providers.find((provider) => provider.id === "grok");
+  assert.equal(grok?.status, "ready");
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0]?.url, "https://auth.x.ai/oauth2/token");
+  assert.equal(requests[0]?.init.method, "POST");
+  assert.match(String(requests[0]?.init.body), /grant_type=refresh_token/);
+  assert.match(String(requests[0]?.init.body), /refresh_token=old-refresh-token/);
+  assert.match(String(requests[0]?.init.body), /client_id=test-client/);
+  assert.equal(requests[1]?.url, "https://cli-chat-proxy.grok.com/v1/billing?format=credits");
+  assert.equal(new Headers(requests[1]?.init.headers).get("x-xai-token-auth"), "xai-grok-cli");
+  assert.equal(new Headers(requests[1]?.init.headers).get("authorization"), "Bearer new-grok-token");
+
+  const persisted = JSON.parse(await readFile(authPath, "utf8")) as Record<string, Record<string, unknown>>;
+  const entry = persisted["https://auth.x.ai::test-client"];
+  assert.equal(entry?.key, "new-grok-token");
+  assert.equal(entry?.refresh_token, "new-refresh-token");
+  assert.equal(entry?.expires_at, "2026-09-01T01:00:00.000Z");
+});
+
+test("refreshes a Grok CLI token after the billing endpoint rejects it", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-retry-"));
+  const grokDir = path.join(homeDir, ".grok");
+  await mkdir(grokDir, { recursive: true });
+  await writeFile(path.join(grokDir, "auth.json"), JSON.stringify({
+    "https://auth.x.ai::test-client": {
+      key: "old-grok-token",
+      refresh_token: "old-refresh-token",
+      oidc_issuer: "https://auth.x.ai",
+      oidc_client_id: "test-client",
+    },
+  }));
+  const requestedTokens: string[] = [];
+  const service = new UsageService({
+    homeDir,
+    codexHome: path.join(homeDir, ".codex"),
+    codexBinaryPath: path.join(homeDir, "missing-codex"),
+    deepSeekApiKey: "",
+    kimiApiKey: "",
+    grokApiKey: "",
+    openCodeApiKey: "",
+    fetchImpl: async (url, init) => {
+      if (String(url) === "https://auth.x.ai/oauth2/token") {
+        return new Response(JSON.stringify({ access_token: "new-grok-token", expires_in: 3_600 }), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const authorization = new Headers(init?.headers).get("authorization") ?? "";
+      requestedTokens.push(authorization);
+      if (requestedTokens.length === 1) return new Response(null, { status: 401 });
+      return new Response(JSON.stringify({
+        config: { monthlyLimit: 100, used: 22, billingPeriodEnd: 1_800_000_000 },
+      }), { headers: { "Content-Type": "application/json" } });
+    },
+  });
+
+  const snapshot = await service.read();
+  const grok = snapshot.providers.find((provider) => provider.id === "grok");
+  assert.equal(grok?.status, "ready");
+  assert.deepEqual(requestedTokens, ["Bearer old-grok-token", "Bearer new-grok-token"]);
 });
 
 test("does not treat Grok wrapped-zero monthly credits as a schema change", async () => {

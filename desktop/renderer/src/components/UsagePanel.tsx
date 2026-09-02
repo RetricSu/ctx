@@ -136,8 +136,8 @@ function UsageProviderRow(props: {
         </div>
       ) : null}
 
-      {!found && !canConnect && provider.status !== "no-credentials" ? (
-        <p className="usage-provider-message">{provider.message}</p>
+      {!found && provider.status !== "no-credentials" ? (
+        <p className="usage-provider-message">{usageProviderMessage(provider)}</p>
       ) : null}
 
       {canConnect && props.onConnect ? (
@@ -145,6 +145,13 @@ function UsageProviderRow(props: {
       ) : null}
     </article>
   );
+}
+
+function usageProviderMessage(provider: UsageProviderSnapshot): string {
+  if (provider.id === "grok" && provider.status === "auth-expired") {
+    return "Grok login tokens expire after about 7 days. Sign in with Grok CLI to refresh automatically, or paste a fresh token.";
+  }
+  return provider.message;
 }
 
 function UsageWindowRow(props: { window: UsageWindow }): ReactElement {
