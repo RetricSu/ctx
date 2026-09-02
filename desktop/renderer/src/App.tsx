@@ -59,6 +59,7 @@ import {
   hasLiveMainSession,
   hasLiveRun,
   hasLiveSideSession,
+  isAgentRunInProgress,
   isInboxProject,
   taskOccupiesPrimaryCheckout,
 } from "../../shared/ipc.js";
@@ -350,7 +351,10 @@ export function App(): ReactElement {
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
   const selectedRunIds = useMemo(() => agentRuns.map((run) => run.id).join("\0"), [agentRuns]);
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
-  const canStopTask = Boolean(selectedTask && hasLiveMainSession(liveSessions, selectedTask.id));
+  const canStopTask = Boolean(selectedTask
+    && latestMainRun
+    && isAgentRunInProgress(latestMainRun.status)
+    && hasLiveMainSession(liveSessions, selectedTask.id));
   const sideChatActive = Boolean(selectedTask && hasLiveSideSession(liveSessions, selectedTask.id));
   const canResolveDelivery = selectedTask?.status === "delivery_review" && !sideChatActive;
   const canSendFollowup = selectedTask && !sideChatActive

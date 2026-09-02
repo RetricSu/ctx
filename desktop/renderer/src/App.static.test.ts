@@ -372,10 +372,12 @@ test("permission, stop, and follow-up remain part of the conversation loop", () 
 
 test("stop buttons follow live sessions instead of persisted idle or checking status", () => {
   assert.match(appSource, /hasLiveMainSession\(liveSessions, selectedTask\.id\)/);
+  assert.match(appSource, /isAgentRunInProgress\(latestMainRun\.status\)/);
   assert.match(appSource, /api\.onLiveSessions/);
   assert.match(appSource, /api\.listLiveSessions/);
   assert.match(appSource, /liveSessions=\{liveSessions\}/);
   assert.match(workflowRailSource, /hasLiveRun\(props\.liveSessions, selectedRun\.id\)/);
+  assert.match(workflowRailSource, /isAgentRunInProgress\(selectedRun\.status\)/);
   assert.match(workflowRailSource, /hasLiveSideSession\(props\.liveSessions, props\.task\.id\)/);
   assert.match(sideChatDrawerSource, /props\.live && props\.run\.status === "idle"/);
   assert.doesNotMatch(

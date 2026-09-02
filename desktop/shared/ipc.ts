@@ -701,6 +701,11 @@ export interface WorkflowRun {
 
 export type AgentRunStatus = "pending" | "starting" | "running" | "needs_permission" | "needs_input" | "idle" | "checking" | "completed" | "failed" | "stopped" | "stale" | "needs_attention";
 
+/** A live session can remain open while waiting for delivery review; that is not an executing Agent run. */
+export function isAgentRunInProgress(status: AgentRunStatus): boolean {
+  return ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(status);
+}
+
 export type AgentRunLane = "main" | "side";
 
 export interface AgentRun {
