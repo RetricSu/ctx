@@ -1388,14 +1388,14 @@ button.project-row {
 }
 
 .desktop-shell.sidebar-hidden .main-titlebar {
-  padding-left: 52px;
+  padding-left: 112px;
 }
 
 .global-sidebar-toggle {
   position: absolute;
   z-index: 60;
   top: calc((var(--titlebar-height) - 28px) / 2);
-  left: 8px;
+  left: 84px;
   animation: sidebar-toggle-in var(--duration-normal) var(--ease-out);
 }
 
