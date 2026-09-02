@@ -1544,6 +1544,32 @@ test("TaskRunService can send a queued follow-up as an interruption", async () =
   assert.equal(runEvents.some((event) => event.kind === "followup" && event.messageId === queued?.messageId && event.status === "sent"), true);
 });
 
+test("TaskRunService can discard a queued follow-up without sending it", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Discard task", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: Array<{ kind?: string; status?: string; messageId?: string; message?: string }> = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  await runService.sendFollowup({ taskId: task.id, message: "Never mind this." });
+  const queued = runEvents.find((event) => event.kind === "followup" && event.status === "queued");
+  assert.ok(queued?.messageId);
+
+  await runService.sendFollowup({ taskId: task.id, message: "", messageId: queued.messageId, discard: true });
+  assert.equal(runEvents.some((event) => event.kind === "followup" && event.messageId === queued?.messageId && event.status === "cancelled"), true);
+  assert.deepEqual(fake.steers, []);
+
+  await assert.rejects(
+    runService.sendFollowup({ taskId: task.id, message: "", messageId: queued.messageId, discard: true }),
+    /could not be discarded/,
+  );
+});
+
 test("TaskRunService continues the same conversation after a manual stop", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
