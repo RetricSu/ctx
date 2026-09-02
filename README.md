@@ -145,26 +145,37 @@ The repository's `ci` script builds the CLI, runs all tests, and then executes
 ## Accept and merge from a task worktree
 
 The Desktop acceptance field runs one shell command in the task worktree. It
-supports a command chain or a multiline shell script. If you want acceptance
-to run the checks and then merge the task branch into the project's primary
-`master` checkout, copy `scripts/accept-and-merge-master.sh` into the project
-and configure the acceptance command as:
+supports a command chain or a multiline shell script. For the per-task gate,
+copy `scripts/accept-check-fast.sh` and
+`scripts/accept-and-merge-master.sh` into the project and configure the
+acceptance command as:
 
 ```bash
-pnpm install && pnpm run check && pnpm run typecheck:desktop && pnpm run test:desktop && ./scripts/accept-and-merge-master.sh
+pnpm install && ./scripts/accept-check-fast.sh && ./scripts/accept-and-merge-master.sh
 ```
 
-The Agent must commit the task changes before this command runs. The script
-only verifies that the task worktree is clean, the primary checkout is clean
-and on `master`, and merges the task branch with `--no-ff`. It does not create
-commits, push, or remove the worktree. Before changing the primary checkout,
-it uses `git merge-tree --write-tree` to preview the exact two commits and
-reject conflicts. A conflict therefore leaves `master` and its working tree
+The fast gate runs the repository checks, the desktop typecheck, and the
+desktop tests except for `project-service.test.ts` and `run-service.test.ts`.
+Those two suites create real Git repositories and worktrees and are the main
+slow path, so run the full release gate before publishing:
+
+```bash
+pnpm install && ./scripts/pre-release-check.sh
+```
+
+The release gate runs the complete `test:desktop` suite and does not merge or
+push. The Agent must commit the task changes before the acceptance command
+runs. `accept-and-merge-master.sh` only verifies that the task worktree is
+clean, the primary checkout is clean and on `master`, and merges the task
+branch with `--no-ff`. It does not create commits, push, or remove the
+worktree. Before changing the primary checkout, it uses
+`git merge-tree --write-tree` to preview the exact two commits and reject
+conflicts. A conflict therefore leaves `master` and its working tree
 untouched; resolve it in the task worktree, commit the fix, and retry
 acceptance. If the real merge fails after a clean preview, the script also
-attempts to abort that merge before reporting failure. Any failed check, dirty
-checkout, wrong branch, or merge conflict fails acceptance. Review the merge
-before pushing.
+attempts to abort that merge before reporting failure. Any failed check,
+dirty checkout, wrong branch, or merge conflict fails acceptance. Review the
+merge before pushing.
 
 ## Desktop UI fixtures
 
