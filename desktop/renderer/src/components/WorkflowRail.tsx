@@ -34,7 +34,7 @@ import type {
   WorkflowDefinition,
   WorkflowRun,
 } from "../../../shared/ipc.js";
-import { hasLiveRun, hasLiveSideSession } from "../../../shared/ipc.js";
+import { hasLiveRun, hasLiveSideSession, isAgentRunInProgress } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { ImpactCard, isTransportFailure } from "./Conversation.js";
 import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
@@ -516,7 +516,7 @@ function RunHistory(props: {
 
   const gate = props.workflow?.definitionSnapshot.steps[props.workflow.currentStepIndex];
   const retryTarget = props.workflow?.definitionSnapshot.steps.find((step) => step.kind === "agent" && step.purpose === "implement");
-  const selectedRunIsLive = selectedRun ? hasLiveRun(props.liveSessions, selectedRun.id) : false;
+  const selectedRunIsLive = selectedRun ? hasLiveRun(props.liveSessions, selectedRun.id) && isAgentRunInProgress(selectedRun.status) : false;
   const heading = runSectionHeading(props.runs.length, selectedRun, selectedRunIsLive, props.workflow !== null);
 
   if (!props.workflow && props.runs.length === 0) return null;
@@ -581,7 +581,7 @@ function RunHistory(props: {
             <button className="button-secondary run-open-conversation" type="button" onClick={() => props.onOpenRun(selectedRun.id)}><MessagesSquare size={14} />View in conversation</button>
             {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
             {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <AbandonTaskControl key={selectedRun.id} busy={props.busy} onAbandon={props.onAbandon} /> : null}
-            {!props.terminalTask && hasLiveRun(props.liveSessions, selectedRun.id) ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this attempt and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
+            {!props.terminalTask && hasLiveRun(props.liveSessions, selectedRun.id) && isAgentRunInProgress(selectedRun.status) ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this attempt and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
           </div>
         </div>
       ) : null}
