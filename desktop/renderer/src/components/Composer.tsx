@@ -296,42 +296,44 @@ function QueuedFollowupRow(props: {
           <ImageIcon size={12} />{props.queued.attachments.length}
         </span>
       ) : null}
-      <button
-        className="composer-queued-steer"
-        type="button"
-        disabled={props.busy}
-        title="Send now, interrupting the current turn"
-        onClick={props.onSteer}
-      >
-        Steer
-      </button>
-      <button
-        className="composer-queued-icon-button"
-        type="button"
-        aria-label="Discard queued message"
-        title="Discard queued message"
-        disabled={props.busy}
-        onClick={props.onDiscard}
-      >
-        <Trash2 size={14} />
-      </button>
-      <details className="composer-queued-menu" ref={menuRef}>
-        <summary aria-label="More actions for queued message" title="More actions"><Ellipsis size={14} /></summary>
-        <div className="composer-queued-menu-list" role="menu">
-          <button
-            type="button"
-            role="menuitem"
-            disabled={props.busy}
-            onClick={() => {
-              menuRef.current?.removeAttribute("open");
-              props.onEdit();
-            }}
-          >
-            <Pencil size={14} />
-            <span>Edit message</span>
-          </button>
-        </div>
-      </details>
+      <div className="composer-queued-actions">
+        <button
+          className="composer-queued-steer"
+          type="button"
+          disabled={props.busy}
+          title="Send now, interrupting the current turn"
+          onClick={props.onSteer}
+        >
+          Steer
+        </button>
+        <button
+          className="composer-queued-icon-button"
+          type="button"
+          aria-label="Discard queued message"
+          title="Discard queued message"
+          disabled={props.busy}
+          onClick={props.onDiscard}
+        >
+          <Trash2 size={14} />
+        </button>
+        <details className="composer-queued-menu" ref={menuRef}>
+          <summary aria-label="More actions for queued message" title="More actions"><Ellipsis size={14} /></summary>
+          <div className="composer-queued-menu-list" role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              disabled={props.busy}
+              onClick={() => {
+                menuRef.current?.removeAttribute("open");
+                props.onEdit();
+              }}
+            >
+              <Pencil size={14} />
+              <span>Edit message</span>
+            </button>
+          </div>
+        </details>
+      </div>
     </div>
   );
 }
