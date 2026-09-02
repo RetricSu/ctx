@@ -345,7 +345,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           type="button"
                           onClick={() => props.onSelectTask(task)}
                         >
-                          <span>{task.title}</span>
+                          <span title={task.title}>{task.title}</span>
                           <i className={`task-state state-${task.status}`} aria-hidden="true" />
                         </button>
                       ))}

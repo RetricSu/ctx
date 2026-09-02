@@ -266,6 +266,10 @@ test("new tasks can start while another Agent Run is still active", () => {
   assert.match(sidebarSource, /SIDEBAR_TASK_PREVIEW_COUNT/);
 });
 
+test("sidebar keeps the full task title available when the preview is truncated", () => {
+  assert.match(sidebarSource, /<span title=\{task\.title\}>\{task\.title\}<\/span>/);
+});
+
 test("project kickoff is bounded, visible, adaptive, sequential, and skippable", () => {
   assert.match(appSource, /api\.startProjectMemoryInterview\(\{/);
   assert.match(appSource, /locale: navigator\.languages\.find\(Boolean\)/);
