@@ -1,7 +1,10 @@
 #!/usr/bin/env zsh
 
 # Optional Ctx acceptance command. Configure the project acceptance field as:
-#   pnpm install && pnpm run check && pnpm run typecheck:desktop && pnpm run test:desktop && ./scripts/accept-and-merge-master.sh
+#   pnpm install && ./scripts/accept-check-fast.sh && ./scripts/accept-and-merge-master.sh
+#
+# Run the slower full suite before a release with:
+#   pnpm install && ./scripts/pre-release-check.sh
 #
 # The Agent owns committing the task changes. This script only validates the
 # two checkouts and merges the already-committed task branch.
