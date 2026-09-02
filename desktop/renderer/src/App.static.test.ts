@@ -10,6 +10,7 @@ const composerSource = readFileSync(path.join(rendererRoot, "components", "Compo
 const imagePreviewSource = readFileSync(path.join(rendererRoot, "components", "ImagePreview.tsx"), "utf8");
 const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "RuntimeTargetPicker.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
+const acceptanceCheckSource = readFileSync(path.join(rendererRoot, "components", "AcceptanceCheckDialog.tsx"), "utf8");
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
 const workflowManagerSource = readFileSync(path.join(rendererRoot, "components", "WorkflowManager.tsx"), "utf8");
 const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
@@ -700,20 +701,27 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(appStyles, /\.workspace-tool/);
 });
 
-test("project acceptance check is configured from the sidebar menu and surfaced in the delivery panel", () => {
+test("project acceptance check opens in a standalone modal and is surfaced in the delivery panel", () => {
   assert.match(sidebarSource, /Acceptance check/);
   assert.match(sidebarSource, /onUpdateAcceptCheck/);
-  assert.match(sidebarSource, /accept-check-form/);
+  assert.match(sidebarSource, /AcceptanceCheckDialog/);
+  assert.match(sidebarSource, /setAcceptCheckProject\(project\)/);
+  assert.doesNotMatch(sidebarSource, /editingAcceptCheck/);
   assert.match(sidebarSource, /ShieldCheck/);
-  assert.match(appStyles, /\.project-menu-panel:has\(\.accept-check-form\) \{[^}]*right: -26px;[^}]*width: calc\(var\(--sidebar-width, 258px\) - 24px\);[^}]*min-width: 0;/);
-  assert.match(appStyles, /\.accept-check-form \{[^}]*min-width: 0;/);
+  assert.match(acceptanceCheckSource, /role="dialog"/);
+  assert.match(acceptanceCheckSource, /aria-modal="true"/);
+  assert.match(acceptanceCheckSource, /event\.key === "Escape"/);
+  assert.match(acceptanceCheckSource, /Leave the command empty to disable/);
+  assert.match(appStyles, /\.accept-check-modal-backdrop \{[^}]*position: fixed;[^}]*z-index: 120;[^}]*inset: 0;/);
+  assert.match(appStyles, /\.accept-check-modal \{[^}]*width: min\(500px, calc\(100vw - 48px\)\);[^}]*max-height: min\(640px, calc\(100vh - 48px\)\);/);
+  assert.match(appStyles, /\.accept-check-modal-form \{[^}]*gap: 18px;[^}]*padding: 21px 22px 22px;/);
   assert.match(appSource, /api\.updateProjectAcceptCheck\(\{ repoId, acceptCheck, acceptCheckTimeoutMs \}\)/);
   assert.match(appSource, /onUpdateAcceptCheck=\{/);
   assert.match(appSource, /acceptCheck: project\.acceptCheck/);
   assert.match(appSource, /acceptCheckTimeoutMs: project\.acceptCheckTimeoutMs/);
-  assert.match(sidebarSource, /acceptCheckTimeoutSeconds/);
-  assert.match(sidebarSource, /CTX_WORKTREE/);
-  assert.match(sidebarSource, /CTX_BRANCH/);
+  assert.match(acceptanceCheckSource, /acceptCheckTimeoutSeconds/);
+  assert.match(acceptanceCheckSource, /CTX_WORKTREE/);
+  assert.match(acceptanceCheckSource, /CTX_BRANCH/);
   assert.match(workflowRailSource, /DeliveryCheckBlock/);
   assert.match(workflowRailSource, /Live output/);
   assert.match(appSource, /api\.onDeliveryCheckEvent/);
@@ -721,7 +729,7 @@ test("project acceptance check is configured from the sidebar menu and surfaced 
   assert.match(workflowRailSource, /Check failed/);
   assert.match(workflowRailSource, /Runs on Accept/);
   assert.match(workflowRailSource, /DeliveryCheckRecord/);
-  assert.match(sidebarSource, /when you accept delivery/);
+  assert.match(acceptanceCheckSource, /before delivery is accepted/);
   assert.match(workflowRailSource, /Delivery blocked/);
   assert.match(workflowRailSource, /Re-run/);
   assert.match(workflowRailSource, /onRerunReview/);
@@ -729,7 +737,7 @@ test("project acceptance check is configured from the sidebar menu and surfaced 
   assert.match(appSource, /onRerunReview=\{/);
   assert.match(appSource, /api\.getLatestDeliveryReview/);
   assert.match(appSource, /status !== "delivery_review" && status !== "accepted"/);
-  assert.match(appStyles, /\.accept-check-form/);
+  assert.doesNotMatch(appStyles, /\.accept-check-form/);
   assert.match(appStyles, /\.delivery-check/);
   assert.match(appStyles, /\.delivery-blockers/);
 });
