@@ -17,13 +17,13 @@ feedback() {
   print -u2 "Merge acceptance failed: $message"
   if [[ -n "$feedback_file" ]]; then
     {
-      print "# Task merge feedback"
-      print ""
-      print "- Task worktree: $worktree"
-      print "- Task branch: $branch"
-      print "- Failure: $message"
-      print ""
-      print "Next action: inspect the task worktree and continue in the main Agent conversation."
+      print -r -- "# Task merge feedback"
+      print -r -- ""
+      print -r -- "- Task worktree: $worktree"
+      print -r -- "- Task branch: $branch"
+      print -r -- "- Failure: $message"
+      print -r -- ""
+      print -r -- "Next action: inspect the task worktree and continue in the main Agent conversation."
     } >| "$feedback_file"
     print -u2 "Feedback written to $feedback_file"
   fi
@@ -58,12 +58,68 @@ if [[ "$primary_branch" != "master" ]]; then
   feedback "Primary checkout must be on master; found ${primary_branch:-detached HEAD}."
 fi
 
+if git -C "$primary" rev-parse --verify -q MERGE_HEAD >/dev/null 2>&1; then
+  feedback "Primary checkout has an unfinished merge; resolve or abort it before accepting delivery."
+fi
+
 if [[ -n "$(git -C "$primary" status --porcelain)" ]]; then
   feedback "Primary checkout is dirty; commit or stash it before accepting delivery."
 fi
 
+primary_head="$(git -C "$primary" rev-parse --verify HEAD^{commit})" || feedback "Could not read the primary checkout HEAD."
+task_head="$(git -C "$worktree" rev-parse --verify HEAD^{commit})" || feedback "Could not read the task checkout HEAD."
+
+print "Checking whether $branch can merge cleanly into master"
+merge_preview=""
+if merge_preview="$(git -C "$primary" merge-tree --write-tree --messages "$primary_head" "$task_head" 2>&1)"; then
+  :
+else
+  merge_preview_exit=$?
+  if [[ -n "$merge_preview" ]]; then
+    print -u2 -- "$merge_preview"
+  fi
+  if [[ "$merge_preview_exit" -eq 1 ]]; then
+    feedback "Merge preview found conflicts; master was not changed. Resolve the conflicts in the task worktree, commit the fix, and rerun acceptance."
+  fi
+  feedback "Could not preview the merge (git merge-tree exited $merge_preview_exit); master was not changed."
+fi
+
+# The preview is tied to these exact commits. Refuse to merge if either side
+# moved while the preview was running, so the real merge cannot target a
+# different graph than the one we checked.
+if [[ "$(git -C "$primary" rev-parse --verify HEAD^{commit})" != "$primary_head" ]]; then
+  feedback "Primary checkout changed after the merge preview; master was not changed. Rerun acceptance."
+fi
+if [[ "$(git -C "$primary" branch --show-current)" != "master" ]]; then
+  feedback "Primary checkout branch changed after the merge preview; master was not changed. Rerun acceptance."
+fi
+if [[ "$(git -C "$worktree" rev-parse --verify HEAD^{commit})" != "$task_head" ]]; then
+  feedback "Task branch changed after the merge preview; master was not changed. Rerun acceptance."
+fi
+if [[ "$(git -C "$worktree" branch --show-current)" != "$branch" ]]; then
+  feedback "Task branch changed after the merge preview; master was not changed. Rerun acceptance."
+fi
+if [[ -n "$(git -C "$primary" status --porcelain)" ]]; then
+  feedback "Primary checkout became dirty after the merge preview; master was not changed. Rerun acceptance."
+fi
+if [[ -n "$(git -C "$worktree" status --porcelain)" ]]; then
+  feedback "Task worktree became dirty after the merge preview; master was not changed. Rerun acceptance."
+fi
+
 print "Merging $branch into master"
-if ! git -C "$primary" merge --no-ff "$branch"; then
-  feedback "Git merge failed, possibly because of conflicts. Resolve the merge in the primary checkout, then rerun acceptance."
+if git -C "$primary" merge --no-ff --no-edit "$task_head"; then
+  :
+else
+  merge_exit=$?
+  if git -C "$primary" rev-parse --verify -q MERGE_HEAD >/dev/null 2>&1; then
+    if ! git -C "$primary" merge --abort; then
+      feedback "Git merge failed and automatic cleanup could not abort it; inspect the primary checkout before retrying."
+    fi
+    feedback "Git merge failed after a clean preview (exit $merge_exit); the in-progress merge was aborted and master was not changed. Rerun acceptance after fixing the merge or the merge hook."
+  fi
+  if [[ "$(git -C "$primary" rev-parse --verify HEAD^{commit})" == "$primary_head" ]]; then
+    feedback "Git merge failed after a clean preview (exit $merge_exit); master was not changed. Rerun acceptance after fixing the merge or the merge hook."
+  fi
+  feedback "Git merge failed after a clean preview (exit $merge_exit); master may have changed, so inspect the primary checkout before retrying."
 fi
 print "Accepted and merged into master. Push remains a manual step."

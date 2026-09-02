@@ -157,7 +157,14 @@ pnpm install && pnpm run check && pnpm run typecheck:desktop && pnpm run test:de
 The Agent must commit the task changes before this command runs. The script
 only verifies that the task worktree is clean, the primary checkout is clean
 and on `master`, and merges the task branch with `--no-ff`. It does not create
-commits, push, or remove the worktree. Any failed check, dirty checkout, wrong
+commits, push, or remove the worktree. Before changing the primary checkout,
+it uses `git merge-tree --write-tree` to preview the exact two commits and
+reject conflicts. A conflict therefore leaves `master` and its working tree
+untouched; resolve it in the task worktree, commit the fix, and retry
+acceptance. If the real merge fails after a clean preview, the script also
+attempts to abort that merge before reporting failure. Any failed check, dirty
+checkout, wrong branch, or merge conflict fails acceptance. Review the merge
+before pushing.
 
 ## Desktop UI fixtures
 
@@ -165,7 +172,6 @@ To view or iterate on Desktop renderer UI without launching Electron, run
 `pnpm ui:fixtures` and open `http://localhost:5173/fixtures.html`. The page
 renders real components with real styles against hand-built states, with HMR.
 See [docs/desktop-ui-fixtures.md](docs/desktop-ui-fixtures.md).
-branch, or merge conflict fails acceptance. Review the merge before pushing.
 
 To create a handoff artifact for a future automatic or manual Agent
 follow-up, set `CTX_FEEDBACK_FILE` in the command environment. On a merge
