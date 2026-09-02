@@ -3374,6 +3374,13 @@ button.home-warning:hover {
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.14), 0 2px 10px rgba(0, 0, 0, 0.06);
 }
 
+.agent-control-panel .runtime-picker .runtime-menu {
+  top: calc(100% + 10px);
+  right: 0;
+  bottom: auto;
+  z-index: 80;
+}
+
 .runtime-menu label {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);

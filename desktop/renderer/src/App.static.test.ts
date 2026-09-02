@@ -582,6 +582,7 @@ test("runtime target remains project-scoped and runtime, profile, model stay swi
   assert.match(runtimePickerSource, />Profile</);
   assert.doesNotMatch(runtimePickerSource, /selected-model/);
   assert.match(runtimePickerSource, /<optgroup key=\{providerName\} label=\{providerName\}>/);
+  assert.match(appStyles, /\.agent-control-panel \.runtime-picker \.runtime-menu \{[^}]*top: calc\(100% \+ 10px\);[^}]*bottom: auto;[^}]*z-index: 80;/);
 });
 
 test("project context opens as a titlebar card with list-first claim management", () => {
