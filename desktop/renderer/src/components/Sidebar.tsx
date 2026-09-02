@@ -14,6 +14,7 @@ import {
 import ctxLogoUrl from "../assets/ctx-logo.png";
 import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { UsagePanel } from "./UsagePanel.js";
 
 interface SidebarProps {
@@ -118,9 +119,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const remindersRef = useRef<HTMLDetailsElement>(null);
   const [expandedTaskLists, setExpandedTaskLists] = useState<string[]>([]);
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
-  const [editingAcceptCheck, setEditingAcceptCheck] = useState<string | null>(null);
-  const [acceptCheckDraft, setAcceptCheckDraft] = useState("");
-  const [acceptCheckTimeoutSeconds, setAcceptCheckTimeoutSeconds] = useState("120");
+  const [acceptCheckProject, setAcceptCheckProject] = useState<SavedProject | null>(null);
   const [agentDockPane, setAgentDockPane] = useState<"team" | "usage">("team");
   const [seenReminderIds, setSeenReminderIds] = useState<string[]>(() => loadSeenReminderIds());
   const projectMenuRef = useRef<HTMLDetailsElement>(null);
@@ -163,7 +162,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
   };
 
   return (
-    <aside className={`sidebar${props.collapsed ? " is-collapsed" : ""}`} aria-label="Workspace navigation">
+    <>
+      <aside className={`sidebar${props.collapsed ? " is-collapsed" : ""}`} aria-label="Workspace navigation">
       <div className="sidebar-inner">
         <div className="sidebar-titlebar">
           <button className="icon-button sidebar-toggle" type="button" onClick={props.onToggle} aria-label="Hide sidebar">
@@ -253,7 +253,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                             if (event.currentTarget.open) setOpenProjectMenu(project.repoId);
                             else {
                               setOpenProjectMenu((current) => current === project.repoId ? null : current);
-                              setEditingAcceptCheck((current) => current === project.repoId ? null : current);
                             }
                           }}
                         >
@@ -261,70 +260,26 @@ export function Sidebar(props: SidebarProps): ReactElement {
                             <Ellipsis size={15} />
                           </summary>
                           <div className="project-menu-panel">
-                            {editingAcceptCheck === project.repoId ? (
-                              <form
-                                className="accept-check-form"
-                                aria-label={`Acceptance check for ${project.name}`}
-                                onSubmit={(event) => {
-                                  event.preventDefault();
-                                  props.onUpdateAcceptCheck(project.repoId, acceptCheckDraft, Number(acceptCheckTimeoutSeconds) * 1_000);
-                                  setEditingAcceptCheck(null);
-                                  setOpenProjectMenu(null);
-                                }}
-                              >
-                                <small>Acceptance check</small>
-                                <textarea
-                                  rows={3}
-                                  maxLength={2000}
-                                  autoFocus
-                                  placeholder={"e.g. cargo fmt --check && cargo clippy"}
-                                  value={acceptCheckDraft}
-                                  onChange={(event) => setAcceptCheckDraft(event.target.value)}
-                                />
-                                <label className="accept-check-timeout">
-                                  <span>Timeout</span>
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    max="86400"
-                                    step="1"
-                                    required
-                                    value={acceptCheckTimeoutSeconds}
-                                    onChange={(event) => setAcceptCheckTimeoutSeconds(event.target.value)}
-                                  />
-                                  <span>seconds</span>
-                                </label>
-                                <small className="accept-check-hint">Runs in the task worktree when you accept delivery, with <code>CTX_WORKTREE</code> and <code>CTX_BRANCH</code>. A non-zero exit or timeout fails Accept; leave the command empty to disable.</small>
-                                <div className="accept-check-actions">
-                                  <button className="button-primary" type="submit">Save</button>
-                                  <button className="button-quiet" type="button" onClick={() => setEditingAcceptCheck(null)}>Cancel</button>
-                                </div>
-                              </form>
-                            ) : (
-                              <>
-                                <PrimaryTaskMenuButton
-                                  project={project}
-                                  tasks={allProjectTasks}
-                                  onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setAcceptCheckDraft(project.acceptCheck);
-                                    setAcceptCheckTimeoutSeconds(String(project.acceptCheckTimeoutMs / 1_000));
-                                    setEditingAcceptCheck(project.repoId);
-                                  }}
-                                >
-                                  <ShieldCheck size={14} />
-                                  <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
-                                </button>
-                                <div className="project-menu-separator" />
-                                <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
-                                  <Trash2 size={14} />
-                                  <span>Remove from sidebar</span>
-                                </button>
-                              </>
-                            )}
+                            <PrimaryTaskMenuButton
+                              project={project}
+                              tasks={allProjectTasks}
+                              onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenProjectMenu(null);
+                                setAcceptCheckProject(project);
+                              }}
+                            >
+                              <ShieldCheck size={14} />
+                              <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
+                            </button>
+                            <div className="project-menu-separator" />
+                            <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                              <Trash2 size={14} />
+                              <span>Remove from sidebar</span>
+                            </button>
                           </div>
                         </details>
                       )}
@@ -479,8 +434,14 @@ export function Sidebar(props: SidebarProps): ReactElement {
             </div>
           </details>
         </div>
-      </div>
-    </aside>
+        </div>
+      </aside>
+      <AcceptanceCheckDialog
+        project={acceptCheckProject}
+        onClose={() => setAcceptCheckProject(null)}
+        onSave={props.onUpdateAcceptCheck}
+      />
+    </>
   );
 }
 
