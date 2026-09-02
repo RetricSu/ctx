@@ -9,6 +9,7 @@ import type {
   TaskAccessMode,
 } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
 import { ImagePreview } from "./ImagePreview.js";
 import { RuntimeTargetPicker, targetLabel } from "./RuntimeTargetPicker.js";
@@ -178,7 +179,9 @@ export function Composer(props: ComposerProps): ReactElement {
               </summary>
               <div className="agent-picker-menu" role="menu" aria-label="Choose the Agent for this new task">
                 <div className="access-menu-heading">Responsible Agent</div>
-                {props.agents.filter((agent) => agent.status === "active").map((agent) => (
+                {props.agents.filter((agent) => agent.status === "active").map((agent) => {
+                  const AgentGlyph = agentGlyph(agent.icon);
+                  return (
                   <button
                     className={agent.id === props.agentId ? "is-selected" : ""}
                     key={agent.id}
@@ -187,11 +190,12 @@ export function Composer(props: ComposerProps): ReactElement {
                     aria-checked={agent.id === props.agentId}
                     onClick={() => { props.onAgentChange(agent.id); agentMenuRef.current?.removeAttribute("open"); }}
                   >
-                    <i style={{ background: agent.color }}>{agent.name.slice(0, 1).toUpperCase()}</i>
+                    <i style={agentTileStyle(agent.color)}><AgentGlyph size={14} /></i>
                     <span><strong>{agent.name}</strong><small>{agent.description || agent.role}</small></span>
                     {agent.id === props.agentId ? <Check size={17} /> : null}
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </details>
           </div>

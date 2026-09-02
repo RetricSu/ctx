@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, PanelLeft, Plus, Search, ShieldCheck, Sparkles, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Activity, Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, PanelLeft, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -12,6 +12,7 @@ import {
   type UsageSnapshot,
 } from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
+import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { UsagePanel } from "./UsagePanel.js";
 
@@ -137,6 +138,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         : `${readyRuntimeCount} of ${runtimes.length} ready`;
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
   const defaultAgent = props.agents.find((agent) => agent.id === props.defaultAgentId) ?? activeAgents[0] ?? null;
+  const DefaultAgentGlyph = agentGlyph(defaultAgent?.icon);
   const activeRuns = props.tasks.filter((task) => ["running", "needs_permission", "needs_input", "checking"].includes(task.status)).length;
   const waitingRuns = props.tasks.filter((task) => task.status === "delivery_review").length;
   const reminders = buildReminders(props);
@@ -376,7 +378,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         <div className="sidebar-footer">
           <details className={`agent-dock runtime-${props.runtime.status}`} ref={agentDockRef}>
             <summary>
-              <span className="agent-dock-avatar" style={{ background: defaultAgent?.color ?? "#5b6ee1" }}>{defaultAgent?.name.slice(0, 1).toUpperCase() ?? <Sparkles size={14} />}</span>
+              <span className="agent-dock-avatar" style={defaultAgent ? agentTileStyle(defaultAgent.color) : undefined}><DefaultAgentGlyph size={15} /></span>
               <span className="runtime-copy">
                 <strong>{defaultAgent?.name ?? "Agent team"}</strong>
                 <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>
@@ -397,14 +399,16 @@ export function Sidebar(props: SidebarProps): ReactElement {
               ) : (
                 <>
               <div className="agent-dock-heading">
-                <span><strong>Agent team</strong><small>Choose who starts a new task</small></span>
+                <strong>Agent team</strong>
                 <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
               </div>
               <div className="agent-dock-roster">
-                {activeAgents.map((agent) => (
+                {activeAgents.map((agent) => {
+                  const AgentGlyph = agentGlyph(agent.icon);
+                  return (
                   <div className="agent-dock-entry" key={agent.id}>
                     <button type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }} title={`Start a new task with ${agent.name}`}>
-                      <i style={{ background: agent.color }}>{agent.name.slice(0, 1).toUpperCase()}</i>
+                      <i style={agentTileStyle(agent.color)}><AgentGlyph size={14} /></i>
                       <span><strong>{agent.name}</strong><small>{agent.workspaceMode === "read_only" ? "Read only" : "Read/write"}</small></span>
                     </button>
                     <button
@@ -417,15 +421,30 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       {agent.id === props.defaultAgentId ? <><Check size={12} /> Default</> : "Set default"}
                     </button>
                   </div>
-                ))}
+                  );
+                })}
               </div>
               <div className="agent-dock-tools">
                 <button
-                  className="agent-dock-tool is-runtime"
+                  className="agent-dock-tool"
+                  type="button"
+                  aria-label="View agent usage"
+                  onClick={() => {
+                    setAgentDockPane("usage");
+                    props.onOpenUsage();
+                  }}
+                >
+                  <span className="agent-dock-tool-icon is-primary"><Gauge size={15} /></span>
+                  <span className="agent-dock-tool-copy"><strong>Usage</strong><small>{usageSummary(props.usage)}</small></span>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+                <button
+                  className="agent-dock-tool"
                   type="button"
                   onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}
                   aria-label={`Check runtimes, ${runtimeSummary}`}
                 >
+                  <span className="agent-dock-tool-icon"><Activity size={15} /></span>
                   <span className="agent-dock-tool-copy">
                     <strong>Runtimes</strong>
                     <span className="runtime-status-line">
@@ -447,18 +466,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       <small>{runtimeSummary}</small>
                     </span>
                   </span>
-                </button>
-                <button
-                  className="agent-dock-tool"
-                  type="button"
-                  aria-label="View agent usage"
-                  onClick={() => {
-                    setAgentDockPane("usage");
-                    props.onOpenUsage();
-                  }}
-                >
-                  <span className="agent-dock-tool-icon"><Gauge size={15} /></span>
-                  <span className="agent-dock-tool-copy"><strong>Usage</strong><small>{usageSummary(props.usage)}</small></span>
                   <ChevronRight size={15} aria-hidden="true" />
                 </button>
                 <button className="agent-dock-tool" type="button" aria-label="Manage playbooks" onClick={() => { closeAgentDock(); props.onManageWorkflows(); }}>

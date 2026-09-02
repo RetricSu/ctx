@@ -9,6 +9,7 @@ import type {
   RuntimeInventory,
   TaskAccessMode,
 } from "../../../shared/ipc.js";
+import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 
 interface AgentManagerProps {
   open: boolean;
@@ -42,6 +43,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
   const [issue, setIssue] = useState<string | null>(null);
   const [continuity, setContinuity] = useState<AgentContinuityEntry[]>([]);
   const selected = props.agents.find((agent) => agent.id === selectedId) ?? null;
+  const DraftGlyph = agentGlyph(draft.icon);
 
   useEffect(() => {
     if (!props.open) return;
@@ -95,18 +97,21 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
         <div className="agent-manager-body">
           <aside className="agent-roster-list">
             <button className="agent-add-button" type="button" onClick={() => choose(null)}><Plus size={16} />New Agent</button>
-            {props.agents.map((agent) => (
+            {props.agents.map((agent) => {
+              const AgentGlyph = agentGlyph(agent.icon);
+              return (
               <button
                 type="button"
                 key={agent.id}
                 className={`${agent.id === selectedId ? "is-selected" : ""}${agent.status === "archived" ? " is-archived" : ""}`}
                 onClick={() => choose(agent)}
               >
-                <i style={{ background: agent.color }}>{agent.name.slice(0, 1).toUpperCase()}</i>
+                <i style={agentTileStyle(agent.color)}><AgentGlyph size={14} /></i>
                 <span><strong>{agent.name}</strong><small>{agent.status === "archived" ? "Archived" : agent.role}</small></span>
                 {agent.id === props.defaultAgentId ? <em>Default</em> : null}
               </button>
-            ))}
+              );
+            })}
           </aside>
 
           <form className="agent-editor" onSubmit={(event) => {
@@ -117,7 +122,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
             });
           }}>
             <div className="agent-editor-heading">
-              <div className="agent-large-avatar" style={{ background: draft.color }}>{draft.name.slice(0, 1).toUpperCase() || "+"}</div>
+              <div className="agent-large-avatar" style={agentTileStyle(draft.color)}><DraftGlyph size={19} /></div>
               <div><small>{selected ? selected.status : "new"}</small><h3>{selected?.name || "Create an Agent"}</h3></div>
             </div>
             <div className="agent-field-grid">
