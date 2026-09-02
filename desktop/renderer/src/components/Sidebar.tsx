@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Activity, Bell, Check, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Activity, Bell, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -12,8 +12,8 @@ import {
   type UsageSnapshot,
 } from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
-import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { UsagePanel } from "./UsagePanel.js";
 
@@ -50,8 +50,8 @@ interface SidebarProps {
   onConnectUsage(providerId: UsageProviderId, secret: string): void;
 }
 
-const SIDEBAR_TASK_PREVIEW_COUNT = 6;
 const SEEN_REMINDERS_KEY = "ctx-desktop:seen-reminders";
+const SIDEBAR_TASK_PREVIEW_COUNT = SIDEBAR_TASK_PAGE_SIZE;
 const WAITING_TASK_STATUSES: TaskRecord["status"][] = [
   "needs_permission",
   "needs_input",
@@ -116,7 +116,7 @@ function buildReminders(props: SidebarProps): ReminderItem[] {
 export function Sidebar(props: SidebarProps): ReactElement {
   const agentDockRef = useRef<HTMLDetailsElement>(null);
   const remindersRef = useRef<HTMLDetailsElement>(null);
-  const [expandedTaskLists, setExpandedTaskLists] = useState<string[]>([]);
+  const [visibleTaskCounts, setVisibleTaskCounts] = useState<Record<string, number>>({});
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
   const [acceptCheckProject, setAcceptCheckProject] = useState<SavedProject | null>(null);
   const [agentDockPane, setAgentDockPane] = useState<"team" | "usage">("team");
@@ -135,8 +135,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         ? `${readyRuntimeCount} ready`
         : `${readyRuntimeCount} of ${runtimes.length} ready`;
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
-  const defaultAgent = props.agents.find((agent) => agent.id === props.defaultAgentId) ?? activeAgents[0] ?? null;
-  const DefaultAgentGlyph = agentGlyph(defaultAgent?.icon);
+  const defaultAgent = activeAgents.find((agent) => agent.id === props.defaultAgentId) ?? activeAgents[0] ?? null;
   const activeRuns = props.tasks.filter((task) => ["running", "needs_permission", "needs_input", "checking"].includes(task.status)).length;
   const waitingRuns = props.tasks.filter((task) => task.status === "delivery_review").length;
   const reminders = buildReminders(props);
@@ -225,10 +224,13 @@ export function Sidebar(props: SidebarProps): ReactElement {
           <div className="project-list">
             {props.projects.map((project) => {
               const active = project.repoId === props.activeRepoId;
-              const allProjectTasks = props.tasks.filter((task) => task.repoId === project.repoId);
-              const expanded = expandedTaskLists.includes(project.repoId)
-                || allProjectTasks.slice(SIDEBAR_TASK_PREVIEW_COUNT).some((task) => task.id === props.selectedTaskId);
-              const projectTasks = expanded ? allProjectTasks : allProjectTasks.slice(0, SIDEBAR_TASK_PREVIEW_COUNT);
+              const allProjectTasks = orderSidebarTasks(props.tasks.filter((task) => task.repoId === project.repoId));
+              const selectedTaskIndex = allProjectTasks.findIndex((task) => task.id === props.selectedTaskId);
+              const requestedVisibleCount = visibleTaskCounts[project.repoId] ?? SIDEBAR_TASK_PREVIEW_COUNT;
+              const visibleTaskCount = selectedTaskIndex >= requestedVisibleCount
+                ? selectedTaskIndex + 1
+                : requestedVisibleCount;
+              const projectTasks = allProjectTasks.slice(0, visibleTaskCount);
               const hiddenCount = allProjectTasks.length - projectTasks.length;
               return (
                 <div className="project-group" key={project.repoId}>
@@ -255,26 +257,30 @@ export function Sidebar(props: SidebarProps): ReactElement {
                             <Ellipsis size={15} />
                           </summary>
                           <div className="project-menu-panel">
-                            <PrimaryTaskMenuButton
-                              project={project}
-                              tasks={allProjectTasks}
-                              onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenProjectMenu(null);
-                                setAcceptCheckProject(project);
-                              }}
-                            >
-                              <ShieldCheck size={14} />
-                              <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
-                            </button>
-                            <div className="project-menu-separator" />
-                            <button type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
-                              <Trash2 size={14} />
-                              <span>Remove from sidebar</span>
-                            </button>
+                            <div className="project-menu-group">
+                              <PrimaryTaskMenuButton
+                                project={project}
+                                tasks={allProjectTasks}
+                                onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenProjectMenu(null);
+                                  setAcceptCheckProject(project);
+                                }}
+                              >
+                                <ShieldCheck size={14} />
+                                <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
+                              </button>
+                            </div>
+                            <div className="project-menu-separator" role="separator" />
+                            <div className="project-menu-group">
+                              <button className="is-destructive" type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                                <Trash2 size={14} />
+                                <span>Remove from sidebar</span>
+                              </button>
+                            </div>
                           </div>
                         </details>
                       )}
@@ -305,7 +311,10 @@ export function Sidebar(props: SidebarProps): ReactElement {
                         <button
                           className="task-show-more"
                           type="button"
-                          onClick={() => setExpandedTaskLists((current) => current.includes(project.repoId) ? current : [...current, project.repoId])}
+                          onClick={() => setVisibleTaskCounts((current) => ({
+                            ...current,
+                            [project.repoId]: nextSidebarTaskCount(current[project.repoId], allProjectTasks.length),
+                          }))}
                         >
                           Show more
                         </button>
@@ -328,7 +337,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
         <div className="sidebar-footer">
           <details className={`agent-dock runtime-${props.runtime.status}`} ref={agentDockRef}>
             <summary>
-              <span className="agent-dock-avatar" style={defaultAgent ? agentTileStyle(defaultAgent.color) : undefined}><DefaultAgentGlyph size={15} /></span>
               <span className="runtime-copy">
                 <strong>{defaultAgent?.name ?? "Agent team"}</strong>
                 <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>
@@ -352,27 +360,25 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 <strong>Agent team</strong>
                 <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
               </div>
+              <label className="agent-default-select">
+                <span>Default agent</span>
+                <select
+                  aria-label="Default agent"
+                  disabled={activeAgents.length === 0}
+                  value={defaultAgent?.id ?? ""}
+                  onChange={(event) => {
+                    if (event.target.value && event.target.value !== defaultAgent?.id) props.onSetDefaultAgent(event.target.value);
+                  }}
+                >
+                  {activeAgents.length === 0 ? <option value="">No active agents</option> : activeAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                </select>
+              </label>
               <div className="agent-dock-roster">
-                {activeAgents.map((agent) => {
-                  const AgentGlyph = agentGlyph(agent.icon);
-                  return (
-                  <div className="agent-dock-entry" key={agent.id}>
-                    <button type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }} title={`Start a new task with ${agent.name}`}>
-                      <i style={agentTileStyle(agent.color)}><AgentGlyph size={14} /></i>
-                      <span><strong>{agent.name}</strong><small>{agent.workspaceMode === "read_only" ? "Read only" : "Read/write"}</small></span>
-                    </button>
-                    <button
-                      className={`agent-default-action${agent.id === props.defaultAgentId ? " is-default" : ""}`}
-                      type="button"
-                      aria-label={agent.id === props.defaultAgentId ? `${agent.name} is the default Agent` : `Make ${agent.name} the default Agent`}
-                      aria-pressed={agent.id === props.defaultAgentId}
-                      onClick={() => props.onSetDefaultAgent(agent.id)}
-                    >
-                      {agent.id === props.defaultAgentId ? <><Check size={12} /> Default</> : "Set default"}
-                    </button>
-                  </div>
-                  );
-                })}
+                {activeAgents.map((agent) => (
+                  <button className="agent-dock-entry" key={agent.id} type="button" onClick={() => { closeAgentDock(); props.onStartWithAgent(agent.id); }} title={`Start a new task with ${agent.name}`}>
+                    <strong>{agent.name}</strong>
+                  </button>
+                ))}
               </div>
               <div className="agent-dock-tools">
                 <button
