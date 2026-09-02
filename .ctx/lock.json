@@ -9,7 +9,7 @@
         "file:docs/adr/0005-ci-requires-resolved-context.md": "sha256:29fadbc6731380e714a9ff93abaeb16e0fd21af39ad0026fdddb349771d298f6",
         "file:package.json": "sha256:bc6ff4e56432c5ad46c06264c2d926bc9e16e84db52be831c1193b9be63a1325",
         "file:src/cli.ts": "sha256:9d9b689d39fcc514174e13846109d29a02b56416eb632ab722cd721c653ed0f3",
-        "file:src/integration.test.ts": "sha256:916af9d5571ffec3d3512d86e3b5769b06a3342bfef507031ec17d699f4e8dc7"
+        "file:src/integration.test.ts": "sha256:127aab6ef8b95e1f8ba542e138f848dfe6e690a2580910e867404152b41727d3"
       },
       "dependencies": {
         "product.verification-snapshots": "sha256:e8d534b28422a585d23895ab621c4eeb37f2831f9c24cb914259c1a7295f16f7"
