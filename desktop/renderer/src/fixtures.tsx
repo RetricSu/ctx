@@ -244,6 +244,7 @@ function PanelFixture(props: PanelFixtureProps): ReactElement {
           deliveryReview={props.review ?? null}
           liveDeliveryCheck={props.live ?? null}
           busy={false}
+          deliveryAccepting={false}
           canResolveDelivery={true}
           runtimeInventory={null}
           open={true}

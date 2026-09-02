@@ -52,6 +52,7 @@ interface AgentControlPanelProps {
   deliveryReview: DeliveryReview | null;
   liveDeliveryCheck: { command: string; timeoutMs: number; output: string } | null;
   busy: boolean;
+  deliveryAccepting: boolean;
   canResolveDelivery: boolean;
   runtimeInventory: RuntimeInventory | null;
   open: boolean;
@@ -117,7 +118,9 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
     if (panelRef.current && panelRef.current.open !== props.open) panelRef.current.open = props.open;
   }, [props.open]);
 
-  const status = taskStatusPresentation(props.task.status);
+  const status = props.deliveryAccepting
+    ? { label: "Accepting delivery", tone: "working" as const }
+    : taskStatusPresentation(props.task.status);
   const actionConfiguration = actionForm && actionAgent ? (
     <form
       id={`agent-action-${actionForm}-form`}
@@ -293,12 +296,13 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           </section>
         ) : null}
 
-        {props.deliveryReview || ["accepted", "abandoned"].includes(props.task.status) ? (
+        {props.deliveryReview || props.deliveryAccepting || ["accepted", "abandoned"].includes(props.task.status) ? (
           <DeliveryControl
             task={props.task}
             review={props.deliveryReview}
             liveDeliveryCheck={props.liveDeliveryCheck}
             busy={props.busy}
+            acceptingDelivery={props.deliveryAccepting}
             canResolve={props.canResolveDelivery}
             onVerifyImpact={props.onVerifyImpact}
             onFinish={props.onFinish}
@@ -314,6 +318,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           liveSessions={props.liveSessions}
           reviewEndAt={props.deliveryReview?.createdAt ?? null}
           busy={props.busy}
+          deliveryAccepting={props.deliveryAccepting}
           focusedRunId={props.focusedRunId}
           terminalTask={["accepted", "abandoned"].includes(props.task.status)}
           canAcceptDelivery={props.task.status === "delivery_review"}
@@ -344,6 +349,7 @@ function DeliveryControl(props: {
   review: DeliveryReview | null;
   liveDeliveryCheck: { command: string; timeoutMs: number; output: string } | null;
   busy: boolean;
+  acceptingDelivery: boolean;
   canResolve: boolean;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
@@ -365,24 +371,30 @@ function DeliveryControl(props: {
   if (!props.review) {
     return (
       <section className="agent-control-section delivery-control">
-        <header><span className="agent-control-section-title"><strong>Delivery review</strong><small>Preparing a change and Context check…</small></span></header>
+        <header><span className="agent-control-section-title"><strong>{props.acceptingDelivery ? "Accepting delivery" : "Delivery review"}</strong><small>{props.acceptingDelivery ? "Finalizing delivery…" : "Preparing a change and Context check…"}</small></span></header>
+        {props.acceptingDelivery ? <DeliveryAcceptanceProgress /> : null}
         <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
       </section>
     );
   }
   const noChanges = props.review.changedFiles.length === 0 && props.review.impacts.length === 0;
-  const heading = props.review.canAccept
+  const heading = props.acceptingDelivery
+    ? "Accepting delivery"
+    : props.review.canAccept
     ? "Delivery ready"
     : props.review.impacts.length > 0 ? "Context review needed" : "Delivery blocked";
+  const detail = props.acceptingDelivery
+    ? "Running the final acceptance steps"
+    : noChanges ? "No project changes" : `${props.review.changedFiles.length} files · ${props.review.impacts.length} Context impacts`;
   return (
     <section className="agent-control-section delivery-control">
       <header>
         <span className="agent-control-section-title">
           <strong>{heading}</strong>
-          <small>{noChanges ? "No project changes" : `${props.review.changedFiles.length} files · ${props.review.impacts.length} Context impacts`}</small>
+          <small>{detail}</small>
         </span>
       </header>
-      <DeliveryCheckBlock check={props.review.check} blockers={props.review.acceptBlockers} live={props.liveDeliveryCheck} busy={props.busy} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} />
+      <DeliveryCheckBlock check={props.review.check} blockers={props.review.acceptBlockers} live={props.liveDeliveryCheck} busy={props.busy} acceptingDelivery={props.acceptingDelivery} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} />
       {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
       ) : null}
@@ -405,7 +417,7 @@ function DeliveryControl(props: {
         </ul>
       ) : null}
       <div className="agent-control-finish">
-        <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>Accept delivery</button>
+        <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>{props.acceptingDelivery ? "Accepting delivery…" : "Accept delivery"}</button>
         <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
       </div>
     </section>
@@ -436,11 +448,23 @@ function DeliveryCheckRecord(props: { check: CheckResult }): ReactElement | null
   );
 }
 
+function DeliveryAcceptanceProgress(): ReactElement {
+  return (
+    <div className="delivery-check is-pending" role="status">
+      <div className="delivery-check-head">
+        <span className="run-status-pill is-working"><LoaderCircle size={11} className="run-status-spin" />Accepting delivery</span>
+        <small>Finalizing delivery…</small>
+      </div>
+    </div>
+  );
+}
+
 function DeliveryCheckBlock(props: {
   check: CheckResult;
   blockers: string[];
   live: { command: string; timeoutMs: number; output: string } | null;
   busy: boolean;
+  acceptingDelivery: boolean;
   onRerun(): void;
   onSendDeliveryFeedback(message: string): void;
 }): ReactElement {
@@ -468,6 +492,24 @@ function DeliveryCheckBlock(props: {
       setCopied(false);
     }
   };
+  if (running) {
+    return (
+      <div className="delivery-check is-pending" role="status">
+        <div className="delivery-check-head">
+          <span className="run-status-pill is-working">
+            {props.acceptingDelivery ? <LoaderCircle size={11} className="run-status-spin" /> : null}
+            {props.acceptingDelivery ? "Accepting delivery" : "Running check"}
+          </span>
+          {command ? <code title={command}>{command}</code> : <small>No check configured · finalizing delivery</small>}
+          <small>{formatCheckTimeout(props.live!.timeoutMs)}</small>
+        </div>
+        <LiveCheckOutput output={props.live!.output} />
+      </div>
+    );
+  }
+  if (props.acceptingDelivery) {
+    return <DeliveryAcceptanceProgress />;
+  }
   if (!command) {
     return (
       <div className="delivery-check is-none">
@@ -574,6 +616,7 @@ function RunHistory(props: {
   liveSessions: readonly LiveAgentSession[];
   reviewEndAt: string | null;
   busy: boolean;
+  deliveryAccepting: boolean;
   focusedRunId: string | null;
   terminalTask: boolean;
   canAcceptDelivery: boolean;
@@ -669,7 +712,7 @@ function RunHistory(props: {
         </div>
       ) : null}
       {props.workflow?.status === "waiting_human" && gate?.kind === "human_gate" ? (
-        <div className="workflow-gate"><strong>{gate.label}</strong><p>{props.workflow.issue}</p><div><button className="button-primary" type="button" disabled={props.busy} onClick={() => props.onGate("approve")}>{gate.action === "accept_delivery" ? "Accept delivery" : "Approve gate"}</button>{retryTarget ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onGate("retry", retryTarget.id)}>Return to {retryTarget.label}</button> : null}<button className="button-quiet" type="button" disabled={props.busy} onClick={() => props.onGate("reject")}>Needs attention</button></div></div>
+        <div className="workflow-gate"><strong>{gate.label}</strong><p>{props.workflow.issue}</p><div><button className="button-primary" type="button" disabled={props.busy} onClick={() => props.onGate("approve")}>{gate.action === "accept_delivery" ? (props.deliveryAccepting ? "Accepting delivery…" : "Accept delivery") : "Approve gate"}</button>{retryTarget ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onGate("retry", retryTarget.id)}>Return to {retryTarget.label}</button> : null}<button className="button-quiet" type="button" disabled={props.busy} onClick={() => props.onGate("reject")}>Needs attention</button></div></div>
       ) : null}
     </section>
   );

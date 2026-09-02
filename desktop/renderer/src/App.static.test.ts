@@ -266,6 +266,26 @@ test("new tasks can start while another Agent Run is still active", () => {
   assert.match(sidebarSource, /SIDEBAR_TASK_PREVIEW_COUNT/);
 });
 
+test("delivery acceptance keeps other task composers and controls available", () => {
+  assert.match(appSource, /const \[taskBusyActions, setTaskBusyActions\]/);
+  assert.match(appSource, /const selectedTaskBusyAction = taskBusyAction\(taskBusyActions, selectedTask\?\.id \?\? null\)/);
+  assert.match(appSource, /const taskId = selectedTask\.id;\s*beginTaskAction\(taskId, "finish-task"\)/);
+  assert.match(appSource, /busy=\{selectedTaskBusy\}/);
+  assert.match(appSource, /liveDeliveryChecks\[selectedTask\.id\]/);
+  assert.match(appSource, /\[event\.taskId\]: \{ taskId: event\.taskId, command: event\.command/);
+});
+
+test("switching back to an accepting task keeps its in-progress state visible", () => {
+  assert.match(appSource, /const deliveryAccepting = selectedTaskBusyAction === "finish-task"/);
+  assert.match(appSource, /const action = step\.kind === "human_gate" && step\.action === "accept_delivery" \? "accept-delivery"/);
+  assert.match(appSource, /deliveryAccepting=\{deliveryAccepting\}/);
+  assert.match(appSource, /disabled=\{composerDisabled \|\| deliveryAccepting\}/);
+  assert.match(workflowRailSource, /deliveryAccepting: boolean/);
+  assert.match(workflowRailSource, /props\.deliveryReview \|\| props\.deliveryAccepting/);
+  assert.match(workflowRailSource, /if \(running\) \{[\s\S]*?No check configured · finalizing delivery/);
+  assert.match(workflowRailSource, /props\.acceptingDelivery \? "Accepting delivery…" : "Accept delivery"/);
+});
+
 test("sidebar keeps the full task title available when the preview is truncated", () => {
   assert.match(sidebarSource, /<span title=\{task\.title\}>\{task\.title\}<\/span>/);
 });
@@ -454,7 +474,7 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
   assert.match(workflowRailSource, /review\.changedFiles\.length/);
   assert.match(workflowRailSource, /review\.impacts\.length/);
   assert.match(workflowRailSource, /No project changes/);
-  assert.match(workflowRailSource, />Accept delivery</);
+  assert.match(workflowRailSource, /Accept delivery/);
   assert.doesNotMatch(appSource, /TaskCompletionEvent/);
   assert.doesNotMatch(appSource, /className="result-summary"/);
   assert.match(conversationSource, /Confirm still true/);
@@ -496,7 +516,7 @@ test("tool events parse known payloads and keep raw data secondary", () => {
 test("runtime target remains project-scoped and runtime, profile, model stay switchable", () => {
   assert.match(appSource, /api\.listRuntimeModels\(\{ repoId: activeRepoId, target: effectiveRuntimeTarget \}\)/);
   assert.match(appSource, /runtimeTarget: selectedRuntimeTarget/);
-  assert.match(appSource, /api\.updateTaskRuntimeTarget\(\{ taskId: selectedTask\.id, runtimeTarget: target \}\)/);
+  assert.match(appSource, /api\.updateTaskRuntimeTarget\(\{ taskId, runtimeTarget: target \}\)/);
   assert.match(composerSource, /<RuntimeTargetPicker/);
   assert.match(runtimePickerSource, /aria-label="Runtime, profile, and model"/);
   assert.match(runtimePickerSource, />Profile</);
