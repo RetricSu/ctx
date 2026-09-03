@@ -634,12 +634,18 @@ export class TaskRunService {
       return;
     }
     if (input.discard) {
-      const active = this.requireActive(input.taskId);
       if (!input.messageId) throw new Error("A discarded follow-up must identify a queued message.");
       if (message || attachments.length) throw new Error("A discarded follow-up cannot replace the queued message content.");
-      const discarded = await this.discardPendingFollowup(active, input.messageId);
-      if (!discarded) throw new Error("The queued follow-up could not be discarded.");
-      return;
+      const active = this.activeRun(input.taskId);
+      if (active && await this.discardPendingFollowup(active, input.messageId)) {
+        await this.removeOutboxFollowup(input.taskId, input.messageId);
+        return;
+      }
+      // Queued follow-ups outlive their session: on stop/shutdown they move into the
+      // persisted conversation outbox. The trash can must reach them there too,
+      // otherwise a "deleted" message is silently delivered with the next run.
+      if (await this.discardOutboxFollowup(input.taskId, input.messageId)) return;
+      throw new Error("The queued follow-up could not be discarded.");
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
     const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
@@ -1251,6 +1257,42 @@ export class TaskRunService {
     return true;
   }
 
+  private async removeOutboxFollowup(taskId: string, messageId: string): Promise<void> {
+    const task = await this.projectService.getTask(taskId);
+    const outbox = task.conversationOutbox ?? [];
+    if (!outbox.some((entry) => entry.id === messageId)) return;
+    await this.projectService.setTaskConversationOutbox(taskId, outbox.filter((entry) => entry.id !== messageId));
+  }
+
+  private async discardOutboxFollowup(taskId: string, messageId: string): Promise<boolean> {
+    const task = await this.projectService.getTask(taskId);
+    const outbox = task.conversationOutbox ?? [];
+    const entry = outbox.find((candidate) => candidate.id === messageId);
+    if (!entry) return false;
+    await this.projectService.setTaskConversationOutbox(taskId, outbox.filter((candidate) => candidate.id !== messageId));
+    // Record the cancellation on the latest main run so the timeline swaps the queued
+    // strip entry for a "Not sent" marker instead of resurrecting it on next launch.
+    const runs = await this.workflowService.listTaskAgentRuns(taskId);
+    const latest = runs.filter((run) => run.lane !== "side").at(-1) ?? runs.at(-1) ?? null;
+    const event: TaskRunEvent = {
+      taskId,
+      ...(latest ? { runId: latest.id, agentId: latest.agent.agentId } : {}),
+      kind: "followup",
+      messageId,
+      message: entry.message,
+      status: "cancelled",
+      source: "followup",
+    };
+    const kind = latest ? persistedKind(event) : null;
+    const record = kind && latest
+      ? await this.eventStore.append({ runId: latest.id, taskId, kind, payload: eventPayload(event) })
+      : null;
+    this.emit(record
+      ? { ...event, recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt }
+      : event);
+    return true;
+  }
+
   private async completeWorkflowAgentStage(active: ActiveRun): Promise<void> {
     const currentFingerprint = await this.projectService.getWorktreeFingerprint(active.taskId);
     if (["review", "test"].includes(active.purpose) && currentFingerprint !== (await this.workflowService.getAgentRun(active.runId)).inputFingerprint) {
@@ -1656,13 +1698,28 @@ export class TaskRunService {
       ?? null;
     if (!fromRun) return null;
     const events = await this.eventStore.list(fromRun.id);
+    // Follow-up records are append-only: one message produces queued -> sent/cancelled
+    // records. Resolve the latest status per messageId first so a discarded message
+    // never leaks into the next conversation and a sent message is listed once.
+    const latestFollowupStatus = new Map<string, unknown>();
+    for (const event of events) {
+      if (event.kind === "followup" && typeof event.payload.messageId === "string") {
+        latestFollowupStatus.set(event.payload.messageId, event.payload.status);
+      }
+    }
+    const briefedFollowups = new Set<string>();
     const lines: string[] = [];
     const initial = (task.initialMessage ?? task.title).trim();
     if (initial) lines.push(`User: ${initial}`);
     for (const event of events) {
       if (event.kind === "followup" && typeof event.payload.message === "string") {
         const text = event.payload.message.trim();
-        if (!text || event.payload.source === "initial" || event.payload.status === "cancelled") continue;
+        const messageId = typeof event.payload.messageId === "string" ? event.payload.messageId : null;
+        if (!text || event.payload.source === "initial" || event.payload.status !== "sent") continue;
+        if (messageId) {
+          if (latestFollowupStatus.get(messageId) !== "sent" || briefedFollowups.has(messageId)) continue;
+          briefedFollowups.add(messageId);
+        }
         lines.push(`User: ${text}`);
       }
       if (event.kind === "text" && typeof event.payload.text === "string" && event.payload.text) {

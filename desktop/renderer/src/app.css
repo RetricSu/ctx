@@ -4022,9 +4022,6 @@ button.home-warning:hover {
   color: var(--success);
 }
 
-.thread-message.role-user .followup-status.status-cancelled {
-  color: #7c7e81;
-}
 
 .user-message-group {
   display: grid;

@@ -2859,17 +2859,16 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     }
     flushTools();
     if (event.kind === "followup") {
-      // Queued follow-ups live above the composer (Codex-style strip) until they are sent.
-      if (event.source === "initial" || event.status === "queued") continue;
+      // Queued follow-ups live above the composer (Codex-style strip) until they are
+      // sent; discarded ones leave no trace in the thread at all.
+      if (event.source === "initial" || event.status !== "sent") continue;
       rendered.push(
         <div className="user-message-group" data-run-id={event.runId || undefined} key={item.id}>
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
           <ThreadMessage role="user">
             {event.message ? <p>{event.message}</p> : null}
             <small className={`followup-status status-${event.status}`}>
-              {event.status === "sent"
-                ? <><Check size={12} />Delivered to the Agent</>
-                : "Not sent"}
+              <Check size={12} />Delivered to the Agent
             </small>
           </ThreadMessage>
         </div>,

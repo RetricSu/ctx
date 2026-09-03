@@ -1628,6 +1628,92 @@ test("TaskRunService can discard a queued follow-up without sending it", async (
   );
 });
 
+test("TaskRunService never delivers a discarded follow-up to the live session", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Discard live task", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: Array<{ kind?: string; status?: string; messageId?: string; message?: string }> = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  await runService.sendFollowup({ taskId: task.id, message: "first queued message" });
+  await runService.sendFollowup({ taskId: task.id, message: "second queued message" });
+  const second = runEvents.find((event) => event.kind === "followup" && event.status === "queued" && event.message === "second queued message");
+  assert.ok(second?.messageId);
+
+  await runService.sendFollowup({ taskId: task.id, message: "", messageId: second.messageId, discard: true });
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => fake.prompts.some((entry) => entry.prompt === "first queued message"));
+
+  assert.equal(fake.prompts.some((entry) => entry.prompt.includes("second queued message")), false);
+  assert.equal(fake.steers.some((entry) => entry.prompt.includes("second queued message")), false);
+});
+
+test("TaskRunService discards a stopped session's queued follow-up from the conversation outbox", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Discard stopped task", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: Array<{ kind?: string; status?: string; messageId?: string; message?: string }> = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  await runService.sendFollowup({ taskId: task.id, message: "delete me after stop" });
+  const queued = runEvents.find((event) => event.kind === "followup" && event.status === "queued" && event.message === "delete me after stop");
+  assert.ok(queued?.messageId);
+  await runService.stopTask(task.id);
+
+  await runService.sendFollowup({ taskId: task.id, message: "", messageId: queued.messageId, discard: true });
+  assert.equal(runEvents.some((event) => event.kind === "followup" && event.messageId === queued.messageId && event.status === "cancelled"), true);
+
+  await runService.sendFollowup({ taskId: task.id, message: "next message" });
+  assert.equal(fake.prompts.some((entry) => entry.prompt.includes("delete me after stop")), false);
+  assert.equal(fake.prompts.at(-1)?.prompt, "next message");
+});
+
+test("TaskRunService does not leak a discarded follow-up into the next conversation brief", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Discard leak task", checkCommand: "" });
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  const switchFactory: AgentRuntimeFactory = {
+    inspectAll: async () => ({
+      runtimes: [fakeRuntimeDescriptor("dsh", "DeepSeek Harness"), fakeRuntimeDescriptor("opencode", "OpenCode")],
+    }),
+    createService: (target) => (target.runtimeId === "dsh" ? previous : next) as unknown as AgentRuntimeService,
+    supportsConversationResume: (target) => target.runtimeId !== "dsh",
+  };
+  const runEvents: Array<{ kind?: string; status?: string; messageId?: string; message?: string }> = [];
+  const runService = new TaskRunService(projectService, switchFactory);
+  runService.subscribe((event) => runEvents.push(event));
+
+  await projectService.setTaskRuntimeTarget(task.id, { runtimeId: "dsh", profileId: null, model: null, reasoningEffort: null });
+  await runService.runTask(task.id);
+  await runService.sendFollowup({ taskId: task.id, message: "first follow-up stays queued" });
+  await runService.sendFollowup({ taskId: task.id, message: "trashed follow-up payload" });
+  const trashed = runEvents.find((event) => event.kind === "followup" && event.status === "queued" && event.message === "trashed follow-up payload");
+  assert.ok(trashed?.messageId);
+  await runService.sendFollowup({ taskId: task.id, message: "", messageId: trashed.messageId, discard: true });
+  await runService.stopTask(task.id);
+
+  await projectService.setTaskRuntimeTarget(task.id, { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null });
+  await runService.sendFollowup({ taskId: task.id, message: "fresh start message" });
+
+  const freshPrompt = next.prompts.at(-1)?.prompt ?? "";
+  assert.equal(freshPrompt.includes("trashed follow-up payload"), false, "discarded follow-up leaked into the next conversation");
+  assert.equal(freshPrompt.split("first follow-up stays queued").length - 1, 1, "still-queued follow-up should be carried over exactly once");
+});
+
 test("TaskRunService continues the same conversation after a manual stop", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
