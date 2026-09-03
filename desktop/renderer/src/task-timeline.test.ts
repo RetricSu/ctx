@@ -310,6 +310,22 @@ test("task timeline does not duplicate the same record from live and hydration",
   assert.equal(item?.kind === "run" && item.event.kind === "text" ? item.event.text : null, "live");
 });
 
+test("task timeline grows streamed text when the same record is rewritten", () => {
+  let timeline = appendRunEvent([], { ...textEvent("Hel"), runId: "run-1", recordId: "event-1", sequence: 10 }, "live-1");
+  timeline = appendRunEvent(timeline, { ...textEvent("Hello"), runId: "run-1", recordId: "event-1", sequence: 10 }, "live-2");
+
+  assert.equal(timeline.length, 1);
+  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.kind === "text" ? timeline[0].event.text : null, "Hello");
+});
+
+test("task timeline keeps the longer text when stale hydration is shorter", () => {
+  let timeline = appendRunEvent([], { ...textEvent("Hello"), runId: "run-1", recordId: "event-1", sequence: 10 }, "live-1");
+  timeline = appendRunEventRecords(timeline, [{ ...persistedText("event-1", "run-1", "task-1", "Hel"), sequence: 10 }]);
+
+  assert.equal(timeline.length, 1);
+  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.kind === "text" ? timeline[0].event.text : null, "Hello");
+});
+
 test("late hydration inserts older records before the newest live reply", () => {
   const newest = { ...persistedText("event-new", "run-2", "task-1", "Newest reply."), sequence: 300, createdAt: "2026-08-28T00:00:03.000Z" };
   let timeline = appendRunEvent([], {
