@@ -15,7 +15,7 @@
 | 批次 | 内容 | 说明 |
 |---|---|---|
 | **P0**（一批交付） | A. 关闭≠结束：收起抽屉后横幅直接提供 End / Send | 见 §4 |
-| **P1**（独立一批） | C. 咨询资产化：任务内可回看/续问全部 side chat，转发带出处 | 见 §5 |
+| **P1**（独立一批） | C. 咨询资产化：side run 并入 RunHistory 区（同区两段），可回看/续聊/发送；转发带出处 | 见 §5 |
 
 P0 与 P1 改动面独立，可分别验收与 commit；P1 的横幅/动作会复用 P0 抽取的同一组 handler，故顺序执行 P0 → P1。
 
@@ -57,21 +57,38 @@ P0 与 P1 改动面独立，可分别验收与 commit；P1 的横幅/动作会�
 
 ### 5.1 现状（问题）
 - RunHistory 传入 `runs.filter(run => run.lane !== "side")`（`WorkflowRail.tsx:283`），side run 不进历史；
-- 顶栏 Agent 控制面板只有"最新一次"side chat 的 chip；更早的咨询无 UI 入口；重启后抽屉选择态清空，旧咨询不可达；
+- 顶栏 Agent 控制面板只给"最新一次"side chat 留了一个 chip（`WorkflowRail.tsx:245-250`），更早的咨询无 UI 入口；重启后抽屉选择态清空，旧咨询不可达；
 - side run 事件与摘要已全部落盘，缺的只是 UI 的门。
 
 ### 5.2 目标行为
-1. 在顶栏 Agent 控制面板增加 **"Side chats" 列表区**（替换/扩展现有单 chip）：列出**该任务全部** side run，倒序：
-   - 每行：Agent 名（角色色点）· 状态（见 §3 三种状态 + "已转发"）· 一句首问（截断）· 时间；
-   - 动作：**打开/续聊**（复用 `onOpenSideChat(runId)`，打开抽屉即恢复该 run 时间线，可继续输入）；**End**（对 live 会话）；**Send to main**（沿用一键转发流程；已转发的不再提供）。
-   - 已过期（stale）行明确标注"已过期 · 快照已变"，可打开查看但不可续聊（保持主进程守卫不变）。
-2. 状态映射（对外文案）：
+**合并方式（已确认，方式 B）**：side run 并入 **RunHistory 区**，同区分为两段呈现，不新增独立面板区：
+
+```
+[Run history]（原主 run 部分，交互完全不变）
+  …主 run tab + inspector…
+
+  [Side chats (k)]（同一区内追加一段，仅当存在 side run 时出现）
+  · Reviewer · 已转发 · 开头问了句什么… · 时间   [打开]
+  · Builder · 已回复待你决定 · …                [打开] [End] [Send to main]
+  · Reviewer · 已过期 · 快照已变 · …            [查看]
+```
+
+1. **主 run 段**：现状完全保留（tab + inspector + RunHistory 的表头语义不变）；仍不混排，避免把"主 run = 推进任务的尝试"与"侧聊 = 咨询"塞进同一可选 tab 流。
+2. **Side chats 段**：列出该任务全部 side run，行按 run 顺序（旧→新，与主 run 段一致的日志观感），每行：
+   - 内容：Agent 名（角色色点）· 状态（见下）· 一句首问（截断）· 时间；
+   - 动作（行内小按钮，可用性判断与抽屉页脚共享同一状态函数）：
+     - **打开/续聊**：`onOpenSideChat(runId)`，打开抽屉恢复该 run 时间线，可继续输入；
+     - **End**：仅对 live 会话（同 P0 横幅/页脚语义）；
+     - **Send to main**：沿用一键转发流程；已转发（completed）与已过期（stale）的不提供。
+   - 已过期（stale）行明确标注"已过期 · 快照已变"，仅提供"查看"（打开抽屉可见历史、不可续聊，保持主进程守卫不变）。
+3. 状态映射（对外文案）：
    - `stale` → 已过期；
    - `completed` → 已转发（附摘要已进主线的说明）；
    - `idle`（会话 live 且已答完）→ 已回复待你决定；
    - `running/starting/pending/needs_*` → 进行中；
    - `stopped/failed/needs_attention` → 已结束（可续聊/可重看；failed 显示原因）。
-3. **对照能力（最小实现）**：仅提供逐条打开，不做分屏对照（见 §8 D4 已确认）；对照诉求先靠"打开旧咨询 + 复制要点"满足，确有高频再议。此条属克制范围，勿自作主张加双栏。
+4. 顶栏动作区原有的"最新一次 side chat"chip **移除**（其打开入口已由 Side chats 段覆盖；live 会话的提醒/快捷动作由 P0 的 composer 上方横幅承担）。
+5. **对照能力（最小实现）**：仅提供逐条打开，不做分屏对照（见 §8 D4 已确认）；对照诉求先靠"打开旧咨询 + 复制要点"满足，确有高频再议。此条属克制范围，勿自作主张加双栏。
 
 ### 5.3 转发出处（在主线可见、可溯源）
 - **机制（已确认 D1，渲染层推导，无预览方案下同样成立）**：主线渲染用户消息时，若该消息文本与某条 side run 已记录的 `side-chat-summary` 匹配（转发文本由 App 固定拼接，见下），则在该用户气泡上叠加轻量来源标记，如 `咨询自 <Agent 名> · 打开`；点击 = `openSideChat(runId)`。
@@ -80,19 +97,22 @@ P0 与 P1 改动面独立，可分别验收与 commit；P1 的横幅/动作会�
 
 ### 5.4 数据来源（不改 schema）
 - 列表数据：App 已持有该任务全部 side runs（`agentRuns` 过滤 lane）；首问/摘要可从全局 `sideTimeline` 按 runId 提取首条用户消息与最新 summary——在 App 内派生后作为 prop 传给 `WorkflowRail`，**不新增 IPC**；如需首问文本且 App 侧缺失（如尚未 hydrate），允许调用现有 `listRunEvents(runId)` 补取（主进程只读，无 schema 变化）。
+- Side chats 段的转发动作需要**按 runId 的参数化转发**：现有 `sendSideChatToMain` 依赖抽屉选中的 `sideChatRun`，需抽成 `sendSideChatToMain(runId)`（history 行与横幅/P0 共用同一实现，状态/转场提示一致）。
 
 ### 5.5 验收标准
-- [ ] 任务做过 2+ 次串行 side chat 后，列表中两条都在、倒序、状态正确；非最新的旧咨询可打开并看到完整历史。
+- [ ] 任务做过 2+ 次串行 side chat 后，RunHistory 区出现 Side chats 段，多条都在、状态正确；旧咨询可从该段打开并看到完整历史。
+- [ ] 从未发送过的旧咨询可从 Side chats 段直接 Send to main，转发成功、行状态变为"已转发"、主线程出现带来源标记的消息（同会话与重启后均成立）。
 - [ ] 打开已 stale 咨询：可见历史，输入区按主进程守卫给出"快照已变，请新开"的提示（复用现有 stale 文案），不产生非法 resume 调用。
-- [ ] 已转发咨询在列表中标记"已转发"；主线程对应用户消息带来源标记且可点回（同会话与重启后均成立）。
-- [ ] 列表不出现 main lane run；RunHistory 行为不变。
+- [ ] 主 run 段的 tab/inspector 行为与现状完全一致；side run 不进入主 run 段。
+- [ ] 顶栏动作区的旧"最新 side chat"chip 已移除；live 会话的提醒与 End/Send 由 composer 上方横幅承担（P0）。
 - [ ] 不新增任何 IPC / 事件类型 / 状态字段（除非 5.4 补取路径需要只读 API 且它已存在）。
 
 ### 5.6 涉及文件（预期）
-- `desktop/renderer/src/components/WorkflowRail.tsx`（列表区与行组件）
-- `App.tsx`（派生 per-task side-run 摘要列表、来源标记渲染与点击、传入 props）
+- `desktop/renderer/src/components/WorkflowRail.tsx`（RunHistory 区拆两段、移除 chip、Side chats 行组件与行内动作）
+- `App.tsx`（派生 per-task side-run 摘要列表、`sendSideChatToMain(runId)` 参数化、来源标记渲染与点击、传入 props）
+- `desktop/renderer/src/components/SideChatDrawer.tsx`（若 `sideChatUiState` 需导出供行内动作复用）
 - `WorkflowRail` 相关组件测试 / `SideChatDrawer.test.ts`（若有共享逻辑）
-- `fixtures.tsx`（列表态：多条、已转发、已过期）
+- `fixtures.tsx`（RunHistory 区含 Side chats 段：多条、已转发、已过期、live）
 
 ## 6. 测试与验收约定（遵循 AGENTS.md）
 
