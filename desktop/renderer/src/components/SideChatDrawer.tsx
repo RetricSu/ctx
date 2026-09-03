@@ -290,7 +290,7 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
     }
     if (event.kind === "question" && !props.repliedQuestionIds.has(event.request.requestId)) {
       rendered.push(
-        <ThreadMessage role="system" icon="warning" key={`question-${event.request.requestId}`}>
+        <ThreadMessage role="system" key={`question-${event.request.requestId}`}>
           <QuestionPrompt
             request={event.request}
             busy={props.busy}

@@ -5424,11 +5424,6 @@ button.home-warning:hover {
   overflow-wrap: anywhere;
 }
 
-.question-prompt {
-  border-color: #edcbae;
-  background: var(--warning-soft);
-}
-
 .question-fields {
   display: grid;
   gap: 12px;
@@ -5446,12 +5441,16 @@ button.home-warning:hover {
   gap: 3px;
   width: 100%;
   margin-bottom: 7px;
-  color: #343538;
   font-size: 12px;
 }
 
+.question-field legend strong {
+  color: var(--text-primary);
+  font-weight: 590;
+}
+
 .question-field legend span {
-  color: #5d5f62;
+  color: var(--text-secondary);
   font-weight: 400;
 }
 
@@ -5461,39 +5460,68 @@ button.home-warning:hover {
 }
 
 .question-option {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   width: 100%;
-  border: 1px solid rgba(118, 84, 60, 0.24);
-  border-radius: 8px;
-  padding: 8px 9px;
-  background: rgba(255, 255, 255, 0.55);
-  color: #4b4038;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  background: var(--surface-main);
+  color: var(--text-primary);
+  font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 
-.question-option:hover:not(:disabled),
-.question-option.is-selected {
-  border-color: #76543c;
-  background: rgba(255, 255, 255, 0.9);
+.question-option-text {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
 }
 
-.question-option small {
-  color: #766b63;
+.question-option-text strong {
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.question-option-text small {
+  color: var(--text-muted);
   font-size: 11px;
+}
+
+.question-option > svg {
+  flex: 0 0 auto;
+  color: var(--success);
+}
+
+.question-option:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.question-option.is-selected {
+  border-color: var(--border-strong);
+  background: var(--surface-selected);
 }
 
 .question-custom-input {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid rgba(118, 84, 60, 0.24);
-  border-radius: 8px;
-  padding: 8px 9px;
-  background: rgba(255, 255, 255, 0.7);
-  color: #343538;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  background: var(--surface-main);
+  color: var(--text-primary);
   font: inherit;
+  font-size: 12px;
   resize: vertical;
+}
+
+.question-custom-input:hover:not(:disabled) {
+  border-color: var(--border-strong);
 }
 
 .result-summary {
