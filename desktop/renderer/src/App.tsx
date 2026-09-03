@@ -2998,7 +2998,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         onClick={() => props.onOpenSideChatRun(target.runId)}
       >
         <MessagesSquare size={11} />
-        {target.agentName} side chat · view
+        From {target.agentName}
       </button>
     );
   };

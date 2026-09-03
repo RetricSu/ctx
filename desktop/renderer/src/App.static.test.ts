@@ -223,6 +223,13 @@ test("a closed live side chat can be reopened without digging through Agent cont
   assert.match(appStyles, /\.side-chat-reopen \{/);
 });
 
+test("forwarded side chats keep a compact source chip on the main-thread message", () => {
+  assert.match(appSource, /className="side-chat-source"/);
+  assert.match(appSource, /From \{target\.agentName\}/);
+  assert.match(appStyles, /\.side-chat-source \{[^}]*width: fit-content;/);
+  assert.match(appStyles, /\.side-chat-source \{[^}]*justify-self: end;/);
+});
+
 test("side chat follow-ups appear immediately and can be queued while the Agent replies", () => {
   assert.match(appSource, /setSideTimeline\(\(current\) => appendLocalMessage\(current, taskId, message, localId\)\)/);
   assert.match(sideChatStateSource, /LIVE_COMPOSE_STATUSES/);
