@@ -372,6 +372,9 @@ test("TaskRunService create_agent adds a teammate without changing the default",
     role: "custom",
     workspaceMode: "read_write",
     accessCeiling: "full",
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
   });
   assert.match(text, /Created Agent Scout \(agent_/);
 
@@ -381,7 +384,12 @@ test("TaskRunService create_agent adds a teammate without changing the default",
   assert.equal(created.role, "custom");
   assert.equal(created.workspaceMode, "read_write");
   assert.equal(created.accessCeiling, "full");
-  assert.equal(created.runtimeDefaults, null);
+  assert.deepEqual(created.runtimeDefaults, {
+    runtimeId: "opencode",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: null,
+  });
   assert.equal((await agents.getPreferences()).defaultAgentId, "agent_generalist");
 
   await runService.stopTask(task.id).catch(() => undefined);

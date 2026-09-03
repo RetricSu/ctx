@@ -2,6 +2,8 @@ import type {
   AgentEditableFields,
   AgentRole,
   AgentWorkspaceMode,
+  RuntimeId,
+  RuntimeTarget,
   TaskAccessMode,
 } from "../shared/ipc.js";
 import type { ToolContext, ToolDefinition } from "./agent-tools.js";
@@ -13,12 +15,13 @@ export const SHOW_IMAGE_NAME = "show_image";
 export const SHOW_IMAGE_DESCRIPTION = "Show an image file inline in this ctx task conversation. Use it for screenshots, diagrams, or generated visuals the human should see — image file paths pasted into chat text are not rendered.";
 
 export const CREATE_AGENT_NAME = "create_agent";
-export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form. Adds it to the Agent team; does not start a run or change the default Agent.";
+export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form, including optional runtime/provider/model defaults. Adds it to the Agent team; does not start a run or change the default Agent.";
 
 const AGENT_ROLES: AgentRole[] = ["generalist", "builder", "reviewer", "qa", "custom"];
 const WORKSPACE_MODES: AgentWorkspaceMode[] = ["read_only", "read_write"];
 const ACCESS_CEILINGS: TaskAccessMode[] = ["ask", "auto", "full"];
 const AGENT_ICONS = ["sparkles", "hammer", "search", "check"];
+const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
 
 /**
  * Application commands that Agent tools may call.
@@ -140,6 +143,9 @@ export function createAgentTool(
         color: { type: "string", description: "Six-digit hex color, for example #5b6ee1." },
         workspaceMode: { type: "string", enum: WORKSPACE_MODES, description: "read_write or read_only." },
         accessCeiling: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
+        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, or dsh. Omit to leave unset." },
+        providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode and Pi models." },
+        modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
       },
       required: ["name", "instructions", "outputContract"],
     },
@@ -155,7 +161,7 @@ export function createAgentTool(
       label: "Create Agent",
       promptSnippet: "Create a personal Agent in the team roster",
       promptGuidelines: [
-        "Use create_agent to add a teammate to the Agent team, same as the Agent Manager Create Agent form. It does not start a run or change the default Agent.",
+        "Use create_agent to add a teammate to the Agent team, same as the Agent Manager Create Agent form. Optional runtimeId, providerId, and modelId set the Agent's runtime default. It does not start a run or change the default Agent.",
       ],
     },
   };
@@ -178,6 +184,33 @@ export function parseCreateAgentInput(input: unknown): AgentEditableFields {
     color: typeof record.color === "string" ? record.color : "#5b6ee1",
     workspaceMode: typeof record.workspaceMode === "string" ? record.workspaceMode as AgentWorkspaceMode : "read_write",
     accessCeiling: typeof record.accessCeiling === "string" ? record.accessCeiling as TaskAccessMode : "ask",
-    runtimeDefaults: null,
+    runtimeDefaults: parseRuntimeDefaults(record),
+  };
+}
+
+function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | null {
+  if (record.runtimeId === undefined && record.providerId === undefined && record.modelId === undefined) return null;
+  if (typeof record.runtimeId !== "string" || !RUNTIME_IDS.includes(record.runtimeId as RuntimeId)) {
+    throw new Error("runtimeId must be opencode, codex, pi, or dsh");
+  }
+  const runtimeId = record.runtimeId as RuntimeId;
+  if (record.modelId === undefined && record.providerId === undefined) {
+    return { runtimeId, profileId: null, model: null, reasoningEffort: null };
+  }
+  if (typeof record.modelId !== "string" || !record.modelId.trim()) throw new Error("modelId required when setting a provider or model");
+  if ((runtimeId === "opencode" || runtimeId === "pi") && typeof record.providerId !== "string") {
+    throw new Error("OpenCode and Pi models require providerId");
+  }
+  if (record.providerId !== undefined && record.providerId !== null && typeof record.providerId !== "string") {
+    throw new Error("providerId must be text");
+  }
+  return {
+    runtimeId,
+    profileId: null,
+    model: {
+      providerId: typeof record.providerId === "string" ? record.providerId : null,
+      modelId: record.modelId.trim(),
+    },
+    reasoningEffort: null,
   };
 }

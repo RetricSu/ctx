@@ -115,8 +115,28 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
     workspaceMode: "read_only",
     accessCeiling: "full",
   }).accessCeiling, "full");
+  assert.deepEqual(parseCreateAgentInput({
+    name: "Scout",
+    instructions: "Look around.",
+    outputContract: "Report findings.",
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }).runtimeDefaults, {
+    runtimeId: "opencode",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: null,
+  });
   assert.throws(() => parseCreateAgentInput({}), /name required/);
   assert.throws(() => parseCreateAgentInput({ name: "Scout" }), /instructions required/);
+  assert.throws(() => parseCreateAgentInput({
+    name: "Scout",
+    instructions: "Look around.",
+    outputContract: "Report findings.",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /runtimeId must be opencode, codex, pi, or dsh/);
 });
 
 test("parseRenameTaskInput requires a string title", () => {
