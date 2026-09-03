@@ -160,7 +160,18 @@ export function appendRunEvent(
   occurredAt = new Date().toISOString(),
 ): TaskTimelineItem[] {
   const stableId = event.recordId ? `persisted-${event.recordId}` : id;
-  if (event.recordId && current.some((item) => item.kind === "run" && item.event.recordId === event.recordId)) return current;
+  if (event.recordId) {
+    const existingIndex = current.findIndex((item) => item.kind === "run" && item.event.recordId === event.recordId);
+    if (existingIndex >= 0) {
+      const existing = current[existingIndex];
+      if (existing?.kind === "run" && event.kind === "text" && existing.event.kind === "text" && event.text.length > existing.event.text.length) {
+        return sortTimeline(current.map((item, index) => index === existingIndex
+          ? { ...item, event: { ...existing.event, ...event, text: event.text }, updatedAt: occurredAt }
+          : item));
+      }
+      return current;
+    }
+  }
   if (event.kind === "followup") {
     const existingIndex = current.findIndex((item) => item.kind === "run"
       && item.event.kind === "followup"

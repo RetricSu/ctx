@@ -1935,12 +1935,17 @@ test("TaskRunService does not let idle overtake in-flight streamed text", async 
   assert.equal(idleAt, 2);
   assert.deepEqual(sequence.slice(0, 3), [
     "ahead of `origin",
-    "/master` by 4). Not pushed.",
+    "ahead of `origin/master` by 4). Not pushed.",
     "idle",
   ]);
   const run = (await runService.listTaskAgentRuns(task.id)).at(-1)!;
   const persistedTextEvents = (await runService.listRunEvents(run.id)).filter((event) => event.kind === "text");
-  assert.deepEqual(liveRecords, persistedTextEvents.map((event) => ({ id: event.id, sequence: event.sequence })));
+  assert.equal(persistedTextEvents.length, 1);
+  assert.equal(persistedTextEvents[0]?.payload.text, "ahead of `origin/master` by 4). Not pushed.");
+  assert.equal(liveRecords[0]?.id, persistedTextEvents[0]?.id);
+  assert.equal(liveRecords[1]?.id, persistedTextEvents[0]?.id);
+  assert.equal(liveRecords[0]?.sequence, persistedTextEvents[0]?.sequence);
+  assert.equal(liveRecords[1]?.sequence, persistedTextEvents[0]?.sequence);
   await waitForStatus(projectService, task.id, "delivery_review");
 });
 

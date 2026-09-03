@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { MAX_IMAGE_ATTACHMENT_BYTES, type ImageAttachmentInput, type ImageAttachmentMetadata, type RunEventRecord } from "../shared/ipc.js";
 
@@ -14,6 +14,13 @@ export interface RunEventStoreOptions {
   idGenerator?: () => string;
 }
 
+interface RunEventFileTail {
+  last: RunEventRecord;
+  lastLineBytes: number;
+  fileSize: number;
+  count: number;
+}
+
 export class RunEventStore {
   private readonly maxEvents: number;
   private readonly maxBytes: number;
@@ -21,6 +28,7 @@ export class RunEventStore {
   private readonly idGenerator: () => string;
   private tail: Promise<void> = Promise.resolve();
   private lastSequence: number | null = null;
+  private readonly fileTails = new Map<string, RunEventFileTail>();
 
   constructor(private readonly options: RunEventStoreOptions) {
     this.maxEvents = options.maxEvents ?? DEFAULT_MAX_EVENTS;
@@ -31,6 +39,18 @@ export class RunEventStore {
 
   append(input: Omit<RunEventRecord, "id" | "sequence" | "createdAt">): Promise<RunEventRecord> {
     return this.serialized(async () => {
+      const fileTail = await this.loadFileTail(input.runId);
+      const previousText = fileTail ? textPayload(fileTail.last) : null;
+      const nextText = incomingTextPayload(input);
+      if (fileTail && previousText && nextText && previousText.sessionId === nextText.sessionId) {
+        const merged: RunEventRecord = {
+          ...fileTail.last,
+          payload: { ...fileTail.last.payload, text: `${previousText.text}${nextText.text}` },
+        };
+        await this.replaceLastRecord(input.runId, fileTail, merged);
+        await this.compactIfNeeded(input.runId);
+        return merged;
+      }
       const now = this.now();
       const record: RunEventRecord = {
         ...structuredClone(input),
@@ -40,10 +60,16 @@ export class RunEventStore {
       };
       const filePath = this.eventsPath(record.runId);
       await mkdir(path.dirname(filePath), { recursive: true });
-      await appendFile(filePath, `${JSON.stringify(record)}\n`, "utf8");
-      const info = await stat(filePath);
-      const records = await this.read(record.runId, false);
-      if (info.size > this.maxBytes || records.length > this.maxEvents) await this.compact(record.runId, records);
+      const line = `${JSON.stringify(record)}\n`;
+      const lineBytes = Buffer.byteLength(line);
+      await appendFile(filePath, line, "utf8");
+      this.fileTails.set(record.runId, {
+        last: record,
+        lastLineBytes: lineBytes,
+        fileSize: (fileTail?.fileSize ?? 0) + lineBytes,
+        count: (fileTail?.count ?? 0) + 1,
+      });
+      await this.compactIfNeeded(record.runId);
       return record;
     });
   }
@@ -88,17 +114,89 @@ export class RunEventStore {
     return new Uint8Array(await readFile(filePath));
   }
 
+  private async compactIfNeeded(runId: string): Promise<void> {
+    const fileTail = this.fileTails.get(runId);
+    if (!fileTail) return;
+    if (fileTail.count <= this.maxEvents && fileTail.fileSize <= this.maxBytes) return;
+    await this.compact(runId);
+  }
+
   private async compact(runId: string, suppliedRecords?: RunEventRecord[]): Promise<void> {
     const records = compactRunEvents(suppliedRecords ?? await this.read(runId, false), this.maxEvents, this.maxBytes);
     const filePath = this.eventsPath(runId);
     const temporary = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    const contents = records.map((record) => JSON.stringify(record)).join("\n") + (records.length ? "\n" : "");
     try {
-      await writeFile(temporary, records.map((record) => JSON.stringify(record)).join("\n") + (records.length ? "\n" : ""), "utf8");
+      await writeFile(temporary, contents, "utf8");
       await rename(temporary, filePath);
     } catch (error) {
+      this.fileTails.delete(runId);
       await rm(temporary, { force: true }).catch(() => undefined);
       throw error;
     }
+    const last = records.at(-1);
+    if (!last) {
+      this.fileTails.delete(runId);
+      return;
+    }
+    this.fileTails.set(runId, {
+      last,
+      lastLineBytes: Buffer.byteLength(`${JSON.stringify(last)}\n`),
+      fileSize: Buffer.byteLength(contents),
+      count: records.length,
+    });
+  }
+
+  private async loadFileTail(runId: string): Promise<RunEventFileTail | null> {
+    const cached = this.fileTails.get(runId);
+    if (cached) return cached;
+    const filePath = this.eventsPath(runId);
+    const raw = await readFile(filePath, "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return "";
+      throw error;
+    });
+    if (!raw) return null;
+    const lines = raw.split(/\r?\n/).filter(Boolean);
+    const records = lines.flatMap((line) => {
+      try {
+        const value = JSON.parse(line) as unknown;
+        return isRunEventRecord(value) ? [value] : [];
+      } catch {
+        return [];
+      }
+    });
+    const last = records.at(-1);
+    const lastLine = lines.at(-1);
+    if (!last || lastLine === undefined) return null;
+    const tail: RunEventFileTail = {
+      last,
+      lastLineBytes: Buffer.byteLength(lastLine) + (raw.endsWith("\n") ? 1 : 0),
+      fileSize: Buffer.byteLength(raw),
+      count: records.length,
+    };
+    this.fileTails.set(runId, tail);
+    return tail;
+  }
+
+  private async replaceLastRecord(runId: string, fileTail: RunEventFileTail, merged: RunEventRecord): Promise<void> {
+    const filePath = this.eventsPath(runId);
+    const start = fileTail.fileSize - fileTail.lastLineBytes;
+    const line = `${JSON.stringify(merged)}\n`;
+    const lineBytes = Buffer.byteLength(line);
+    try {
+      if (start < 0) throw new Error("Run event tail is invalid.");
+      await truncate(filePath, start);
+      await appendFile(filePath, line, "utf8");
+    } catch (error) {
+      this.fileTails.delete(runId);
+      throw error;
+    }
+    this.fileTails.set(runId, {
+      last: merged,
+      lastLineBytes: lineBytes,
+      fileSize: start + lineBytes,
+      count: fileTail.count,
+    });
   }
 
   private async read(runId: string, bounded = true): Promise<RunEventRecord[]> {
@@ -214,9 +312,22 @@ function coalesceConsecutiveText(records: RunEventRecord[]): RunEventRecord[] {
 }
 
 function textPayload(record: RunEventRecord): { sessionId: string; text: string } | null {
-  if (record.kind !== "text") return null;
-  const sessionId = record.payload.sessionId;
-  const text = record.payload.text;
+  return parseTextPayload(record.kind, record.payload);
+}
+
+function incomingTextPayload(
+  record: Omit<RunEventRecord, "id" | "sequence" | "createdAt">,
+): { sessionId: string; text: string } | null {
+  return parseTextPayload(record.kind, record.payload);
+}
+
+function parseTextPayload(
+  kind: RunEventRecord["kind"],
+  payload: Record<string, unknown>,
+): { sessionId: string; text: string } | null {
+  if (kind !== "text") return null;
+  const sessionId = payload.sessionId;
+  const text = payload.text;
   if (typeof sessionId !== "string" || typeof text !== "string") return null;
   return { sessionId, text };
 }

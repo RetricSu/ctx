@@ -2314,6 +2314,7 @@ ${message}`;
       lane: active.lane,
       ...stamped,
       ...(record ? { recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt } : {}),
+      ...(stamped.kind === "text" && record && typeof record.payload.text === "string" ? { text: record.payload.text } : {}),
     });
   }
 
