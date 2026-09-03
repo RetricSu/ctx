@@ -1469,6 +1469,26 @@ test("delivery review reports tracked and untracked changes from the task worktr
   assert.equal((await service.getTask(ready.id)).status, "delivery_review");
 });
 
+test("accepted reviews leave desktop-state.json but remain readable", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
+  const service = makeService(stateRoot);
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Archive review", checkCommand: "printf ok" });
+  const ready = await service.confirmCtxInit(task.id);
+  writeFileSync(path.join(ready.worktreePath, "README.md"), "# repo\nchanged\n");
+  await service.runDeliveryReview(ready.id);
+  await service.acceptDelivery(ready.id);
+
+  const persisted = JSON.parse(readFileSync(path.join(stateRoot, "desktop-state.json"), "utf8")) as {
+    deliveryReviews: Record<string, unknown>;
+  };
+  assert.equal(ready.id in persisted.deliveryReviews, false);
+  const stored = await service.getLatestDeliveryReview(ready.id);
+  assert.match(stored?.diffText ?? "", /changed/);
+  assert.equal(stored?.taskId, ready.id);
+});
+
 test("accept delivery runs the configured check command", async () => {
   const repo = makeRepo();
   const service = makeService();

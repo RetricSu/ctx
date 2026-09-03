@@ -881,8 +881,7 @@ test("handoff opens a new task chat, carries worktree changes, and keeps the sou
   assert.equal(created.runtimeTarget?.model?.modelId, "gpt-5");
   assert.equal(readFileSync(path.join(created.worktreePath, "change.ts"), "utf8"), "export const changed = true;\n");
   assert.equal(successor.starts[0]?.mode, "implementation");
-  const state = await projectService.getStateStore().read();
-  const handoff = Object.values(state.handoffs).find((item) => item.taskId === created.id);
+  const handoff = await runService.getTaskHandoff(created.id);
   assert.match(handoff?.exactDiff ?? "", /change\.ts/);
   assert.match(handoff?.summaryDocument ?? "", /Decided to keep the cache layered\./);
   assert.match(successor.prompts[0]?.prompt ?? "", /Decided to keep the cache layered\./);
