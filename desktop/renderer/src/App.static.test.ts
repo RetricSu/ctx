@@ -524,6 +524,15 @@ test("new-task composer remembers runtime and access preferences per project", (
   assert.doesNotMatch(appSource, /ctx-desktop:last-runtime-target/);
 });
 
+test("Agent runtime default uses the same picker as Composer and can be cleared", () => {
+  assert.match(agentManagerSource, /<RuntimeTargetPicker/);
+  assert.match(agentManagerSource, /No preference/);
+  assert.match(agentManagerSource, /Set default/);
+  assert.match(appSource, /repoId=\{activeRepoId\}/);
+  assert.doesNotMatch(agentManagerSource, /Workspace default/);
+  assert.match(appStyles, /\.agent-runtime-default \.runtime-picker \.runtime-menu \{[^}]*top: calc\(100% \+ 8px\);/);
+});
+
 test("unsent composer drafts and attachments are restored when returning to a project or chat", () => {
   assert.match(appSource, /composerDraftKey\(activeRepoId, selectedTaskId\)/);
   assert.match(appSource, /switchComposerDraft/);

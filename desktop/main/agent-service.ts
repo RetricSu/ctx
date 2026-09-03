@@ -324,7 +324,7 @@ export function resolveRuntimeTarget(
   const target = input.workflowOverride
     ?? (input.task.runtimeSelection.mode === "override"
       ? input.task.runtimeSelection.target
-      : input.agent.runtimeDefaults ?? input.workspaceDefault);
+      : input.task.runtimeTarget ?? input.agent.runtimeDefaults ?? input.workspaceDefault);
   if (!target) throw new Error("Task runtime override is missing a target.");
   const runtime = inventory.runtimes.find((candidate) => candidate.id === target.runtimeId);
   if (!runtime) throw new Error(`Runtime ${target.runtimeId} is not available in the current inventory.`);

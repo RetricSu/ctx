@@ -2558,6 +2558,7 @@ export function App(): ReactElement {
         open={agentManagerOpen}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
+        repoId={activeRepoId}
         runtimeInventory={runtime.inspection}
         onClose={() => setAgentManagerOpen(false)}
         onCreate={createAgent}

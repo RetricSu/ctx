@@ -19,6 +19,7 @@ import type {
   TaskRunEvent,
   TaskStatus,
 } from "../../shared/ipc.js";
+import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { QueuedFollowupPreview } from "./components/Composer.js";
 import { HandoffProgress } from "./components/Conversation.js";
@@ -460,6 +461,29 @@ const qa: AgentDefinition = {
 };
 
 const teamAgents = [builder, generalist, qa, reviewer];
+const ignoreAgentWrite = async (): Promise<void> => undefined;
+
+function AgentManagerPanel(props: { runtimeDefaults?: RuntimeTarget | null }): ReactElement {
+  const agents = teamAgents.map((agent, index) => (
+    index === 0 && props.runtimeDefaults !== undefined
+      ? { ...agent, runtimeDefaults: props.runtimeDefaults }
+      : agent
+  ));
+  return (
+    <AgentManager
+      open
+      agents={agents}
+      defaultAgentId={generalist.id}
+      repoId="repo-fixture"
+      runtimeInventory={makeRuntimeInventory(true)}
+      onClose={noop}
+      onCreate={ignoreAgentWrite}
+      onUpdate={ignoreAgentWrite}
+      onArchive={ignoreAgentWrite}
+      onSetDefault={ignoreAgentWrite}
+    />
+  );
+}
 
 const sidebarProjects: SavedProject[] = [
   {
@@ -562,7 +586,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
-  frame?: "side-chat" | "composer" | "sidebar";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager";
   render(): ReactElement;
 }
 
@@ -873,6 +897,30 @@ const catalog: FixtureSection[] = [
             ]}
           />
         ),
+      },
+    ],
+  },
+  {
+    id: "agent-manager",
+    title: "Agent manager",
+    component: "AgentManager",
+    files: ["AgentManager.tsx"],
+    fixtures: [
+      {
+        id: "no-preference",
+        title: "No runtime preference",
+        note: "falls back to Composer, then app default",
+        width: 900,
+        frame: "agent-manager",
+        render: () => <AgentManagerPanel />,
+      },
+      {
+        id: "runtime-default",
+        title: "Runtime default set",
+        note: "full runtime + model",
+        width: 900,
+        frame: "agent-manager",
+        render: () => <AgentManagerPanel runtimeDefaults={runtimeTarget} />,
       },
     ],
   },
