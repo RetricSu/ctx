@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ReactElement, ReactNode } from "react";
+import { Check, MessagesSquare } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -22,7 +23,7 @@ import type {
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { QueuedFollowupPreview } from "./components/Composer.js";
-import { HandoffProgress } from "./components/Conversation.js";
+import { HandoffProgress, ThreadMessage } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
@@ -317,6 +318,30 @@ function SideChatHistoryFixture(): ReactElement {
       }}
       onSendSideChatToMain={noop}
     />
+  );
+}
+
+/** Forwarded side-chat summary in the main thread, with the source chip under the bubble. */
+function SideChatSourceFixture(): ReactElement {
+  return (
+    <div className="user-message-group">
+      <ThreadMessage role="user">
+        <p>
+          {[
+            "Side chat from Reviewer:",
+            "",
+            "Treat this as advisory context and incorporate it where appropriate.",
+          ].join("\n")}
+        </p>
+        <small className="followup-status status-sent">
+          <Check size={12} />Delivered to the Agent
+        </small>
+      </ThreadMessage>
+      <button type="button" className="side-chat-source" title="Open the side chat with Reviewer">
+        <MessagesSquare size={11} />
+        From Reviewer
+      </button>
+    </div>
   );
 }
 
@@ -759,6 +784,21 @@ const catalog: FixtureSection[] = [
         note: "opening a new chat",
         frame: "side-chat",
         render: () => <SideChatLaunchingDrawer agentName="Reviewer" message="长视频 process 崩了之后的行为现在到底符不符合 PRODUCT.md？" onClose={noop} />,
+      },
+    ],
+  },
+  {
+    id: "thread",
+    title: "Conversation thread",
+    component: "TaskThread",
+    files: ["App.tsx", "Conversation.tsx"],
+    fixtures: [
+      {
+        id: "side-source",
+        title: "Forwarded side chat",
+        note: "compact source chip under the user bubble",
+        width: 720,
+        render: () => <SideChatSourceFixture />,
       },
     ],
   },

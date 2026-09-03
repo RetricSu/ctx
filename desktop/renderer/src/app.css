@@ -3249,12 +3249,16 @@ button.home-warning:hover {
   font-size: 11px;
 }
 
-/* Light "forwarded from a side chat" marker inside a main-thread user message. */
+/* Compact source chip under a forwarded main-thread user bubble.
+   The parent `.user-message-group` is a grid, so width has to be explicit
+   or this stretches into a full-width bar. */
 .side-chat-source {
   display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
   align-items: center;
   gap: 5px;
-  margin-top: 7px;
+  justify-self: end;
   border: 1px solid rgba(95, 121, 223, 0.22);
   border-radius: 999px;
   padding: 3px 9px;
@@ -3262,6 +3266,8 @@ button.home-warning:hover {
   color: #4d63b7;
   font-size: 11px;
   font-weight: 540;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
 }
 
