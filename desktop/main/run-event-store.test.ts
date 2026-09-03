@@ -36,6 +36,14 @@ test("RunEventStore keeps sequence monotonic across instances", async () => {
 test("RunEventStore rejects path-like run ids", async () => {
   const store = new RunEventStore({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-run-events-")) });
   await assert.rejects(() => store.list("../escape"), /invalid format/);
+  assert.throws(() => store.eventsFile("../escape"), /invalid format/);
+});
+
+test("RunEventStore exposes the conversation events path for a run", () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-events-"));
+  const store = new RunEventStore({ stateRoot });
+  assert.equal(store.eventsFile("agent_run_one"), path.join(stateRoot, "runs", "agent_run_one", "events.jsonl"));
+  assert.equal(store.runDirectory("agent_run_one"), path.join(stateRoot, "runs", "agent_run_one"));
 });
 
 test("RunEventStore persists image bytes outside the bounded JSONL transcript", async () => {

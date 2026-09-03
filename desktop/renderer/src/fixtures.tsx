@@ -6,6 +6,7 @@ import "./fixtures.css";
 import type {
   AgentDefinition,
   AgentRun,
+  AgentRunConversationInsight,
   AgentRunStatus,
   AgentSnapshot,
   CheckResult,
@@ -220,12 +221,24 @@ const impactReview = makeReview(noCheck, {
 const noop = () => undefined;
 const noopAsync = async () => true;
 
+function makeInsight(runId: string, usedTokens: number, windowTokens: number | null, modelFile: string): AgentRunConversationInsight {
+  return {
+    runId,
+    usedTokens,
+    windowTokens,
+    conversationPath: `/Users/ctx-user/.pi/agent/sessions/${modelFile}.jsonl`,
+    eventsPath: `/tmp/ctx-desktop/runs/${runId}/events.jsonl`,
+  };
+}
+
 function DeliveryPanel(props: {
   status: TaskStatus;
   runs?: AgentRun[];
   focusedRunId?: string | null;
   review?: DeliveryReview | null;
   live?: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
+  liveSessions?: { taskId: string; runId: string; lane: "main" | "side" }[];
+  runInsights?: Record<string, AgentRunConversationInsight>;
 }): ReactElement {
   return (
     <AgentControlPanel
@@ -235,7 +248,7 @@ function DeliveryPanel(props: {
       workflows={[]}
       workflow={null}
       runs={props.runs ?? [defaultRun]}
-      liveSessions={[]}
+      liveSessions={props.liveSessions ?? []}
       deliveryReview={props.review ?? null}
       liveDeliveryCheck={props.live ?? null}
       busy={false}
@@ -244,6 +257,7 @@ function DeliveryPanel(props: {
       runtimeInventory={null}
       open={true}
       focusedRunId={props.focusedRunId ?? null}
+      {...(props.runInsights ? { runInsights: props.runInsights } : {})}
       onOpenChange={noop}
       onStartSideChat={noop}
       onCreateHandoffTask={noop}
@@ -560,7 +574,7 @@ const catalog: FixtureSection[] = [
       { id: "accepted", title: "Accepted", note: "task complete", render: () => <DeliveryPanel status="accepted" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
       {
         id: "failed-attempts",
-        title: "Failed attempts",
+        title: "Failed runs",
         note: "retry / abandon",
         render: () => (
           <DeliveryPanel
@@ -568,14 +582,86 @@ const catalog: FixtureSection[] = [
             review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })}
             focusedRunId="run-2"
             runs={[
-              makeRun(1, "failed", { issue: "Provider request failed: rate limited." }),
-              makeRun(2, "failed", { issue: "The Agent stopped responding for 5 minutes." }),
+              makeRun(1, "failed", {
+                issue: "Provider request failed: rate limited.",
+                runtimeTarget: { ...runtimeTarget, model: { providerId: "xai", modelId: "grok-4.6" }, reasoningEffort: "xhigh" },
+                effectiveAccessMode: "ask",
+              }),
+              makeRun(2, "failed", {
+                issue: "The Agent stopped responding for 5 minutes.",
+                runtimeTarget: { ...runtimeTarget, runtimeId: "pi", model: { providerId: "kimi-coding", modelId: "k3-256k" }, reasoningEffort: "medium" },
+                effectiveAccessMode: "auto",
+              }),
               makeRun(3, "completed"),
             ]}
+            runInsights={{
+              "run-1": makeInsight("run-1", 48_200, 256_000, "grok"),
+              "run-2": makeInsight("run-2", 91_400, 256_000, "k3"),
+              "run-3": makeInsight("run-3", 112_800, 200_000, "gpt"),
+            }}
           />
         ),
       },
       { id: "check-failed-narrow", title: "Check failed · narrow", note: "340px", width: 340, render: () => <DeliveryPanel status="delivery_review" review={failedReview} /> },
+    ],
+  },
+  {
+    id: "run-history",
+    title: "Run history",
+    component: "AgentControlPanel",
+    files: ["WorkflowRail.tsx"],
+    fixtures: [
+      {
+        id: "live-context",
+        title: "Live context",
+        note: "current occupancy",
+        render: () => (
+          <DeliveryPanel
+            status="running"
+            runs={[makeRun(1, "running", {
+              runtimeTarget: { runtimeId: "pi", profileId: null, model: { providerId: "xai", modelId: "grok-4.6" }, reasoningEffort: "xhigh" },
+              effectiveAccessMode: "full",
+              startedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+              completedAt: null,
+            })]}
+            liveSessions={[{ taskId: "task-fixture", runId: "run-1", lane: "main" }]}
+            runInsights={{ "run-1": makeInsight("run-1", 107_088, 256_000, "grok-live") }}
+          />
+        ),
+      },
+      {
+        id: "previous-models",
+        title: "Previous models",
+        note: "model / access / context",
+        render: () => (
+          <DeliveryPanel
+            status="needs_attention"
+            focusedRunId="run-3"
+            runs={[
+              makeRun(1, "completed", {
+                runtimeTarget: { runtimeId: "pi", profileId: null, model: { providerId: "kimi-coding", modelId: "k3-256k" }, reasoningEffort: "medium" },
+                effectiveAccessMode: "ask",
+              }),
+              makeRun(2, "stopped", {
+                runtimeTarget: { runtimeId: "codex", profileId: null, model: { providerId: "tokenapi", modelId: "gpt-5.5" }, reasoningEffort: "high" },
+                effectiveAccessMode: "auto",
+              }),
+              makeRun(3, "running", {
+                runtimeTarget: { runtimeId: "pi", profileId: null, model: { providerId: "xai", modelId: "grok-4.6" }, reasoningEffort: "xhigh" },
+                effectiveAccessMode: "full",
+                startedAt: new Date(Date.now() - 8 * 60_000).toISOString(),
+                completedAt: null,
+              }),
+            ]}
+            liveSessions={[{ taskId: "task-fixture", runId: "run-3", lane: "main" }]}
+            runInsights={{
+              "run-1": makeInsight("run-1", 41_200, 256_000, "k3"),
+              "run-2": makeInsight("run-2", 118_239, 258_400, "gpt"),
+              "run-3": makeInsight("run-3", 186_400, 256_000, "grok"),
+            }}
+          />
+        ),
+      },
     ],
   },
   {

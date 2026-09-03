@@ -12,6 +12,7 @@ import {
   CircleX,
   Clipboard,
   Clock3,
+  FolderOpen,
   History,
   Hourglass,
   KeyRound,
@@ -27,6 +28,7 @@ import type { LucideIcon } from "lucide-react";
 import type {
   AgentDefinition,
   AgentRun,
+  AgentRunConversationInsight,
   AgentRunStatus,
   CheckResult,
   DeliveryReview,
@@ -58,6 +60,7 @@ interface AgentControlPanelProps {
   runtimeInventory: RuntimeInventory | null;
   open: boolean;
   focusedRunId: string | null;
+  runInsights?: Record<string, AgentRunConversationInsight>;
   onOpenChange(open: boolean): void;
   onStartSideChat(agentId: string, message: string, runtimeTarget: RuntimeTarget): void;
   onCreateHandoffTask(agentId: string, note: string, runtimeTarget: RuntimeTarget): void;
@@ -302,6 +305,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         ) : null}
 
         <RunHistory
+          open={props.open}
           workflow={props.workflow}
           runs={props.runs.filter((run) => run.lane !== "side")}
           liveSessions={props.liveSessions}
@@ -311,6 +315,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           focusedRunId={props.focusedRunId}
           terminalTask={["accepted", "abandoned"].includes(props.task.status)}
           canAcceptDelivery={props.task.status === "delivery_review"}
+          {...(props.runInsights ? { runInsights: props.runInsights } : {})}
           onGate={props.onGate}
           onRetry={props.onRetry}
           onStop={props.onStop}
@@ -644,6 +649,7 @@ function formatCheckTimeout(timeoutMs: number): string {
 }
 
 function RunHistory(props: {
+  open: boolean;
   workflow: WorkflowRun | null;
   runs: AgentRun[];
   liveSessions: readonly LiveAgentSession[];
@@ -653,13 +659,19 @@ function RunHistory(props: {
   focusedRunId: string | null;
   terminalTask: boolean;
   canAcceptDelivery: boolean;
+  runInsights?: Record<string, AgentRunConversationInsight>;
   onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
   onOpenRun(runId: string): void;
 }): ReactElement | null {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [fetchedInsights, setFetchedInsights] = useState<Record<string, AgentRunConversationInsight>>({});
+  const [now, setNow] = useState(() => Date.now());
   const selectedRun = props.runs.find((run) => run.id === selectedRunId) ?? props.runs.at(-1) ?? null;
+  const insights = props.runInsights ?? fetchedInsights;
+  const liveRunIds = props.runs.filter((run) => hasLiveRun(props.liveSessions, run.id) && isAgentRunInProgress(run.status)).map((run) => run.id);
+  const runKey = props.runs.map((run) => run.id).join(",");
 
   useEffect(() => {
     const focusedRun = props.focusedRunId
@@ -672,10 +684,45 @@ function RunHistory(props: {
     if (selectedRun) setSelectedRunId(selectedRun.id);
   }, [props.focusedRunId, selectedRun?.id]);
 
+  useEffect(() => {
+    if (liveRunIds.length === 0) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [liveRunIds.join(",")]);
+
+  useEffect(() => {
+    if (props.runInsights || !props.open || props.runs.length === 0) return;
+    const api = window.ctxDesktop;
+    if (!api) return;
+    let cancelled = false;
+    const load = async () => {
+      const entries = await Promise.all(props.runs.map(async (run) => {
+        try {
+          return [run.id, await api.inspectAgentRunConversation(run.id)] as const;
+        } catch {
+          return [run.id, null] as const;
+        }
+      }));
+      if (cancelled) return;
+      setFetchedInsights(Object.fromEntries(entries.filter((entry): entry is readonly [string, AgentRunConversationInsight] => entry[1] !== null)));
+    };
+    void load();
+    const timer = liveRunIds.length > 0 ? window.setInterval(() => void load(), 2_500) : undefined;
+    return () => {
+      cancelled = true;
+      if (timer) window.clearInterval(timer);
+    };
+  }, [props.open, props.runInsights, runKey, liveRunIds.join(",")]);
+
   const gate = props.workflow?.definitionSnapshot.steps[props.workflow.currentStepIndex];
   const retryTarget = props.workflow?.definitionSnapshot.steps.find((step) => step.kind === "agent" && step.purpose === "implement");
-  const selectedRunIsLive = selectedRun ? hasLiveRun(props.liveSessions, selectedRun.id) && isAgentRunInProgress(selectedRun.status) : false;
+  const selectedRunIsLive = selectedRun ? liveRunIds.includes(selectedRun.id) : false;
   const heading = runSectionHeading(props.runs.length, selectedRun, selectedRunIsLive, props.workflow !== null);
+  const selectedInsight = selectedRun ? insights[selectedRun.id] ?? null : null;
+  const selectedPresentation = selectedRun ? runStatusPresentation(selectedRun.status) : null;
+  const SelectedStatusIcon = selectedPresentation?.Icon;
+  const selectedDuration = selectedRun ? runDurationText(selectedRun, props.reviewEndAt, now) : null;
 
   if (!props.workflow && props.runs.length === 0) return null;
 
@@ -700,46 +747,48 @@ function RunHistory(props: {
         <div className="agent-run-tabs">
           {props.runs.map((run) => {
             const presentation = runStatusPresentation(run.status);
-            const duration = runDurationText(run, props.reviewEndAt);
+            const duration = runDurationText(run, props.reviewEndAt, now);
+            const insight = insights[run.id];
             const { Icon } = presentation;
+            const live = liveRunIds.includes(run.id);
             return (
-              <button key={run.id} type="button" className={run.id === selectedRun?.id ? "is-selected" : ""} aria-pressed={run.id === selectedRun?.id} title={`${run.agent.name} · attempt ${run.attempt} · ${presentation.label}`} onClick={() => setSelectedRunId(run.id)}>
+              <button key={run.id} type="button" className={run.id === selectedRun?.id ? "is-selected" : ""} aria-pressed={run.id === selectedRun?.id} title={runHistoryTabTitle(run, presentation.label, duration, insight, live)} onClick={() => setSelectedRunId(run.id)}>
                 <span className={`run-status-icon is-${presentation.tone}`}><Icon size={13} className={presentation.spin ? "run-status-spin" : undefined} /></span>
                 <span className="run-card-copy">
-                  <strong>Attempt {run.attempt}</strong>
-                  <small>{runPurposeLabel(run.purpose)} · <em className={`is-${presentation.tone}`}>{presentation.label}</em>{duration ? ` · ${duration}` : ""}</small>
+                  <strong>{runModelLabel(run)}</strong>
+                  <small><em className={`is-${presentation.tone}`}>{live ? "Live" : presentation.label}</em>{duration ? ` · ${duration}` : ""}{contextCaption(insight) ? ` · ${contextCaption(insight)}` : ""}</small>
                 </span>
               </button>
             );
           })}
         </div>
       ) : props.runs.length === 0 ? <p className="agent-control-empty">Waiting for the first Agent run.</p> : null}
-      {selectedRun ? (
+      {selectedRun && selectedPresentation && SelectedStatusIcon ? (
         <div className="run-inspector">
-          {props.runs.length === 1
-            ? (() => {
-                const presentation = runStatusPresentation(selectedRun.status);
-                const duration = runDurationText(selectedRun, props.reviewEndAt);
-                const { Icon } = presentation;
-                return (
-                  <div className="run-inspector-meta">
-                    <span className={`run-status-pill is-${presentation.tone}`}><Icon size={12} className={presentation.spin ? "run-status-spin" : undefined} />{presentation.label}</span>
-                    <small>attempt {selectedRun.attempt} · {runPurposeLabel(selectedRun.purpose)}{duration ? ` · ${duration}` : ""}</small>
-                  </div>
-                );
-              })()
-            : null}
+          <div className="run-inspector-meta">
+            <span className={`run-status-pill is-${selectedPresentation.tone}`}><SelectedStatusIcon size={12} className={selectedPresentation.spin ? "run-status-spin" : undefined} />{selectedRunIsLive ? "Live" : selectedPresentation.label}</span>
+            <small>{formatRunClock(selectedRun.startedAt)}{selectedDuration ? ` · ${selectedDuration}` : ""}</small>
+          </div>
+          <RunContextMeter insight={selectedInsight} live={selectedRunIsLive} />
           <dl className="run-inspector-facts">
-            <div><dt>Agent</dt><dd>{selectedRun.agent.name}</dd></div>
-            <div><dt>Run with</dt><dd title={runTargetLabel(selectedRun)}>{runTargetLabel(selectedRun)}</dd></div>
+            <div><dt>Model</dt><dd title={runTargetLabel(selectedRun)}>{runTargetLabel(selectedRun)}</dd></div>
             <div><dt>Access</dt><dd className="run-access-value">{selectedRun.effectiveAccessMode.replaceAll("_", " ")}</dd></div>
           </dl>
           {selectedRun.issue ? <p className="agent-form-issue">{selectedRun.issue}</p> : null}
           {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <p className="run-failure-guidance">{failedRunGuidance(selectedRun.issue, props.canAcceptDelivery)}</p> : null}
           <div className="run-inspector-actions">
             <button className="button-secondary run-open-conversation" type="button" onClick={() => props.onOpenRun(selectedRun.id)}><MessagesSquare size={14} />View in conversation</button>
+            <button
+              className="button-secondary"
+              type="button"
+              title={selectedInsight?.conversationPath ?? selectedInsight?.eventsPath ?? "Open the stored conversation for this run"}
+              disabled={!window.ctxDesktop}
+              onClick={() => void window.ctxDesktop?.revealAgentRunConversation(selectedRun.id)}
+            >
+              <FolderOpen size={14} />Open conversation data
+            </button>
             {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
-            {!props.terminalTask && hasLiveRun(props.liveSessions, selectedRun.id) && isAgentRunInProgress(selectedRun.status) ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this attempt and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
+            {!props.terminalTask && selectedRunIsLive ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this run and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
           </div>
         </div>
       ) : null}
@@ -757,10 +806,28 @@ function runSectionHeading(
   hasWorkflow: boolean,
 ): string {
   if (hasWorkflow) return runCount > 0 ? `Playbook runs (${runCount})` : "Playbook runs";
-  if (runCount > 1) return `Attempts (${runCount})`;
   if (selectedRunIsLive && selectedRun) return "Current run";
+  if (runCount > 1) return `Runs (${runCount})`;
   if (selectedRun && isParkedRunStatus(selectedRun.status)) return "Run needs attention";
   return "Run details";
+}
+
+function RunContextMeter(props: { insight: AgentRunConversationInsight | null; live: boolean }): ReactElement {
+  const used = props.insight?.usedTokens ?? null;
+  const windowTokens = props.insight?.windowTokens ?? null;
+  const percent = used !== null && windowTokens && windowTokens > 0 ? Math.min(100, Math.round((used / windowTokens) * 100)) : null;
+  const tone = percent === null ? "unknown" : percent >= 92 ? "critical" : percent >= 80 ? "high" : "ok";
+  return (
+    <div className={`run-context-meter is-${tone}${props.live ? " is-live" : ""}`} aria-label={props.live ? "Current run context" : "Run context"}>
+      <span className="run-context-copy">
+        <small>{props.live ? "Context now" : "Context"}</small>
+        <strong>{contextDetail(props.insight)}</strong>
+      </span>
+      <div className="run-context-track" aria-hidden="true">
+        <span className={`run-context-fill is-${tone}`} style={{ width: `${percent ?? 0}%` }} />
+      </div>
+    </div>
+  );
 }
 
 function runTargetLabel(run: AgentRun): string {
@@ -802,19 +869,59 @@ function runStatusPresentation(status: AgentRunStatus): { label: string; tone: R
   }
 }
 
-function runPurposeLabel(purpose: AgentRun["purpose"]): string {
-  if (purpose === "custom") return "Ad hoc";
-  return purpose.charAt(0).toUpperCase() + purpose.slice(1);
+function runModelLabel(run: AgentRun): string {
+  return run.runtimeTarget.model?.modelId ?? runTargetLabel(run);
 }
 
-function runDurationText(run: AgentRun, reviewEndAt: string | null): string | null {
+function runHistoryTabTitle(
+  run: AgentRun,
+  status: string,
+  duration: string | null,
+  insight: AgentRunConversationInsight | undefined,
+  live: boolean,
+): string {
+  return [runModelLabel(run), live ? "live" : status, duration, contextCaption(insight)].filter(Boolean).join(" · ");
+}
+
+function runDurationText(run: AgentRun, reviewEndAt: string | null, now = Date.now()): string | null {
   if (!run.startedAt) return null;
   const boundedEnd = run.completedAt ?? (["idle", "checking"].includes(run.status) ? reviewEndAt : null);
-  const end = boundedEnd ? Date.parse(boundedEnd) : Date.now();
+  const end = boundedEnd ? Date.parse(boundedEnd) : now;
   const seconds = Math.max(0, Math.round((end - Date.parse(run.startedAt)) / 1_000));
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
   return minutes ? `${minutes}m${remainder ? ` ${remainder}s` : ""}` : `${remainder}s`;
+}
+
+function formatRunClock(iso: string | null): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function contextCaption(insight: AgentRunConversationInsight | null | undefined): string | null {
+  if (!insight) return null;
+  if (insight.usedTokens !== null && insight.windowTokens && insight.windowTokens > 0) {
+    return `${Math.min(100, Math.round((insight.usedTokens / insight.windowTokens) * 100))}%`;
+  }
+  if (insight.usedTokens !== null) return formatTokenCount(insight.usedTokens);
+  return null;
+}
+
+function contextDetail(insight: AgentRunConversationInsight | null): string {
+  if (!insight || insight.usedTokens === null) return "Not reported";
+  if (insight.windowTokens && insight.windowTokens > 0) {
+    const percent = Math.min(100, Math.round((insight.usedTokens / insight.windowTokens) * 100));
+    return `${formatTokenCount(insight.usedTokens)} / ${formatTokenCount(insight.windowTokens)} · ${percent}%`;
+  }
+  return formatTokenCount(insight.usedTokens);
+}
+
+function formatTokenCount(tokens: number): string {
+  if (tokens < 1_000) return String(Math.round(tokens));
+  if (tokens < 10_000) return `${Math.round(tokens / 100) / 10}k`;
+  return `${Math.round(tokens / 1_000)}k`;
 }
 
 function canAbandonTask(status: TaskRecord["status"]): boolean {
@@ -832,8 +939,8 @@ function failedRunGuidance(issue: string | null, canAcceptDelivery = false): str
       : "This looks like a provider or channel failure. Retry, switch the model in the composer, or abandon the task.";
   }
   return canAcceptDelivery
-    ? "This attempt failed. You can still accept delivery if the work is done, or send a follow-up, retry, or abandon."
-    : "This attempt failed. Send a follow-up, retry, or abandon the task.";
+    ? "This run failed. You can still accept delivery if the work is done, or send a follow-up, retry, or abandon."
+    : "This run failed. Send a follow-up, retry, or abandon the task.";
 }
 
 function AbandonTaskControl(props: { busy: boolean; onAbandon(): void }): ReactElement {
