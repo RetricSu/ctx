@@ -251,6 +251,36 @@ test("Pi RPC still idles on agent_end when agent_settled is unavailable", async 
   }
 });
 
+test("Pi RPC relays a willRetry agent_end as a reconnect signal instead of silence", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-retry-"));
+  const binaryPath = path.join(root, "fake-pi");
+  writeFileSync(binaryPath, fakePiBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousMode = process.env.FAKE_PI_PROMPT_MODE;
+  process.env.FAKE_PI_PROMPT_MODE = "retry-then-settle";
+
+  const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Pi retry");
+    const text = await service.promptText(sessionId, "Say done.");
+    assert.equal(text, "done");
+    assert.equal(events.some((event) => event.kind === "retrying"), true);
+    assert.equal(events.some((event) => event.kind === "idle"), true);
+  } finally {
+    await service.stop();
+    if (previousMode === undefined) delete process.env.FAKE_PI_PROMPT_MODE;
+    else process.env.FAKE_PI_PROMPT_MODE = previousMode;
+  }
+});
+
 function readLoggedRequests(logPath: string): Array<Record<string, unknown>> {
   return readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
 }
@@ -308,6 +338,11 @@ process.stdin.on("data", (chunk) => {
           return;
         }
         emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "done" } });
+        if (mode === "retry-then-settle") {
+          emit({ type: "agent_end", willRetry: true, messages: [] });
+          emit({ type: "agent_settled" });
+          return;
+        }
         if (mode === "end-only") emit({ type: "agent_end", willRetry: false, messages: [] });
         else emit({ type: "agent_settled" });
       }, 10);

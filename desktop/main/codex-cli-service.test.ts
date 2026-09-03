@@ -233,6 +233,8 @@ test("Codex CLI surfaces nested error notification messages instead of a generic
     assert.equal(error.message, "Usage limit exceeded. Resets at noon.");
     assert.equal(error.sessionId, "thread-relay");
     assert.equal(events.filter((event) => event.kind === "error").length, 1);
+    // The willRetry notification is relayed as a reconnect signal, not swallowed.
+    assert.equal(events.some((event) => event.kind === "retrying" && event.message === "stream dropped"), true);
   } finally {
     await service.stop();
   }

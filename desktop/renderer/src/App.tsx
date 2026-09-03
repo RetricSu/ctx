@@ -84,6 +84,8 @@ import {
   HandoffSummary,
   isAnalysisMessage,
   MarkdownMessage,
+  ReconnectNotice,
+  isReconnectStatus,
   RuntimeSwitchNotice,
   PermissionPrompt,
   QuestionPrompt,
@@ -3189,9 +3191,17 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       continue;
     }
     const event = item.event;
-    if (event.kind === "status" && isVisibleRuntimeSwitchStatus(event.message)) {
+    if (event.kind === "status" && (isVisibleRuntimeSwitchStatus(event.message) || isReconnectStatus(event.message))) {
       flushText();
       flushTools();
+      if (isReconnectStatus(event.message)) {
+        rendered.push(
+          <ThreadMessage role="system" runId={event.runId ?? null} key={item.id}>
+            <ReconnectNotice message={event.message} occurredAt={item.createdAt} />
+          </ThreadMessage>,
+        );
+        continue;
+      }
       rendered.push(
         <RuntimeSwitchNotice
           key={item.id}

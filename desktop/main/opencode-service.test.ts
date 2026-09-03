@@ -572,6 +572,47 @@ test("suppresses user message part echoes so injected prompts never render as as
   await service.stop();
 });
 
+test("surfaces assistant message errors so failed turns never look like silent success", async () => {
+  const { service, emitted } = createHarness([
+    { type: "message.updated", data: { sessionID: "s1", info: { id: "msg_assistant", role: "assistant", sessionID: "s1", error: { name: "APIError", data: { message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)", isRetryable: true } } } } },
+  ]);
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    emitted.filter((event) => event.kind === "error"),
+    [{ kind: "error", sessionId: "s1", message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)" }],
+  );
+
+  await service.stop();
+});
+
+test("relays retry parts and session retry status as reconnect signals", async () => {
+  const { service, emitted } = createHarness([
+    {
+      type: "message.part.updated",
+      data: { part: { type: "retry", messageID: "msg_assistant", sessionID: "s1", attempt: 2, error: { name: "APIError", data: { message: "stream dropped", isRetryable: true } } } },
+    },
+    { type: "session.status", data: { sessionID: "s1", status: { type: "retry", attempt: 3, message: "Provider is reconnecting." } } },
+    { type: "session.next.retried", data: { sessionID: "s1", attempt: 4, error: { name: "APIError", data: { message: "no available channel", isRetryable: true } } } },
+  ]);
+
+  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    emitted.filter((event) => event.kind === "retrying"),
+    [
+      { kind: "retrying", sessionId: "s1", attempt: 2, message: "stream dropped" },
+      { kind: "retrying", sessionId: "s1", attempt: 3, message: "Provider is reconnecting." },
+      { kind: "retrying", sessionId: "s1", attempt: 4, message: "no available channel" },
+    ],
+  );
+
+  await service.stop();
+});
+
 test("routes session prompts, permission replies, and aborts through the SDK port", async () => {
   const { service, client } = createHarness();
 

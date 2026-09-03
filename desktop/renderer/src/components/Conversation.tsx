@@ -22,6 +22,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { CandidateRecord, ChangedFileSummary, DeliveryImpactCard, HandoffArtifact, HandoffProgressPhase, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
+import { isTransportFailure as isTransportFailureShared } from "../../../shared/transport.js";
 import type { MessageTiming } from "../task-timeline.js";
 
 export type { MessageTiming };
@@ -211,7 +212,7 @@ export function friendlyErrorMessage(raw: string): string {
 }
 
 export function isTransportFailure(issue: string): boolean {
-  return /503|502|504|429|service unavailable|no available channel|无可用渠道|econnreset|etimedout|distributor/i.test(issue);
+  return isTransportFailureShared(issue);
 }
 
 function messageFromUnknown(value: unknown, depth = 0): string | null {
@@ -258,6 +259,37 @@ export function RuntimeSwitchNotice(props: { message: string; brief?: string | n
         </details>
       ) : null}
     </div>
+  );
+}
+
+/** True when a status message is a provider/server reconnect notice, not a task-status chip. */
+export function isReconnectStatus(message: string): boolean {
+  return /Provider connection lost|Provider connection restored|Reconnecting in \d+s \(attempt \d+\/\d+\)|Reconnecting the provider channel/i.test(message);
+}
+
+/** Live reconnect banner for provider/server outages (Claude-style "reconnecting in Xs"). */
+export function ReconnectNotice(props: { message: string; occurredAt: string }): ReactElement {
+  const [now, setNow] = useState(() => Date.now());
+  const match = props.message.match(/Reconnecting in (\d+)s/);
+  const seconds = match ? Number(match[1]) : null;
+  useEffect(() => {
+    if (seconds === null) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [seconds, props.message]);
+  const remaining = seconds !== null
+    ? Math.max(0, seconds - Math.floor((now - Date.parse(props.occurredAt)) / 1_000))
+    : null;
+  const text = remaining !== null
+    ? props.message
+        .replace(/in \d+s/, `in ${remaining}s`)
+        .replace(/Reconnecting in 0s/, "Reconnecting")
+    : props.message;
+  return (
+    <p className="reconnect-notice">
+      <LoaderCircle className="run-status-spin" size={13} aria-hidden="true" />
+      {text}
+    </p>
   );
 }
 

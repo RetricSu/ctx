@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { isTransportFailure, reconnectResumedMessage, reconnectRuntimeMessage, reconnectStatusDetail } from "../shared/transport.js";
 import {
   runtimeTargetKey,
   type AgentRuntimeEvent,
@@ -40,6 +41,7 @@ import type {
   ProvisionalDecision,
   RunEventRecord,
   RuntimeModelCatalog,
+  RuntimeModelRef,
   RuntimeTarget,
   ResumeSideChatInput,
   SquadEditableFields,
@@ -79,6 +81,10 @@ interface ActiveRun {
   toolSession: AgentToolSession | null;
   workspaceMode: AgentRun["agent"]["workspaceMode"];
   pendingSquadAssignmentIds: string[];
+  /** Bounded auto-reconnect after a provider/server transport failure. */
+  reconnect: ReconnectState | null;
+  /** De-dupe key of the last reconnect status line emitted for this session. */
+  lastReconnectKey: string | null;
 }
 
 interface HandoffSummaryRequest {
@@ -95,8 +101,27 @@ interface QueuedFollowup {
   source?: "followup" | "squad-assignment";
 }
 
+/** Last prompt ctx dispatched on an active session, so a provider outage can re-issue it. */
+interface ActiveTurnPrompt {
+  sessionId: string;
+  text: string;
+  system: string | null;
+  model: RuntimeModelRef | null;
+}
+
+interface ReconnectState {
+  attemptsLeft: number;
+  turnPrompt: ActiveTurnPrompt | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  totalAttempts: number;
+  /** Set once the Agent starts producing text/tools; reconnect is then unsafe (side effects may have run). */
+  streamed: boolean;
+}
 export interface TaskRunServiceOptions {
   handoffSummaryTimeoutMs?: number;
+  /** Bounded auto-reconnect for retryable provider/server failures. */
+  reconnectAttempts?: number;
+  reconnectDelayMs?: number;
 }
 
 export class TaskRunService {
@@ -111,6 +136,8 @@ export class TaskRunService {
   private readonly workflowService: WorkflowService;
   private readonly eventStore: RunEventStore;
   private readonly handoffSummaryTimeoutMs: number;
+  private readonly reconnectAttempts: number;
+  private readonly reconnectDelayMs: number;
 
   constructor(
     private readonly projectService: ProjectService,
@@ -125,6 +152,8 @@ export class TaskRunService {
     this.workflowService = workflowService ?? new WorkflowService(store);
     this.eventStore = eventStore ?? new RunEventStore({ stateRoot: store.stateRoot });
     this.handoffSummaryTimeoutMs = options.handoffSummaryTimeoutMs ?? HANDOFF_SUMMARY_TIMEOUT_MS;
+    this.reconnectAttempts = options.reconnectAttempts ?? DEFAULT_RECONNECT_ATTEMPTS;
+    this.reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
   }
 
   subscribe(listener: (event: TaskRunEvent) => void): () => void {
@@ -314,6 +343,8 @@ export class TaskRunService {
       toolSession: null,
       workspaceMode: run.agent.workspaceMode,
       pendingSquadAssignmentIds: [],
+      reconnect: null,
+      lastReconnectKey: null,
     };
     this.listenToService(resumed);
     this.setActive(resumed);
@@ -361,6 +392,7 @@ export class TaskRunService {
         source: "followup",
       });
       if (rejoined) {
+        this.recordTurnPrompt(resumed, message, undefined, resumed.target.model ?? undefined, false);
         await service.prompt(sessionId, message, undefined, resumed.target.model ?? undefined);
       } else {
         const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
@@ -370,9 +402,13 @@ export class TaskRunService {
           `Latest message from the user:\n\n${message}`,
         ].join("\n\n");
         const prompt = this.promptBuilder.build({ task, briefing, agent: run.agent, purpose: run.purpose, lane: "side", stageInstructions, handoff: null, repositorySnapshot: null });
+        this.recordTurnPrompt(resumed, prompt.prompt, prompt.system, resumed.target.model ?? undefined, false);
         await service.prompt(sessionId, prompt.prompt, prompt.system, resumed.target.model ?? undefined);
       }
     } catch (error) {
+      if (resumed.reconnect?.turnPrompt && await this.retryOrFailActiveRun(resumed, errorMessage(error))) {
+        return this.workflowService.getAgentRun(run.id);
+      }
       await this.failActiveRun(resumed, error);
       throw error;
     }
@@ -870,6 +906,7 @@ export class TaskRunService {
   private async haltActive(active: ActiveRun, issue: string): Promise<void> {
     active.stopping = true;
     active.checkAbort?.abort();
+    this.clearReconnect(active);
     await this.drainPendingFollowups(active);
     if (active.sessionId) await active.service.abort(active.sessionId).catch(() => false);
     await active.service.stop();
@@ -896,6 +933,7 @@ export class TaskRunService {
     await Promise.all(actives.map(async (active) => {
       active.stopping = true;
       active.checkAbort?.abort();
+      this.clearReconnect(active);
       await this.drainPendingFollowups(active).catch(() => undefined);
       const park = await this.isParkedDeliverySession(active);
       await active.service.stop().catch(() => undefined);
@@ -993,6 +1031,8 @@ export class TaskRunService {
       toolSession: null,
       workspaceMode: run.agent.workspaceMode,
       pendingSquadAssignmentIds: [],
+      reconnect: null,
+      lastReconnectKey: null,
     };
     this.listenToService(active);
     this.setActive(active);
@@ -1034,9 +1074,16 @@ export class TaskRunService {
           source: "initial",
         });
       }
+      this.recordTurnPrompt(active, prompt.prompt, prompt.system, active.target.model ?? undefined, initialAttachments.length > 0);
       await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined, initialAttachments);
       return { task, sessionId, runId: run.id, agentId: run.agent.agentId };
     } catch (error) {
+      // A transport/provider failure on a fresh prompt can reconnect on the same
+      // session before the run is given up as failed.
+      if (active.reconnect?.turnPrompt && await this.retryOrFailActiveRun(active, errorMessage(error))) {
+        const kept = await this.projectService.getTask(run.taskId);
+        return { task: kept, sessionId: active.sessionId!, runId: run.id, agentId: run.agent.agentId };
+      }
       await this.failActiveRun(active, error);
       throw error;
     }
@@ -1054,6 +1101,14 @@ export class TaskRunService {
     const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, lane: active.lane };
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.reconnect) {
+        active.reconnect.streamed = true;
+        // Output started, so the channel is back and any queued retry is redundant.
+        if (active.reconnect.timer) {
+          clearTimeout(active.reconnect.timer);
+          active.reconnect.timer = null;
+        }
+      }
       const text = event.delta ?? event.text;
       active.outputText = boundedAppend(active.outputText, text, 80_000);
       if (active.suppressTextCapture) return;
@@ -1062,6 +1117,13 @@ export class TaskRunService {
     }
     if (event.kind === "tool") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.reconnect) {
+        active.reconnect.streamed = true;
+        if (active.reconnect.timer) {
+          clearTimeout(active.reconnect.timer);
+          active.reconnect.timer = null;
+        }
+      }
       await this.recordAndEmit(active, {
         ...identity,
         kind: "tool",
@@ -1151,6 +1213,13 @@ export class TaskRunService {
       }
       if (active.idleHandling) return;
       active.sessionIdle = true;
+      // A reconnect is already queued: the provider dropped the channel and the
+      // runtime went idle with the interrupted turn. Keep the run alive instead
+      // of running a delivery review on partial output; the retry will resume it.
+      if (active.reconnect?.timer) return;
+      // A turn that is about to complete normally ends the reconnect watch; the
+      // next prompt dispatch re-arms it with fresh content.
+      this.clearReconnect(active);
       active.idleHandling = true;
       try {
         await this.recordAndEmit(active, { ...identity, kind: "idle", sessionId: event.sessionId });
@@ -1181,7 +1250,118 @@ export class TaskRunService {
     }
     if (event.kind === "error" || (event.kind === "server" && event.status === "crashed")) {
       if (event.kind === "error" && event.sessionId && !this.isActiveSessionEvent(active, event.sessionId)) return;
-      await this.failActiveRun(active, event.kind === "error" ? event.message : event.detail ?? "Agent runtime crashed.");
+      const failure = event.kind === "error" ? event.message : event.detail ?? "Agent runtime crashed.";
+      // A live server that reports a provider/channel failure can be retried on
+      // the same session; a crashed runtime cannot.
+      if (event.kind === "error") {
+        if (await this.retryOrFailActiveRun(active, failure)) return;
+      }
+      await this.failActiveRun(active, failure);
+      return;
+    }
+    if (event.kind === "retrying") {
+      // The runtime is reconnecting the provider channel on its own (codex/pi
+      // willRetry, opencode session.status retry). Keep the run alive and let
+      // the user see that the provider channel is the problem, not the Agent.
+      if (event.sessionId && !this.isActiveSessionEvent(active, event.sessionId)) return;
+      await this.emitReconnectStatus(active, event.sessionId ?? active.sessionId, event.attempt, event.message);
+      return;
+    }
+  }
+
+  /** Visible "provider connection lost / reconnecting" status line for a live session. */
+  private async emitReconnectStatus(active: ActiveRun, sessionId: string | null, attempt: number | undefined, detail: string): Promise<void> {
+    if (sessionId && !this.isActiveSessionEvent(active, sessionId)) return;
+    const message = reconnectRuntimeMessage(attempt, detail);
+    if (active.lastReconnectKey === message) return;
+    active.lastReconnectKey = message;
+    await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "running", message });
+  }
+
+  private recordTurnPrompt(active: ActiveRun, text: string, system: string | null | undefined, model: RuntimeModelRef | null | undefined, withAttachments: boolean): void {
+    // Reconnect re-issues plain prompts on the same session. Turns that carried
+    // image attachments are not replayed (the data is not retained), so those
+    // keep the old fail-fast path.
+    if (active.stopping || withAttachments || !active.sessionId) {
+      this.clearReconnect(active);
+      return;
+    }
+    active.reconnect = {
+      attemptsLeft: this.reconnectAttempts,
+      totalAttempts: this.reconnectAttempts,
+      timer: null,
+      turnPrompt: { sessionId: active.sessionId, text, system: system ?? null, model: model ?? null },
+      streamed: false,
+    };
+  }
+
+  private clearReconnect(active: ActiveRun): void {
+    if (active.reconnect?.timer) clearTimeout(active.reconnect.timer);
+    active.reconnect = null;
+    active.lastReconnectKey = null;
+  }
+
+  /** True when a transport/provider failure was scheduled for a bounded automatic
+   *  reconnect; false means the caller must fail the run. */
+  private async retryOrFailActiveRun(active: ActiveRun, message: string): Promise<boolean> {
+    if (active.stopping || !this.isCurrentActive(active)) return false;
+    if (!isTransportFailure(message)) return false;
+    const state = active.reconnect;
+    const turn = state?.turnPrompt;
+    // Never resend a prompt whose turn has already streamed assistant output or
+    // run tools: a reconnect would duplicate side effects.
+    if (!state || state.streamed || !turn || !active.sessionId) return false;
+    return await this.scheduleReconnectAttempt(active, message);
+  }
+
+  private async scheduleReconnectAttempt(active: ActiveRun, lastError: string): Promise<boolean> {
+    const state = active.reconnect;
+    if (!state || active.stopping || !this.isCurrentActive(active)) return false;
+    if (state.timer) {
+      // Another failure arrived while a retry is already queued; ignore it and
+      // let the scheduled attempt observe the recovered channel.
+      void lastError;
+      return true;
+    }
+    if (state.attemptsLeft <= 0) return false;
+    state.attemptsLeft -= 1;
+    const attempt = state.totalAttempts - state.attemptsLeft;
+    const message = reconnectStatusDetail(Math.max(1, Math.round(this.reconnectDelayMs / 1_000)), attempt, state.totalAttempts, lastError);
+    if (active.lastReconnectKey !== message) {
+      active.lastReconnectKey = message;
+      await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "running", message });
+    }
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      void this.attemptReconnect(active);
+    }, this.reconnectDelayMs);
+    return true;
+  }
+
+  private async attemptReconnect(active: ActiveRun): Promise<void> {
+    if (active.stopping || !this.isCurrentActive(active)) return;
+    const state = active.reconnect;
+    const turn = state?.turnPrompt;
+    if (!state || !turn || state.timer || active.service.status === "crashed") {
+      if (active.reconnect) this.clearReconnect(active);
+      return;
+    }
+    try {
+      await active.service.prompt(turn.sessionId, turn.text, turn.system ?? undefined, turn.model ?? undefined);
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "status",
+        status: "running",
+        message: reconnectResumedMessage(),
+      });
+      this.clearReconnect(active);
+    } catch (error) {
+      const message = errorMessage(error);
+      if (state.attemptsLeft <= 0 || !isTransportFailure(message) || !(await this.scheduleReconnectAttempt(active, message))) {
+        this.clearReconnect(active);
+        await this.failActiveRun(active, message);
+        return;
+      }
     }
   }
 
@@ -1231,14 +1411,21 @@ export class TaskRunService {
           ? `Follow-up sent. ${active.pendingFollowups.length} more queued.`
           : "Follow-up sent to the same Agent session.",
       });
+      const promptText = this.leaderPromptText(active, followup.message || "Review the attached image and continue the task.");
+      this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, followup.attachments.length > 0);
       await active.service.prompt(
         active.sessionId,
-        this.leaderPromptText(active, followup.message || "Review the attached image and continue the task."),
+        promptText,
         undefined,
         active.target.model ?? undefined,
         followup.attachments,
       );
       return true;
+    } catch (error) {
+      if (active.reconnect?.turnPrompt && await this.retryOrFailActiveRun(active, errorMessage(error))) {
+        return true;
+      }
+      throw error;
     } finally {
       active.sendingFollowup = false;
     }
@@ -1362,6 +1549,7 @@ export class TaskRunService {
       active.handoffSummary.resolve(null);
       active.handoffSummary = null;
     }
+    this.clearReconnect(active);
     await this.drainPendingFollowups(active);
     await active.service.stop().catch(() => undefined);
     active.unsubscribe();
@@ -1879,6 +2067,8 @@ ${message}`;
       toolSession: null,
       workspaceMode: run.agent.workspaceMode,
       pendingSquadAssignmentIds: [],
+      reconnect: null,
+      lastReconnectKey: null,
     };
     this.listenToService(active);
     this.setActive(active);
@@ -1935,6 +2125,7 @@ ${message}`;
         status: "sent",
         source: "followup",
       });
+      this.recordTurnPrompt(active, first.message || "Review the attached image and continue the task.", undefined, active.target.model ?? undefined, first.attachments.length > 0);
       await service.prompt(
         conversation.sessionId,
         first.message || "Review the attached image and continue the task.",
@@ -2369,6 +2560,8 @@ class ResumeConversationFailedError extends Error {
 }
 
 const HANDOFF_SUMMARY_TIMEOUT_MS = 45_000;
+const DEFAULT_RECONNECT_ATTEMPTS = 3;
+const DEFAULT_RECONNECT_DELAY_MS = 5_000;
 const LEADER_WRITE_LOCK_NOTICE = "A squad member currently has exclusive write access to the worktree. Do not edit files or run mutating commands. Answer in conversation only.";
 
 function isMutatingPermissionAction(action: string): boolean {

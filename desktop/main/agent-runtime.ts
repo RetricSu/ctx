@@ -36,6 +36,8 @@ export type AgentRuntimeEvent =
   | { kind: "session-status"; sessionId: string; status: string }
   | { kind: "idle"; sessionId: string }
   | { kind: "error"; sessionId?: string; message: string }
+  /** The runtime is reconnecting or about to retry a failed provider request. */
+  | { kind: "retrying"; sessionId?: string; attempt?: number; message: string }
   | { kind: "raw"; type: string; sessionId?: string };
 
 export interface AgentRuntimeStartOptions {
