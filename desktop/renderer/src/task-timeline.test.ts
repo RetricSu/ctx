@@ -106,6 +106,50 @@ test("task timeline updates one queued follow-up when it is sent", () => {
   assert.equal(item?.kind === "run" && item.event.kind === "followup" ? item.event.status : null, "sent");
 });
 
+test("a sent follow-up sorts after wrap-up that arrived while it was queued", () => {
+  let timeline = appendRunEvent([], {
+    ...textEvent("Still finishing the previous turn."),
+    sequence: 10,
+  }, "prior", "2026-08-28T00:00:01.000Z");
+  timeline = appendRunEvent(timeline, {
+    taskId: "task-1",
+    kind: "followup",
+    messageId: "followup-1",
+    message: "Now look at the execution plan.",
+    status: "queued",
+    source: "followup",
+    sequence: 20,
+  }, "followup-queued", "2026-08-28T00:00:02.000Z");
+  timeline = appendRunEvent(timeline, {
+    ...textEvent("已完成 wrap-up."),
+    sequence: 30,
+  }, "wrapup", "2026-08-28T00:00:03.000Z");
+  timeline = appendRunEvent(timeline, {
+    taskId: "task-1",
+    kind: "followup",
+    messageId: "followup-1",
+    message: "Now look at the execution plan.",
+    status: "sent",
+    source: "followup",
+    sequence: 40,
+  }, "followup-sent", "2026-08-28T00:00:04.000Z");
+  timeline = appendRunEvent(timeline, {
+    ...textEvent("Working on the follow-up."),
+    sequence: 50,
+  }, "next", "2026-08-28T00:00:05.000Z");
+
+  assert.deepEqual(timeline.map((item) => item.kind === "run" ? item.event.kind : item.kind), [
+    "text",
+    "text",
+    "followup",
+    "text",
+  ]);
+  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.kind === "text" ? timeline[0].event.text : null, "Still finishing the previous turn.");
+  assert.equal(timeline[1]?.kind === "run" && timeline[1].event.kind === "text" ? timeline[1].event.text : null, "已完成 wrap-up.");
+  assert.equal(timeline[2]?.kind === "run" && timeline[2].event.kind === "followup" ? timeline[2].event.status : null, "sent");
+  assert.equal(timeline[3]?.kind === "run" && timeline[3].event.kind === "text" ? timeline[3].event.text : null, "Working on the follow-up.");
+});
+
 test("task timeline hydrates question events and follow-up source", () => {
   const timeline = appendRunEventRecords([], [
     {
@@ -235,14 +279,14 @@ test("restart hydration keeps a sent side chat summary between the prior and res
     },
     createdAt: "2026-08-28T00:00:01.000Z",
   };
-  const mainAfter = {
-    ...persistedText("event-after", "run-main-2", "task-1", "Main response after review."),
-    createdAt: "2026-08-28T00:00:02.000Z",
-  };
   const sentReview: RunEventRecord = {
     ...queuedReview,
     id: "event-review-sent",
     payload: { ...queuedReview.payload, status: "sent" },
+    createdAt: "2026-08-28T00:00:02.000Z",
+  };
+  const mainAfter = {
+    ...persistedText("event-after", "run-main-2", "task-1", "Main response after review."),
     createdAt: "2026-08-28T00:00:03.000Z",
   };
 
@@ -299,14 +343,14 @@ test("a late queued record keeps a sent follow-up ahead of its fast reply", () =
     payload: { messageId: "followup-1", message, status: "queued", source: "followup" },
     createdAt: "2026-08-28T00:00:01.000Z",
   };
-  const reply = { ...persistedText("event-reply", "run-2", "task-1", "Fast reply."), sequence: 200, createdAt: "2026-08-28T00:00:02.000Z" };
   const sent: RunEventRecord = {
     ...queued,
     id: "event-sent",
-    sequence: 300,
+    sequence: 150,
     payload: { ...queued.payload, status: "sent" },
-    createdAt: "2026-08-28T00:00:03.000Z",
+    createdAt: "2026-08-28T00:00:01.500Z",
   };
+  const reply = { ...persistedText("event-reply", "run-2", "task-1", "Fast reply."), sequence: 200, createdAt: "2026-08-28T00:00:02.000Z" };
   let timeline = appendRunEvent([], {
     ...textEvent("Fast reply."),
     runId: reply.runId,
