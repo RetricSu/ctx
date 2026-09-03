@@ -167,15 +167,16 @@ export function appendRunEvent(
       && item.event.messageId === event.messageId);
     if (existingIndex >= 0) {
       const existing = current[existingIndex];
-      if (existing?.kind !== "run") return current;
+      if (existing?.kind !== "run" || existing.event.kind !== "followup") return current;
       const incomingIsNewer = compareEventOrder(event, occurredAt, existing.event, existing.updatedAt) >= 0;
+      const sentAnchor = followupSentAnchor(existing, event, occurredAt);
       return sortTimeline(current.map((item, index) => index === existingIndex
         ? {
             ...item,
             id: incomingIsNewer ? stableId : item.id,
             event: incomingIsNewer ? event : existing.event,
-            sequence: earliestSequence(item.sequence, event.sequence),
-            createdAt: earlierTime(item.createdAt, occurredAt),
+            sequence: sentAnchor.sequence,
+            createdAt: sentAnchor.createdAt,
             updatedAt: incomingIsNewer ? occurredAt : item.updatedAt,
           }
         : item));
@@ -420,6 +421,22 @@ function findToolEvent(current: TaskTimelineItem[], event: Extract<TaskRunEvent,
 
 function compareEventOrder(left: TaskRunEvent, leftAt: string, right: TaskRunEvent, rightAt: string): number {
   return timelineOrder(left.sequence, leftAt) - timelineOrder(right.sequence, rightAt);
+}
+
+/** Delivered follow-ups belong at send-time so prior-turn wrap-up stays above them. */
+function followupSentAnchor(
+  existing: Extract<TaskTimelineItem, { kind: "run" }>,
+  event: Extract<TaskRunEvent, { kind: "followup" }>,
+  occurredAt: string,
+): { sequence: number | undefined; createdAt: string } {
+  if (event.status === "sent") return { sequence: event.sequence, createdAt: occurredAt };
+  if (existing.event.kind === "followup" && existing.event.status === "sent") {
+    return { sequence: existing.sequence, createdAt: existing.createdAt };
+  }
+  return {
+    sequence: earliestSequence(existing.sequence, event.sequence),
+    createdAt: earlierTime(existing.createdAt, occurredAt),
+  };
 }
 
 function sortTimeline(items: TaskTimelineItem[]): TaskTimelineItem[] {

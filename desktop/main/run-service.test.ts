@@ -1152,8 +1152,8 @@ test("sending a side chat summary to a resumed main session persists the user me
     && event.payload.message === sideChatMessage
     && event.payload.status === "sent");
   assert.ok(queuedAt >= 0);
-  assert.ok(replyAt > queuedAt);
-  assert.ok(sentAt > replyAt);
+  assert.ok(sentAt > queuedAt);
+  assert.ok(replyAt > sentAt);
   assert.equal(events.some((event) => event.kind === "text" && event.payload.text === "Initial main response."), false);
 });
 
