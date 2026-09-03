@@ -221,6 +221,8 @@ test("side chat follow-ups appear immediately and can be queued while the Agent 
   assert.match(appSource, /setSideTimeline\(\(current\) => appendLocalMessage\(current, taskId, message, localId\)\)/);
   assert.match(sideChatDrawerSource, /LIVE_COMPOSE_STATUSES/);
   assert.match(sideChatDrawerSource, /Queue a follow-up for/);
+  assert.match(sideChatDrawerSource, /className="composer-submit"/);
+  assert.match(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-lg\);/);
   assert.match(sideChatDrawerSource, /Queued until this reply finishes|className="side-chat-queued"/);
   assert.match(sideChatDrawerSource, /status === "completed" \|\| \(canCompose && !working\)/);
 });

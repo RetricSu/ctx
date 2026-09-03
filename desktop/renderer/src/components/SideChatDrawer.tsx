@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactElement, UIEvent } from "react";
 import {
   ArrowRight,
+  ArrowUp,
   CircleCheck,
   CircleStop,
   Clock3,
   LoaderCircle,
   MessageCircleQuestionMark,
-  Send,
   ShieldAlert,
   TriangleAlert,
   X,
@@ -89,10 +89,9 @@ export function SideChatLaunchingDrawer(props: SideChatLaunchingDrawerProps): Re
       <SideChatHeader agentName={props.agentName} status={sideChatStatus("starting")} onClose={props.onClose} />
       <div className="side-chat-thread">
         <ThreadMessage role="user"><p>{props.message}</p></ThreadMessage>
-        <div className="side-chat-progress" role="status">
-          <LoaderCircle size={14} className="run-status-spin" />
-          <span>Starting {props.agentName}</span>
-        </div>
+        <ThreadMessage role="assistant">
+          <p className="thinking-line" role="status">Starting {props.agentName}</p>
+        </ThreadMessage>
       </div>
       <footer>
         <span>Read-only. Preparing an isolated chat against the current snapshot.</span>
@@ -143,7 +142,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
     const field = composerRef.current;
     if (!field) return;
     field.style.height = "0px";
-    field.style.height = `${Math.min(Math.max(field.scrollHeight, 34), 120)}px`;
+    field.style.height = `${Math.min(Math.max(field.scrollHeight, 44), 120)}px`;
   }, [message, ui.canCompose]);
   const trackThreadStick = (event: UIEvent<HTMLDivElement>) => {
     const scroller = event.currentTarget;
@@ -155,10 +154,9 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
       <div className="side-chat-thread" ref={threadRef} onScroll={trackThreadStick}>
         {renderSideTimeline(props)}
         {ui.working ? (
-          <div className="side-chat-progress" role="status">
-            <LoaderCircle size={14} className="run-status-spin" />
-            <span>{agentName} is responding</span>
-          </div>
+          <ThreadMessage role="assistant">
+            <p className="thinking-line" role="status">{agentName} is working</p>
+          </ThreadMessage>
         ) : null}
       </div>
       <footer>
@@ -179,7 +177,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
                 event.currentTarget.form?.requestSubmit();
               }}
             />
-            <button className="icon-button" type="submit" disabled={props.busy || sending || !message.trim()} aria-label="Send side chat message"><Send size={15} /></button>
+            <button className="composer-submit" type="submit" disabled={props.busy || sending || !message.trim()} aria-label="Send side chat message"><ArrowUp size={16} /></button>
           </form>
         ) : null}
         <span>{sideChatFooterHint(props.run.status, ui.canResume)}</span>
@@ -212,7 +210,7 @@ function SideChatHeader(props: {
         <small>Side chat</small>
         <strong>{props.agentName}</strong>
       </span>
-      <span className={`side-chat-status is-${props.status.tone}`}>
+      <span className={`run-status-pill is-${props.status.tone}`}>
         <Icon size={12} className={props.status.spin ? "run-status-spin" : undefined} />
         {props.status.label}
       </span>
