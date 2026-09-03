@@ -268,6 +268,33 @@ test("a handoff task shows the compact deliverables in its first message", () =>
   assert.doesNotMatch(conversationSource, /Response transcript|pasted.*conversation/i);
 });
 
+test("handoff shows durable progress, timeout fallback, and a safe failure path", () => {
+  assert.match(appSource, /handoff-progress/);
+  assert.match(appSource, /phase: "preparing"/);
+  assert.match(appSource, /setHandoffTransfer/);
+  assert.match(appSource, /task list could not refresh/);
+  assert.match(conversationSource, /export interface HandoffProgressState/);
+  assert.match(conversationSource, /Handoff stopped/);
+  assert.match(conversationSource, /Open Agent controls/);
+  assert.match(conversationSource, /Handoff progress/);
+  assert.match(workflowRailSource, /agent-handoff-status/);
+  assert.match(workflowRailSource, /handoffProgress/);
+  assert.match(appStyles, /\.handoff-progress \{/);
+  assert.match(appStyles, /\.handoff-progress-steps/);
+  assert.match(appStyles, /\.agent-handoff-status/);
+});
+
+test("handoff tasks stay distinguishable in the sidebar and runtime catalog can recover", () => {
+  assert.match(sidebarSource, /taskHandoffLabel/);
+  assert.match(sidebarSource, /className="task-link-handoff"/);
+  assert.match(sidebarSource, /aria-label=\{`\$\{task\.title\}/);
+  assert.match(appStyles, /grid-template-columns: minmax\(0, 1fr\) auto 8px/);
+  assert.match(runtimePickerSource, /retryKey/);
+  assert.match(runtimePickerSource, /retry: \(\) =>/);
+  assert.match(workflowRailSource, /Couldn&apos;t load models for this runtime/);
+  assert.match(workflowRailSource, /onClick=\{actionCatalog\.retry\}/);
+});
+
 test("run controls expose conversation, retries, and stop without playbooks", () => {
   assert.doesNotMatch(sidebarSource, /Playbooks/);
   assert.doesNotMatch(appSource, /WorkflowManager|listWorkflows|startWorkflow|respondWorkflowGate/);

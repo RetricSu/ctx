@@ -15,9 +15,10 @@ const DEFAULT_MODEL_KEY = "__runtime_default__";
 export function useRuntimeModelCatalog(
   repoId: string | null,
   target: RuntimeTarget,
-): { catalog: RuntimeModelCatalog | null; state: "idle" | "loading" | "ready" | "error" } {
+): { catalog: RuntimeModelCatalog | null; state: "idle" | "loading" | "ready" | "error"; retry(): void } {
   const [catalog, setCatalog] = useState<RuntimeModelCatalog | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [retryKey, setRetryKey] = useState(0);
   const catalogKey = `${repoId ?? "none"}:${target.runtimeId}:${target.profileId ?? "default"}`;
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -37,8 +38,8 @@ export function useRuntimeModelCatalog(
       });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalogKey]);
-  return { catalog, state };
+  }, [catalogKey, retryKey]);
+  return { catalog, state, retry: () => setRetryKey((current) => current + 1) };
 }
 
 interface RuntimeTargetPickerProps {

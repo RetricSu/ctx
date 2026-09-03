@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type {
   AgentRun,
   HandoffArtifact,
+  HandoffProgressPhase,
   TaskRecord,
   WorkflowEvent,
 } from "../shared/ipc.js";
@@ -115,6 +116,10 @@ export class WorkflowService {
     });
     this.emit({ kind: "handoff", taskId: handoff.taskId, handoff });
     return handoff;
+  }
+
+  emitHandoffProgress(taskId: string, phase: HandoffProgressPhase, message: string): void {
+    this.emit({ kind: "handoff-progress", taskId, phase, message });
   }
 
   async updateAgentRun(

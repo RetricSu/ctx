@@ -20,7 +20,7 @@ import {
   TriangleAlert,
   Wrench,
 } from "lucide-react";
-import type { CandidateRecord, ChangedFileSummary, DeliveryImpactCard, HandoffArtifact, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
+import type { CandidateRecord, ChangedFileSummary, DeliveryImpactCard, HandoffArtifact, HandoffProgressPhase, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
 import type { MessageTiming } from "../task-timeline.js";
 
 export type { MessageTiming };
@@ -258,6 +258,77 @@ export function RuntimeSwitchNotice(props: { message: string; brief?: string | n
       ) : null}
     </div>
   );
+}
+
+export interface HandoffProgressState {
+  taskId: string;
+  phase: HandoffProgressPhase;
+  message: string;
+  startedAt: number;
+  previousPhase?: HandoffProgressPhase;
+}
+
+const HANDOFF_PROGRESS_STEPS: Array<{ phase: Exclude<HandoffProgressPhase, "completed" | "failed">; label: string }> = [
+  { phase: "preparing", label: "Prepare" },
+  { phase: "summarizing", label: "Capture discussion" },
+  { phase: "capturing", label: "Check snapshot" },
+  { phase: "copying", label: "Carry changes" },
+  { phase: "starting", label: "Open next task" },
+];
+
+export function HandoffProgress(props: { progress: HandoffProgressState; onOpenControls?(): void }): ReactElement {
+  const { progress } = props;
+  const [now, setNow] = useState(() => Date.now());
+  const finished = progress.phase === "completed" || progress.phase === "failed";
+  useEffect(() => {
+    if (finished) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [finished]);
+  const displayPhase = progress.phase === "failed" ? progress.previousPhase : progress.phase;
+  const currentIndex = HANDOFF_PROGRESS_STEPS.findIndex((step) => step.phase === displayPhase);
+  const completedCount = progress.phase === "completed" ? HANDOFF_PROGRESS_STEPS.length : Math.max(0, currentIndex);
+  const elapsed = formatHandoffElapsed(now - progress.startedAt);
+  const heading = progress.phase === "failed" ? "Handoff stopped" : progress.phase === "completed" ? "Handoff ready" : "Handing off this task";
+
+  return (
+    <div className={`handoff-progress${progress.phase === "failed" ? " is-failed" : progress.phase === "completed" ? " is-complete" : ""}`} role="status" aria-live="polite">
+      <header className="handoff-progress-heading">
+        <span className="handoff-progress-icon">
+          {progress.phase === "failed" ? <CircleAlert size={15} /> : progress.phase === "completed" ? <CircleCheck size={15} /> : <LoaderCircle size={15} className="run-status-spin" />}
+        </span>
+        <span><strong>{heading}</strong><small aria-hidden="true">{elapsed}</small></span>
+      </header>
+      <ol className="handoff-progress-steps" aria-label="Handoff progress">
+        {HANDOFF_PROGRESS_STEPS.map((step, index) => {
+          const complete = index < completedCount;
+          const current = !finished && index === currentIndex;
+          const failed = progress.phase === "failed" && index === currentIndex;
+          return (
+            <li className={`${complete ? "is-complete" : ""}${current ? " is-current" : ""}${failed ? " is-failed" : ""}`} key={step.phase}>
+              <span aria-hidden="true">{complete ? <CircleCheck size={13} /> : failed ? <CircleAlert size={13} /> : current ? <LoaderCircle size={13} className="run-status-spin" /> : <span className="handoff-progress-step-dot" />}</span>
+              <small>{step.label}</small>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="handoff-progress-message">{progress.message}</p>
+      {progress.phase === "summarizing" ? <p className="handoff-progress-hint">If the discussion brief takes too long, the exact structured snapshot will still be carried over.</p> : null}
+      {progress.phase === "failed" ? (
+        <div className="handoff-progress-recovery">
+          <p>The original task is still available. Review the Agent controls before trying again.</p>
+          {props.onOpenControls ? <button className="button-quiet" type="button" onClick={props.onOpenControls}>Open Agent controls</button> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function formatHandoffElapsed(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1_000));
+  if (seconds < 1) return "Starting now";
+  if (seconds < 60) return `${seconds}s elapsed`;
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s elapsed`;
 }
 
 export function HandoffSummary(props: { handoff: HandoffArtifact }): ReactElement {

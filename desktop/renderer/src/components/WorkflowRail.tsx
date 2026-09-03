@@ -38,7 +38,7 @@ import type {
 } from "../../../shared/ipc.js";
 import { hasLiveRun, hasLiveSideSession, isAgentRunInProgress } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
-import { ImpactCard, isTransportFailure } from "./Conversation.js";
+import { ImpactCard, isTransportFailure, type HandoffProgressState } from "./Conversation.js";
 import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
 
 interface AgentControlPanelProps {
@@ -51,6 +51,7 @@ interface AgentControlPanelProps {
   liveDeliveryCheck: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
   busy: boolean;
   deliveryAccepting: boolean;
+  handoffProgress: HandoffProgressState | null;
   canResolveDelivery: boolean;
   runtimeInventory: RuntimeInventory | null;
   open: boolean;
@@ -107,6 +108,10 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
 
   const status = props.deliveryAccepting
     ? { label: "Accepting delivery", tone: "working" as const }
+    : props.handoffProgress?.phase === "failed"
+      ? { label: "Handoff stopped", tone: "attention" as const }
+      : props.handoffProgress
+        ? { label: "Handing off", tone: "working" as const }
     : taskStatusPresentation(props.task.status);
   const actionConfiguration = actionForm && actionAgent ? (
     <form
@@ -152,6 +157,12 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             disabled={props.busy || actionCatalog.state !== "ready"}
             onChange={setActionRuntimeTarget}
           />
+          {actionCatalog.state === "error" ? (
+            <div className="agent-action-catalog-error" role="alert">
+              <span>Couldn&apos;t load models for this runtime.</span>
+              <button className="button-quiet" type="button" onClick={actionCatalog.retry}>Retry</button>
+            </div>
+          ) : null}
         </div>
       </div>
       <label className="agent-action-prompt">
@@ -200,6 +211,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         <span className={`agent-control-status-dot is-${status.tone}`} />
       </summary>
       <section className="agent-control-panel" aria-label="Agent controls">
+        {props.handoffProgress ? <HandoffPanelStatus progress={props.handoffProgress} /> : null}
         {mainInactive ? (
           <section className="agent-control-section">
             {availableAgents.length > 0 && actionAgent ? (
@@ -305,6 +317,17 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         ) : null}
       </section>
     </details>
+  );
+}
+
+function HandoffPanelStatus(props: { progress: HandoffProgressState }): ReactElement {
+  const stopped = props.progress.phase === "failed";
+  const complete = props.progress.phase === "completed";
+  return (
+    <div className={`agent-handoff-status${stopped ? " is-failed" : complete ? " is-complete" : ""}`} role="status" aria-live="polite">
+      {stopped ? <CircleX size={14} /> : complete ? <CircleCheck size={14} /> : <LoaderCircle size={14} className="run-status-spin" />}
+      <span><strong>{stopped ? "Handoff stopped" : complete ? "Handoff ready" : "Handing off this task"}</strong><small>{props.progress.message}</small></span>
+    </div>
   );
 }
 
