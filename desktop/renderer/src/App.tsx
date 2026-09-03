@@ -1,6 +1,7 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
+  ArrowRight,
   Bookmark,
   Check,
   Copy,
@@ -87,6 +88,7 @@ import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
+import { sideChatUiState } from "./side-chat-state.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import { useDismissibleDetails } from "./hooks/useDismissibleDetails.js";
@@ -169,6 +171,28 @@ const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
 const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
 const EMPTY_IMAGE_ATTACHMENTS: ImageAttachmentMetadata[] = [];
 const SIDE_CHAT_BUSY_ACTIONS = new Set(["side-chat", "side-chat-message", "send-side-chat"]);
+
+/** Fixed wrapper the App uses to forward a side chat into the main conversation. */
+function sideChatForwardMessage(agentName: string, summary: string): string {
+  return `Side chat from ${agentName}:\n\n${summary}\n\nTreat this as advisory context and incorporate it where appropriate.`;
+}
+
+/** Best-effort attribution: does this main-thread user message match one of the
+ * summaries the user forwarded from a side chat? */
+function sideChatForwardTarget(
+  text: string,
+  forwards: ReadonlyArray<{ runId: string; agentName: string; summary: string }>,
+): { runId: string; agentName: string } | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  for (const entry of forwards) {
+    if (!entry.agentName || !entry.summary.trim()) continue;
+    if (sideChatForwardMessage(entry.agentName, entry.summary).trim() === trimmed) {
+      return { runId: entry.runId, agentName: entry.agentName };
+    }
+  }
+  return null;
+}
 
 interface ProjectComposerPrefs {
   accessMode: TaskAccessMode;
@@ -451,6 +475,36 @@ export function App(): ReactElement {
     if (!session || session.runId === sideChatRun?.id) return null;
     return sideRuns.find((run) => run.id === session.runId) ?? null;
   }, [liveSessions, selectedTask, sideChatRun?.id, sideRuns, startingSideChat?.taskId]);
+  // First user question per side run of the selected task, shown in Side chats rows.
+  const sideChatSnippets = useMemo(() => {
+    const snippets: Record<string, string | null> = {};
+    if (!selectedTask) return snippets;
+    for (const item of sideTimeline) {
+      if (item.kind !== "run") continue;
+      const event = item.event;
+      if (event.taskId !== selectedTask.id || event.runId == null || event.kind !== "followup") continue;
+      const message = event.message?.trim();
+      if (snippets[event.runId] === undefined && message) snippets[event.runId] = message;
+    }
+    return snippets;
+  }, [selectedTask, sideTimeline]);
+  // Recorded "sent to main" summaries per side run, used to attach a source
+  // marker to the matching user message in the main thread.
+  const sideChatForwards = useMemo(() => {
+    if (!selectedTask) return [];
+    const nameById = new Map(sideRuns.map((run) => [run.id, run.agent.name]));
+    const forwards: Array<{ runId: string; agentName: string; summary: string }> = [];
+    for (const item of sideTimeline) {
+      if (item.kind !== "run") continue;
+      const event = item.event;
+      const runId = event.runId;
+      if (event.taskId !== selectedTask.id || runId == null) continue;
+      if (event.kind === "side-chat-summary" && event.summary.trim()) {
+        forwards.push({ runId, agentName: nameById.get(runId) ?? "", summary: event.summary.trim() });
+      }
+    }
+    return forwards;
+  }, [selectedTask, sideTimeline, sideRuns]);
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
   const queuedFollowups = useMemo(() => selectedTimeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
@@ -470,6 +524,8 @@ export function App(): ReactElement {
     : false;
   const selectedTaskBusyAction = taskBusyAction(taskBusyActions, selectedTask?.id ?? null) ?? busyAction;
   const selectedTaskBusy = selectedTaskBusyAction !== null;
+  const hiddenSideUi = hiddenLiveSideRun ? sideChatUiState(hiddenLiveSideRun.status, true) : null;
+  const hiddenSideSendBusy = Boolean(selectedTask && selectedTaskBusyAction === "send-side-chat");
   const deliveryAccepting = selectedTaskBusyAction === "finish-task";
   const mainThreadBusyAction = selectedTaskBusyAction && SIDE_CHAT_BUSY_ACTIONS.has(selectedTaskBusyAction) ? null : selectedTaskBusyAction;
   const repliedPermissionIds = useMemo(() => new Set(
@@ -1452,12 +1508,17 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
-  const sendSideChatToMain = useCallback(async () => {
+  const sendSideChatToMain = useCallback(async (runId: string) => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || !sideChatRun) return;
+    if (!api || !selectedTask) return;
     const taskId = selectedTask.id;
-    const runId = sideChatRun.id;
-    const summaryEvent = [...selectedSideTimeline].reverse().find((item) => item.kind === "run"
+    const run = sideRuns.find((item) => item.id === runId && item.taskId === taskId);
+    if (!run) {
+      setNotice("That side chat is no longer available.");
+      return;
+    }
+    const summaryEvent = [...sideTimeline].reverse().find((item) => item.kind === "run"
+      && item.event.runId === runId
       && (item.event.kind === "side-chat-summary" || item.event.kind === "side-review-report"));
     const storedSummary = summaryEvent?.kind === "run"
       ? summaryEvent.event.kind === "side-chat-summary"
@@ -1466,14 +1527,19 @@ export function App(): ReactElement {
           ? summaryEvent.event.report.trim()
           : ""
       : "";
+    const drawerSelectionOpen = sideChatByTask[taskId] === runId;
     let optimisticMessageId: string | null = null;
     beginTaskAction(taskId, "send-side-chat");
-    setSideChatByTask((current) => ({ ...current, [taskId]: null }));
+    // A successful forward completes the side chat; close the drawer when the
+    // forwarded run is the one sitting in it.
+    if (drawerSelectionOpen) {
+      setSideChatByTask((current) => ({ ...current, [taskId]: null }));
+    }
     setSideChatTransfer({ taskId, phase: "summarizing" });
     try {
       await yieldForPaint();
       const summary = storedSummary || await api.finishSideChat(runId);
-      const message = `Side chat from ${sideChatRun.agent.name}:\n\n${summary}\n\nTreat this as advisory context and incorporate it where appropriate.`;
+      const message = sideChatForwardMessage(run.agent.name, summary);
       optimisticMessageId = `local-${++timelineIdRef.current}`;
       setTaskTimeline((current) => appendLocalMessage(current, taskId, message, optimisticMessageId!));
       setSideChatTransfer({ taskId, phase: "sending" });
@@ -1489,13 +1555,15 @@ export function App(): ReactElement {
         const failedMessageId = optimisticMessageId;
         setTaskTimeline((current) => current.filter((item) => item.id !== failedMessageId));
       }
-      setSideChatByTask((current) => ({ ...current, [taskId]: runId }));
+      if (drawerSelectionOpen) {
+        setSideChatByTask((current) => ({ ...current, [taskId]: runId }));
+      }
       setSideChatTransfer(null);
       setNotice(errorMessage(error));
     } finally {
       endTaskAction(taskId, "send-side-chat");
     }
-  }, [beginTaskAction, endTaskAction, selectedSideTimeline, selectedTask, sideChatRun]);
+  }, [beginTaskAction, endTaskAction, sideChatByTask, sideRuns, selectedTask, sideTimeline]);
 
   const retryRun = useCallback(async (runId: string) => {
     const api = window.ctxDesktop;
@@ -2144,6 +2212,8 @@ export function App(): ReactElement {
                 onStartSideChat={(agentId, message, runtimeTarget) => void startSideChat(agentId, message, runtimeTarget)}
                 onCreateHandoffTask={(agentId, note, runtimeTarget) => void createHandoffTask(agentId, note, runtimeTarget)}
                 onOpenSideChat={openSideChat}
+                sideChatSnippets={sideChatSnippets}
+                onSendSideChatToMain={(runId) => void sendSideChatToMain(runId)}
                 onOpenRun={(runId) => {
                   setAgentPanelOpen(false);
                   setFocusedAgentRunId(null);
@@ -2264,6 +2334,8 @@ export function App(): ReactElement {
               onQuestion={respondQuestion}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
+              sideChatForwards={sideChatForwards}
+              onOpenSideChatRun={openSideChat}
             />
           ) : memoryStage !== "idle" ? (
             <TaskThread
@@ -2295,6 +2367,8 @@ export function App(): ReactElement {
               onQuestion={() => undefined}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={() => undefined}
+              sideChatForwards={[]}
+              onOpenSideChatRun={() => undefined}
             />
           ) : (
             <ProjectHome
@@ -2347,20 +2421,32 @@ export function App(): ReactElement {
         ) : null}
 
         <div className="composer-dock">
-          {hiddenLiveSideRun ? (
-            <button
-              className="side-chat-reopen"
-              type="button"
-              aria-label={`Reopen side chat with ${hiddenLiveSideRun.agent.name}`}
-              onClick={() => openSideChat(hiddenLiveSideRun.id)}
-            >
-              <MessagesSquare size={15} />
-              <span>
-                <strong>Side chat with {hiddenLiveSideRun.agent.name} is still open</strong>
-                <small>The main Agent waits until you finish or send it.</small>
-              </span>
-              <span className="side-chat-reopen-action">Reopen</span>
-            </button>
+          {hiddenLiveSideRun && hiddenSideUi ? (
+            <div className="side-chat-reopen">
+              <button
+                className="side-chat-reopen-copy"
+                type="button"
+                aria-label={`Reopen side chat with ${hiddenLiveSideRun.agent.name}`}
+                onClick={() => openSideChat(hiddenLiveSideRun.id)}
+              >
+                <MessagesSquare size={15} />
+                <span>
+                  <strong>Side chat with {hiddenLiveSideRun.agent.name} is still open</strong>
+                  <small>The main Agent waits until you finish or send it.</small>
+                </span>
+              </button>
+              <div className="side-chat-reopen-actions">
+                {hiddenSideUi.canEnd ? (
+                  <button className="button-quiet is-danger" type="button" disabled={selectedTaskBusy} onClick={() => void stopRun(hiddenLiveSideRun.id)}>End chat</button>
+                ) : null}
+                {hiddenSideUi.canSendToMain ? (
+                  <button className="button-primary" type="button" disabled={selectedTaskBusy || hiddenSideSendBusy} onClick={() => void sendSideChatToMain(hiddenLiveSideRun.id)}>
+                    {hiddenSideSendBusy ? <LoaderCircle size={13} className="run-status-spin" /> : <ArrowRight size={13} />}
+                    Send to main
+                  </button>
+                ) : null}
+              </div>
+            </div>
           ) : null}
           <Composer
             projectName={activeProject?.name ?? null}
@@ -2452,7 +2538,7 @@ export function App(): ReactElement {
               setSideChatByTask((current) => ({ ...current, [selectedTask.id]: null }));
             }}
             onFollowup={sendSideChatMessage}
-            onSendToMain={() => void sendSideChatToMain()}
+            onSendToMain={() => { if (sideChatRun) void sendSideChatToMain(sideChatRun.id); }}
             onStop={() => void stopRun(sideChatRun.id)}
             onPermission={(event, reply) => void respondPermission(event, reply)}
             onQuestion={(event, answers, reject) => void respondQuestion(event, answers, reject)}
@@ -2650,6 +2736,9 @@ const TaskThread = memo(function TaskThread(props: {
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
+  /** Recorded side-chat summaries the user forwarded; drives the source marker on matching user messages. */
+  sideChatForwards: ReadonlyArray<{ runId: string; agentName: string; summary: string }>;
+  onOpenSideChatRun(runId: string): void;
 }): ReactElement {
   const currentQuestion = currentMemoryQuestion(props.memoryInterview);
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
@@ -2892,6 +2981,22 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     toolStackRunId = null;
   };
 
+  const renderSideSource = (text: string | null): ReactElement | null => {
+    const target = text ? sideChatForwardTarget(text, props.sideChatForwards) : null;
+    if (!target) return null;
+    return (
+      <button
+        type="button"
+        className="side-chat-source"
+        title={`Open the side chat with ${target.agentName}`}
+        onClick={() => props.onOpenSideChatRun(target.runId)}
+      >
+        <MessagesSquare size={11} />
+        {target.agentName} side chat · view
+      </button>
+    );
+  };
+
   for (const item of props.timeline) {
     if (item.kind === "local") {
       flushText();
@@ -2900,9 +3005,12 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         <div className="user-message-group" key={item.id}>
           {item.attachments?.length ? <MessageAttachmentList attachments={item.attachments} /> : null}
           {item.text ? (
-            <ThreadMessage role="user">
-              <p>{item.text}</p>
-            </ThreadMessage>
+            <>
+              <ThreadMessage role="user">
+                <p>{item.text}</p>
+              </ThreadMessage>
+              {renderSideSource(item.text)}
+            </>
           ) : null}
         </div>,
       );
@@ -2985,6 +3093,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
               <Check size={12} />Delivered to the Agent
             </small>
           </ThreadMessage>
+          {renderSideSource(event.message)}
         </div>,
       );
     }

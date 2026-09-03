@@ -14,6 +14,7 @@ const acceptanceCheckSource = readFileSync(path.join(rendererRoot, "components",
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
 const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
 const sideChatDrawerSource = readFileSync(path.join(rendererRoot, "components", "SideChatDrawer.tsx"), "utf8");
+const sideChatStateSource = readFileSync(path.join(rendererRoot, "side-chat-state.ts"), "utf8");
 const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
 const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
@@ -207,7 +208,8 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /hasLiveSideSession\(liveSessions, selectedTask\.id\)/);
   assert.match(appSource, /Finish or send the side chat before continuing with the main Agent/);
   assert.match(sideChatDrawerSource, /Shared summary/);
-  assert.match(sideChatDrawerSource, /The main Agent sees only the summary you send/);
+  assert.match(sideChatStateSource, /The main Agent sees only the summary you send/);
+  assert.match(sideChatDrawerSource, /sideChatFooterHint\(props\.run\.status, ui\.canResume\)/);
   assert.match(sideChatDrawerSource, /onFollowup/);
   assert.match(workflowRailSource, /agent\.id === props\.task\.ownerAgentId \? " \(responsible\)"/);
   assert.doesNotMatch(workflowRailSource, /agent\.id !== props\.task\.ownerAgentId\);/);
@@ -223,12 +225,12 @@ test("a closed live side chat can be reopened without digging through Agent cont
 
 test("side chat follow-ups appear immediately and can be queued while the Agent replies", () => {
   assert.match(appSource, /setSideTimeline\(\(current\) => appendLocalMessage\(current, taskId, message, localId\)\)/);
-  assert.match(sideChatDrawerSource, /LIVE_COMPOSE_STATUSES/);
+  assert.match(sideChatStateSource, /LIVE_COMPOSE_STATUSES/);
   assert.match(sideChatDrawerSource, /Queue a follow-up for/);
   assert.match(sideChatDrawerSource, /className="composer-submit"/);
   assert.match(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-lg\);/);
   assert.match(sideChatDrawerSource, /Queued until this reply finishes|className="side-chat-queued"/);
-  assert.match(sideChatDrawerSource, /status === "completed" \|\| \(canCompose && !working\)/);
+  assert.match(sideChatStateSource, /status === "completed" \|\| \(canCompose && !working\)/);
 });
 
 test("side chat launch and transfer keep the main conversation responsive", () => {
@@ -550,8 +552,9 @@ test("stop buttons follow live sessions instead of persisted idle or checking st
   assert.match(workflowRailSource, /selectedRunIsLive/);
   assert.match(workflowRailSource, /isAgentRunInProgress\(run\.status\)/);
   assert.match(workflowRailSource, /hasLiveSideSession\(props\.liveSessions, props\.task\.id\)/);
-  assert.match(sideChatDrawerSource, /LIVE_COMPOSE_STATUSES/);
-  assert.match(sideChatDrawerSource, /live && LIVE_COMPOSE_STATUSES\.has\(status\)/);
+  assert.match(sideChatStateSource, /LIVE_COMPOSE_STATUSES/);
+  assert.match(sideChatStateSource, /live && LIVE_COMPOSE_STATUSES\.has\(status\)/);
+  assert.match(sideChatDrawerSource, /sideChatFooterHint, sideChatUiState \} from "\.\.\/side-chat-state\.js"/);
   assert.doesNotMatch(
     workflowRailSource,
     /\["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"\]\.includes\(/,

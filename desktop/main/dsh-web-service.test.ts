@@ -249,7 +249,21 @@ test("DeepSeek Harness streams assistant chunks, maps tools, and resolves prompt
     client.emitMux({
       type: "session/event",
       sessionId,
-      event: { type: "tool/result", seq: 5, time: 5, data: { turn: 1, step: 1, message: { callId: "call-1" } } },
+      event: {
+        type: "tool/result",
+        seq: 5,
+        time: 5,
+        data: {
+          turn: 1,
+          step: 1,
+          message: {
+            id: "message-1",
+            role: "user",
+            source: { kind: "tool", callId: "call-1" },
+            content: [{ type: "tool-result", toolCallId: "call-1", content: [{ type: "text", text: "done" }], isError: false }],
+          },
+        },
+      },
     });
     client.emitMux({ type: "session/event", sessionId, event: { type: "turn/end", seq: 6, time: 6, data: { turn: 1, reason: { kind: "completed" } } } });
 

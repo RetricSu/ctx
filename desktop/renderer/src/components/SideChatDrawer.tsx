@@ -50,37 +50,9 @@ interface SideChatLaunchingDrawerProps {
   onClose(): void;
 }
 
-const LIVE_COMPOSE_STATUSES = new Set<AgentRunStatus>(["idle", "pending", "starting", "running"]);
-const LIVE_WORKING_STATUSES = new Set<AgentRunStatus>(["pending", "starting", "running", "needs_permission", "needs_input"]);
-const RESUME_STATUSES = new Set<AgentRunStatus>(["idle", "needs_attention", "stopped", "failed"]);
+import { sideChatFooterHint, sideChatUiState } from "../side-chat-state.js";
+export { sideChatFooterHint, sideChatUiState } from "../side-chat-state.js";
 
-export function sideChatUiState(status: AgentRunStatus, live: boolean): {
-  working: boolean;
-  canReply: boolean;
-  canResume: boolean;
-  canCompose: boolean;
-  canSendToMain: boolean;
-  canEnd: boolean;
-} {
-  const working = live && LIVE_WORKING_STATUSES.has(status);
-  const canReply = live && LIVE_COMPOSE_STATUSES.has(status);
-  const canResume = !live && RESUME_STATUSES.has(status);
-  const canCompose = canReply || canResume;
-  return {
-    working,
-    canReply,
-    canResume,
-    canCompose,
-    canSendToMain: status === "completed" || (canCompose && !working),
-    canEnd: working || canReply,
-  };
-}
-
-export function sideChatFooterHint(status: AgentRunStatus, canResume: boolean): string {
-  if (status === "stale") return "This chat inspected an older snapshot. Start a new side chat to continue.";
-  if (canResume) return "Session ended. Your next message resumes the chat against the current snapshot.";
-  return "Read-only. The main Agent sees only the summary you send.";
-}
 
 export function SideChatLaunchingDrawer(props: SideChatLaunchingDrawerProps): ReactElement {
   useCloseOnEscape(props.onClose);
