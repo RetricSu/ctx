@@ -133,6 +133,10 @@ select:disabled {
   transition: transform var(--duration-normal) var(--ease-out), visibility 0s var(--duration-normal);
 }
 
+.sidebar.is-collapsed .sidebar-titlebar {
+  -webkit-app-region: no-drag;
+}
+
 .sidebar-inner {
   display: flex;
   width: var(--sidebar-width, 258px);
@@ -143,6 +147,7 @@ select:disabled {
 }
 
 .sidebar-titlebar {
+  position: relative;
   display: flex;
   height: var(--titlebar-height);
   flex: 0 0 var(--titlebar-height);
@@ -150,10 +155,19 @@ select:disabled {
   -webkit-app-region: drag;
 }
 
+/* Electron only subtracts no-drag descendants. The overlay toggle is a sibling, so this slot punches a hole. */
+.sidebar-toggle-slot {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 112px;
+  -webkit-app-region: no-drag;
+}
+
 .sidebar-toggle {
   width: 28px;
   height: 28px;
   margin-left: 0;
+  -webkit-app-region: no-drag;
 }
 
 .sidebar-toggle .lucide {
