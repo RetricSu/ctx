@@ -24,8 +24,9 @@ import type {
 import { isRosterOwner } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 
-export const DESKTOP_STATE_SCHEMA_VERSION = 5;
+export const DESKTOP_STATE_SCHEMA_VERSION = 6;
 export const GENERALIST_AGENT_ID = "agent_generalist";
+const COLD_TASK_STATUSES = new Set(["accepted", "abandoned"]);
 
 export interface ProjectRecord {
   id: string;
@@ -41,8 +42,8 @@ export interface ProjectRecord {
   acceptCheckTimeoutMs?: number;
 }
 
-export interface DesktopStateV5 {
-  schemaVersion: 5;
+export interface DesktopStateV6 {
+  schemaVersion: 6;
   repos: Record<string, ProjectRecord>;
   tasks: Record<string, TaskRecord>;
   candidates: Record<string, CandidateRecord>;
@@ -58,8 +59,9 @@ export interface DesktopStateV5 {
   preferences: AgentPreferences;
 }
 
-/** @deprecated Use DesktopStateV5. Kept as an alias so existing service imports compile during the bump. */
-export type DesktopStateV4 = DesktopStateV5;
+/** @deprecated Use DesktopStateV6. Kept as an alias so existing service imports compile during the bump. */
+export type DesktopStateV5 = DesktopStateV6;
+export type DesktopStateV4 = DesktopStateV6;
 
 export interface DesktopStateStoreOptions {
   stateRoot: string;
@@ -76,6 +78,7 @@ export class DesktopStateStore {
   private readonly renameImpl: typeof rename;
   private readonly baselines = new WeakMap<object, DesktopStateV4>();
   private tail: Promise<void> = Promise.resolve();
+  private cached: DesktopStateV4 | null = null;
 
   constructor(options: DesktopStateStoreOptions) {
     this.stateRoot = options.stateRoot;
@@ -87,8 +90,9 @@ export class DesktopStateStore {
 
   read(): Promise<DesktopStateV4> {
     return this.serialized(async () => {
-      const { state, needsWrite } = await this.load();
-      if (needsWrite) await this.write(state);
+      const loaded = await this.load();
+      if (loaded.needsWrite) await this.write(loaded.state);
+      const state = this.requireCache();
       const snapshot = structuredClone(state);
       this.baselines.set(snapshot, structuredClone(state));
       return snapshot;
@@ -119,9 +123,27 @@ export class DesktopStateStore {
       const merged = mergeChangedFields(baseline, state, current) as DesktopStateV4;
       assertDesktopStateV4(merged);
       await this.write(merged);
-      replaceObjectContents(state as unknown as Record<string, unknown>, structuredClone(merged) as unknown as Record<string, unknown>);
-      this.baselines.set(state, structuredClone(merged));
+      const live = this.requireCache();
+      replaceObjectContents(state as unknown as Record<string, unknown>, structuredClone(live) as unknown as Record<string, unknown>);
+      this.baselines.set(state, structuredClone(live));
     });
+  }
+
+  async getDeliveryReview(taskId: string): Promise<DeliveryReview | null> {
+    return this.serialized(async () => {
+      const { state } = await this.load();
+      const hot = state.deliveryReviews[taskId];
+      const review = hot ? structuredClone(hot) : await this.readArchivedReview(taskId);
+      if (!review) return null;
+      review.diffText = await this.readTextSidecar(reviewDiffPath(this.stateRoot, taskId), review.diffText ?? "");
+      return review;
+    });
+  }
+
+  async hydrateHandoff(handoff: HandoffArtifact): Promise<HandoffArtifact> {
+    if (handoff.exactDiff) return structuredClone(handoff);
+    const exactDiff = await this.readTextSidecar(handoffDiffPath(this.stateRoot, handoff.id), "");
+    return { ...structuredClone(handoff), exactDiff };
   }
 
   private serialized<T>(operation: () => Promise<T>): Promise<T> {
@@ -130,21 +152,30 @@ export class DesktopStateStore {
     return result;
   }
 
+  private requireCache(): DesktopStateV4 {
+    if (!this.cached) throw new Error("Desktop state cache is missing.");
+    return this.cached;
+  }
+
   private async load(): Promise<{ state: DesktopStateV4; needsWrite: boolean }> {
+    if (this.cached) return { state: this.cached, needsWrite: false };
     await mkdir(this.stateRoot, { recursive: true });
     try {
       const raw = JSON.parse(await readFile(this.statePath, "utf8")) as unknown;
       if (isRecord(raw) && raw.schemaVersion === DESKTOP_STATE_SCHEMA_VERSION) {
         assertDesktopStateV4(raw);
-        return { state: structuredClone(raw), needsWrite: false };
+        this.cached = raw;
+        return { state: raw, needsWrite: needsExternalization(raw) };
       }
       const migrated = migrateDesktopState(raw, this.now().toISOString());
       assertDesktopStateV4(migrated);
+      this.cached = migrated;
       return { state: migrated, needsWrite: true };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       const state = emptyDesktopState(this.now().toISOString());
       assertDesktopStateV4(state);
+      this.cached = state;
       return { state, needsWrite: true };
     }
   }
@@ -153,15 +184,86 @@ export class DesktopStateStore {
     await mkdir(this.stateRoot, { recursive: true });
     const sorted = sortDesktopState(state);
     assertDesktopStateV4(sorted);
+    const persisted = await this.persistExternal(sorted);
+    assertDesktopStateV4(persisted);
     const temporary = `${this.statePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
     try {
-      await this.writeFileImpl(temporary, `${JSON.stringify(sorted, null, 2)}\n`, "utf8");
+      await this.writeFileImpl(temporary, `${JSON.stringify(persisted, null, 2)}\n`, "utf8");
       await this.renameImpl(temporary, this.statePath);
+      this.cached = persisted;
+    } catch (error) {
+      this.cached = null;
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async persistExternal(state: DesktopStateV4): Promise<DesktopStateV4> {
+    const deliveryReviews: Record<string, DeliveryReview> = {};
+    for (const [taskId, review] of Object.entries(state.deliveryReviews)) {
+      if (review.diffText) await this.atomicWriteText(reviewDiffPath(this.stateRoot, taskId), review.diffText);
+      const stripped: DeliveryReview = review.diffText ? { ...review, diffText: "" } : review;
+      const task = state.tasks[taskId];
+      if (task && COLD_TASK_STATUSES.has(task.status)) {
+        await this.atomicWriteText(reviewArchivePath(this.stateRoot, taskId), `${JSON.stringify(stripped)}\n`);
+        continue;
+      }
+      deliveryReviews[taskId] = stripped;
+    }
+    const handoffs: Record<string, HandoffArtifact> = {};
+    for (const [id, handoff] of Object.entries(state.handoffs)) {
+      if (handoff.exactDiff) await this.atomicWriteText(handoffDiffPath(this.stateRoot, id), handoff.exactDiff);
+      handoffs[id] = handoff.exactDiff ? { ...handoff, exactDiff: "" } : handoff;
+    }
+    return { ...state, schemaVersion: DESKTOP_STATE_SCHEMA_VERSION, deliveryReviews, handoffs };
+  }
+
+  private async atomicWriteText(filePath: string, contents: string): Promise<void> {
+    await mkdir(path.dirname(filePath), { recursive: true });
+    const temporary = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    try {
+      await this.writeFileImpl(temporary, contents, "utf8");
+      await this.renameImpl(temporary, filePath);
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => undefined);
       throw error;
     }
   }
+
+  private async readArchivedReview(taskId: string): Promise<DeliveryReview | null> {
+    try {
+      const raw = JSON.parse(await readFile(reviewArchivePath(this.stateRoot, taskId), "utf8")) as unknown;
+      if (!isRecord(raw) || raw.taskId !== taskId) return null;
+      return structuredClone(raw) as unknown as DeliveryReview;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
+  private async readTextSidecar(filePath: string, fallback: string): Promise<string> {
+    try {
+      return await readFile(filePath, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return fallback;
+      throw error;
+    }
+  }
+}
+
+export function reviewDiffPath(stateRoot: string, taskId: string): string {
+  assertSafeId(taskId, "Task id");
+  return path.join(stateRoot, "reviews", taskId, "diff.txt");
+}
+
+export function reviewArchivePath(stateRoot: string, taskId: string): string {
+  assertSafeId(taskId, "Task id");
+  return path.join(stateRoot, "reviews", "archive", `${taskId}.json`);
+}
+
+export function handoffDiffPath(stateRoot: string, handoffId: string): string {
+  assertSafeId(handoffId, "Handoff id");
+  return path.join(stateRoot, "handoffs", handoffId, "exact-diff.txt");
 }
 
 export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
@@ -257,9 +359,10 @@ export function emptyDesktopState(now: string): DesktopStateV4 {
 }
 
 export function migrateDesktopState(value: unknown, now: string): DesktopStateV4 {
-  if (isRecord(value) && value.schemaVersion === 4) return migrateDesktopStateV4(value);
-  if (isRecord(value) && value.schemaVersion === 3) return migrateDesktopStateV4(migrateDesktopStateV3(value));
-  if (isRecord(value) && value.schemaVersion === 2) return migrateDesktopStateV4(migrateDesktopStateV2(value, now));
+  if (isRecord(value) && value.schemaVersion === 5) return migrateDesktopStateV5(value);
+  if (isRecord(value) && value.schemaVersion === 4) return migrateDesktopStateV5(migrateDesktopStateV4(value));
+  if (isRecord(value) && value.schemaVersion === 3) return migrateDesktopStateV5(migrateDesktopStateV4(migrateDesktopStateV3(value)));
+  if (isRecord(value) && value.schemaVersion === 2) return migrateDesktopStateV5(migrateDesktopStateV4(migrateDesktopStateV2(value, now)));
   if (!isRecord(value) || value.schemaVersion !== 1) {
     throw new Error("Invalid desktop state.");
   }
@@ -307,7 +410,7 @@ export function migrateDesktopState(value: unknown, now: string): DesktopStateV4
     handoffs: {},
     preferences: { defaultAgentId: GENERALIST_AGENT_ID },
   } as unknown as Record<string, unknown>;
-  return migrateDesktopStateV4(migrateDesktopStateV3(upgradeDesktopStateV2ToV3(migrated)));
+  return migrateDesktopStateV5(migrateDesktopStateV4(migrateDesktopStateV3(upgradeDesktopStateV2ToV3(migrated))));
 }
 
 export function migrateDesktopStateV2(value: Record<string, unknown>, now: string): Record<string, unknown> {
@@ -357,7 +460,7 @@ function migrateDesktopStateV3(value: Record<string, unknown>): Record<string, u
   return cloned;
 }
 
-function migrateDesktopStateV4(value: Record<string, unknown>): DesktopStateV4 {
+function migrateDesktopStateV4(value: Record<string, unknown>): Record<string, unknown> {
   const cloned = structuredClone(value);
   const preferences = isRecord(cloned.preferences) ? { ...cloned.preferences } : {};
   const defaultAgentId = typeof preferences.defaultAgentId === "string" ? preferences.defaultAgentId : GENERALIST_AGENT_ID;
@@ -375,6 +478,12 @@ function migrateDesktopStateV4(value: Record<string, unknown>): DesktopStateV4 {
     if (task.squadSnapshot === undefined) task.squadSnapshot = null;
   }
   cloned.tasks = tasks;
+  cloned.schemaVersion = 5;
+  return cloned;
+}
+
+function migrateDesktopStateV5(value: Record<string, unknown>): DesktopStateV4 {
+  const cloned = structuredClone(value);
   cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
   return cloned as unknown as DesktopStateV4;
 }
@@ -654,6 +763,19 @@ function recordOrEmpty(value: unknown): Record<string, unknown> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function assertSafeId(id: string, label: string): void {
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error(`${label} has an invalid format.`);
+}
+
+function needsExternalization(state: DesktopStateV4): boolean {
+  for (const [taskId, review] of Object.entries(state.deliveryReviews)) {
+    if (review.diffText) return true;
+    const task = state.tasks[taskId];
+    if (task && COLD_TASK_STATUSES.has(task.status)) return true;
+  }
+  return Object.values(state.handoffs).some((handoff) => Boolean(handoff.exactDiff));
 }
 
 function mergeChangedFields(base: unknown, next: unknown, current: unknown): unknown {

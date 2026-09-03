@@ -94,9 +94,10 @@ export class WorkflowService {
 
   async latestHandoff(taskId: string, toAgentId?: string): Promise<HandoffArtifact | null> {
     const state = await this.store.read();
-    return Object.values(state.handoffs)
+    const found = Object.values(state.handoffs)
       .filter((handoff) => handoff.taskId === taskId && (!toAgentId || handoff.toAgentId === toAgentId))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))[0] ?? null;
+    return found ? this.store.hydrateHandoff(found) : null;
   }
 
   async createAgentRun(input: CreateAgentRunInput): Promise<AgentRun> {

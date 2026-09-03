@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { DesktopStateStore, GENERALIST_AGENT_ID } from "./desktop-state-store.js";
+import { rename } from "node:fs/promises";
+import {
+  DesktopStateStore,
+  GENERALIST_AGENT_ID,
+  handoffDiffPath,
+  reviewArchivePath,
+  reviewDiffPath,
+} from "./desktop-state-store.js";
 
 const NOW = "2026-08-26T08:00:00.000Z";
 
-test("DesktopStateStore migrates schema v1 to v5 once without losing records", async () => {
+test("DesktopStateStore migrates schema v1 to v6 once without losing records", async () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-migration-"));
   const statePath = path.join(stateRoot, "desktop-state.json");
   writeFileSync(statePath, JSON.stringify({
@@ -43,7 +50,7 @@ test("DesktopStateStore migrates schema v1 to v5 once without losing records", a
   const second = await store.read();
   const persisted = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
 
-  assert.equal(first.schemaVersion, 5);
+  assert.equal(first.schemaVersion, 6);
   assert.deepEqual(first.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
   assert.deepEqual(first.agentSquads, {});
   assert.deepEqual(first.squadAssignments, {});
@@ -62,7 +69,7 @@ test("DesktopStateStore migrates schema v1 to v5 once without losing records", a
   assert.equal((first.repos.repo_one as unknown as { custom: string }).custom, "preserved");
   assert.equal(Object.keys(first.agents).length, 4);
   assert.deepEqual(second.agents, first.agents);
-  assert.equal(persisted.schemaVersion, 5);
+  assert.equal(persisted.schemaVersion, 6);
   assert.equal("workflows" in persisted, false);
 });
 
@@ -79,7 +86,7 @@ test("DesktopStateStore migrates schema v3 by dropping playbook fields", async (
   })}\n`);
   const next = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
   const migrated = await next.read();
-  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.schemaVersion, 6);
   assert.deepEqual(migrated.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
   assert.deepEqual(migrated.agentSquads, {});
   assert.equal("workflows" in migrated, false);
@@ -101,7 +108,7 @@ test("DesktopStateStore migrates schema v4 by adding empty squads and defaultOwn
   writeFileSync(path.join(stateRoot, "desktop-state.json"), `${JSON.stringify(v4)}\n`);
   const next = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
   const migrated = await next.read();
-  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.schemaVersion, 6);
   assert.deepEqual(migrated.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
   assert.equal(Object.keys(migrated.agentSquads).length, 0);
   assert.equal(Object.keys(migrated.squadAssignments).length, 0);
@@ -142,3 +149,158 @@ test("DesktopStateStore keeps the previous valid file when an atomic rename fail
   await assert.rejects(() => failing.update((state) => { state.agents.agent_builder = { ...state.agents.agent_builder!, description: "lost" }; }), /rename failure/);
   assert.equal(readFileSync(path.join(stateRoot, "desktop-state.json"), "utf8"), before);
 });
+
+test("DesktopStateStore serves later reads from cache and invalidates after a failed write", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-cache-"));
+  const statePath = path.join(stateRoot, "desktop-state.json");
+  let fail = false;
+  const store = new DesktopStateStore({
+    stateRoot,
+    now: () => new Date(NOW),
+    rename: async (from, to) => {
+      if (fail) throw new Error("simulated rename failure");
+      return rename(from, to);
+    },
+  });
+  await store.update((state) => { state.agents.agent_builder = { ...state.agents.agent_builder!, description: "stable" }; });
+  const valid = readFileSync(statePath, "utf8");
+
+  writeFileSync(statePath, "not-json");
+  const cached = await store.read();
+  assert.equal(cached.agents.agent_builder?.description, "stable");
+  writeFileSync(statePath, valid);
+
+  fail = true;
+  await assert.rejects(() => store.update((state) => { state.agents.agent_builder = { ...state.agents.agent_builder!, description: "lost" }; }), /rename failure/);
+  const onDisk = JSON.parse(readFileSync(statePath, "utf8")) as { agents: { agent_builder: { description: string } } };
+  onDisk.agents.agent_builder.description = "from-disk";
+  writeFileSync(statePath, `${JSON.stringify(onDisk)}\n`);
+  fail = false;
+  const reloaded = await store.read();
+  assert.equal(reloaded.agents.agent_builder?.description, "from-disk");
+});
+
+test("DesktopStateStore externalizes diffs, archives cold reviews, and lazy-loads them", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-blobs-"));
+  const statePath = path.join(stateRoot, "desktop-state.json");
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const seeded = await store.read();
+  const hotDiff = "diff --git a/hot.ts b/hot.ts\n+hot\n";
+  const coldDiff = "diff --git a/README.md b/README.md\n+hello\n";
+  const exactDiff = "diff --git a/foo.ts b/foo.ts\n+export const n = 1;\n";
+  writeFileSync(statePath, `${JSON.stringify({
+    ...seeded,
+    schemaVersion: 5,
+    tasks: {
+      task_hot: sampleTask("task_hot", "delivery_review"),
+      task_cold: sampleTask("task_cold", "accepted"),
+    },
+    deliveryReviews: {
+      task_hot: sampleReview("task_hot", hotDiff),
+      task_cold: sampleReview("task_cold", coldDiff),
+    },
+    handoffs: {
+      handoff_1: sampleHandoff("handoff_1", "task_hot", exactDiff),
+    },
+  })}\n`);
+
+  const next = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const migrated = await next.read();
+  const persisted = JSON.parse(readFileSync(statePath, "utf8")) as {
+    schemaVersion: number;
+    deliveryReviews: Record<string, { diffText: string }>;
+    handoffs: Record<string, { exactDiff: string }>;
+  };
+
+  assert.equal(migrated.schemaVersion, 6);
+  assert.equal(migrated.deliveryReviews.task_hot?.diffText, "");
+  assert.equal(migrated.deliveryReviews.task_cold, undefined);
+  assert.equal(migrated.handoffs.handoff_1?.exactDiff, "");
+  assert.equal(persisted.schemaVersion, 6);
+  assert.equal(persisted.deliveryReviews.task_hot?.diffText, "");
+  assert.equal("task_cold" in persisted.deliveryReviews, false);
+  assert.equal(persisted.handoffs.handoff_1?.exactDiff, "");
+  assert.equal(readFileSync(reviewDiffPath(stateRoot, "task_hot"), "utf8"), hotDiff);
+  assert.equal(readFileSync(reviewDiffPath(stateRoot, "task_cold"), "utf8"), coldDiff);
+  assert.equal(existsSync(reviewArchivePath(stateRoot, "task_cold")), true);
+  assert.equal(existsSync(reviewArchivePath(stateRoot, "task_hot")), false);
+  assert.equal(readFileSync(handoffDiffPath(stateRoot, "handoff_1"), "utf8"), exactDiff);
+
+  const hotReview = await next.getDeliveryReview("task_hot");
+  const coldReview = await next.getDeliveryReview("task_cold");
+  const hydrated = await next.hydrateHandoff(migrated.handoffs.handoff_1!);
+  assert.equal(hotReview?.diffText, hotDiff);
+  assert.equal(coldReview?.diffText, coldDiff);
+  assert.equal(coldReview?.id, "review_task_cold");
+  assert.match(hydrated.exactDiff, /foo\.ts/);
+});
+
+function sampleTask(id: string, status: "delivery_review" | "accepted") {
+  return {
+    id,
+    repoId: "repo_one",
+    title: id,
+    checkCommand: "",
+    runtimeSelection: { mode: "inherit", target: null },
+    ownerAgentId: GENERALIST_AGENT_ID,
+    owner: { type: "agent", id: GENERALIST_AGENT_ID },
+    agentSnapshot: null,
+    squadSnapshot: null,
+    handedOffToTaskId: null,
+    handedOffFromTaskId: null,
+    status,
+    ctxInit: "not_needed",
+    branchName: `ctx/${id}`,
+    baseHead: "abc",
+    worktreePath: "/tmp/worktree",
+    createdAt: NOW,
+    updatedAt: NOW,
+    issue: null,
+  };
+}
+
+function sampleReview(taskId: string, diffText: string) {
+  return {
+    id: `review_${taskId}`,
+    taskId,
+    baseHead: "abc",
+    worktreePath: "/tmp/worktree",
+    check: { command: "", ran: false, exitCode: 0, timedOut: false, stdout: "", stderr: "", startedAt: NOW, endedAt: NOW },
+    changedFiles: [],
+    diffStat: "1 file",
+    diffText,
+    impacts: [],
+    ctxDiagnostics: [],
+    worktreeFingerprint: "fp",
+    snapshotStable: true,
+    resolutions: [],
+    provisionalDecision: null,
+    canAccept: true,
+    acceptBlockers: [],
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+}
+
+function sampleHandoff(id: string, taskId: string, exactDiff: string) {
+  return {
+    id,
+    taskId,
+    fromRunId: null,
+    toAgentId: GENERALIST_AGENT_ID,
+    goal: "Go",
+    successCriteria: [],
+    summaryDocument: null,
+    baseHead: "abc",
+    repositoryHead: null,
+    worktreeFingerprint: "fp",
+    ctxBriefingHash: "hash",
+    changedFiles: [],
+    checkResultIds: [],
+    impactedClaimIds: [],
+    findings: [],
+    unresolved: [],
+    exactDiff,
+    createdAt: NOW,
+  };
+}

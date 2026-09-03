@@ -1009,7 +1009,7 @@ export class ProjectService {
   async getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null> {
     const state = await this.loadState();
     if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
-    return structuredClone(state.deliveryReviews[taskId] ?? null);
+    return this.store.getDeliveryReview(taskId);
   }
 
   async getWorktreeFingerprint(taskId: string): Promise<string> {
@@ -1174,7 +1174,7 @@ export class ProjectService {
     };
     state.deliveryReviews[taskId] = updated;
     await this.saveState(state);
-    return updated;
+    return (await this.store.getDeliveryReview(taskId)) ?? updated;
   }
 
   async verifyImpactedClaim(taskId: string, claimId: string): Promise<DeliveryReview> {
@@ -1218,7 +1218,7 @@ export class ProjectService {
       };
     }
     await this.saveState(latest);
-    return updated;
+    return (await this.store.getDeliveryReview(taskId)) ?? updated;
   }
 
   async acceptDelivery(
@@ -1228,11 +1228,11 @@ export class ProjectService {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    const review = state.deliveryReviews[taskId];
-    if (!review) throw new Error("Run delivery review before accepting delivery.");
     if (task.status !== "delivery_review") {
       throw new Error(`Task must be in delivery_review before accepting delivery; found ${task.status}.`);
     }
+    const review = state.deliveryReviews[taskId];
+    if (!review) throw new Error("Run delivery review before accepting delivery.");
     const currentFingerprint = await computeWorktreeFingerprint(task.worktreePath, task.baseHead);
     const fingerprintBlocker = currentFingerprint === review.worktreeFingerprint
       ? []
