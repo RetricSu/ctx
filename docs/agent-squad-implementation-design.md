@@ -1,6 +1,6 @@
 # Personal Agent Squad Implementation Design
 
-- Status: S0–S1 implemented; S2 parallel read-only members in one chat (accordion cards, serial writers) implemented; not accepted ctx context
+- Status: S0–S1 implemented; S2 parallel read-only members in one chat (accordion cards, serial writers) implemented; `create_squad` agent tool (same fields as human Create Squad) implemented; not accepted ctx context
 - Date: 2026-09-03
 - Depends on: [`agent-team-product-principles.md`](agent-team-product-principles.md),
   [`agent-team-implementation-design.md`](agent-team-implementation-design.md)
@@ -120,6 +120,10 @@ Running Agent (main lane)
   → create_agent tool (same fields as the form)
   → AgentService.createAgent
   → adds to roster; does not start a run; does not change the default
+
+  → create_squad tool (same fields as CreateSquadInput / New Squad form)
+  → AgentService.createSquad
+  → adds to roster; does not start a run; does not change the default owner
 ```
 
 IPC: `listAgents`, `createAgent`, `updateAgent`, `archiveAgent`,
@@ -266,8 +270,10 @@ they select an Agent.
   system/human responsibilities. A squad cannot grant itself those powers.
 
 Non-goals for the first two milestones: parallel member writes, nested squads,
-playbook DAGs, marketplaces, cross-device sync, automatic leader election,
-agent-authored squads.
+playbook DAGs, marketplaces, cross-device sync, automatic leader election.
+Agent-authored squads are allowed via `create_squad` (same fields as human
+Create Squad; composition of existing Agents only; no nested squads, no
+default-owner change).
 
 ## 5. Domain model
 
@@ -513,9 +519,11 @@ UI:
 - Run History: Agent runs / Side chats / **Assignments** (member runs).
   Do not revive the workflow rail.
 
-`create_squad` is **not** an Agent tool in S0–S1. Composing a squad is a
-human roster decision. `create_agent` already adds individuals to the pool;
-the leader must not spawn nested teams.
+`create_squad` is an Agent tool on the main lane, with the same fields as
+`CreateSquadInput` / the Agent Manager New Squad form: `name`, `description`,
+`icon`, `color`, `leaderAgentId`, and `memberAgentIds`. It adds a squad to the
+roster; it does not start a run, change the default owner, or nest squads.
+Members remain Agent ids. `create_agent` still adds individuals to the pool.
 
 ## 9. Prompt construction
 
@@ -603,7 +611,7 @@ Stop and ask before:
 
 - allowing a squad to be the delivery authority (it must not);
 - auto-electing a new leader;
-- letting Agents create or edit squads via a tool;
+- letting Agents edit or archive squads via a tool;
 - putting project facts into squad-level continuity;
 - reintroducing playbook DAGs under the name "squad protocol";
 - allowing two writers on the same worktree;

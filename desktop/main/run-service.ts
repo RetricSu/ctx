@@ -15,7 +15,7 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { assignSquadMemberTool, createAgentTool, renameTaskTool, showImageTool, type AssignSquadMemberInput, type ShowImageInput } from "./agent-tool-commands.js";
+import { assignSquadMemberTool, createAgentTool, createSquadTool, renameTaskTool, showImageTool, type AssignSquadMemberInput, type ShowImageInput } from "./agent-tool-commands.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -42,6 +42,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeTarget,
   ResumeSideChatInput,
+  SquadEditableFields,
   StartSideChatInput,
   TaskConversationOutboxMessage,
   TaskConversationState,
@@ -2049,6 +2050,7 @@ ${message}`;
       renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
+      createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
     ], context);
     if (tools.length === 0) return;
@@ -2076,6 +2078,12 @@ ${message}`;
     this.activeForTool(context);
     const created = await this.agentService.createAgent(input);
     return `Created Agent ${created.name} (${created.id}).`;
+  }
+
+  private async executeCreateSquad(context: ToolContext, input: SquadEditableFields): Promise<string> {
+    this.activeForTool(context);
+    const created = await this.agentService.createSquad(input);
+    return `Created Squad ${created.name} (${created.id}).`;
   }
 
   private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {

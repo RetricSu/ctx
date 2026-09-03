@@ -4,6 +4,7 @@ import type {
   AgentWorkspaceMode,
   RuntimeId,
   RuntimeTarget,
+  SquadEditableFields,
   TaskAccessMode,
 } from "../shared/ipc.js";
 import type { ToolContext, ToolDefinition } from "./agent-tools.js";
@@ -16,6 +17,9 @@ export const SHOW_IMAGE_DESCRIPTION = "Show an image file inline in this ctx tas
 
 export const CREATE_AGENT_NAME = "create_agent";
 export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form, including optional runtime/profile/provider/model/reasoning defaults. Adds it to the Agent team; does not start a run or change the default Agent.";
+
+export const CREATE_SQUAD_NAME = "create_squad";
+export const CREATE_SQUAD_DESCRIPTION = "Create a personal Agent squad. Same fields as the Agent Manager New Squad form: name, description, icon, color, leaderAgentId, and memberAgentIds. Adds it to the roster; does not start a run or change the default owner. Members must be existing Agent ids and include the leader.";
 
 export const ASSIGN_SQUAD_MEMBER_NAME = "assign_squad_member";
 export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this.";
@@ -39,6 +43,7 @@ const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
  * - RenameTask — low risk, main lane, auto-approved, repeats allowed
  * - ShowImage — low risk, main lane, auto-approved, worktree images only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
+ * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
  *
  * Next (not registered until product semantics are decided):
@@ -235,6 +240,66 @@ function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | 
   };
 }
 
+export function createSquadTool(
+  execute: (input: SquadEditableFields, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: CREATE_SQUAD_NAME,
+    description: CREATE_SQUAD_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        name: { type: "string", description: "Squad name, max 80 chars." },
+        description: { type: "string", description: "Short description, max 600 chars." },
+        icon: { type: "string", enum: AGENT_ICONS, description: "Roster icon name." },
+        color: { type: "string", description: "Six-digit hex color, for example #27856f." },
+        leaderAgentId: { type: "string", description: "Leader Agent id. Must also appear in memberAgentIds." },
+        memberAgentIds: { type: "string", description: "Existing Agent ids, including the leader. Newline-separated. At least two." },
+      },
+      required: ["name", "leaderAgentId", "memberAgentIds"],
+    },
+    policy: {
+      lanes: ["main"],
+      modes: ["implementation", "review", "test"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseCreateSquadInput,
+    execute: (input, context) => execute(input as SquadEditableFields, context),
+    pi: {
+      label: "Create Squad",
+      promptSnippet: "Create a personal Agent squad in the team roster",
+      promptGuidelines: [
+        "Use create_squad to compose existing Agents into a squad, same as the Agent Manager New Squad form. name, description, icon, color, leaderAgentId, and memberAgentIds match the human Create Squad interface. memberAgentIds is newline-separated and must include the leader. It does not start a run or change the default owner.",
+      ],
+    },
+  };
+}
+
+export function parseCreateSquadInput(input: unknown): SquadEditableFields {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.name !== "string") throw new Error("name required");
+  if (typeof record.leaderAgentId !== "string" || !record.leaderAgentId.trim()) {
+    throw new Error("leaderAgentId required");
+  }
+  if (record.description !== undefined && typeof record.description !== "string") {
+    throw new Error("description must be text");
+  }
+  if (record.icon !== undefined && typeof record.icon !== "string") throw new Error("icon must be text");
+  if (record.color !== undefined && typeof record.color !== "string") throw new Error("color must be text");
+  return {
+    name: record.name,
+    description: typeof record.description === "string" ? record.description : "",
+    icon: typeof record.icon === "string" ? record.icon : "sparkles",
+    color: typeof record.color === "string" ? record.color : "#27856f",
+    leaderAgentId: record.leaderAgentId.trim(),
+    memberAgentIds: parseMemberAgentIds(record.memberAgentIds),
+  };
+}
+
 export function assignSquadMemberTool(
   execute: (input: AssignSquadMemberInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
@@ -279,6 +344,20 @@ export function parseAssignSquadMemberInput(input: unknown): AssignSquadMemberIn
   if (goal.length > 2000) throw new Error("goal exceeds 2000 characters");
   const successCriteria = parseSuccessCriteria(record.successCriteria);
   return { agentId: record.agentId.trim(), goal, successCriteria };
+}
+
+function parseMemberAgentIds(value: unknown): string[] {
+  if (value === undefined || value === null || value === "") throw new Error("memberAgentIds required");
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (typeof item !== "string" || !item.trim()) throw new Error("memberAgentIds must be Agent ids");
+      return item.trim();
+    });
+  }
+  if (typeof value !== "string") throw new Error("memberAgentIds must be Agent ids");
+  const ids = value.split(/[\n,]/).map((item) => item.trim()).filter(Boolean);
+  if (ids.length === 0) throw new Error("memberAgentIds required");
+  return ids;
 }
 
 function parseSuccessCriteria(value: unknown): string[] {

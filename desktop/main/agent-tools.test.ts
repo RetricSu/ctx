@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
-import { createAgentTool, CREATE_AGENT_NAME, parseCreateAgentInput, parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME } from "./agent-tool-commands.js";
+import { createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, parseCreateAgentInput, parseCreateSquadInput, parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME } from "./agent-tool-commands.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -50,6 +50,15 @@ test("selectTools hides create_agent from side chats and candidate mode", () => 
   const tool = createAgentTool(async (input) => input.name);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_AGENT_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
+  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
+});
+
+test("selectTools hides create_squad from side chats and candidate mode", () => {
+  const tool = createSquadTool(async (input) => input.name);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_SQUAD_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
   assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
@@ -178,6 +187,52 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
     runtimeId: "pi",
     reasoningEffort: 3,
   }), /reasoningEffort must be text/);
+});
+
+test("parseCreateSquadInput requires name, leader, and members", () => {
+  assert.deepEqual(parseCreateSquadInput({
+    name: "Delivery",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: "agent_generalist\nagent_reviewer",
+  }), {
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  assert.deepEqual(parseCreateSquadInput({
+    name: "Delivery",
+    description: "Ship with review",
+    icon: "hammer",
+    color: "#123456",
+    leaderAgentId: "agent_reviewer",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  }), {
+    name: "Delivery",
+    description: "Ship with review",
+    icon: "hammer",
+    color: "#123456",
+    leaderAgentId: "agent_reviewer",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  assert.deepEqual(parseCreateSquadInput({
+    name: "Delivery",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: "agent_generalist, agent_reviewer",
+  }).memberAgentIds, ["agent_generalist", "agent_reviewer"]);
+  assert.throws(() => parseCreateSquadInput({}), /name required/);
+  assert.throws(() => parseCreateSquadInput({ name: "Delivery" }), /leaderAgentId required/);
+  assert.throws(() => parseCreateSquadInput({
+    name: "Delivery",
+    leaderAgentId: "agent_generalist",
+  }), /memberAgentIds required/);
+  assert.throws(() => parseCreateSquadInput({
+    name: "Delivery",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", 3],
+  }), /memberAgentIds must be Agent ids/);
 });
 
 test("parseRenameTaskInput requires a string title", () => {
