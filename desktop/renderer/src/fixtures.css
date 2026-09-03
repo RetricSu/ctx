@@ -317,6 +317,10 @@ body {
   padding-inline: 16px;
 }
 
+.composer-owner-menu-fixture {
+  padding-top: 380px;
+}
+
 /* The sidebar sizes to the app window; give the fixture frame the real
    sidebar width and a fixed height so the agent dock popover has room. */
 .fixture-frame-sidebar {

@@ -290,13 +290,21 @@ export function Composer(props: ComposerProps): ReactElement {
                 ))}
               </div>
             </details>
-            <details className={`agent-picker${props.agentDisabled ? " is-disabled" : ""}`} ref={agentMenuRef}>
+            <details
+              className={`agent-picker${props.agentDisabled ? " is-disabled" : ""}`}
+              ref={agentMenuRef}
+              onToggle={(event) => {
+                if (!event.currentTarget.open) return;
+                event.currentTarget.querySelector<HTMLElement>("button.is-selected")?.scrollIntoView({ block: "nearest" });
+              }}
+            >
               <summary aria-label="Responsible Agent" onClick={(event) => { if (props.agentDisabled) event.preventDefault(); }}>
                 <span className="agent-picker-dot" style={{ background: selectedOwnerColor }} />
                 <span>{selectedOwnerName}</span>
                 <ChevronDown size={14} />
               </summary>
               <div className="agent-picker-menu" role="menu" aria-label="Choose the Agent or squad for this new task">
+                <div className="agent-picker-menu-scroller">
                 <div className="access-menu-heading">Responsible Agent</div>
                 {props.agents.filter((agent) => agent.status === "active").map((agent) => {
                   const AgentGlyph = agentGlyph(agent.icon);
@@ -336,11 +344,13 @@ export function Composer(props: ComposerProps): ReactElement {
                   </button>
                   );
                 })}
+                </div>
               </div>
             </details>
           </div>
 
           <div className="composer-toolbar-right">
+            {selectedOwner?.type === "squad" ? null : (
             <RuntimeTargetPicker
               runtimeInventory={props.runtimeInventory}
               runtimeTarget={props.runtimeTarget}
@@ -355,6 +365,7 @@ export function Composer(props: ComposerProps): ReactElement {
               switchHint={props.runtimeSwitchHint ?? null}
               onChange={props.onRuntimeTargetChange}
             />
+            )}
             {props.voiceStatus === "recording" ? (
               <span className="voice-elapsed" aria-hidden="true">{formatDuration(props.voiceElapsedSeconds)}</span>
             ) : null}

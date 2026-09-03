@@ -721,6 +721,17 @@ test("runtime target remains project-scoped and runtime, profile, model stay swi
   assert.match(appStyles, /\.agent-control-panel \.runtime-picker \.runtime-menu \{[^}]*top: calc\(100% \+ 10px\);[^}]*bottom: auto;[^}]*z-index: 80;/);
 });
 
+test("composer owner menu scrolls a long roster and hides runtime switching for squads", () => {
+  assert.match(appStyles, /\.agent-picker-menu-scroller \{[^}]*max-height: min\(340px, calc\(100vh - 180px\)\);[^}]*overflow-y: auto;/);
+  assert.match(composerSource, /agent-picker-menu-scroller/);
+  assert.match(composerSource, /scrollIntoView\(\{ block: "nearest" \}\)/);
+  assert.match(composerSource, /selectedOwner\?\.type === "squad" \? null : \(/);
+  assert.match(appSource, /if \(owner\?\.type === "squad"\) return;/);
+  assert.match(appSource, /newTaskRuntimeOverride && draftOwner\?\.type !== "squad"/);
+  assert.match(appSource, /newTaskRuntimeOverride && composerOwner\?\.type !== "squad"/);
+  assert.match(appSource, /if \(!selectedTask && newTaskRuntimeOverride\)/);
+});
+
 test("project context opens as a titlebar card with list-first claim management", () => {
   assert.match(appSource, /<ContextWorkspace/);
   assert.match(appSource, /setContextPanelOpen\(true\)/);
