@@ -73,6 +73,7 @@ select:disabled {
 
 .desktop-shell {
   --titlebar-height: 42px;
+  --sidebar-toggle-slot-width: 112px;
   position: relative;
   display: grid;
   grid-template-columns: 258px minmax(0, 1fr);
@@ -156,18 +157,24 @@ select:disabled {
 }
 
 /* Electron only subtracts no-drag descendants. The overlay toggle is a sibling, so this slot punches a hole. */
-.sidebar-toggle-slot {
+.sidebar-titlebar > .sidebar-toggle-slot,
+.main-titlebar > .sidebar-toggle-slot {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 112px;
+  width: var(--sidebar-toggle-slot-width);
   -webkit-app-region: no-drag;
+}
+
+@media (min-width: 801px) {
+  .desktop-shell:not(.sidebar-hidden) .main-titlebar > .sidebar-toggle-slot {
+    width: 0;
+  }
 }
 
 .sidebar-toggle {
   width: 28px;
   height: 28px;
   margin-left: 0;
-  -webkit-app-region: no-drag;
 }
 
 .sidebar-toggle .lucide {
@@ -1402,7 +1409,7 @@ button.project-row {
 }
 
 .desktop-shell.sidebar-hidden .main-titlebar {
-  padding-left: 112px;
+  padding-left: var(--sidebar-toggle-slot-width);
 }
 
 .global-sidebar-toggle {
@@ -6161,10 +6168,6 @@ button.home-warning:hover {
 
   .desktop-shell.sidebar-hidden .sidebar {
     transform: translateX(-100%);
-  }
-
-  .main-titlebar > span:first-child {
-    width: 32px;
   }
 }
 
