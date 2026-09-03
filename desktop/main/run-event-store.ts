@@ -19,6 +19,9 @@ interface RunEventFileTail {
   lastLineBytes: number;
   fileSize: number;
   count: number;
+  /** False when the last line is torn or not the parseable tail; never truncate then. */
+  replaceable: boolean;
+  terminated: boolean;
 }
 
 export class RunEventStore {
@@ -39,18 +42,10 @@ export class RunEventStore {
 
   append(input: Omit<RunEventRecord, "id" | "sequence" | "createdAt">): Promise<RunEventRecord> {
     return this.serialized(async () => {
-      const fileTail = await this.loadFileTail(input.runId);
-      const previousText = fileTail ? textPayload(fileTail.last) : null;
-      const nextText = incomingTextPayload(input);
-      if (fileTail && previousText && nextText && previousText.sessionId === nextText.sessionId) {
-        const merged: RunEventRecord = {
-          ...fileTail.last,
-          payload: { ...fileTail.last.payload, text: `${previousText.text}${nextText.text}` },
-        };
-        await this.replaceLastRecord(input.runId, fileTail, merged);
-        await this.compactIfNeeded(input.runId);
-        return merged;
-      }
+      let fileTail = await this.loadFileTail(input.runId);
+      const merged = await this.mergeConsecutiveText(input, fileTail);
+      if (merged) return merged;
+      fileTail = this.fileTails.get(input.runId) ?? await this.loadFileTail(input.runId);
       const now = this.now();
       const record: RunEventRecord = {
         ...structuredClone(input),
@@ -60,6 +55,7 @@ export class RunEventStore {
       };
       const filePath = this.eventsPath(record.runId);
       await mkdir(path.dirname(filePath), { recursive: true });
+      fileTail = await this.sealUnterminatedTail(filePath, fileTail);
       const line = `${JSON.stringify(record)}\n`;
       const lineBytes = Buffer.byteLength(line);
       await appendFile(filePath, line, "utf8");
@@ -68,6 +64,8 @@ export class RunEventStore {
         lastLineBytes: lineBytes,
         fileSize: (fileTail?.fileSize ?? 0) + lineBytes,
         count: (fileTail?.count ?? 0) + 1,
+        replaceable: true,
+        terminated: true,
       });
       await this.compactIfNeeded(record.runId);
       return record;
@@ -144,7 +142,48 @@ export class RunEventStore {
       lastLineBytes: Buffer.byteLength(`${JSON.stringify(last)}\n`),
       fileSize: Buffer.byteLength(contents),
       count: records.length,
+      replaceable: true,
+      terminated: true,
     });
+  }
+
+  private async sealUnterminatedTail(filePath: string, fileTail: RunEventFileTail | null): Promise<RunEventFileTail | null> {
+    if (!fileTail || fileTail.terminated || fileTail.fileSize <= 0) return fileTail;
+    await appendFile(filePath, "\n", "utf8");
+    return { ...fileTail, fileSize: fileTail.fileSize + 1, lastLineBytes: fileTail.lastLineBytes + 1, terminated: true };
+  }
+
+  private async mergeConsecutiveText(
+    input: Omit<RunEventRecord, "id" | "sequence" | "createdAt">,
+    fileTail: RunEventFileTail | null,
+  ): Promise<RunEventRecord | null> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const previousText = fileTail?.replaceable ? textPayload(fileTail.last) : null;
+      const nextText = incomingTextPayload(input);
+      if (!fileTail || !previousText || !nextText || previousText.sessionId !== nextText.sessionId) return null;
+      if (!await this.tailStillOnDisk(input.runId, fileTail)) {
+        fileTail = await this.loadFileTail(input.runId);
+        continue;
+      }
+      const merged: RunEventRecord = {
+        ...fileTail.last,
+        payload: { ...fileTail.last.payload, text: `${previousText.text}${nextText.text}` },
+      };
+      await this.replaceLastRecord(input.runId, fileTail, merged);
+      await this.compactIfNeeded(input.runId);
+      return merged;
+    }
+    return null;
+  }
+
+  private async tailStillOnDisk(runId: string, fileTail: RunEventFileTail): Promise<boolean> {
+    const info = await stat(this.eventsPath(runId)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (info?.size === fileTail.fileSize) return true;
+    this.fileTails.delete(runId);
+    return false;
   }
 
   private async loadFileTail(runId: string): Promise<RunEventFileTail | null> {
@@ -157,22 +196,19 @@ export class RunEventStore {
     });
     if (!raw) return null;
     const lines = raw.split(/\r?\n/).filter(Boolean);
-    const records = lines.flatMap((line) => {
-      try {
-        const value = JSON.parse(line) as unknown;
-        return isRunEventRecord(value) ? [value] : [];
-      } catch {
-        return [];
-      }
-    });
+    const records = lines.flatMap((line) => parseRunEventLine(line));
     const last = records.at(-1);
     const lastLine = lines.at(-1);
     if (!last || lastLine === undefined) return null;
+    const parsedLastLine = parseRunEventLine(lastLine)[0];
+    const newlineBytes = trailingNewlineBytes(raw);
     const tail: RunEventFileTail = {
       last,
-      lastLineBytes: Buffer.byteLength(lastLine) + (raw.endsWith("\n") ? 1 : 0),
+      lastLineBytes: Buffer.byteLength(lastLine) + newlineBytes,
       fileSize: Buffer.byteLength(raw),
       count: records.length,
+      replaceable: parsedLastLine?.id === last.id,
+      terminated: newlineBytes > 0,
     };
     this.fileTails.set(runId, tail);
     return tail;
@@ -185,6 +221,9 @@ export class RunEventStore {
     const lineBytes = Buffer.byteLength(line);
     try {
       if (start < 0) throw new Error("Run event tail is invalid.");
+      // Truncate-then-append is not crash-atomic: a crash can drop or tear the last
+      // line. Readers skip invalid JSONL, and the next append only merges when that
+      // last line still parses as `last`.
       await truncate(filePath, start);
       await appendFile(filePath, line, "utf8");
     } catch (error) {
@@ -196,6 +235,8 @@ export class RunEventStore {
       lastLineBytes: lineBytes,
       fileSize: start + lineBytes,
       count: fileTail.count,
+      replaceable: true,
+      terminated: true,
     });
   }
 
@@ -204,14 +245,7 @@ export class RunEventStore {
       if (error.code === "ENOENT") return "";
       throw error;
     });
-    const records = raw.split(/\r?\n/).filter(Boolean).flatMap((line) => {
-      try {
-        const value = JSON.parse(line) as unknown;
-        return isRunEventRecord(value) ? [value] : [];
-      } catch {
-        return [];
-      }
-    });
+    const records = raw.split(/\r?\n/).filter(Boolean).flatMap((line) => parseRunEventLine(line));
     return bounded ? records.slice(-this.maxEvents) : records;
   }
 
@@ -330,6 +364,21 @@ function parseTextPayload(
   const text = payload.text;
   if (typeof sessionId !== "string" || typeof text !== "string") return null;
   return { sessionId, text };
+}
+
+function parseRunEventLine(line: string): RunEventRecord[] {
+  try {
+    const value = JSON.parse(line) as unknown;
+    return isRunEventRecord(value) ? [value] : [];
+  } catch {
+    return [];
+  }
+}
+
+function trailingNewlineBytes(raw: string): number {
+  if (raw.endsWith("\r\n")) return 2;
+  if (raw.endsWith("\n")) return 1;
+  return 0;
 }
 
 function isRunEventRecord(value: unknown): value is RunEventRecord {

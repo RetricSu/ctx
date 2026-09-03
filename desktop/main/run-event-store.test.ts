@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -138,6 +138,72 @@ test("RunEventStore does not compact while streamed text stays one record", asyn
   assert.equal(resumed.payload.text, `${streamed}tail`);
   const raw = await readFile(store.eventsFile("agent_run_one"), "utf8");
   assert.equal(raw.trim().split("\n").length, 2);
+});
+
+test("RunEventStore does not merge through a torn last line", async () => {
+  let index = 0;
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-torn-"));
+  const options = {
+    stateRoot,
+    now: () => new Date("2026-08-26T08:00:00.000Z"),
+    idGenerator: () => String(++index),
+  };
+  const first = await new RunEventStore(options).append({
+    runId: "agent_run_one",
+    taskId: "task_one",
+    kind: "text",
+    payload: { sessionId: "session", text: "Hel" },
+  });
+  const filePath = new RunEventStore(options).eventsFile("agent_run_one");
+  await appendFile(filePath, '{"id":"event_torn","kind":"text"');
+  const second = await new RunEventStore(options).append({
+    runId: "agent_run_one",
+    taskId: "task_one",
+    kind: "text",
+    payload: { sessionId: "session", text: "lo" },
+  });
+
+  assert.notEqual(second.id, first.id);
+  const events = await new RunEventStore(options).list("agent_run_one");
+  assert.deepEqual(events.map((event) => event.id), [first.id, second.id]);
+  assert.deepEqual(events.map((event) => event.payload.text), ["Hel", "lo"]);
+  const raw = await readFile(filePath, "utf8");
+  assert.match(raw, /event_torn/);
+});
+
+test("RunEventStore does not truncate bytes appended by another writer", async () => {
+  let index = 0;
+  const store = new RunEventStore({
+    stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-run-stale-")),
+    now: () => new Date("2026-08-26T08:00:00.000Z"),
+    idGenerator: () => String(++index),
+  });
+  const first = await store.append({
+    runId: "agent_run_one",
+    taskId: "task_one",
+    kind: "text",
+    payload: { sessionId: "session", text: "Hel" },
+  });
+  const foreign = {
+    id: "event_foreign",
+    runId: "agent_run_one",
+    taskId: "task_one",
+    kind: "status",
+    payload: { status: "running" },
+    createdAt: "2026-08-26T08:00:00.000Z",
+  };
+  await appendFile(store.eventsFile("agent_run_one"), `${JSON.stringify(foreign)}\n`);
+  const second = await store.append({
+    runId: "agent_run_one",
+    taskId: "task_one",
+    kind: "text",
+    payload: { sessionId: "session", text: "lo" },
+  });
+
+  assert.notEqual(second.id, first.id);
+  const events = await store.list("agent_run_one");
+  assert.deepEqual(events.map((event) => event.id), [first.id, "event_foreign", second.id]);
+  assert.deepEqual(events.map((event) => event.payload.text ?? event.payload.status), ["Hel", "running", "lo"]);
 });
 
 test("RunEventStore compact keeps the user question when streaming text and tools overflow", async () => {
