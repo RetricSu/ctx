@@ -50,6 +50,38 @@ test("Agent Runs recover conservatively and exact-fingerprint review evidence be
   assert.equal((await store.read()).tasks.task_flow?.status, "needs_attention");
 });
 
+test("forwarded side chats stay completed when the worktree fingerprint changes", async () => {
+  const { workflows, agents } = await setup();
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_reviewer", inventory: INVENTORY });
+  const run = await workflows.createAgentRun({
+    taskId: "task_flow",
+    purpose: "custom",
+    lane: "side",
+    prepared,
+    inputFingerprint: "sha256:one",
+  });
+  await workflows.updateAgentRun(run.id, { status: "completed", completedAt: NOW, outputFingerprint: "sha256:out" });
+  const changed = await workflows.refreshStaleness("task_flow", "sha256:two");
+  assert.equal(changed.length, 0);
+  assert.equal((await workflows.getAgentRun(run.id)).status, "completed");
+});
+
+test("parked side chats become stale when the worktree fingerprint changes", async () => {
+  const { workflows, agents } = await setup();
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_reviewer", inventory: INVENTORY });
+  const run = await workflows.createAgentRun({
+    taskId: "task_flow",
+    purpose: "custom",
+    lane: "side",
+    prepared,
+    inputFingerprint: "sha256:one",
+  });
+  await workflows.updateAgentRun(run.id, { status: "idle" });
+  const [stale] = await workflows.refreshStaleness("task_flow", "sha256:two");
+  assert.equal(stale?.id, run.id);
+  assert.equal(stale?.status, "stale");
+});
+
 test("idle Agent Runs are not interrupted by restart recovery", async () => {
   const { workflows, agents } = await setup();
   const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });

@@ -1069,6 +1069,29 @@ test("finishSideChat salvages the recorded reply when the session is gone", asyn
   assert.equal(await runService.finishSideChat(run.id), summary);
 });
 
+test("sent side chats stay completed after the worktree fingerprint changes", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ask another Agent", checkCommand: "" });
+  const sideAgent = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => sideAgent));
+
+  const run = await runService.startSideChat({ taskId: task.id, agentId: "agent_builder", message: "What approach would you take?" });
+  sideAgent.emit({ kind: "text", sessionId: "session-run", text: "Start by preserving the boundary.", delta: "Start by preserving the boundary." });
+  sideAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+  await runService.finishSideChat(run.id);
+
+  writeFileSync(path.join(task.worktreePath, "drift.ts"), "export const drift = true;\n");
+  const updated = (await runService.listTaskAgentRuns(task.id)).find((candidate) => candidate.id === run.id);
+  assert.equal(updated?.status, "completed");
+  const events = await runService.listRunEvents(run.id);
+  assert.equal(events.some((event) => event.kind === "followup" && event.payload.message === "What approach would you take?"), true);
+  assert.equal(events.some((event) => event.kind === "text" && event.payload.text === "Start by preserving the boundary."), true);
+});
+
 test("sending a side chat summary to a resumed main session persists the user message before a fast reply", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

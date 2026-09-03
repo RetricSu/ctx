@@ -268,7 +268,7 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
       continue;
     }
     flushTools();
-    if (event.kind === "followup" && event.source !== "initial" && event.status !== "cancelled") {
+    if (event.kind === "followup" && event.status !== "cancelled") {
       rendered.push(
         <ThreadMessage role="user" key={item.id}>
           {event.message ? <p>{event.message}</p> : null}

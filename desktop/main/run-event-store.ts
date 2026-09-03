@@ -89,20 +89,11 @@ export class RunEventStore {
   }
 
   private async compact(runId: string, suppliedRecords?: RunEventRecord[]): Promise<void> {
-    const records = suppliedRecords ?? await this.read(runId, false);
-    const retained: RunEventRecord[] = [];
-    let bytes = 0;
-    for (const record of records.slice(-this.maxEvents).reverse()) {
-      const size = Buffer.byteLength(JSON.stringify(record)) + 1;
-      if (retained.length > 0 && bytes + size > this.maxBytes) break;
-      retained.push(record);
-      bytes += size;
-    }
-    retained.reverse();
+    const records = compactRunEvents(suppliedRecords ?? await this.read(runId, false), this.maxEvents, this.maxBytes);
     const filePath = this.eventsPath(runId);
     const temporary = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
     try {
-      await writeFile(temporary, retained.map((record) => JSON.stringify(record)).join("\n") + (retained.length ? "\n" : ""), "utf8");
+      await writeFile(temporary, records.map((record) => JSON.stringify(record)).join("\n") + (records.length ? "\n" : ""), "utf8");
       await rename(temporary, filePath);
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => undefined);
@@ -167,6 +158,67 @@ export class RunEventStore {
     this.tail = result.then(() => undefined, () => undefined);
     return result;
   }
+}
+
+const CONVERSATION_EVENT_KINDS = new Set<RunEventRecord["kind"]>([
+  "followup",
+  "text",
+  "image",
+  "side-chat-summary",
+  "side-review-report",
+  "error",
+  "permission",
+  "question",
+  "question-replied",
+]);
+
+function compactRunEvents(records: RunEventRecord[], maxEvents: number, maxBytes: number): RunEventRecord[] {
+  const coalesced = coalesceConsecutiveText(records);
+  const conversation: RunEventRecord[] = [];
+  const optional: RunEventRecord[] = [];
+  for (const record of coalesced) {
+    if (CONVERSATION_EVENT_KINDS.has(record.kind)) conversation.push(record);
+    else optional.push(record);
+  }
+  const selected = new Set<string>();
+  let bytes = 0;
+  const consider = (record: RunEventRecord): boolean => {
+    if (selected.size >= maxEvents) return false;
+    const size = Buffer.byteLength(JSON.stringify(record)) + 1;
+    if (selected.size > 0 && bytes + size > maxBytes) return false;
+    selected.add(record.id);
+    bytes += size;
+    return true;
+  };
+  for (const record of conversation.slice().reverse()) consider(record);
+  for (const record of optional.slice().reverse()) consider(record);
+  return coalesced.filter((record) => selected.has(record.id));
+}
+
+function coalesceConsecutiveText(records: RunEventRecord[]): RunEventRecord[] {
+  const coalesced: RunEventRecord[] = [];
+  for (const record of records) {
+    const previous = coalesced.at(-1);
+    const previousText = previous ? textPayload(previous) : null;
+    const nextText = textPayload(record);
+    if (previous && previousText && nextText && previousText.sessionId === nextText.sessionId) {
+      coalesced[coalesced.length - 1] = {
+        ...previous,
+        payload: { ...previous.payload, text: `${previousText.text}${nextText.text}` },
+      };
+      continue;
+    }
+    coalesced.push(record);
+  }
+  return coalesced;
+}
+
+function textPayload(record: RunEventRecord): { sessionId: string; text: string } | null {
+  if (record.kind !== "text") return null;
+  const sessionId = record.payload.sessionId;
+  const text = record.payload.text;
+  if (typeof sessionId !== "string" || typeof text !== "string") return null;
+  return { sessionId, text };
 }
 
 function isRunEventRecord(value: unknown): value is RunEventRecord {
