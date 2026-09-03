@@ -1,10 +1,16 @@
+import type { ComposerFileAttachment } from "./composer-files.js";
+
 export interface ComposerDraftAttachment {
   previewUrl: string;
 }
 
-export interface ComposerDraft<TAttachment extends ComposerDraftAttachment = ComposerDraftAttachment> {
+export interface ComposerDraft<
+  TAttachment extends ComposerDraftAttachment = ComposerDraftAttachment,
+  TFile extends ComposerFileAttachment = ComposerFileAttachment,
+> {
   value: string;
   imageAttachments: TAttachment[];
+  fileAttachments: TFile[];
 }
 
 export function composerDraftKey(repoId: string | null | undefined, taskId: string | null | undefined): string | null {
@@ -13,11 +19,11 @@ export function composerDraftKey(repoId: string | null | undefined, taskId: stri
 }
 
 export function emptyComposerDraft<TAttachment extends ComposerDraftAttachment>(): ComposerDraft<TAttachment> {
-  return { value: "", imageAttachments: [] };
+  return { value: "", imageAttachments: [], fileAttachments: [] };
 }
 
 export function isEmptyComposerDraft(draft: ComposerDraft): boolean {
-  return !draft.value.trim() && draft.imageAttachments.length === 0;
+  return !draft.value.trim() && draft.imageAttachments.length === 0 && draft.fileAttachments.length === 0;
 }
 
 export function stashComposerDraft<TAttachment extends ComposerDraftAttachment>(
@@ -36,7 +42,11 @@ export function stashComposerDraft<TAttachment extends ComposerDraftAttachment>(
     return;
   }
   if (previous) releaseUnusedAttachments(previous, draft, releasePreviewUrl);
-  drafts.set(key, { value: draft.value, imageAttachments: draft.imageAttachments });
+  drafts.set(key, {
+    value: draft.value,
+    imageAttachments: draft.imageAttachments,
+    fileAttachments: draft.fileAttachments,
+  });
 }
 
 export function takeComposerDraft<TAttachment extends ComposerDraftAttachment>(

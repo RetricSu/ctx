@@ -21,9 +21,14 @@ test("composer draft keys distinguish the project row from a task chat", () => {
 
 test("empty drafts are whitespace and attachment aware", () => {
   assert.equal(isEmptyComposerDraft(emptyComposerDraft()), true);
-  assert.equal(isEmptyComposerDraft({ value: "   ", imageAttachments: [] }), true);
-  assert.equal(isEmptyComposerDraft({ value: "hello", imageAttachments: [] }), false);
-  assert.equal(isEmptyComposerDraft({ value: "", imageAttachments: [{ previewUrl: "blob:a" }] }), false);
+  assert.equal(isEmptyComposerDraft({ value: "   ", imageAttachments: [], fileAttachments: [] }), true);
+  assert.equal(isEmptyComposerDraft({ value: "hello", imageAttachments: [], fileAttachments: [] }), false);
+  assert.equal(isEmptyComposerDraft({ value: "", imageAttachments: [{ previewUrl: "blob:a" }], fileAttachments: [] }), false);
+  assert.equal(isEmptyComposerDraft({
+    value: "",
+    imageAttachments: [],
+    fileAttachments: [{ id: "f1", name: "notes.md", text: "# hi" }],
+  }), false);
 });
 
 test("switching away from the project row restores text and attachments later", () => {
@@ -34,6 +39,7 @@ test("switching away from the project row restores text and attachments later", 
   const projectDraft = {
     value: "ship the kickoff prompt",
     imageAttachments: [{ previewUrl: "blob:project" }],
+    fileAttachments: [{ id: "f1", name: "notes.md", text: "# hi" }],
   };
 
   const openedTask = switchComposerDraft({
@@ -50,7 +56,11 @@ test("switching away from the project row restores text and attachments later", 
     drafts,
     fromKey: taskKey,
     toKey: projectKey,
-    current: { value: "follow-up that was not sent", imageAttachments: [{ previewUrl: "blob:task" }] },
+    current: {
+      value: "follow-up that was not sent",
+      imageAttachments: [{ previewUrl: "blob:task" }],
+      fileAttachments: [{ id: "f2", name: "setup.sh", text: "echo hi" }],
+    },
     releasePreviewUrl: (url) => released.push(url),
   });
   assert.deepEqual(returned, projectDraft);
@@ -65,6 +75,7 @@ test("switching away from the project row restores text and attachments later", 
   });
   assert.equal(backToTask.value, "follow-up that was not sent");
   assert.deepEqual(backToTask.imageAttachments, [{ previewUrl: "blob:task" }]);
+  assert.deepEqual(backToTask.fileAttachments, [{ id: "f2", name: "setup.sh", text: "echo hi" }]);
   assert.deepEqual(released, []);
 });
 
@@ -77,7 +88,7 @@ test("sending a project draft does not restore it after the new task is selected
   stashComposerDraft(
     drafts,
     projectKey,
-    { value: "create this task", imageAttachments: [{ previewUrl: "blob:sent" }] },
+    { value: "create this task", imageAttachments: [{ previewUrl: "blob:sent" }], fileAttachments: [] },
     (url) => released.push(url),
   );
   takeComposerDraft(drafts, projectKey);
@@ -109,7 +120,7 @@ test("stashing an empty draft drops the previous attachments", () => {
   stashComposerDraft(
     drafts,
     key,
-    { value: "keep me", imageAttachments: [{ previewUrl: "blob:old" }] },
+    { value: "keep me", imageAttachments: [{ previewUrl: "blob:old" }], fileAttachments: [] },
     (url) => released.push(url),
   );
   stashComposerDraft(drafts, key, emptyComposerDraft(), (url) => released.push(url));
@@ -125,19 +136,20 @@ test("replacing a stored draft only revokes attachments that were dropped", () =
   stashComposerDraft(
     drafts,
     key,
-    { value: "one", imageAttachments: [kept, { previewUrl: "blob:gone" }] },
+    { value: "one", imageAttachments: [kept, { previewUrl: "blob:gone" }], fileAttachments: [] },
     (url) => released.push(url),
   );
   stashComposerDraft(
     drafts,
     key,
-    { value: "two", imageAttachments: [kept, { previewUrl: "blob:new" }] },
+    { value: "two", imageAttachments: [kept, { previewUrl: "blob:new" }], fileAttachments: [] },
     (url) => released.push(url),
   );
   assert.deepEqual(released, ["blob:gone"]);
   assert.deepEqual(takeComposerDraft(drafts, key), {
     value: "two",
     imageAttachments: [kept, { previewUrl: "blob:new" }],
+    fileAttachments: [],
   });
 });
 
@@ -147,13 +159,13 @@ test("dispose releases every stored preview URL", () => {
   stashComposerDraft(
     drafts,
     composerDraftKey("repo_1", null),
-    { value: "a", imageAttachments: [{ previewUrl: "blob:a" }] },
+    { value: "a", imageAttachments: [{ previewUrl: "blob:a" }], fileAttachments: [] },
     (url) => released.push(url),
   );
   stashComposerDraft(
     drafts,
     composerDraftKey("repo_1", "task_1"),
-    { value: "b", imageAttachments: [{ previewUrl: "blob:b" }] },
+    { value: "b", imageAttachments: [{ previewUrl: "blob:b" }], fileAttachments: [] },
     (url) => released.push(url),
   );
   disposeComposerDrafts(drafts, (url) => released.push(url));

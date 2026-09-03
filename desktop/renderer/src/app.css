@@ -3282,6 +3282,25 @@ button.home-warning:hover {
   box-shadow: var(--shadow-composer);
 }
 
+.composer-card.is-drop-target {
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+}
+
+.composer-drop-hint {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
 .composer-card textarea {
   display: block;
   width: 100%;
@@ -3376,8 +3395,14 @@ button.home-warning:hover {
 }
 
 .composer-attachment-fallback small {
+  max-width: 100%;
+  overflow: hidden;
   font-size: 9px;
   line-height: 1.2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  word-break: break-all;
 }
 
 .composer-attachment .composer-attachment-remove {
@@ -3507,7 +3532,7 @@ button.home-warning:hover {
   cursor: pointer;
 }
 
-.composer-icon-button:hover {
+.composer-icon-button:hover:not(:disabled) {
   background: var(--surface-hover);
 }
 
