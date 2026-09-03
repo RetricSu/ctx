@@ -14,6 +14,7 @@ import type {
   CheckResult,
   DeliveryReview,
   HandoffProgressPhase,
+  RosterOwner,
   RuntimeInventory,
   RuntimeTarget,
   SavedProject,
@@ -423,9 +424,18 @@ const queuedFollowupLong: QueuedFollowupPreview = {
 function ComposerPanel(props: {
   queuedFollowups?: QueuedFollowupPreview[];
   fileAttachments?: Array<{ id: string; name: string; text: string }>;
+  agents?: AgentDefinition[];
+  squads?: AgentSquad[];
+  owner?: RosterOwner | null;
+  agentMenuOpen?: boolean;
 }): ReactElement {
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!props.agentMenuOpen) return;
+    hostRef.current?.querySelector("details.agent-picker")?.setAttribute("open", "");
+  }, [props.agentMenuOpen]);
   return (
-    <div className="composer-dock">
+    <div className="composer-dock" ref={hostRef}>
       <Composer
         projectName="ctx"
         branch="ctx/task-fixture"
@@ -434,8 +444,10 @@ function ComposerPanel(props: {
         busy={false}
         canStop={true}
         accessMode="full"
-        agents={[generalist]}
-        agentId={generalist.id}
+        agents={props.agents ?? [generalist]}
+        agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
+        squads={props.squads ?? []}
+        owner={props.owner ?? null}
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
         modelCatalog={null}
@@ -502,6 +514,19 @@ const deliverySquad: AgentSquad = {
   createdAt: now,
   updatedAt: now,
 };
+
+const composerRosterAgents: AgentDefinition[] = [
+  generalist,
+  qa,
+  reviewer,
+  { ...builder, id: "agent-jackwork", name: "Jackwork", description: "Hands-on implementation teammate. Ships both the happy path and the edges." },
+  { ...generalist, id: "agent-wolong", name: "Wolong", description: "Squad leader: product and technical command.", icon: "sparkles", color: "#7aa87a" },
+  { ...builder, id: "agent-zilong", name: "Zilong", description: "Executor with a high ceiling for follow-through.", color: "#8bb8e8" },
+  { ...reviewer, id: "agent-simayi", name: "Sima Yi", description: "Independent reviewer of the terminal plan.", icon: "search", color: "#e8a0a0" },
+  { ...generalist, id: "agent-maestro", name: "Maestro", description: "Squad leader: planner for the product and the code.", icon: "sparkles" },
+  { ...builder, id: "agent-forge", name: "Forge", description: "Turns the leader's split work into code." },
+  { ...reviewer, id: "agent-sentinel", name: "Sentinel", description: "Reviews correctness, quality, and maintainability." },
+];
 
 function AgentManagerPanel(props: { runtimeDefaults?: RuntimeTarget | null; squads?: AgentSquad[] }): ReactElement {
   const agents = teamAgents.map((agent, index) => (
@@ -981,6 +1006,37 @@ const catalog: FixtureSection[] = [
               { messageId: "queued-2", message: "第二条排队消息也要能看到 Steer，不能把按钮顶出画面。", attachments: [] },
             ]}
           />
+        ),
+      },
+      {
+        id: "squad-selected",
+        title: "Squad selected",
+        note: "runtime picker is hidden",
+        width: 560,
+        frame: "composer",
+        render: () => (
+          <ComposerPanel
+            agents={composerRosterAgents}
+            owner={{ type: "squad", id: deliverySquad.id }}
+            squads={[deliverySquad]}
+          />
+        ),
+      },
+      {
+        id: "owner-menu",
+        title: "Owner menu",
+        note: "long roster scrolls inside the picker",
+        width: 560,
+        frame: "composer",
+        render: () => (
+          <div className="composer-owner-menu-fixture">
+            <ComposerPanel
+              agentMenuOpen
+              agents={composerRosterAgents}
+              owner={{ type: "squad", id: deliverySquad.id }}
+              squads={[deliverySquad]}
+            />
+          </div>
         ),
       },
     ],

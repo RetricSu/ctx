@@ -454,11 +454,12 @@ export function App(): ReactElement {
       ?? agents.find((agent) => agent.id === agentPreferences?.defaultAgentId && agent.status === "active")
       ?? agents.find((agent) => agent.status === "active")
       ?? null;
+  const composerOwner = selectedTask ? taskRosterOwner(selectedTask) : draftOwner;
   const taskAgent = selectedTask ? agents.find((agent) => agent.id === selectedTask.ownerAgentId) ?? null : null;
   const currentAgent = taskAgent ?? selectedDraftAgent;
   const inheritedRuntimeTarget = selectedDraftAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
   const effectiveRuntimeTarget = taskRuntimeTarget(selectedTask)
-    ?? (newTaskRuntimeOverride ? selectedRuntimeTarget : inheritedRuntimeTarget);
+    ?? (newTaskRuntimeOverride && composerOwner?.type !== "squad" ? selectedRuntimeTarget : inheritedRuntimeTarget);
   const conversationRuntimeId = selectedTask?.conversation?.runtimeId;
   const runtimeHandoffNotice = conversationRuntimeId && conversationRuntimeId !== effectiveRuntimeTarget.runtimeId
     ? `${runtimeDisplayName(conversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
@@ -1219,13 +1220,13 @@ export function App(): ReactElement {
     try {
       persistProjectComposerPrefs(activeProject.repoId, {
         accessMode: selectedAccessMode,
-        runtimeOverride: newTaskRuntimeOverride,
+        runtimeOverride: draftOwner?.type === "squad" ? false : newTaskRuntimeOverride,
         runtimeTarget: selectedRuntimeTarget,
       });
       const task = await api.createTask({
         repoId: activeProject.repoId,
         title,
-        ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
+        ...(newTaskRuntimeOverride && draftOwner?.type !== "squad" ? { runtimeTarget: selectedRuntimeTarget } : {}),
         accessMode: selectedAccessMode,
         ownerAgentId: selectedDraftAgent.id,
         owner: draftOwner ?? { type: "agent", id: selectedDraftAgent.id },
@@ -1312,6 +1313,8 @@ export function App(): ReactElement {
   }, [beginTaskAction, canSendFollowup, endTaskAction, refreshWorkspace, selectedTask]);
 
   const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
+    const owner = selectedTask ? taskRosterOwner(selectedTask) : draftOwner;
+    if (owner?.type === "squad") return;
     if (!selectedTask) {
       setSelectedRuntimeTarget(target);
       setNewTaskRuntimeOverride(true);
@@ -1332,7 +1335,7 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, "update-runtime-target");
     }
-  }, [activeRepoId, beginTaskAction, endTaskAction, selectedTask]);
+  }, [activeRepoId, beginTaskAction, draftOwner, endTaskAction, selectedTask]);
 
   const useInheritedRuntime = useCallback(async () => {
     if (!selectedTask) {
@@ -2584,13 +2587,17 @@ export function App(): ReactElement {
             agentId={currentAgent?.id ?? null}
             agentDisabled={Boolean(selectedTask) || selectedTaskBusy || memoryStage !== "idle"}
             squads={squads}
-            owner={selectedTask ? taskRosterOwner(selectedTask) : draftOwner}
+            owner={composerOwner}
             onOwnerChange={(owner) => {
               setSelectedOwner(owner);
               if (owner.type === "agent") setSelectedAgentId(owner.id);
               else {
                 const squad = squads.find((item) => item.id === owner.id);
                 if (squad) setSelectedAgentId(squad.leaderAgentId);
+                if (!selectedTask && newTaskRuntimeOverride) {
+                  setNewTaskRuntimeOverride(false);
+                  persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+                }
               }
             }}
             runtimeInventory={runtime.inspection}

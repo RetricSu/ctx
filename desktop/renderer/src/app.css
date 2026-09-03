@@ -237,13 +237,15 @@ select:disabled {
 
 .sidebar-scroll::-webkit-scrollbar,
 .main-scroll::-webkit-scrollbar,
-.reminders-list::-webkit-scrollbar {
+.reminders-list::-webkit-scrollbar,
+.agent-picker-menu-scroller::-webkit-scrollbar {
   width: 8px;
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb,
 .main-scroll::-webkit-scrollbar-thumb,
-.reminders-list::-webkit-scrollbar-thumb {
+.reminders-list::-webkit-scrollbar-thumb,
+.agent-picker-menu-scroller::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 8px;
   background: #d7d7d7;
@@ -3783,7 +3785,8 @@ button.home-warning:hover {
 .agent-picker > summary > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-picker.is-disabled { opacity: .72; pointer-events: none; }
 .agent-picker-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
-.agent-picker-menu { position: absolute; z-index: 42; bottom: calc(100% + 10px); left: -24px; display: grid; width: min(360px, calc(100vw - 64px)); border: 1px solid #d9d9d9; border-radius: 16px; padding: 10px; background: rgba(255,255,255,.98); box-shadow: var(--shadow-popover); }
+.agent-picker-menu { position: absolute; z-index: 42; bottom: calc(100% + 10px); left: -24px; width: min(360px, calc(100vw - 64px)); overflow: hidden; border: 1px solid #d9d9d9; border-radius: 16px; padding: 10px; background: #fff; box-shadow: var(--shadow-popover); }
+.agent-picker-menu-scroller { display: grid; align-content: start; max-height: min(340px, calc(100vh - 180px)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .agent-picker-menu button { display: grid; grid-template-columns: 28px minmax(0,1fr) 18px; align-items: center; gap: 9px; width: 100%; border: 0; border-radius: 11px; padding: 8px; background: transparent; text-align: left; cursor: pointer; }
 .agent-picker-menu button:hover,
 .agent-picker-menu button.is-selected { background: var(--surface-hover); }
