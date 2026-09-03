@@ -721,7 +721,7 @@ export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProv
     ?? grokProductPercent(config);
   const currentPeriod = recordByKeys(config, ["currentPeriod", "current_period"])
     ?? recordByKeys(root, ["currentPeriod", "current_period"]);
-  const usedPercent = monthlyLimit !== null && used !== null && monthlyLimit > 0
+  let usedPercent = monthlyLimit !== null && used !== null && monthlyLimit > 0
     ? clampPercent(used / monthlyLimit * 100)
     : percentValue(creditPercent);
   const start = epochSeconds(
@@ -740,6 +740,7 @@ export function normalizeGrokUsage(value: unknown, fetchedAt: string): UsageProv
     ? (reset - start) / 60
     : null;
   const recognizedQuota = monthlyLimit !== null && used !== null;
+  if (usedPercent === null && !recognizedQuota && currentPeriod) usedPercent = 0;
   const windows = usedPercent === null
     ? []
     : [{
