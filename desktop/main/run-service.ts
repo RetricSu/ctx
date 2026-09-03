@@ -15,7 +15,7 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { renameTaskTool, showImageTool, type ShowImageInput } from "./agent-tool-commands.js";
+import { createAgentTool, renameTaskTool, showImageTool, type ShowImageInput } from "./agent-tool-commands.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -23,6 +23,7 @@ import {
   nodeRunConversationFs,
 } from "./run-conversation.js";
 import type {
+  AgentEditableFields,
   AgentRun,
   AgentRunConversationInsight,
   CreateHandoffTaskInput,
@@ -1881,6 +1882,7 @@ export class TaskRunService {
     const tools = selectTools([
       renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
+      createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
     ], context);
     if (tools.length === 0) return;
     active.toolSession = await openAgentToolSession({ context, tools });
@@ -1905,6 +1907,15 @@ export class TaskRunService {
     const updated = await this.projectService.setTaskTitle(active.taskId, title);
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "task-renamed", title: updated.title });
     return `Renamed to ${updated.title}`;
+  }
+
+  private async executeCreateAgent(context: ToolContext, input: AgentEditableFields): Promise<string> {
+    const active = this.activeRuns.get(context.taskId);
+    if (!active || active.runId !== context.runId || !this.isCurrentActive(active)) {
+      throw new Error("Task is no longer active.");
+    }
+    const created = await this.agentService.createAgent(input);
+    return `Created Agent ${created.name} (${created.id}).`;
   }
 
   private async executeShowImage(context: ToolContext, input: ShowImageInput): Promise<string> {
