@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { AgentEditableFields, RuntimeInventory, TaskRecord } from "../shared/ipc.js";
-import { AgentService } from "./agent-service.js";
+import { AgentService, resolveRuntimeTarget } from "./agent-service.js";
 import { DesktopStateStore, GENERALIST_AGENT_ID } from "./desktop-state-store.js";
 
 const NOW = "2026-08-26T08:00:00.000Z";
@@ -59,6 +59,42 @@ test("AgentService snapshots identity, intersects access, and rejects incompatib
     };
   });
   await assert.rejects(() => service.prepareTaskRun(task.id, OPENCODE_INVENTORY), /Runtime codex is not available/);
+});
+
+test("changing Agent runtime defaults does not retarget existing inherited tasks", async () => {
+  const store = makeStore();
+  const service = new AgentService(store, { now: () => new Date(NOW) });
+  const task = fakeTask();
+  await store.update((state) => { state.tasks[task.id] = task; });
+  const generalist = (await service.listAgents()).find((agent) => agent.id === GENERALIST_AGENT_ID)!;
+  await service.updateAgent({
+    ...generalist,
+    runtimeDefaults: { runtimeId: "opencode", profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null },
+  });
+  const prepared = await service.prepareTaskRun(task.id, OPENCODE_INVENTORY);
+  assert.deepEqual(prepared.runtimeTarget, {
+    runtimeId: "opencode",
+    profileId: null,
+    model: null,
+    reasoningEffort: null,
+  });
+});
+
+test("inherited runtime resolution prefers the stored task target over a later Agent default", () => {
+  const task = fakeTask();
+  const agent = {
+    ...agentFields("Generalist"),
+    id: GENERALIST_AGENT_ID,
+    status: "active" as const,
+    runtimeDefaults: { runtimeId: "opencode" as const, profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null },
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  assert.deepEqual(resolveRuntimeTarget({
+    task,
+    agent,
+    workspaceDefault: { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null },
+  }, OPENCODE_INVENTORY), task.runtimeTarget);
 });
 
 test("Agent continuity stays candidate-only until retained and is bounded in future snapshots", async () => {

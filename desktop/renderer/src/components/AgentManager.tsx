@@ -7,14 +7,17 @@ import type {
   AgentEditableFields,
   AgentRole,
   RuntimeInventory,
+  RuntimeTarget,
   TaskAccessMode,
 } from "../../../shared/ipc.js";
 import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
+import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
 
 interface AgentManagerProps {
   open: boolean;
   agents: AgentDefinition[];
   defaultAgentId: string | null;
+  repoId: string | null;
   runtimeInventory: RuntimeInventory | null;
   onClose(): void;
   onCreate(input: AgentEditableFields): Promise<void>;
@@ -137,11 +140,13 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
               <label><span>Access ceiling</span><select value={draft.accessCeiling} onChange={(event) => setDraft({ ...draft, accessCeiling: event.target.value as TaskAccessMode })}>
                 <option value="ask">Ask</option><option value="auto">Auto</option><option value="full">Full</option>
               </select></label>
-              <label><span>Runtime default</span><select value={draft.runtimeDefaults?.runtimeId ?? ""} onChange={(event) => {
-                const runtime = props.runtimeInventory?.runtimes.find((candidate) => candidate.id === event.target.value);
-                setDraft({ ...draft, runtimeDefaults: runtime ? { runtimeId: runtime.id, profileId: runtime.profiles.find((profile) => profile.isDefault)?.id || null, model: null, reasoningEffort: null } : null });
-              }}><option value="">Workspace default</option>{(props.runtimeInventory?.runtimes ?? []).map((runtime) => <option key={runtime.id} value={runtime.id} disabled={!runtime.compatible}>{runtime.label}</option>)}</select></label>
               <label><span>Color</span><input type="color" value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /></label>
+              <AgentRuntimeDefaultField
+                repoId={props.repoId}
+                inventory={props.runtimeInventory}
+                value={draft.runtimeDefaults}
+                onChange={(runtimeDefaults) => setDraft({ ...draft, runtimeDefaults })}
+              />
               <label className="span-two"><span>Role instructions</span><textarea rows={5} value={draft.instructions} maxLength={12000} required onChange={(event) => setDraft({ ...draft, instructions: event.target.value })} /></label>
               <label className="span-two"><span>Output contract</span><textarea rows={3} value={draft.outputContract} maxLength={4000} required onChange={(event) => setDraft({ ...draft, outputContract: event.target.value })} /></label>
             </div>
@@ -193,6 +198,53 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
       </section>
     </div>
   );
+}
+
+function AgentRuntimeDefaultField(props: {
+  repoId: string | null;
+  inventory: RuntimeInventory | null;
+  value: RuntimeTarget | null;
+  onChange(value: RuntimeTarget | null): void;
+}): ReactElement {
+  const target = props.value ?? fallbackRuntimeTarget(props.inventory);
+  const catalog = useRuntimeModelCatalog(props.repoId, target);
+  return (
+    <div className="agent-runtime-default">
+      <span>Runtime default</span>
+      {props.value ? (
+        <>
+          <RuntimeTargetPicker
+            runtimeInventory={props.inventory}
+            runtimeTarget={props.value}
+            modelCatalog={catalog.catalog}
+            onChange={props.onChange}
+          />
+          {catalog.state === "error" ? (
+            <div className="agent-action-catalog-error" role="alert">
+              <span>Couldn&apos;t load models for this runtime.</span>
+              <button className="button-quiet" type="button" onClick={catalog.retry}>Retry</button>
+            </div>
+          ) : null}
+          <button className="runtime-inherit-button" type="button" onClick={() => props.onChange(null)}>No preference</button>
+        </>
+      ) : (
+        <button className="runtime-inherit-button" type="button" onClick={() => props.onChange(fallbackRuntimeTarget(props.inventory))}>Set default</button>
+      )}
+      <small>{props.value
+        ? "Composer still uses the user's last choice when they pick one."
+        : "Used when Composer has no saved choice."}</small>
+    </div>
+  );
+}
+
+function fallbackRuntimeTarget(inventory: RuntimeInventory | null): RuntimeTarget {
+  const runtime = inventory?.runtimes.find((candidate) => candidate.compatible) ?? inventory?.runtimes[0] ?? null;
+  return {
+    runtimeId: runtime?.id ?? "opencode",
+    profileId: runtime?.profiles.find((profile) => profile.isDefault)?.id || null,
+    model: null,
+    reasoningEffort: null,
+  };
 }
 
 function editable(agent: AgentDefinition): AgentEditableFields {
