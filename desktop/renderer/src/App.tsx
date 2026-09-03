@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   Inbox,
   LoaderCircle,
+  MessagesSquare,
   PanelBottom,
   PanelLeft,
   PanelRight,
@@ -214,6 +215,7 @@ export function App(): ReactElement {
   // user closed it. Keyed by task so switching chats and back restores the panel.
   const [sideChatByTask, setSideChatByTask] = useState<Record<string, string | null>>({});
   const [startingSideChat, setStartingSideChat] = useState<StartingSideChat | null>(null);
+  const [sideChatDraftByTask, setSideChatDraftByTask] = useState<Record<string, string>>({});
   const [sideChatTransfer, setSideChatTransfer] = useState<SideChatTransfer | null>(null);
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
   const [liveDeliveryChecks, setLiveDeliveryChecks] = useState<Record<string, LiveDeliveryCheck>>({});
@@ -365,8 +367,16 @@ export function App(): ReactElement {
     return sideRuns.find((run) => run.id === runId && run.taskId === selectedTask.id) ?? null;
   }, [selectedTask, sideChatByTask, sideRuns]);
   const selectedSideTimeline = useMemo(() => sideChatRun
-    ? sideTimeline.filter((item) => item.kind === "run" && item.event.runId === sideChatRun.id)
+    ? sideTimeline.filter((item) => item.kind === "local"
+      ? item.taskId === sideChatRun.taskId
+      : item.event.runId === sideChatRun.id)
     : [], [sideChatRun, sideTimeline]);
+  const hiddenLiveSideRun = useMemo(() => {
+    if (!selectedTask || startingSideChat?.taskId === selectedTask.id) return null;
+    const session = liveSessions.find((item) => item.taskId === selectedTask.id && item.lane === "side");
+    if (!session || session.runId === sideChatRun?.id) return null;
+    return sideRuns.find((run) => run.id === session.runId) ?? null;
+  }, [liveSessions, selectedTask, sideChatRun?.id, sideRuns, startingSideChat?.taskId]);
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
   const queuedFollowups = useMemo(() => selectedTimeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
@@ -1292,6 +1302,8 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || !sideChatRun) return false;
     const taskId = selectedTask.id;
+    const localId = `local-${++timelineIdRef.current}`;
+    setSideTimeline((current) => appendLocalMessage(current, taskId, message, localId));
     beginTaskAction(taskId, "side-chat-message");
     setNotice(null);
     try {
@@ -1302,12 +1314,22 @@ export function App(): ReactElement {
       await loadTaskOrchestration(taskId);
       return true;
     } catch (error) {
+      setSideTimeline((current) => current.filter((item) => item.id !== localId));
       setNotice(errorMessage(error));
       return false;
     } finally {
       endTaskAction(taskId, "side-chat-message");
     }
   }, [beginTaskAction, endTaskAction, loadTaskOrchestration, selectedTask, sideChatRun]);
+
+  const openSideChat = useCallback((runId: string) => {
+    const run = agentRuns.find((item) => item.id === runId);
+    if (!run) return;
+    hiddenSideChatLaunchTaskRef.current = null;
+    setAgentPanelOpen(false);
+    setFileTreeOpen(false);
+    setSideChatByTask((current) => ({ ...current, [run.taskId]: run.id }));
+  }, [agentRuns]);
 
   const createHandoffTask = useCallback(async (agentId: string, note: string, runtimeTarget: RuntimeTarget) => {
     const api = window.ctxDesktop;
@@ -2034,14 +2056,7 @@ export function App(): ReactElement {
                 }}
                 onStartSideChat={(agentId, message, runtimeTarget) => void startSideChat(agentId, message, runtimeTarget)}
                 onCreateHandoffTask={(agentId, note, runtimeTarget) => void createHandoffTask(agentId, note, runtimeTarget)}
-                onOpenSideChat={(runId) => {
-                  const run = agentRuns.find((item) => item.id === runId);
-                  if (run) {
-                    setAgentPanelOpen(false);
-                    setFileTreeOpen(false);
-                    setSideChatByTask((current) => ({ ...current, [run.taskId]: run.id }));
-                  }
-                }}
+                onOpenSideChat={openSideChat}
                 onOpenRun={(runId) => {
                   setAgentPanelOpen(false);
                   setFocusedAgentRunId(null);
@@ -2245,6 +2260,21 @@ export function App(): ReactElement {
         ) : null}
 
         <div className="composer-dock">
+          {hiddenLiveSideRun ? (
+            <button
+              className="side-chat-reopen"
+              type="button"
+              aria-label={`Reopen side chat with ${hiddenLiveSideRun.agent.name}`}
+              onClick={() => openSideChat(hiddenLiveSideRun.id)}
+            >
+              <MessagesSquare size={15} />
+              <span>
+                <strong>Side chat with {hiddenLiveSideRun.agent.name} is still open</strong>
+                <small>The main Agent waits until you finish or send it.</small>
+              </span>
+              <span className="side-chat-reopen-action">Reopen</span>
+            </button>
+          ) : null}
           <Composer
             projectName={activeProject?.name ?? null}
             branch={selectedTask?.branchName ?? activeProject?.branch ?? null}
@@ -2327,6 +2357,8 @@ export function App(): ReactElement {
             busy={selectedTaskBusy}
             repliedPermissionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []))}
             repliedQuestionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []))}
+            draft={sideChatDraftByTask[selectedTask.id] ?? ""}
+            onDraftChange={(value) => setSideChatDraftByTask((current) => ({ ...current, [selectedTask.id]: value }))}
             onClose={() => {
               hiddenSideChatLaunchTaskRef.current = selectedTask.id;
               setSideChatByTask((current) => ({ ...current, [selectedTask.id]: null }));

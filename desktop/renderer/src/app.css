@@ -2456,6 +2456,8 @@ button.project-row {
 .side-chat-composer textarea {
   min-height: 34px;
   max-height: 120px;
+  overflow-x: hidden;
+  overflow-y: auto;
   resize: none;
   border: 0;
   border-radius: 8px;
@@ -2473,6 +2475,11 @@ button.project-row {
 
 .side-chat-composer textarea::placeholder {
   color: var(--text-faint);
+}
+
+.side-chat-queued {
+  color: var(--text-muted);
+  font-size: 10px;
 }
 
 .side-chat-composer .icon-button {
@@ -3116,6 +3123,60 @@ button.home-warning:hover {
   min-width: 0;
   padding: 0 var(--main-content-gutter) 12px;
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0), var(--surface-main) 18px);
+}
+
+.side-chat-reopen {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  margin: 0 auto 8px;
+  border: 1px solid rgba(95, 121, 223, 0.18);
+  border-radius: 12px;
+  padding: 8px 10px 8px 12px;
+  background: rgba(95, 121, 223, 0.07);
+  color: #3f53a4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-chat-reopen:hover {
+  border-color: rgba(95, 121, 223, 0.32);
+  background: rgba(95, 121, 223, 0.12);
+}
+
+.side-chat-reopen > span {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.side-chat-reopen strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-chat-reopen small {
+  overflow: hidden;
+  color: #5b6aa8;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-chat-reopen-action {
+  flex: 0 0 auto;
+  margin-left: auto;
+  border-radius: 8px;
+  padding: 4px 8px;
+  background: rgba(95, 121, 223, 0.14);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .composer-wrap {
