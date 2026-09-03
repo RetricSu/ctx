@@ -148,6 +148,31 @@ test("treats a Grok zero monthly credit quota as ready, not a schema change", ()
   assert.equal(snapshot.message, "No monthly credit quota this period.");
 });
 
+test("treats a Grok weekly credits reset as 0%, not a schema change", () => {
+  const snapshot = normalizeGrokUsage({
+    config: {
+      currentPeriod: {
+        type: "USAGE_PERIOD_TYPE_WEEKLY",
+        start: "2026-08-29T01:42:51.532025+00:00",
+        end: "2026-09-05T01:42:51.532025+00:00",
+      },
+      onDemandCap: { val: 0 },
+      onDemandUsed: { val: 0 },
+      isUnifiedBillingUser: true,
+      prepaidBalance: { val: 0 },
+      topUpMethod: "TOP_UP_METHOD_SAVED_PAYMENT_METHOD",
+      billingPeriodStart: "2026-08-29T01:42:51.532025+00:00",
+      billingPeriodEnd: "2026-09-05T01:42:51.532025+00:00",
+    },
+  }, "2026-08-31T00:00:00.000Z");
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.windows[0]?.id, "weekly");
+  assert.equal(snapshot.windows[0]?.label, "Weekly window");
+  assert.equal(snapshot.windows[0]?.usedPercent, 0);
+  assert.equal(snapshot.windows[0]?.resetsAt, 1_788_572_572);
+  assert.equal(snapshot.windows[0]?.windowDurationMinutes, 10_080);
+});
+
 test("reports schema changes instead of showing a false zero", () => {
   const snapshot = normalizeGrokUsage({ config: { plan: "SuperGrok" } }, "2026-08-31T00:00:00.000Z");
   assert.equal(snapshot.status, "schema-changed");
