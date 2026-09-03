@@ -536,8 +536,7 @@ export function App(): ReactElement {
     && hasLiveMainSession(liveSessions, selectedTask.id));
   const sideChatActive = Boolean(selectedTask && hasLiveSideSession(liveSessions, selectedTask.id));
   const canResolveDelivery = selectedTask?.status === "delivery_review" && !sideChatActive;
-  const memberLive = Boolean(selectedTask && liveSessions.some((session) => session.taskId === selectedTask.id && session.lane === "member"));
-  const canSendFollowup = selectedTask && !sideChatActive && !memberLive
+  const canSendFollowup = selectedTask && !sideChatActive
     ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
     : false;
   const selectedTaskBusyAction = taskBusyAction(taskBusyActions, selectedTask?.id ?? null) ?? busyAction;
