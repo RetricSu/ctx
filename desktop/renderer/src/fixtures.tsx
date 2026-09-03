@@ -21,7 +21,7 @@ import { Composer } from "./components/Composer.js";
 import type { QueuedFollowupPreview } from "./components/Composer.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
-import { SideChatDrawer } from "./components/SideChatDrawer.js";
+import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
 
 // ---------------------------------------------------------------------------
@@ -585,7 +585,16 @@ const catalog: FixtureSection[] = [
     files: ["SideChatDrawer.tsx"],
     fixtures: [
       { id: "ready", title: "Ready", note: "long thread sticks to bottom", frame: "side-chat", render: () => <SideChatPanel status="idle" /> },
-      { id: "responding", title: "Responding", note: "working state", frame: "side-chat", render: () => <SideChatPanel status="running" /> },
+      { id: "responding", title: "Responding", note: "composer stays open to queue a follow-up", frame: "side-chat", render: () => <SideChatPanel status="running" /> },
+      { id: "resume", title: "Resume", note: "session ended, next message continues", frame: "side-chat", render: () => <SideChatPanel status="stopped" live={false} /> },
+      { id: "stale", title: "Stale", note: "worktree changed", frame: "side-chat", render: () => <SideChatPanel status="stale" live={false} /> },
+      {
+        id: "launching",
+        title: "Starting",
+        note: "opening a new chat",
+        frame: "side-chat",
+        render: () => <SideChatLaunchingDrawer agentName="Reviewer" message="长视频 process 崩了之后的行为现在到底符不符合 PRODUCT.md？" onClose={noop} />,
+      },
     ],
   },
   {

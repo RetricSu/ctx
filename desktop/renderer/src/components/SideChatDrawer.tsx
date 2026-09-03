@@ -1,21 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactElement, UIEvent } from "react";
 import {
   ArrowRight,
+  ArrowUp,
   CircleCheck,
   CircleStop,
   Clock3,
   LoaderCircle,
   MessageCircleQuestionMark,
-  Send,
   ShieldAlert,
   TriangleAlert,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { AgentDefinition, AgentRun, TaskRunEvent } from "../../../shared/ipc.js";
+import type { AgentDefinition, AgentRun, AgentRunStatus, TaskRunEvent } from "../../../shared/ipc.js";
 import {
   AnalysisMessage,
+  friendlyErrorMessage,
   isAnalysisMessage,
   MarkdownMessage,
   PermissionPrompt,
@@ -33,6 +34,8 @@ interface SideChatDrawerProps {
   busy: boolean;
   repliedPermissionIds: Set<string>;
   repliedQuestionIds: Set<string>;
+  draft?: string;
+  onDraftChange?(value: string): void;
   onClose(): void;
   onFollowup(message: string): Promise<boolean>;
   onSendToMain(): void;
@@ -47,26 +50,48 @@ interface SideChatLaunchingDrawerProps {
   onClose(): void;
 }
 
+const LIVE_COMPOSE_STATUSES = new Set<AgentRunStatus>(["idle", "pending", "starting", "running"]);
+const LIVE_WORKING_STATUSES = new Set<AgentRunStatus>(["pending", "starting", "running", "needs_permission", "needs_input"]);
+const RESUME_STATUSES = new Set<AgentRunStatus>(["idle", "needs_attention", "stopped", "failed"]);
+
+export function sideChatUiState(status: AgentRunStatus, live: boolean): {
+  working: boolean;
+  canReply: boolean;
+  canResume: boolean;
+  canCompose: boolean;
+  canSendToMain: boolean;
+  canEnd: boolean;
+} {
+  const working = live && LIVE_WORKING_STATUSES.has(status);
+  const canReply = live && LIVE_COMPOSE_STATUSES.has(status);
+  const canResume = !live && RESUME_STATUSES.has(status);
+  const canCompose = canReply || canResume;
+  return {
+    working,
+    canReply,
+    canResume,
+    canCompose,
+    canSendToMain: status === "completed" || (canCompose && !working),
+    canEnd: working || canReply,
+  };
+}
+
+export function sideChatFooterHint(status: AgentRunStatus, canResume: boolean): string {
+  if (status === "stale") return "This chat inspected an older snapshot. Start a new side chat to continue.";
+  if (canResume) return "Session ended. Your next message resumes the chat against the current snapshot.";
+  return "Read-only. The main Agent sees only the summary you send.";
+}
+
 export function SideChatLaunchingDrawer(props: SideChatLaunchingDrawerProps): ReactElement {
+  useCloseOnEscape(props.onClose);
   return (
     <aside className="side-chat-drawer" aria-label="Side chat">
-      <header>
-        <span className="side-chat-title">
-          <small>Side chat</small>
-          <strong>{props.agentName}</strong>
-        </span>
-        <span className="side-chat-status is-working">
-          <LoaderCircle size={12} className="run-status-spin" />
-          Starting
-        </span>
-        <button className="icon-button" type="button" onClick={props.onClose} aria-label="Close side chat"><X size={16} /></button>
-      </header>
+      <SideChatHeader agentName={props.agentName} status={sideChatStatus("starting")} onClose={props.onClose} />
       <div className="side-chat-thread">
         <ThreadMessage role="user"><p>{props.message}</p></ThreadMessage>
-        <div className="side-chat-progress" role="status">
-          <LoaderCircle size={14} className="run-status-spin" />
-          <span>Starting {props.agentName}</span>
-        </div>
+        <ThreadMessage role="assistant">
+          <p className="thinking-line" role="status">Starting {props.agentName}</p>
+        </ThreadMessage>
       </div>
       <footer>
         <span>Read-only. Preparing an isolated chat against the current snapshot.</span>
@@ -76,76 +101,73 @@ export function SideChatLaunchingDrawer(props: SideChatLaunchingDrawerProps): Re
 }
 
 export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
-  const [message, setMessage] = useState("");
+  const [internalDraft, setInternalDraft] = useState("");
   const [sending, setSending] = useState(false);
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   // While stuck, the tail of the conversation follows new content. Scrolling
   // up releases the stick so reading earlier messages is not yanked back down.
   const stickToBottomRef = useRef(true);
-  const working = props.live && ["pending", "starting", "running", "needs_permission", "needs_input"].includes(props.run.status);
-  const canReply = props.live && props.run.status === "idle";
-  // A side chat whose session is gone (app restart, ended chat, failed run)
-  // can still be continued: the next message resumes it against the current
-  // snapshot, rejoining the persisted provider session when possible.
-  const canResume = !props.live && ["idle", "needs_attention", "stopped", "failed"].includes(props.run.status);
-  const canCompose = canReply || canResume;
-  const canSend = props.run.status === "completed" || canCompose;
+  const ui = sideChatUiState(props.run.status, props.live);
+  const message = props.draft ?? internalDraft;
+  const setMessage = props.onDraftChange ?? setInternalDraft;
   const agentName = props.agent?.name ?? props.run.agent.name;
   const status = sideChatStatus(props.run.status);
-  const { Icon } = status;
   const sendFollowup = async (event: FormEvent) => {
     event.preventDefault();
     const next = message.trim();
-    if (!next || !canCompose || props.busy || sending) return;
+    if (!next || !ui.canCompose || props.busy || sending) return;
     stickToBottomRef.current = true;
+    setMessage("");
     setSending(true);
     try {
-      if (await props.onFollowup(next)) setMessage("");
+      if (!await props.onFollowup(next)) setMessage(next);
     } finally {
       setSending(false);
     }
   };
+  useCloseOnEscape(props.onClose);
   // Keep the newest message fully visible: streaming appends timeline items
   // without this, a long reply grows past the fold and its tail stays hidden.
   useEffect(() => {
     const scroller = threadRef.current;
     if (!scroller || !stickToBottomRef.current) return;
     requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
-  }, [props.timeline, working]);
+  }, [props.timeline, ui.working]);
+  useEffect(() => {
+    if (!ui.canCompose) return;
+    composerRef.current?.focus();
+  }, [ui.canCompose, props.run.id]);
+  useLayoutEffect(() => {
+    const field = composerRef.current;
+    if (!field) return;
+    field.style.height = "0px";
+    field.style.height = `${Math.min(Math.max(field.scrollHeight, 44), 120)}px`;
+  }, [message, ui.canCompose]);
   const trackThreadStick = (event: UIEvent<HTMLDivElement>) => {
     const scroller = event.currentTarget;
     stickToBottomRef.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   };
   return (
     <aside className="side-chat-drawer" aria-label="Side chat">
-      <header>
-        <span className="side-chat-title">
-          <small>Side chat</small>
-          <strong>{agentName}</strong>
-        </span>
-        <span className={`side-chat-status is-${status.tone}`}>
-          <Icon size={12} className={status.spin ? "run-status-spin" : undefined} />
-          {status.label}
-        </span>
-        <button className="icon-button" type="button" onClick={props.onClose} aria-label="Close side chat"><X size={16} /></button>
-      </header>
+      <SideChatHeader agentName={agentName} status={status} onClose={props.onClose} />
       <div className="side-chat-thread" ref={threadRef} onScroll={trackThreadStick}>
         {renderSideTimeline(props)}
-        {working ? (
-          <div className="side-chat-progress" role="status">
-            <LoaderCircle size={14} className="run-status-spin" />
-            <span>{agentName} is responding</span>
-          </div>
+        {ui.working ? (
+          <ThreadMessage role="assistant">
+            <p className="thinking-line" role="status">{agentName} is working</p>
+          </ThreadMessage>
         ) : null}
       </div>
       <footer>
-        {canCompose ? (
+        {ui.canCompose ? (
           <form className="side-chat-composer" onSubmit={sendFollowup}>
             <textarea
+              ref={composerRef}
               rows={2}
               maxLength={4_000}
               aria-label={`Message ${agentName}`}
-              placeholder={`Message ${agentName}`}
+              placeholder={ui.working ? `Queue a follow-up for ${agentName}` : `Message ${agentName}`}
               value={message}
               disabled={props.busy || sending}
               onChange={(event) => setMessage(event.target.value)}
@@ -155,20 +177,20 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
                 event.currentTarget.form?.requestSubmit();
               }}
             />
-            <button className="icon-button" type="submit" disabled={props.busy || sending || !message.trim()} aria-label="Send side chat message"><Send size={15} /></button>
+            <button className="composer-submit" type="submit" disabled={props.busy || sending || !message.trim()} aria-label="Send side chat message"><ArrowUp size={16} /></button>
           </form>
         ) : null}
-        <span>Read-only. The main Agent sees only the summary you send.</span>
-        {canResume ? <span>Session ended. Your next message resumes the chat against the current snapshot.</span> : null}
-        {props.run.status === "stale" ? <span>This chat inspected an older snapshot. Start a new side chat to continue.</span> : null}
-        <div className="side-chat-actions">
-          {working || canReply ? (
-            <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={props.onStop}>End chat</button>
-          ) : null}
-          <button className="button-primary" type="button" disabled={props.busy || !canSend} onClick={props.onSendToMain}>
-            {working ? <><LoaderCircle size={14} className="run-status-spin" />Waiting for reply</> : <><ArrowRight size={14} />Send to main</>}
-          </button>
-        </div>
+        <span>{sideChatFooterHint(props.run.status, ui.canResume)}</span>
+        {ui.canEnd || ui.canSendToMain || ui.working ? (
+          <div className="side-chat-actions">
+            {ui.canEnd ? (
+              <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={props.onStop}>End chat</button>
+            ) : null}
+            <button className="button-primary" type="button" disabled={props.busy || !ui.canSendToMain} onClick={props.onSendToMain}>
+              {ui.working ? <><LoaderCircle size={14} className="run-status-spin" />Waiting for reply</> : <><ArrowRight size={14} />Send to main</>}
+            </button>
+          </div>
+        ) : null}
       </footer>
     </aside>
   );
@@ -176,7 +198,40 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
 
 type SideChatTone = "working" | "success" | "danger" | "warning" | "muted";
 
-function sideChatStatus(status: AgentRun["status"]): { label: string; tone: SideChatTone; spin: boolean; Icon: LucideIcon } {
+function SideChatHeader(props: {
+  agentName: string;
+  status: { label: string; tone: SideChatTone; spin: boolean; Icon: LucideIcon };
+  onClose(): void;
+}): ReactElement {
+  const { Icon } = props.status;
+  return (
+    <header>
+      <span className="side-chat-title">
+        <small>Side chat</small>
+        <strong>{props.agentName}</strong>
+      </span>
+      <span className={`run-status-pill is-${props.status.tone}`}>
+        <Icon size={12} className={props.status.spin ? "run-status-spin" : undefined} />
+        {props.status.label}
+      </span>
+      <button className="icon-button" type="button" onClick={props.onClose} aria-label="Close side chat"><X size={16} /></button>
+    </header>
+  );
+}
+
+function useCloseOnEscape(onClose: () => void): void {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+}
+
+function sideChatStatus(status: AgentRunStatus): { label: string; tone: SideChatTone; spin: boolean; Icon: LucideIcon } {
   switch (status) {
     case "pending": return { label: "Pending", tone: "muted", spin: false, Icon: Clock3 };
     case "starting": return { label: "Starting", tone: "working", spin: true, Icon: LoaderCircle };
@@ -241,8 +296,13 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
       continue;
     }
     flushTools();
-    if (event.kind === "followup" && event.source !== "initial") {
-      rendered.push(<ThreadMessage role="user" key={item.id}>{event.message ? <p>{event.message}</p> : null}</ThreadMessage>);
+    if (event.kind === "followup" && event.source !== "initial" && event.status !== "cancelled") {
+      rendered.push(
+        <ThreadMessage role="user" key={item.id}>
+          {event.message ? <p>{event.message}</p> : null}
+          {event.status === "queued" ? <small className="side-chat-queued">Queued</small> : null}
+        </ThreadMessage>,
+      );
     }
     if (event.kind === "permission" && !props.repliedPermissionIds.has(event.request.requestId)) {
       rendered.push(
@@ -279,7 +339,7 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
       );
     }
     if (event.kind === "error") {
-      rendered.push(<ThreadMessage role="system" icon="warning" key={item.id}><p>{event.message}</p></ThreadMessage>);
+      rendered.push(<ThreadMessage role="system" icon="warning" key={item.id}><p>{friendlyErrorMessage(event.message)}</p></ThreadMessage>);
     }
   }
   flushText();

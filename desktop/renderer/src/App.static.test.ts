@@ -209,6 +209,24 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.doesNotMatch(workflowRailSource, /agent\.id !== props\.task\.ownerAgentId\);/);
 });
 
+test("a closed live side chat can be reopened without digging through Agent controls", () => {
+  assert.match(appSource, /hiddenLiveSideRun/);
+  assert.match(appSource, /Side chat with \{hiddenLiveSideRun\.agent\.name\} is still open/);
+  assert.match(appSource, /The main Agent waits until you finish or send it/);
+  assert.match(appSource, /openSideChat\(hiddenLiveSideRun\.id\)/);
+  assert.match(appStyles, /\.side-chat-reopen \{/);
+});
+
+test("side chat follow-ups appear immediately and can be queued while the Agent replies", () => {
+  assert.match(appSource, /setSideTimeline\(\(current\) => appendLocalMessage\(current, taskId, message, localId\)\)/);
+  assert.match(sideChatDrawerSource, /LIVE_COMPOSE_STATUSES/);
+  assert.match(sideChatDrawerSource, /Queue a follow-up for/);
+  assert.match(sideChatDrawerSource, /className="composer-submit"/);
+  assert.match(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-lg\);/);
+  assert.match(sideChatDrawerSource, /Queued until this reply finishes|className="side-chat-queued"/);
+  assert.match(sideChatDrawerSource, /status === "completed" \|\| \(canCompose && !working\)/);
+});
+
 test("side chat launch and transfer keep the main conversation responsive", () => {
   assert.match(appSource, /<SideChatLaunchingDrawer/);
   assert.match(appSource, /await yieldForPaint\(\);[\s\S]*?api\.startSideChat/);
@@ -480,7 +498,8 @@ test("stop buttons follow live sessions instead of persisted idle or checking st
   assert.match(workflowRailSource, /hasLiveRun\(props\.liveSessions, selectedRun\.id\)/);
   assert.match(workflowRailSource, /isAgentRunInProgress\(selectedRun\.status\)/);
   assert.match(workflowRailSource, /hasLiveSideSession\(props\.liveSessions, props\.task\.id\)/);
-  assert.match(sideChatDrawerSource, /props\.live && props\.run\.status === "idle"/);
+  assert.match(sideChatDrawerSource, /LIVE_COMPOSE_STATUSES/);
+  assert.match(sideChatDrawerSource, /live && LIVE_COMPOSE_STATUSES\.has\(status\)/);
   assert.doesNotMatch(
     workflowRailSource,
     /\["pending", "starting", "running", "needs_permission", "needs_input", "idle", "checking"\]\.includes\(/,
