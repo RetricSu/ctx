@@ -187,6 +187,28 @@ test("DeepSeek Harness injects a ctx-tools patch when a tool session is provided
   }
 });
 
+test("DeepSeek Harness surfaces host stderr when the web process dies before serving", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-dsh-fail-"));
+  const binaryPath = path.join(root, "fake-dsh");
+  writeFileSync(binaryPath, failingDshWebBinary());
+  chmodSync(binaryPath, 0o755);
+  const service = new DshWebService({ binaryPath });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  await assert.rejects(
+    () => service.start({
+      cwd: root,
+      mode: "implementation",
+      accessMode: "ask",
+      workspaceMode: "read_write",
+      target: { runtimeId: "dsh", profileId: null, model: null, reasoningEffort: null },
+    }),
+    /Cannot find package '@deepseek-ai\/dsh-tools'/
+  );
+  const crashed = events.find((event) => event.kind === "server" && event.status === "crashed");
+  assert.match(String(crashed && "detail" in crashed ? crashed.detail : ""), /Cannot find package '@deepseek-ai\/dsh-tools'/);
+});
+
 test("DeepSeek Harness boots the web profile with loopback flags and the mapped permission mode", async () => {
   const { service, logPath } = await startService({ accessMode: "full", workspaceMode: "read_only", mode: "review" });
   try {
@@ -351,6 +373,17 @@ if (log) {
 console.log("dsh web: http://127.0.0.1:59999");
 setInterval(() => {}, 1000);
 process.on("SIGTERM", () => process.exit(0));
+`;
+}
+
+function failingDshWebBinary(): string {
+  return `#!/usr/bin/env node
+if (process.argv.includes("--version")) {
+  console.log("dsh 0.1.1-rc.2");
+  process.exit(0);
+}
+console.error("Error: dsh: plugin tree failed to load: Cannot find package '@deepseek-ai/dsh-tools' imported from /tmp/dsh-tools.mjs");
+process.exit(1);
 `;
 }
 
