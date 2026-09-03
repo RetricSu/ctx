@@ -17,6 +17,15 @@ export const SHOW_IMAGE_DESCRIPTION = "Show an image file inline in this ctx tas
 export const CREATE_AGENT_NAME = "create_agent";
 export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form, including optional runtime/profile/provider/model/reasoning defaults. Adds it to the Agent team; does not start a run or change the default Agent.";
 
+export const ASSIGN_SQUAD_MEMBER_NAME = "assign_squad_member";
+export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. They run after this turn, return an inspectable artifact, and do not take ownership. Only the squad leader may call this.";
+
+export interface AssignSquadMemberInput {
+  agentId: string;
+  goal: string;
+  successCriteria: string[];
+}
+
 const AGENT_ROLES: AgentRole[] = ["generalist", "builder", "reviewer", "qa", "custom"];
 const WORKSPACE_MODES: AgentWorkspaceMode[] = ["read_only", "read_write"];
 const ACCESS_CEILINGS: TaskAccessMode[] = ["ask", "auto", "full"];
@@ -30,6 +39,7 @@ const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
  * - RenameTask — low risk, main lane, auto-approved, repeats allowed
  * - ShowImage — low risk, main lane, auto-approved, worktree images only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
+ * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
  *
  * Next (not registered until product semantics are decided):
  * - CreateTask — human approval, current repo, isolated worktree, create only
@@ -223,6 +233,64 @@ function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | 
     },
     reasoningEffort,
   };
+}
+
+export function assignSquadMemberTool(
+  execute: (input: AssignSquadMemberInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: ASSIGN_SQUAD_MEMBER_NAME,
+    description: ASSIGN_SQUAD_MEMBER_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", description: "Member Agent id from the squad snapshot." },
+        goal: { type: "string", description: "What the member should do, max 2000 chars." },
+        successCriteria: { type: "string", description: "Optional newline-separated success criteria." },
+      },
+      required: ["agentId", "goal"],
+    },
+    policy: {
+      lanes: ["main"],
+      modes: ["implementation", "review", "test"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseAssignSquadMemberInput,
+    execute: (input, context) => execute(input as AssignSquadMemberInput, context),
+    pi: {
+      label: "Assign squad member",
+      promptSnippet: "Assign a squad member on this task",
+      promptGuidelines: [
+        "Use assign_squad_member only as squad leader. The member runs after this turn on the same task and returns an inspectable result. Do not treat their output as accepted Context.",
+      ],
+    },
+  };
+}
+
+export function parseAssignSquadMemberInput(input: unknown): AssignSquadMemberInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { agentId?: unknown; goal?: unknown; successCriteria?: unknown }
+    : {};
+  if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
+  if (typeof record.goal !== "string" || !record.goal.trim()) throw new Error("goal required");
+  const goal = record.goal.trim();
+  if (goal.length > 2000) throw new Error("goal exceeds 2000 characters");
+  const successCriteria = parseSuccessCriteria(record.successCriteria);
+  return { agentId: record.agentId.trim(), goal, successCriteria };
+}
+
+function parseSuccessCriteria(value: unknown): string[] {
+  if (value === undefined || value === null || value === "") return [];
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (typeof item !== "string" || !item.trim()) throw new Error("successCriteria must be text");
+      return item.trim().slice(0, 400);
+    }).slice(0, 12);
+  }
+  if (typeof value !== "string") throw new Error("successCriteria must be text");
+  return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean).slice(0, 12);
 }
 
 function optionalNullableText(value: unknown, label: string): string | null {

@@ -3,6 +3,7 @@ import type {
   AgentRun,
   HandoffArtifact,
   HandoffProgressPhase,
+  SquadAssignment,
   TaskRecord,
   WorkflowEvent,
 } from "../shared/ipc.js";
@@ -51,6 +52,44 @@ export class WorkflowService {
     const run = (await this.store.read()).agentRuns[id];
     if (!run) throw new Error(`Unknown Agent Run: ${id}`);
     return run;
+  }
+
+  async listTaskAssignments(taskId: string): Promise<SquadAssignment[]> {
+    const state = await this.store.read();
+    if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
+    return Object.values(state.squadAssignments)
+      .filter((assignment) => assignment.taskId === taskId)
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+  }
+
+  async createAssignment(input: Omit<SquadAssignment, "id" | "createdAt">): Promise<SquadAssignment> {
+    const assignment = await this.store.update((state) => {
+      if (!state.tasks[input.taskId]) throw new Error(`Unknown task: ${input.taskId}`);
+      const saved: SquadAssignment = {
+        ...structuredClone(input),
+        id: this.uniqueId("assign", state.squadAssignments),
+        createdAt: this.isoNow(),
+      };
+      state.squadAssignments[saved.id] = saved;
+      return structuredClone(saved);
+    });
+    this.emit({ kind: "squad-assignment", taskId: assignment.taskId, assignment });
+    return assignment;
+  }
+
+  async updateAssignment(
+    id: string,
+    patch: Partial<Pick<SquadAssignment, "memberRunId" | "inputFingerprint" | "outputFingerprint" | "resultSummary" | "status" | "completedAt">>,
+  ): Promise<SquadAssignment> {
+    const assignment = await this.store.update((state) => {
+      const current = state.squadAssignments[id];
+      if (!current) throw new Error(`Unknown squad assignment: ${id}`);
+      const updated: SquadAssignment = { ...current, ...structuredClone(patch) };
+      state.squadAssignments[id] = updated;
+      return structuredClone(updated);
+    });
+    this.emit({ kind: "squad-assignment", taskId: assignment.taskId, assignment });
+    return assignment;
   }
 
   async latestHandoff(taskId: string, toAgentId?: string): Promise<HandoffArtifact | null> {
@@ -147,11 +186,18 @@ export class WorkflowService {
       const stale: AgentRun[] = [];
       const now = this.isoNow();
       for (const run of Object.values(state.agentRuns)) {
-        if (run.taskId !== taskId || (run.lane !== "side" && !["review", "test"].includes(run.purpose)) || run.status !== "completed") continue;
+        if (run.taskId !== taskId || (run.lane !== "side" && run.lane !== "member" && !["review", "test"].includes(run.purpose)) || run.status !== "completed") continue;
         if (run.inputFingerprint === currentFingerprint) continue;
         const updated: AgentRun = { ...run, status: "stale", issue: "Worktree changed after this run inspected its input.", updatedAt: now };
         state.agentRuns[run.id] = updated;
         stale.push(structuredClone(updated));
+      }
+      for (const assignment of Object.values(state.squadAssignments)) {
+        if (assignment.taskId !== taskId || assignment.status !== "completed") continue;
+        const member = assignment.memberRunId ? state.agentRuns[assignment.memberRunId] : null;
+        if (!member || !["review", "test"].includes(member.purpose)) continue;
+        if (assignment.inputFingerprint === currentFingerprint) continue;
+        state.squadAssignments[assignment.id] = { ...assignment, status: "stale" };
       }
       return stale;
     });

@@ -5,6 +5,8 @@ import type {
   ChangedFileSummary,
   DeliveryImpactCard,
   HandoffArtifact,
+  SquadAssignment,
+  SquadSnapshot,
   TaskBriefing,
   TaskRecord,
   AgentRunPurpose,
@@ -19,6 +21,8 @@ export interface AgentPromptInput {
   lane?: AgentRunLane;
   handoff?: HandoffArtifact | null;
   repositorySnapshot?: ExactRepositorySnapshot | null;
+  squad?: SquadSnapshot | null;
+  assignment?: SquadAssignment | null;
 }
 
 export interface ExactRepositorySnapshot {
@@ -57,6 +61,13 @@ export class AgentPromptBuilder {
       "",
       "Retained Agent continuity (non-authoritative):",
       continuity,
+      ...(input.squad && input.lane !== "member" ? formatSquadLeaderContract(input.squad) : []),
+      ...(input.lane === "member" ? [
+        "",
+        "This is a squad member assignment. Report to the squad leader, not the human.",
+        "You do not receive the leader transcript. Do not accept Context candidates, verify claims, or accept delivery.",
+        "Do not silently take task ownership.",
+      ] : []),
       ...(input.lane === "side" ? [
         "",
         "This is an advisory side chat with its own context. Stay read-only, do not take task ownership, do not rename the task, and do not modify the worktree.",
@@ -80,7 +91,8 @@ export class AgentPromptBuilder {
       "",
       "Stage instructions:",
       input.stageInstructions?.trim() || "Complete this implementation task within the Agent contract above.",
-      ...(input.lane === "side" ? [] : [
+      ...(input.assignment ? ["", "Squad assignment:", formatAssignment(input.assignment)] : []),
+      ...(input.lane === "side" || input.lane === "member" ? [] : [
         "",
         "Task title:",
         "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Use a short title (max 80 chars) that names the work, not a paste of the first message.",
@@ -95,6 +107,31 @@ export class AgentPromptBuilder {
     ].join("\n");
     return { system, prompt };
   }
+}
+
+function formatSquadLeaderContract(squad: SquadSnapshot): string[] {
+  const members = squad.members
+    .map((member) => `- ${member.name} (${member.role}, ${member.agentId})${member.agentId === squad.leaderAgentId ? " — leader" : ""}`)
+    .join("\n");
+  return [
+    "",
+    `You are the leader of squad ${squad.name}. You remain accountable for the task output contract.`,
+    "You may assign a member with assign_squad_member. You do not silently become them.",
+    "Members return inspectable artifacts. They are not accepted Context and cannot accept delivery.",
+    "Squad members:",
+    members,
+  ];
+}
+
+function formatAssignment(assignment: SquadAssignment): string {
+  const criteria = assignment.successCriteria.slice(0, 20).map((item) => `- ${item}`).join("\n") || "- Complete the assigned goal.";
+  return [
+    `Assignment id: ${assignment.id}`,
+    `Goal: ${assignment.goal}`,
+    "Success criteria:",
+    criteria,
+    `Input fingerprint: ${assignment.inputFingerprint || "(captured at start)"}`,
+  ].join("\n");
 }
 
 function formatRepositorySnapshot(snapshot: ExactRepositorySnapshot): string {

@@ -5,6 +5,8 @@ import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
   type AgentDefinition,
+  type AgentSquad,
+  type RosterOwner,
   type RuntimeInventory,
   type SavedProject,
   type TaskRecord,
@@ -25,6 +27,8 @@ interface SidebarProps {
   runtime: { status: "checking" | "ready" | "blocked"; inspection: RuntimeInventory | null };
   agents: AgentDefinition[];
   defaultAgentId: string | null;
+  squads?: AgentSquad[];
+  defaultOwner?: RosterOwner | null;
   collapsed: boolean;
   onNewTask(): void;
   onOpenProject(): void;
@@ -38,6 +42,7 @@ interface SidebarProps {
   onOpenContext(): void;
   onInspectRuntime(): void;
   onSetDefaultAgent(agentId: string): void;
+  onSetDefaultOwner?(owner: RosterOwner): void;
   onManageAgents(): void;
   usage: UsageSnapshot | null;
   usageLoading: boolean;
@@ -139,7 +144,13 @@ export function Sidebar(props: SidebarProps): ReactElement {
         ? `${readyRuntimeCount} ready`
         : `${readyRuntimeCount} of ${runtimes.length} ready`;
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
-  const defaultAgent = activeAgents.find((agent) => agent.id === props.defaultAgentId) ?? activeAgents[0] ?? null;
+  const activeSquads = (props.squads ?? []).filter((squad) => squad.status === "active");
+  const defaultOwner = props.defaultOwner ?? (props.defaultAgentId ? { type: "agent" as const, id: props.defaultAgentId } : null);
+  const defaultSquad = defaultOwner?.type === "squad" ? activeSquads.find((squad) => squad.id === defaultOwner.id) ?? null : null;
+  const defaultAgent = defaultSquad
+    ? activeAgents.find((agent) => agent.id === defaultSquad.leaderAgentId) ?? activeAgents[0] ?? null
+    : activeAgents.find((agent) => agent.id === (defaultOwner?.id ?? props.defaultAgentId)) ?? activeAgents[0] ?? null;
+  const defaultLabel = defaultSquad?.name ?? defaultAgent?.name ?? "Agent team";
   const activeRuns = props.tasks.filter((task) => ["running", "needs_permission", "needs_input", "checking"].includes(task.status)).length;
   const waitingRuns = props.tasks.filter((task) => task.status === "delivery_review").length;
   const reminders = buildReminders(props);
@@ -346,7 +357,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
           <details className={`agent-dock runtime-${props.runtime.status}`} ref={agentDockRef}>
             <summary>
               <span className="runtime-copy">
-                <strong>{defaultAgent?.name ?? "Agent team"}</strong>
+                <strong>{defaultLabel}</strong>
                 <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>
               </span>
               <ChevronDown size={16} />
@@ -369,16 +380,24 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
               </div>
               <label className="agent-default-select">
-                <span>Default agent</span>
+                <span>Default for new tasks</span>
                 <select
-                  aria-label="Default agent"
+                  aria-label="Default agent or squad"
                   disabled={activeAgents.length === 0}
-                  value={defaultAgent?.id ?? ""}
+                  value={defaultOwner ? `${defaultOwner.type}:${defaultOwner.id}` : defaultAgent ? `agent:${defaultAgent.id}` : ""}
                   onChange={(event) => {
-                    if (event.target.value && event.target.value !== defaultAgent?.id) props.onSetDefaultAgent(event.target.value);
+                    const next = parseOwnerSelectValue(event.target.value);
+                    if (!next) return;
+                    if (props.onSetDefaultOwner) props.onSetDefaultOwner(next);
+                    else if (next.type === "agent") props.onSetDefaultAgent(next.id);
                   }}
                 >
-                  {activeAgents.length === 0 ? <option value="">No active agents</option> : activeAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                  {activeAgents.length === 0 ? <option value="">No active agents</option> : (
+                    <>
+                      {activeAgents.map((agent) => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name}</option>)}
+                      {activeSquads.map((squad) => <option key={squad.id} value={`squad:${squad.id}`}>{squad.name} (squad)</option>)}
+                    </>
+                  )}
                 </select>
               </label>
               <div className="agent-dock-tools">
@@ -448,6 +467,15 @@ function usageSummary(snapshot: UsageSnapshot | null): string {
   return ready > 0
     ? String(ready) + " provider" + (ready === 1 ? "" : "s") + " live"
     : "No providers connected";
+}
+
+function parseOwnerSelectValue(value: string): RosterOwner | null {
+  const split = value.indexOf(":");
+  if (split <= 0) return null;
+  const type = value.slice(0, split);
+  const id = value.slice(split + 1);
+  if ((type !== "agent" && type !== "squad") || !id) return null;
+  return { type, id };
 }
 
 function PrimaryTaskMenuButton(props: {

@@ -110,7 +110,9 @@ test("Agent Dock separates the new-task default from task ownership and runtime 
   assert.match(sidebarSource, /Default for new tasks/);
   assert.match(sidebarSource, /Runtime needs attention/);
   assert.match(appSource, /ownerAgentId: selectedDraftAgent\.id/);
-  assert.match(appSource, /if \(!selectedTaskId\) setSelectedAgentId\(agentId\)/);
+  assert.match(appSource, /if \(!selectedTaskId\) \{\s*setSelectedAgentId\(agentId\);\s*setSelectedOwner\(\{ type: "agent", id: agentId \}\);/);
+  assert.match(appSource, /owner: draftOwner/);
+  assert.match(agentManagerSource, /New Squad/);
   assert.match(composerSource, /Responsible Agent/);
   assert.match(agentManagerSource, /Create Agent/);
   assert.match(agentManagerSource, /Archive size=\{15\}/);
@@ -124,7 +126,7 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.doesNotMatch(sidebarSource, /Read only|Read\/write/);
   assert.doesNotMatch(sidebarSource, /agent-dock-avatar|agent-default-action|agentGlyph/);
   assert.match(sidebarSource, /className="agent-default-select"/);
-  assert.match(sidebarSource, /aria-label="Default agent"/);
+  assert.match(sidebarSource, /aria-label="Default agent or squad"/);
   assert.match(sidebarSource, />Manage<\/button>/);
   assert.match(sidebarSource, /className="runtime-status-list"/);
   assert.match(sidebarSource, /className="runtime-status-dot"/);

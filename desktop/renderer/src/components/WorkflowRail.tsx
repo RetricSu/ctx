@@ -913,7 +913,8 @@ function runStatusPresentation(status: AgentRunStatus): { label: string; tone: R
 }
 
 function runModelLabel(run: AgentRun): string {
-  return run.runtimeTarget.model?.modelId ?? runTargetLabel(run);
+  const model = run.runtimeTarget.model?.modelId ?? runTargetLabel(run);
+  return run.lane === "member" ? `${run.agent.name} · member` : model;
 }
 
 function runHistoryTabTitle(

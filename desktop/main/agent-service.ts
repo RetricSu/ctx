@@ -6,13 +6,19 @@ import type {
   AgentEditableFields,
   AgentPreferences,
   AgentSnapshot,
+  AgentSquad,
   CreateAgentInput,
+  CreateSquadInput,
+  RosterOwner,
   RuntimeInventory,
   RuntimeTarget,
+  SquadEditableFields,
+  SquadSnapshot,
   TaskAccessMode,
   TaskRecord,
   UpdateAgentInput,
   UpdateAgentContinuityInput,
+  UpdateSquadInput,
 } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
@@ -69,7 +75,68 @@ export class AgentService {
 
   async getPreferences(): Promise<AgentPreferences> {
     const state = await this.store.read();
-    return { ...state.preferences };
+    return structuredClone(state.preferences);
+  }
+
+  async listSquads(): Promise<AgentSquad[]> {
+    const state = await this.store.read();
+    return Object.values(state.agentSquads).sort((left, right) => {
+      if (left.status !== right.status) return left.status === "active" ? -1 : 1;
+      return left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id);
+    });
+  }
+
+  async createSquad(input: CreateSquadInput): Promise<AgentSquad> {
+    return this.store.update((state) => {
+      const fields = validateSquadFields(input, state.agents);
+      let id = `squad_${this.idGenerator().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+      while (state.agentSquads[id]) id = `squad_${this.idGenerator().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+      const now = this.isoNow();
+      const squad: AgentSquad = {
+        id,
+        ...fields,
+        protocol: "leader_dispatch",
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.agentSquads[id] = squad;
+      return structuredClone(squad);
+    });
+  }
+
+  async updateSquad(input: UpdateSquadInput): Promise<AgentSquad> {
+    return this.store.update((state) => {
+      const current = state.agentSquads[input.id];
+      if (!current) throw new Error(`Unknown squad: ${input.id}`);
+      const fields = validateSquadFields(input, state.agents);
+      const updated: AgentSquad = { ...current, ...fields, updatedAt: this.isoNow() };
+      state.agentSquads[input.id] = updated;
+      if (state.preferences.defaultOwner.type === "squad" && state.preferences.defaultOwner.id === updated.id) {
+        state.preferences.defaultAgentId = updated.leaderAgentId;
+      }
+      return structuredClone(updated);
+    });
+  }
+
+  async archiveSquad(squadId: string): Promise<AgentSquad> {
+    return this.store.update((state) => {
+      const current = state.agentSquads[squadId];
+      if (!current) throw new Error(`Unknown squad: ${squadId}`);
+      if (current.status === "archived") return structuredClone(current);
+      const updated: AgentSquad = { ...current, status: "archived", updatedAt: this.isoNow() };
+      state.agentSquads[squadId] = updated;
+      if (state.preferences.defaultOwner.type === "squad" && state.preferences.defaultOwner.id === squadId) {
+        const leader = state.agents[current.leaderAgentId];
+        const fallback = leader?.status === "active"
+          ? leader
+          : Object.values(state.agents).find((agent) => agent.status === "active");
+        if (!fallback) throw new Error("At least one active Agent must remain.");
+        state.preferences.defaultOwner = { type: "agent", id: fallback.id };
+        state.preferences.defaultAgentId = fallback.id;
+      }
+      return structuredClone(updated);
+    });
   }
 
   async createAgent(input: CreateAgentInput): Promise<AgentDefinition> {
@@ -120,16 +187,36 @@ export class AgentService {
       if (state.preferences.defaultAgentId === agentId) {
         state.preferences.defaultAgentId = replacement.id;
       }
+      if (state.preferences.defaultOwner.type === "agent" && state.preferences.defaultOwner.id === agentId) {
+        state.preferences.defaultOwner = { type: "agent", id: replacement.id };
+      } else if (state.preferences.defaultOwner.type === "squad") {
+        const squad = state.agentSquads[state.preferences.defaultOwner.id];
+        if (!squad || squad.leaderAgentId === agentId || squad.status !== "active") {
+          state.preferences.defaultOwner = { type: "agent", id: replacement.id };
+          state.preferences.defaultAgentId = replacement.id;
+        }
+      }
       return structuredClone(updated);
     });
   }
 
   async setDefaultAgent(agentId: string): Promise<AgentPreferences> {
+    return this.setDefaultOwner({ type: "agent", id: agentId });
+  }
+
+  async setDefaultOwner(owner: RosterOwner): Promise<AgentPreferences> {
     return this.store.update((state) => {
-      const agent = state.agents[agentId];
-      if (!agent || agent.status !== "active") throw new Error(`Default Agent must be active: ${agentId}`);
-      state.preferences.defaultAgentId = agentId;
-      return { ...state.preferences };
+      if (owner.type === "agent") {
+        const agent = state.agents[owner.id];
+        if (!agent || agent.status !== "active") throw new Error(`Default Agent must be active: ${owner.id}`);
+        state.preferences.defaultOwner = { type: "agent", id: owner.id };
+        state.preferences.defaultAgentId = owner.id;
+        return structuredClone(state.preferences);
+      }
+      const squad = assertSquadRunnable(state.agentSquads[owner.id], state.agents, owner.id);
+      state.preferences.defaultOwner = { type: "squad", id: squad.id };
+      state.preferences.defaultAgentId = squad.leaderAgentId;
+      return structuredClone(state.preferences);
     });
   }
 
@@ -294,6 +381,25 @@ export class AgentService {
   }
 }
 
+export function snapshotSquad(
+  squad: AgentSquad,
+  agents: Record<string, AgentDefinition>,
+  capturedAt: string,
+): SquadSnapshot {
+  return {
+    squadId: squad.id,
+    name: squad.name,
+    leaderAgentId: squad.leaderAgentId,
+    protocol: squad.protocol,
+    capturedAt,
+    members: squad.memberAgentIds.map((agentId) => {
+      const agent = agents[agentId];
+      if (!agent) throw new Error(`Squad ${squad.name} references an unknown Agent.`);
+      return { agentId: agent.id, name: agent.name, role: agent.role };
+    }),
+  };
+}
+
 export function snapshotAgent(
   agent: AgentDefinition,
   capturedAt: string,
@@ -408,6 +514,57 @@ function validateContinuityKind(value: AgentContinuityKind): AgentContinuityKind
 
 function validateContinuityText(value: string): string {
   return boundedText(value, "Agent continuity", 600, true);
+}
+
+function validateSquadFields(input: SquadEditableFields, agents: Record<string, AgentDefinition>): Omit<AgentSquad, "id" | "status" | "protocol" | "createdAt" | "updatedAt"> {
+  const name = boundedText(input.name, "Squad name", 80, true);
+  const description = boundedText(input.description, "Squad description", 600, false);
+  const icon = boundedText(input.icon, "Squad icon", 40, true);
+  if (!/^[a-zA-Z0-9_-]+$/.test(icon)) throw new Error("Squad icon has an invalid format.");
+  if (!/^#[0-9a-fA-F]{6}$/.test(input.color)) throw new Error("Squad color must be a six-digit hex color.");
+  const memberAgentIds = uniqueIds(input.memberAgentIds, "Squad members");
+  if (memberAgentIds.length < 2) throw new Error("A squad needs at least two Agents.");
+  const leaderAgentId = boundedText(input.leaderAgentId, "Squad leader", 80, true);
+  if (!memberAgentIds.includes(leaderAgentId)) throw new Error("The squad leader must be a member.");
+  for (const memberId of memberAgentIds) {
+    const member = agents[memberId];
+    if (!member) throw new Error(`Unknown Agent: ${memberId}`);
+    if (member.status !== "active") throw new Error(`Squad members must be active: ${member.name}`);
+  }
+  return {
+    name,
+    description,
+    icon,
+    color: input.color.toLowerCase(),
+    leaderAgentId,
+    memberAgentIds,
+  };
+}
+
+export function assertSquadRunnable(
+  squad: AgentSquad | undefined,
+  agents: Record<string, AgentDefinition>,
+  squadId: string,
+): AgentSquad {
+  if (!squad || squad.status !== "active") throw new Error(`Squad must be active: ${squadId}`);
+  const leader = agents[squad.leaderAgentId];
+  if (!leader || leader.status !== "active") throw new Error(`Squad ${squad.name} needs an active leader.`);
+  for (const memberId of squad.memberAgentIds) {
+    const member = agents[memberId];
+    if (!member || member.status !== "active") {
+      throw new Error(`Squad ${squad.name} has an inactive member. Repair the squad before using it.`);
+    }
+  }
+  return squad;
+}
+
+function uniqueIds(values: string[], label: string): string[] {
+  if (!Array.isArray(values) || values.some((value) => typeof value !== "string" || !value.trim())) {
+    throw new Error(`${label} must be a list of Agent ids.`);
+  }
+  const ids = values.map((value) => value.trim());
+  if (new Set(ids).size !== ids.length) throw new Error(`${label} cannot contain duplicates.`);
+  return ids;
 }
 
 function looksProjectSpecific(text: string): boolean {

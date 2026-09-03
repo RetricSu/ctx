@@ -5,6 +5,7 @@ import "./app.css";
 import "./fixtures.css";
 import type {
   AgentDefinition,
+  AgentSquad,
   AgentRun,
   AgentRunConversationInsight,
   AgentRunStatus,
@@ -463,7 +464,21 @@ const qa: AgentDefinition = {
 const teamAgents = [builder, generalist, qa, reviewer];
 const ignoreAgentWrite = async (): Promise<void> => undefined;
 
-function AgentManagerPanel(props: { runtimeDefaults?: RuntimeTarget | null }): ReactElement {
+const deliverySquad: AgentSquad = {
+  id: "squad-delivery",
+  name: "Delivery",
+  description: "Leader plus reviewer",
+  icon: "sparkles",
+  color: "#27856f",
+  status: "active",
+  leaderAgentId: generalist.id,
+  memberAgentIds: [generalist.id, reviewer.id],
+  protocol: "leader_dispatch",
+  createdAt: now,
+  updatedAt: now,
+};
+
+function AgentManagerPanel(props: { runtimeDefaults?: RuntimeTarget | null; squads?: AgentSquad[] }): ReactElement {
   const agents = teamAgents.map((agent, index) => (
     index === 0 && props.runtimeDefaults !== undefined
       ? { ...agent, runtimeDefaults: props.runtimeDefaults }
@@ -474,6 +489,8 @@ function AgentManagerPanel(props: { runtimeDefaults?: RuntimeTarget | null }): R
       open
       agents={agents}
       defaultAgentId={generalist.id}
+      squads={props.squads ?? []}
+      defaultOwner={{ type: "agent", id: generalist.id }}
       repoId="repo-fixture"
       runtimeInventory={makeRuntimeInventory(true)}
       onClose={noop}
@@ -481,6 +498,10 @@ function AgentManagerPanel(props: { runtimeDefaults?: RuntimeTarget | null }): R
       onUpdate={ignoreAgentWrite}
       onArchive={ignoreAgentWrite}
       onSetDefault={ignoreAgentWrite}
+      onCreateSquad={ignoreAgentWrite}
+      onUpdateSquad={ignoreAgentWrite}
+      onArchiveSquad={ignoreAgentWrite}
+      onSetDefaultOwner={ignoreAgentWrite}
     />
   );
 }
@@ -921,6 +942,14 @@ const catalog: FixtureSection[] = [
         width: 900,
         frame: "agent-manager",
         render: () => <AgentManagerPanel runtimeDefaults={runtimeTarget} />,
+      },
+      {
+        id: "with-squad",
+        title: "Squad in the roster",
+        note: "first-class squad beside Agents",
+        width: 900,
+        frame: "agent-manager",
+        render: () => <AgentManagerPanel squads={[deliverySquad]} />,
       },
     ],
   },

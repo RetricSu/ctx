@@ -52,6 +52,12 @@ export const DESKTOP_IPC = {
   updateAgent: "ctx-desktop:agent:update",
   archiveAgent: "ctx-desktop:agent:archive",
   setDefaultAgent: "ctx-desktop:agent:set-default",
+  listSquads: "ctx-desktop:squad:list",
+  createSquad: "ctx-desktop:squad:create",
+  updateSquad: "ctx-desktop:squad:update",
+  archiveSquad: "ctx-desktop:squad:archive",
+  setDefaultOwner: "ctx-desktop:roster:set-default",
+  listTaskAssignments: "ctx-desktop:squad:list-assignments",
   listAgentContinuity: "ctx-desktop:agent:list-continuity",
   retainAgentContinuity: "ctx-desktop:agent:retain-continuity",
   dismissAgentContinuity: "ctx-desktop:agent:dismiss-continuity",
@@ -317,6 +323,12 @@ export interface DesktopApi {
   updateAgent(input: UpdateAgentInput): Promise<AgentDefinition>;
   archiveAgent(agentId: string): Promise<AgentDefinition>;
   setDefaultAgent(agentId: string): Promise<AgentPreferences>;
+  listSquads(): Promise<AgentSquad[]>;
+  createSquad(input: CreateSquadInput): Promise<AgentSquad>;
+  updateSquad(input: UpdateSquadInput): Promise<AgentSquad>;
+  archiveSquad(squadId: string): Promise<AgentSquad>;
+  setDefaultOwner(owner: RosterOwner): Promise<AgentPreferences>;
+  listTaskAssignments(taskId: string): Promise<SquadAssignment[]>;
   listAgentContinuity(agentId: string): Promise<AgentContinuityEntry[]>;
   retainAgentContinuity(id: string): Promise<AgentContinuityEntry>;
   dismissAgentContinuity(id: string): Promise<AgentContinuityEntry>;
@@ -447,8 +459,94 @@ export interface AgentSnapshot {
   capturedAt: string;
 }
 
+export type RosterOwnerType = "agent" | "squad";
+
+export interface RosterOwner {
+  type: RosterOwnerType;
+  id: string;
+}
+
+export function isRosterOwner(value: unknown): value is RosterOwner {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as { type?: unknown; id?: unknown };
+  return (record.type === "agent" || record.type === "squad") && typeof record.id === "string" && record.id.trim() !== "";
+}
+
+export function taskRosterOwner(task: Pick<TaskRecord, "ownerAgentId" | "owner">): RosterOwner {
+  return task.owner ?? { type: "agent", id: task.ownerAgentId };
+}
+
+export function rosterOwnersEqual(left: RosterOwner | null | undefined, right: RosterOwner | null | undefined): boolean {
+  return Boolean(left && right && left.type === right.type && left.id === right.id);
+}
+
 export interface AgentPreferences {
   defaultAgentId: string;
+  defaultOwner: RosterOwner;
+}
+
+export type AgentSquadStatus = "active" | "archived";
+export type SquadProtocol = "leader_dispatch";
+
+export interface AgentSquad {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  status: AgentSquadStatus;
+  leaderAgentId: string;
+  memberAgentIds: string[];
+  protocol: SquadProtocol;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SquadSnapshot {
+  squadId: string;
+  name: string;
+  leaderAgentId: string;
+  members: Array<{
+    agentId: string;
+    name: string;
+    role: AgentRole;
+  }>;
+  protocol: SquadProtocol;
+  capturedAt: string;
+}
+
+export interface SquadEditableFields {
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  leaderAgentId: string;
+  memberAgentIds: string[];
+}
+
+export type CreateSquadInput = SquadEditableFields;
+
+export interface UpdateSquadInput extends SquadEditableFields {
+  id: string;
+}
+
+export type AssignmentStatus = "pending" | "running" | "completed" | "failed" | "stopped" | "stale";
+
+export interface SquadAssignment {
+  id: string;
+  taskId: string;
+  squadId: string;
+  fromRunId: string;
+  toAgentId: string;
+  memberRunId: string | null;
+  goal: string;
+  successCriteria: string[];
+  inputFingerprint: string;
+  outputFingerprint: string | null;
+  resultSummary: string | null;
+  status: AssignmentStatus;
+  createdAt: string;
+  completedAt: string | null;
 }
 
 export interface AgentContinuityEntry {
@@ -563,7 +661,9 @@ export interface TaskRecord {
   model?: OpenCodeModelRef | null;
   accessMode?: TaskAccessMode;
   ownerAgentId: string;
+  owner?: RosterOwner;
   agentSnapshot: AgentSnapshot | null;
+  squadSnapshot?: SquadSnapshot | null;
   handedOffToTaskId?: string | null;
   handedOffFromTaskId?: string | null;
   status: TaskStatus;
@@ -593,6 +693,7 @@ export interface CreateTaskInput {
   runtimeTarget?: RuntimeTarget;
   accessMode?: TaskAccessMode;
   ownerAgentId?: string;
+  owner?: RosterOwner;
   placement?: TaskPlacement;
 }
 
@@ -625,7 +726,7 @@ export function isAgentRunInProgress(status: AgentRunStatus): boolean {
   return ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(status);
 }
 
-export type AgentRunLane = "main" | "side";
+export type AgentRunLane = "main" | "side" | "member";
 
 export interface AgentRun {
   id: string;
@@ -746,7 +847,8 @@ export interface RunEventRecord {
 export type WorkflowEvent =
   | { kind: "agent-run"; taskId: string; agentRun: AgentRun }
   | { kind: "handoff"; taskId: string; handoff: HandoffArtifact }
-  | { kind: "handoff-progress"; taskId: string; phase: HandoffProgressPhase; message: string };
+  | { kind: "handoff-progress"; taskId: string; phase: HandoffProgressPhase; message: string }
+  | { kind: "squad-assignment"; taskId: string; assignment: SquadAssignment };
 
 export interface CtxInitPreviewFile {
   path: string;

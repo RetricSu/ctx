@@ -6,10 +6,16 @@ import type {
   AgentDefinition,
   AgentEditableFields,
   AgentRole,
+  AgentSquad,
+  CreateSquadInput,
+  RosterOwner,
   RuntimeInventory,
   RuntimeTarget,
+  SquadEditableFields,
   TaskAccessMode,
+  UpdateSquadInput,
 } from "../../../shared/ipc.js";
+import { rosterOwnersEqual } from "../../../shared/ipc.js";
 import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import { RuntimeTargetFields, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
 
@@ -24,7 +30,22 @@ interface AgentManagerProps {
   onUpdate(input: AgentDefinition): Promise<void>;
   onArchive(agentId: string): Promise<void>;
   onSetDefault(agentId: string): Promise<void>;
+  squads?: AgentSquad[];
+  defaultOwner?: RosterOwner | null;
+  onCreateSquad?(input: CreateSquadInput): Promise<void>;
+  onUpdateSquad?(input: UpdateSquadInput): Promise<void>;
+  onArchiveSquad?(squadId: string): Promise<void>;
+  onSetDefaultOwner?(owner: RosterOwner): Promise<void>;
 }
+
+const EMPTY_SQUAD: SquadEditableFields = {
+  name: "",
+  description: "",
+  icon: "sparkles",
+  color: "#27856f",
+  leaderAgentId: "",
+  memberAgentIds: [],
+};
 
 const EMPTY_AGENT: AgentEditableFields = {
   name: "",
@@ -41,23 +62,30 @@ const EMPTY_AGENT: AgentEditableFields = {
 
 export function AgentManager(props: AgentManagerProps): ReactElement | null {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedKind, setSelectedKind] = useState<"agent" | "squad">("agent");
   const [draft, setDraft] = useState<AgentEditableFields>(EMPTY_AGENT);
+  const [squadDraft, setSquadDraft] = useState<SquadEditableFields>(EMPTY_SQUAD);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState<string | null>(null);
   const [continuity, setContinuity] = useState<AgentContinuityEntry[]>([]);
-  const selected = props.agents.find((agent) => agent.id === selectedId) ?? null;
-  const DraftGlyph = agentGlyph(draft.icon);
+  const squads = props.squads ?? [];
+  const selected = selectedKind === "agent" ? props.agents.find((agent) => agent.id === selectedId) ?? null : null;
+  const selectedSquad = selectedKind === "squad" ? squads.find((squad) => squad.id === selectedId) ?? null : null;
+  const DraftGlyph = agentGlyph(selectedKind === "squad" ? squadDraft.icon : draft.icon);
+  const defaultOwner = props.defaultOwner ?? (props.defaultAgentId ? { type: "agent" as const, id: props.defaultAgentId } : null);
 
   useEffect(() => {
     if (!props.open) return;
     const next = props.agents.find((agent) => agent.id === selectedId) ?? props.agents[0] ?? null;
+    setSelectedKind("agent");
     setSelectedId(next?.id ?? null);
     setDraft(next ? editable(next) : EMPTY_AGENT);
+    setSquadDraft(EMPTY_SQUAD);
     setIssue(null);
   }, [props.open]);
 
   useEffect(() => {
-    if (!props.open || !selectedId) {
+    if (!props.open || !selectedId || selectedKind !== "agent") {
       setContinuity([]);
       return;
     }
@@ -68,13 +96,22 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
       if (!cancelled) setIssue(error instanceof Error ? error.message : String(error));
     });
     return () => { cancelled = true; };
-  }, [props.open, selectedId]);
+  }, [props.open, selectedId, selectedKind]);
 
   if (!props.open) return null;
 
   const choose = (agent: AgentDefinition | null) => {
+    setSelectedKind("agent");
     setSelectedId(agent?.id ?? null);
     setDraft(agent ? editable(agent) : EMPTY_AGENT);
+    setSquadDraft(EMPTY_SQUAD);
+    setIssue(null);
+  };
+
+  const chooseSquad = (squad: AgentSquad | null) => {
+    setSelectedKind("squad");
+    setSelectedId(squad?.id ?? null);
+    setSquadDraft(squad ? editableSquad(squad) : EMPTY_SQUAD);
     setIssue(null);
   };
 
@@ -100,18 +137,34 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
         <div className="agent-manager-body">
           <aside className="agent-roster-list">
             <button className="agent-add-button" type="button" onClick={() => choose(null)}><Plus size={16} />New Agent</button>
+            {props.onCreateSquad ? <button className="agent-add-button" type="button" onClick={() => chooseSquad(null)}><Plus size={16} />New Squad</button> : null}
             {props.agents.map((agent) => {
               const AgentGlyph = agentGlyph(agent.icon);
               return (
               <button
                 type="button"
                 key={agent.id}
-                className={`${agent.id === selectedId ? "is-selected" : ""}${agent.status === "archived" ? " is-archived" : ""}`}
+                className={`${selectedKind === "agent" && agent.id === selectedId ? "is-selected" : ""}${agent.status === "archived" ? " is-archived" : ""}`}
                 onClick={() => choose(agent)}
               >
                 <i style={agentTileStyle(agent.color)}><AgentGlyph size={14} /></i>
                 <span><strong>{agent.name}</strong><small>{agent.status === "archived" ? "Archived" : agent.role}</small></span>
-                {agent.id === props.defaultAgentId ? <em>Default</em> : null}
+                {rosterOwnersEqual(defaultOwner, { type: "agent", id: agent.id }) ? <em>Default</em> : null}
+              </button>
+              );
+            })}
+            {squads.map((squad) => {
+              const SquadGlyph = agentGlyph(squad.icon);
+              return (
+              <button
+                type="button"
+                key={squad.id}
+                className={`${selectedKind === "squad" && squad.id === selectedId ? "is-selected" : ""}${squad.status === "archived" ? " is-archived" : ""}`}
+                onClick={() => chooseSquad(squad)}
+              >
+                <i style={agentTileStyle(squad.color)}><SquadGlyph size={14} /></i>
+                <span><strong>{squad.name}</strong><small>{squad.status === "archived" ? "Archived" : `Squad · ${squad.memberAgentIds.length}`}</small></span>
+                {rosterOwnersEqual(defaultOwner, { type: "squad", id: squad.id }) ? <em>Default</em> : null}
               </button>
               );
             })}
@@ -120,14 +173,60 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
           <form className="agent-editor" onSubmit={(event) => {
             event.preventDefault();
             void act(async () => {
+              if (selectedKind === "squad") {
+                if (!props.onCreateSquad || !props.onUpdateSquad) return;
+                if (selectedSquad) await props.onUpdateSquad({ id: selectedSquad.id, ...squadDraft });
+                else await props.onCreateSquad(squadDraft);
+                return;
+              }
               if (selected) await props.onUpdate({ ...selected, ...draft });
               else await props.onCreate(draft);
             });
           }}>
             <div className="agent-editor-heading">
-              <div className="agent-large-avatar" style={agentTileStyle(draft.color)}><DraftGlyph size={19} /></div>
-              <div><small>{selected ? selected.status : "new"}</small><h3>{selected?.name || "Create an Agent"}</h3></div>
+              <div className="agent-large-avatar" style={agentTileStyle(selectedKind === "squad" ? squadDraft.color : draft.color)}><DraftGlyph size={19} /></div>
+              <div><small>{selectedKind === "squad" ? (selectedSquad ? selectedSquad.status : "new") : selected ? selected.status : "new"}</small><h3>{selectedKind === "squad" ? (selectedSquad?.name || "Create a Squad") : (selected?.name || "Create an Agent")}</h3></div>
             </div>
+            {selectedKind === "squad" ? (
+            <div className="agent-field-grid">
+              <label><span>Name</span><input value={squadDraft.name} maxLength={80} required onChange={(event) => setSquadDraft({ ...squadDraft, name: event.target.value })} /></label>
+              <label><span>Color</span><input type="color" value={squadDraft.color} onChange={(event) => setSquadDraft({ ...squadDraft, color: event.target.value })} /></label>
+              <label className="span-two"><span>Description</span><input value={squadDraft.description} maxLength={600} onChange={(event) => setSquadDraft({ ...squadDraft, description: event.target.value })} /></label>
+              <fieldset className="span-two squad-member-picker">
+                <legend>Members</legend>
+                <p>Pick at least two active Agents. One of them is the leader — the only teammate the user talks to.</p>
+                {props.agents.filter((agent) => agent.status === "active" || squadDraft.memberAgentIds.includes(agent.id)).map((agent) => {
+                  const checked = squadDraft.memberAgentIds.includes(agent.id);
+                  return (
+                    <label key={agent.id} className="squad-member-option">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={agent.status !== "active" && !checked}
+                        onChange={() => {
+                          const memberAgentIds = checked
+                            ? squadDraft.memberAgentIds.filter((id) => id !== agent.id)
+                            : [...squadDraft.memberAgentIds, agent.id];
+                          const leaderAgentId = memberAgentIds.includes(squadDraft.leaderAgentId) ? squadDraft.leaderAgentId : (memberAgentIds[0] ?? "");
+                          setSquadDraft({ ...squadDraft, memberAgentIds, leaderAgentId });
+                        }}
+                      />
+                      <span>{agent.name}<small>{agent.role}</small></span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+              <label className="span-two"><span>Leader</span>
+                <select value={squadDraft.leaderAgentId} required onChange={(event) => setSquadDraft({ ...squadDraft, leaderAgentId: event.target.value })}>
+                  <option value="">Choose a leader</option>
+                  {squadDraft.memberAgentIds.map((id) => {
+                    const agent = props.agents.find((item) => item.id === id);
+                    return <option key={id} value={id}>{agent?.name ?? id}</option>;
+                  })}
+                </select>
+              </label>
+            </div>
+            ) : (
             <div className="agent-field-grid">
               <label><span>Name</span><input value={draft.name} maxLength={80} required onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
               <label><span>Role</span><select value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value as AgentRole })}>
@@ -150,6 +249,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
               <label className="span-two"><span>Role instructions</span><textarea rows={5} value={draft.instructions} maxLength={12000} required onChange={(event) => setDraft({ ...draft, instructions: event.target.value })} /></label>
               <label className="span-two"><span>Output contract</span><textarea rows={3} value={draft.outputContract} maxLength={4000} required onChange={(event) => setDraft({ ...draft, outputContract: event.target.value })} /></label>
             </div>
+            )}
             {selected ? (
               <section className="agent-continuity">
                 <div><small>Agent continuity</small><h3>Learned collaboration</h3></div>
@@ -189,9 +289,11 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
             <footer>
               <div>
                 {selected?.status === "active" ? <button className="button-quiet" type="button" disabled={busy} onClick={() => void act(() => props.onArchive(selected.id))}><Archive size={15} />Archive</button> : null}
-                {selected?.status === "active" && selected.id !== props.defaultAgentId ? <button className="button-secondary" type="button" disabled={busy} onClick={() => void act(() => props.onSetDefault(selected.id))}>Make default</button> : null}
+                {selected?.status === "active" && !rosterOwnersEqual(defaultOwner, { type: "agent", id: selected.id }) ? <button className="button-secondary" type="button" disabled={busy} onClick={() => void act(() => props.onSetDefaultOwner ? props.onSetDefaultOwner({ type: "agent", id: selected.id }) : props.onSetDefault(selected.id))}>Make default</button> : null}
+                {selectedSquad?.status === "active" && props.onArchiveSquad ? <button className="button-quiet" type="button" disabled={busy} onClick={() => void act(() => props.onArchiveSquad!(selectedSquad.id))}><Archive size={15} />Archive</button> : null}
+                {selectedSquad?.status === "active" && props.onSetDefaultOwner && !rosterOwnersEqual(defaultOwner, { type: "squad", id: selectedSquad.id }) ? <button className="button-secondary" type="button" disabled={busy} onClick={() => void act(() => props.onSetDefaultOwner!({ type: "squad", id: selectedSquad.id }))}>Make default</button> : null}
               </div>
-              <button className="button-primary" type="submit" disabled={busy}>{busy ? "Saving…" : selected ? "Save Agent" : "Create Agent"}</button>
+              <button className="button-primary" type="submit" disabled={busy}>{busy ? "Saving…" : selectedKind === "squad" ? (selectedSquad ? "Save Squad" : "Create Squad") : selected ? "Save Agent" : "Create Agent"}</button>
             </footer>
           </form>
         </div>
@@ -240,6 +342,17 @@ function fallbackRuntimeTarget(inventory: RuntimeInventory | null): RuntimeTarge
     profileId: runtime?.profiles.find((profile) => profile.isDefault)?.id || null,
     model: null,
     reasoningEffort: null,
+  };
+}
+
+function editableSquad(squad: AgentSquad): SquadEditableFields {
+  return {
+    name: squad.name,
+    description: squad.description,
+    icon: squad.icon,
+    color: squad.color,
+    leaderAgentId: squad.leaderAgentId,
+    memberAgentIds: [...squad.memberAgentIds],
   };
 }
 

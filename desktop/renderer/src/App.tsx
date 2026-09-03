@@ -28,6 +28,10 @@ import type {
   AgentRun,
   AgentEditableFields,
   AgentPreferences,
+  AgentSquad,
+  CreateSquadInput,
+  RosterOwner,
+  UpdateSquadInput,
   CandidateRecord,
   DeliveryReview,
   HandoffArtifact,
@@ -61,6 +65,7 @@ import {
   isAgentRunInProgress,
   isInboxProject,
   taskOccupiesPrimaryCheckout,
+  taskRosterOwner,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
@@ -212,8 +217,10 @@ export function App(): ReactElement {
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
+  const [squads, setSquads] = useState<AgentSquad[]>([]);
   const [agentPreferences, setAgentPreferences] = useState<AgentPreferences | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [selectedOwner, setSelectedOwner] = useState<RosterOwner | null>(null);
   const [agentManagerOpen, setAgentManagerOpen] = useState(false);
   const [agentRuns, setAgentRuns] = useState<AgentRun[]>([]);
   const [liveSessions, setLiveSessions] = useState<LiveAgentSession[]>([]);
@@ -426,10 +433,20 @@ export function App(): ReactElement {
   const activeProject = projects.find((project) => project.repoId === activeRepoId) ?? null;
   const inboxProject = projects.find((project) => isInboxProject(project)) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
-  const selectedDraftAgent = agents.find((agent) => agent.id === selectedAgentId && agent.status === "active")
-    ?? agents.find((agent) => agent.id === agentPreferences?.defaultAgentId && agent.status === "active")
-    ?? agents.find((agent) => agent.status === "active")
-    ?? null;
+  const draftOwner = selectedOwner
+    ?? agentPreferences?.defaultOwner
+    ?? (selectedAgentId ? { type: "agent" as const, id: selectedAgentId } : null)
+    ?? (agentPreferences ? { type: "agent" as const, id: agentPreferences.defaultAgentId } : null);
+  const selectedDraftSquad = draftOwner?.type === "squad"
+    ? squads.find((squad) => squad.id === draftOwner.id && squad.status === "active") ?? null
+    : null;
+  const selectedDraftAgent = selectedDraftSquad
+    ? agents.find((agent) => agent.id === selectedDraftSquad.leaderAgentId && agent.status === "active") ?? null
+    : agents.find((agent) => agent.id === draftOwner?.id && agent.status === "active")
+      ?? agents.find((agent) => agent.id === selectedAgentId && agent.status === "active")
+      ?? agents.find((agent) => agent.id === agentPreferences?.defaultAgentId && agent.status === "active")
+      ?? agents.find((agent) => agent.status === "active")
+      ?? null;
   const taskAgent = selectedTask ? agents.find((agent) => agent.id === selectedTask.ownerAgentId) ?? null : null;
   const currentAgent = taskAgent ?? selectedDraftAgent;
   const inheritedRuntimeTarget = selectedDraftAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
@@ -519,7 +536,8 @@ export function App(): ReactElement {
     && hasLiveMainSession(liveSessions, selectedTask.id));
   const sideChatActive = Boolean(selectedTask && hasLiveSideSession(liveSessions, selectedTask.id));
   const canResolveDelivery = selectedTask?.status === "delivery_review" && !sideChatActive;
-  const canSendFollowup = selectedTask && !sideChatActive
+  const memberLive = Boolean(selectedTask && liveSessions.some((session) => session.taskId === selectedTask.id && session.lane === "member"));
+  const canSendFollowup = selectedTask && !sideChatActive && !memberLive
     ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
     : false;
   const selectedTaskBusyAction = taskBusyAction(taskBusyActions, selectedTask?.id ?? null) ?? busyAction;
@@ -545,20 +563,28 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++workspaceRequestRef.current;
-    const [nextProjects, nextTasks, nextAgents, nextAgentPreferences] = await Promise.all([
+    const [nextProjects, nextTasks, nextAgents, nextSquads, nextAgentPreferences] = await Promise.all([
       api.listProjects(),
       api.listTasks(),
       api.listAgents(),
+      api.listSquads(),
       api.getAgentPreferences(),
     ]);
     if (requestId !== workspaceRequestRef.current) return;
     setProjects(nextProjects);
     setTasks(nextTasks);
     setAgents(nextAgents);
+    setSquads(nextSquads);
     setAgentPreferences(nextAgentPreferences);
     setSelectedAgentId((current) => current && nextAgents.some((agent) => agent.id === current && agent.status === "active")
       ? current
       : nextAgentPreferences.defaultAgentId);
+    setSelectedOwner((current) => {
+      const fallback = nextAgentPreferences.defaultOwner ?? { type: "agent" as const, id: nextAgentPreferences.defaultAgentId };
+      if (current?.type === "agent" && nextAgents.some((agent) => agent.id === current.id && agent.status === "active")) return current;
+      if (current?.type === "squad" && nextSquads.some((squad) => squad.id === current.id && squad.status === "active")) return current;
+      return fallback;
+    });
     setActiveRepoId((current) => {
       if (current && nextProjects.some((project) => project.repoId === current)) return current;
       const remembered = window.localStorage.getItem(LAST_PROJECT_KEY);
@@ -729,11 +755,12 @@ export function App(): ReactElement {
       window.localStorage.setItem(LAST_PROJECT_KEY, inboxProject.repoId);
     }
     setSelectedAgentId(agentPreferences?.defaultAgentId ?? null);
+    setSelectedOwner(agentPreferences?.defaultOwner ?? (agentPreferences ? { type: "agent", id: agentPreferences.defaultAgentId } : null));
     setSelectedTaskId(null);
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
     setNotice(null);
-  }, [agentPreferences?.defaultAgentId, inboxProject]);
+  }, [agentPreferences, inboxProject]);
 
   const startPrimaryTask = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
@@ -752,7 +779,10 @@ export function App(): ReactElement {
     try {
       const preferences = await api.setDefaultAgent(agentId);
       setAgentPreferences(preferences);
-      if (!selectedTaskId) setSelectedAgentId(agentId);
+      if (!selectedTaskId) {
+        setSelectedAgentId(agentId);
+        setSelectedOwner({ type: "agent", id: agentId });
+      }
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
@@ -767,6 +797,7 @@ export function App(): ReactElement {
     const created = await api.createAgent(input);
     await refreshWorkspace();
     setSelectedAgentId(created.id);
+    setSelectedOwner({ type: "agent", id: created.id });
   }, [refreshWorkspace]);
 
   const updateAgent = useCallback(async (input: AgentDefinition) => {
@@ -781,6 +812,49 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     await api.archiveAgent(agentId);
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const setDefaultOwner = useCallback(async (owner: RosterOwner) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setBusyAction("set-default-agent");
+    setNotice(null);
+    try {
+      const preferences = await api.setDefaultOwner(owner);
+      setAgentPreferences(preferences);
+      if (!selectedTaskId) {
+        setSelectedOwner(owner);
+        setSelectedAgentId(preferences.defaultAgentId);
+      }
+      await refreshWorkspace();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [refreshWorkspace, selectedTaskId]);
+
+  const createSquad = useCallback(async (input: CreateSquadInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    const created = await api.createSquad(input);
+    await refreshWorkspace();
+    setSelectedOwner({ type: "squad", id: created.id });
+    setSelectedAgentId(created.leaderAgentId);
+  }, [refreshWorkspace]);
+
+  const updateSquad = useCallback(async (input: UpdateSquadInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    await api.updateSquad(input);
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const archiveSquad = useCallback(async (squadId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    await api.archiveSquad(squadId);
     await refreshWorkspace();
   }, [refreshWorkspace]);
 
@@ -1144,6 +1218,7 @@ export function App(): ReactElement {
         ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
         accessMode: selectedAccessMode,
         ownerAgentId: selectedDraftAgent.id,
+        owner: draftOwner ?? { type: "agent", id: selectedDraftAgent.id },
         placement: pendingPrimaryTask ? "primary" : "isolated",
       });
       setPendingPrimaryTask(false);
@@ -1173,7 +1248,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, newTaskRuntimeOverride, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -2142,6 +2217,8 @@ export function App(): ReactElement {
         runtime={runtime}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
+        squads={squads}
+        defaultOwner={agentPreferences?.defaultOwner ?? null}
         collapsed={sidebarCollapsed}
         onNewTask={startInboxTask}
         onOpenProject={() => void chooseProject()}
@@ -2155,6 +2232,7 @@ export function App(): ReactElement {
         onOpenContext={openContext}
         onInspectRuntime={() => void inspectRuntime()}
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
+        onSetDefaultOwner={(owner) => void setDefaultOwner(owner)}
         onManageAgents={() => setAgentManagerOpen(true)}
         usage={usageSnapshot}
         usageLoading={usageLoading}
@@ -2467,6 +2545,16 @@ export function App(): ReactElement {
             agents={agents}
             agentId={currentAgent?.id ?? null}
             agentDisabled={Boolean(selectedTask) || selectedTaskBusy || memoryStage !== "idle"}
+            squads={squads}
+            owner={selectedTask ? taskRosterOwner(selectedTask) : draftOwner}
+            onOwnerChange={(owner) => {
+              setSelectedOwner(owner);
+              if (owner.type === "agent") setSelectedAgentId(owner.id);
+              else {
+                const squad = squads.find((item) => item.id === owner.id);
+                if (squad) setSelectedAgentId(squad.leaderAgentId);
+              }
+            }}
             runtimeInventory={runtime.inspection}
             runtimeTarget={effectiveRuntimeTarget}
             runtimeInherited={selectedTask ? selectedTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
@@ -2558,6 +2646,8 @@ export function App(): ReactElement {
         open={agentManagerOpen}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
+        squads={squads}
+        defaultOwner={agentPreferences?.defaultOwner ?? null}
         repoId={activeRepoId}
         runtimeInventory={runtime.inspection}
         onClose={() => setAgentManagerOpen(false)}
@@ -2565,6 +2655,10 @@ export function App(): ReactElement {
         onUpdate={updateAgent}
         onArchive={archiveAgent}
         onSetDefault={setDefaultAgent}
+        onCreateSquad={createSquad}
+        onUpdateSquad={updateSquad}
+        onArchiveSquad={archiveSquad}
+        onSetDefaultOwner={setDefaultOwner}
       />
 
       <dialog

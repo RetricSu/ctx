@@ -7,19 +7,24 @@ import type {
   AgentDefinition,
   AgentRun,
   AgentPreferences,
+  AgentSquad,
   CandidateRecord,
   DeliveryReceipt,
   DeliveryReview,
   HandoffArtifact,
   ProjectKind,
   ProjectPreflight,
+  RosterOwner,
   RuntimeTarget,
+  SquadAssignment,
+  SquadSnapshot,
   TaskBriefing,
   TaskRecord,
 } from "../shared/ipc.js";
+import { isRosterOwner } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 
-export const DESKTOP_STATE_SCHEMA_VERSION = 4;
+export const DESKTOP_STATE_SCHEMA_VERSION = 5;
 export const GENERALIST_AGENT_ID = "agent_generalist";
 
 export interface ProjectRecord {
@@ -36,8 +41,8 @@ export interface ProjectRecord {
   acceptCheckTimeoutMs?: number;
 }
 
-export interface DesktopStateV4 {
-  schemaVersion: 4;
+export interface DesktopStateV5 {
+  schemaVersion: 5;
   repos: Record<string, ProjectRecord>;
   tasks: Record<string, TaskRecord>;
   candidates: Record<string, CandidateRecord>;
@@ -45,11 +50,16 @@ export interface DesktopStateV4 {
   deliveryReviews: Record<string, DeliveryReview>;
   deliveryReceipts: Record<string, DeliveryReceipt>;
   agents: Record<string, AgentDefinition>;
+  agentSquads: Record<string, AgentSquad>;
   agentContinuity: Record<string, AgentContinuityEntry>;
   agentRuns: Record<string, AgentRun>;
   handoffs: Record<string, HandoffArtifact>;
+  squadAssignments: Record<string, SquadAssignment>;
   preferences: AgentPreferences;
 }
+
+/** @deprecated Use DesktopStateV5. Kept as an alias so existing service imports compile during the bump. */
+export type DesktopStateV4 = DesktopStateV5;
 
 export interface DesktopStateStoreOptions {
   stateRoot: string;
@@ -234,16 +244,22 @@ export function emptyDesktopState(now: string): DesktopStateV4 {
     deliveryReviews: {},
     deliveryReceipts: {},
     agents: seedAgentRoster(now),
+    agentSquads: {},
     agentContinuity: {},
     agentRuns: {},
     handoffs: {},
-    preferences: { defaultAgentId: GENERALIST_AGENT_ID },
+    squadAssignments: {},
+    preferences: {
+      defaultAgentId: GENERALIST_AGENT_ID,
+      defaultOwner: { type: "agent", id: GENERALIST_AGENT_ID },
+    },
   };
 }
 
 export function migrateDesktopState(value: unknown, now: string): DesktopStateV4 {
-  if (isRecord(value) && value.schemaVersion === 3) return migrateDesktopStateV3(value);
-  if (isRecord(value) && value.schemaVersion === 2) return migrateDesktopStateV2(value, now);
+  if (isRecord(value) && value.schemaVersion === 4) return migrateDesktopStateV4(value);
+  if (isRecord(value) && value.schemaVersion === 3) return migrateDesktopStateV4(migrateDesktopStateV3(value));
+  if (isRecord(value) && value.schemaVersion === 2) return migrateDesktopStateV4(migrateDesktopStateV2(value, now));
   if (!isRecord(value) || value.schemaVersion !== 1) {
     throw new Error("Invalid desktop state.");
   }
@@ -291,10 +307,10 @@ export function migrateDesktopState(value: unknown, now: string): DesktopStateV4
     handoffs: {},
     preferences: { defaultAgentId: GENERALIST_AGENT_ID },
   } as unknown as Record<string, unknown>;
-  return migrateDesktopStateV3(upgradeDesktopStateV2ToV3(migrated));
+  return migrateDesktopStateV4(migrateDesktopStateV3(upgradeDesktopStateV2ToV3(migrated)));
 }
 
-export function migrateDesktopStateV2(value: Record<string, unknown>, now: string): DesktopStateV4 {
+export function migrateDesktopStateV2(value: Record<string, unknown>, now: string): Record<string, unknown> {
   void now;
   return migrateDesktopStateV3(upgradeDesktopStateV2ToV3(value));
 }
@@ -318,7 +334,7 @@ function upgradeDesktopStateV2ToV3(value: Record<string, unknown>): Record<strin
   return cloned;
 }
 
-function migrateDesktopStateV3(value: Record<string, unknown>): DesktopStateV4 {
+function migrateDesktopStateV3(value: Record<string, unknown>): Record<string, unknown> {
   const cloned = structuredClone(value);
   delete cloned.workflows;
   delete cloned.workflowRuns;
@@ -337,6 +353,28 @@ function migrateDesktopStateV3(value: Record<string, unknown>): DesktopStateV4 {
     delete run.stepId;
   }
   cloned.agentRuns = agentRuns;
+  cloned.schemaVersion = 4;
+  return cloned;
+}
+
+function migrateDesktopStateV4(value: Record<string, unknown>): DesktopStateV4 {
+  const cloned = structuredClone(value);
+  const preferences = isRecord(cloned.preferences) ? { ...cloned.preferences } : {};
+  const defaultAgentId = typeof preferences.defaultAgentId === "string" ? preferences.defaultAgentId : GENERALIST_AGENT_ID;
+  const defaultOwner: RosterOwner = isRosterOwner(preferences.defaultOwner)
+    ? preferences.defaultOwner
+    : { type: "agent", id: defaultAgentId };
+  cloned.preferences = { defaultAgentId, defaultOwner };
+  cloned.agentSquads = isRecord(cloned.agentSquads) ? cloned.agentSquads : {};
+  cloned.squadAssignments = isRecord(cloned.squadAssignments) ? cloned.squadAssignments : {};
+  const tasks = recordOrEmpty(cloned.tasks);
+  for (const task of Object.values(tasks)) {
+    if (!isRecord(task)) continue;
+    const ownerAgentId = typeof task.ownerAgentId === "string" ? task.ownerAgentId : GENERALIST_AGENT_ID;
+    if (!isRosterOwner(task.owner)) task.owner = { type: "agent", id: ownerAgentId };
+    if (task.squadSnapshot === undefined) task.squadSnapshot = null;
+  }
+  cloned.tasks = tasks;
   cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
   return cloned as unknown as DesktopStateV4;
 }
@@ -353,28 +391,59 @@ export function assertDesktopStateV4(value: unknown): asserts value is DesktopSt
     "deliveryReviews",
     "deliveryReceipts",
     "agents",
+    "agentSquads",
     "agentContinuity",
     "agentRuns",
     "handoffs",
+    "squadAssignments",
   ] as const) {
     if (!isRecord(value[key])) throw new Error(`Invalid desktop state ${key}.`);
   }
-  if (!isRecord(value.preferences) || typeof value.preferences.defaultAgentId !== "string") {
+  if (!isRecord(value.preferences) || typeof value.preferences.defaultAgentId !== "string" || !isRosterOwner(value.preferences.defaultOwner)) {
     throw new Error("Invalid desktop Agent preferences.");
   }
   const agents = value.agents as Record<string, unknown>;
+  const squads = value.agentSquads as Record<string, unknown>;
   const activeAgents = Object.values(agents).filter((agent) => isAgentDefinition(agent) && agent.status === "active");
   if (activeAgents.length === 0) throw new Error("Desktop state must contain at least one active Agent.");
   const defaultAgent = agents[value.preferences.defaultAgentId];
   if (!isAgentDefinition(defaultAgent) || defaultAgent.status !== "active") {
     throw new Error("The default Agent must reference an active Agent.");
   }
+  const defaultOwner = value.preferences.defaultOwner;
+  if (defaultOwner.type === "agent") {
+    if (defaultOwner.id !== value.preferences.defaultAgentId) throw new Error("The default owner Agent must match defaultAgentId.");
+  } else {
+    const defaultSquad = squads[defaultOwner.id];
+    if (!isAgentSquad(defaultSquad) || defaultSquad.status !== "active") {
+      throw new Error("The default squad must reference an active squad.");
+    }
+    if (defaultSquad.leaderAgentId !== value.preferences.defaultAgentId) {
+      throw new Error("The default Agent must be the default squad leader.");
+    }
+  }
   for (const [id, rawAgent] of Object.entries(agents)) {
     if (!isAgentDefinition(rawAgent) || rawAgent.id !== id) throw new Error(`Invalid Agent definition: ${id}`);
+  }
+  for (const [id, rawSquad] of Object.entries(squads)) {
+    if (!isAgentSquad(rawSquad) || rawSquad.id !== id) throw new Error(`Invalid Agent squad: ${id}`);
+    if (!agents[rawSquad.leaderAgentId]) throw new Error(`Squad ${id} references an unknown leader.`);
+    for (const memberId of rawSquad.memberAgentIds) {
+      if (!agents[memberId]) throw new Error(`Squad ${id} references an unknown member.`);
+    }
   }
   for (const [id, rawTask] of Object.entries(value.tasks as Record<string, unknown>)) {
     if (!isRecord(rawTask) || typeof rawTask.ownerAgentId !== "string" || !agents[rawTask.ownerAgentId]) {
       throw new Error(`Task ${id} references an unknown Agent.`);
+    }
+    if (rawTask.owner !== undefined && !isRosterOwner(rawTask.owner)) {
+      throw new Error(`Task ${id} has an invalid owner.`);
+    }
+    if (isRosterOwner(rawTask.owner) && rawTask.owner.type === "squad" && !squads[rawTask.owner.id] && !isSquadSnapshot(rawTask.squadSnapshot)) {
+      throw new Error(`Task ${id} references an unknown squad.`);
+    }
+    if (rawTask.squadSnapshot != null && !isSquadSnapshot(rawTask.squadSnapshot)) {
+      throw new Error(`Task ${id} has an invalid squad snapshot.`);
     }
     if (rawTask.handedOffToTaskId !== undefined && rawTask.handedOffToTaskId !== null && typeof rawTask.handedOffToTaskId !== "string") {
       throw new Error(`Task ${id} has an invalid handoff target.`);
@@ -399,6 +468,11 @@ export function assertDesktopStateV4(value: unknown): asserts value is DesktopSt
       throw new Error(`Invalid handoff artifact: ${id}`);
     }
   }
+  for (const [id, assignment] of Object.entries(value.squadAssignments as Record<string, unknown>)) {
+    if (!isSquadAssignment(assignment) || assignment.id !== id || !(value.tasks as Record<string, unknown>)[assignment.taskId]) {
+      throw new Error(`Invalid squad assignment: ${id}`);
+    }
+  }
 }
 
 function sortDesktopState(state: DesktopStateV4): DesktopStateV4 {
@@ -413,10 +487,12 @@ function sortDesktopState(state: DesktopStateV4): DesktopStateV4 {
     deliveryReviews: sort(state.deliveryReviews),
     deliveryReceipts: sort(state.deliveryReceipts),
     agents: sort(state.agents),
+    agentSquads: sort(state.agentSquads),
     agentContinuity: sort(state.agentContinuity),
     agentRuns: sort(state.agentRuns),
     handoffs: sort(state.handoffs),
-    preferences: { ...state.preferences },
+    squadAssignments: sort(state.squadAssignments),
+    preferences: { ...state.preferences, defaultOwner: { ...state.preferences.defaultOwner } },
   };
 }
 
@@ -480,7 +556,7 @@ function isAgentRun(value: unknown): value is AgentRun {
     && typeof value.taskId === "string"
     && Number.isInteger(value.attempt)
     && ["implement", "review", "test", "custom"].includes(String(value.purpose))
-    && (value.lane === "main" || value.lane === "side")
+    && (value.lane === "main" || value.lane === "side" || value.lane === "member")
     && isRecord(value.agent)
     && isRuntimeTarget(value.runtimeTarget)
     && isTaskAccessMode(value.effectiveAccessMode)
@@ -516,6 +592,56 @@ function isHandoffArtifact(value: unknown): value is HandoffArtifact {
     && Array.isArray(value.unresolved)
     && typeof value.exactDiff === "string"
     && typeof value.createdAt === "string";
+}
+
+function isAgentSquad(value: unknown): value is AgentSquad {
+  if (!isRecord(value)) return false;
+  return typeof value.id === "string"
+    && typeof value.name === "string"
+    && typeof value.description === "string"
+    && typeof value.icon === "string"
+    && typeof value.color === "string"
+    && (value.status === "active" || value.status === "archived")
+    && typeof value.leaderAgentId === "string"
+    && Array.isArray(value.memberAgentIds)
+    && value.memberAgentIds.every((member) => typeof member === "string")
+    && value.memberAgentIds.includes(value.leaderAgentId)
+    && value.memberAgentIds.length >= 2
+    && value.protocol === "leader_dispatch"
+    && typeof value.createdAt === "string"
+    && typeof value.updatedAt === "string";
+}
+
+function isSquadSnapshot(value: unknown): value is SquadSnapshot {
+  if (!isRecord(value)) return false;
+  return typeof value.squadId === "string"
+    && typeof value.name === "string"
+    && typeof value.leaderAgentId === "string"
+    && value.protocol === "leader_dispatch"
+    && typeof value.capturedAt === "string"
+    && Array.isArray(value.members)
+    && value.members.every((member) => isRecord(member)
+      && typeof member.agentId === "string"
+      && typeof member.name === "string"
+      && typeof member.role === "string");
+}
+
+function isSquadAssignment(value: unknown): value is SquadAssignment {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.taskId === "string"
+    && typeof value.squadId === "string"
+    && typeof value.fromRunId === "string"
+    && typeof value.toAgentId === "string"
+    && (value.memberRunId === null || typeof value.memberRunId === "string")
+    && typeof value.goal === "string"
+    && Array.isArray(value.successCriteria)
+    && typeof value.inputFingerprint === "string"
+    && (value.outputFingerprint === null || typeof value.outputFingerprint === "string")
+    && (value.resultSummary === null || typeof value.resultSummary === "string")
+    && ["pending", "running", "completed", "failed", "stopped", "stale"].includes(String(value.status))
+    && typeof value.createdAt === "string"
+    && (value.completedAt === null || typeof value.completedAt === "string");
 }
 
 function isTaskAccessMode(value: unknown): value is "ask" | "auto" | "full" {
