@@ -396,6 +396,54 @@ test("TaskRunService create_agent adds a teammate without changing the default",
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService create_squad adds a squad without changing the default", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Create squad task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  const text = await toolSession.invoke("create_squad", {
+    name: "Delivery",
+    description: "Leader plus reviewer",
+    icon: "hammer",
+    color: "#123456",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: "agent_generalist\nagent_reviewer",
+  });
+  assert.match(text, /Created Squad Delivery \(squad_/);
+
+  const agents = new AgentService(projectService.getStateStore());
+  const created = (await agents.listSquads()).find((squad) => squad.name === "Delivery");
+  assert.ok(created);
+  assert.equal(created.description, "Leader plus reviewer");
+  assert.equal(created.icon, "hammer");
+  assert.equal(created.color, "#123456");
+  assert.equal(created.leaderAgentId, "agent_generalist");
+  assert.deepEqual(created.memberAgentIds, ["agent_generalist", "agent_reviewer"]);
+  assert.equal(created.protocol, "leader_dispatch");
+  assert.deepEqual((await agents.getPreferences()).defaultOwner, { type: "agent", id: "agent_generalist" });
+  assert.equal((await agents.getPreferences()).defaultAgentId, "agent_generalist");
+
+  await assert.rejects(toolSession.invoke("create_squad", {
+    name: "Solo",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: "agent_generalist",
+  }), /at least two/i);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService keeps idle delivery sessions for follow-up and releases them only after accept", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
