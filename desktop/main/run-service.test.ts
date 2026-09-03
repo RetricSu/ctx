@@ -375,6 +375,7 @@ test("TaskRunService create_agent adds a teammate without changing the default",
     runtimeId: "opencode",
     providerId: "openai",
     modelId: "gpt-5",
+    reasoningEffort: "high",
   });
   assert.match(text, /Created Agent Scout \(agent_/);
 
@@ -388,7 +389,7 @@ test("TaskRunService create_agent adds a teammate without changing the default",
     runtimeId: "opencode",
     profileId: null,
     model: { providerId: "openai", modelId: "gpt-5" },
-    reasoningEffort: null,
+    reasoningEffort: "high",
   });
   assert.equal((await agents.getPreferences()).defaultAgentId, "agent_generalist");
 
