@@ -185,9 +185,11 @@ export function Composer(props: ComposerProps): ReactElement {
               </figure>
             ))}
             {props.fileAttachments.map((attachment) => (
-              <figure className="composer-attachment composer-file-attachment" key={attachment.id} title={attachment.name}>
-                <span className="composer-file-icon" aria-hidden="true"><FileText size={16} /></span>
-                <span className="composer-file-name">{attachment.name}</span>
+              <figure className="composer-attachment" key={attachment.id}>
+                <span className="composer-attachment-fallback" title={attachment.name}>
+                  <FileText size={17} />
+                  <small>{attachment.name}</small>
+                </span>
                 <button
                   className="composer-attachment-remove"
                   type="button"

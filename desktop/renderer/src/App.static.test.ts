@@ -423,14 +423,15 @@ test("composer plus attaches files and the card accepts file drops", () => {
   assert.match(composerSource, /onDrop/);
   assert.match(composerSource, /onDragOver/);
   assert.match(composerSource, /Drop files to attach/);
-  assert.match(composerSource, /composer-file-attachment/);
+  assert.match(composerSource, /composer-attachment-fallback/);
+  assert.match(composerSource, /FileText size=\{17\}/);
   assert.doesNotMatch(composerSource, /Open another project/);
   assert.doesNotMatch(composerSource, /onOpenProject/);
   assert.match(appSource, /addComposerFiles/);
   assert.match(appSource, /formatFileAttachmentsForMessage/);
   assert.match(appSource, /setComposerFileAttachments\(restored\.fileAttachments\)/);
   assert.match(appSource, /window.addEventListener\("drop"/);
-  assert.match(appStyles, /\.composer-file-attachment/);
+  assert.match(appStyles, /\.composer-attachment \{[^}]*width: 58px;[^}]*height: 58px;/);
   assert.match(appStyles, /\.composer-card\.is-drop-target/);
 });
 
