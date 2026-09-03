@@ -7,7 +7,7 @@ import { DesktopStateStore, GENERALIST_AGENT_ID } from "./desktop-state-store.js
 
 const NOW = "2026-08-26T08:00:00.000Z";
 
-test("DesktopStateStore migrates schema v1 to v3 once without losing records", async () => {
+test("DesktopStateStore migrates schema v1 to v4 once without losing records", async () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-migration-"));
   const statePath = path.join(stateRoot, "desktop-state.json");
   writeFileSync(statePath, JSON.stringify({
@@ -43,7 +43,9 @@ test("DesktopStateStore migrates schema v1 to v3 once without losing records", a
   const second = await store.read();
   const persisted = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
 
-  assert.equal(first.schemaVersion, 3);
+  assert.equal(first.schemaVersion, 4);
+  assert.equal("workflows" in first, false);
+  assert.equal("workflowRunId" in (first.tasks.task_one ?? {}), false);
   assert.equal(first.tasks.task_one?.handedOffToTaskId, null);
   assert.equal(first.tasks.task_one?.handedOffFromTaskId, null);
   assert.equal(first.tasks.task_one?.ownerAgentId, GENERALIST_AGENT_ID);
@@ -55,7 +57,27 @@ test("DesktopStateStore migrates schema v1 to v3 once without losing records", a
   assert.equal((first.repos.repo_one as unknown as { custom: string }).custom, "preserved");
   assert.equal(Object.keys(first.agents).length, 4);
   assert.deepEqual(second.agents, first.agents);
-  assert.equal(persisted.schemaVersion, 3);
+  assert.equal(persisted.schemaVersion, 4);
+  assert.equal("workflows" in persisted, false);
+});
+
+test("DesktopStateStore migrates schema v3 by dropping playbook fields", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-v3-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const seeded = await store.read();
+  writeFileSync(path.join(stateRoot, "desktop-state.json"), `${JSON.stringify({
+    ...seeded,
+    schemaVersion: 3,
+    workflows: { workflow_protected_delivery: { id: "workflow_protected_delivery", name: "Protected delivery" } },
+    workflowRuns: {},
+    preferences: { defaultAgentId: GENERALIST_AGENT_ID, defaultWorkflowId: "workflow_protected_delivery" },
+  })}\n`);
+  const next = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const migrated = await next.read();
+  assert.equal(migrated.schemaVersion, 4);
+  assert.equal("workflows" in migrated, false);
+  assert.equal("workflowRuns" in migrated, false);
+  assert.equal("defaultWorkflowId" in migrated.preferences, false);
 });
 
 test("DesktopStateStore serializes updates and merges commits from concurrent snapshots", async () => {

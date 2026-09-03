@@ -3,7 +3,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import type { AgentRunLane, WorkflowStepPurpose } from "../shared/ipc.js";
+import type { AgentRunLane, AgentRunPurpose } from "../shared/ipc.js";
 import { writeAgentToolAdapters, type AgentToolAdapterFiles } from "./agent-tool-adapters.js";
 
 const LOOPBACK_HOST = "127.0.0.1";
@@ -18,13 +18,13 @@ export interface ToolContext {
   runId: string;
   agentId: string;
   lane: AgentRunLane;
-  purpose: WorkflowStepPurpose;
+  purpose: AgentRunPurpose;
   mode: AgentToolMode;
 }
 
 export interface ToolPolicy {
   lanes?: AgentRunLane[];
-  purposes?: WorkflowStepPurpose[];
+  purposes?: AgentRunPurpose[];
   modes?: AgentToolMode[];
   risk: AgentToolRisk;
   approval: AgentToolApproval;

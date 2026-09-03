@@ -12,7 +12,6 @@ const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
 const acceptanceCheckSource = readFileSync(path.join(rendererRoot, "components", "AcceptanceCheckDialog.tsx"), "utf8");
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
-const workflowManagerSource = readFileSync(path.join(rendererRoot, "components", "WorkflowManager.tsx"), "utf8");
 const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
 const sideChatDrawerSource = readFileSync(path.join(rendererRoot, "components", "SideChatDrawer.tsx"), "utf8");
 const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
@@ -182,7 +181,6 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(workflowRailSource, /className="agent-action-config-grid"[\s\S]*?<small>Chat with<\/small>[\s\S]*?<small>Run with<\/small>/);
   assert.match(workflowRailSource, /aria-expanded=\{actionForm === "side"\}/);
   assert.match(workflowRailSource, /\{actionForm === "side" \? actionConfiguration : null\}/);
-  assert.match(workflowRailSource, /aria-label=\{`Run \$\{activeWorkflow\.name\} playbook`\}/);
   assert.doesNotMatch(workflowRailSource, /<header><strong>Agent actions<\/strong><\/header>/);
   assert.match(appStyles, /\.agent-control-actions \{[^}]*gap: 0;/);
   assert.match(appStyles, /\.agent-action-option \+ \.agent-action-option \{[^}]*border-top: 1px solid var\(--border-subtle\);/);
@@ -264,11 +262,10 @@ test("a handoff task shows the compact deliverables in its first message", () =>
   assert.doesNotMatch(conversationSource, /Response transcript|pasted.*conversation/i);
 });
 
-test("protected linear playbooks expose snapshots, run controls, retries, and human gates", () => {
-  assert.match(sidebarSource, /Playbooks/);
-  assert.match(workflowManagerSource, /Save new version/);
-  assert.match(workflowManagerSource, /Transition limit/);
-  assert.match(workflowRailSource, /Playbook runs/);
+test("run controls expose conversation, retries, and stop without playbooks", () => {
+  assert.doesNotMatch(sidebarSource, /Playbooks/);
+  assert.doesNotMatch(appSource, /WorkflowManager|listWorkflows|startWorkflow|respondWorkflowGate/);
+  assert.doesNotMatch(workflowRailSource, /Playbook runs|aria-label="Playbook"|onStartWorkflow|onGate/);
   assert.match(workflowRailSource, /View in conversation/);
   assert.match(workflowRailSource, /Run needs attention/);
   assert.match(appSource, /data-run-id/);
@@ -278,9 +275,6 @@ test("protected linear playbooks expose snapshots, run controls, retries, and hu
   assert.match(appStyles, /\.run-inspector-actions \.run-stop-button \{[^}]*width: 100%;/);
   assert.match(appStyles, /\.run-inspector-actions \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(workflowRailSource, /Accept delivery/);
-  assert.match(appSource, /api\.startWorkflow/);
-  assert.match(appSource, /api\.respondWorkflowGate/);
-  assert.match(workflowRailSource, /aria-label="Playbook"/);
 });
 
 test("run history keeps run selection compact and shows occupancy, model, and duration", () => {
@@ -364,7 +358,6 @@ test("delivery acceptance keeps other task composers and controls available", ()
 
 test("switching back to an accepting task keeps its in-progress state visible", () => {
   assert.match(appSource, /const deliveryAccepting = selectedTaskBusyAction === "finish-task"/);
-  assert.match(appSource, /const action = step\.kind === "human_gate" && step\.action === "accept_delivery" \? "accept-delivery"/);
   assert.match(appSource, /deliveryAccepting=\{deliveryAccepting\}/);
   assert.match(appSource, /disabled=\{composerDisabled \|\| deliveryAccepting\}/);
   assert.match(workflowRailSource, /deliveryAccepting: boolean/);

@@ -1,6 +1,6 @@
 # Personal Agent Team Implementation Design
 
-- Status: A0-A4 implemented; A5 intentionally deferred
+- Status: A0-A3 remain; A4 linear playbooks were implemented then removed as unused; A5 intentionally deferred
 - Date: 2026-08-26
 - Implementation completed: 2026-08-27
 - Product principles: [`agent-team-product-principles.md`](agent-team-product-principles.md)
@@ -36,8 +36,8 @@ agents such as Builder, Reviewer, and QA.
 Each agent has a stable identity, responsibility, collaboration style,
 capabilities, permission ceiling, execution preferences, and inspectable
 cross-task continuity. Tasks remain the primary work object. Agents can be
-consulted or handed responsibility, and reusable playbooks can move a task
-through implementation, independent review, testing, and a human delivery gate.
+consulted or handed responsibility. Delivery still requires ctx briefing,
+independent review evidence, and an explicit human gate.
 
 ctx remains the repository-owned control layer for accepted project intent:
 
@@ -51,7 +51,7 @@ Long-lived Agent
 Agent Runs
   + deterministic ctx/check stages
   + explicit human gates
-  = one Workflow Run attached to a Task
+  = one Task ready for delivery review
 ```
 
 The differentiated outcome is not merely that several agents run. It is that
@@ -73,8 +73,6 @@ repository's accepted intent or the human delivery decision.
   silently replace the current agent inside an existing run.
 - Agent-to-agent handoffs carry durable artifacts, not an assumed shared chat
   history.
-- A reusable linear playbook can run implementation, review, testing, and a
-  human gate.
 - Each Agent Run is bound to an exact task, repository baseline, worktree
   fingerprint, agent snapshot, and runtime target.
 - ctx briefing, impact, and resolution remain part of protected task delivery.
@@ -89,8 +87,8 @@ repository's accepted intent or the human delivery decision.
 - Preserve renderer isolation and narrow, validated IPC.
 - Reuse `AgentRuntimeService` and `RuntimeRegistry`; do not create a second
   provider abstraction.
-- Introduce persistent Agent Run and Workflow Run metadata without storing
-  unbounded transcripts in the main state JSON.
+- Introduce persistent Agent Run metadata without storing unbounded transcripts
+  in the main state JSON.
 - Recover conservatively after restart; never pretend an interrupted run
   completed.
 - Land the work in reviewable milestones that each leave the existing Desktop
@@ -106,7 +104,8 @@ repository's accepted intent or the human delivery decision.
 - Automatic ctx candidate acceptance or claim verification.
 - Treating a model-generated summary as project truth.
 - Syncing agents or continuity across devices.
-- A marketplace for agents or playbooks.
+- A marketplace for agents.
+- Reusable linear playbooks or a workflow DAG editor.
 - Replacing native provider authentication, model catalogs, or session behavior.
 - Renaming every existing internal `MemoryInterview*` symbol in the same change.
   New user-facing copy and new APIs must use **Context** terminology; a broad
@@ -148,8 +147,8 @@ changes always create a new run and explicit handoff or consultation record.
 
 ctx briefing, exact change capture, deterministic impact, independent review,
 and the human delivery decision are system responsibilities. They are not
-optional agent personalities that a playbook author can delete while still
-calling the task protected.
+optional agent personalities that can be deleted while still calling the task
+protected.
 
 ### 5.6 Human authority remains explicit
 
@@ -304,7 +303,6 @@ dismissing an entry later cannot rewrite the historical run contract.
 interface TaskRecord {
   // existing fields...
   ownerAgentId: string;
-  workflowRunId: string | null;
   runtimeSelection: {
     mode: "inherit" | "override";
     target: RuntimeTarget | null;
@@ -323,101 +321,10 @@ Migration rule:
 The legacy `runtimeTarget` field may remain during a compatibility migration,
 but new code should resolve execution through `runtimeSelection`.
 
-### 7.5 Workflow definition
-
-The first user-editable playbook format is deliberately linear.
+### 7.5 Agent run
 
 ```ts
-type WorkflowStepPurpose = "implement" | "review" | "test" | "custom";
-
-interface AgentStepDefinition {
-  id: string;
-  kind: "agent";
-  label: string;
-  purpose: WorkflowStepPurpose;
-  agentId: string;
-  runtimeOverride: RuntimeTarget | null;
-  instructions: string;
-  maxAttempts: number;
-}
-
-interface SystemStepDefinition {
-  id: string;
-  kind: "system";
-  label: string;
-  action: "build_ctx_briefing" | "capture_delivery_snapshot" | "run_project_checks";
-}
-
-interface HumanGateDefinition {
-  id: string;
-  kind: "human_gate";
-  label: string;
-  action: "approve_handoff" | "resolve_ctx" | "accept_delivery";
-}
-
-type WorkflowStepDefinition =
-  | AgentStepDefinition
-  | SystemStepDefinition
-  | HumanGateDefinition;
-
-interface WorkflowDefinition {
-  id: string;
-  name: string;
-  description: string;
-  version: number;
-  status: "active" | "archived";
-  trigger: "manual" | "task_implementation_complete";
-  steps: WorkflowStepDefinition[];
-  maxTransitions: number;
-  createdAt: string;
-  updatedAt: string;
-}
-```
-
-V1 validation must reject:
-
-- empty workflows;
-- duplicate step IDs;
-- missing or archived agent references;
-- automatic `verify`, `accept_delivery`, commit, push, merge, or deploy actions;
-- `maxAttempts` outside a small bounded range;
-- missing human delivery authority;
-- a workflow that claims to be protected but omits required ctx/system stages.
-
-Do not implement a DAG engine for V1. A later schema version can add
-dependencies, conditions, and parallel branches after linear playbooks prove
-useful.
-
-### 7.6 Workflow run and Agent run
-
-```ts
-type WorkflowRunStatus =
-  | "pending"
-  | "running"
-  | "waiting_human"
-  | "needs_attention"
-  | "completed"
-  | "cancelled";
-
-interface WorkflowRun {
-  id: string;
-  taskId: string;
-  definitionId: string | null;
-  definitionVersion: number | null;
-  definitionSnapshot: {
-    name: string;
-    trigger: WorkflowDefinition["trigger"];
-    steps: WorkflowStepDefinition[];
-    maxTransitions: number;
-  };
-  status: WorkflowRunStatus;
-  currentStepIndex: number;
-  transitionCount: number;
-  startedAt: string;
-  updatedAt: string;
-  completedAt: string | null;
-  issue: string | null;
-}
+type AgentRunPurpose = "implement" | "review" | "test" | "custom";
 
 type AgentRunStatus =
   | "pending"
@@ -434,10 +341,8 @@ type AgentRunStatus =
 interface AgentRun {
   id: string;
   taskId: string;
-  workflowRunId: string | null;
-  stepId: string | null;
   attempt: number;
-  purpose: WorkflowStepPurpose;
+  purpose: AgentRunPurpose;
   agent: AgentSnapshot;
   runtimeTarget: RuntimeTarget;
   effectiveAccessMode: TaskAccessMode;
@@ -455,9 +360,7 @@ interface AgentRun {
 }
 ```
 
-`WorkflowRun.definitionSnapshot` and `AgentRun.agent` make active and historical
-runs independent of later definition edits, including later changes to retry or
-transition limits.
+`AgentRun.agent` makes historical runs independent of later definition edits.
 
 ### 7.7 Handoff artifact
 
@@ -579,74 +482,27 @@ and trust boundaries. Add an explicit runtime capability policy or explicit
 The renderer is descriptive. Main-process validation and runtime configuration
 remain authoritative.
 
-## 10. Protected orchestration lifecycle
+## 10. Protected delivery lifecycle
 
-The built-in first playbook should be:
+A task still runs through ctx briefing, Agent implementation, delivery review,
+and an explicit human accept. Independent review and QA happen as separate
+Agent Runs or side chats when the user asks for them, not as a reusable
+playbook.
 
-```text
-Build ctx briefing            system
-  ↓
-Builder implementation        agent, read-write
-  ↓
-Capture exact change          system
-  ↓
-Reviewer independent review   agent, read-only
-  ↓
-Run project checks            system
-  ↓
-QA interpretation             agent, read-only
-  ↓
-Resolve ctx impacts           human gate when needed
-  ↓
-Accept delivery               human gate
-```
-
-System steps are deterministic main-process operations. They are not model
-personas and do not use Agent continuity.
-
-### 10.1 Stage completion
-
-An Agent stage does not complete merely because the provider reports idle.
-Completion requires:
-
-- the session is idle;
-- the run has an output fingerprint;
-- required artifacts for the stage exist;
-- the output contract was captured or the run is marked `needs_attention`;
-- no permission request remains unresolved.
-
-### 10.2 Staleness
+An Agent Run does not complete merely because the provider reports idle.
+Completion requires the session is idle, the run has an output fingerprint, and
+no permission request remains unresolved.
 
 Reviewer and QA results are valid only for the exact input fingerprint they
-inspected. Any code/worktree change after those runs marks their results
-`stale`. The workflow returns to the earliest stage whose evidence is no longer
-current.
-
-A later PR integration must bind review/test stages to an exact PR head SHA. A
-new push invalidates older results. PR triggers are not part of the first local
-implementation.
-
-### 10.3 Loops and retries
-
-- Every agent step has a small `maxAttempts`.
-- Every workflow has `maxTransitions`.
-- Reviewer findings may send work back to Builder only through an explicit
-  transition recorded on the run.
-- No model can create an unbounded loop or dynamically add steps in V1.
-- Exceeding a bound enters `needs_attention` and asks the user what to do.
-
-### 10.4 Human gates
-
-Human gates persist through restart. Closing and reopening the app must show the
-same pending decision and must not automatically continue the workflow.
+inspected. Any worktree change after those runs marks their results `stale`.
+Delivery acceptance remains a human action and persists through restart.
 
 ## 11. Service architecture
 
 ### 11.1 Extract a shared state store first
 
 `ProjectService` currently owns private state loading and saving. Adding Agents
-and workflows directly to it would make orchestration depend on another large
-domain service.
+directly to it would make Agent identity depend on another large domain service.
 
 Introduce:
 
@@ -720,11 +576,11 @@ Do not infer stage semantics from the Agent's display name.
 - checks, changed files, diff, fingerprints, impacts, resolutions, and receipts;
 - explicit claim save and verification methods.
 
-Workflow code calls these operations; it must not reimplement Git or ctx logic.
+Run code calls these operations; it must not reimplement Git or ctx logic.
 
 The current `runDeliveryReview` combines check execution, change capture, ctx
-impact, review assembly, and task-status mutation. Before playbooks, extract
-these as internal typed operations while preserving the existing public method:
+impact, review assembly, and task-status mutation. Extract these as internal
+typed operations while preserving the existing public method:
 
 ```text
 captureDeliverySnapshot(taskId)
@@ -732,28 +588,28 @@ runConfiguredProjectCheck(taskId)
 assembleDeliveryReview(taskId, snapshot, check)
 ```
 
-Workflow system stages call those operations. This split must not change the
+Delivery review calls those operations. This split must not change the
 underlying Git base, fingerprint, ctx impact, or human verification semantics.
 
 ### 11.5 Aggregate task state
 
 Do not add Builder-, Reviewer-, and QA-specific values to `TaskStatus`. Task
-status remains the coarse compatibility and navigation state; `WorkflowRun` and
-`AgentRun` carry detailed orchestration state.
+status remains the coarse compatibility and navigation state; `AgentRun` carries
+detailed run state.
 
 Suggested aggregation:
 
 ```text
 any active Agent Run                 → task running / needs_permission
 deterministic check active           → task checking
-workflow waiting on human ctx/final  → task delivery_review
-workflow error or interrupted run    → task needs_attention
+delivery inspection complete         → task delivery_review
+interrupted or failed Agent Run      → task needs_attention
 human accepted final delivery        → task accepted
 ```
 
 The aggregation function should be pure and tested. Services must not update
-Task, Workflow Run, and Agent Run statuses independently in ways that can
-contradict each other.
+Task and Agent Run statuses independently in ways that can contradict each
+other.
 
 ## 12. Persistence and migration
 
@@ -772,13 +628,10 @@ interface DesktopStateV2 {
   deliveryReceipts: Record<string, DeliveryReceipt>;
   agents: Record<string, AgentDefinition>;
   agentContinuity: Record<string, AgentContinuityEntry>;
-  workflows: Record<string, WorkflowDefinition>;
-  workflowRuns: Record<string, WorkflowRun>;
   agentRuns: Record<string, AgentRun>;
   handoffs: Record<string, HandoffArtifact>;
   preferences: {
     defaultAgentId: string;
-    defaultWorkflowId: string | null;
   };
 }
 ```
@@ -790,7 +643,6 @@ Migration must:
 - seed the initial Agent roster exactly once;
 - assign Generalist to existing tasks;
 - preserve existing runtime behavior as explicit overrides;
-- create no workflow runs for historical tasks;
 - write schema v2 only after the migrated object validates;
 - be idempotent and covered by fixtures.
 
@@ -816,10 +668,7 @@ On app start:
 
 - `starting`, `running`, `needs_permission`, and `checking` Agent Runs become
   `needs_attention` or `stopped` with an interruption issue;
-- the containing Workflow Run becomes `needs_attention`;
-- pending human gates remain `waiting_human`;
 - no provider session is assumed alive without explicit adapter support;
-- no workflow advances automatically during recovery;
 - the user may inspect evidence and retry as a new attempt.
 
 ## 13. IPC contract
@@ -837,15 +686,9 @@ listAgentContinuity(agentId: string): Promise<AgentContinuityEntry[]>;
 retainAgentContinuity(id: string): Promise<AgentContinuityEntry>;
 dismissAgentContinuity(id: string): Promise<AgentContinuityEntry>;
 
-listWorkflows(): Promise<WorkflowDefinition[]>;
-saveWorkflow(input: SaveWorkflowInput): Promise<WorkflowDefinition>;
-archiveWorkflow(id: string): Promise<WorkflowDefinition>;
-
-startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun>;
 startSideChat(input: StartSideChatInput): Promise<AgentRun>;
 finishSideChat(runId: string): Promise<string>;
 createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord>;
-respondWorkflowGate(input: WorkflowGateResponseInput): Promise<WorkflowRun>;
 retryAgentRun(runId: string): Promise<AgentRun>;
 stopAgentRun(runId: string): Promise<AgentRun>;
 
@@ -856,9 +699,8 @@ All input validators live in main-process IPC. Renderer inputs contain IDs and
 editable values, never trusted repository paths, runtime server URLs, or raw
 commands.
 
-Existing task events should gain `runId`, `agentId`, and optional `stepId`, or a
-new workflow event envelope should wrap them. Avoid relying on `sessionId` as a
-durable product identity.
+Existing task events should gain `runId` and `agentId`. Avoid relying on
+`sessionId` as a durable product identity.
 
 ## 14. Product surface semantics
 
@@ -901,18 +743,7 @@ Agent actions use explicit verbs:
 
 Do not use a single ambiguous `Switch Agent` action.
 
-### 14.3 Task workflow rail
-
-Show a compact sequence of stages inside the task:
-
-```text
-Builder complete → Reviewer changes requested → Builder retry → QA waiting
-```
-
-Selecting a stage reveals that run's events and artifacts. Child runs remain
-nested under the task and do not flood the main sidebar.
-
-### 14.4 Context terminology
+### 14.3 Context terminology
 
 All new user-visible project language uses `Context`, `claim`, `briefing`,
 `impact`, and `evidence`. Do not describe project context as memory.
@@ -931,8 +762,7 @@ project Context.
 - Permission requests remain tied to `taskId + runId + sessionId` and cannot be
   answered after the run changes.
 - Agent definitions cannot grant themselves permissions.
-- Workflow definitions cannot contain raw shell commands in V1. Project checks
-  continue to use the existing trusted task check configuration.
+- Project checks continue to use the existing trusted task check configuration.
 - Agent continuity cannot authorize tools, permissions, external writes, ctx
   acceptance, or verification.
 - Models may propose candidate claims only through the existing evidence
@@ -941,8 +771,8 @@ project Context.
   acceptance.
 - Exact fingerprints prevent review or QA evidence from being reused after the
   worktree changes.
-- Runtime and workflow errors enter explicit recoverable states rather than
-  silently advancing.
+- Runtime errors enter explicit recoverable states rather than silently
+  advancing.
 
 ## 16. Implementation milestones
 
@@ -1025,27 +855,16 @@ Acceptance:
 
 **Stop after A3 for a full protected-task dogfood run.**
 
-### A4: Linear playbooks
+### A4: Linear playbooks — withdrawn
 
-- Add workflow definition validation and snapshots.
-- Add the built-in Builder → Reviewer → checks → QA → human gate playbook.
-- Add deterministic stage transitions, retry bounds, pause, stop, and recovery.
-- Add a compact workflow rail.
-- Allow users to save and edit linear playbooks.
-
-Acceptance:
-
-- editing a playbook does not mutate an active run;
-- the workflow cannot skip required ctx/human gates;
-- automatic transitions stop on permission, error, ctx impact, or retry limit;
-- Builder changes invalidate earlier Reviewer/QA results;
-- app restart never auto-advances a workflow;
-- no workflow action can verify ctx or accept delivery automatically.
+Linear playbooks were implemented, then removed as unused. Do not reintroduce
+workflow definitions, workflow runs, playbook managers, or a task workflow rail
+without a new product decision.
 
 ### A5: External triggers and parallelism, only after evidence
 
 Consider PR-opened, new-commit, CI-result triggers and parallel Reviewer/QA runs
-only after real local playbooks prove useful. This phase requires a separate
+only after real local use proves useful. This phase requires a separate
 design because it introduces remote identity, authentication, event delivery,
 head-SHA staleness, concurrency, and potentially background execution.
 
@@ -1061,8 +880,6 @@ Do not prebuild this infrastructure during A0-A4.
 - runtime precedence and incompatibility;
 - Agent snapshot immutability;
 - prompt composition and exclusion of untrusted data;
-- linear workflow validation;
-- state-machine transitions and retry/transition limits;
 - exact-fingerprint staleness;
 - continuity retention/dismissal and bounded selection.
 
@@ -1083,7 +900,7 @@ Do not prebuild this infrastructure during A0-A4.
   appropriate;
 - no path, raw command, server URL, or permission bypass crosses preload;
 - event listeners unsubscribe cleanly;
-- archived/missing Agent and workflow references fail clearly.
+- archived/missing Agent references fail clearly.
 
 ### 17.4 Renderer tests
 
@@ -1091,7 +908,6 @@ Do not prebuild this infrastructure during A0-A4.
 - task owner remains stable while switching provider/model;
 - Ask and Hand off actions have distinct results;
 - runtime failure remains visible in the Agent Dock;
-- workflow stages render nested under the task;
 - stale, waiting-human, needs-permission, failed, and interrupted states are
   distinguishable.
 
@@ -1132,7 +948,7 @@ Stop and ask before:
 
 - allowing Agent continuity to retain project-specific facts;
 - allowing any agent to accept candidates, verify claims, or accept delivery;
-- adding raw commands to workflow definitions;
+- adding raw commands to Agent or task definitions;
 - changing ctx claim/anchor/impact/verification semantics;
 - allowing Reviewer or QA write access by default;
 - replacing the current runtime adapters or provider authentication;
@@ -1162,7 +978,7 @@ First extract a shared atomic DesktopStateStore and prove behavior parity with
 tests. Then add the personal Agent roster, default Agent for new tasks, task
 ownership, Agent snapshots, prompt composition, and the sidebar Agent Dock while
 retaining runtime health. Keep one active run globally. Do not implement Agent
-continuity, handoffs, playbooks, parallelism, PR triggers, automatic ctx actions,
+continuity, handoffs, parallelism, PR triggers, automatic ctx actions,
 or external writes.
 
 Run the relevant CLI and Desktop checks. Report schema migration evidence,

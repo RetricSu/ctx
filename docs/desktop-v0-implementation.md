@@ -241,7 +241,7 @@ draft
 ```
 
 实现任务失败后仍做 delivery review，由人选择 accept / retry / abandon，不自动
-restart 或 merge。Abort、不确定恢复与 workflow 阶段失败进入 `needs_attention`。
+restart 或 merge。Abort、不确定恢复与 Agent Run 失败进入 `needs_attention`。
 App 重启时，原先的 running/permission/checking 不得自动继续；先验证 worktree 与
 session，由用户点击恢复或重跑。已进入 delivery_review 的 idle session 保持可 accept。
 

@@ -64,7 +64,6 @@ function fakeTask(): TaskRecord {
     runtimeSelection: { mode: "inherit", target: null },
     accessMode: "auto",
     ownerAgentId: "agent_builder",
-    workflowRunId: null,
     agentSnapshot: null,
     status: "ready_to_run",
     ctxInit: "not_needed",

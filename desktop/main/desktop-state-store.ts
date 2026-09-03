@@ -16,12 +16,10 @@ import type {
   RuntimeTarget,
   TaskBriefing,
   TaskRecord,
-  WorkflowDefinition,
-  WorkflowRun,
 } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 
-export const DESKTOP_STATE_SCHEMA_VERSION = 3;
+export const DESKTOP_STATE_SCHEMA_VERSION = 4;
 export const GENERALIST_AGENT_ID = "agent_generalist";
 
 export interface ProjectRecord {
@@ -38,8 +36,8 @@ export interface ProjectRecord {
   acceptCheckTimeoutMs?: number;
 }
 
-export interface DesktopStateV3 {
-  schemaVersion: 3;
+export interface DesktopStateV4 {
+  schemaVersion: 4;
   repos: Record<string, ProjectRecord>;
   tasks: Record<string, TaskRecord>;
   candidates: Record<string, CandidateRecord>;
@@ -48,8 +46,6 @@ export interface DesktopStateV3 {
   deliveryReceipts: Record<string, DeliveryReceipt>;
   agents: Record<string, AgentDefinition>;
   agentContinuity: Record<string, AgentContinuityEntry>;
-  workflows: Record<string, WorkflowDefinition>;
-  workflowRuns: Record<string, WorkflowRun>;
   agentRuns: Record<string, AgentRun>;
   handoffs: Record<string, HandoffArtifact>;
   preferences: AgentPreferences;
@@ -68,7 +64,7 @@ export class DesktopStateStore {
   private readonly now: () => Date;
   private readonly writeFileImpl: typeof writeFile;
   private readonly renameImpl: typeof rename;
-  private readonly baselines = new WeakMap<object, DesktopStateV3>();
+  private readonly baselines = new WeakMap<object, DesktopStateV4>();
   private tail: Promise<void> = Promise.resolve();
 
   constructor(options: DesktopStateStoreOptions) {
@@ -79,7 +75,7 @@ export class DesktopStateStore {
     this.renameImpl = options.rename ?? rename;
   }
 
-  read(): Promise<DesktopStateV3> {
+  read(): Promise<DesktopStateV4> {
     return this.serialized(async () => {
       const { state, needsWrite } = await this.load();
       if (needsWrite) await this.write(state);
@@ -89,12 +85,12 @@ export class DesktopStateStore {
     });
   }
 
-  update<T>(mutator: (state: DesktopStateV3) => T | Promise<T>): Promise<T> {
+  update<T>(mutator: (state: DesktopStateV4) => T | Promise<T>): Promise<T> {
     return this.serialized(async () => {
       const { state } = await this.load();
       const draft = structuredClone(state);
       const result = await mutator(draft);
-      assertDesktopStateV3(draft);
+      assertDesktopStateV4(draft);
       await this.write(draft);
       return result;
     });
@@ -105,13 +101,13 @@ export class DesktopStateStore {
    * existing ProjectService keep its load/mutate/save shape while other services
    * use update(), without a stale snapshot overwriting concurrent mutations.
    */
-  commit(state: DesktopStateV3): Promise<void> {
+  commit(state: DesktopStateV4): Promise<void> {
     const baseline = this.baselines.get(state);
     if (!baseline) throw new Error("Desktop state must be read from this store before it can be committed.");
     return this.serialized(async () => {
       const { state: current } = await this.load();
-      const merged = mergeChangedFields(baseline, state, current) as DesktopStateV3;
-      assertDesktopStateV3(merged);
+      const merged = mergeChangedFields(baseline, state, current) as DesktopStateV4;
+      assertDesktopStateV4(merged);
       await this.write(merged);
       replaceObjectContents(state as unknown as Record<string, unknown>, structuredClone(merged) as unknown as Record<string, unknown>);
       this.baselines.set(state, structuredClone(merged));
@@ -124,29 +120,29 @@ export class DesktopStateStore {
     return result;
   }
 
-  private async load(): Promise<{ state: DesktopStateV3; needsWrite: boolean }> {
+  private async load(): Promise<{ state: DesktopStateV4; needsWrite: boolean }> {
     await mkdir(this.stateRoot, { recursive: true });
     try {
       const raw = JSON.parse(await readFile(this.statePath, "utf8")) as unknown;
       if (isRecord(raw) && raw.schemaVersion === DESKTOP_STATE_SCHEMA_VERSION) {
-        assertDesktopStateV3(raw);
+        assertDesktopStateV4(raw);
         return { state: structuredClone(raw), needsWrite: false };
       }
       const migrated = migrateDesktopState(raw, this.now().toISOString());
-      assertDesktopStateV3(migrated);
+      assertDesktopStateV4(migrated);
       return { state: migrated, needsWrite: true };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       const state = emptyDesktopState(this.now().toISOString());
-      assertDesktopStateV3(state);
+      assertDesktopStateV4(state);
       return { state, needsWrite: true };
     }
   }
 
-  private async write(state: DesktopStateV3): Promise<void> {
+  private async write(state: DesktopStateV4): Promise<void> {
     await mkdir(this.stateRoot, { recursive: true });
     const sorted = sortDesktopState(state);
-    assertDesktopStateV3(sorted);
+    assertDesktopStateV4(sorted);
     const temporary = `${this.statePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
     try {
       await this.writeFileImpl(temporary, `${JSON.stringify(sorted, null, 2)}\n`, "utf8");
@@ -228,7 +224,7 @@ export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
   return Object.fromEntries(definitions.map((definition) => [definition.id, definition]));
 }
 
-export function emptyDesktopState(now: string): DesktopStateV3 {
+export function emptyDesktopState(now: string): DesktopStateV4 {
   return {
     schemaVersion: DESKTOP_STATE_SCHEMA_VERSION,
     repos: {},
@@ -239,15 +235,14 @@ export function emptyDesktopState(now: string): DesktopStateV3 {
     deliveryReceipts: {},
     agents: seedAgentRoster(now),
     agentContinuity: {},
-    workflows: {},
-    workflowRuns: {},
     agentRuns: {},
     handoffs: {},
-    preferences: { defaultAgentId: GENERALIST_AGENT_ID, defaultWorkflowId: null },
+    preferences: { defaultAgentId: GENERALIST_AGENT_ID },
   };
 }
 
-export function migrateDesktopState(value: unknown, now: string): DesktopStateV3 {
+export function migrateDesktopState(value: unknown, now: string): DesktopStateV4 {
+  if (isRecord(value) && value.schemaVersion === 3) return migrateDesktopStateV3(value);
   if (isRecord(value) && value.schemaVersion === 2) return migrateDesktopStateV2(value, now);
   if (!isRecord(value) || value.schemaVersion !== 1) {
     throw new Error("Invalid desktop state.");
@@ -266,7 +261,6 @@ export function migrateDesktopState(value: unknown, now: string): DesktopStateV3
       runtimeSelection: { mode: "override", target: runtimeTarget },
       accessMode: isTaskAccessMode(rawTask.accessMode) ? rawTask.accessMode : "ask",
       ownerAgentId: GENERALIST_AGENT_ID,
-      workflowRunId: null,
       agentSnapshot: null,
     } as unknown as TaskRecord];
   }));
@@ -293,34 +287,61 @@ export function migrateDesktopState(value: unknown, now: string): DesktopStateV3
     deliveryReceipts: recordOrEmpty(value.deliveryReceipts) as unknown as Record<string, DeliveryReceipt>,
     agents,
     agentContinuity: {},
-    workflows: {},
-    workflowRuns: {},
     agentRuns: {},
     handoffs: {},
-    preferences: { defaultAgentId: GENERALIST_AGENT_ID, defaultWorkflowId: null },
-  } as unknown as DesktopStateV3;
-  return upgradeDesktopStateV2ToV3(migrated);
+    preferences: { defaultAgentId: GENERALIST_AGENT_ID },
+  } as unknown as Record<string, unknown>;
+  return migrateDesktopStateV3(upgradeDesktopStateV2ToV3(migrated));
 }
 
-export function migrateDesktopStateV2(value: Record<string, unknown>, now: string): DesktopStateV3 {
+export function migrateDesktopStateV2(value: Record<string, unknown>, now: string): DesktopStateV4 {
   void now;
-  return upgradeDesktopStateV2ToV3(value as unknown as DesktopStateV3);
+  return migrateDesktopStateV3(upgradeDesktopStateV2ToV3(value));
 }
 
-function upgradeDesktopStateV2ToV3(state: DesktopStateV3): DesktopStateV3 {
-  const cloned = structuredClone(state);
-  for (const run of Object.values(cloned.agentRuns)) {
+function upgradeDesktopStateV2ToV3(value: Record<string, unknown>): Record<string, unknown> {
+  const cloned = structuredClone(value);
+  const agentRuns = recordOrEmpty(cloned.agentRuns);
+  for (const run of Object.values(agentRuns)) {
+    if (!isRecord(run)) continue;
     if (run.lane !== "side") run.lane = "main";
   }
-  for (const task of Object.values(cloned.tasks)) {
+  const tasks = recordOrEmpty(cloned.tasks);
+  for (const task of Object.values(tasks)) {
+    if (!isRecord(task)) continue;
     if (task.handedOffToTaskId === undefined) task.handedOffToTaskId = null;
     if (task.handedOffFromTaskId === undefined) task.handedOffFromTaskId = null;
   }
-  cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
+  cloned.agentRuns = agentRuns;
+  cloned.tasks = tasks;
+  cloned.schemaVersion = 3;
   return cloned;
 }
 
-export function assertDesktopStateV3(value: unknown): asserts value is DesktopStateV3 {
+function migrateDesktopStateV3(value: Record<string, unknown>): DesktopStateV4 {
+  const cloned = structuredClone(value);
+  delete cloned.workflows;
+  delete cloned.workflowRuns;
+  const preferences = isRecord(cloned.preferences) ? { ...cloned.preferences } : {};
+  delete preferences.defaultWorkflowId;
+  cloned.preferences = preferences;
+  const tasks = recordOrEmpty(cloned.tasks);
+  for (const task of Object.values(tasks)) {
+    if (isRecord(task)) delete task.workflowRunId;
+  }
+  cloned.tasks = tasks;
+  const agentRuns = recordOrEmpty(cloned.agentRuns);
+  for (const run of Object.values(agentRuns)) {
+    if (!isRecord(run)) continue;
+    delete run.workflowRunId;
+    delete run.stepId;
+  }
+  cloned.agentRuns = agentRuns;
+  cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
+  return cloned as unknown as DesktopStateV4;
+}
+
+export function assertDesktopStateV4(value: unknown): asserts value is DesktopStateV4 {
   if (!isRecord(value) || value.schemaVersion !== DESKTOP_STATE_SCHEMA_VERSION) {
     throw new Error("Invalid desktop state schema.");
   }
@@ -333,8 +354,6 @@ export function assertDesktopStateV3(value: unknown): asserts value is DesktopSt
     "deliveryReceipts",
     "agents",
     "agentContinuity",
-    "workflows",
-    "workflowRuns",
     "agentRuns",
     "handoffs",
   ] as const) {
@@ -342,9 +361,6 @@ export function assertDesktopStateV3(value: unknown): asserts value is DesktopSt
   }
   if (!isRecord(value.preferences) || typeof value.preferences.defaultAgentId !== "string") {
     throw new Error("Invalid desktop Agent preferences.");
-  }
-  if (value.preferences.defaultWorkflowId !== null && typeof value.preferences.defaultWorkflowId !== "string") {
-    throw new Error("Invalid default workflow preference.");
   }
   const agents = value.agents as Record<string, unknown>;
   const activeAgents = Object.values(agents).filter((agent) => isAgentDefinition(agent) && agent.status === "active");
@@ -367,21 +383,10 @@ export function assertDesktopStateV3(value: unknown): asserts value is DesktopSt
       throw new Error(`Task ${id} has an invalid handoff source.`);
     }
     if (!isRuntimeSelection(rawTask.runtimeSelection)) throw new Error(`Task ${id} has an invalid runtime selection.`);
-    if (rawTask.workflowRunId !== null && typeof rawTask.workflowRunId !== "string") {
-      throw new Error(`Task ${id} has an invalid workflow run reference.`);
-    }
   }
   for (const [id, entry] of Object.entries(value.agentContinuity as Record<string, unknown>)) {
     if (!isAgentContinuityEntry(entry) || entry.id !== id || !agents[entry.agentId]) {
       throw new Error(`Invalid Agent continuity entry: ${id}`);
-    }
-  }
-  for (const [id, workflow] of Object.entries(value.workflows as Record<string, unknown>)) {
-    if (!isWorkflowDefinition(workflow) || workflow.id !== id) throw new Error(`Invalid workflow definition: ${id}`);
-  }
-  for (const [id, run] of Object.entries(value.workflowRuns as Record<string, unknown>)) {
-    if (!isWorkflowRun(run) || run.id !== id || !(value.tasks as Record<string, unknown>)[run.taskId]) {
-      throw new Error(`Invalid workflow run: ${id}`);
     }
   }
   for (const [id, run] of Object.entries(value.agentRuns as Record<string, unknown>)) {
@@ -396,7 +401,7 @@ export function assertDesktopStateV3(value: unknown): asserts value is DesktopSt
   }
 }
 
-function sortDesktopState(state: DesktopStateV3): DesktopStateV3 {
+function sortDesktopState(state: DesktopStateV4): DesktopStateV4 {
   const sort = <T>(records: Record<string, T>): Record<string, T> =>
     Object.fromEntries(Object.entries(records).sort(([left], [right]) => left.localeCompare(right)));
   return {
@@ -409,8 +414,6 @@ function sortDesktopState(state: DesktopStateV3): DesktopStateV3 {
     deliveryReceipts: sort(state.deliveryReceipts),
     agents: sort(state.agents),
     agentContinuity: sort(state.agentContinuity),
-    workflows: sort(state.workflows),
-    workflowRuns: sort(state.workflowRuns),
     agentRuns: sort(state.agentRuns),
     handoffs: sort(state.handoffs),
     preferences: { ...state.preferences },
@@ -471,42 +474,10 @@ function isAgentContinuityEntry(value: unknown): value is AgentContinuityEntry {
     && (value.decidedAt === null || typeof value.decidedAt === "string");
 }
 
-function isWorkflowDefinition(value: unknown): value is WorkflowDefinition {
-  return isRecord(value)
-    && typeof value.id === "string"
-    && typeof value.name === "string"
-    && typeof value.description === "string"
-    && Number.isInteger(value.version)
-    && (value.status === "active" || value.status === "archived")
-    && (value.trigger === "manual" || value.trigger === "task_implementation_complete")
-    && Array.isArray(value.steps)
-    && Number.isInteger(value.maxTransitions)
-    && typeof value.createdAt === "string"
-    && typeof value.updatedAt === "string";
-}
-
-function isWorkflowRun(value: unknown): value is WorkflowRun {
-  return isRecord(value)
-    && typeof value.id === "string"
-    && typeof value.taskId === "string"
-    && (value.definitionId === null || typeof value.definitionId === "string")
-    && isRecord(value.definitionSnapshot)
-    && Array.isArray(value.definitionSnapshot.steps)
-    && ["pending", "running", "waiting_human", "needs_attention", "completed", "cancelled"].includes(String(value.status))
-    && Number.isInteger(value.currentStepIndex)
-    && Number.isInteger(value.transitionCount)
-    && typeof value.startedAt === "string"
-    && typeof value.updatedAt === "string"
-    && (value.completedAt === null || typeof value.completedAt === "string")
-    && (value.issue === null || typeof value.issue === "string");
-}
-
 function isAgentRun(value: unknown): value is AgentRun {
   return isRecord(value)
     && typeof value.id === "string"
     && typeof value.taskId === "string"
-    && (value.workflowRunId === null || typeof value.workflowRunId === "string")
-    && (value.stepId === null || typeof value.stepId === "string")
     && Number.isInteger(value.attempt)
     && ["implement", "review", "test", "custom"].includes(String(value.purpose))
     && (value.lane === "main" || value.lane === "side")

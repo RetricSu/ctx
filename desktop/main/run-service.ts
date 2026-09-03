@@ -25,7 +25,6 @@ import {
 import type {
   AgentRun,
   AgentRunConversationInsight,
-  AgentStepDefinition,
   CreateHandoffTaskInput,
   DeliveryReceipt,
   DeliveryReview,
@@ -42,9 +41,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeTarget,
   ResumeSideChatInput,
-  SaveWorkflowInput,
   StartSideChatInput,
-  StartWorkflowInput,
   TaskConversationOutboxMessage,
   TaskConversationState,
   TaskFollowupInput,
@@ -56,17 +53,12 @@ import type {
   UpdateTaskRuntimeSelectionInput,
   UpdateTaskRuntimeTargetInput,
   WorkflowEvent,
-  WorkflowGateResponseInput,
-  WorkflowRun,
-  WorkflowStepDefinition,
 } from "../shared/ipc.js";
 
 interface ActiveRun {
   taskId: string;
   runId: string;
   agentId: string;
-  workflowRunId: string | null;
-  stepId: string | null;
   purpose: AgentRun["purpose"];
   lane: AgentRun["lane"];
   sessionId: string | null;
@@ -108,7 +100,6 @@ export class TaskRunService {
   private readonly promptBuilder = new AgentPromptBuilder();
   private readonly workflowService: WorkflowService;
   private readonly eventStore: RunEventStore;
-  private readonly advancing = new Set<string>();
 
   constructor(
     private readonly projectService: ProjectService,
@@ -156,18 +147,6 @@ export class TaskRunService {
     return request;
   }
 
-  listWorkflows() {
-    return this.workflowService.listWorkflows();
-  }
-
-  saveWorkflow(input: SaveWorkflowInput) {
-    return this.workflowService.saveWorkflow(input);
-  }
-
-  archiveWorkflow(id: string) {
-    return this.workflowService.archiveWorkflow(id);
-  }
-
   async listTaskAgentRuns(taskId: string): Promise<AgentRun[]> {
     try {
       const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
@@ -179,10 +158,6 @@ export class TaskRunService {
       if (!isMissingDirectoryError(error)) throw error;
     }
     return this.workflowService.listTaskAgentRuns(taskId);
-  }
-
-  getTaskWorkflowRun(taskId: string) {
-    return this.workflowService.getTaskWorkflowRun(taskId);
   }
 
   getTaskHandoff(taskId: string): Promise<HandoffArtifact | null> {
@@ -216,14 +191,6 @@ export class TaskRunService {
     return this.eventStore.readImageAttachment(storageId);
   }
 
-  async startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun> {
-    this.assertNoOtherActive(input.taskId);
-    await this.workflowService.ensureBuiltInWorkflow();
-    const run = await this.workflowService.startWorkflow(input.taskId, input.workflowId);
-    await this.advanceWorkflow(run.id);
-    return this.workflowService.getWorkflowRun(run.id);
-  }
-
   async startSideChat(input: StartSideChatInput): Promise<AgentRun> {
     const task = await this.projectService.getTask(input.taskId);
     assertRunnableTask(task, true);
@@ -252,8 +219,6 @@ export class TaskRunService {
     const snapshot = await this.projectService.captureDeliverySnapshot(input.taskId);
     const run = await this.workflowService.createAgentRun({
       taskId: input.taskId,
-      workflowRunId: null,
-      stepId: null,
       purpose: "custom",
       lane: "side",
       prepared,
@@ -311,8 +276,6 @@ export class TaskRunService {
       taskId: run.taskId,
       runId: run.id,
       agentId: run.agent.agentId,
-      workflowRunId: run.workflowRunId,
-      stepId: run.stepId,
       purpose: run.purpose,
       lane: "side",
       sessionId: null,
@@ -430,7 +393,6 @@ export class TaskRunService {
         taskId: run.taskId,
         runId: run.id,
         agentId: run.agent.agentId,
-        stepId: run.stepId,
         lane: run.lane,
         kind: "side-chat-summary",
         summary,
@@ -497,8 +459,6 @@ export class TaskRunService {
     const fingerprint = await this.projectService.getWorktreeFingerprint(newTask.id);
     const run = await this.workflowService.createAgentRun({
       taskId: newTask.id,
-      workflowRunId: null,
-      stepId: null,
       purpose: "implement",
       prepared,
       inputFingerprint: fingerprint,
@@ -533,24 +493,6 @@ export class TaskRunService {
           effectiveAccessMode: "ask",
         }
       : basePrepared;
-    let step: AgentStepDefinition | null = null;
-    if (previous.workflowRunId && previous.stepId) {
-      const workflow = await this.workflowService.getWorkflowRun(previous.workflowRunId);
-      const found = workflow.definitionSnapshot.steps.find((candidate) => candidate.id === previous.stepId);
-      if (!found || found.kind !== "agent") throw new Error("Workflow Agent step no longer exists in the run snapshot.");
-      step = found;
-      const attempts = (await this.workflowService.listTaskAgentRuns(previous.taskId))
-        .filter((candidate) => candidate.workflowRunId === previous.workflowRunId && candidate.stepId === previous.stepId).length;
-      if (attempts >= step.maxAttempts) {
-        await this.workflowService.setWorkflowStatus(previous.workflowRunId, "needs_attention", `${step.label} reached its retry limit.`);
-        throw new Error(`${step.label} reached its retry limit.`);
-      }
-      if (workflow.definitionSnapshot.steps[workflow.currentStepIndex]?.id !== step.id) {
-        await this.workflowService.returnWorkflowToStep(workflow.id, step.id);
-      } else {
-        await this.workflowService.setWorkflowStatus(workflow.id, "running");
-      }
-    }
     const snapshot = previous.lane === "side" || ["review", "test"].includes(previous.purpose)
       ? await this.projectService.captureDeliverySnapshot(previous.taskId)
       : null;
@@ -559,15 +501,13 @@ export class TaskRunService {
     if (snapshot && handoff?.worktreeFingerprint !== snapshot.worktreeFingerprint) handoff = null;
     const retry = await this.workflowService.createAgentRun({
       taskId: previous.taskId,
-      workflowRunId: previous.workflowRunId,
-      stepId: previous.stepId,
       purpose: previous.purpose,
       lane: previous.lane,
       prepared,
       inputFingerprint: fingerprint,
       inputArtifactIds: handoff ? [handoff.id] : [],
     });
-    await this.executeAgentRun(retry, prepared, step?.instructions ?? "Retry this stage using the recorded evidence and address the prior issue.", handoff, snapshot);
+    await this.executeAgentRun(retry, prepared, "Retry this stage using the recorded evidence and address the prior issue.", handoff, snapshot);
     return this.workflowService.getAgentRun(retry.id);
   }
 
@@ -591,34 +531,6 @@ export class TaskRunService {
     return run;
   }
 
-  async respondWorkflowGate(input: WorkflowGateResponseInput): Promise<WorkflowRun> {
-    const workflow = await this.workflowService.getWorkflowRun(input.workflowRunId);
-    const step = workflow.definitionSnapshot.steps[workflow.currentStepIndex];
-    if (!step || step.kind !== "human_gate" || step.id !== input.stepId || workflow.status !== "waiting_human") {
-      throw new Error("Workflow is not waiting on this human gate.");
-    }
-    if (input.decision === "reject") {
-      return this.workflowService.setWorkflowStatus(workflow.id, "needs_attention", `${step.label} was rejected by the user.`);
-    }
-    if (input.decision === "retry") {
-      if (!input.targetStepId) throw new Error("A retry target step is required.");
-      const updated = await this.workflowService.returnWorkflowToStep(workflow.id, input.targetStepId);
-      await this.advanceWorkflow(updated.id);
-      return this.workflowService.getWorkflowRun(updated.id);
-    }
-    if (step.action === "resolve_ctx") {
-      const review = await this.projectService.runDeliveryReview(workflow.taskId);
-      const blocking = review.impacts.filter((impact) => impact.policy === "blocking");
-      if (blocking.length || review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error")) {
-        throw new Error("Context impacts or diagnostics still block this gate.");
-      }
-    }
-    if (step.action === "accept_delivery") await this.projectService.acceptDelivery(workflow.taskId);
-    await this.workflowService.advanceWorkflowStep(workflow.id, step.id);
-    await this.advanceWorkflow(workflow.id);
-    return this.workflowService.getWorkflowRun(workflow.id);
-  }
-
   async runTask(taskId: string, attachments: ImageAttachmentInput[] = []): Promise<TaskRunResult> {
     const existing = this.activeRun(taskId);
     const task = await this.projectService.getTask(taskId);
@@ -634,7 +546,7 @@ export class TaskRunService {
       ? await this.agentService.prepareTaskRun(taskId, inventory)
       : await this.agentService.prepareAgentRun({ taskId, agentId: task.ownerAgentId, inventory });
     const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
-    const run = await this.workflowService.createAgentRun({ taskId, workflowRunId: null, stepId: null, purpose: "implement", prepared, inputFingerprint: fingerprint });
+    const run = await this.workflowService.createAgentRun({ taskId, purpose: "implement", prepared, inputFingerprint: fingerprint });
     const result = await this.executeAgentRun(
       run,
       prepared,
@@ -688,7 +600,7 @@ export class TaskRunService {
       const inventory = await this.runtimeFactory.inspectAll();
       const prepared = await this.agentService.prepareAgentRun({ taskId: task.id, agentId: task.ownerAgentId, inventory });
       const fingerprint = await this.projectService.getWorktreeFingerprint(task.id);
-      const run = await this.workflowService.createAgentRun({ taskId: task.id, workflowRunId: null, stepId: null, purpose: "implement", prepared, inputFingerprint: fingerprint });
+      const run = await this.workflowService.createAgentRun({ taskId: task.id, purpose: "implement", prepared, inputFingerprint: fingerprint });
       const currentBriefingHash = await this.currentBriefingHash(task.id);
       const canResume = this.runtimeSupportsResume(prepared.runtimeTarget);
       const continuity = this.evaluateContinuity(task, prepared.runtimeTarget.runtimeId, currentBriefingHash, canResume);
@@ -870,11 +782,6 @@ export class TaskRunService {
       "Task was abandoned by the user.",
     );
 
-    const workflow = await this.workflowService.getTaskWorkflowRun(taskId);
-    if (workflow && workflow.status !== "completed" && workflow.status !== "cancelled") {
-      await this.workflowService.setWorkflowStatus(workflow.id, "cancelled", "Task was abandoned by the user.");
-    }
-
     const runs = await this.workflowService.listTaskAgentRuns(taskId);
     const latest = runs.filter((run) => run.lane !== "side").at(-1) ?? runs.at(-1);
     const message = abandoned.issue ?? "Task was abandoned by the user.";
@@ -888,7 +795,6 @@ export class TaskRunService {
     // Idempotent: no live session means the process is already gone.
     if (!active) return this.projectService.getTask(taskId);
     await this.haltActive(active, "Agent Run was stopped by the user.");
-    if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", "Agent Run was stopped by the user.");
     const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "Agent session was stopped by the user.");
     await this.recordAndEmit(active, { taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
     return task;
@@ -911,7 +817,6 @@ export class TaskRunService {
   }
 
   async recoverAfterRestart(): Promise<void> {
-    await this.workflowService.ensureBuiltInWorkflow();
     await this.workflowService.recoverInterruptedRuns();
   }
 
@@ -939,7 +844,6 @@ export class TaskRunService {
       // Closing the app should keep Accept delivery / follow-up, not look like a stop.
       if (park) return;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_attention", completedAt: new Date().toISOString(), issue: "App shut down while this Agent Run was active. Inspect evidence before retrying." }).catch(() => undefined);
-      if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", "App shut down during an Agent stage.").catch(() => undefined);
       await this.projectService.setTaskStatus(active.taskId, "needs_attention", "App shut down while the Agent session was active. Re-run or inspect before continuing.").catch(() => undefined);
     }));
   }
@@ -972,8 +876,6 @@ export class TaskRunService {
       taskId: run.taskId,
       runId: run.id,
       agentId: run.agent.agentId,
-      workflowRunId: run.workflowRunId,
-      stepId: run.stepId,
       purpose: run.purpose,
       lane: run.lane,
       sessionId: null,
@@ -1020,7 +922,7 @@ export class TaskRunService {
           source: "followup",
         });
       }
-      if (run.workflowRunId === null && run.purpose === "implement" && initialAttachments.length > 0) {
+      if (run.purpose === "implement" && initialAttachments.length > 0) {
         await this.recordAndEmit(active, {
           taskId: run.taskId,
           kind: "followup",
@@ -1048,7 +950,7 @@ export class TaskRunService {
 
   private async handleServiceEvent(active: ActiveRun, event: AgentRuntimeEvent): Promise<void> {
     if (!this.isCurrentActive(active)) return;
-    const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, stepId: active.stepId, lane: active.lane };
+    const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, lane: active.lane };
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
       const text = event.delta ?? event.text;
@@ -1141,12 +1043,8 @@ export class TaskRunService {
           await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
           return;
         }
-        if (active.workflowRunId || active.purpose !== "implement") {
-          await this.completeWorkflowAgentStage(active);
-        } else {
-          await this.completeLegacyImplementationIdle(active);
-          if (this.isCurrentActive(active)) await this.dispatchNextFollowup(active);
-        }
+        await this.completeLegacyImplementationIdle(active);
+        if (this.isCurrentActive(active)) await this.dispatchNextFollowup(active);
       } catch (error) {
         if (!active.stopping) await this.failActiveRun(active, error);
       } finally {
@@ -1319,22 +1217,6 @@ export class TaskRunService {
     return true;
   }
 
-  private async completeWorkflowAgentStage(active: ActiveRun): Promise<void> {
-    const currentFingerprint = await this.projectService.getWorktreeFingerprint(active.taskId);
-    if (["review", "test"].includes(active.purpose) && currentFingerprint !== (await this.workflowService.getAgentRun(active.runId)).inputFingerprint) {
-      await this.workflowService.updateAgentRun(active.runId, { status: "stale", completedAt: new Date().toISOString(), issue: "Worktree changed while this read-only stage was running." });
-      if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", "Read-only stage evidence became stale.");
-      await this.releaseActive(active);
-      return;
-    }
-    const outputFingerprint = hashText(`${currentFingerprint}\0${active.outputText}`);
-    await this.completeAndReleaseActive(active, [], outputFingerprint);
-    if (active.workflowRunId && active.stepId) {
-      await this.workflowService.advanceWorkflowStep(active.workflowRunId, active.stepId);
-      await this.advanceWorkflow(active.workflowRunId);
-    }
-  }
-
   private async completeAndReleaseActive(active: ActiveRun, artifacts: string[], outputFingerprint?: string): Promise<void> {
     if (!this.isCurrentActive(active)) return;
     const fingerprint = outputFingerprint ?? hashText(`${await this.projectService.getWorktreeFingerprint(active.taskId)}\0${active.outputText}`);
@@ -1445,105 +1327,6 @@ export class TaskRunService {
     }
     if (assistant.trim()) lastReply = assistant.trim();
     return lastReply ? lastReply.slice(-20_000) : null;
-  }
-
-  private async advanceWorkflow(workflowRunId: string): Promise<void> {
-    if (this.advancing.has(workflowRunId)) return;
-    this.advancing.add(workflowRunId);
-    try {
-      while (true) {
-        const workflow = await this.workflowService.getWorkflowRun(workflowRunId);
-        if (this.activeRun(workflow.taskId)) return;
-        if (!["pending", "running"].includes(workflow.status)) return;
-        const task = await this.projectService.getTask(workflow.taskId);
-        if (task.status === "accepted" || task.status === "abandoned") return;
-        const step = workflow.definitionSnapshot.steps[workflow.currentStepIndex];
-        if (!step) {
-          await this.workflowService.setWorkflowStatus(workflow.id, "completed");
-          return;
-        }
-        if (step.kind === "system") {
-          const proceed = await this.executeSystemStep(workflow, step);
-          if (!proceed) return;
-          continue;
-        }
-        if (step.kind === "human_gate") {
-          if (step.action === "resolve_ctx") {
-            const review = await this.projectService.getLatestDeliveryReview(workflow.taskId);
-            if (review && review.impacts.length === 0 && review.ctxDiagnostics.every((item) => item.level !== "error")) {
-              await this.workflowService.advanceWorkflowStep(workflow.id, step.id);
-              continue;
-            }
-          }
-          await this.workflowService.setWorkflowStatus(workflow.id, "waiting_human", `Waiting for human action: ${step.label}.`);
-          return;
-        }
-        await this.startWorkflowAgentStep(workflow, step);
-        return;
-      }
-    } catch (error) {
-      await this.workflowService.setWorkflowStatus(workflowRunId, "needs_attention", errorMessage(error)).catch(() => undefined);
-      throw error;
-    } finally {
-      this.advancing.delete(workflowRunId);
-    }
-  }
-
-  private async executeSystemStep(workflow: WorkflowRun, step: Extract<WorkflowStepDefinition, { kind: "system" }>): Promise<boolean> {
-    if (step.action === "build_ctx_briefing") {
-      await this.projectService.buildTaskBriefing(workflow.taskId);
-      await this.workflowService.advanceWorkflowStep(workflow.id, step.id);
-      return true;
-    }
-    if (step.action === "capture_delivery_snapshot") {
-      const snapshot = await this.projectService.captureDeliverySnapshot(workflow.taskId);
-      if (!snapshot.snapshotStable) {
-        await this.workflowService.setWorkflowStatus(workflow.id, "needs_attention", "Worktree changed during exact change capture.");
-        return false;
-      }
-      const runs = await this.workflowService.listTaskAgentRuns(workflow.taskId);
-      const fromRun = [...runs].reverse().find((run) => run.workflowRunId === workflow.id && run.status === "completed");
-      const nextAgent = workflow.definitionSnapshot.steps.slice(workflow.currentStepIndex + 1).find((candidate) => candidate.kind === "agent");
-      if (!fromRun || !nextAgent || nextAgent.kind !== "agent") throw new Error("Capture stage requires completed and receiving Agent stages.");
-      await this.workflowService.saveHandoff(await this.handoffDraft(await this.projectService.getTask(workflow.taskId), fromRun, nextAgent.agentId, snapshot, nextAgent.instructions, null));
-      await this.workflowService.advanceWorkflowStep(workflow.id, step.id);
-      return true;
-    }
-    const review = await this.projectService.runDeliveryReview(workflow.taskId);
-    if (!review.snapshotStable || review.ctxDiagnostics.some((item) => item.level === "error")) {
-      await this.workflowService.setWorkflowStatus(workflow.id, "needs_attention", review.acceptBlockers.join(" ") || "Delivery review needs attention.");
-      return false;
-    }
-    await this.workflowService.advanceWorkflowStep(workflow.id, step.id);
-    return true;
-  }
-
-  private async startWorkflowAgentStep(workflow: WorkflowRun, step: AgentStepDefinition): Promise<void> {
-    const runs = await this.workflowService.listTaskAgentRuns(workflow.taskId);
-    const attempts = runs.filter((run) => run.workflowRunId === workflow.id && run.stepId === step.id).length;
-    if (attempts >= step.maxAttempts) {
-      await this.workflowService.setWorkflowStatus(workflow.id, "needs_attention", `${step.label} reached its retry limit.`);
-      return;
-    }
-    const inventory = await this.runtimeFactory.inspectAll();
-    const prepared = await this.agentService.prepareAgentRun({ taskId: workflow.taskId, agentId: step.agentId, inventory, runtimeOverride: step.runtimeOverride });
-    const snapshot = await this.projectService.captureDeliverySnapshot(workflow.taskId);
-    let handoff = await this.workflowService.latestHandoff(workflow.taskId, step.agentId);
-    if (handoff?.worktreeFingerprint !== snapshot.worktreeFingerprint) handoff = null;
-    if (step.purpose === "test") {
-      const fromRun = [...runs].reverse().find((run) => run.workflowRunId === workflow.id && run.purpose === "review" && run.status === "completed");
-      if (fromRun) handoff = await this.workflowService.saveHandoff(await this.handoffDraft(await this.projectService.getTask(workflow.taskId), fromRun, step.agentId, snapshot, step.instructions, null));
-    }
-    const run = await this.workflowService.createAgentRun({
-      taskId: workflow.taskId,
-      workflowRunId: workflow.id,
-      stepId: step.id,
-      purpose: step.purpose,
-      prepared,
-      inputFingerprint: snapshot.worktreeFingerprint,
-      inputArtifactIds: handoff ? [handoff.id] : [],
-    });
-    await this.executeAgentRun(run, prepared, step.instructions, handoff, snapshot);
   }
 
   private async requestHandoffSummary(active: ActiveRun, note: string): Promise<string | null> {
@@ -1682,7 +1465,7 @@ export class TaskRunService {
   }
 
   private async persistTaskConversation(run: AgentRun, sessionId: string): Promise<void> {
-    if (run.purpose !== "implement" || run.workflowRunId !== null) return;
+    if (run.purpose !== "implement") return;
     const task = await this.projectService.getTask(run.taskId);
     await this.projectService.setTaskConversation(run.taskId, {
       sessionId,
@@ -1879,8 +1662,6 @@ export class TaskRunService {
       taskId: run.taskId,
       runId: run.id,
       agentId: run.agent.agentId,
-      workflowRunId: run.workflowRunId,
-      stepId: run.stepId,
       purpose: run.purpose,
       lane: run.lane,
       sessionId: null,
@@ -2013,7 +1794,6 @@ export class TaskRunService {
     await this.drainPendingFollowups(active).catch(() => undefined);
     if (!this.isCurrentActive(active)) return;
     await this.workflowService.updateAgentRun(active.runId, { status: "failed", completedAt: new Date().toISOString(), issue: message }).catch(() => undefined);
-    if (active.workflowRunId) await this.workflowService.setWorkflowStatus(active.workflowRunId, "needs_attention", message).catch(() => undefined);
     // Do not expose a resumable task status while the failed runtime is still
     // registered as active. A follow-up sent in that window would otherwise be
     // queued onto the session that releaseActive() is about to discard.
@@ -2021,7 +1801,7 @@ export class TaskRunService {
     if (await this.taskIsTerminal(active.taskId)) return;
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
     if (active.lane === "side") return;
-    if (!active.workflowRunId && active.purpose === "implement") {
+    if (active.purpose === "implement") {
       try {
         const review = await this.projectService.runDeliveryReview(active.taskId);
         if (await this.taskIsTerminal(active.taskId)) return;
@@ -2130,7 +1910,6 @@ export class TaskRunService {
     this.emit({
       runId: active.runId,
       agentId: active.agentId,
-      stepId: active.stepId,
       lane: active.lane,
       ...stamped,
       ...(record ? { recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt } : {}),

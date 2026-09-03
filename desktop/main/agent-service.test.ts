@@ -75,8 +75,6 @@ test("Agent continuity stays candidate-only until retained and is bounded in fut
     state.agentRuns.run_complete = {
       id: "run_complete",
       taskId: task.id,
-      workflowRunId: null,
-      stepId: null,
       attempt: 1,
       purpose: "implement",
       lane: "main",
@@ -160,7 +158,6 @@ function fakeTask(): TaskRecord {
     runtimeSelection: { mode: "inherit", target: null },
     accessMode: "full",
     ownerAgentId: GENERALIST_AGENT_ID,
-    workflowRunId: null,
     agentSnapshot: null,
     status: "ready_to_run",
     ctxInit: "not_needed",

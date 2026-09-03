@@ -56,22 +56,16 @@ export const DESKTOP_IPC = {
   retainAgentContinuity: "ctx-desktop:agent:retain-continuity",
   dismissAgentContinuity: "ctx-desktop:agent:dismiss-continuity",
   updateAgentContinuity: "ctx-desktop:agent:update-continuity",
-  listWorkflows: "ctx-desktop:workflow:list",
-  saveWorkflow: "ctx-desktop:workflow:save",
-  archiveWorkflow: "ctx-desktop:workflow:archive",
   listTaskAgentRuns: "ctx-desktop:workflow:list-task-runs",
-  getTaskWorkflowRun: "ctx-desktop:workflow:get-task-run",
   getTaskHandoff: "ctx-desktop:workflow:get-task-handoff",
   listRunEvents: "ctx-desktop:workflow:list-run-events",
   inspectAgentRunConversation: "ctx-desktop:run:inspect-conversation",
   revealAgentRunConversation: "ctx-desktop:run:reveal-conversation",
   readImageAttachment: "ctx-desktop:attachment:read-image",
-  startWorkflow: "ctx-desktop:workflow:start",
   startSideChat: "ctx-desktop:workflow:side-chat",
   resumeSideChat: "ctx-desktop:workflow:resume-side-chat",
   finishSideChat: "ctx-desktop:workflow:finish-side-chat",
   createHandoffTask: "ctx-desktop:task:create-handoff",
-  respondWorkflowGate: "ctx-desktop:workflow:respond-gate",
   retryAgentRun: "ctx-desktop:workflow:retry-run",
   stopAgentRun: "ctx-desktop:workflow:stop-run",
   listLiveSessions: "ctx-desktop:session:list",
@@ -327,22 +321,16 @@ export interface DesktopApi {
   retainAgentContinuity(id: string): Promise<AgentContinuityEntry>;
   dismissAgentContinuity(id: string): Promise<AgentContinuityEntry>;
   updateAgentContinuity(input: UpdateAgentContinuityInput): Promise<AgentContinuityEntry>;
-  listWorkflows(): Promise<WorkflowDefinition[]>;
-  saveWorkflow(input: SaveWorkflowInput): Promise<WorkflowDefinition>;
-  archiveWorkflow(id: string): Promise<WorkflowDefinition>;
   listTaskAgentRuns(taskId: string): Promise<AgentRun[]>;
-  getTaskWorkflowRun(taskId: string): Promise<WorkflowRun | null>;
   getTaskHandoff(taskId: string): Promise<HandoffArtifact | null>;
   listRunEvents(runId: string): Promise<RunEventRecord[]>;
   inspectAgentRunConversation(runId: string): Promise<AgentRunConversationInsight>;
   revealAgentRunConversation(runId: string): Promise<void>;
   readImageAttachment(storageId: string): Promise<Uint8Array>;
-  startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun>;
   startSideChat(input: StartSideChatInput): Promise<AgentRun>;
   resumeSideChat(input: ResumeSideChatInput): Promise<AgentRun>;
   finishSideChat(runId: string): Promise<string>;
   createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord>;
-  respondWorkflowGate(input: WorkflowGateResponseInput): Promise<WorkflowRun>;
   retryAgentRun(runId: string): Promise<AgentRun>;
   stopAgentRun(runId: string): Promise<AgentRun>;
   listLiveSessions(): Promise<LiveSessionSnapshot>;
@@ -461,7 +449,6 @@ export interface AgentSnapshot {
 
 export interface AgentPreferences {
   defaultAgentId: string;
-  defaultWorkflowId: string | null;
 }
 
 export interface AgentContinuityEntry {
@@ -576,7 +563,6 @@ export interface TaskRecord {
   model?: OpenCodeModelRef | null;
   accessMode?: TaskAccessMode;
   ownerAgentId: string;
-  workflowRunId: string | null;
   agentSnapshot: AgentSnapshot | null;
   handedOffToTaskId?: string | null;
   handedOffFromTaskId?: string | null;
@@ -630,78 +616,7 @@ export interface UpdateTaskAccessModeInput {
   accessMode: TaskAccessMode;
 }
 
-export type WorkflowStepPurpose = "implement" | "review" | "test" | "custom";
-
-export interface AgentStepDefinition {
-  id: string;
-  kind: "agent";
-  label: string;
-  purpose: WorkflowStepPurpose;
-  agentId: string;
-  runtimeOverride: RuntimeTarget | null;
-  instructions: string;
-  maxAttempts: number;
-}
-
-export interface SystemStepDefinition {
-  id: string;
-  kind: "system";
-  label: string;
-  action: "build_ctx_briefing" | "capture_delivery_snapshot" | "run_project_checks";
-}
-
-export interface HumanGateDefinition {
-  id: string;
-  kind: "human_gate";
-  label: string;
-  action: "approve_handoff" | "resolve_ctx" | "accept_delivery";
-}
-
-export type WorkflowStepDefinition = AgentStepDefinition | SystemStepDefinition | HumanGateDefinition;
-
-export interface WorkflowDefinition {
-  id: string;
-  name: string;
-  description: string;
-  version: number;
-  status: "active" | "archived";
-  trigger: "manual" | "task_implementation_complete";
-  steps: WorkflowStepDefinition[];
-  maxTransitions: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface SaveWorkflowInput {
-  id?: string;
-  name: string;
-  description: string;
-  trigger: WorkflowDefinition["trigger"];
-  steps: WorkflowStepDefinition[];
-  maxTransitions: number;
-}
-
-export type WorkflowRunStatus = "pending" | "running" | "waiting_human" | "needs_attention" | "completed" | "cancelled";
-
-export interface WorkflowRun {
-  id: string;
-  taskId: string;
-  definitionId: string | null;
-  definitionVersion: number | null;
-  definitionSnapshot: {
-    name: string;
-    trigger: WorkflowDefinition["trigger"];
-    steps: WorkflowStepDefinition[];
-    maxTransitions: number;
-  };
-  status: WorkflowRunStatus;
-  currentStepIndex: number;
-  transitionCount: number;
-  startedAt: string;
-  updatedAt: string;
-  completedAt: string | null;
-  issue: string | null;
-}
+export type AgentRunPurpose = "implement" | "review" | "test" | "custom";
 
 export type AgentRunStatus = "pending" | "starting" | "running" | "needs_permission" | "needs_input" | "idle" | "checking" | "completed" | "failed" | "stopped" | "stale" | "needs_attention";
 
@@ -715,10 +630,8 @@ export type AgentRunLane = "main" | "side";
 export interface AgentRun {
   id: string;
   taskId: string;
-  workflowRunId: string | null;
-  stepId: string | null;
   attempt: number;
-  purpose: WorkflowStepPurpose;
+  purpose: AgentRunPurpose;
   lane: AgentRunLane;
   agent: AgentSnapshot;
   runtimeTarget: RuntimeTarget;
@@ -798,11 +711,6 @@ export interface HandoffArtifact {
   createdAt: string;
 }
 
-export interface StartWorkflowInput {
-  taskId: string;
-  workflowId: string;
-}
-
 export interface StartSideChatInput {
   taskId: string;
   agentId: string;
@@ -822,13 +730,6 @@ export interface CreateHandoffTaskInput {
   runtimeTarget: RuntimeTarget;
 }
 
-export interface WorkflowGateResponseInput {
-  workflowRunId: string;
-  stepId: string;
-  decision: "approve" | "reject" | "retry";
-  targetStepId?: string;
-}
-
 export interface RunEventRecord {
   id: string;
   /** Stable task-wide order. Missing only on records written by older app versions. */
@@ -841,7 +742,6 @@ export interface RunEventRecord {
 }
 
 export type WorkflowEvent =
-  | { kind: "workflow-run"; taskId: string; workflowRun: WorkflowRun }
   | { kind: "agent-run"; taskId: string; agentRun: AgentRun }
   | { kind: "handoff"; taskId: string; handoff: HandoffArtifact };
 
@@ -1073,7 +973,6 @@ export interface TaskRunEventIdentity {
   taskId: string;
   runId?: string;
   agentId?: string;
-  stepId?: string | null;
   /** Identity shared by the persisted record and its live IPC notification. */
   recordId?: string;
   sequence?: number | undefined;

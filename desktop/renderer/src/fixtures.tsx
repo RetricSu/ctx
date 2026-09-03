@@ -84,7 +84,6 @@ function makeTask(status: TaskStatus): TaskRecord {
     checkCommand: "pnpm test",
     runtimeSelection: { mode: "inherit", target: null },
     ownerAgentId: generalist.id,
-    workflowRunId: null,
     agentSnapshot: null,
     status,
     ctxInit: "initialized",
@@ -102,8 +101,6 @@ function makeRun(attempt: number, status: AgentRunStatus, overrides: Partial<Age
   return {
     id: `run-${attempt}`,
     taskId: "task-fixture",
-    workflowRunId: null,
-    stepId: null,
     attempt,
     purpose: "implement",
     lane: "main",
@@ -245,8 +242,6 @@ function DeliveryPanel(props: {
       task={makeTask(props.status)}
       agent={generalist}
       agents={[generalist, reviewer]}
-      workflows={[]}
-      workflow={null}
       runs={props.runs ?? [defaultRun]}
       liveSessions={props.liveSessions ?? []}
       deliveryReview={props.review ?? null}
@@ -264,8 +259,6 @@ function DeliveryPanel(props: {
       onOpenSideChat={noop}
       onOpenRun={noop}
       onSelectLinkedTask={noop}
-      onStartWorkflow={noop}
-      onGate={noop}
       onRetry={noop}
       onStop={noop}
       onAbandon={noop}
@@ -501,7 +494,6 @@ function AgentDockFixture(props: {
         onInspectRuntime={noop}
         onSetDefaultAgent={noop}
         onManageAgents={noop}
-        onManageWorkflows={noop}
         usage={null}
         usageLoading={false}
         experimentalUsageEnabled={false}

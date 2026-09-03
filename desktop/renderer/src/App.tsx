@@ -42,7 +42,6 @@ import type {
   RuntimeModelCatalog,
   UsageSnapshot,
   RuntimeTarget,
-  SaveWorkflowInput,
   SaveProjectClaimInput,
   DeleteProjectClaimInput,
   SavedProject,
@@ -50,8 +49,6 @@ import type {
   TaskAccessMode,
   TaskRecord,
   TaskRunEvent,
-  WorkflowDefinition,
-  WorkflowRun,
 } from "../../shared/ipc.js";
 import {
   MAX_IMAGE_ATTACHMENT_BYTES,
@@ -86,7 +83,6 @@ import {
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
-import { WorkflowManager } from "./components/WorkflowManager.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
@@ -180,9 +176,6 @@ export function App(): ReactElement {
   const [agentPreferences, setAgentPreferences] = useState<AgentPreferences | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [agentManagerOpen, setAgentManagerOpen] = useState(false);
-  const [workflowManagerOpen, setWorkflowManagerOpen] = useState(false);
-  const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
-  const [workflowRun, setWorkflowRun] = useState<WorkflowRun | null>(null);
   const [agentRuns, setAgentRuns] = useState<AgentRun[]>([]);
   const [liveSessions, setLiveSessions] = useState<LiveAgentSession[]>([]);
   const liveSessionsRevisionRef = useRef(-1);
@@ -396,7 +389,7 @@ export function App(): ReactElement {
     : false;
   const selectedTaskBusyAction = taskBusyAction(taskBusyActions, selectedTask?.id ?? null) ?? busyAction;
   const selectedTaskBusy = selectedTaskBusyAction !== null;
-  const deliveryAccepting = selectedTaskBusyAction === "finish-task" || selectedTaskBusyAction === "accept-delivery";
+  const deliveryAccepting = selectedTaskBusyAction === "finish-task";
   const mainThreadBusyAction = selectedTaskBusyAction && SIDE_CHAT_BUSY_ACTIONS.has(selectedTaskBusyAction) ? null : selectedTaskBusyAction;
   const repliedPermissionIds = useMemo(() => new Set(
     selectedTimeline
@@ -414,19 +407,17 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++workspaceRequestRef.current;
-    const [nextProjects, nextTasks, nextAgents, nextAgentPreferences, nextWorkflows] = await Promise.all([
+    const [nextProjects, nextTasks, nextAgents, nextAgentPreferences] = await Promise.all([
       api.listProjects(),
       api.listTasks(),
       api.listAgents(),
       api.getAgentPreferences(),
-      api.listWorkflows(),
     ]);
     if (requestId !== workspaceRequestRef.current) return;
     setProjects(nextProjects);
     setTasks(nextTasks);
     setAgents(nextAgents);
     setAgentPreferences(nextAgentPreferences);
-    setWorkflows(nextWorkflows);
     setSelectedAgentId((current) => current && nextAgents.some((agent) => agent.id === current && agent.status === "active")
       ? current
       : nextAgentPreferences.defaultAgentId);
@@ -655,30 +646,14 @@ export function App(): ReactElement {
     await refreshWorkspace();
   }, [refreshWorkspace]);
 
-  const saveWorkflow = useCallback(async (input: SaveWorkflowInput) => {
-    const api = window.ctxDesktop;
-    if (!api) return;
-    await api.saveWorkflow(input);
-    await refreshWorkspace();
-  }, [refreshWorkspace]);
-
-  const archiveWorkflow = useCallback(async (id: string) => {
-    const api = window.ctxDesktop;
-    if (!api) return;
-    await api.archiveWorkflow(id);
-    await refreshWorkspace();
-  }, [refreshWorkspace]);
-
   const loadTaskOrchestration = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
     if (!api) return;
-    const [runs, workflow, handoff] = await Promise.all([
+    const [runs, handoff] = await Promise.all([
       api.listTaskAgentRuns(taskId),
-      api.getTaskWorkflowRun(taskId),
       api.getTaskHandoff(taskId),
     ]);
     setAgentRuns(runs);
-    setWorkflowRun(workflow);
     setTaskHandoff(handoff);
   }, []);
 
@@ -1398,41 +1373,6 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, selectedSideTimeline, selectedTask, sideChatRun]);
 
-  const startProtectedWorkflow = useCallback(async (workflowId: string) => {
-    const api = window.ctxDesktop;
-    if (!api || !selectedTask) return;
-    const taskId = selectedTask.id;
-    beginTaskAction(taskId, "start-workflow");
-    setNotice(null);
-    try {
-      await api.startWorkflow({ taskId, workflowId });
-      await Promise.all([refreshWorkspace(), loadTaskOrchestration(taskId)]);
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "start-workflow");
-    }
-  }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
-
-  const respondGate = useCallback(async (decision: "approve" | "reject" | "retry", targetStepId?: string) => {
-    const api = window.ctxDesktop;
-    if (!api || !workflowRun || !selectedTask) return;
-    const taskId = selectedTask.id;
-    const step = workflowRun.definitionSnapshot.steps[workflowRun.currentStepIndex];
-    if (!step) return;
-    const action = step.kind === "human_gate" && step.action === "accept_delivery" ? "accept-delivery" : "workflow-gate";
-    beginTaskAction(taskId, action);
-    setNotice(null);
-    try {
-      await api.respondWorkflowGate({ workflowRunId: workflowRun.id, stepId: step.id, decision, ...(targetStepId ? { targetStepId } : {}) });
-      await Promise.all([refreshWorkspace(), loadTaskOrchestration(taskId)]);
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, action);
-    }
-  }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask, workflowRun]);
-
   const retryRun = useCallback(async (runId: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
@@ -1645,7 +1585,6 @@ export function App(): ReactElement {
     }
     setCandidates([]);
     setDeliveryReview(null);
-    setWorkflowRun(null);
     setAgentRuns([]);
     setSideTimeline([]);
     setAgentPanelOpen(false);
@@ -1832,7 +1771,6 @@ export function App(): ReactElement {
         // sufficient and avoids reloading every project, task, Agent, and flow.
         if (event.agentRun.lane === "side") return;
       }
-      if (event.kind === "workflow-run" && event.taskId === selectedTaskId) setWorkflowRun(event.workflowRun);
       if (event.kind === "handoff" && event.taskId === selectedTaskId) setTaskHandoff(event.handoff);
       void refreshWorkspace();
     });
@@ -2000,7 +1938,6 @@ export function App(): ReactElement {
         onInspectRuntime={() => void inspectRuntime()}
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
         onManageAgents={() => setAgentManagerOpen(true)}
-        onManageWorkflows={() => setWorkflowManagerOpen(true)}
         usage={usageSnapshot}
         usageLoading={usageLoading}
         experimentalUsageEnabled={experimentalUsageEnabled}
@@ -2034,8 +1971,6 @@ export function App(): ReactElement {
                 task={selectedTask}
                 agent={taskAgent}
                 agents={agents}
-                workflows={workflows}
-                workflow={workflowRun}
                 runs={agentRuns}
                 liveSessions={liveSessions}
                 deliveryReview={deliveryReview?.taskId === selectedTask.id ? deliveryReview : null}
@@ -2073,8 +2008,6 @@ export function App(): ReactElement {
                   const linked = tasks.find((task) => task.id === taskId);
                   if (linked) selectTask(linked);
                 }}
-                onStartWorkflow={(workflowId) => void startProtectedWorkflow(workflowId)}
-                onGate={(decision, targetStepId) => void respondGate(decision, targetStepId)}
                 onRetry={(runId) => void retryRun(runId)}
                 onStop={(runId) => void stopRun(runId)}
                 onAbandon={() => void abandonTask()}
@@ -2390,15 +2323,6 @@ export function App(): ReactElement {
         onUpdate={updateAgent}
         onArchive={archiveAgent}
         onSetDefault={setDefaultAgent}
-      />
-
-      <WorkflowManager
-        open={workflowManagerOpen}
-        workflows={workflows}
-        agents={agents}
-        onClose={() => setWorkflowManagerOpen(false)}
-        onSave={saveWorkflow}
-        onArchive={archiveWorkflow}
       />
 
       <dialog
@@ -3395,7 +3319,6 @@ function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, r
     runtimeSelection: { mode: "override", target: runtimeTarget },
     accessMode,
     ownerAgentId,
-    workflowRunId: null,
     agentSnapshot: null,
     status: "ready_to_run",
     ctxInit: project.ctxStatus === "uninitialized" ? "pending" : "not_needed",

@@ -21,11 +21,9 @@ import {
   type SetUsageCredentialInput,
   type ListRuntimeModelsInput,
   type RuntimeTarget,
-  type SaveWorkflowInput,
   type SaveProjectClaimInput,
   type DeleteProjectClaimInput,
   type StartMemoryInterviewInput,
-  type StartWorkflowInput,
   type StartProjectMemoryInterviewInput,
   type SpeechStreamChunkInput,
   type SynthesizeSpeechInput,
@@ -45,8 +43,6 @@ import {
   type RemoveProjectWorktreeInput,
   type StartProjectTerminalInput,
   type WriteProjectTerminalInput,
-  type WorkflowGateResponseInput,
-  type WorkflowStepDefinition,
 } from "../shared/ipc.js";
 import { ProjectService } from "./project-service.js";
 import { AgentService } from "./agent-service.js";
@@ -271,32 +267,10 @@ export function registerDesktopIpc(
     return agentService.updateContinuity(assertUpdateAgentContinuityInput(input));
   });
 
-  ipcMain.handle(DESKTOP_IPC.listWorkflows, async (event) => {
-    assertTrustedSender(event);
-    return runService.listWorkflows();
-  });
-
-  ipcMain.handle(DESKTOP_IPC.saveWorkflow, async (event, input: unknown) => {
-    assertTrustedSender(event);
-    return runService.saveWorkflow(assertSaveWorkflowInput(input));
-  });
-
-  ipcMain.handle(DESKTOP_IPC.archiveWorkflow, async (event, id: unknown) => {
-    assertTrustedSender(event);
-    assertString(id, "workflowId");
-    return runService.archiveWorkflow(id);
-  });
-
   ipcMain.handle(DESKTOP_IPC.listTaskAgentRuns, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
     return runService.listTaskAgentRuns(taskId);
-  });
-
-  ipcMain.handle(DESKTOP_IPC.getTaskWorkflowRun, async (event, taskId: unknown) => {
-    assertTrustedSender(event);
-    assertString(taskId, "taskId");
-    return runService.getTaskWorkflowRun(taskId);
   });
 
   ipcMain.handle(DESKTOP_IPC.getTaskHandoff, async (event, taskId: unknown) => {
@@ -336,11 +310,6 @@ export function registerDesktopIpc(
     return runService.readImageAttachment(storageId);
   });
 
-  ipcMain.handle(DESKTOP_IPC.startWorkflow, async (event, input: unknown) => {
-    assertTrustedSender(event);
-    return runService.startWorkflow(assertStartWorkflowInput(input));
-  });
-
   ipcMain.handle(DESKTOP_IPC.startSideChat, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.startSideChat(assertStartSideChatInput(input));
@@ -360,11 +329,6 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.createHandoffTask, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.createHandoffTask(assertCreateHandoffTaskInput(input));
-  });
-
-  ipcMain.handle(DESKTOP_IPC.respondWorkflowGate, async (event, input: unknown) => {
-    assertTrustedSender(event);
-    return runService.respondWorkflowGate(assertWorkflowGateResponseInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.retryAgentRun, async (event, runId: unknown) => {
@@ -792,13 +756,6 @@ function assertUpdateAgentContinuityInput(value: unknown): UpdateAgentContinuity
   return { id: input.id, text: input.text };
 }
 
-function assertStartWorkflowInput(value: unknown): StartWorkflowInput {
-  const input = assertObject(value, "Workflow start input", ["taskId", "workflowId"]);
-  assertString(input.taskId, "taskId");
-  assertString(input.workflowId, "workflowId");
-  return { taskId: input.taskId, workflowId: input.workflowId };
-}
-
 function assertStartSideChatInput(value: unknown): StartSideChatInput {
   const input = assertObject(value, "Side chat input", ["taskId", "agentId", "message", "runtimeOverride"]);
   assertString(input.taskId, "taskId");
@@ -835,78 +792,6 @@ function assertCreateHandoffTaskInput(value: unknown): CreateHandoffTaskInput {
     agentId: input.agentId,
     note: input.note.trim(),
     runtimeTarget: assertRuntimeTarget(input.runtimeTarget),
-  };
-}
-
-function assertWorkflowGateResponseInput(value: unknown): WorkflowGateResponseInput {
-  const input = assertObject(value, "Workflow gate input", ["workflowRunId", "stepId", "decision", "targetStepId"]);
-  assertString(input.workflowRunId, "workflowRunId");
-  assertString(input.stepId, "stepId");
-  if (input.decision !== "approve" && input.decision !== "reject" && input.decision !== "retry") {
-    throw new Error("decision must be approve, reject, or retry.");
-  }
-  if (input.targetStepId !== undefined) assertString(input.targetStepId, "targetStepId");
-  return {
-    workflowRunId: input.workflowRunId,
-    stepId: input.stepId,
-    decision: input.decision,
-    ...(typeof input.targetStepId === "string" ? { targetStepId: input.targetStepId } : {}),
-  };
-}
-
-function assertSaveWorkflowInput(value: unknown): SaveWorkflowInput {
-  const input = assertObject(value, "Workflow input", ["id", "name", "description", "trigger", "steps", "maxTransitions"]);
-  if (input.id !== undefined) assertString(input.id, "workflowId");
-  assertString(input.name, "workflowName");
-  if (typeof input.description !== "string") throw new Error("workflowDescription must be text.");
-  if (input.trigger !== "manual" && input.trigger !== "task_implementation_complete") throw new Error("workflow trigger is invalid.");
-  if (!Array.isArray(input.steps)) throw new Error("workflow steps must be an array.");
-  if (!Number.isInteger(input.maxTransitions)) throw new Error("maxTransitions must be an integer.");
-  return {
-    ...(typeof input.id === "string" ? { id: input.id } : {}),
-    name: input.name,
-    description: input.description,
-    trigger: input.trigger,
-    steps: input.steps.map(assertWorkflowStep),
-    maxTransitions: Number(input.maxTransitions),
-  };
-}
-
-function assertWorkflowStep(value: unknown, index: number): WorkflowStepDefinition {
-  const base = assertObject(value, `Workflow step ${index}`, ["id", "kind", "label", "purpose", "agentId", "runtimeOverride", "instructions", "maxAttempts", "action"]);
-  assertString(base.id, `steps[${index}].id`);
-  assertString(base.label, `steps[${index}].label`);
-  if (base.kind === "system") {
-    if (base.action !== "build_ctx_briefing" && base.action !== "capture_delivery_snapshot" && base.action !== "run_project_checks") {
-      throw new Error(`steps[${index}].action is invalid.`);
-    }
-    assertOnlyFields(base, ["id", "kind", "label", "action"], `Workflow step ${index}`);
-    return { id: base.id, kind: "system", label: base.label, action: base.action };
-  }
-  if (base.kind === "human_gate") {
-    if (base.action !== "approve_handoff" && base.action !== "resolve_ctx" && base.action !== "accept_delivery") {
-      throw new Error(`steps[${index}].action is invalid.`);
-    }
-    assertOnlyFields(base, ["id", "kind", "label", "action"], `Workflow step ${index}`);
-    return { id: base.id, kind: "human_gate", label: base.label, action: base.action };
-  }
-  if (base.kind !== "agent") throw new Error(`steps[${index}].kind is invalid.`);
-  if (base.purpose !== "implement" && base.purpose !== "review" && base.purpose !== "test" && base.purpose !== "custom") {
-    throw new Error(`steps[${index}].purpose is invalid.`);
-  }
-  assertString(base.agentId, `steps[${index}].agentId`);
-  if (typeof base.instructions !== "string") throw new Error(`steps[${index}].instructions must be text.`);
-  if (!Number.isInteger(base.maxAttempts)) throw new Error(`steps[${index}].maxAttempts must be an integer.`);
-  assertOnlyFields(base, ["id", "kind", "label", "purpose", "agentId", "runtimeOverride", "instructions", "maxAttempts"], `Workflow step ${index}`);
-  return {
-    id: base.id,
-    kind: "agent",
-    label: base.label,
-    purpose: base.purpose,
-    agentId: base.agentId,
-    runtimeOverride: base.runtimeOverride === null ? null : assertRuntimeTarget(base.runtimeOverride),
-    instructions: base.instructions,
-    maxAttempts: Number(base.maxAttempts),
   };
 }
 
