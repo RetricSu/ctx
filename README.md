@@ -23,6 +23,11 @@ They are discussion material rather than accepted project context.
 The proposed technical design and bounded implementation milestones are in
 [`docs/agent-team-implementation-design.md`](docs/agent-team-implementation-design.md).
 
+How a first-class Agent **squad** (existing Agents + one leader, collaborating
+on one task) would extend that roster — including current Agent storage — is in
+[`docs/agent-squad-implementation-design.md`](docs/agent-squad-implementation-design.md).
+It is design-only and not accepted project context.
+
 The bounded OpenCode-first Desktop v0 is specified in
 [`docs/desktop-v0-implementation.md`](docs/desktop-v0-implementation.md). It is
 an implementation brief for one repo, one worktree, one task, and one human

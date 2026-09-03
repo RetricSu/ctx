@@ -45,6 +45,7 @@ import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPick
 interface AgentControlPanelProps {
   task: TaskRecord;
   agent: AgentDefinition | null;
+  squadName?: string | null;
   agents: AgentDefinition[];
   runs: AgentRun[];
   liveSessions: readonly LiveAgentSession[];
@@ -211,7 +212,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       open={props.open}
       onToggle={(event) => props.onOpenChange(event.currentTarget.open)}
     >
-      <summary aria-label={`${props.agent?.name ?? "Agent"} controls, ${status.label}`} title={`${props.agent?.name ?? "Agent"} · ${status.label}`}>
+      <summary aria-label={`${props.squadName ?? props.agent?.name ?? "Agent"} controls, ${status.label}`} title={`${props.squadName ? `${props.squadName} · ${props.agent?.name ?? "leader"}` : props.agent?.name ?? "Agent"} · ${status.label}`}>
         <Bot size={18} />
         <span className={`agent-control-status-dot is-${status.tone}`} />
       </summary>
@@ -913,7 +914,8 @@ function runStatusPresentation(status: AgentRunStatus): { label: string; tone: R
 }
 
 function runModelLabel(run: AgentRun): string {
-  return run.runtimeTarget.model?.modelId ?? runTargetLabel(run);
+  const model = run.runtimeTarget.model?.modelId ?? runTargetLabel(run);
+  return run.lane === "member" ? `${run.agent.name} · member` : model;
 }
 
 function runHistoryTabTitle(

@@ -3,6 +3,7 @@ import type {
   AgentRun,
   HandoffArtifact,
   HandoffProgressPhase,
+  SquadAssignment,
   TaskRecord,
   WorkflowEvent,
 } from "../shared/ipc.js";
@@ -51,6 +52,44 @@ export class WorkflowService {
     const run = (await this.store.read()).agentRuns[id];
     if (!run) throw new Error(`Unknown Agent Run: ${id}`);
     return run;
+  }
+
+  async listTaskAssignments(taskId: string): Promise<SquadAssignment[]> {
+    const state = await this.store.read();
+    if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
+    return Object.values(state.squadAssignments)
+      .filter((assignment) => assignment.taskId === taskId)
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+  }
+
+  async createAssignment(input: Omit<SquadAssignment, "id" | "createdAt">): Promise<SquadAssignment> {
+    const assignment = await this.store.update((state) => {
+      if (!state.tasks[input.taskId]) throw new Error(`Unknown task: ${input.taskId}`);
+      const saved: SquadAssignment = {
+        ...structuredClone(input),
+        id: this.uniqueId("assign", state.squadAssignments),
+        createdAt: this.isoNow(),
+      };
+      state.squadAssignments[saved.id] = saved;
+      return structuredClone(saved);
+    });
+    this.emit({ kind: "squad-assignment", taskId: assignment.taskId, assignment });
+    return assignment;
+  }
+
+  async updateAssignment(
+    id: string,
+    patch: Partial<Pick<SquadAssignment, "memberRunId" | "inputFingerprint" | "outputFingerprint" | "resultSummary" | "status" | "completedAt">>,
+  ): Promise<SquadAssignment> {
+    const assignment = await this.store.update((state) => {
+      const current = state.squadAssignments[id];
+      if (!current) throw new Error(`Unknown squad assignment: ${id}`);
+      const updated: SquadAssignment = { ...current, ...structuredClone(patch) };
+      state.squadAssignments[id] = updated;
+      return structuredClone(updated);
+    });
+    this.emit({ kind: "squad-assignment", taskId: assignment.taskId, assignment });
+    return assignment;
   }
 
   async latestHandoff(taskId: string, toAgentId?: string): Promise<HandoffArtifact | null> {
@@ -153,6 +192,13 @@ export class WorkflowService {
         state.agentRuns[run.id] = updated;
         stale.push(structuredClone(updated));
       }
+      for (const assignment of Object.values(state.squadAssignments)) {
+        if (assignment.taskId !== taskId || assignment.status !== "completed") continue;
+        const member = assignment.memberRunId ? state.agentRuns[assignment.memberRunId] : null;
+        if (!member || !["review", "test"].includes(member.purpose)) continue;
+        if (assignment.inputFingerprint === currentFingerprint) continue;
+        state.squadAssignments[assignment.id] = { ...assignment, status: "stale" };
+      }
       return stale;
     });
     for (const run of changed) this.emit({ kind: "agent-run", taskId, agentRun: run });
@@ -180,8 +226,38 @@ export class WorkflowService {
         const relevant = agentRuns.some((run) => run.taskId === task.id);
         if (relevant) state.tasks[task.id] = { ...task, status: "needs_attention", issue: "App restarted during an Agent Run. Inspect before retrying.", updatedAt: now };
       }
+      this.reconcileAssignmentRecords(state, now, null, "stopped", "App restarted while this Agent Run was active. Inspect evidence and retry as a new attempt.");
       return { agentRuns };
     });
+  }
+
+  async reconcileAssignments(taskId: string, status: "stopped" | "failed", summary: string): Promise<void> {
+    await this.store.update((state) => {
+      this.reconcileAssignmentRecords(state, this.isoNow(), taskId, status, summary);
+    });
+  }
+
+  private reconcileAssignmentRecords(
+    state: { squadAssignments: Record<string, SquadAssignment>; agentRuns: Record<string, AgentRun> },
+    now: string,
+    taskId: string | null,
+    status: "stopped" | "failed",
+    summary: string,
+  ): void {
+    for (const assignment of Object.values(state.squadAssignments)) {
+      if (taskId && assignment.taskId !== taskId) continue;
+      if (assignment.status !== "pending" && assignment.status !== "running") continue;
+      const run = assignment.memberRunId ? state.agentRuns[assignment.memberRunId] : null;
+      const memberInterrupted = Boolean(run && ["stopped", "failed", "needs_attention"].includes(run.status));
+      const abandonPending = taskId !== null && !assignment.memberRunId;
+      if (!memberInterrupted && !abandonPending) continue;
+      state.squadAssignments[assignment.id] = {
+        ...assignment,
+        status,
+        resultSummary: assignment.resultSummary ?? summary,
+        completedAt: assignment.completedAt ?? now,
+      };
+    }
   }
 
   private uniqueId(prefix: string, records: Record<string, unknown>): string {
@@ -219,7 +295,13 @@ export function aggregateTaskStatus(
 function aggregateTaskRecord(task: TaskRecord, runs: AgentRun[], now: string): TaskRecord {
   // Side chats are advisory child runs. Their lifecycle must never replace the
   // task status owned by the main Agent run.
-  const relevant = runs.filter((run) => run.lane !== "side");
+  const relevant = runs.filter((run) => {
+    if (run.lane === "side") return false;
+    if (run.lane === "member") {
+      return ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(run.status);
+    }
+    return true;
+  });
   return { ...task, ...aggregateTaskStatus(task, relevant), updatedAt: now };
 }
 

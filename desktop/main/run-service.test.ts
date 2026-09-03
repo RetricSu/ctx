@@ -1917,6 +1917,199 @@ class HoldDeliveryReview extends ProjectService {
   }
 }
 
+test("squad member permission is answered on the member run while the leader stays live", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-perm-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Squad work",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review the diff" });
+  const assignments = await runService.listTaskAssignments(task.id);
+  assert.equal(assignments[0]?.status, "running");
+  assert.equal(assignments[0]?.toAgentId, "agent_reviewer");
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+  assert.equal(runService.listLiveSessions().sessions.filter((session) => session.taskId === task.id).length, 2);
+
+  member.emit({
+    kind: "permission",
+    request: {
+      requestId: "permission-member",
+      sessionId: "session-run",
+      action: "read",
+      resources: ["README.md"],
+      metadata: {},
+    },
+  });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "needs_permission"));
+  const allowed = await runService.respondPermission({
+    taskId: task.id,
+    runId: memberRun.id,
+    sessionId: "session-run",
+    requestId: "permission-member",
+    reply: "once",
+  });
+  assert.equal(allowed, true);
+  assert.equal(member.replies[0]?.requestId, "permission-member");
+});
+
+test("side chat on a squad task does not receive the leader contract", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-side-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Squad consult",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const side = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => side));
+  await runService.startSideChat({ taskId: task.id, agentId: "agent_reviewer", message: "What is the risk?" });
+  assert.match(side.prompts[0]?.system ?? "", /advisory side chat/i);
+  assert.doesNotMatch(side.prompts[0]?.system ?? "", /leader of squad/);
+  assert.doesNotMatch(side.prompts[0]?.system ?? "", /assign_squad_member/);
+});
+
+test("writable squad members stay serial and lock leader follow-ups", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-write-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Builders",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Writable dispatch",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const builder = new FakeOpenCodeRun();
+  const services = [leader, builder];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  const queued = await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement the fix" });
+  assert.match(queued, /Queued/);
+  assert.equal((await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member"), false);
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+  const promptsBefore = leader.prompts.length;
+  await runService.sendFollowup({ taskId: task.id, message: "Keep going on the plan." });
+  assert.equal(leader.prompts.length, promptsBefore);
+  await assert.rejects(
+    tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Another write" }),
+    /already running or queued/,
+  );
+});
+
+test("stopping a squad member closes the assignment", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-stop-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Stop member",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  await runService.runTask(task.id);
+  await leader.starts[0]?.toolSession?.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review" });
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+  await runService.stopAgentRun(memberRun.id);
+  const assignment = (await runService.listTaskAssignments(task.id))[0];
+  assert.equal(assignment?.status, "stopped");
+});
+
+test("restart recovery stops interrupted squad assignments", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-recover-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Recover member",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  await runService.runTask(task.id);
+  await leader.starts[0]?.toolSession?.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review" });
+  const recovered = new TaskRunService(projectService, fakeRuntimeFactory(() => new FakeOpenCodeRun()));
+  await recovered.recoverAfterRestart();
+  const assignment = (await recovered.listTaskAssignments(task.id))[0];
+  assert.equal(assignment?.status, "stopped");
+  const memberRun = (await recovered.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.equal(memberRun?.status, "needs_attention");
+});
+
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-run-repo-"));
   git(repo, "init");

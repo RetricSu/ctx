@@ -15,7 +15,7 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { createAgentTool, renameTaskTool, showImageTool, type ShowImageInput } from "./agent-tool-commands.js";
+import { assignSquadMemberTool, createAgentTool, renameTaskTool, showImageTool, type AssignSquadMemberInput, type ShowImageInput } from "./agent-tool-commands.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -76,6 +76,8 @@ interface ActiveRun {
   handoffSummary: HandoffSummaryRequest | null;
   suppressTextCapture: boolean;
   toolSession: AgentToolSession | null;
+  workspaceMode: AgentRun["agent"]["workspaceMode"];
+  pendingSquadAssignmentIds: string[];
 }
 
 interface HandoffSummaryRequest {
@@ -89,6 +91,7 @@ interface QueuedFollowup {
   id: string;
   message: string;
   attachments: ImageAttachmentInput[];
+  source?: "followup" | "squad-assignment";
 }
 
 export interface TaskRunServiceOptions {
@@ -173,6 +176,10 @@ export class TaskRunService {
     return this.workflowService.latestHandoff(taskId);
   }
 
+  listTaskAssignments(taskId: string) {
+    return this.workflowService.listTaskAssignments(taskId);
+  }
+
   listRunEvents(runId: string): Promise<RunEventRecord[]> {
     return this.eventStore.list(runId);
   }
@@ -203,7 +210,10 @@ export class TaskRunService {
   async startSideChat(input: StartSideChatInput): Promise<AgentRun> {
     const task = await this.projectService.getTask(input.taskId);
     assertRunnableTask(task, true);
-    const active = this.activeRun(input.taskId);
+    if (this.live(input.taskId, "member")) {
+      throw new Error("Wait for the assigned squad member to finish before starting a side chat.");
+    }
+    const active = this.live(input.taskId, "side") ?? this.liveMain(input.taskId);
     if (active) {
       if (active.lane === "side") throw new Error("Finish or stop the current side chat before starting another one.");
       if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before starting a side chat.");
@@ -301,6 +311,8 @@ export class TaskRunService {
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
+      workspaceMode: run.agent.workspaceMode,
+      pendingSquadAssignmentIds: [],
     };
     this.listenToService(resumed);
     this.setActive(resumed);
@@ -491,7 +503,9 @@ export class TaskRunService {
 
   async retryAgentRun(runId: string): Promise<AgentRun> {
     const previous = await this.workflowService.getAgentRun(runId);
-    if (this.activeRun(previous.taskId)) throw new Error("Stop or finish the active Agent Run before retrying.");
+    if (this.live(previous.taskId, previous.lane) || this.livesForTask(previous.taskId).length > 0) {
+      throw new Error("Stop or finish the active Agent Run before retrying.");
+    }
     const task = await this.projectService.getTask(previous.taskId);
     if (task.status === "accepted" || task.status === "abandoned") {
       throw new Error(`Task is ${task.status} and cannot be retried.`);
@@ -527,15 +541,36 @@ export class TaskRunService {
       inputFingerprint: fingerprint,
       inputArtifactIds: handoff ? [handoff.id] : [],
     });
-    await this.executeAgentRun(retry, prepared, "Retry this stage using the recorded evidence and address the prior issue.", handoff, snapshot);
+    let stage = "Retry this stage using the recorded evidence and address the prior issue.";
+    if (previous.lane === "member") {
+      const assignment = (await this.workflowService.listTaskAssignments(previous.taskId))
+        .find((item) => item.memberRunId === previous.id);
+      if (assignment) {
+        await this.workflowService.updateAssignment(assignment.id, {
+          memberRunId: retry.id,
+          status: "running",
+          completedAt: null,
+          resultSummary: null,
+        });
+        stage = assignment.goal || stage;
+      }
+    }
+    await this.executeAgentRun(retry, prepared, stage, handoff, snapshot);
     return this.workflowService.getAgentRun(retry.id);
   }
 
   async stopAgentRun(runId: string): Promise<AgentRun> {
     const run = await this.workflowService.getAgentRun(runId);
-    if (this.activeRun(run.taskId)?.runId === runId) {
+    const live = this.liveByRunId(runId);
+    if (live) {
       if (run.lane === "side") {
-        await this.haltActive(this.requireActive(run.taskId), "Side chat was ended by the user.");
+        await this.haltActive(live, "Side chat was ended by the user.");
+        return this.workflowService.getAgentRun(runId);
+      }
+      if (run.lane === "member") {
+        await this.haltActive(live, "Squad assignment was stopped by the user.");
+        await this.closeMemberAssignment(run.taskId, run.id, "stopped", "Squad assignment was stopped by the user.");
+        await this.resumeLeaderAfterAssignment(run.taskId, "Squad assignment was stopped by the user. Continue as squad leader.");
         return this.workflowService.getAgentRun(runId);
       }
       await this.stopTask(run.taskId);
@@ -552,7 +587,7 @@ export class TaskRunService {
   }
 
   async runTask(taskId: string, attachments: ImageAttachmentInput[] = []): Promise<TaskRunResult> {
-    const existing = this.activeRun(taskId);
+    const existing = this.liveMain(taskId);
     const task = await this.projectService.getTask(taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and cannot be started again.`);
     if (existing?.sessionId) {
@@ -607,12 +642,12 @@ export class TaskRunService {
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
     const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
-    const live = this.activeRun(input.taskId);
+    const live = this.liveMain(input.taskId) ?? this.live(input.taskId, "side");
     if (live && this.sessionRuntimeDiffers(live, await this.projectService.getTask(input.taskId))) {
       if (!live.sessionIdle) throw new Error("Wait for the Agent to finish this turn before switching runtimes.");
       await this.handoffLiveSessionForRuntimeSwitch(live);
     }
-    if (!this.activeRun(input.taskId)) {
+    if (!this.liveMain(input.taskId) && !this.live(input.taskId, "side")) {
       const task = await this.projectService.getTask(input.taskId);
       if (task.status !== "ready_to_run" && task.status !== "needs_attention" && task.status !== "delivery_review") {
         throw new Error("No active Agent session for this task.");
@@ -728,8 +763,8 @@ export class TaskRunService {
   }
 
   async respondPermission(input: TaskPermissionResponseInput): Promise<boolean> {
-    const active = this.requireActive(input.taskId);
-    if (active.runId !== input.runId) throw new Error("Permission response does not match the active Agent Run.");
+    const active = this.liveByRunId(input.runId);
+    if (!active || active.taskId !== input.taskId) throw new Error("Permission response does not match the active Agent Run.");
     if (active.sessionId !== input.sessionId) throw new Error("Permission response does not match the active task session.");
     const reply = input.reply satisfies AgentRuntimePermissionReply;
     const result = await active.service.respondPermission(input.sessionId, input.requestId, reply);
@@ -738,8 +773,8 @@ export class TaskRunService {
   }
 
   async respondQuestion(input: TaskQuestionResponseInput): Promise<boolean> {
-    const active = this.requireActive(input.taskId);
-    if (active.runId !== input.runId) throw new Error("Question response does not match the active Agent Run.");
+    const active = this.liveByRunId(input.runId);
+    if (!active || active.taskId !== input.taskId) throw new Error("Question response does not match the active Agent Run.");
     if (active.sessionId !== input.sessionId) throw new Error("Question response does not match the active task session.");
     const respond = active.service.respondQuestion;
     if (!respond) return false;
@@ -756,6 +791,9 @@ export class TaskRunService {
   }
 
   async runDeliveryReview(taskId: string): Promise<DeliveryReview> {
+    if (this.liveMembers(taskId).length > 0) {
+      throw new Error("Wait for the assigned squad member to finish before delivery inspection.");
+    }
     const active = this.activeRun(taskId);
     if (active && active.lane !== "side") {
       if (!active.sessionIdle) throw new Error("Agent session is not idle; wait for idle or stop before reviewing delivery.");
@@ -781,7 +819,8 @@ export class TaskRunService {
     options: { onCheckEvent?: (event: DeliveryCheckEvent) => void } = {},
   ): Promise<DeliveryReceipt> {
     const active = this.activeRun(taskId);
-    if (active?.lane === "side") throw new Error("Finish or stop the side chat before accepting delivery.");
+    if (this.live(taskId, "side")) throw new Error("Finish or stop the side chat before accepting delivery.");
+    if (this.live(taskId, "member")) throw new Error("Wait for the assigned squad member to finish before accepting delivery.");
     this.assertDeliveryInspectionAllowed(taskId);
     const receipt = await this.projectService.acceptDelivery(taskId, options);
     if (this.activeRun(taskId)) await this.completeAndReleaseActive(this.requireActive(taskId), [receipt.id]);
@@ -793,8 +832,11 @@ export class TaskRunService {
     if (current.status === "abandoned") return current;
     if (current.status === "accepted") throw new Error("Task is accepted and can no longer be abandoned.");
 
-    const active = this.activeRun(taskId);
-    if (active) await this.haltActive(active, "Task was abandoned by the user.");
+    const actives = this.livesForTask(taskId);
+    for (const active of actives) {
+      await this.haltActive(active, "Task was abandoned by the user.");
+    }
+    await this.workflowService.reconcileAssignments(taskId, "stopped", "Task was abandoned by the user.");
 
     const abandoned = await this.projectService.setTaskStatus(
       taskId,
@@ -811,12 +853,16 @@ export class TaskRunService {
   }
 
   async stopTask(taskId: string): Promise<TaskRecord> {
-    const active = this.activeRun(taskId);
+    const actives = this.livesForTask(taskId);
     // Idempotent: no live session means the process is already gone.
-    if (!active) return this.projectService.getTask(taskId);
-    await this.haltActive(active, "Agent Run was stopped by the user.");
+    if (actives.length === 0) return this.projectService.getTask(taskId);
+    for (const active of actives) {
+      await this.haltActive(active, "Agent Run was stopped by the user.");
+    }
+    await this.workflowService.reconcileAssignments(taskId, "stopped", "Agent session was stopped by the user.");
     const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "Agent session was stopped by the user.");
-    await this.recordAndEmit(active, { taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
+    const main = actives.find((active) => active.lane === "main") ?? actives[0]!;
+    await this.recordAndEmit(main, { taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
     return task;
   }
 
@@ -834,6 +880,9 @@ export class TaskRunService {
       completedAt: new Date().toISOString(),
       issue,
     });
+    if (active.lane === "member") {
+      await this.closeMemberAssignment(active.taskId, active.runId, "stopped", issue);
+    }
   }
 
   async recoverAfterRestart(): Promise<void> {
@@ -858,6 +907,15 @@ export class TaskRunService {
           completedAt: new Date().toISOString(),
           issue: "App shut down while this side chat was open. Retry it to continue against a fresh snapshot.",
         }).catch(() => undefined);
+        return;
+      }
+      if (active.lane === "member") {
+        await this.workflowService.updateAgentRun(active.runId, {
+          status: "needs_attention",
+          completedAt: new Date().toISOString(),
+          issue: "App shut down while this squad assignment was active.",
+        }).catch(() => undefined);
+        await this.closeMemberAssignment(active.taskId, active.runId, "stopped", "App shut down while this squad assignment was active.").catch(() => undefined);
         return;
       }
       // Idle delivery review is waiting on the human, not an in-flight Agent turn.
@@ -888,9 +946,29 @@ export class TaskRunService {
     visibleFollowup: QueuedFollowup | null = null,
     initialAttachments: ImageAttachmentInput[] = [],
   ): Promise<TaskRunResult> {
-    this.assertNoOtherActive(run.taskId);
+    if (run.lane === "member") {
+      if (run.agent.workspaceMode === "read_write" && this.writableMemberLive(run.taskId)) {
+        throw new Error("A writable squad member is already running on this task.");
+      }
+    } else {
+      this.assertLaneFree(run.taskId, run.lane);
+    }
     const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
-    const prompt = this.promptBuilder.build({ task: prepared.task, briefing, agent: prepared.snapshot, purpose: run.purpose, lane: run.lane, stageInstructions, handoff, repositorySnapshot });
+    const assignment = run.lane === "member"
+      ? (await this.workflowService.listTaskAssignments(run.taskId)).find((item) => item.memberRunId === run.id) ?? null
+      : null;
+    const prompt = this.promptBuilder.build({
+      task: prepared.task,
+      briefing,
+      agent: prepared.snapshot,
+      purpose: run.purpose,
+      lane: run.lane,
+      stageInstructions,
+      handoff,
+      repositorySnapshot,
+      squad: prepared.task.squadSnapshot ?? null,
+      assignment,
+    });
     const service = this.runtimeFactory.createService(run.runtimeTarget);
     const active: ActiveRun = {
       taskId: run.taskId,
@@ -912,6 +990,8 @@ export class TaskRunService {
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
+      workspaceMode: run.agent.workspaceMode,
+      pendingSquadAssignmentIds: [],
     };
     this.listenToService(active);
     this.setActive(active);
@@ -999,6 +1079,21 @@ export class TaskRunService {
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
       if (active.lane !== "side") await this.projectService.setTaskStatus(active.taskId, "needs_permission");
       this.emit({ ...identity, kind: "permission", request: event.request, recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt });
+      if (active.lane === "main" && this.writableMemberLive(active.taskId) && isMutatingPermissionAction(event.request.action)) {
+        await this.respondPermission({
+          taskId: active.taskId,
+          runId: active.runId,
+          sessionId: event.request.sessionId,
+          requestId: event.request.requestId,
+          reply: "reject",
+        });
+        await this.recordAndEmit(active, {
+          taskId: active.taskId,
+          kind: "status",
+          status: "running",
+          message: "Write access is locked while a squad member is editing the worktree.",
+        });
+      }
       return;
     }
     if (event.kind === "permission-replied") {
@@ -1063,6 +1158,17 @@ export class TaskRunService {
           await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
           return;
         }
+        if (active.lane === "member") {
+          await this.finishMemberAssignment(active, "completed");
+          return;
+        }
+        if (active.lane === "main") {
+          await this.startQueuedSquadAssignments(active);
+        }
+        if (this.liveMembers(active.taskId).length > 0) {
+          await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
+          return;
+        }
         await this.completeLegacyImplementationIdle(active);
         if (this.isCurrentActive(active)) await this.dispatchNextFollowup(active);
       } catch (error) {
@@ -1100,6 +1206,7 @@ export class TaskRunService {
 
   private async dispatchNextFollowup(active: ActiveRun): Promise<boolean> {
     if (!this.isCurrentActive(active) || !active.sessionId || !active.sessionIdle || active.sendingFollowup) return false;
+    if (active.lane === "main" && this.writableMemberLive(active.taskId)) return false;
     const followup = active.pendingFollowups.shift();
     if (!followup) return false;
     active.sendingFollowup = true;
@@ -1113,7 +1220,7 @@ export class TaskRunService {
         message: followup.message,
         attachments: await this.attachmentMetadata(followup.attachments),
         status: "sent",
-        source: "followup",
+        source: followup.source ?? "followup",
       });
       await this.recordAndEmit(active, {
         taskId: active.taskId,
@@ -1125,7 +1232,7 @@ export class TaskRunService {
       });
       await active.service.prompt(
         active.sessionId,
-        followup.message || "Review the attached image and continue the task.",
+        this.leaderPromptText(active, followup.message || "Review the attached image and continue the task."),
         undefined,
         active.target.model ?? undefined,
         followup.attachments,
@@ -1138,6 +1245,7 @@ export class TaskRunService {
 
   private async interruptPendingFollowup(active: ActiveRun, messageId: string): Promise<boolean> {
     if (!this.isCurrentActive(active) || !active.sessionId || active.sendingFollowup) return false;
+    if (active.lane === "main" && this.writableMemberLive(active.taskId)) return false;
     const steer = active.service.steer;
     if (!steer) return false;
     const index = active.pendingFollowups.findIndex((followup) => followup.id === messageId);
@@ -1163,7 +1271,7 @@ export class TaskRunService {
         status: "running",
         message: "Follow-up sent as an interruption.",
       });
-      const sent = await steer.call(active.service, active.sessionId, followup.message || "Review the attached image and continue the task.", followup.attachments, active.target.model ?? undefined);
+      const sent = await steer.call(active.service, active.sessionId, this.leaderPromptText(active, followup.message || "Review the attached image and continue the task."), followup.attachments, active.target.model ?? undefined);
       if (!sent) throw new Error("The Agent runtime did not accept the interruption.");
       return true;
     } catch (error) {
@@ -1447,18 +1555,58 @@ export class TaskRunService {
     return active;
   }
 
+  private liveKeyFor(active: ActiveRun): string {
+    return active.lane === "member"
+      ? `${active.taskId}:member:${active.runId}`
+      : `${active.taskId}:${active.lane}`;
+  }
+
+  private live(taskId: string, lane: AgentRun["lane"]): ActiveRun | null {
+    if (lane === "member") return this.liveMembers(taskId)[0] ?? null;
+    return this.activeRuns.get(`${taskId}:${lane}`) ?? null;
+  }
+
+  private liveMain(taskId: string): ActiveRun | null {
+    return this.live(taskId, "main");
+  }
+
+  private liveMembers(taskId: string): ActiveRun[] {
+    return [...this.activeRuns.values()].filter((active) => active.taskId === taskId && active.lane === "member");
+  }
+
+  private writableMemberLive(taskId: string): ActiveRun | null {
+    return this.liveMembers(taskId).find((active) => active.workspaceMode === "read_write") ?? null;
+  }
+
+  private leaderPromptText(active: ActiveRun, message: string): string {
+    if (active.lane !== "main" || !this.writableMemberLive(active.taskId)) return message;
+    return `${LEADER_WRITE_LOCK_NOTICE}
+
+${message}`;
+  }
+
+  private livesForTask(taskId: string): ActiveRun[] {
+    return [...this.activeRuns.values()].filter((active) => active.taskId === taskId);
+  }
+
+  private liveByRunId(runId: string): ActiveRun | null {
+    return [...this.activeRuns.values()].find((active) => active.runId === runId) ?? null;
+  }
+
+  /** User-facing session: the parked/live leader, else side chat, else a member. */
   private activeRun(taskId: string): ActiveRun | null {
-    return this.activeRuns.get(taskId) ?? null;
+    return this.liveMain(taskId) ?? this.live(taskId, "side") ?? this.liveMembers(taskId)[0] ?? null;
   }
 
   private setActive(active: ActiveRun): void {
-    this.activeRuns.set(active.taskId, active);
+    this.activeRuns.set(this.liveKeyFor(active), active);
     this.emitLiveSessions();
   }
 
   private clearActive(active: ActiveRun): void {
-    if (this.activeRuns.get(active.taskId) !== active) return;
-    this.activeRuns.delete(active.taskId);
+    const key = this.liveKeyFor(active);
+    if (this.activeRuns.get(key) !== active) return;
+    this.activeRuns.delete(key);
     this.emitLiveSessions();
   }
 
@@ -1480,11 +1628,23 @@ export class TaskRunService {
   }
 
   private isCurrentActive(active: ActiveRun): boolean {
-    return this.activeRuns.get(active.taskId) === active;
+    return this.activeRuns.get(this.liveKeyFor(active)) === active;
+  }
+
+  private assertLaneFree(taskId: string, lane: AgentRun["lane"]): void {
+    if (this.live(taskId, lane)) throw new Error("This task already has an active Agent Run in that lane.");
+  }
+
+  private activeForTool(context: ToolContext): ActiveRun {
+    const active = this.liveByRunId(context.runId) ?? this.live(context.taskId, context.lane);
+    if (!active || active.runId !== context.runId || !this.isCurrentActive(active)) {
+      throw new Error("Task is no longer active.");
+    }
+    return active;
   }
 
   private assertNoOtherActive(taskId: string): void {
-    if (this.activeRun(taskId)) throw new Error("This task already has an active Agent Run.");
+    this.assertLaneFree(taskId, "main");
   }
 
   private async isParkedDeliverySession(active: ActiveRun): Promise<boolean> {
@@ -1716,6 +1876,8 @@ export class TaskRunService {
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
+      workspaceMode: run.agent.workspaceMode,
+      pendingSquadAssignmentIds: [],
     };
     this.listenToService(active);
     this.setActive(active);
@@ -1814,7 +1976,8 @@ export class TaskRunService {
   }
 
   private assertDeliveryInspectionAllowed(taskId: string): void {
-    const active = this.activeRun(taskId);
+    if (this.live(taskId, "member")) throw new Error("Wait for the assigned squad member to finish before delivery inspection.");
+    const active = this.liveMain(taskId) ?? this.activeRun(taskId);
     if (!active || active.lane === "side") return;
     if (!active.sessionIdle) throw new Error("Agent session is not idle; delivery inspection is not available yet.");
   }
@@ -1837,6 +2000,11 @@ export class TaskRunService {
     if (await this.taskIsTerminal(active.taskId)) return;
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
     if (active.lane === "side") return;
+    if (active.lane === "member") {
+      await this.closeMemberAssignment(active.taskId, active.runId, "failed", message);
+      await this.resumeLeaderAfterAssignment(active.taskId, `Squad assignment failed: ${message}\n\nContinue as squad leader.`);
+      return;
+    }
     if (active.purpose === "implement") {
       try {
         const review = await this.projectService.runDeliveryReview(active.taskId);
@@ -1881,6 +2049,7 @@ export class TaskRunService {
       renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
+      assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
     ], context);
     if (tools.length === 0) return;
     active.toolSession = await openAgentToolSession({ context, tools });
@@ -1893,11 +2062,7 @@ export class TaskRunService {
   }
 
   private async executeRenameTask(context: ToolContext, title: string): Promise<string> {
-    const active = this.activeRuns.get(context.taskId);
-    if (!active || active.runId !== context.runId || !this.isCurrentActive(active)) {
-      throw new Error("Task is no longer active.");
-    }
-    return this.renameActiveTask(active, title);
+    return this.renameActiveTask(this.activeForTool(context), title);
   }
 
   private async renameActiveTask(active: ActiveRun, title: string): Promise<string> {
@@ -1908,19 +2073,201 @@ export class TaskRunService {
   }
 
   private async executeCreateAgent(context: ToolContext, input: AgentEditableFields): Promise<string> {
-    const active = this.activeRuns.get(context.taskId);
-    if (!active || active.runId !== context.runId || !this.isCurrentActive(active)) {
-      throw new Error("Task is no longer active.");
-    }
+    this.activeForTool(context);
     const created = await this.agentService.createAgent(input);
     return `Created Agent ${created.name} (${created.id}).`;
   }
 
-  private async executeShowImage(context: ToolContext, input: ShowImageInput): Promise<string> {
-    const active = this.activeRuns.get(context.taskId);
-    if (!active || active.runId !== context.runId || !this.isCurrentActive(active)) {
-      throw new Error("Task is no longer active.");
+  private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (active.lane !== "main") throw new Error("Only the live squad leader can assign a member.");
+    const task = await this.projectService.getTask(context.taskId);
+    const squad = task.squadSnapshot;
+    if (!squad) throw new Error("This task is not owned by a squad.");
+    if (input.agentId === squad.leaderAgentId || input.agentId === active.agentId) {
+      throw new Error("Assign a squad member, not the leader.");
     }
+    const member = squad.members.find((item) => item.agentId === input.agentId);
+    if (!member) throw new Error("That Agent is not in this squad snapshot.");
+    const inventory = await this.runtimeFactory.inspectAll();
+    const prepared = await this.agentService.prepareAgentRun({
+      taskId: task.id,
+      agentId: member.agentId,
+      inventory,
+    });
+    const writable = prepared.snapshot.workspaceMode === "read_write";
+    if (writable && (this.writableMemberLive(task.id) || await this.hasQueuedWritableAssignment(active, task.id))) {
+      throw new Error("A writable squad member is already running or queued. Writable members stay serial.");
+    }
+    const assignment = await this.workflowService.createAssignment({
+      taskId: task.id,
+      squadId: squad.squadId,
+      fromRunId: active.runId,
+      toAgentId: member.agentId,
+      memberRunId: null,
+      goal: input.goal,
+      successCriteria: input.successCriteria,
+      inputFingerprint: "",
+      outputFingerprint: null,
+      resultSummary: null,
+      status: "pending",
+      completedAt: null,
+    });
+    if (!writable) {
+      await this.launchMemberAssignment(active, assignment.id, prepared, member.name);
+      return `Started ${member.name} (${member.role}) on this task. Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.`;
+    }
+    active.pendingSquadAssignmentIds.push(assignment.id);
+    await this.recordAndEmit(active, {
+      taskId: task.id,
+      kind: "status",
+      status: "running",
+      message: `Queued assignment to ${member.name}. They take exclusive write access after this turn.`,
+    });
+    return `Queued ${member.name} (${member.role}). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.`;
+  }
+
+  private async hasQueuedWritableAssignment(leader: ActiveRun, taskId: string): Promise<boolean> {
+    if (leader.pendingSquadAssignmentIds.length === 0) return false;
+    const assignments = await this.workflowService.listTaskAssignments(taskId);
+    const agents = await this.agentService.listAgents();
+    return leader.pendingSquadAssignmentIds.some((id) => {
+      const assignment = assignments.find((item) => item.id === id);
+      const agent = assignment ? agents.find((item) => item.id === assignment.toAgentId) : null;
+      return agent?.workspaceMode === "read_write";
+    });
+  }
+
+  private async startQueuedSquadAssignments(active: ActiveRun): Promise<void> {
+    const stored = (await this.workflowService.listTaskAssignments(active.taskId))
+      .filter((item) => item.status === "pending" && item.memberRunId === null)
+      .map((item) => item.id);
+    const queued = [...new Set([...active.pendingSquadAssignmentIds, ...stored])];
+    active.pendingSquadAssignmentIds = [];
+    if (queued.length === 0 || !this.isCurrentActive(active)) return;
+    for (const assignmentId of queued) {
+      const remaining = await this.launchMemberAssignment(active, assignmentId);
+      if (remaining) active.pendingSquadAssignmentIds.push(assignmentId);
+    }
+  }
+
+  private async launchMemberAssignment(
+    leader: ActiveRun,
+    assignmentId: string,
+    preparedOverride?: PreparedAgentRun,
+    memberNameOverride?: string,
+  ): Promise<boolean> {
+    if (!this.isCurrentActive(leader)) return true;
+    const task = await this.projectService.getTask(leader.taskId);
+    const squad = task.squadSnapshot;
+    const assignment = (await this.workflowService.listTaskAssignments(task.id)).find((item) => item.id === assignmentId);
+    if (!squad || !assignment) return false;
+    const member = squad.members.find((item) => item.agentId === assignment.toAgentId);
+    if (!member) return false;
+    const inventory = await this.runtimeFactory.inspectAll();
+    const prepared = preparedOverride ?? await this.agentService.prepareAgentRun({
+      taskId: task.id,
+      agentId: member.agentId,
+      inventory,
+    });
+    if (prepared.snapshot.workspaceMode === "read_write" && this.writableMemberLive(task.id)) return true;
+    const memberName = memberNameOverride ?? member.name;
+    const snapshot = await this.projectService.captureDeliverySnapshot(task.id);
+    const purpose = member.role === "reviewer" ? "review" : member.role === "qa" ? "test" : "custom";
+    const run = await this.workflowService.createAgentRun({
+      taskId: task.id,
+      purpose,
+      lane: "member",
+      prepared,
+      inputFingerprint: snapshot.worktreeFingerprint,
+    });
+    await this.workflowService.updateAssignment(assignment.id, {
+      memberRunId: run.id,
+      inputFingerprint: snapshot.worktreeFingerprint,
+      status: "running",
+    });
+    await this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null });
+    if (leader.sessionIdle) {
+      await this.workflowService.updateAgentRun(leader.runId, { status: "idle", issue: null });
+    }
+    await this.recordAndEmit(leader, {
+      taskId: leader.taskId,
+      kind: "status",
+      status: "running",
+      message: `${memberName} is working. You can keep talking to the squad leader.`,
+    });
+    await this.executeAgentRun(
+      run,
+      prepared,
+      "Complete this squad assignment and return evidence. Do not accept delivery.",
+      null,
+      snapshot,
+    );
+    return false;
+  }
+
+  private async finishMemberAssignment(active: ActiveRun, status: "completed" | "failed"): Promise<void> {
+    if (!this.isCurrentActive(active)) return;
+    const summary = active.outputText.trim().slice(-20_000) || null;
+    const fingerprint = await this.projectService.getWorktreeFingerprint(active.taskId);
+    await this.closeMemberAssignment(active.taskId, active.runId, status, summary);
+    await this.completeAndReleaseActive(active, [], fingerprint);
+    const assignment = (await this.workflowService.listTaskAssignments(active.taskId)).find((item) => item.memberRunId === active.runId);
+    const name = assignment ? (await this.projectService.getTask(active.taskId)).squadSnapshot?.members.find((member) => member.agentId === assignment.toAgentId)?.name ?? "member" : "member";
+    const result = [
+      `Squad assignment result from ${name}:`,
+      assignment ? `Goal: ${assignment.goal}` : null,
+      summary ? `Summary:\n${summary}` : "The member returned no summary.",
+      "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.",
+    ].filter(Boolean).join("\n\n");
+    await this.resumeLeaderAfterAssignment(active.taskId, result);
+    const leader = this.liveMain(active.taskId);
+    if (leader?.pendingSquadAssignmentIds.length) await this.startQueuedSquadAssignments(leader);
+  }
+
+  private async closeMemberAssignment(
+    taskId: string,
+    memberRunId: string,
+    status: "completed" | "failed" | "stopped",
+    summary: string | null,
+  ): Promise<void> {
+    const assignment = (await this.workflowService.listTaskAssignments(taskId)).find((item) => item.memberRunId === memberRunId);
+    if (!assignment) return;
+    const fingerprint = status === "completed" ? await this.projectService.getWorktreeFingerprint(taskId) : assignment.outputFingerprint;
+    await this.workflowService.updateAssignment(assignment.id, {
+      status,
+      resultSummary: summary,
+      outputFingerprint: fingerprint,
+      completedAt: new Date().toISOString(),
+    });
+  }
+
+  private async resumeLeaderAfterAssignment(taskId: string, message: string): Promise<void> {
+    if (await this.taskIsTerminal(taskId)) return;
+    const leader = this.liveMain(taskId);
+    if (leader?.sessionId) {
+      const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments: [] as ImageAttachmentInput[], source: "squad-assignment" as const };
+      leader.pendingFollowups.push(followup);
+      if (!leader.sessionIdle || this.writableMemberLive(taskId)) {
+        await this.recordAndEmit(leader, {
+          taskId,
+          kind: "followup",
+          messageId: followup.id,
+          message,
+          attachments: [],
+          status: "queued",
+          source: "squad-assignment",
+        });
+        return;
+      }
+      await this.dispatchNextFollowup(leader);
+      return;
+    }
+    await this.sendFollowup({ taskId, message });
+  }
+
+  private async executeShowImage(context: ToolContext, input: ShowImageInput): Promise<string> {
+    const active = this.activeForTool(context);
     const task = await this.projectService.getTask(active.taskId);
     const attachment = await this.storeWorktreeImage(task.worktreePath, input.path);
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "image", attachment, caption: input.caption });
@@ -2013,6 +2360,12 @@ class ResumeConversationFailedError extends Error {
 }
 
 const HANDOFF_SUMMARY_TIMEOUT_MS = 45_000;
+const LEADER_WRITE_LOCK_NOTICE = "A squad member currently has exclusive write access to the worktree. Do not edit files or run mutating commands. Answer in conversation only.";
+
+function isMutatingPermissionAction(action: string): boolean {
+  const normalized = action.trim().toLowerCase();
+  return ! ["read", "grep", "glob", "list", "webfetch", "websearch", "search"].includes(normalized);
+}
 const RUNTIME_SWITCH_INSTRUCTIONS = "Continue this task after switching Agent runtimes.";
 
 function runtimeIdLabel(runtimeId: string): string {

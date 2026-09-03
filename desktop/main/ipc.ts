@@ -37,6 +37,9 @@ import {
   type UpdateAgentInput,
   type UpdateAgentContinuityInput,
   type UpdateTaskAccessModeInput,
+  type CreateSquadInput,
+  type UpdateSquadInput,
+  type RosterOwner,
   type VerifyImpactedClaimInput,
   type VerifyProjectClaimInput,
   type ListProjectFileTreeInput,
@@ -242,6 +245,38 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     assertString(agentId, "agentId");
     return agentService.setDefaultAgent(agentId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.listSquads, async (event) => {
+    assertTrustedSender(event);
+    return agentService.listSquads();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.createSquad, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return agentService.createSquad(assertCreateSquadInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateSquad, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return agentService.updateSquad(assertUpdateSquadInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.archiveSquad, async (event, squadId: unknown) => {
+    assertTrustedSender(event);
+    assertString(squadId, "squadId");
+    return agentService.archiveSquad(squadId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.setDefaultOwner, async (event, owner: unknown) => {
+    assertTrustedSender(event);
+    return agentService.setDefaultOwner(assertRosterOwner(owner));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.listTaskAssignments, async (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    assertString(taskId, "taskId");
+    return runService.listTaskAssignments(taskId);
   });
 
   ipcMain.handle(DESKTOP_IPC.listAgentContinuity, async (event, agentId: unknown) => {
@@ -680,6 +715,7 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
     throw new Error("checkCommand must be a string when provided.");
   }
   if (input.ownerAgentId !== undefined) assertString(input.ownerAgentId, "ownerAgentId");
+  const owner = input.owner === undefined ? undefined : assertRosterOwner(input.owner);
   const placement = assertTaskPlacement(input.placement);
   return {
     repoId: input.repoId,
@@ -688,7 +724,50 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
     ...(input.runtimeTarget === undefined ? {} : { runtimeTarget: assertRuntimeTarget(input.runtimeTarget) }),
     accessMode: assertTaskAccessMode(input.accessMode),
     ...(typeof input.ownerAgentId === "string" ? { ownerAgentId: input.ownerAgentId } : {}),
+    ...(owner ? { owner } : {}),
     ...(placement ? { placement } : {}),
+  };
+}
+
+function assertRosterOwner(value: unknown): RosterOwner {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("owner must be an object.");
+  const input = value as Record<string, unknown>;
+  if (input.type !== "agent" && input.type !== "squad") throw new Error("owner type must be agent or squad.");
+  assertString(input.id, "owner.id");
+  return { type: input.type, id: input.id };
+}
+
+function assertCreateSquadInput(value: unknown): CreateSquadInput {
+  return assertSquadFields(value, false) as CreateSquadInput;
+}
+
+function assertUpdateSquadInput(value: unknown): UpdateSquadInput {
+  return assertSquadFields(value, true) as UpdateSquadInput;
+}
+
+function assertSquadFields(value: unknown, updating: boolean): CreateSquadInput & { id?: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Squad input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  const allowed = new Set([...(updating ? ["id"] : []), "name", "description", "icon", "color", "leaderAgentId", "memberAgentIds"]);
+  const unknown = Object.keys(input).find((key) => !allowed.has(key));
+  if (unknown) throw new Error(`Unknown Squad field: ${unknown}`);
+  if (updating) assertString(input.id, "id");
+  for (const field of ["name", "description", "icon", "color", "leaderAgentId"] as const) {
+    if (typeof input[field] !== "string") throw new Error(`${field} must be a string.`);
+  }
+  if (!Array.isArray(input.memberAgentIds) || input.memberAgentIds.some((id) => typeof id !== "string" || !id.trim())) {
+    throw new Error("memberAgentIds must be a list of Agent ids.");
+  }
+  return {
+    ...(updating ? { id: String(input.id) } : {}),
+    name: input.name as string,
+    description: input.description as string,
+    icon: input.icon as string,
+    color: input.color as string,
+    leaderAgentId: input.leaderAgentId as string,
+    memberAgentIds: input.memberAgentIds as string[],
   };
 }
 

@@ -110,6 +110,15 @@ test("task placement is validated in main", () => {
   assert.match(ipcSource, /const placement = assertTaskPlacement\(input\.placement\)/);
 });
 
+test("Squad roster writes use explicit validated IPC", () => {
+  assert.match(ipcSource, /return agentService\.createSquad\(assertCreateSquadInput\(input\)\)/);
+  assert.match(ipcSource, /return agentService\.updateSquad\(assertUpdateSquadInput\(input\)\)/);
+  assert.match(ipcSource, /return agentService\.archiveSquad\(squadId\)/);
+  assert.match(ipcSource, /return agentService\.setDefaultOwner\(assertRosterOwner\(owner\)\)/);
+  assert.match(ipcSource, /Unknown Squad field/);
+  assert.match(ipcSource, /owner type must be agent or squad/);
+});
+
 test("Agent roster writes use explicit validated IPC without renderer authority fields", () => {
   assert.match(ipcSource, /return agentService\.createAgent\(assertCreateAgentInput\(input\)\)/);
   assert.match(ipcSource, /return agentService\.updateAgent\(assertUpdateAgentInput\(input\)\)/);

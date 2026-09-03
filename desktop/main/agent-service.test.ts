@@ -162,6 +162,38 @@ test("Agent continuity stays candidate-only until retained and is bounded in fut
   assert.equal((await service.prepareAgentRun({ taskId: task.id, agentId: GENERALIST_AGENT_ID, inventory: OPENCODE_INVENTORY })).snapshot.continuity.length, 0);
 });
 
+test("AgentService treats squads as first-class roster entries with a leader", async () => {
+  const store = makeStore();
+  const service = new AgentService(store, { now: () => new Date(NOW), idGenerator: () => "core" });
+  const created = await service.createSquad({
+    name: "Delivery",
+    description: "Leader plus reviewer",
+    icon: "sparkles",
+    color: "#27856F",
+    leaderAgentId: GENERALIST_AGENT_ID,
+    memberAgentIds: [GENERALIST_AGENT_ID, "agent_reviewer"],
+  });
+  assert.equal(created.id, "squad_core");
+  assert.equal(created.protocol, "leader_dispatch");
+  assert.equal(created.leaderAgentId, GENERALIST_AGENT_ID);
+  await service.setDefaultOwner({ type: "squad", id: created.id });
+  assert.deepEqual((await service.getPreferences()).defaultOwner, { type: "squad", id: created.id });
+  assert.equal((await service.getPreferences()).defaultAgentId, GENERALIST_AGENT_ID);
+
+  await assert.rejects(() => service.createSquad({
+    name: "Solo",
+    description: "",
+    icon: "sparkles",
+    color: "#123456",
+    leaderAgentId: GENERALIST_AGENT_ID,
+    memberAgentIds: [GENERALIST_AGENT_ID],
+  }), /at least two/i);
+
+  await service.archiveSquad(created.id);
+  assert.equal((await service.listSquads())[0]?.status, "archived");
+  assert.equal((await service.getPreferences()).defaultOwner.type, "agent");
+});
+
 function makeStore(): DesktopStateStore {
   return new DesktopStateStore({
     stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-agent-service-")),

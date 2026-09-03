@@ -54,6 +54,79 @@ test("AgentPromptBuilder deterministically separates Agent identity from reposit
   assert.doesNotMatch(side.prompt, /rename_task/);
 });
 
+test("AgentPromptBuilder adds a squad leader contract and isolated member assignment", () => {
+  const builder = new AgentPromptBuilder();
+  const task = fakeTask();
+  const briefing: TaskBriefing = {
+    taskId: task.id,
+    title: task.title,
+    worktreePath: task.worktreePath,
+    acceptedClaims: [],
+    taskOnlyCandidates: [],
+    prompt: "Accepted ctx claims:\n- product.boundary: Keep Context authoritative.",
+    createdAt: "2026-08-26T08:00:00.000Z",
+  };
+  const agent: AgentSnapshot = {
+    agentId: "agent_builder",
+    name: "Builder",
+    role: "builder",
+    instructions: "Implement the smallest complete change.",
+    outputContract: "Return changed files and checks.",
+    workspaceMode: "read_write",
+    accessCeiling: "auto",
+    continuity: [],
+    capturedAt: "2026-08-26T08:00:00.000Z",
+  };
+  const squad = {
+    squadId: "squad_core",
+    name: "Delivery",
+    leaderAgentId: "agent_builder",
+    protocol: "leader_dispatch" as const,
+    capturedAt: "2026-08-26T08:00:00.000Z",
+    members: [
+      { agentId: "agent_builder", name: "Builder", role: "builder" as const },
+      { agentId: "agent_reviewer", name: "Reviewer", role: "reviewer" as const },
+    ],
+  };
+  const leader = builder.build({ task, briefing, agent, squad });
+  assert.match(leader.system, /leader of squad Delivery/);
+  assert.match(leader.system, /assign_squad_member/);
+  assert.match(leader.prompt, /rename_task/);
+
+  const member = builder.build({
+    task,
+    briefing,
+    agent: { ...agent, agentId: "agent_reviewer", name: "Reviewer", role: "reviewer", workspaceMode: "read_only" },
+    lane: "member",
+    purpose: "review",
+    squad,
+    assignment: {
+      id: "assign_one",
+      taskId: task.id,
+      squadId: squad.squadId,
+      fromRunId: "run_leader",
+      toAgentId: "agent_reviewer",
+      memberRunId: "run_member",
+      goal: "Review the diff",
+      successCriteria: ["Cite evidence"],
+      inputFingerprint: "abc",
+      outputFingerprint: null,
+      resultSummary: null,
+      status: "running",
+      createdAt: "2026-08-26T08:00:00.000Z",
+      completedAt: null,
+    },
+  });
+  assert.match(member.system, /squad member assignment/);
+  assert.match(member.prompt, /Review the diff/);
+  assert.doesNotMatch(member.prompt, /rename_task/);
+
+  const side = builder.build({ task, briefing, agent, squad, lane: "side", purpose: "custom" });
+  assert.doesNotMatch(side.system, /leader of squad/);
+  assert.doesNotMatch(side.system, /assign_squad_member/);
+  assert.match(side.system, /advisory side chat/i);
+});
+
 function fakeTask(): TaskRecord {
   return {
     id: "task_prompt",

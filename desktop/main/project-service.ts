@@ -64,6 +64,8 @@ import {
 } from "./candidates.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { DesktopStateStore, type DesktopStateV4, type ProjectRecord } from "./desktop-state-store.js";
+import { assertSquadRunnable, snapshotSquad } from "./agent-service.js";
+import { isRosterOwner, type RosterOwner, type SquadSnapshot } from "../shared/ipc.js";
 import {
   bulkRemovableWorktrees,
   inspectProjectFileTree,
@@ -405,7 +407,16 @@ export class ProjectService {
 
     const title = input.title.trim();
     if (!title) throw new Error("Task title is required.");
-    const ownerAgentId = input.ownerAgentId ?? state.preferences.defaultAgentId;
+    const owner = resolveCreateTaskOwner(input.owner, input.ownerAgentId, state.preferences.defaultOwner, state.preferences.defaultAgentId);
+    let ownerAgentId: string;
+    let squadSnapshot: SquadSnapshot | null = null;
+    if (owner.type === "squad") {
+      const squad = assertSquadRunnable(state.agentSquads[owner.id], state.agents, owner.id);
+      ownerAgentId = squad.leaderAgentId;
+      squadSnapshot = snapshotSquad(squad, state.agents, this.isoNow());
+    } else {
+      ownerAgentId = owner.id;
+    }
     const ownerAgent = state.agents[ownerAgentId];
     if (!ownerAgent || ownerAgent.status !== "active") {
       throw new Error(`New tasks require an active Agent: ${ownerAgentId}`);
@@ -449,7 +460,9 @@ export class ProjectService {
         : { mode: "inherit", target: null },
       accessMode: input.accessMode ?? "ask",
       ownerAgentId,
+      owner,
       agentSnapshot: null,
+      squadSnapshot,
       status,
       ctxInit,
       branchName,
@@ -2443,6 +2456,21 @@ function contextClaimFromDraft(draft: ContextClaimDraft): ContextClaim {
     } : {}),
     ...(draft.tags.length > 0 ? { tags: draft.tags.map((tag) => tag.trim()).filter(Boolean) } : {}),
   };
+}
+
+function resolveCreateTaskOwner(
+  owner: RosterOwner | undefined,
+  ownerAgentId: string | undefined,
+  defaultOwner: RosterOwner | undefined,
+  defaultAgentId: string,
+): RosterOwner {
+  if (owner) {
+    if (!isRosterOwner(owner)) throw new Error("Task owner is invalid.");
+    return owner;
+  }
+  if (ownerAgentId) return { type: "agent", id: ownerAgentId };
+  if (defaultOwner && isRosterOwner(defaultOwner)) return defaultOwner;
+  return { type: "agent", id: defaultAgentId };
 }
 
 function hashFile(filePath: string): string {

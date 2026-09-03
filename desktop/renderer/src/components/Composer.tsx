@@ -3,12 +3,15 @@ import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "rea
 import { ArrowUp, Check, ChevronDown, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
+  AgentSquad,
   ImageAttachmentMetadata,
+  RosterOwner,
   RuntimeInventory,
   RuntimeModelCatalog,
   RuntimeTarget,
   TaskAccessMode,
 } from "../../../shared/ipc.js";
+import { rosterOwnersEqual } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
@@ -31,6 +34,9 @@ interface ComposerProps {
   agents: AgentDefinition[];
   agentId: string | null;
   agentDisabled?: boolean;
+  squads?: AgentSquad[];
+  owner?: RosterOwner | null;
+  onOwnerChange?(owner: RosterOwner): void;
   runtimeInventory: RuntimeInventory | null;
   runtimeTarget: RuntimeTarget;
   runtimeInherited?: boolean;
@@ -84,7 +90,19 @@ export function Composer(props: ComposerProps): ReactElement {
   useDismissibleDetails(accessMenuRef, agentMenuRef);
   const attachmentsDisabled = props.attachmentsDisabled === true || props.disabled === true;
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
-  const selectedAgent = props.agents.find((agent) => agent.id === props.agentId) ?? null;
+  const activeSquads = (props.squads ?? []).filter((squad) => squad.status === "active");
+  const selectedOwner = props.owner ?? (props.agentId ? { type: "agent" as const, id: props.agentId } : null);
+  const selectedSquad = selectedOwner?.type === "squad" ? activeSquads.find((squad) => squad.id === selectedOwner.id) ?? null : null;
+  const selectedAgent = selectedSquad
+    ? props.agents.find((agent) => agent.id === selectedSquad.leaderAgentId) ?? null
+    : props.agents.find((agent) => agent.id === selectedOwner?.id || agent.id === props.agentId) ?? null;
+  const selectedOwnerColor = selectedSquad?.color ?? selectedAgent?.color ?? "#5b6ee1";
+  const selectedOwnerName = selectedSquad?.name ?? selectedAgent?.name ?? "Choose Agent";
+  const chooseOwner = (owner: RosterOwner) => {
+    if (props.onOwnerChange) props.onOwnerChange(owner);
+    else if (owner.type === "agent") props.onAgentChange(owner.id);
+    agentMenuRef.current?.removeAttribute("open");
+  };
   const selectedModel = props.modelCatalog?.models.find((model) => `${model.providerId ?? ""}/${model.modelId}` === `${props.runtimeTarget.model?.providerId ?? ""}/${props.runtimeTarget.model?.modelId}`) ?? null;
   const resolvedRuntimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
   const runtimeLabel = props.runtimeInherited ? `Agent default · ${resolvedRuntimeLabel}` : resolvedRuntimeLabel;
@@ -274,26 +292,47 @@ export function Composer(props: ComposerProps): ReactElement {
             </details>
             <details className={`agent-picker${props.agentDisabled ? " is-disabled" : ""}`} ref={agentMenuRef}>
               <summary aria-label="Responsible Agent" onClick={(event) => { if (props.agentDisabled) event.preventDefault(); }}>
-                <span className="agent-picker-dot" style={{ background: selectedAgent?.color ?? "#5b6ee1" }} />
-                <span>{selectedAgent?.name ?? "Choose Agent"}</span>
+                <span className="agent-picker-dot" style={{ background: selectedOwnerColor }} />
+                <span>{selectedOwnerName}</span>
                 <ChevronDown size={14} />
               </summary>
-              <div className="agent-picker-menu" role="menu" aria-label="Choose the Agent for this new task">
+              <div className="agent-picker-menu" role="menu" aria-label="Choose the Agent or squad for this new task">
                 <div className="access-menu-heading">Responsible Agent</div>
                 {props.agents.filter((agent) => agent.status === "active").map((agent) => {
                   const AgentGlyph = agentGlyph(agent.icon);
+                  const selected = rosterOwnersEqual(selectedOwner, { type: "agent", id: agent.id });
                   return (
                   <button
-                    className={agent.id === props.agentId ? "is-selected" : ""}
+                    className={selected ? "is-selected" : ""}
                     key={agent.id}
                     type="button"
                     role="menuitemradio"
-                    aria-checked={agent.id === props.agentId}
-                    onClick={() => { props.onAgentChange(agent.id); agentMenuRef.current?.removeAttribute("open"); }}
+                    aria-checked={selected}
+                    onClick={() => chooseOwner({ type: "agent", id: agent.id })}
                   >
                     <i style={agentTileStyle(agent.color)}><AgentGlyph size={14} /></i>
                     <span><strong>{agent.name}</strong><small>{agent.description || agent.role}</small></span>
-                    {agent.id === props.agentId ? <Check size={17} /> : null}
+                    {selected ? <Check size={17} /> : null}
+                  </button>
+                  );
+                })}
+                {activeSquads.length > 0 ? <div className="access-menu-heading">Squads</div> : null}
+                {activeSquads.map((squad) => {
+                  const SquadGlyph = agentGlyph(squad.icon);
+                  const selected = rosterOwnersEqual(selectedOwner, { type: "squad", id: squad.id });
+                  const leader = props.agents.find((agent) => agent.id === squad.leaderAgentId);
+                  return (
+                  <button
+                    className={selected ? "is-selected" : ""}
+                    key={squad.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    onClick={() => chooseOwner({ type: "squad", id: squad.id })}
+                  >
+                    <i style={agentTileStyle(squad.color)}><SquadGlyph size={14} /></i>
+                    <span><strong>{squad.name}</strong><small>Leader {leader?.name ?? "unknown"} · {squad.memberAgentIds.length} members</small></span>
+                    {selected ? <Check size={17} /> : null}
                   </button>
                   );
                 })}

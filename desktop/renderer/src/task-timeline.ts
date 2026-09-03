@@ -285,7 +285,7 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
       message: payload.message,
       status: payload.status,
       ...(isImageAttachments(payload.attachments) ? { attachments: payload.attachments } : {}),
-      ...(payload.source === "initial" || payload.source === "followup" ? { source: payload.source } : {}),
+      ...(payload.source === "initial" || payload.source === "followup" || payload.source === "squad-assignment" ? { source: payload.source } : {}),
     };
   }
   if (record.kind === "permission" && isPermissionRequest(payload.request)) {

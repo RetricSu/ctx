@@ -28,6 +28,11 @@ import type {
   AgentRun,
   AgentEditableFields,
   AgentPreferences,
+  AgentSquad,
+  CreateSquadInput,
+  RosterOwner,
+  SquadAssignment,
+  UpdateSquadInput,
   CandidateRecord,
   DeliveryReview,
   HandoffArtifact,
@@ -61,6 +66,7 @@ import {
   isAgentRunInProgress,
   isInboxProject,
   taskOccupiesPrimaryCheckout,
+  taskRosterOwner,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
@@ -87,6 +93,7 @@ import {
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
+import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { sideChatUiState } from "./side-chat-state.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
@@ -212,13 +219,16 @@ export function App(): ReactElement {
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
+  const [squads, setSquads] = useState<AgentSquad[]>([]);
   const [agentPreferences, setAgentPreferences] = useState<AgentPreferences | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [selectedOwner, setSelectedOwner] = useState<RosterOwner | null>(null);
   const [agentManagerOpen, setAgentManagerOpen] = useState(false);
   const [agentRuns, setAgentRuns] = useState<AgentRun[]>([]);
   const [liveSessions, setLiveSessions] = useState<LiveAgentSession[]>([]);
   const liveSessionsRevisionRef = useRef(-1);
   const [taskHandoff, setTaskHandoff] = useState<HandoffArtifact | null>(null);
+  const [assignments, setAssignments] = useState<SquadAssignment[]>([]);
   const [handoffTransfer, setHandoffTransfer] = useState<HandoffTransfer | null>(null);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -245,6 +255,7 @@ export function App(): ReactElement {
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [taskTimeline, setTaskTimeline] = useState<TaskTimelineItem[]>([]);
   const [sideTimeline, setSideTimeline] = useState<TaskTimelineItem[]>([]);
+  const [memberTimeline, setMemberTimeline] = useState<TaskTimelineItem[]>([]);
   // Per-task side chat selection: runId when the drawer is open, null when the
   // user closed it. Keyed by task so switching chats and back restores the panel.
   const [sideChatByTask, setSideChatByTask] = useState<Record<string, string | null>>({});
@@ -275,6 +286,7 @@ export function App(): ReactElement {
   const timelineIdRef = useRef(0);
   const stickToBottomRef = useRef(false);
   const sideRunIdsRef = useRef(new Set<string>());
+  const memberRunIdsRef = useRef(new Set<string>());
   const hiddenSideChatLaunchTaskRef = useRef<string | null>(null);
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
@@ -426,10 +438,20 @@ export function App(): ReactElement {
   const activeProject = projects.find((project) => project.repoId === activeRepoId) ?? null;
   const inboxProject = projects.find((project) => isInboxProject(project)) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
-  const selectedDraftAgent = agents.find((agent) => agent.id === selectedAgentId && agent.status === "active")
-    ?? agents.find((agent) => agent.id === agentPreferences?.defaultAgentId && agent.status === "active")
-    ?? agents.find((agent) => agent.status === "active")
-    ?? null;
+  const draftOwner = selectedOwner
+    ?? agentPreferences?.defaultOwner
+    ?? (selectedAgentId ? { type: "agent" as const, id: selectedAgentId } : null)
+    ?? (agentPreferences ? { type: "agent" as const, id: agentPreferences.defaultAgentId } : null);
+  const selectedDraftSquad = draftOwner?.type === "squad"
+    ? squads.find((squad) => squad.id === draftOwner.id && squad.status === "active") ?? null
+    : null;
+  const selectedDraftAgent = selectedDraftSquad
+    ? agents.find((agent) => agent.id === selectedDraftSquad.leaderAgentId && agent.status === "active") ?? null
+    : agents.find((agent) => agent.id === draftOwner?.id && agent.status === "active")
+      ?? agents.find((agent) => agent.id === selectedAgentId && agent.status === "active")
+      ?? agents.find((agent) => agent.id === agentPreferences?.defaultAgentId && agent.status === "active")
+      ?? agents.find((agent) => agent.status === "active")
+      ?? null;
   const taskAgent = selectedTask ? agents.find((agent) => agent.id === selectedTask.ownerAgentId) ?? null : null;
   const currentAgent = taskAgent ?? selectedDraftAgent;
   const inheritedRuntimeTarget = selectedDraftAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
@@ -446,18 +468,20 @@ export function App(): ReactElement {
     && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
   const sideRuns = useMemo(() => agentRuns.filter((run) => run.lane === "side"), [agentRuns]);
+  const memberRuns = useMemo(() => agentRuns.filter((run) => run.lane === "member"), [agentRuns]);
   const sideRunIdKey = sideRuns.map((run) => run.id).join("\0");
   const sideRunIds = useMemo(() => new Set(sideRuns.map((run) => run.id)), [sideRunIdKey]);
+  const memberRunIds = useMemo(() => new Set(memberRuns.map((run) => run.id)), [memberRuns.map((run) => run.id).join("\0")]);
   const mainRunVersion = agentRuns
-    .filter((run) => run.lane !== "side")
+    .filter((run) => run.lane !== "side" && run.lane !== "member")
     .map((run) => `${run.id}:${run.updatedAt}`)
     .join("\0");
-  const mainRuns = useMemo(() => agentRuns.filter((run) => run.lane !== "side"), [mainRunVersion]);
+  const mainRuns = useMemo(() => agentRuns.filter((run) => run.lane !== "side" && run.lane !== "member"), [mainRunVersion]);
   const latestMainRun = mainRuns.at(-1) ?? null;
   const selectedTimeline = useMemo(() => selectedTask
     ? taskTimeline.filter((item) => item.taskId === selectedTask.id
-      && !(item.kind === "run" && item.event.runId != null && sideRunIds.has(item.event.runId)))
-    : [], [selectedTask, sideRunIds, taskTimeline]);
+      && !(item.kind === "run" && item.event.runId != null && (sideRunIds.has(item.event.runId) || memberRunIds.has(item.event.runId))))
+    : [], [selectedTask, sideRunIds, memberRunIds, taskTimeline]);
   const sideChatRun = useMemo(() => {
     if (!selectedTask) return null;
     const runId = sideChatByTask[selectedTask.id];
@@ -529,12 +553,12 @@ export function App(): ReactElement {
   const deliveryAccepting = selectedTaskBusyAction === "finish-task";
   const mainThreadBusyAction = selectedTaskBusyAction && SIDE_CHAT_BUSY_ACTIONS.has(selectedTaskBusyAction) ? null : selectedTaskBusyAction;
   const repliedPermissionIds = useMemo(() => new Set(
-    selectedTimeline
+    [...selectedTimeline, ...memberTimeline]
       .flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []),
-  ), [selectedTimeline]);
+  ), [selectedTimeline, memberTimeline]);
   const repliedQuestionIds = useMemo(() => new Set(
-    selectedTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []),
-  ), [selectedTimeline]);
+    [...selectedTimeline, ...memberTimeline].flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []),
+  ), [selectedTimeline, memberTimeline]);
 
   activeRepoRef.current = activeRepoId;
   composerValueRef.current = composerValue;
@@ -545,20 +569,28 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++workspaceRequestRef.current;
-    const [nextProjects, nextTasks, nextAgents, nextAgentPreferences] = await Promise.all([
+    const [nextProjects, nextTasks, nextAgents, nextSquads, nextAgentPreferences] = await Promise.all([
       api.listProjects(),
       api.listTasks(),
       api.listAgents(),
+      api.listSquads(),
       api.getAgentPreferences(),
     ]);
     if (requestId !== workspaceRequestRef.current) return;
     setProjects(nextProjects);
     setTasks(nextTasks);
     setAgents(nextAgents);
+    setSquads(nextSquads);
     setAgentPreferences(nextAgentPreferences);
     setSelectedAgentId((current) => current && nextAgents.some((agent) => agent.id === current && agent.status === "active")
       ? current
       : nextAgentPreferences.defaultAgentId);
+    setSelectedOwner((current) => {
+      const fallback = nextAgentPreferences.defaultOwner ?? { type: "agent" as const, id: nextAgentPreferences.defaultAgentId };
+      if (current?.type === "agent" && nextAgents.some((agent) => agent.id === current.id && agent.status === "active")) return current;
+      if (current?.type === "squad" && nextSquads.some((squad) => squad.id === current.id && squad.status === "active")) return current;
+      return fallback;
+    });
     setActiveRepoId((current) => {
       if (current && nextProjects.some((project) => project.repoId === current)) return current;
       const remembered = window.localStorage.getItem(LAST_PROJECT_KEY);
@@ -729,11 +761,12 @@ export function App(): ReactElement {
       window.localStorage.setItem(LAST_PROJECT_KEY, inboxProject.repoId);
     }
     setSelectedAgentId(agentPreferences?.defaultAgentId ?? null);
+    setSelectedOwner(agentPreferences?.defaultOwner ?? (agentPreferences ? { type: "agent", id: agentPreferences.defaultAgentId } : null));
     setSelectedTaskId(null);
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
     setNotice(null);
-  }, [agentPreferences?.defaultAgentId, inboxProject]);
+  }, [agentPreferences, inboxProject]);
 
   const startPrimaryTask = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
@@ -752,7 +785,10 @@ export function App(): ReactElement {
     try {
       const preferences = await api.setDefaultAgent(agentId);
       setAgentPreferences(preferences);
-      if (!selectedTaskId) setSelectedAgentId(agentId);
+      if (!selectedTaskId) {
+        setSelectedAgentId(agentId);
+        setSelectedOwner({ type: "agent", id: agentId });
+      }
       await refreshWorkspace();
     } catch (error) {
       setNotice(errorMessage(error));
@@ -767,6 +803,7 @@ export function App(): ReactElement {
     const created = await api.createAgent(input);
     await refreshWorkspace();
     setSelectedAgentId(created.id);
+    setSelectedOwner({ type: "agent", id: created.id });
   }, [refreshWorkspace]);
 
   const updateAgent = useCallback(async (input: AgentDefinition) => {
@@ -784,18 +821,63 @@ export function App(): ReactElement {
     await refreshWorkspace();
   }, [refreshWorkspace]);
 
+  const setDefaultOwner = useCallback(async (owner: RosterOwner) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setBusyAction("set-default-agent");
+    setNotice(null);
+    try {
+      const preferences = await api.setDefaultOwner(owner);
+      setAgentPreferences(preferences);
+      if (!selectedTaskId) {
+        setSelectedOwner(owner);
+        setSelectedAgentId(preferences.defaultAgentId);
+      }
+      await refreshWorkspace();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [refreshWorkspace, selectedTaskId]);
+
+  const createSquad = useCallback(async (input: CreateSquadInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    const created = await api.createSquad(input);
+    await refreshWorkspace();
+    setSelectedOwner({ type: "squad", id: created.id });
+    setSelectedAgentId(created.leaderAgentId);
+  }, [refreshWorkspace]);
+
+  const updateSquad = useCallback(async (input: UpdateSquadInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    await api.updateSquad(input);
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const archiveSquad = useCallback(async (squadId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    await api.archiveSquad(squadId);
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
   const loadTaskOrchestration = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++taskOrchestrationRequestRef.current;
     setTaskHandoff(null);
-    const [runs, handoff] = await Promise.all([
+    const [runs, handoff, nextAssignments] = await Promise.all([
       api.listTaskAgentRuns(taskId),
       api.getTaskHandoff(taskId),
+      api.listTaskAssignments(taskId),
     ]);
     if (requestId !== taskOrchestrationRequestRef.current) return;
     setAgentRuns(runs);
     setTaskHandoff(handoff);
+    setAssignments(nextAssignments);
   }, []);
 
   const openContext = useCallback(() => {
@@ -1144,6 +1226,7 @@ export function App(): ReactElement {
         ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
         accessMode: selectedAccessMode,
         ownerAgentId: selectedDraftAgent.id,
+        owner: draftOwner ?? { type: "agent", id: selectedDraftAgent.id },
         placement: pendingPrimaryTask ? "primary" : "isolated",
       });
       setPendingPrimaryTask(false);
@@ -1173,7 +1256,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, newTaskRuntimeOverride, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1797,7 +1880,9 @@ export function App(): ReactElement {
     setCandidates([]);
     setDeliveryReview(null);
     setAgentRuns([]);
+    setAssignments([]);
     setSideTimeline([]);
+    setMemberTimeline([]);
     setAgentPanelOpen(false);
     setFocusedAgentRunId(null);
     setContextPanelOpen(false);
@@ -1848,16 +1933,20 @@ export function App(): ReactElement {
     const runsToHydrate = agentRuns.filter((run) => run.taskId === selectedTask.id);
     if (runsToHydrate.length === 0) return;
     let cancelled = false;
-    const mainRuns = runsToHydrate.filter((run) => run.lane !== "side");
+    const mainRuns = runsToHydrate.filter((run) => run.lane !== "side" && run.lane !== "member");
     const sideHydrate = runsToHydrate.filter((run) => run.lane === "side");
+    const memberHydrate = runsToHydrate.filter((run) => run.lane === "member");
     for (const run of sideHydrate) sideRunIdsRef.current.add(run.id);
+    for (const run of memberHydrate) memberRunIdsRef.current.add(run.id);
     void Promise.all([
       Promise.all(mainRuns.map(async (run) => api.listRunEvents(run.id))),
       Promise.all(sideHydrate.map(async (run) => api.listRunEvents(run.id))),
-    ]).then(([mainEvents, sideEvents]) => {
+      Promise.all(memberHydrate.map(async (run) => api.listRunEvents(run.id))),
+    ]).then(([mainEvents, sideEvents, memberEvents]) => {
       if (cancelled) return;
       setTaskTimeline((current) => appendRunEventRecords(current, mainEvents.flat()));
       setSideTimeline((current) => appendRunEventRecords(current, sideEvents.flat()));
+      setMemberTimeline((current) => appendRunEventRecords(current, memberEvents.flat()));
     }).catch((error) => {
       if (!cancelled) setNotice(errorMessage(error));
     });
@@ -1894,9 +1983,11 @@ export function App(): ReactElement {
     if (!api) return;
     return api.onTaskEvent((event) => {
       if (event.lane === "side" && event.runId) sideRunIdsRef.current.add(event.runId);
+      if (event.lane === "member" && event.runId) memberRunIdsRef.current.add(event.runId);
       const isSideEvent = event.lane === "side" || Boolean(event.runId && sideRunIdsRef.current.has(event.runId));
+      const isMemberEvent = event.lane === "member" || Boolean(event.runId && memberRunIdsRef.current.has(event.runId));
       const append = () => {
-        const appendTo = isSideEvent ? setSideTimeline : setTaskTimeline;
+        const appendTo = isSideEvent ? setSideTimeline : isMemberEvent ? setMemberTimeline : setTaskTimeline;
         appendTo((current) => appendRunEvent(
           current,
           event,
@@ -1906,9 +1997,9 @@ export function App(): ReactElement {
       };
       // Side-chat streaming is advisory UI. Keep it at transition priority so
       // typing, closing, and sending remain responsive under a dense event flow.
-      if (isSideEvent) startTransition(append);
+      if (isSideEvent || isMemberEvent) startTransition(append);
       else append();
-      if (!isSideEvent && event.kind === "status") {
+      if (!isSideEvent && !isMemberEvent && event.kind === "status") {
         setTasks((current) => current.map((task) => {
           if (task.id !== event.taskId) return task;
           if ((task.status === "accepted" || task.status === "abandoned") && event.status !== "accepted" && event.status !== "abandoned") return task;
@@ -1982,6 +2073,7 @@ export function App(): ReactElement {
       }
       if (event.kind === "agent-run") {
         if (event.agentRun.lane === "side") sideRunIdsRef.current.add(event.agentRun.id);
+        if (event.agentRun.lane === "member") memberRunIdsRef.current.add(event.agentRun.id);
         if (event.taskId === selectedTaskId) {
           setAgentRuns((current) => upsertAgentRun(current, event.agentRun));
           if (event.agentRun.lane === "side"
@@ -1992,9 +2084,17 @@ export function App(): ReactElement {
         }
         // Side runs never own task status. Updating their local run record is
         // sufficient and avoids reloading every project, task, Agent, and flow.
-        if (event.agentRun.lane === "side") return;
+        if (event.agentRun.lane === "side" || event.agentRun.lane === "member") return;
       }
       if (event.kind === "handoff" && event.taskId === selectedTaskId) setTaskHandoff(event.handoff);
+      if (event.kind === "squad-assignment" && event.taskId === selectedTaskId) {
+        setAssignments((current) => {
+          const next = current.filter((item) => item.id !== event.assignment.id);
+          next.push(event.assignment);
+          return next.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+        });
+        return;
+      }
       void refreshWorkspace();
     });
   }, [refreshWorkspace, selectedTaskId, startingSideChat?.taskId]);
@@ -2147,6 +2247,8 @@ export function App(): ReactElement {
         runtime={runtime}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
+        squads={squads}
+        defaultOwner={agentPreferences?.defaultOwner ?? null}
         collapsed={sidebarCollapsed}
         onNewTask={startInboxTask}
         onOpenProject={() => void chooseProject()}
@@ -2160,6 +2262,7 @@ export function App(): ReactElement {
         onOpenContext={openContext}
         onInspectRuntime={() => void inspectRuntime()}
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
+        onSetDefaultOwner={(owner) => void setDefaultOwner(owner)}
         onManageAgents={() => setAgentManagerOpen(true)}
         usage={usageSnapshot}
         usageLoading={usageLoading}
@@ -2194,6 +2297,7 @@ export function App(): ReactElement {
               <AgentControlPanel
                 task={selectedTask}
                 agent={taskAgent}
+                squadName={selectedTask.squadSnapshot?.name ?? null}
                 agents={agents}
                 runs={agentRuns}
                 liveSessions={liveSessions}
@@ -2329,6 +2433,11 @@ export function App(): ReactElement {
               canStartTask={canStartTask}
               agentName={currentAgent?.name ?? "Agent"}
               agentRuns={mainRuns}
+              memberRuns={memberRuns}
+              memberTimeline={memberTimeline}
+              assignments={assignments}
+              liveSessions={liveSessions}
+              onStopMember={(runId) => void stopRun(runId)}
               onStartInterview={startMemoryInterview}
               onSkipQuestion={skipMemoryQuestion}
               onFinishInterview={finishMemoryInterview}
@@ -2472,6 +2581,16 @@ export function App(): ReactElement {
             agents={agents}
             agentId={currentAgent?.id ?? null}
             agentDisabled={Boolean(selectedTask) || selectedTaskBusy || memoryStage !== "idle"}
+            squads={squads}
+            owner={selectedTask ? taskRosterOwner(selectedTask) : draftOwner}
+            onOwnerChange={(owner) => {
+              setSelectedOwner(owner);
+              if (owner.type === "agent") setSelectedAgentId(owner.id);
+              else {
+                const squad = squads.find((item) => item.id === owner.id);
+                if (squad) setSelectedAgentId(squad.leaderAgentId);
+              }
+            }}
             runtimeInventory={runtime.inspection}
             runtimeTarget={effectiveRuntimeTarget}
             runtimeInherited={selectedTask ? selectedTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
@@ -2563,6 +2682,8 @@ export function App(): ReactElement {
         open={agentManagerOpen}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
+        squads={squads}
+        defaultOwner={agentPreferences?.defaultOwner ?? null}
         repoId={activeRepoId}
         runtimeInventory={runtime.inspection}
         onClose={() => setAgentManagerOpen(false)}
@@ -2570,6 +2691,10 @@ export function App(): ReactElement {
         onUpdate={updateAgent}
         onArchive={archiveAgent}
         onSetDefault={setDefaultAgent}
+        onCreateSquad={createSquad}
+        onUpdateSquad={updateSquad}
+        onArchiveSquad={archiveSquad}
+        onSetDefaultOwner={setDefaultOwner}
       />
 
       <dialog
@@ -2732,6 +2857,11 @@ const TaskThread = memo(function TaskThread(props: {
   canStartTask: boolean;
   agentName: string;
   agentRuns: AgentRun[];
+  memberRuns?: AgentRun[];
+  memberTimeline?: TaskTimelineItem[];
+  assignments?: SquadAssignment[];
+  liveSessions?: readonly LiveAgentSession[];
+  onStopMember?(runId: string): void;
   onStartInterview(): void;
   onSkipQuestion(): void;
   onFinishInterview(): void;
@@ -2937,6 +3067,31 @@ const TaskThread = memo(function TaskThread(props: {
 
 function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[] {
   const rendered: ReactElement[] = [];
+  const memberRuns = [...(props.memberRuns ?? [])].sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
+  let nextMember = 0;
+  const flushMembers = (before: string | null) => {
+    while (nextMember < memberRuns.length) {
+      const run = memberRuns[nextMember]!;
+      const started = run.startedAt ?? run.updatedAt;
+      if (before && started > before) break;
+      rendered.push(
+        <SquadMemberCard
+          key={run.id}
+          run={run}
+          goal={(props.assignments ?? []).find((item) => item.memberRunId === run.id)?.goal ?? null}
+          liveSessions={props.liveSessions ?? []}
+          timeline={(props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id)}
+          busyAction={props.busyAction}
+          repliedPermissionIds={props.repliedPermissionIds}
+          repliedQuestionIds={props.repliedQuestionIds}
+          onPermission={props.onPermission}
+          onQuestion={props.onQuestion}
+          onStop={() => props.onStopMember?.(run.id)}
+        />,
+      );
+      nextMember += 1;
+    }
+  };
   const lastSwitchNoticeId = [...props.timeline].reverse().find((item) => (
     item.kind === "run" && item.event.kind === "status" && isCompletedRuntimeSwitchStatus(item.event.message)
   ))?.id ?? null;
@@ -3003,7 +3158,18 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     );
   };
 
+  const insertDueMembers = (before: string | null) => {
+    const run = memberRuns[nextMember];
+    if (!run) return;
+    const started = run.startedAt ?? run.updatedAt;
+    if (before && started > before) return;
+    flushText();
+    flushTools();
+    flushMembers(before);
+  };
+
   for (const item of props.timeline) {
+    insertDueMembers(item.createdAt);
     if (item.kind === "local") {
       flushText();
       flushTools();
@@ -3089,6 +3255,15 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (event.kind === "followup") {
       // Queued follow-ups live above the composer (Codex-style strip) until they are
       // sent; discarded ones leave no trace in the thread at all.
+      if (event.source === "squad-assignment") {
+        if (event.status !== "sent") continue;
+        rendered.push(
+          <ThreadMessage role="system" runId={event.runId ?? null} key={item.id}>
+            <p className="squad-assignment-result">{event.message}</p>
+          </ThreadMessage>,
+        );
+        continue;
+      }
       if (event.source === "initial" || event.status !== "sent") continue;
       rendered.push(
         <div className="user-message-group" data-run-id={event.runId || undefined} key={item.id}>
@@ -3139,6 +3314,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   }
   flushText();
   flushTools();
+  insertDueMembers(null);
   return rendered;
 }
 
