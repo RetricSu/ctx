@@ -161,7 +161,9 @@ export function Sidebar(props: SidebarProps): ReactElement {
     <>
       <aside className={`sidebar${props.collapsed ? " is-collapsed" : ""}`} aria-label="Workspace navigation">
       <div className="sidebar-inner">
-        <div className="sidebar-titlebar" aria-hidden="true" />
+        <div className="sidebar-titlebar" aria-hidden="true">
+          <span className="sidebar-toggle-slot" />
+        </div>
 
         <div className="sidebar-brand-row">
           <div className="brand">

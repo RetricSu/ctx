@@ -69,11 +69,17 @@ test("sidebar toggle stays on one shell titlebar baseline across visibility stat
   assert.match(appSource, /className="icon-button sidebar-toggle global-sidebar-toggle"/);
   assert.match(appSource, /setSidebarCollapsed\(\(current\) => !current\)/);
   assert.match(appSource, /aria-expanded=\{!sidebarCollapsed\}/);
+  assert.match(appSource, /className="sidebar-toggle-slot"/);
   assert.doesNotMatch(sidebarSource, /PanelLeft/);
-  assert.match(appStyles, /\.desktop-shell \{[^}]*--titlebar-height: 42px;/);
+  assert.match(sidebarSource, /className="sidebar-toggle-slot"/);
+  assert.match(appStyles, /\.desktop-shell \{[^}]*--titlebar-height: 42px;[^}]*--sidebar-toggle-slot-width: 112px;/);
   assert.match(appStyles, /\.sidebar-titlebar \{[^}]*height: var\(--titlebar-height\);[^}]*flex: 0 0 var\(--titlebar-height\);/);
   assert.match(appStyles, /\.main-titlebar \{[^}]*height: var\(--titlebar-height\);[^}]*flex: 0 0 var\(--titlebar-height\);/);
   assert.match(appStyles, /\.global-sidebar-toggle \{[^}]*position: absolute;[^}]*top: calc\(\(var\(--titlebar-height\) - 28px\) \/ 2\);/);
+  assert.match(appStyles, /\.sidebar-titlebar > \.sidebar-toggle-slot,\s*\.main-titlebar > \.sidebar-toggle-slot \{[^}]*width: var\(--sidebar-toggle-slot-width\);[^}]*-webkit-app-region: no-drag;/);
+  assert.match(appStyles, /\.desktop-shell:not\(\.sidebar-hidden\) \.main-titlebar > \.sidebar-toggle-slot \{[^}]*width: 0;/);
+  assert.match(appStyles, /\.sidebar\.is-collapsed \.sidebar-titlebar \{[^}]*-webkit-app-region: no-drag;/);
+  assert.doesNotMatch(appStyles, /\.main-titlebar > span:first-child/);
   assert.match(appStyles, /\.sidebar-brand-row \{[^}]*height: 32px;[^}]*flex: 0 0 32px;/);
   assert.match(appStyles, /\.sidebar-scroll \{[^}]*padding: 4px 8px 24px;/);
 });

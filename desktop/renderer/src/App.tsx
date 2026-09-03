@@ -1949,6 +1949,7 @@ export function App(): ReactElement {
 
       <main className="main-surface">
         <header className="main-titlebar">
+          <span className="sidebar-toggle-slot" aria-hidden="true" />
           {selectedTask ? (
             <TaskTitleMenu
               key={selectedTask.id}
