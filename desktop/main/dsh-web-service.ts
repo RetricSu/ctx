@@ -639,13 +639,21 @@ export class DshWebService implements AgentRuntimeService {
       }
       case "tool/result": {
         const message = isRecord(data.message) ? data.message : {};
-        const callId = typeof message.callId === "string" ? message.callId : undefined;
+        const source = isRecord(message.source) ? message.source : {};
+        const resultBlock = Array.isArray(message.content)
+          ? message.content.find((block) => isRecord(block) && block.type === "tool-result")
+          : undefined;
+        const callId = typeof source.callId === "string"
+          ? source.callId
+          : isRecord(resultBlock) && typeof resultBlock.toolCallId === "string"
+            ? resultBlock.toolCallId
+            : undefined;
         const tool = (callId && this.toolNameByCallId.get(callId)) || "tool";
         this.emit({
           kind: "tool",
           sessionId,
           tool,
-          status: isRecord(data.error) ? "error" : "completed",
+          status: isRecord(data.error) || (isRecord(resultBlock) && resultBlock.isError === true) ? "error" : "completed",
           ...(callId ? { callId } : {}),
         });
         return;
