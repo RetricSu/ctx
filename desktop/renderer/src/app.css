@@ -1911,10 +1911,8 @@ button.project-row {
   box-shadow: 0 18px 48px rgba(20, 24, 32, 0.14);
 }
 
-.agent-control-playbook > span,
 .agent-control-section-title,
-.agent-control-target-picker,
-.agent-control-playbook-copy {
+.agent-control-target-picker {
   display: grid;
   min-width: 0;
 }
@@ -1923,25 +1921,9 @@ button.project-row {
   gap: 2px;
 }
 
-.agent-control-playbook small,
 .agent-control-section > header small {
   color: var(--text-muted);
   font-size: 10px;
-}
-
-.workflow-status {
-  border-radius: 999px;
-  padding: 4px 8px;
-  background: var(--surface-subtle);
-  color: var(--text-muted);
-  font-size: 10px;
-  text-transform: capitalize;
-}
-
-.workflow-status.is-needs_attention,
-.workflow-status.is-waiting_human {
-  background: var(--warning-soft);
-  color: var(--warning);
 }
 
 .agent-control-section {
@@ -1991,8 +1973,7 @@ button.project-row {
   gap: 4px;
 }
 
-.agent-control-target-picker > small,
-.agent-control-playbook-copy > small {
+.agent-control-target-picker > small {
   color: var(--text-muted);
   font-size: 10px;
 }
@@ -2012,8 +1993,7 @@ button.project-row {
   pointer-events: none;
 }
 
-.agent-control-target-picker select,
-.agent-control-playbook select {
+.agent-control-target-picker select {
   min-width: 0;
   width: 100%;
   border: 1px solid var(--border-strong);
@@ -2436,37 +2416,6 @@ button.project-row {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.agent-control-playbook {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 12px;
-}
-
-.agent-control-playbook .button-secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  align-self: center;
-  min-height: 30px;
-  padding: 5px 9px;
-  font-size: 12px;
-}
-
-.agent-control-playbook-copy {
-  gap: 3px;
-}
-
-.agent-control-playbook strong {
-  overflow: hidden;
-  font-size: 12px;
-  font-weight: 560;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .agent-control-empty {
@@ -5663,21 +5612,6 @@ button.home-warning:hover {
 .continuity-entry > span, .continuity-entry > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .continuity-entry textarea { width: 100%; border: 1px solid var(--border-strong); border-radius: 8px; padding: 7px; font: inherit; }
 .continuity-entry.is-dismissed { opacity: .55; }
-.workflow-manager { width: min(1040px, calc(100vw - 48px)); }
-.workflow-editor { overflow: auto; }
-.workflow-step-list { display: grid; gap: 8px; }
-.workflow-step-editor { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(130px, .7fr); align-items: center; gap: 8px; border: 1px solid var(--border-subtle); border-radius: 10px; padding: 10px; background: var(--surface-subtle); }
-.workflow-step-editor textarea, .workflow-step-editor .workflow-step-controls { grid-column: 1 / -1; }
-.workflow-step-controls { display: flex; align-items: center; gap: 5px; }
-.workflow-step-controls > span { flex: 1; color: var(--text-muted); font-size: 10px; text-transform: uppercase; }
-.workflow-step-controls button { border: 0; padding: 3px; background: transparent; color: var(--text-muted); }
-.workflow-stages { display: flex; gap: 7px; overflow-x: auto; margin: 0; padding: 0 0 4px; list-style: none; }
-.workflow-stages li { display: flex; min-width: 132px; flex: 0 0 auto; align-items: center; gap: 6px; }
-.workflow-stages li > i { display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; border-radius: 50%; background: var(--surface-subtle); }
-.workflow-stages li > span { display: grid; }
-.workflow-stages small { color: var(--text-muted); font-size: 9px; }
-.workflow-stages .is-completed > i { color: var(--success); }
-.workflow-stages .is-stale > i, .workflow-stages .is-failed > i, .workflow-stages .is-needs_attention > i { color: var(--warning); }
 .agent-run-tabs { display: flex; gap: 2px; overflow-x: auto; padding-bottom: 2px; }
 .agent-run-tabs button { display: flex; min-width: 148px; align-items: center; gap: 7px; border: 0; border-radius: var(--radius-sm); padding: 6px 7px; background: transparent; text-align: left; cursor: pointer; transition: background var(--duration-fast) var(--ease-out); }
 .agent-run-tabs button:hover { background: var(--surface-subtle); }
@@ -5784,9 +5718,6 @@ button.home-warning:hover {
   border-color: rgba(190, 62, 55, 0.42);
   background: rgba(190, 62, 55, 0.14);
 }
-.workflow-gate { border-radius: 10px; padding: 12px; background: var(--warning-soft); }
-.workflow-gate > div { display: flex; flex-wrap: wrap; gap: 8px; }
-
 .workspace-body {
   position: relative;
   display: flex;

@@ -1042,40 +1042,6 @@ test("sending a side chat summary to a resumed main session persists the user me
   assert.equal(events.some((event) => event.kind === "text" && event.payload.text === "Initial main response."), false);
 });
 
-test("built-in protected workflow advances Builder, Reviewer, checks, QA, then waits for explicit delivery acceptance", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Protected workflow", checkCommand: "" });
-  const builder = new FakeOpenCodeRun();
-  const reviewer = new FakeOpenCodeRun();
-  const qa = new FakeOpenCodeRun();
-  const services = [builder, reviewer, qa];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
-  const workflow = (await runService.listWorkflows()).find((item) => item.id === "workflow_protected_delivery")!;
-
-  const started = await runService.startWorkflow({ taskId: task.id, workflowId: workflow.id });
-  assert.equal(builder.starts[0]?.mode, "implementation");
-  builder.emit({ kind: "idle", sessionId: "session-run" });
-  await waitForCondition(() => reviewer.prompts.length === 1);
-  assert.equal(reviewer.starts[0]?.mode, "review");
-  reviewer.emit({ kind: "idle", sessionId: "session-run" });
-  await waitForCondition(() => qa.prompts.length === 1);
-  assert.equal(qa.starts[0]?.mode, "test");
-  qa.emit({ kind: "idle", sessionId: "session-run" });
-  await waitForCondition(async () => (await runService.getTaskWorkflowRun(task.id))?.status === "waiting_human");
-
-  const waiting = await runService.getTaskWorkflowRun(task.id);
-  const gate = waiting?.definitionSnapshot.steps[waiting.currentStepIndex];
-  assert.equal(gate?.kind, "human_gate");
-  assert.equal(gate && "action" in gate ? gate.action : null, "accept_delivery");
-  assert.notEqual((await projectService.getTask(task.id)).status, "accepted");
-  const completed = await runService.respondWorkflowGate({ workflowRunId: started.id, stepId: gate!.id, decision: "approve" });
-  assert.equal(completed.status, "completed");
-  assert.equal((await projectService.getTask(task.id)).status, "accepted");
-});
-
 class AbortableProjectService {
   reviewStarted = false;
   reviewAborted = false;

@@ -4,7 +4,6 @@ import {
   ArrowRightLeft,
   Ban,
   Bot,
-  Check,
   ChevronRight,
   CircleCheck,
   CircleDashed,
@@ -36,8 +35,6 @@ import type {
   RuntimeInventory,
   RuntimeTarget,
   TaskRecord,
-  WorkflowDefinition,
-  WorkflowRun,
 } from "../../../shared/ipc.js";
 import { hasLiveRun, hasLiveSideSession, isAgentRunInProgress } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
@@ -48,8 +45,6 @@ interface AgentControlPanelProps {
   task: TaskRecord;
   agent: AgentDefinition | null;
   agents: AgentDefinition[];
-  workflows: WorkflowDefinition[];
-  workflow: WorkflowRun | null;
   runs: AgentRun[];
   liveSessions: readonly LiveAgentSession[];
   deliveryReview: DeliveryReview | null;
@@ -67,8 +62,6 @@ interface AgentControlPanelProps {
   onOpenSideChat(runId: string): void;
   onOpenRun(runId: string): void;
   onSelectLinkedTask(taskId: string): void;
-  onStartWorkflow(workflowId: string): void;
-  onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
   onAbandon(): void;
@@ -94,9 +87,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
     reasoningEffort: null,
   });
   const actionCatalog = useRuntimeModelCatalog(props.task.repoId, actionRuntimeTarget);
-  const activeWorkflows = props.workflows.filter((workflow) => workflow.status === "active");
-  const [actionWorkflowId, setActionWorkflowId] = useState(activeWorkflows[0]?.id ?? "");
-  const activeWorkflow = activeWorkflows.find((workflow) => workflow.id === actionWorkflowId) ?? activeWorkflows[0] ?? null;
   const actionAgent = availableAgents.find((agent) => agent.id === actionAgentId) ?? availableAgents[0] ?? null;
   const ownerName = props.agent?.name ?? "The current Agent";
   const sideRuns = props.runs.filter((run) => run.lane === "side");
@@ -108,9 +98,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   useEffect(() => {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(defaultSideAgent?.id ?? "");
   }, [actionAgentId, availableAgents, defaultSideAgent]);
-  useEffect(() => {
-    if (!activeWorkflows.some((workflow) => workflow.id === actionWorkflowId)) setActionWorkflowId(activeWorkflows[0]?.id ?? "");
-  }, [actionWorkflowId, activeWorkflows]);
   useEffect(() => {
     if (!mainInactive) setActionForm(null);
   }, [mainInactive]);
@@ -273,19 +260,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                 ) : null}
               </>
             ) : <p className="agent-control-empty">No other active Agent is available.</p>}
-            {!props.workflow && activeWorkflow ? (
-              <div className="agent-control-playbook">
-                <span className="agent-control-playbook-copy">
-                  <small>Playbook</small>
-                  {activeWorkflows.length > 1 ? (
-                    <select aria-label="Playbook" value={activeWorkflow.id} onChange={(event) => setActionWorkflowId(event.target.value)}>
-                      {activeWorkflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
-                    </select>
-                  ) : <strong>{activeWorkflow.name}</strong>}
-                </span>
-                <button className="button-secondary" type="button" aria-label={`Run ${activeWorkflow.name} playbook`} disabled={props.busy} onClick={() => props.onStartWorkflow(activeWorkflow.id)}>Run</button>
-              </div>
-            ) : null}
           </section>
         ) : null}
 
@@ -306,17 +280,14 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
 
         <RunHistory
           open={props.open}
-          workflow={props.workflow}
           runs={props.runs.filter((run) => run.lane !== "side")}
           liveSessions={props.liveSessions}
           reviewEndAt={props.deliveryReview?.createdAt ?? null}
           busy={props.busy}
-          deliveryAccepting={props.deliveryAccepting}
           focusedRunId={props.focusedRunId}
           terminalTask={["accepted", "abandoned"].includes(props.task.status)}
           canAcceptDelivery={props.task.status === "delivery_review"}
           {...(props.runInsights ? { runInsights: props.runInsights } : {})}
-          onGate={props.onGate}
           onRetry={props.onRetry}
           onStop={props.onStop}
           onOpenRun={props.onOpenRun}
@@ -650,17 +621,14 @@ function formatCheckTimeout(timeoutMs: number): string {
 
 function RunHistory(props: {
   open: boolean;
-  workflow: WorkflowRun | null;
   runs: AgentRun[];
   liveSessions: readonly LiveAgentSession[];
   reviewEndAt: string | null;
   busy: boolean;
-  deliveryAccepting: boolean;
   focusedRunId: string | null;
   terminalTask: boolean;
   canAcceptDelivery: boolean;
   runInsights?: Record<string, AgentRunConversationInsight>;
-  onGate(decision: "approve" | "reject" | "retry", targetStepId?: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
   onOpenRun(runId: string): void;
@@ -715,16 +683,14 @@ function RunHistory(props: {
     };
   }, [props.open, props.runInsights, runKey, liveRunIds.join(",")]);
 
-  const gate = props.workflow?.definitionSnapshot.steps[props.workflow.currentStepIndex];
-  const retryTarget = props.workflow?.definitionSnapshot.steps.find((step) => step.kind === "agent" && step.purpose === "implement");
   const selectedRunIsLive = selectedRun ? liveRunIds.includes(selectedRun.id) : false;
-  const heading = runSectionHeading(props.runs.length, selectedRun, selectedRunIsLive, props.workflow !== null);
+  const heading = runSectionHeading(props.runs.length, selectedRun, selectedRunIsLive);
   const selectedInsight = selectedRun ? insights[selectedRun.id] ?? null : null;
   const selectedPresentation = selectedRun ? runStatusPresentation(selectedRun.status) : null;
   const SelectedStatusIcon = selectedPresentation?.Icon;
   const selectedDuration = selectedRun ? runDurationText(selectedRun, props.reviewEndAt, now) : null;
 
-  if (!props.workflow && props.runs.length === 0) return null;
+  if (props.runs.length === 0) return null;
 
   return (
     <section className="agent-control-section run-history">
@@ -732,17 +698,7 @@ function RunHistory(props: {
         <span className="agent-control-section-title">
           <strong><History size={13} /> {heading}</strong>
         </span>
-        {props.workflow ? <span className={`workflow-status is-${props.workflow.status}`}>{props.workflow.status.replaceAll("_", " ")}</span> : null}
       </header>
-      {props.workflow ? (
-        <ol className="workflow-stages">
-          {props.workflow.definitionSnapshot.steps.map((step, index) => {
-            const run = [...props.runs].reverse().find((candidate) => candidate.workflowRunId === props.workflow?.id && candidate.stepId === step.id);
-            const state = run?.status ?? (index < props.workflow!.currentStepIndex ? "completed" : index === props.workflow!.currentStepIndex ? props.workflow!.status : "pending");
-            return <li key={step.id} className={`is-${state}`}><i>{state === "completed" ? <Check size={12} /> : state === "needs_attention" || state === "failed" || state === "stale" ? <ShieldAlert size={12} /> : <Clock3 size={12} />}</i><span><strong>{step.label}</strong><small>{run ? `${run.agent.name} · ${run.status}` : step.kind.replace("_", " ")}</small></span></li>;
-          })}
-        </ol>
-      ) : null}
       {props.runs.length > 1 ? (
         <div className="agent-run-tabs">
           {props.runs.map((run) => {
@@ -775,7 +731,7 @@ function RunHistory(props: {
             <div><dt>Access</dt><dd className="run-access-value">{selectedRun.effectiveAccessMode.replaceAll("_", " ")}</dd></div>
           </dl>
           {selectedRun.issue ? <p className="agent-form-issue">{selectedRun.issue}</p> : null}
-          {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <p className="run-failure-guidance">{failedRunGuidance(selectedRun.issue, props.canAcceptDelivery)}</p> : null}
+          {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <p className="run-failure-guidance">{failedRunGuidance(selectedRun.issue, props.canAcceptDelivery)}</p> : null}
           <div className="run-inspector-actions">
             <button className="button-secondary run-open-conversation" type="button" onClick={() => props.onOpenRun(selectedRun.id)}><MessagesSquare size={14} />View in conversation</button>
             <button
@@ -787,13 +743,10 @@ function RunHistory(props: {
             >
               <FolderOpen size={14} />Open conversation data
             </button>
-            {!props.terminalTask && (isParkedRunStatus(selectedRun.status) || (props.workflow?.status === "needs_attention" && selectedRun.status === "completed")) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
+            {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
             {!props.terminalTask && selectedRunIsLive ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this run and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
           </div>
         </div>
-      ) : null}
-      {props.workflow?.status === "waiting_human" && gate?.kind === "human_gate" ? (
-        <div className="workflow-gate"><strong>{gate.label}</strong><p>{props.workflow.issue}</p><div><button className="button-primary" type="button" disabled={props.busy} onClick={() => props.onGate("approve")}>{gate.action === "accept_delivery" ? (props.deliveryAccepting ? "Accepting delivery…" : "Accept delivery") : "Approve gate"}</button>{retryTarget ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onGate("retry", retryTarget.id)}>Return to {retryTarget.label}</button> : null}<button className="button-quiet" type="button" disabled={props.busy} onClick={() => props.onGate("reject")}>Needs attention</button></div></div>
       ) : null}
     </section>
   );
@@ -803,9 +756,7 @@ function runSectionHeading(
   runCount: number,
   selectedRun: AgentRun | null,
   selectedRunIsLive: boolean,
-  hasWorkflow: boolean,
 ): string {
-  if (hasWorkflow) return runCount > 0 ? `Playbook runs (${runCount})` : "Playbook runs";
   if (selectedRunIsLive && selectedRun) return "Current run";
   if (runCount > 1) return `Runs (${runCount})`;
   if (selectedRun && isParkedRunStatus(selectedRun.status)) return "Run needs attention";

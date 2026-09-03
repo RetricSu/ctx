@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Activity, Bell, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Network, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Activity, Bell, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -39,7 +39,6 @@ interface SidebarProps {
   onInspectRuntime(): void;
   onSetDefaultAgent(agentId: string): void;
   onManageAgents(): void;
-  onManageWorkflows(): void;
   usage: UsageSnapshot | null;
   usageLoading: boolean;
   experimentalUsageEnabled: boolean;
@@ -414,11 +413,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       <small>{runtimeSummary}</small>
                     </span>
                   </span>
-                  <ChevronRight size={15} aria-hidden="true" />
-                </button>
-                <button className="agent-dock-tool" type="button" aria-label="Manage playbooks" onClick={() => { closeAgentDock(); props.onManageWorkflows(); }}>
-                  <Network size={15} />
-                  <span className="agent-dock-tool-copy"><strong>Playbooks</strong><small>Protected workflows</small></span>
                   <ChevronRight size={15} aria-hidden="true" />
                 </button>
               </div>

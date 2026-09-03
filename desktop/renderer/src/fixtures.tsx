@@ -245,8 +245,6 @@ function DeliveryPanel(props: {
       task={makeTask(props.status)}
       agent={generalist}
       agents={[generalist, reviewer]}
-      workflows={[]}
-      workflow={null}
       runs={props.runs ?? [defaultRun]}
       liveSessions={props.liveSessions ?? []}
       deliveryReview={props.review ?? null}
@@ -264,8 +262,6 @@ function DeliveryPanel(props: {
       onOpenSideChat={noop}
       onOpenRun={noop}
       onSelectLinkedTask={noop}
-      onStartWorkflow={noop}
-      onGate={noop}
       onRetry={noop}
       onStop={noop}
       onAbandon={noop}
@@ -501,7 +497,6 @@ function AgentDockFixture(props: {
         onInspectRuntime={noop}
         onSetDefaultAgent={noop}
         onManageAgents={noop}
-        onManageWorkflows={noop}
         usage={null}
         usageLoading={false}
         experimentalUsageEnabled={false}
