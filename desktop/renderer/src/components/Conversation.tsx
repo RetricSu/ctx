@@ -13,6 +13,7 @@ import {
   FileWarning,
   Globe2,
   LoaderCircle,
+  MessageCircleQuestion,
   MessageSquareQuote,
   Search,
   ShieldCheck,
@@ -961,7 +962,7 @@ export function QuestionPrompt(props: {
   return (
     <div className="inline-card question-prompt">
       <div className="inline-card-heading">
-        <TriangleAlert size={18} />
+        <MessageCircleQuestion size={18} />
         <div><strong>Agent has a question</strong><small>Answer to continue the task</small></div>
       </div>
       <div className="question-fields">
@@ -982,8 +983,11 @@ export function QuestionPrompt(props: {
                       onClick={() => toggleOption(question.id, option.label, question.multiple === true)}
                       disabled={props.busy}
                     >
-                      <strong>{option.label}</strong>
-                      {option.description ? <small>{option.description}</small> : null}
+                      <span className="question-option-text">
+                        <strong>{option.label}</strong>
+                        {option.description ? <small>{option.description}</small> : null}
+                      </span>
+                      {selected.includes(option.label) ? <Check size={14} /> : null}
                     </button>
                   ))}
                 </div>

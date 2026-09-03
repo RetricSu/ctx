@@ -2953,7 +2953,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     }
     if (event.kind === "question" && !props.repliedQuestionIds.has(event.request.requestId)) {
       rendered.push(
-        <ThreadMessage role="system" icon="warning" runId={event.runId ?? null} key={`question-${event.request.requestId}`}>
+        <ThreadMessage role="system" runId={event.runId ?? null} key={`question-${event.request.requestId}`}>
           <QuestionPrompt
             request={event.request}
             busy={props.busyAction === event.request.requestId}
