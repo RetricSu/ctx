@@ -11,6 +11,7 @@ import type {
   AgentSnapshot,
   CheckResult,
   DeliveryReview,
+  HandoffProgressPhase,
   RuntimeInventory,
   RuntimeTarget,
   SavedProject,
@@ -20,6 +21,8 @@ import type {
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
 import type { QueuedFollowupPreview } from "./components/Composer.js";
+import { HandoffProgress } from "./components/Conversation.js";
+import type { HandoffProgressState } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
@@ -251,6 +254,7 @@ function DeliveryPanel(props: {
       liveDeliveryCheck={props.live ?? null}
       busy={false}
       deliveryAccepting={false}
+      handoffProgress={null}
       canResolveDelivery={true}
       runtimeInventory={null}
       open={true}
@@ -273,6 +277,17 @@ function DeliveryPanel(props: {
       onSendDeliveryFeedback={noop}
     />
   );
+}
+
+function HandoffProgressPanel(props: { phase: HandoffProgressPhase; message: string }): ReactElement {
+  const progress: HandoffProgressState = {
+    taskId: "task-fixture",
+    phase: props.phase,
+    message: props.message,
+    startedAt: Date.now() - 18_000,
+    ...(props.phase === "failed" ? { previousPhase: "copying" as const } : {}),
+  };
+  return <HandoffProgress progress={progress} onOpenControls={noop} />;
 }
 
 const reviewerSnapshot: AgentSnapshot = {
@@ -691,6 +706,17 @@ const catalog: FixtureSection[] = [
         note: "rows under run history",
         render: () => <SideChatHistoryFixture />,
       },
+    ],
+  },
+  {
+    id: "handoff",
+    title: "Handoff transfer",
+    component: "HandoffProgress",
+    files: ["Conversation.tsx", "App.tsx", "run-service.ts"],
+    fixtures: [
+      { id: "capturing", title: "Capturing", note: "stage and elapsed time", render: () => <HandoffProgressPanel phase="capturing" message="Checking the current worktree snapshot…" /> },
+      { id: "failed", title: "Failed", note: "safe recovery message", render: () => <HandoffProgressPanel phase="failed" message="Handoff stopped: the worktree changed during capture." /> },
+      { id: "completed", title: "Completed", note: "ready for successor task", render: () => <HandoffProgressPanel phase="completed" message="Handoff ready. Opening the new task…" /> },
     ],
   },
   {

@@ -72,6 +72,12 @@ function waitingTaskLabel(status: TaskRecord["status"]): string {
   return status;
 }
 
+function taskHandoffLabel(task: TaskRecord): string | null {
+  if (task.handedOffFromTaskId) return "Handoff in";
+  if (task.handedOffToTaskId) return "Handoff out";
+  return null;
+}
+
 /** Live inbox of work that still needs a human. The bell badge is unseen-only and clears when the panel opens. */
 function buildReminders(props: SidebarProps): ReminderItem[] {
   const reminders: ReminderItem[] = [];
@@ -301,9 +307,11 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           className={`task-link${props.selectedTaskId === task.id ? " is-selected" : ""}`}
                           key={task.id}
                           type="button"
+                          aria-label={`${task.title}${taskHandoffLabel(task) ? `, ${taskHandoffLabel(task)}` : ""}`}
                           onClick={() => props.onSelectTask(task)}
                         >
                           <span title={task.title}>{task.title}</span>
+                          {taskHandoffLabel(task) ? <small className="task-link-handoff">{taskHandoffLabel(task)}</small> : null}
                           <i className={`task-state state-${task.status}`} aria-hidden="true" />
                         </button>
                       ))}

@@ -755,6 +755,10 @@ test("handoff opens a new task chat, carries worktree changes, and keeps the sou
   const successor = new FakeOpenCodeRun();
   const services = [builder, successor];
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const handoffPhases: string[] = [];
+  runService.subscribeWorkflow((event) => {
+    if (event.kind === "handoff-progress") handoffPhases.push(event.phase);
+  });
 
   await runService.runTask(task.id);
   builder.emit({ kind: "idle", sessionId: "session-run" });
@@ -787,6 +791,46 @@ test("handoff opens a new task chat, carries worktree changes, and keeps the sou
   assert.match(handoff?.summaryDocument ?? "", /Decided to keep the cache layered\./);
   assert.match(successor.prompts[0]?.prompt ?? "", /Decided to keep the cache layered\./);
   assert.match(successor.prompts[0]?.prompt ?? "", /Continue from the captured diff\./);
+  assert.deepEqual(handoffPhases, ["preparing", "summarizing", "capturing", "copying", "starting", "completed"]);
+  await runService.stopTask(created.id);
+});
+
+test("handoff falls back to the structured snapshot when the brief prompt hangs", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Hanging handoff", checkCommand: "" });
+  const builder = new FakeOpenCodeRun();
+  builder.promptHook = async (_sessionId, prompt) => {
+    if (/handing this task off/i.test(prompt)) await new Promise<void>(() => undefined);
+  };
+  const successor = new FakeOpenCodeRun();
+  const services = [builder, successor];
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => services.shift()!),
+    undefined,
+    undefined,
+    undefined,
+    { handoffSummaryTimeoutMs: 20 },
+  );
+
+  await runService.runTask(task.id);
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  const handoffPromise = runService.createHandoffTask({
+    taskId: task.id,
+    agentId: "agent_builder",
+    note: "Continue without the discussion brief.",
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null },
+  });
+  const created = await handoffPromise;
+
+  const state = await projectService.getStateStore().read();
+  const handoff = Object.values(state.handoffs).find((item) => item.taskId === created.id);
+  assert.equal(handoff?.summaryDocument, null);
+  assert.match(successor.prompts[0]?.prompt ?? "", /Continue without the discussion brief\./);
   await runService.stopTask(created.id);
 });
 

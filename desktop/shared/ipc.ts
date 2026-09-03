@@ -730,6 +730,8 @@ export interface CreateHandoffTaskInput {
   runtimeTarget: RuntimeTarget;
 }
 
+export type HandoffProgressPhase = "preparing" | "summarizing" | "capturing" | "copying" | "starting" | "completed" | "failed";
+
 export interface RunEventRecord {
   id: string;
   /** Stable task-wide order. Missing only on records written by older app versions. */
@@ -743,7 +745,8 @@ export interface RunEventRecord {
 
 export type WorkflowEvent =
   | { kind: "agent-run"; taskId: string; agentRun: AgentRun }
-  | { kind: "handoff"; taskId: string; handoff: HandoffArtifact };
+  | { kind: "handoff"; taskId: string; handoff: HandoffArtifact }
+  | { kind: "handoff-progress"; taskId: string; phase: HandoffProgressPhase; message: string };
 
 export interface CtxInitPreviewFile {
   path: string;

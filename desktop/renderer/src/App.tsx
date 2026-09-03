@@ -72,6 +72,8 @@ import {
   AnalysisMessage,
   CandidateCard,
   friendlyErrorMessage,
+  HandoffProgress,
+  type HandoffProgressState,
   isTransportFailure,
   HandoffSummary,
   isAnalysisMessage,
@@ -161,6 +163,8 @@ interface SideChatTransfer {
   phase: SideChatTransferPhase;
 }
 
+type HandoffTransfer = HandoffProgressState;
+
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
 const EXPERIMENTAL_USAGE_KEY = "ctx-desktop:usage-experimental";
 const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
@@ -215,6 +219,7 @@ export function App(): ReactElement {
   const [liveSessions, setLiveSessions] = useState<LiveAgentSession[]>([]);
   const liveSessionsRevisionRef = useRef(-1);
   const [taskHandoff, setTaskHandoff] = useState<HandoffArtifact | null>(null);
+  const [handoffTransfer, setHandoffTransfer] = useState<HandoffTransfer | null>(null);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [pendingPrimaryTask, setPendingPrimaryTask] = useState(false);
@@ -266,6 +271,7 @@ export function App(): ReactElement {
   const memoryRequestRef = useRef(0);
   const usageRequestRef = useRef(0);
   const workspaceRequestRef = useRef(0);
+  const taskOrchestrationRequestRef = useRef(0);
   const timelineIdRef = useRef(0);
   const stickToBottomRef = useRef(false);
   const sideRunIdsRef = useRef(new Set<string>());
@@ -781,10 +787,13 @@ export function App(): ReactElement {
   const loadTaskOrchestration = useCallback(async (taskId: string) => {
     const api = window.ctxDesktop;
     if (!api) return;
+    const requestId = ++taskOrchestrationRequestRef.current;
+    setTaskHandoff(null);
     const [runs, handoff] = await Promise.all([
       api.listTaskAgentRuns(taskId),
       api.getTaskHandoff(taskId),
     ]);
+    if (requestId !== taskOrchestrationRequestRef.current) return;
     setAgentRuns(runs);
     setTaskHandoff(handoff);
   }, []);
@@ -1454,6 +1463,12 @@ export function App(): ReactElement {
     const taskId = selectedTask.id;
     beginTaskAction(taskId, "handoff-task");
     setNotice(null);
+    setHandoffTransfer({
+      taskId,
+      phase: "preparing",
+      message: "Preparing the handoff…",
+      startedAt: Date.now(),
+    });
     try {
       const created = await api.createHandoffTask({
         taskId,
@@ -1461,10 +1476,33 @@ export function App(): ReactElement {
         note,
         runtimeTarget,
       });
-      await refreshWorkspace();
+      let refreshError: unknown = null;
+      try {
+        await refreshWorkspace();
+      } catch (error) {
+        refreshError = error;
+      }
+      setTasks((current) => current.some((task) => task.id === created.id)
+        ? current.map((task) => task.id === created.id ? created : task)
+        : [...current, created]);
+      setHandoffTransfer(null);
       setSelectedTaskId(created.id);
+      if (refreshError) setNotice("Handoff created, but the task list could not refresh. Reopen the project to see the new task.");
     } catch (error) {
-      setNotice(errorMessage(error));
+      const message = errorMessage(error);
+      setHandoffTransfer((current) => ({
+        taskId,
+        phase: "failed",
+        message: current?.taskId === taskId ? message : `Handoff stopped: ${message}`,
+        startedAt: current?.taskId === taskId ? current.startedAt : Date.now(),
+        ...(current?.taskId === taskId
+          ? { previousPhase: current.phase !== "failed" && current.phase !== "completed" ? current.phase : current.previousPhase }
+          : {}),
+      }));
+      // A failure can happen after the successor task was created. Refreshing
+      // here makes that partial result visible so the user will not blindly
+      // start a duplicate handoff.
+      await refreshWorkspace().catch(() => undefined);
     } finally {
       endTaskAction(taskId, "handoff-task");
     }
@@ -1925,6 +1963,18 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     return api.onWorkflowEvent((event) => {
+      if (event.kind === "handoff-progress") {
+        setHandoffTransfer((current) => {
+          if (current?.taskId !== event.taskId) return current;
+          return {
+            ...current,
+            phase: event.phase,
+            message: event.message,
+            ...(event.phase === "failed" && current.phase !== "failed" ? { previousPhase: current.phase } : {}),
+          };
+        });
+        return;
+      }
       if (event.kind === "agent-run") {
         if (event.agentRun.lane === "side") sideRunIdsRef.current.add(event.agentRun.id);
         if (event.taskId === selectedTaskId) {
@@ -1984,7 +2034,7 @@ export function App(): ReactElement {
     }
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     if (distanceFromBottom < 180) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }));
-  }, [selectedTimeline.length, selectedTimelineTail, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview, sideChatTransfer?.phase]);
+  }, [selectedTimeline.length, selectedTimelineTail, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview, sideChatTransfer?.phase, handoffTransfer?.phase]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -2146,6 +2196,7 @@ export function App(): ReactElement {
                 liveDeliveryCheck={liveDeliveryChecks[selectedTask.id] ?? null}
                 busy={selectedTaskBusy}
                 deliveryAccepting={deliveryAccepting}
+                handoffProgress={handoffTransfer?.taskId === selectedTask.id ? handoffTransfer : null}
                 canResolveDelivery={canResolveDelivery}
                 runtimeInventory={runtime.inspection}
                 open={agentPanelOpen}
@@ -2259,6 +2310,7 @@ export function App(): ReactElement {
               timeline={selectedTimeline}
               optimisticInitialAttachments={optimisticInitial?.taskId === selectedTask.id ? optimisticInitial.attachments : EMPTY_IMAGE_ATTACHMENTS}
               sideChatTransfer={sideChatTransfer?.taskId === selectedTask.id ? sideChatTransfer : null}
+              handoffTransfer={handoffTransfer?.taskId === selectedTask.id ? handoffTransfer : null}
               handoff={taskHandoff}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
@@ -2291,6 +2343,7 @@ export function App(): ReactElement {
               projectKickoff
               timeline={[]}
               sideChatTransfer={null}
+              handoffTransfer={null}
               handoff={null}
               sourceInventory={sourceInventory}
               memoryInterview={memoryInterview}
@@ -2659,6 +2712,7 @@ const TaskThread = memo(function TaskThread(props: {
   timeline: TaskTimelineItem[];
   optimisticInitialAttachments?: ImageAttachmentMetadata[];
   sideChatTransfer: SideChatTransfer | null;
+  handoffTransfer: HandoffTransfer | null;
   handoff: HandoffArtifact | null;
   sourceInventory: SourceInventory | null;
   memoryInterview: MemoryInterview | null;
@@ -2849,6 +2903,8 @@ const TaskThread = memo(function TaskThread(props: {
       ) : null}
 
       {renderTimeline(props)}
+
+      {props.handoffTransfer ? <HandoffProgress progress={props.handoffTransfer} onOpenControls={props.onOpenAgentDetails} /> : null}
 
       {props.sideChatTransfer ? (
         <RuntimeSwitchNotice

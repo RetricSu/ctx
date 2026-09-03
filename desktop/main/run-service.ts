@@ -81,12 +81,17 @@ interface HandoffSummaryRequest {
   baseline: number;
   timer: ReturnType<typeof setTimeout>;
   resolve: (text: string | null) => void;
+  timedOut: boolean;
 }
 
 interface QueuedFollowup {
   id: string;
   message: string;
   attachments: ImageAttachmentInput[];
+}
+
+export interface TaskRunServiceOptions {
+  handoffSummaryTimeoutMs?: number;
 }
 
 export class TaskRunService {
@@ -100,6 +105,7 @@ export class TaskRunService {
   private readonly promptBuilder = new AgentPromptBuilder();
   private readonly workflowService: WorkflowService;
   private readonly eventStore: RunEventStore;
+  private readonly handoffSummaryTimeoutMs: number;
 
   constructor(
     private readonly projectService: ProjectService,
@@ -107,11 +113,13 @@ export class TaskRunService {
     agentService?: AgentService,
     workflowService?: WorkflowService,
     eventStore?: RunEventStore,
+    options: TaskRunServiceOptions = {},
   ) {
     const store = projectService.getStateStore();
     this.agentService = agentService ?? new AgentService(store);
     this.workflowService = workflowService ?? new WorkflowService(store);
     this.eventStore = eventStore ?? new RunEventStore({ stateRoot: store.stateRoot });
+    this.handoffSummaryTimeoutMs = options.handoffSummaryTimeoutMs ?? HANDOFF_SUMMARY_TIMEOUT_MS;
   }
 
   subscribe(listener: (event: TaskRunEvent) => void): () => void {
@@ -424,49 +432,60 @@ export class TaskRunService {
   }
 
   async createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord> {
-    const source = await this.projectService.getTask(input.taskId);
-    if (["accepted", "abandoned"].includes(source.status)) throw new Error(`Task is ${source.status}.`);
-    const active = this.activeRun(source.id);
-    let summaryDocument: string | null = null;
-    if (active) {
-      if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before handing off.");
-      summaryDocument = await this.requestHandoffSummary(active, input.note);
-      await this.completeAndReleaseActive(active, []);
-    }
-    const snapshot = await this.projectService.captureDeliverySnapshot(input.taskId);
-    if (!snapshot.snapshotStable) throw new Error("The worktree changed during handoff capture. Try again.");
-    const inventory = await this.runtimeFactory.inspectAll();
-    const newTask = await this.projectService.createTask({
-      repoId: source.repoId,
-      title: `${source.title} (handoff)`,
-      checkCommand: source.checkCommand,
-      runtimeTarget: input.runtimeTarget,
-      accessMode: source.accessMode ?? "ask",
-      ownerAgentId: input.agentId,
-    });
+    this.workflowService.emitHandoffProgress(input.taskId, "preparing", "Preparing the handoff…");
     try {
-      await this.projectService.carryWorktreeChanges(source.id, newTask.worktreePath);
+      const source = await this.projectService.getTask(input.taskId);
+      if (["accepted", "abandoned"].includes(source.status)) throw new Error(`Task is ${source.status}.`);
+      const active = this.activeRun(source.id);
+      let summaryDocument: string | null = null;
+      if (active) {
+        if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before handing off.");
+        this.workflowService.emitHandoffProgress(input.taskId, "summarizing", "Capturing the previous discussion…");
+        summaryDocument = await this.requestHandoffSummary(active, input.note);
+        await this.completeAndReleaseActive(active, []);
+      }
+      this.workflowService.emitHandoffProgress(input.taskId, "capturing", "Checking the current worktree snapshot…");
+      const snapshot = await this.projectService.captureDeliverySnapshot(input.taskId);
+      if (!snapshot.snapshotStable) throw new Error("The worktree changed during handoff capture. Try again.");
+      const inventory = await this.runtimeFactory.inspectAll();
+      const newTask = await this.projectService.createTask({
+        repoId: source.repoId,
+        title: `${source.title} (handoff)`,
+        checkCommand: source.checkCommand,
+        runtimeTarget: input.runtimeTarget,
+        accessMode: source.accessMode ?? "ask",
+        ownerAgentId: input.agentId,
+      });
+      this.workflowService.emitHandoffProgress(input.taskId, "copying", "Carrying changes into the new task…");
+      try {
+        await this.projectService.carryWorktreeChanges(source.id, newTask.worktreePath);
+      } catch (error) {
+        throw new Error(`Handoff could not carry the worktree changes: ${errorMessage(error)}`);
+      }
+      const sourceRun = (await this.workflowService.listTaskAgentRuns(source.id)).at(-1) ?? null;
+      const note = input.note.trim();
+      const handoff = await this.workflowService.saveHandoff(
+        await this.handoffDraft(newTask, sourceRun, input.agentId, snapshot, note, summaryDocument),
+      );
+      await this.projectService.linkHandoffTasks(source.id, newTask.id);
+      const prepared = await this.agentService.prepareTaskRun(newTask.id, inventory);
+      const fingerprint = await this.projectService.getWorktreeFingerprint(newTask.id);
+      const run = await this.workflowService.createAgentRun({
+        taskId: newTask.id,
+        purpose: "implement",
+        prepared,
+        inputFingerprint: fingerprint,
+        inputArtifactIds: [handoff.id],
+      });
+      this.workflowService.emitHandoffProgress(input.taskId, "starting", "Starting the next Agent with the handoff…");
+      const instructions = note || "Take over this task from the structured handoff. The worktree already carries the prior changes; continue from them and complete the task.";
+      await this.executeAgentRun(run, prepared, instructions, handoff, null);
+      this.workflowService.emitHandoffProgress(input.taskId, "completed", "Handoff ready. Opening the new task…");
+      return this.projectService.getTask(newTask.id);
     } catch (error) {
-      throw new Error(`Handoff could not carry the worktree changes: ${errorMessage(error)}`);
+      this.workflowService.emitHandoffProgress(input.taskId, "failed", `Handoff stopped: ${errorMessage(error)}`);
+      throw error;
     }
-    const sourceRun = (await this.workflowService.listTaskAgentRuns(source.id)).at(-1) ?? null;
-    const note = input.note.trim();
-    const handoff = await this.workflowService.saveHandoff(
-      await this.handoffDraft(newTask, sourceRun, input.agentId, snapshot, note, summaryDocument),
-    );
-    await this.projectService.linkHandoffTasks(source.id, newTask.id);
-    const prepared = await this.agentService.prepareTaskRun(newTask.id, inventory);
-    const fingerprint = await this.projectService.getWorktreeFingerprint(newTask.id);
-    const run = await this.workflowService.createAgentRun({
-      taskId: newTask.id,
-      purpose: "implement",
-      prepared,
-      inputFingerprint: fingerprint,
-      inputArtifactIds: [handoff.id],
-    });
-    const instructions = note || "Take over this task from the structured handoff. The worktree already carries the prior changes; continue from them and complete the task.";
-    await this.executeAgentRun(run, prepared, instructions, handoff, null);
-    return this.projectService.getTask(newTask.id);
   }
 
   async retryAgentRun(runId: string): Promise<AgentRun> {
@@ -1337,11 +1356,13 @@ export class TaskRunService {
     const summary = new Promise<string | null>((resolve) => {
       const timer = setTimeout(() => {
         if (active.handoffSummary !== request) return;
+        request.timedOut = true;
         active.handoffSummary = null;
+        active.sessionIdle = true;
         const partial = active.outputText.slice(baseline).trim();
         resolve(partial ? partial.slice(-20_000) : null);
-      }, HANDOFF_SUMMARY_TIMEOUT_MS);
-      request = { baseline, timer, resolve };
+      }, this.handoffSummaryTimeoutMs);
+      request = { baseline, timer, resolve, timedOut: false };
       active.handoffSummary = request;
     });
     active.sessionIdle = false;
@@ -1353,9 +1374,14 @@ export class TaskRunService {
       message: "Summarizing the discussion into a handoff brief for the next Agent.",
     });
     try {
-      try {
-        await active.service.prompt(active.sessionId, prompt, undefined, active.target.model ?? undefined);
-      } catch {
+      const promptResult = active.service.prompt(active.sessionId, prompt, undefined, active.target.model ?? undefined)
+        .then(() => "prompt-complete" as const)
+        .catch(() => "prompt-failed" as const);
+      const outcome = await Promise.race([
+        promptResult,
+        summary.then((text) => ({ kind: "summary" as const, text })),
+      ]);
+      if (outcome === "prompt-failed") {
         clearTimeout(request.timer);
         if (active.handoffSummary === request) active.handoffSummary = null;
         active.sessionIdle = true;
@@ -1366,6 +1392,17 @@ export class TaskRunService {
           message: "Could not capture a handoff brief; continuing with the structured snapshot only.",
         }).catch(() => undefined);
         return null;
+      }
+      if (typeof outcome === "object") {
+        if (request.timedOut) {
+          await this.recordAndEmit(active, {
+            taskId: active.taskId,
+            kind: "status",
+            status: "delivery_review",
+            message: "The discussion brief took too long; continuing with the structured snapshot.",
+          }).catch(() => undefined);
+        }
+        return outcome.text;
       }
       return await summary;
     } finally {
@@ -1966,7 +2003,7 @@ class ResumeConversationFailedError extends Error {
   }
 }
 
-const HANDOFF_SUMMARY_TIMEOUT_MS = 5 * 60_000;
+const HANDOFF_SUMMARY_TIMEOUT_MS = 45_000;
 const RUNTIME_SWITCH_INSTRUCTIONS = "Continue this task after switching Agent runtimes.";
 
 function runtimeIdLabel(runtimeId: string): string {
