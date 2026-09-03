@@ -204,7 +204,7 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /side-chat-summary/);
   assert.match(appSource, /event\.lane === "side"/);
   assert.match(appSource, /run\.lane === "side"/);
-  assert.match(appSource, /if \(!isSideEvent && event\.kind === "status"\)/);
+  assert.match(appSource, /if \(!isSideEvent && !isMemberEvent && event\.kind === "status"\)/);
   assert.match(appSource, /if \(!isSideEvent && event\.kind === "permission"\)/);
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive/);
   assert.match(appSource, /hasLiveSideSession\(liveSessions, selectedTask\.id\)/);
@@ -239,8 +239,8 @@ test("side chat launch and transfer keep the main conversation responsive", () =
   assert.match(appSource, /<SideChatLaunchingDrawer/);
   assert.match(appSource, /await yieldForPaint\(\);[\s\S]*?api\.startSideChat/);
   assert.match(appSource, /setSideChatByTask\(\(current\) => \(\{ \.\.\.current, \[taskId\]: null \}\)\);[\s\S]*?api\.finishSideChat/);
-  assert.match(appSource, /if \(isSideEvent\) startTransition\(append\)/);
-  assert.match(appSource, /if \(event\.agentRun\.lane === "side"\) return/);
+  assert.match(appSource, /if \(isSideEvent \|\| isMemberEvent\) startTransition\(append\)/);
+  assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member"\) return/);
   assert.match(appSource, /const TaskThread = memo\(/);
   assert.match(appStyles, /\.workspace-body \{[^}]*display: flex;/);
   assert.match(appStyles, /\.side-chat-drawer \{[^}]*position: relative;[^}]*flex: 0 0 clamp\(340px, 30vw, 460px\);/);

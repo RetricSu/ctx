@@ -92,6 +92,7 @@ import {
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
+import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { sideChatUiState } from "./side-chat-state.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
@@ -252,6 +253,7 @@ export function App(): ReactElement {
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [taskTimeline, setTaskTimeline] = useState<TaskTimelineItem[]>([]);
   const [sideTimeline, setSideTimeline] = useState<TaskTimelineItem[]>([]);
+  const [memberTimeline, setMemberTimeline] = useState<TaskTimelineItem[]>([]);
   // Per-task side chat selection: runId when the drawer is open, null when the
   // user closed it. Keyed by task so switching chats and back restores the panel.
   const [sideChatByTask, setSideChatByTask] = useState<Record<string, string | null>>({});
@@ -282,6 +284,7 @@ export function App(): ReactElement {
   const timelineIdRef = useRef(0);
   const stickToBottomRef = useRef(false);
   const sideRunIdsRef = useRef(new Set<string>());
+  const memberRunIdsRef = useRef(new Set<string>());
   const hiddenSideChatLaunchTaskRef = useRef<string | null>(null);
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
@@ -463,18 +466,20 @@ export function App(): ReactElement {
     && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
   const sideRuns = useMemo(() => agentRuns.filter((run) => run.lane === "side"), [agentRuns]);
+  const memberRuns = useMemo(() => agentRuns.filter((run) => run.lane === "member"), [agentRuns]);
   const sideRunIdKey = sideRuns.map((run) => run.id).join("\0");
   const sideRunIds = useMemo(() => new Set(sideRuns.map((run) => run.id)), [sideRunIdKey]);
+  const memberRunIds = useMemo(() => new Set(memberRuns.map((run) => run.id)), [memberRuns.map((run) => run.id).join("\0")]);
   const mainRunVersion = agentRuns
-    .filter((run) => run.lane !== "side")
+    .filter((run) => run.lane !== "side" && run.lane !== "member")
     .map((run) => `${run.id}:${run.updatedAt}`)
     .join("\0");
-  const mainRuns = useMemo(() => agentRuns.filter((run) => run.lane !== "side"), [mainRunVersion]);
+  const mainRuns = useMemo(() => agentRuns.filter((run) => run.lane !== "side" && run.lane !== "member"), [mainRunVersion]);
   const latestMainRun = mainRuns.at(-1) ?? null;
   const selectedTimeline = useMemo(() => selectedTask
     ? taskTimeline.filter((item) => item.taskId === selectedTask.id
-      && !(item.kind === "run" && item.event.runId != null && sideRunIds.has(item.event.runId)))
-    : [], [selectedTask, sideRunIds, taskTimeline]);
+      && !(item.kind === "run" && item.event.runId != null && (sideRunIds.has(item.event.runId) || memberRunIds.has(item.event.runId))))
+    : [], [selectedTask, sideRunIds, memberRunIds, taskTimeline]);
   const sideChatRun = useMemo(() => {
     if (!selectedTask) return null;
     const runId = sideChatByTask[selectedTask.id];
@@ -546,12 +551,12 @@ export function App(): ReactElement {
   const deliveryAccepting = selectedTaskBusyAction === "finish-task";
   const mainThreadBusyAction = selectedTaskBusyAction && SIDE_CHAT_BUSY_ACTIONS.has(selectedTaskBusyAction) ? null : selectedTaskBusyAction;
   const repliedPermissionIds = useMemo(() => new Set(
-    selectedTimeline
+    [...selectedTimeline, ...memberTimeline]
       .flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []),
-  ), [selectedTimeline]);
+  ), [selectedTimeline, memberTimeline]);
   const repliedQuestionIds = useMemo(() => new Set(
-    selectedTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []),
-  ), [selectedTimeline]);
+    [...selectedTimeline, ...memberTimeline].flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []),
+  ), [selectedTimeline, memberTimeline]);
 
   activeRepoRef.current = activeRepoId;
   composerValueRef.current = composerValue;
@@ -1867,6 +1872,7 @@ export function App(): ReactElement {
     setDeliveryReview(null);
     setAgentRuns([]);
     setSideTimeline([]);
+    setMemberTimeline([]);
     setAgentPanelOpen(false);
     setFocusedAgentRunId(null);
     setContextPanelOpen(false);
@@ -1917,16 +1923,20 @@ export function App(): ReactElement {
     const runsToHydrate = agentRuns.filter((run) => run.taskId === selectedTask.id);
     if (runsToHydrate.length === 0) return;
     let cancelled = false;
-    const mainRuns = runsToHydrate.filter((run) => run.lane !== "side");
+    const mainRuns = runsToHydrate.filter((run) => run.lane !== "side" && run.lane !== "member");
     const sideHydrate = runsToHydrate.filter((run) => run.lane === "side");
+    const memberHydrate = runsToHydrate.filter((run) => run.lane === "member");
     for (const run of sideHydrate) sideRunIdsRef.current.add(run.id);
+    for (const run of memberHydrate) memberRunIdsRef.current.add(run.id);
     void Promise.all([
       Promise.all(mainRuns.map(async (run) => api.listRunEvents(run.id))),
       Promise.all(sideHydrate.map(async (run) => api.listRunEvents(run.id))),
-    ]).then(([mainEvents, sideEvents]) => {
+      Promise.all(memberHydrate.map(async (run) => api.listRunEvents(run.id))),
+    ]).then(([mainEvents, sideEvents, memberEvents]) => {
       if (cancelled) return;
       setTaskTimeline((current) => appendRunEventRecords(current, mainEvents.flat()));
       setSideTimeline((current) => appendRunEventRecords(current, sideEvents.flat()));
+      setMemberTimeline((current) => appendRunEventRecords(current, memberEvents.flat()));
     }).catch((error) => {
       if (!cancelled) setNotice(errorMessage(error));
     });
@@ -1963,9 +1973,11 @@ export function App(): ReactElement {
     if (!api) return;
     return api.onTaskEvent((event) => {
       if (event.lane === "side" && event.runId) sideRunIdsRef.current.add(event.runId);
+      if (event.lane === "member" && event.runId) memberRunIdsRef.current.add(event.runId);
       const isSideEvent = event.lane === "side" || Boolean(event.runId && sideRunIdsRef.current.has(event.runId));
+      const isMemberEvent = event.lane === "member" || Boolean(event.runId && memberRunIdsRef.current.has(event.runId));
       const append = () => {
-        const appendTo = isSideEvent ? setSideTimeline : setTaskTimeline;
+        const appendTo = isSideEvent ? setSideTimeline : isMemberEvent ? setMemberTimeline : setTaskTimeline;
         appendTo((current) => appendRunEvent(
           current,
           event,
@@ -1975,9 +1987,9 @@ export function App(): ReactElement {
       };
       // Side-chat streaming is advisory UI. Keep it at transition priority so
       // typing, closing, and sending remain responsive under a dense event flow.
-      if (isSideEvent) startTransition(append);
+      if (isSideEvent || isMemberEvent) startTransition(append);
       else append();
-      if (!isSideEvent && event.kind === "status") {
+      if (!isSideEvent && !isMemberEvent && event.kind === "status") {
         setTasks((current) => current.map((task) => {
           if (task.id !== event.taskId) return task;
           if ((task.status === "accepted" || task.status === "abandoned") && event.status !== "accepted" && event.status !== "abandoned") return task;
@@ -2051,6 +2063,7 @@ export function App(): ReactElement {
       }
       if (event.kind === "agent-run") {
         if (event.agentRun.lane === "side") sideRunIdsRef.current.add(event.agentRun.id);
+        if (event.agentRun.lane === "member") memberRunIdsRef.current.add(event.agentRun.id);
         if (event.taskId === selectedTaskId) {
           setAgentRuns((current) => upsertAgentRun(current, event.agentRun));
           if (event.agentRun.lane === "side"
@@ -2061,7 +2074,7 @@ export function App(): ReactElement {
         }
         // Side runs never own task status. Updating their local run record is
         // sufficient and avoids reloading every project, task, Agent, and flow.
-        if (event.agentRun.lane === "side") return;
+        if (event.agentRun.lane === "side" || event.agentRun.lane === "member") return;
       }
       if (event.kind === "handoff" && event.taskId === selectedTaskId) setTaskHandoff(event.handoff);
       void refreshWorkspace();
@@ -2401,6 +2414,10 @@ export function App(): ReactElement {
               canStartTask={canStartTask}
               agentName={currentAgent?.name ?? "Agent"}
               agentRuns={mainRuns}
+              memberRuns={memberRuns}
+              memberTimeline={memberTimeline}
+              liveSessions={liveSessions}
+              onStopMember={(runId) => void stopRun(runId)}
               onStartInterview={startMemoryInterview}
               onSkipQuestion={skipMemoryQuestion}
               onFinishInterview={finishMemoryInterview}
@@ -2820,6 +2837,10 @@ const TaskThread = memo(function TaskThread(props: {
   canStartTask: boolean;
   agentName: string;
   agentRuns: AgentRun[];
+  memberRuns?: AgentRun[];
+  memberTimeline?: TaskTimelineItem[];
+  liveSessions?: readonly LiveAgentSession[];
+  onStopMember?(runId: string): void;
   onStartInterview(): void;
   onSkipQuestion(): void;
   onFinishInterview(): void;
@@ -3025,6 +3046,30 @@ const TaskThread = memo(function TaskThread(props: {
 
 function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[] {
   const rendered: ReactElement[] = [];
+  const memberRuns = [...(props.memberRuns ?? [])].sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
+  let nextMember = 0;
+  const flushMembers = (before: string | null) => {
+    while (nextMember < memberRuns.length) {
+      const run = memberRuns[nextMember]!;
+      const started = run.startedAt ?? run.updatedAt;
+      if (before && started > before) break;
+      rendered.push(
+        <SquadMemberCard
+          key={run.id}
+          run={run}
+          liveSessions={props.liveSessions ?? []}
+          timeline={(props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id)}
+          busyAction={props.busyAction}
+          repliedPermissionIds={props.repliedPermissionIds}
+          repliedQuestionIds={props.repliedQuestionIds}
+          onPermission={props.onPermission}
+          onQuestion={props.onQuestion}
+          onStop={() => props.onStopMember?.(run.id)}
+        />,
+      );
+      nextMember += 1;
+    }
+  };
   const lastSwitchNoticeId = [...props.timeline].reverse().find((item) => (
     item.kind === "run" && item.event.kind === "status" && isCompletedRuntimeSwitchStatus(item.event.message)
   ))?.id ?? null;
@@ -3091,7 +3136,18 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     );
   };
 
+  const insertDueMembers = (before: string | null) => {
+    const run = memberRuns[nextMember];
+    if (!run) return;
+    const started = run.startedAt ?? run.updatedAt;
+    if (before && started > before) return;
+    flushText();
+    flushTools();
+    flushMembers(before);
+  };
+
   for (const item of props.timeline) {
+    insertDueMembers(item.createdAt);
     if (item.kind === "local") {
       flushText();
       flushTools();
@@ -3227,6 +3283,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   }
   flushText();
   flushTools();
+  insertDueMembers(null);
   return rendered;
 }
 

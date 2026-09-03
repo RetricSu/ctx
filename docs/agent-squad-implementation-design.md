@@ -1,6 +1,6 @@
 # Personal Agent Squad Implementation Design
 
-- Status: S0–S1 implemented; S2 (parallel members) not in this change; not accepted ctx context
+- Status: S0–S1 implemented; S2 parallel read-only members in one chat (accordion cards, serial writers) implemented; not accepted ctx context
 - Date: 2026-09-03
 - Depends on: [`agent-team-product-principles.md`](agent-team-product-principles.md),
   [`agent-team-implementation-design.md`](agent-team-implementation-design.md)
