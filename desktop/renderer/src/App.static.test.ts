@@ -231,6 +231,12 @@ test("side chat follow-ups appear immediately and can be queued while the Agent 
   assert.match(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-lg\);/);
   assert.match(sideChatDrawerSource, /Queued until this reply finishes|className="side-chat-queued"/);
   assert.match(sideChatStateSource, /status === "completed" \|\| \(canCompose && !working\)/);
+  assert.match(sideChatDrawerSource, /event\.kind === "followup" && event\.status !== "cancelled"/);
+  assert.doesNotMatch(sideChatDrawerSource, /event\.source !== "initial"/);
+});
+
+test("opening a side chat from history reloads that run's events", () => {
+  assert.match(appSource, /const openSideChat = useCallback\(\(runId: string\) => \{[\s\S]*?api\.listRunEvents\(runId\)/);
 });
 
 test("side chat launch and transfer keep the main conversation responsive", () => {
