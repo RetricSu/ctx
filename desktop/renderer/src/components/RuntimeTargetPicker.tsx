@@ -71,46 +71,85 @@ export function RuntimeTargetPicker(props: RuntimeTargetPickerProps): ReactEleme
       <div className="runtime-menu">
         {props.menuHeader}
         {props.switchHint ? <div className="runtime-inherited-note">{props.switchHint}</div> : null}
+        <RuntimeTargetFields
+          runtimeInventory={props.runtimeInventory}
+          runtimeTarget={props.runtimeTarget}
+          modelCatalog={props.modelCatalog}
+          disabled={props.disabled === true}
+          onChange={props.onChange}
+        />
+      </div>
+    </details>
+  );
+}
+
+interface RuntimeTargetFieldsProps {
+  runtimeInventory: RuntimeInventory | null;
+  runtimeTarget: RuntimeTarget;
+  modelCatalog: RuntimeModelCatalog | null;
+  disabled?: boolean;
+  noneOption?: boolean;
+  noneSelected?: boolean;
+  runtimeLabel?: string;
+  onChange(target: RuntimeTarget): void;
+  onClear?(): void;
+}
+
+export function RuntimeTargetFields(props: RuntimeTargetFieldsProps): ReactElement {
+  const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
+  const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;
+  const showDetails = !props.noneSelected;
+  return (
+    <>
+      <label className={props.noneOption ? "span-two" : undefined}>
+        <span>{props.runtimeLabel ?? "Runtime"}</span>
+        <select
+          value={props.noneSelected ? "" : props.runtimeTarget.runtimeId}
+          disabled={props.disabled}
+          onChange={(event) => {
+            if (props.noneOption && event.target.value === "") {
+              props.onClear?.();
+              return;
+            }
+            const runtime = props.runtimeInventory?.runtimes.find((candidate) => candidate.id === event.target.value);
+            if (!runtime) return;
+            props.onChange({
+              runtimeId: runtime.id,
+              profileId: runtime.profiles.find((profile) => profile.isDefault)?.id || null,
+              model: null,
+              reasoningEffort: null,
+            });
+          }}
+        >
+          {props.noneOption ? <option value="">No preference</option> : null}
+          {(props.runtimeInventory?.runtimes ?? []).map((runtime) => (
+            <option key={runtime.id} value={runtime.id} disabled={!runtime.compatible}>{runtime.label}</option>
+          ))}
+        </select>
+      </label>
+      {showDetails && selectedRuntime && selectedRuntime.profiles.length > 1 ? (
         <label>
-          <span>Runtime</span>
+          <span>Profile</span>
           <select
-            value={props.runtimeTarget.runtimeId}
-            onChange={(event) => {
-              const runtime = props.runtimeInventory?.runtimes.find((candidate) => candidate.id === event.target.value);
-              if (!runtime) return;
-              props.onChange({
-                runtimeId: runtime.id,
-                profileId: runtime.profiles.find((profile) => profile.isDefault)?.id || null,
-                model: null,
-                reasoningEffort: null,
-              });
-            }}
+            value={props.runtimeTarget.profileId ?? ""}
+            disabled={props.disabled}
+            onChange={(event) => props.onChange({
+              ...props.runtimeTarget,
+              profileId: event.target.value || null,
+              model: null,
+              reasoningEffort: null,
+            })}
           >
-            {(props.runtimeInventory?.runtimes ?? []).map((runtime) => (
-              <option key={runtime.id} value={runtime.id} disabled={!runtime.compatible}>{runtime.label}</option>
-            ))}
+            {selectedRuntime.profiles.map((profile) => <option key={profile.id || "default"} value={profile.id}>{profile.label}</option>)}
           </select>
         </label>
-        {selectedRuntime && selectedRuntime.profiles.length > 1 ? (
-          <label>
-            <span>Profile</span>
-            <select
-              value={props.runtimeTarget.profileId ?? ""}
-              onChange={(event) => props.onChange({
-                ...props.runtimeTarget,
-                profileId: event.target.value || null,
-                model: null,
-                reasoningEffort: null,
-              })}
-            >
-              {selectedRuntime.profiles.map((profile) => <option key={profile.id || "default"} value={profile.id}>{profile.label}</option>)}
-            </select>
-          </label>
-        ) : null}
-        <label>
+      ) : null}
+      {showDetails ? (
+        <label className={!selectedRuntime || selectedRuntime.profiles.length <= 1 ? "span-two" : undefined}>
           <span>Model</span>
           <select
             value={modelRefKey(props.runtimeTarget.model)}
+            disabled={props.disabled}
             onChange={(event) => {
               const model = props.modelCatalog?.models.find((candidate) => modelKey(candidate) === event.target.value) ?? null;
               props.onChange({
@@ -128,19 +167,20 @@ export function RuntimeTargetPicker(props: RuntimeTargetPickerProps): ReactEleme
             ))}
           </select>
         </label>
-        {selectedModel && selectedModel.reasoningEfforts.length > 0 ? (
-          <label>
-            <span>Reasoning</span>
-            <select
-              value={props.runtimeTarget.reasoningEffort ?? selectedModel.defaultReasoningEffort ?? ""}
-              onChange={(event) => props.onChange({ ...props.runtimeTarget, reasoningEffort: event.target.value || null })}
-            >
-              {selectedModel.reasoningEfforts.map((effort) => <option key={effort} value={effort}>{titleCase(effort)}</option>)}
-            </select>
-          </label>
-        ) : null}
-      </div>
-    </details>
+      ) : null}
+      {showDetails && selectedModel && selectedModel.reasoningEfforts.length > 0 ? (
+        <label className="span-two">
+          <span>Reasoning</span>
+          <select
+            value={props.runtimeTarget.reasoningEffort ?? selectedModel.defaultReasoningEffort ?? ""}
+            disabled={props.disabled}
+            onChange={(event) => props.onChange({ ...props.runtimeTarget, reasoningEffort: event.target.value || null })}
+          >
+            {selectedModel.reasoningEfforts.map((effort) => <option key={effort} value={effort}>{titleCase(effort)}</option>)}
+          </select>
+        </label>
+      ) : null}
+    </>
   );
 }
 

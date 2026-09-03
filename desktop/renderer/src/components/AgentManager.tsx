@@ -11,7 +11,7 @@ import type {
   TaskAccessMode,
 } from "../../../shared/ipc.js";
 import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
-import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
+import { RuntimeTargetFields, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
 
 interface AgentManagerProps {
   open: boolean;
@@ -210,26 +210,22 @@ function AgentRuntimeDefaultField(props: {
   const catalog = useRuntimeModelCatalog(props.repoId, target);
   return (
     <div className="agent-runtime-default">
-      <span>Runtime default</span>
-      {props.value ? (
-        <>
-          <RuntimeTargetPicker
-            runtimeInventory={props.inventory}
-            runtimeTarget={props.value}
-            modelCatalog={catalog.catalog}
-            onChange={props.onChange}
-          />
-          {catalog.state === "error" ? (
-            <div className="agent-action-catalog-error" role="alert">
-              <span>Couldn&apos;t load models for this runtime.</span>
-              <button className="button-quiet" type="button" onClick={catalog.retry}>Retry</button>
-            </div>
-          ) : null}
-          <button className="runtime-inherit-button" type="button" onClick={() => props.onChange(null)}>No preference</button>
-        </>
-      ) : (
-        <button className="runtime-inherit-button" type="button" onClick={() => props.onChange(fallbackRuntimeTarget(props.inventory))}>Set default</button>
-      )}
+      <RuntimeTargetFields
+        runtimeInventory={props.inventory}
+        runtimeTarget={target}
+        modelCatalog={catalog.catalog}
+        noneOption
+        noneSelected={props.value == null}
+        runtimeLabel="Runtime default"
+        onChange={props.onChange}
+        onClear={() => props.onChange(null)}
+      />
+      {catalog.state === "error" && props.value ? (
+        <div className="agent-action-catalog-error" role="alert">
+          <span>Couldn&apos;t load models for this runtime.</span>
+          <button className="button-quiet" type="button" onClick={catalog.retry}>Retry</button>
+        </div>
+      ) : null}
       <small>{props.value
         ? "Composer still uses the user's last choice when they pick one."
         : "Used when Composer has no saved choice."}</small>
