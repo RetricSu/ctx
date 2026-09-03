@@ -63,7 +63,7 @@ import {
   validateCandidateDraft,
 } from "./candidates.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
-import { DesktopStateStore, type DesktopStateV3, type ProjectRecord } from "./desktop-state-store.js";
+import { DesktopStateStore, type DesktopStateV4, type ProjectRecord } from "./desktop-state-store.js";
 import {
   bulkRemovableWorktrees,
   inspectProjectFileTree,
@@ -449,7 +449,6 @@ export class ProjectService {
         : { mode: "inherit", target: null },
       accessMode: input.accessMode ?? "ask",
       ownerAgentId,
-      workflowRunId: null,
       agentSnapshot: null,
       status,
       ctxInit,
@@ -1467,7 +1466,7 @@ export class ProjectService {
     };
   }
 
-  private assertCanCreatePrimaryTask(preflight: ProjectPreflight, state: DesktopStateV3): void {
+  private assertCanCreatePrimaryTask(preflight: ProjectPreflight, state: DesktopStateV4): void {
     if (!preflight.hasCommit || !preflight.head) {
       throw new Error("Repository must have at least one commit before creating a task.");
     }
@@ -1507,7 +1506,6 @@ export class ProjectService {
       runtimeSelection: { mode: "override", target: defaultRuntimeTarget() },
       accessMode: "ask",
       ownerAgentId: state.preferences.defaultAgentId,
-      workflowRunId: null,
       agentSnapshot: null,
       status: "ready_to_run",
       ctxInit: preflight.ctxStatus === "uninitialized" ? "pending" : "not_needed",
@@ -1545,7 +1543,7 @@ export class ProjectService {
   private async assertInterviewTargetStillValid(
     repoId: string,
     taskId: string | null,
-    state?: DesktopStateV3,
+    state?: DesktopStateV4,
   ): Promise<void> {
     if (taskId) {
       const task = state?.tasks[taskId] ?? await this.requireTask(taskId);
@@ -1581,11 +1579,11 @@ export class ProjectService {
     return task;
   }
 
-  private async loadState(): Promise<DesktopStateV3> {
+  private async loadState(): Promise<DesktopStateV4> {
     return this.store.read();
   }
 
-  private async saveState(state: DesktopStateV3): Promise<void> {
+  private async saveState(state: DesktopStateV4): Promise<void> {
     await this.store.commit(state);
   }
 
@@ -1664,7 +1662,7 @@ export class ProjectService {
   }
 
   private async recordCandidateDrafts(
-    state: DesktopStateV3,
+    state: DesktopStateV4,
     task: TaskRecord,
     drafts: CandidateDraft[],
     origin: RuntimeId | "imported",
@@ -2455,7 +2453,7 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function assertProjectContextIdle(state: DesktopStateV3, repoId: string): void {
+function assertProjectContextIdle(state: DesktopStateV4, repoId: string): void {
   const active = Object.values(state.tasks).find((task) => task.repoId === repoId
     && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
   if (active) {

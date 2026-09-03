@@ -59,8 +59,6 @@ interface ActiveRun {
   taskId: string;
   runId: string;
   agentId: string;
-  workflowRunId: string | null;
-  stepId: string | null;
   purpose: AgentRun["purpose"];
   lane: AgentRun["lane"];
   sessionId: string | null;
@@ -221,8 +219,6 @@ export class TaskRunService {
     const snapshot = await this.projectService.captureDeliverySnapshot(input.taskId);
     const run = await this.workflowService.createAgentRun({
       taskId: input.taskId,
-      workflowRunId: null,
-      stepId: null,
       purpose: "custom",
       lane: "side",
       prepared,
@@ -280,8 +276,6 @@ export class TaskRunService {
       taskId: run.taskId,
       runId: run.id,
       agentId: run.agent.agentId,
-      workflowRunId: run.workflowRunId,
-      stepId: run.stepId,
       purpose: run.purpose,
       lane: "side",
       sessionId: null,
@@ -399,7 +393,6 @@ export class TaskRunService {
         taskId: run.taskId,
         runId: run.id,
         agentId: run.agent.agentId,
-        stepId: run.stepId,
         lane: run.lane,
         kind: "side-chat-summary",
         summary,
@@ -466,8 +459,6 @@ export class TaskRunService {
     const fingerprint = await this.projectService.getWorktreeFingerprint(newTask.id);
     const run = await this.workflowService.createAgentRun({
       taskId: newTask.id,
-      workflowRunId: null,
-      stepId: null,
       purpose: "implement",
       prepared,
       inputFingerprint: fingerprint,
@@ -510,8 +501,6 @@ export class TaskRunService {
     if (snapshot && handoff?.worktreeFingerprint !== snapshot.worktreeFingerprint) handoff = null;
     const retry = await this.workflowService.createAgentRun({
       taskId: previous.taskId,
-      workflowRunId: previous.workflowRunId,
-      stepId: previous.stepId,
       purpose: previous.purpose,
       lane: previous.lane,
       prepared,
@@ -557,7 +546,7 @@ export class TaskRunService {
       ? await this.agentService.prepareTaskRun(taskId, inventory)
       : await this.agentService.prepareAgentRun({ taskId, agentId: task.ownerAgentId, inventory });
     const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
-    const run = await this.workflowService.createAgentRun({ taskId, workflowRunId: null, stepId: null, purpose: "implement", prepared, inputFingerprint: fingerprint });
+    const run = await this.workflowService.createAgentRun({ taskId, purpose: "implement", prepared, inputFingerprint: fingerprint });
     const result = await this.executeAgentRun(
       run,
       prepared,
@@ -611,7 +600,7 @@ export class TaskRunService {
       const inventory = await this.runtimeFactory.inspectAll();
       const prepared = await this.agentService.prepareAgentRun({ taskId: task.id, agentId: task.ownerAgentId, inventory });
       const fingerprint = await this.projectService.getWorktreeFingerprint(task.id);
-      const run = await this.workflowService.createAgentRun({ taskId: task.id, workflowRunId: null, stepId: null, purpose: "implement", prepared, inputFingerprint: fingerprint });
+      const run = await this.workflowService.createAgentRun({ taskId: task.id, purpose: "implement", prepared, inputFingerprint: fingerprint });
       const currentBriefingHash = await this.currentBriefingHash(task.id);
       const canResume = this.runtimeSupportsResume(prepared.runtimeTarget);
       const continuity = this.evaluateContinuity(task, prepared.runtimeTarget.runtimeId, currentBriefingHash, canResume);
@@ -887,8 +876,6 @@ export class TaskRunService {
       taskId: run.taskId,
       runId: run.id,
       agentId: run.agent.agentId,
-      workflowRunId: run.workflowRunId,
-      stepId: run.stepId,
       purpose: run.purpose,
       lane: run.lane,
       sessionId: null,
@@ -935,7 +922,7 @@ export class TaskRunService {
           source: "followup",
         });
       }
-      if (run.workflowRunId === null && run.purpose === "implement" && initialAttachments.length > 0) {
+      if (run.purpose === "implement" && initialAttachments.length > 0) {
         await this.recordAndEmit(active, {
           taskId: run.taskId,
           kind: "followup",
@@ -963,7 +950,7 @@ export class TaskRunService {
 
   private async handleServiceEvent(active: ActiveRun, event: AgentRuntimeEvent): Promise<void> {
     if (!this.isCurrentActive(active)) return;
-    const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, stepId: active.stepId, lane: active.lane };
+    const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, lane: active.lane };
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
       const text = event.delta ?? event.text;
@@ -1675,8 +1662,6 @@ export class TaskRunService {
       taskId: run.taskId,
       runId: run.id,
       agentId: run.agent.agentId,
-      workflowRunId: run.workflowRunId,
-      stepId: run.stepId,
       purpose: run.purpose,
       lane: run.lane,
       sessionId: null,
@@ -1925,7 +1910,6 @@ export class TaskRunService {
     this.emit({
       runId: active.runId,
       agentId: active.agentId,
-      stepId: active.stepId,
       lane: active.lane,
       ...stamped,
       ...(record ? { recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt } : {}),

@@ -84,7 +84,6 @@ function makeTask(status: TaskStatus): TaskRecord {
     checkCommand: "pnpm test",
     runtimeSelection: { mode: "inherit", target: null },
     ownerAgentId: generalist.id,
-    workflowRunId: null,
     agentSnapshot: null,
     status,
     ctxInit: "initialized",
@@ -102,8 +101,6 @@ function makeRun(attempt: number, status: AgentRunStatus, overrides: Partial<Age
   return {
     id: `run-${attempt}`,
     taskId: "task-fixture",
-    workflowRunId: null,
-    stepId: null,
     attempt,
     purpose: "implement",
     lane: "main",

@@ -449,7 +449,6 @@ export interface AgentSnapshot {
 
 export interface AgentPreferences {
   defaultAgentId: string;
-  defaultWorkflowId: string | null;
 }
 
 export interface AgentContinuityEntry {
@@ -564,7 +563,6 @@ export interface TaskRecord {
   model?: OpenCodeModelRef | null;
   accessMode?: TaskAccessMode;
   ownerAgentId: string;
-  workflowRunId: string | null;
   agentSnapshot: AgentSnapshot | null;
   handedOffToTaskId?: string | null;
   handedOffFromTaskId?: string | null;
@@ -618,69 +616,7 @@ export interface UpdateTaskAccessModeInput {
   accessMode: TaskAccessMode;
 }
 
-export type WorkflowStepPurpose = "implement" | "review" | "test" | "custom";
-
-export interface AgentStepDefinition {
-  id: string;
-  kind: "agent";
-  label: string;
-  purpose: WorkflowStepPurpose;
-  agentId: string;
-  runtimeOverride: RuntimeTarget | null;
-  instructions: string;
-  maxAttempts: number;
-}
-
-export interface SystemStepDefinition {
-  id: string;
-  kind: "system";
-  label: string;
-  action: "build_ctx_briefing" | "capture_delivery_snapshot" | "run_project_checks";
-}
-
-export interface HumanGateDefinition {
-  id: string;
-  kind: "human_gate";
-  label: string;
-  action: "approve_handoff" | "resolve_ctx" | "accept_delivery";
-}
-
-export type WorkflowStepDefinition = AgentStepDefinition | SystemStepDefinition | HumanGateDefinition;
-
-export interface WorkflowDefinition {
-  id: string;
-  name: string;
-  description: string;
-  version: number;
-  status: "active" | "archived";
-  trigger: "manual" | "task_implementation_complete";
-  steps: WorkflowStepDefinition[];
-  maxTransitions: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export type WorkflowRunStatus = "pending" | "running" | "waiting_human" | "needs_attention" | "completed" | "cancelled";
-
-export interface WorkflowRun {
-  id: string;
-  taskId: string;
-  definitionId: string | null;
-  definitionVersion: number | null;
-  definitionSnapshot: {
-    name: string;
-    trigger: WorkflowDefinition["trigger"];
-    steps: WorkflowStepDefinition[];
-    maxTransitions: number;
-  };
-  status: WorkflowRunStatus;
-  currentStepIndex: number;
-  transitionCount: number;
-  startedAt: string;
-  updatedAt: string;
-  completedAt: string | null;
-  issue: string | null;
-}
+export type AgentRunPurpose = "implement" | "review" | "test" | "custom";
 
 export type AgentRunStatus = "pending" | "starting" | "running" | "needs_permission" | "needs_input" | "idle" | "checking" | "completed" | "failed" | "stopped" | "stale" | "needs_attention";
 
@@ -694,10 +630,8 @@ export type AgentRunLane = "main" | "side";
 export interface AgentRun {
   id: string;
   taskId: string;
-  workflowRunId: string | null;
-  stepId: string | null;
   attempt: number;
-  purpose: WorkflowStepPurpose;
+  purpose: AgentRunPurpose;
   lane: AgentRunLane;
   agent: AgentSnapshot;
   runtimeTarget: RuntimeTarget;
@@ -1039,7 +973,6 @@ export interface TaskRunEventIdentity {
   taskId: string;
   runId?: string;
   agentId?: string;
-  stepId?: string | null;
   /** Identity shared by the persisted record and its live IPC notification. */
   recordId?: string;
   sequence?: number | undefined;

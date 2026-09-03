@@ -15,8 +15,6 @@ export interface WorkflowServiceOptions {
 
 export interface CreateAgentRunInput {
   taskId: string;
-  workflowRunId: string | null;
-  stepId: string | null;
   purpose: AgentRun["purpose"];
   lane?: AgentRun["lane"];
   prepared: PreparedAgentRun;
@@ -65,20 +63,19 @@ export class WorkflowService {
     const run = await this.store.update((state) => {
       const task = state.tasks[input.taskId];
       if (!task) throw new Error(`Unknown task: ${input.taskId}`);
+      const lane = input.lane ?? "main";
       const existingAttempts = Object.values(state.agentRuns).filter((candidate) =>
-        candidate.workflowRunId === input.workflowRunId
-        && candidate.taskId === input.taskId
-        && candidate.stepId === input.stepId);
+        candidate.taskId === input.taskId
+        && candidate.purpose === input.purpose
+        && candidate.lane === lane);
       const attempt = input.attempt ?? existingAttempts.length + 1;
       const now = this.isoNow();
       const agentRun: AgentRun = {
         id: this.uniqueId("agent_run", state.agentRuns),
         taskId: input.taskId,
-        workflowRunId: input.workflowRunId,
-        stepId: input.stepId,
         attempt,
         purpose: input.purpose,
-        lane: input.lane ?? "main",
+        lane,
         agent: structuredClone(input.prepared.snapshot),
         runtimeTarget: structuredClone(input.prepared.runtimeTarget),
         effectiveAccessMode: input.prepared.effectiveAccessMode,

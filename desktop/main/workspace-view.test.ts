@@ -87,7 +87,6 @@ test("refuses to remove an active task worktree", async () => {
       checkCommand: "",
       runtimeSelection: { mode: "inherit", target: null },
       ownerAgentId: "agent_generalist",
-      workflowRunId: null,
       agentSnapshot: null,
       status: "running",
       ctxInit: "not_needed",

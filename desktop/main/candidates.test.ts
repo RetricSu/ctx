@@ -19,7 +19,6 @@ const task: TaskRecord = {
   checkCommand: "",
   runtimeSelection: { mode: "inherit", target: null },
   ownerAgentId: "agent_generalist",
-  workflowRunId: null,
   agentSnapshot: null,
   status: "ready_to_run",
   ctxInit: "pending",

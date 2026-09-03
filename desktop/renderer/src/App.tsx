@@ -3319,7 +3319,6 @@ function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, r
     runtimeSelection: { mode: "override", target: runtimeTarget },
     accessMode,
     ownerAgentId,
-    workflowRunId: null,
     agentSnapshot: null,
     status: "ready_to_run",
     ctxInit: project.ctxStatus === "uninitialized" ? "pending" : "not_needed",

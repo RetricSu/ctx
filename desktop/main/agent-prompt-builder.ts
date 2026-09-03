@@ -7,7 +7,7 @@ import type {
   HandoffArtifact,
   TaskBriefing,
   TaskRecord,
-  WorkflowStepPurpose,
+  AgentRunPurpose,
 } from "../shared/ipc.js";
 
 export interface AgentPromptInput {
@@ -15,7 +15,7 @@ export interface AgentPromptInput {
   briefing: TaskBriefing;
   agent: AgentSnapshot;
   stageInstructions?: string;
-  purpose?: WorkflowStepPurpose;
+  purpose?: AgentRunPurpose;
   lane?: AgentRunLane;
   handoff?: HandoffArtifact | null;
   repositorySnapshot?: ExactRepositorySnapshot | null;

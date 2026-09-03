@@ -72,19 +72,9 @@ A task is one concrete unit of delegated work. It binds together:
 - checks, reviews, and impacted claims;
 - unresolved questions and the final delivery decision.
 
-The task is the primary unit of work in the Desktop product. Agent activity and
-workflow stages belong to the task rather than becoming an unstructured set of
-unrelated conversations.
-
-### Workflow or playbook
-
-A workflow is a reusable handoff and control policy around tasks. It may assign
-implementation, review, and testing to different agents, run stages in
-parallel, and pause at explicit approval boundaries.
-
-Orchestration supports the product promise; it is not the differentiated
-product by itself. A workflow that launches several agents but bypasses ctx
-relevance, impact review, or the human delivery decision is incomplete.
+The task is the primary unit of work in the Desktop product. Agent activity
+belongs to the task rather than becoming an unstructured set of unrelated
+conversations.
 
 ### Provider, model, and runtime
 
@@ -187,8 +177,8 @@ This direction is not:
 
 ## Product principles
 
-1. **Tasks remain primary.** Agents, runs, and workflow stages are organized
-   around a concrete delivery task.
+1. **Tasks remain primary.** Agents and runs are organized around a concrete
+   delivery task.
 2. **Agents provide continuity, not project authority.** A long-lived agent can
    learn how to collaborate without becoming the source of truth for a repo.
 3. **Context belongs to the repository.** Accepted claims, evidence, and
@@ -209,7 +199,7 @@ This direction is not:
     must justify the developer attention it consumes.
 11. **No clean-state theater.** A clean ctx graph means the recorded review
     state is current; it does not mean the implementation is correct.
-12. **Orchestration serves ctx.** Multi-agent workflows should strengthen
+12. **Delegation serves ctx.** Involving another agent should strengthen
     context use and delivery judgment rather than bury them under activity.
 
 ## Success and failure signals
@@ -239,7 +229,7 @@ The direction is failing when:
   agent-project relationship?
 - How should the product show what an agent carried into a task without calling
   project context "memory"?
-- Which workflow stages may run automatically, and which always require an
+- Which delivery steps may run automatically, and which always require an
   explicit human gate?
 - Can a review agent recommend verification while keeping the authorization
   clearly human?

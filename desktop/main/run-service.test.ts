@@ -1820,7 +1820,6 @@ function fakeTask(id: string, status: TaskRecord["status"]): TaskRecord {
     checkCommand: "",
     runtimeSelection: { mode: "inherit", target: null },
     ownerAgentId: "agent_generalist",
-    workflowRunId: null,
     agentSnapshot: null,
     status,
     ctxInit: "initialized",
