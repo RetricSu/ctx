@@ -128,6 +128,34 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
     model: { providerId: "openai", modelId: "gpt-5" },
     reasoningEffort: null,
   });
+  assert.deepEqual(parseCreateAgentInput({
+    name: "Scout",
+    instructions: "Look around.",
+    outputContract: "Report findings.",
+    runtimeId: "pi",
+    profileId: "work",
+    providerId: "xai",
+    modelId: "grok-4.6",
+    reasoningEffort: "xhigh",
+  }).runtimeDefaults, {
+    runtimeId: "pi",
+    profileId: "work",
+    model: { providerId: "xai", modelId: "grok-4.6" },
+    reasoningEffort: "xhigh",
+  });
+  assert.deepEqual(parseCreateAgentInput({
+    name: "Scout",
+    instructions: "Look around.",
+    outputContract: "Report findings.",
+    runtimeId: "codex",
+    profileId: "review",
+    reasoningEffort: "high",
+  }).runtimeDefaults, {
+    runtimeId: "codex",
+    profileId: "review",
+    model: null,
+    reasoningEffort: "high",
+  });
   assert.throws(() => parseCreateAgentInput({}), /name required/);
   assert.throws(() => parseCreateAgentInput({ name: "Scout" }), /instructions required/);
   assert.throws(() => parseCreateAgentInput({
@@ -137,6 +165,19 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
     providerId: "openai",
     modelId: "gpt-5",
   }), /runtimeId must be opencode, codex, pi, or dsh/);
+  assert.throws(() => parseCreateAgentInput({
+    name: "Scout",
+    instructions: "Look around.",
+    outputContract: "Report findings.",
+    reasoningEffort: "xhigh",
+  }), /runtimeId must be opencode, codex, pi, or dsh/);
+  assert.throws(() => parseCreateAgentInput({
+    name: "Scout",
+    instructions: "Look around.",
+    outputContract: "Report findings.",
+    runtimeId: "pi",
+    reasoningEffort: 3,
+  }), /reasoningEffort must be text/);
 });
 
 test("parseRenameTaskInput requires a string title", () => {
