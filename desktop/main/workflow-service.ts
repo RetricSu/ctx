@@ -186,8 +186,8 @@ export class WorkflowService {
       const stale: AgentRun[] = [];
       const now = this.isoNow();
       for (const run of Object.values(state.agentRuns)) {
-        if (run.taskId !== taskId || (run.lane !== "side" && run.lane !== "member" && !["review", "test"].includes(run.purpose)) || run.status !== "completed") continue;
-        if (run.inputFingerprint === currentFingerprint) continue;
+        if (run.taskId !== taskId || run.inputFingerprint === currentFingerprint) continue;
+        if (!shouldMarkRunStale(run)) continue;
         const updated: AgentRun = { ...run, status: "stale", issue: "Worktree changed after this run inspected its input.", updatedAt: now };
         state.agentRuns[run.id] = updated;
         stale.push(structuredClone(updated));
@@ -303,4 +303,14 @@ function aggregateTaskRecord(task: TaskRecord, runs: AgentRun[], now: string): T
     return true;
   });
   return { ...task, ...aggregateTaskStatus(task, relevant), updatedAt: now };
+}
+
+function shouldMarkRunStale(run: AgentRun): boolean {
+  if (run.lane === "side") {
+    // A forwarded side chat is a historical record. Keep "completed" so history
+    // still says it was sent to main after the worktree (or delivery) changes.
+    if (run.status === "completed" || run.status === "stale") return false;
+    return ["idle", "stopped", "failed", "needs_attention"].includes(run.status);
+  }
+  return ["review", "test"].includes(run.purpose) && run.status === "completed";
 }

@@ -39,6 +39,54 @@ test("RunEventStore rejects path-like run ids", async () => {
   assert.throws(() => store.eventsFile("../escape"), /invalid format/);
 });
 
+test("RunEventStore compact keeps the user question when streaming text and tools overflow", async () => {
+  let index = 0;
+  const store = new RunEventStore({
+    stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-run-events-")),
+    maxEvents: 8,
+    maxBytes: 8_000,
+    now: () => new Date("2026-08-26T08:00:00.000Z"),
+    idGenerator: () => String(++index),
+  });
+  await store.append({
+    runId: "agent_run_side",
+    taskId: "task_one",
+    kind: "followup",
+    payload: { messageId: "m1", message: "Please review the voice path.", status: "sent", source: "followup" },
+  });
+  for (let event = 0; event < 20; event += 1) {
+    await store.append({
+      runId: "agent_run_side",
+      taskId: "task_one",
+      kind: "tool",
+      payload: { sessionId: "session", tool: "read", status: "completed", detail: `file-${event}-${"x".repeat(80)}` },
+    });
+  }
+  await store.append({
+    runId: "agent_run_side",
+    taskId: "task_one",
+    kind: "text",
+    payload: { sessionId: "session", text: "Finding one. " },
+  });
+  await store.append({
+    runId: "agent_run_side",
+    taskId: "task_one",
+    kind: "text",
+    payload: { sessionId: "session", text: "Finding two." },
+  });
+  await store.append({
+    runId: "agent_run_side",
+    taskId: "task_one",
+    kind: "side-chat-summary",
+    payload: { summary: "Keep the voice lookup on the managed path." },
+  });
+
+  const events = await store.list("agent_run_side");
+  assert.equal(events.some((event) => event.kind === "followup" && event.payload.message === "Please review the voice path."), true);
+  assert.equal(events.filter((event) => event.kind === "text").map((event) => event.payload.text).join(""), "Finding one. Finding two.");
+  assert.equal(events.some((event) => event.kind === "side-chat-summary" && event.payload.summary === "Keep the voice lookup on the managed path."), true);
+});
+
 test("RunEventStore exposes the conversation events path for a run", () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-events-"));
   const store = new RunEventStore({ stateRoot });

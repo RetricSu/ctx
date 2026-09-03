@@ -225,6 +225,13 @@ test("a closed live side chat can be reopened without digging through Agent cont
   assert.match(appStyles, /\.side-chat-reopen \{/);
 });
 
+test("forwarded side chats keep a compact source chip on the main-thread message", () => {
+  assert.match(appSource, /className="side-chat-source"/);
+  assert.match(appSource, /From \{target\.agentName\}/);
+  assert.match(appStyles, /\.side-chat-source \{[^}]*width: fit-content;/);
+  assert.match(appStyles, /\.side-chat-source \{[^}]*justify-self: end;/);
+});
+
 test("side chat follow-ups appear immediately and can be queued while the Agent replies", () => {
   assert.match(appSource, /setSideTimeline\(\(current\) => appendLocalMessage\(current, taskId, message, localId\)\)/);
   assert.match(sideChatStateSource, /LIVE_COMPOSE_STATUSES/);
@@ -233,6 +240,12 @@ test("side chat follow-ups appear immediately and can be queued while the Agent 
   assert.match(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-lg\);/);
   assert.match(sideChatDrawerSource, /Queued until this reply finishes|className="side-chat-queued"/);
   assert.match(sideChatStateSource, /status === "completed" \|\| \(canCompose && !working\)/);
+  assert.match(sideChatDrawerSource, /event\.kind === "followup" && event\.status !== "cancelled"/);
+  assert.doesNotMatch(sideChatDrawerSource, /event\.source !== "initial"/);
+});
+
+test("opening a side chat from history reloads that run's events", () => {
+  assert.match(appSource, /const openSideChat = useCallback\(\(runId: string\) => \{[\s\S]*?api\.listRunEvents\(runId\)/);
 });
 
 test("side chat launch and transfer keep the main conversation responsive", () => {

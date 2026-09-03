@@ -1901,11 +1901,9 @@ ${message}`;
       const task = await this.projectService.getTask(run.taskId);
       await this.recordAndEmit(active, { taskId: run.taskId, kind: "status", status: "running", message: "Continuing the same Agent conversation." });
       if (!first) throw new Error("No follow-up messages to resume.");
-      // Persist the first user message before handing it to the runtime. A fast
-      // resumed session may emit assistant text before prompt() resolves; the
-      // queued event anchors the user message ahead of that response in both
-      // the live timeline and the restart-hydrated transcript. The later sent
-      // event updates this same message in place by messageId.
+      // Persist the first user message as sent before prompt() so a fast resumed
+      // session cannot emit assistant text ahead of it. Remaining messages stay
+      // queued on this session until the current turn goes idle.
       await this.recordAndEmit(active, {
         taskId: run.taskId,
         kind: "followup",
@@ -1927,14 +1925,6 @@ ${message}`;
           source: "followup",
         });
       }
-      await service.prompt(
-        conversation.sessionId,
-        first.message || "Review the attached image and continue the task.",
-        undefined,
-        active.target.model ?? undefined,
-        first.attachments,
-      );
-      firstDelivered = true;
       await this.recordAndEmit(active, {
         taskId: run.taskId,
         kind: "followup",
@@ -1944,6 +1934,14 @@ ${message}`;
         status: "sent",
         source: "followup",
       });
+      await service.prompt(
+        conversation.sessionId,
+        first.message || "Review the attached image and continue the task.",
+        undefined,
+        active.target.model ?? undefined,
+        first.attachments,
+      );
+      firstDelivered = true;
       await this.projectService.setTaskConversationOutbox(run.taskId, []);
       await this.projectService.setTaskConversation(run.taskId, { ...conversation, updatedAt: new Date().toISOString() });
       return { task, sessionId: conversation.sessionId, runId: run.id, agentId: run.agent.agentId };

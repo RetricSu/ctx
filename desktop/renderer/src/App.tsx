@@ -1538,6 +1538,11 @@ export function App(): ReactElement {
     setAgentPanelOpen(false);
     setFileTreeOpen(false);
     setSideChatByTask((current) => ({ ...current, [run.taskId]: run.id }));
+    const api = window.ctxDesktop;
+    if (!api) return;
+    void api.listRunEvents(runId).then((records) => {
+      setSideTimeline((current) => appendRunEventRecords(current, records));
+    }).catch((error) => setNotice(errorMessage(error)));
   }, [agentRuns]);
 
   const createHandoffTask = useCallback(async (agentId: string, note: string, runtimeTarget: RuntimeTarget) => {
@@ -3148,7 +3153,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         onClick={() => props.onOpenSideChatRun(target.runId)}
       >
         <MessagesSquare size={11} />
-        {target.agentName} side chat · view
+        From {target.agentName}
       </button>
     );
   };
