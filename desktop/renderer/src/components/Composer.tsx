@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
-import type { ClipboardEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, CornerUpLeft, Ellipsis, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
+import { ArrowUp, Check, ChevronDown, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
   ImageAttachmentMetadata,
@@ -12,8 +12,11 @@ import type {
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
+import type { ComposerFileAttachment } from "../composer-files.js";
 import { ImagePreview } from "./ImagePreview.js";
 import { RuntimeTargetPicker, targetLabel } from "./RuntimeTargetPicker.js";
+
+export type { ComposerFileAttachment };
 
 interface ComposerProps {
   projectName: string | null;
@@ -41,18 +44,19 @@ interface ComposerProps {
   voicePartial?: string;
   voiceDisabled?: boolean;
   imageAttachments: ComposerImageAttachment[];
-  imageAttachmentsDisabled?: boolean;
+  fileAttachments: ComposerFileAttachment[];
+  attachmentsDisabled?: boolean;
   /** Follow-ups waiting for the Agent to finish the current turn. Shown in place of the context bar. */
   queuedFollowups: QueuedFollowupPreview[];
   onSteerQueuedFollowup(messageId: string): void;
   onDiscardQueuedFollowup(messageId: string): void;
   onEditQueuedFollowup(messageId: string): void;
   onChange(value: string): void;
-  onPasteImages(files: File[]): void;
+  onAddFiles(files: File[]): void;
   onRemoveImageAttachment(id: string): void;
+  onRemoveFileAttachment(id: string): void;
   onSubmit(): void;
   onStop(): void;
-  onOpenProject(): void;
   onAccessModeChange(value: TaskAccessMode): void;
   onAgentChange(agentId: string): void;
   onRuntimeTargetChange(value: RuntimeTarget): void;
@@ -75,17 +79,21 @@ export interface QueuedFollowupPreview {
 export function Composer(props: ComposerProps): ReactElement {
   const accessMenuRef = useRef<HTMLDetailsElement>(null);
   const agentMenuRef = useRef<HTMLDetailsElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [dragDepth, setDragDepth] = useState(0);
   useDismissibleDetails(accessMenuRef, agentMenuRef);
+  const attachmentsDisabled = props.attachmentsDisabled === true || props.disabled === true;
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const selectedAgent = props.agents.find((agent) => agent.id === props.agentId) ?? null;
   const selectedModel = props.modelCatalog?.models.find((model) => `${model.providerId ?? ""}/${model.modelId}` === `${props.runtimeTarget.model?.providerId ?? ""}/${props.runtimeTarget.model?.modelId}`) ?? null;
   const resolvedRuntimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
   const runtimeLabel = props.runtimeInherited ? `Agent default · ${resolvedRuntimeLabel}` : resolvedRuntimeLabel;
+  const hasAttachments = props.imageAttachments.length > 0 || props.fileAttachments.length > 0;
   const canSubmit = !props.disabled
     && !props.busy
     && props.voiceStatus === "idle"
-    && (props.value.trim() !== "" || props.imageAttachments.length > 0);
-  const showStop = Boolean(props.canStop && props.value.trim() === "" && props.imageAttachments.length === 0);
+    && (props.value.trim() !== "" || hasAttachments);
+  const showStop = Boolean(props.canStop && props.value.trim() === "" && !hasAttachments);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -94,20 +102,45 @@ export function Composer(props: ComposerProps): ReactElement {
   };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (props.imageAttachmentsDisabled) return;
-    const files = Array.from(event.clipboardData.items)
-      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
-      .flatMap((item) => {
-        const file = item.getAsFile();
-        return file ? [file] : [];
-      });
+    if (attachmentsDisabled) return;
+    const files = Array.from(event.clipboardData.files);
     if (files.length === 0) return;
     event.preventDefault();
-    props.onPasteImages(files);
+    props.onAddFiles(files);
+  };
+
+  const onDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (attachmentsDisabled || !dataTransferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    setDragDepth((depth) => depth + 1);
+  };
+
+  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (attachmentsDisabled || !dataTransferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+
+  const onDragLeave = () => {
+    setDragDepth((depth) => Math.max(0, depth - 1));
+  };
+
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragDepth(0);
+    if (attachmentsDisabled) return;
+    const files = filesFromDataTransfer(event.dataTransfer);
+    if (files.length > 0) props.onAddFiles(files);
   };
 
   return (
-    <div className="composer-wrap">
+    <div
+      className="composer-wrap"
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       {props.queuedFollowups.length > 0 ? (
         <div className="composer-queued" aria-label="Queued messages">
           {props.queuedFollowups.map((queued) => (
@@ -128,12 +161,15 @@ export function Composer(props: ComposerProps): ReactElement {
           <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
         </div>
       )}
-      <div className="composer-card">
+      <div className={`composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}>
+        {dragDepth > 0 ? (
+          <div className="composer-drop-hint" role="status">Drop files to attach</div>
+        ) : null}
         {props.runtimeHandoffNotice ? (
           <p className="composer-handoff-notice" role="status">{props.runtimeHandoffNotice}</p>
         ) : null}
-        {props.imageAttachments.length > 0 ? (
-          <div className="composer-attachments" aria-label="Image attachments">
+        {hasAttachments ? (
+          <div className="composer-attachments" aria-label="Attachments">
             {props.imageAttachments.map((attachment) => (
               <figure className="composer-attachment" key={attachment.id}>
                 <AttachmentPreview attachment={attachment} />
@@ -143,6 +179,21 @@ export function Composer(props: ComposerProps): ReactElement {
                   aria-label={`Remove ${attachment.name}`}
                   title={`Remove ${attachment.name}`}
                   onClick={() => props.onRemoveImageAttachment(attachment.id)}
+                >
+                  <X size={13} />
+                </button>
+              </figure>
+            ))}
+            {props.fileAttachments.map((attachment) => (
+              <figure className="composer-attachment composer-file-attachment" key={attachment.id} title={attachment.name}>
+                <span className="composer-file-icon" aria-hidden="true"><FileText size={16} /></span>
+                <span className="composer-file-name">{attachment.name}</span>
+                <button
+                  className="composer-attachment-remove"
+                  type="button"
+                  aria-label={`Remove ${attachment.name}`}
+                  title={`Remove ${attachment.name}`}
+                  onClick={() => props.onRemoveFileAttachment(attachment.id)}
                 >
                   <X size={13} />
                 </button>
@@ -165,7 +216,28 @@ export function Composer(props: ComposerProps): ReactElement {
         ) : null}
         <div className="composer-toolbar">
           <div className="composer-toolbar-left">
-            <button className="composer-icon-button" type="button" onClick={props.onOpenProject} aria-label="Open another project">
+            <input
+              ref={fileInputRef}
+              className="sr-only"
+              type="file"
+              multiple
+              tabIndex={-1}
+              aria-hidden="true"
+              disabled={attachmentsDisabled}
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                if (files.length > 0) props.onAddFiles(files);
+              }}
+            />
+            <button
+              className="composer-icon-button"
+              type="button"
+              aria-label="Attach files"
+              title="Attach files"
+              disabled={attachmentsDisabled}
+              onClick={() => fileInputRef.current?.click()}
+            >
               <Plus size={20} />
             </button>
             <details className={`access-picker access-${props.accessMode}${props.accessDisabled ? " is-disabled" : ""}`} ref={accessMenuRef}>
@@ -356,6 +428,30 @@ function AttachmentPreview(props: { attachment: ComposerImageAttachment }): Reac
       onError={() => setFailed(true)}
     />
   );
+}
+
+function dataTransferHasFiles(data: DataTransfer | null): boolean {
+  if (!data) return false;
+  return Array.from(data.types).includes("Files");
+}
+
+function filesFromDataTransfer(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  if (data.items.length > 0) {
+    return Array.from(data.items).flatMap((item) => {
+      if (item.kind !== "file") return [];
+      const entry = webkitEntry(item);
+      if (entry?.isDirectory) return [];
+      const file = item.getAsFile();
+      return file ? [file] : [];
+    });
+  }
+  return Array.from(data.files);
+}
+
+function webkitEntry(item: DataTransferItem): { isDirectory: boolean } | null {
+  if (!("webkitGetAsEntry" in item) || typeof item.webkitGetAsEntry !== "function") return null;
+  return item.webkitGetAsEntry();
 }
 
 const ACCESS_OPTIONS: Array<{ value: TaskAccessMode; label: string; detail: string }> = [

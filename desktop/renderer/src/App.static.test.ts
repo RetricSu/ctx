@@ -417,6 +417,23 @@ test("composer image attachments sit above the textarea so the toolbar stays nex
   assert.match(appStyles, /\.composer-card:has\(\.composer-attachments\) textarea/);
 });
 
+test("composer plus attaches files and the card accepts file drops", () => {
+  assert.match(composerSource, /aria-label="Attach files"/);
+  assert.match(composerSource, /type="file"/);
+  assert.match(composerSource, /onDrop/);
+  assert.match(composerSource, /onDragOver/);
+  assert.match(composerSource, /Drop files to attach/);
+  assert.match(composerSource, /composer-file-attachment/);
+  assert.doesNotMatch(composerSource, /Open another project/);
+  assert.doesNotMatch(composerSource, /onOpenProject/);
+  assert.match(appSource, /addComposerFiles/);
+  assert.match(appSource, /formatFileAttachmentsForMessage/);
+  assert.match(appSource, /setComposerFileAttachments\(restored\.fileAttachments\)/);
+  assert.match(appSource, /window.addEventListener\("drop"/);
+  assert.match(appStyles, /\.composer-file-attachment/);
+  assert.match(appStyles, /\.composer-card\.is-drop-target/);
+});
+
 test("message and composer image thumbnails open the shared accessible preview", () => {
   assert.match(appSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>[\s\S]{0,80}<p>\{initialMessage\}<\/p>/);
   assert.match(appSource, /<MessageAttachmentList attachments=\{event\.attachments\} \/>[\s\S]{0,80}\{event\.message \? <p>/);
@@ -485,6 +502,7 @@ test("unsent composer drafts and attachments are restored when returning to a pr
   assert.match(appSource, /fromKey: previousKey/);
   assert.match(appSource, /toKey: nextKey/);
   assert.match(appSource, /setComposerImageAttachments\(restored\.imageAttachments\)/);
+  assert.match(appSource, /setComposerFileAttachments\(restored\.fileAttachments\)/);
 });
 
 test("permission, stop, and follow-up remain part of the conversation loop", () => {

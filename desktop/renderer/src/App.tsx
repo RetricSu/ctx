@@ -109,6 +109,17 @@ import {
   switchComposerDraft,
   type ComposerDraft,
 } from "./composer-drafts.js";
+import {
+  MAX_FILE_ATTACHMENT_BYTES,
+  MAX_FILE_ATTACHMENTS,
+  MAX_FILE_ATTACHMENTS_TOTAL_BYTES,
+  composerTaskTitle,
+  formatFileAttachmentsForMessage,
+  imageMimeTypeForFile,
+  looksLikeTextFile,
+  readTextFileAttachment,
+  type ComposerFileAttachment,
+} from "./composer-files.js";
 import ctxLogoUrl from "./assets/ctx-logo.png";
 
 type RuntimeState =
@@ -202,6 +213,7 @@ export function App(): ReactElement {
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
   const [composerImageAttachments, setComposerImageAttachments] = useState<ComposerImageAttachment[]>([]);
+  const [composerFileAttachments, setComposerFileAttachments] = useState<ComposerFileAttachment[]>([]);
   const [optimisticInitial, setOptimisticInitial] = useState<{ taskId: string; attachments: ImageAttachmentMetadata[] } | null>(null);
   const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>(() => lastProjectComposerPrefs().accessMode);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
@@ -246,6 +258,7 @@ export function App(): ReactElement {
   const spokenKickoffQuestionRef = useRef<string | null>(null);
   const composerValueRef = useRef("");
   const composerImageAttachmentsRef = useRef<ComposerImageAttachment[]>([]);
+  const composerFileAttachmentsRef = useRef<ComposerFileAttachment[]>([]);
   const composerDraftsRef = useRef(new Map<string, ComposerDraft<ComposerImageAttachment>>());
   const composerSessionKeyRef = useRef<string | null>(null);
 
@@ -271,42 +284,104 @@ export function App(): ReactElement {
     }));
   }, []);
 
-  const addPastedImages = useCallback(async (files: File[]) => {
-    const current = composerImageAttachmentsRef.current;
-    const availableSlots = Math.max(0, MAX_IMAGE_ATTACHMENTS - current.length);
-    const supported = files.filter((file) => isSupportedImageMimeType(file.type));
-    const withinFileLimit = supported.filter((file) => file.size <= MAX_IMAGE_ATTACHMENT_BYTES);
-    const currentBytes = current.reduce((total, attachment) => total + attachment.data.byteLength, 0);
-    let acceptedBytes = 0;
-    const accepted = withinFileLimit.slice(0, availableSlots).filter((file) => {
-      if (currentBytes + acceptedBytes + file.size > MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES) return false;
-      acceptedBytes += file.size;
+  const clearComposerFileAttachments = useCallback(() => {
+    setComposerFileAttachments([]);
+  }, []);
+
+  const removeComposerFileAttachment = useCallback((id: string) => {
+    setComposerFileAttachments((current) => current.filter((attachment) => attachment.id !== id));
+  }, []);
+
+  const addComposerFiles = useCallback(async (files: File[]) => {
+    if (files.length === 0) return;
+    const currentImages = composerImageAttachmentsRef.current;
+    const currentFiles = composerFileAttachmentsRef.current;
+    const imageFiles: File[] = [];
+    const textFiles: File[] = [];
+    let skippedUnsupported = 0;
+    for (const file of files) {
+      if (file.size === 0) {
+        skippedUnsupported += 1;
+        continue;
+      }
+      if (imageMimeTypeForFile(file)) imageFiles.push(file);
+      else if (looksLikeTextFile(file) || file.type === "" || file.type === "application/octet-stream") textFiles.push(file);
+      else skippedUnsupported += 1;
+    }
+
+    const availableImageSlots = Math.max(0, MAX_IMAGE_ATTACHMENTS - currentImages.length);
+    const imagesWithinLimit = imageFiles.filter((file) => file.size <= MAX_IMAGE_ATTACHMENT_BYTES);
+    const currentImageBytes = currentImages.reduce((total, attachment) => total + attachment.data.byteLength, 0);
+    let acceptedImageBytes = 0;
+    const acceptedImages = imagesWithinLimit.slice(0, availableImageSlots).filter((file) => {
+      if (currentImageBytes + acceptedImageBytes + file.size > MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES) return false;
+      acceptedImageBytes += file.size;
       return true;
     });
 
-    if (accepted.length === 0) {
-      if (availableSlots === 0) setNotice(`You can attach up to ${MAX_IMAGE_ATTACHMENTS} images.`);
-      else if (supported.length === 0) setNotice("Paste a PNG, JPEG, WebP, or GIF image.");
-      else if (withinFileLimit.length === 0) setNotice("Each image must be 10 MB or smaller.");
-      else setNotice("Image attachments must be 20 MB or smaller in total.");
-      return;
-    }
+    const availableFileSlots = Math.max(0, MAX_FILE_ATTACHMENTS - currentFiles.length);
+    const filesWithinLimit = textFiles.filter((file) => file.size <= MAX_FILE_ATTACHMENT_BYTES);
+    const currentFileBytes = currentFiles.reduce((total, attachment) => total + new TextEncoder().encode(attachment.text).byteLength, 0);
+    let acceptedFileBytes = 0;
+    const sizedTextFiles = filesWithinLimit.slice(0, availableFileSlots).filter((file) => {
+      if (currentFileBytes + acceptedFileBytes + file.size > MAX_FILE_ATTACHMENTS_TOTAL_BYTES) return false;
+      acceptedFileBytes += file.size;
+      return true;
+    });
 
     try {
-      const additions = await Promise.all(accepted.map(async (file, index) => ({
-        id: `image_${Date.now()}_${index}`,
-        name: clipboardImageName(file, index),
-        mimeType: file.type as ImageAttachmentMimeType,
-        data: new Uint8Array(await file.arrayBuffer()),
-        previewUrl: URL.createObjectURL(file),
-      })));
-      for (const attachment of additions) {
+      const imageAdditions = await Promise.all(acceptedImages.map(async (file, index) => {
+        const mimeType = imageMimeTypeForFile(file);
+        if (!mimeType) throw new Error("Unsupported image type.");
+        return {
+          id: `image_${Date.now()}_${index}`,
+          name: clipboardImageName(file, index),
+          mimeType,
+          data: new Uint8Array(await file.arrayBuffer()),
+          previewUrl: URL.createObjectURL(file),
+        };
+      }));
+      const fileAdditions: ComposerFileAttachment[] = [];
+      let skippedBinary = 0;
+      for (const [index, file] of sizedTextFiles.entries()) {
+        const text = await readTextFileAttachment(file);
+        if (text === null) {
+          skippedBinary += 1;
+          continue;
+        }
+        fileAdditions.push({
+          id: `file_${Date.now()}_${index}`,
+          name: file.name.trim().slice(0, 160) || `attachment-${index + 1}.txt`,
+          text,
+        });
+      }
+
+      if (imageAdditions.length === 0 && fileAdditions.length === 0) {
+        if (imageFiles.length > 0 && availableImageSlots === 0) setNotice(`You can attach up to ${MAX_IMAGE_ATTACHMENTS} images.`);
+        else if (textFiles.length > 0 && availableFileSlots === 0) setNotice(`You can attach up to ${MAX_FILE_ATTACHMENTS} files.`);
+        else if (imageFiles.length > 0 && imagesWithinLimit.length === 0) setNotice("Each image must be 10 MB or smaller.");
+        else if (textFiles.length > 0 && filesWithinLimit.length === 0) setNotice("Each file must be 256 KB or smaller.");
+        else if (imageFiles.length > 0 && acceptedImages.length === 0) setNotice("Image attachments must be 20 MB or smaller in total.");
+        else if (textFiles.length > 0 && sizedTextFiles.length === 0) setNotice("File attachments must be 1 MB or smaller in total.");
+        else setNotice("Attach images, markdown, or text files.");
+        return;
+      }
+
+      for (const attachment of imageAdditions) {
         rememberAttachmentPreview({ name: attachment.name, mimeType: attachment.mimeType, size: attachment.data.byteLength }, attachment.previewUrl);
       }
-      setComposerImageAttachments((latest) => [...latest, ...additions].slice(0, MAX_IMAGE_ATTACHMENTS));
-      setNotice(null);
+      if (imageAdditions.length > 0) {
+        setComposerImageAttachments((latest) => [...latest, ...imageAdditions].slice(0, MAX_IMAGE_ATTACHMENTS));
+      }
+      if (fileAdditions.length > 0) {
+        setComposerFileAttachments((latest) => [...latest, ...fileAdditions].slice(0, MAX_FILE_ATTACHMENTS));
+      }
+      const skipped = skippedUnsupported + skippedBinary
+        + (imageFiles.length - acceptedImages.length)
+        + (textFiles.length - fileAdditions.length - skippedBinary);
+      setNotice(skipped > 0 ? `Attached ${imageAdditions.length + fileAdditions.length} file${imageAdditions.length + fileAdditions.length === 1 ? "" : "s"}. Skipped ${skipped} unsupported or too-large file${skipped === 1 ? "" : "s"}.` : null);
     } catch (error) {
-      setNotice(`Could not read the pasted image: ${errorMessage(error)}`);
+      setNotice(`Could not read the attached file: ${errorMessage(error)}`);
     }
   }, []);
 
@@ -409,6 +484,7 @@ export function App(): ReactElement {
   activeRepoRef.current = activeRepoId;
   composerValueRef.current = composerValue;
   composerImageAttachmentsRef.current = composerImageAttachments;
+  composerFileAttachmentsRef.current = composerFileAttachments;
 
   const refreshWorkspace = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -990,6 +1066,7 @@ export function App(): ReactElement {
       }
       setComposerValue("");
       clearComposerImageAttachments();
+      clearComposerFileAttachments();
       await refreshWorkspace();
       return true;
     } catch (error) {
@@ -998,20 +1075,23 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, "run-task");
     }
-  }, [beginTaskAction, clearComposerImageAttachments, endTaskAction, refreshWorkspace]);
+  }, [beginTaskAction, clearComposerFileAttachments, clearComposerImageAttachments, endTaskAction, refreshWorkspace]);
 
   const createTask = useCallback(async () => {
     const api = window.ctxDesktop;
-    if (!api || !activeProject || (!composerValue.trim() && composerImageAttachments.length === 0) || !selectedDraftAgent) return;
+    if (!api || !activeProject || (!composerValue.trim() && composerImageAttachments.length === 0 && composerFileAttachments.length === 0) || !selectedDraftAgent) return;
     const prompt = composerValue.trim();
     const pendingAttachments = composerImageAttachments;
+    const pendingFiles = composerFileAttachments;
     const attachments = imageAttachmentInputs(pendingAttachments);
     const pendingMetadata = imageAttachmentMetadata(pendingAttachments);
+    const title = formatFileAttachmentsForMessage(prompt, pendingFiles) || composerTaskTitle(prompt, pendingFiles, pendingAttachments.length);
     setBusyAction("create-task");
     setNotice(null);
     // Clear the composer right away so sending feels instant, then restore the draft if the send fails.
     setComposerValue("");
     setComposerImageAttachments([]);
+    setComposerFileAttachments([]);
     try {
       persistProjectComposerPrefs(activeProject.repoId, {
         accessMode: selectedAccessMode,
@@ -1020,7 +1100,7 @@ export function App(): ReactElement {
       });
       const task = await api.createTask({
         repoId: activeProject.repoId,
-        title: prompt || "Review the attached image",
+        title,
         ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
         accessMode: selectedAccessMode,
         ownerAgentId: selectedDraftAgent.id,
@@ -1040,24 +1120,28 @@ export function App(): ReactElement {
         releaseRetainedPreviews(pendingAttachments);
         setOptimisticInitial((current) => current?.taskId === task.id ? null : current);
         setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
+        setComposerFileAttachments((current) => [...pendingFiles, ...current].slice(0, MAX_FILE_ATTACHMENTS));
+        setComposerValue((current) => current.trim() ? current : prompt);
       }
     } catch (error) {
       releaseRetainedPreviews(pendingAttachments);
       setOptimisticInitial((current) => current?.attachments === pendingMetadata ? null : current);
       setComposerValue((current) => current.trim() ? current : prompt);
       setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
+      setComposerFileAttachments((current) => [...pendingFiles, ...current].slice(0, MAX_FILE_ATTACHMENTS));
       setNotice(errorMessage(error));
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerImageAttachments, composerValue, newTaskRuntimeOverride, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, newTaskRuntimeOverride, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || (!composerValue.trim() && composerImageAttachments.length === 0)) return;
+    if (!api || !selectedTask || (!composerValue.trim() && composerImageAttachments.length === 0 && composerFileAttachments.length === 0)) return;
     if (!canSendFollowup) return;
-    const text = composerValue.trim();
     const pendingAttachments = composerImageAttachments;
+    const pendingFiles = composerFileAttachments;
+    const text = formatFileAttachmentsForMessage(composerValue, pendingFiles);
     const attachments = imageAttachmentInputs(pendingAttachments);
     const pendingMetadata = imageAttachmentMetadata(pendingAttachments);
     const localId = `local-${++timelineIdRef.current}`;
@@ -1065,6 +1149,7 @@ export function App(): ReactElement {
     // Clear the composer and show the message immediately so sending does not wait on IPC.
     setComposerValue("");
     setComposerImageAttachments([]);
+    setComposerFileAttachments([]);
     retainComposerPreviews(pendingAttachments);
     setTaskTimeline((current) => appendLocalMessage(current, selectedTask.id, text, localId, {
       ...(pendingMetadata.length ? { attachments: pendingMetadata } : {}),
@@ -1078,10 +1163,11 @@ export function App(): ReactElement {
       releaseRetainedPreviews(pendingAttachments);
       setTaskTimeline((current) => current.filter((item) => item.id !== localId));
       setNotice(errorMessage(error));
-      setComposerValue((current) => current.trim() ? current : text);
+      setComposerValue((current) => current.trim() ? current : composerValue);
       setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
+      setComposerFileAttachments((current) => [...pendingFiles, ...current].slice(0, MAX_FILE_ATTACHMENTS));
     }
-  }, [canSendFollowup, composerImageAttachments, composerValue, refreshWorkspace, selectedTask]);
+  }, [canSendFollowup, composerFileAttachments, composerImageAttachments, composerValue, refreshWorkspace, selectedTask]);
 
   const sendDeliveryFeedback = useCallback(async (message: string) => {
     const api = window.ctxDesktop;
@@ -1573,6 +1659,18 @@ export function App(): ReactElement {
     for (const attachment of composerImageAttachmentsRef.current) releasePreviewUrl(attachment.previewUrl);
   }, []);
 
+  useEffect(() => {
+    const preventWindowFileOpen = (event: DragEvent) => {
+      if (Array.from(event.dataTransfer?.types ?? []).includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", preventWindowFileOpen);
+    window.addEventListener("drop", preventWindowFileOpen);
+    return () => {
+      window.removeEventListener("dragover", preventWindowFileOpen);
+      window.removeEventListener("drop", preventWindowFileOpen);
+    };
+  }, []);
+
   useLayoutEffect(() => {
     const nextKey = composerDraftKey(activeRepoId, selectedTaskId);
     const previousKey = composerSessionKeyRef.current;
@@ -1584,11 +1682,13 @@ export function App(): ReactElement {
       current: {
         value: composerValueRef.current,
         imageAttachments: composerImageAttachmentsRef.current,
+        fileAttachments: composerFileAttachmentsRef.current,
       },
       releasePreviewUrl,
     });
     setComposerValue(restored.value);
     setComposerImageAttachments(restored.imageAttachments);
+    setComposerFileAttachments(restored.fileAttachments);
     composerSessionKeyRef.current = nextKey;
   }, [activeRepoId, selectedTaskId]);
 
@@ -2311,17 +2411,18 @@ export function App(): ReactElement {
             voicePartial={voiceInput.partialText}
             voiceDisabled={composerDisabled || selectedTaskBusy}
             imageAttachments={composerImageAttachments}
-            imageAttachmentsDisabled={composerMode === "memory-answer" || composerDisabled || deliveryAccepting}
+            fileAttachments={composerFileAttachments}
+            attachmentsDisabled={composerMode === "memory-answer" || composerDisabled || deliveryAccepting}
             queuedFollowups={composerMode === "follow-up" && !sideChatActive ? queuedFollowups : []}
             onSteerQueuedFollowup={(messageId) => void interruptQueuedFollowup(messageId)}
             onDiscardQueuedFollowup={(messageId) => void discardQueuedFollowup(messageId)}
             onEditQueuedFollowup={(messageId) => void editQueuedFollowup(messageId)}
             onChange={setComposerValue}
-            onPasteImages={(files) => { void addPastedImages(files); }}
+            onAddFiles={(files) => { void addComposerFiles(files); }}
             onRemoveImageAttachment={removeComposerImageAttachment}
+            onRemoveFileAttachment={removeComposerFileAttachment}
             onSubmit={submitComposer}
             onStop={() => void stopTask()}
-            onOpenProject={() => void chooseProject()}
             onAccessModeChange={(mode) => void changeAccessMode(mode)}
             onAgentChange={setSelectedAgentId}
             onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
@@ -3101,10 +3202,6 @@ function persistProjectComposerPrefs(repoId: string | null | undefined, patch: P
     runtimeOverride: patch.runtimeOverride ?? current.runtimeOverride,
     runtimeTarget: patch.runtimeTarget ?? current.runtimeTarget,
   } satisfies ProjectComposerPrefs));
-}
-
-function isSupportedImageMimeType(value: string): value is ImageAttachmentMimeType {
-  return value === "image/png" || value === "image/jpeg" || value === "image/webp" || value === "image/gif";
 }
 
 function clipboardImageName(file: File, index: number): string {

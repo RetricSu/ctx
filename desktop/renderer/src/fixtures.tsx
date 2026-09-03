@@ -358,7 +358,10 @@ const queuedFollowupLong: QueuedFollowupPreview = {
   attachments: [],
 };
 
-function ComposerPanel(props: { queuedFollowups: QueuedFollowupPreview[] }): ReactElement {
+function ComposerPanel(props: {
+  queuedFollowups?: QueuedFollowupPreview[];
+  fileAttachments?: Array<{ id: string; name: string; text: string }>;
+}): ReactElement {
   return (
     <div className="composer-dock">
       <Composer
@@ -377,16 +380,17 @@ function ComposerPanel(props: { queuedFollowups: QueuedFollowupPreview[] }): Rea
         voiceStatus="idle"
         voiceElapsedSeconds={0}
         imageAttachments={[]}
-        queuedFollowups={props.queuedFollowups}
+        fileAttachments={props.fileAttachments ?? []}
+        queuedFollowups={props.queuedFollowups ?? []}
         onSteerQueuedFollowup={noop}
         onDiscardQueuedFollowup={noop}
         onEditQueuedFollowup={noop}
         onChange={noop}
-        onPasteImages={noop}
+        onAddFiles={noop}
         onRemoveImageAttachment={noop}
+        onRemoveFileAttachment={noop}
         onSubmit={noop}
         onStop={noop}
-        onOpenProject={noop}
         onAccessModeChange={noop}
         onAgentChange={noop}
         onRuntimeTargetChange={noop}
@@ -689,6 +693,29 @@ const catalog: FixtureSection[] = [
     component: "Composer",
     files: ["Composer.tsx"],
     fixtures: [
+      {
+        id: "idle",
+        title: "Idle",
+        note: "plus attaches files",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel />,
+      },
+      {
+        id: "files",
+        title: "File attachments",
+        note: "markdown and a script",
+        width: 520,
+        frame: "composer",
+        render: () => (
+          <ComposerPanel
+            fileAttachments={[
+              { id: "f1", name: "notes.md", text: "# Notes" },
+              { id: "f2", name: "setup.sh", text: "echo hi" },
+            ]}
+          />
+        ),
+      },
       {
         id: "queued-followup",
         title: "Queued follow-up",
