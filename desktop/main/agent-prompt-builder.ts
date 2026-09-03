@@ -61,7 +61,7 @@ export class AgentPromptBuilder {
       "",
       "Retained Agent continuity (non-authoritative):",
       continuity,
-      ...(input.squad && input.lane !== "member" ? formatSquadLeaderContract(input.squad) : []),
+      ...(input.squad && (!input.lane || input.lane === "main") ? formatSquadLeaderContract(input.squad) : []),
       ...(input.lane === "member" ? [
         "",
         "This is a squad member assignment. Report to the squad leader, not the human.",

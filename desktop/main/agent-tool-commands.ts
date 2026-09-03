@@ -18,7 +18,7 @@ export const CREATE_AGENT_NAME = "create_agent";
 export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form, including optional runtime/profile/provider/model/reasoning defaults. Adds it to the Agent team; does not start a run or change the default Agent.";
 
 export const ASSIGN_SQUAD_MEMBER_NAME = "assign_squad_member";
-export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. They run after this turn, return an inspectable artifact, and do not take ownership. Only the squad leader may call this.";
+export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this.";
 
 export interface AssignSquadMemberInput {
   agentId: string;
@@ -263,7 +263,7 @@ export function assignSquadMemberTool(
       label: "Assign squad member",
       promptSnippet: "Assign a squad member on this task",
       promptGuidelines: [
-        "Use assign_squad_member only as squad leader. The member runs after this turn on the same task and returns an inspectable result. Do not treat their output as accepted Context.",
+        "Use assign_squad_member only as squad leader. Read-only members start immediately in parallel. Writable members start after this turn, one at a time. Do not treat their output as accepted Context.",
       ],
     },
   };

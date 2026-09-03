@@ -31,6 +31,7 @@ import type {
   AgentSquad,
   CreateSquadInput,
   RosterOwner,
+  SquadAssignment,
   UpdateSquadInput,
   CandidateRecord,
   DeliveryReview,
@@ -227,6 +228,7 @@ export function App(): ReactElement {
   const [liveSessions, setLiveSessions] = useState<LiveAgentSession[]>([]);
   const liveSessionsRevisionRef = useRef(-1);
   const [taskHandoff, setTaskHandoff] = useState<HandoffArtifact | null>(null);
+  const [assignments, setAssignments] = useState<SquadAssignment[]>([]);
   const [handoffTransfer, setHandoffTransfer] = useState<HandoffTransfer | null>(null);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -867,13 +869,15 @@ export function App(): ReactElement {
     if (!api) return;
     const requestId = ++taskOrchestrationRequestRef.current;
     setTaskHandoff(null);
-    const [runs, handoff] = await Promise.all([
+    const [runs, handoff, nextAssignments] = await Promise.all([
       api.listTaskAgentRuns(taskId),
       api.getTaskHandoff(taskId),
+      api.listTaskAssignments(taskId),
     ]);
     if (requestId !== taskOrchestrationRequestRef.current) return;
     setAgentRuns(runs);
     setTaskHandoff(handoff);
+    setAssignments(nextAssignments);
   }, []);
 
   const openContext = useCallback(() => {
@@ -1871,6 +1875,7 @@ export function App(): ReactElement {
     setCandidates([]);
     setDeliveryReview(null);
     setAgentRuns([]);
+    setAssignments([]);
     setSideTimeline([]);
     setMemberTimeline([]);
     setAgentPanelOpen(false);
@@ -2077,6 +2082,14 @@ export function App(): ReactElement {
         if (event.agentRun.lane === "side" || event.agentRun.lane === "member") return;
       }
       if (event.kind === "handoff" && event.taskId === selectedTaskId) setTaskHandoff(event.handoff);
+      if (event.kind === "squad-assignment" && event.taskId === selectedTaskId) {
+        setAssignments((current) => {
+          const next = current.filter((item) => item.id !== event.assignment.id);
+          next.push(event.assignment);
+          return next.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+        });
+        return;
+      }
       void refreshWorkspace();
     });
   }, [refreshWorkspace, selectedTaskId, startingSideChat?.taskId]);
@@ -2279,6 +2292,7 @@ export function App(): ReactElement {
               <AgentControlPanel
                 task={selectedTask}
                 agent={taskAgent}
+                squadName={selectedTask.squadSnapshot?.name ?? null}
                 agents={agents}
                 runs={agentRuns}
                 liveSessions={liveSessions}
@@ -2416,6 +2430,7 @@ export function App(): ReactElement {
               agentRuns={mainRuns}
               memberRuns={memberRuns}
               memberTimeline={memberTimeline}
+              assignments={assignments}
               liveSessions={liveSessions}
               onStopMember={(runId) => void stopRun(runId)}
               onStartInterview={startMemoryInterview}
@@ -2839,6 +2854,7 @@ const TaskThread = memo(function TaskThread(props: {
   agentRuns: AgentRun[];
   memberRuns?: AgentRun[];
   memberTimeline?: TaskTimelineItem[];
+  assignments?: SquadAssignment[];
   liveSessions?: readonly LiveAgentSession[];
   onStopMember?(runId: string): void;
   onStartInterview(): void;
@@ -3057,6 +3073,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         <SquadMemberCard
           key={run.id}
           run={run}
+          goal={(props.assignments ?? []).find((item) => item.memberRunId === run.id)?.goal ?? null}
           liveSessions={props.liveSessions ?? []}
           timeline={(props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id)}
           busyAction={props.busyAction}
@@ -3233,6 +3250,15 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (event.kind === "followup") {
       // Queued follow-ups live above the composer (Codex-style strip) until they are
       // sent; discarded ones leave no trace in the thread at all.
+      if (event.source === "squad-assignment") {
+        if (event.status !== "sent") continue;
+        rendered.push(
+          <ThreadMessage role="system" runId={event.runId ?? null} key={item.id}>
+            <p className="squad-assignment-result">{event.message}</p>
+          </ThreadMessage>,
+        );
+        continue;
+      }
       if (event.source === "initial" || event.status !== "sent") continue;
       rendered.push(
         <div className="user-message-group" data-run-id={event.runId || undefined} key={item.id}>

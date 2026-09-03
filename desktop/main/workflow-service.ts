@@ -226,8 +226,38 @@ export class WorkflowService {
         const relevant = agentRuns.some((run) => run.taskId === task.id);
         if (relevant) state.tasks[task.id] = { ...task, status: "needs_attention", issue: "App restarted during an Agent Run. Inspect before retrying.", updatedAt: now };
       }
+      this.reconcileAssignmentRecords(state, now, null, "stopped", "App restarted while this Agent Run was active. Inspect evidence and retry as a new attempt.");
       return { agentRuns };
     });
+  }
+
+  async reconcileAssignments(taskId: string, status: "stopped" | "failed", summary: string): Promise<void> {
+    await this.store.update((state) => {
+      this.reconcileAssignmentRecords(state, this.isoNow(), taskId, status, summary);
+    });
+  }
+
+  private reconcileAssignmentRecords(
+    state: { squadAssignments: Record<string, SquadAssignment>; agentRuns: Record<string, AgentRun> },
+    now: string,
+    taskId: string | null,
+    status: "stopped" | "failed",
+    summary: string,
+  ): void {
+    for (const assignment of Object.values(state.squadAssignments)) {
+      if (taskId && assignment.taskId !== taskId) continue;
+      if (assignment.status !== "pending" && assignment.status !== "running") continue;
+      const run = assignment.memberRunId ? state.agentRuns[assignment.memberRunId] : null;
+      const memberInterrupted = Boolean(run && ["stopped", "failed", "needs_attention"].includes(run.status));
+      const abandonPending = taskId !== null && !assignment.memberRunId;
+      if (!memberInterrupted && !abandonPending) continue;
+      state.squadAssignments[assignment.id] = {
+        ...assignment,
+        status,
+        resultSummary: assignment.resultSummary ?? summary,
+        completedAt: assignment.completedAt ?? now,
+      };
+    }
   }
 
   private uniqueId(prefix: string, records: Record<string, unknown>): string {
@@ -265,6 +295,12 @@ export function aggregateTaskStatus(
 function aggregateTaskRecord(task: TaskRecord, runs: AgentRun[], now: string): TaskRecord {
   // Side chats are advisory child runs. Their lifecycle must never replace the
   // task status owned by the main Agent run.
-  const relevant = runs.filter((run) => run.lane !== "side");
+  const relevant = runs.filter((run) => {
+    if (run.lane === "side") return false;
+    if (run.lane === "member") {
+      return ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(run.status);
+    }
+    return true;
+  });
   return { ...task, ...aggregateTaskStatus(task, relevant), updatedAt: now };
 }

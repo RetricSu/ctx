@@ -1105,7 +1105,7 @@ export type TaskRunEvent = TaskRunEventIdentity & (
       message: string;
       attachments?: ImageAttachmentMetadata[];
       status: "queued" | "sent" | "cancelled";
-      source?: "initial" | "followup";
+      source?: "initial" | "followup" | "squad-assignment";
     }
   | { kind: "permission"; request: TaskPermissionRequest }
   | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }

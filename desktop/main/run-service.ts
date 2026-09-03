@@ -91,6 +91,7 @@ interface QueuedFollowup {
   id: string;
   message: string;
   attachments: ImageAttachmentInput[];
+  source?: "followup" | "squad-assignment";
 }
 
 export interface TaskRunServiceOptions {
@@ -540,7 +541,21 @@ export class TaskRunService {
       inputFingerprint: fingerprint,
       inputArtifactIds: handoff ? [handoff.id] : [],
     });
-    await this.executeAgentRun(retry, prepared, "Retry this stage using the recorded evidence and address the prior issue.", handoff, snapshot);
+    let stage = "Retry this stage using the recorded evidence and address the prior issue.";
+    if (previous.lane === "member") {
+      const assignment = (await this.workflowService.listTaskAssignments(previous.taskId))
+        .find((item) => item.memberRunId === previous.id);
+      if (assignment) {
+        await this.workflowService.updateAssignment(assignment.id, {
+          memberRunId: retry.id,
+          status: "running",
+          completedAt: null,
+          resultSummary: null,
+        });
+        stage = assignment.goal || stage;
+      }
+    }
+    await this.executeAgentRun(retry, prepared, stage, handoff, snapshot);
     return this.workflowService.getAgentRun(retry.id);
   }
 
@@ -748,8 +763,8 @@ export class TaskRunService {
   }
 
   async respondPermission(input: TaskPermissionResponseInput): Promise<boolean> {
-    const active = this.requireActive(input.taskId);
-    if (active.runId !== input.runId) throw new Error("Permission response does not match the active Agent Run.");
+    const active = this.liveByRunId(input.runId);
+    if (!active || active.taskId !== input.taskId) throw new Error("Permission response does not match the active Agent Run.");
     if (active.sessionId !== input.sessionId) throw new Error("Permission response does not match the active task session.");
     const reply = input.reply satisfies AgentRuntimePermissionReply;
     const result = await active.service.respondPermission(input.sessionId, input.requestId, reply);
@@ -758,8 +773,8 @@ export class TaskRunService {
   }
 
   async respondQuestion(input: TaskQuestionResponseInput): Promise<boolean> {
-    const active = this.requireActive(input.taskId);
-    if (active.runId !== input.runId) throw new Error("Question response does not match the active Agent Run.");
+    const active = this.liveByRunId(input.runId);
+    if (!active || active.taskId !== input.taskId) throw new Error("Question response does not match the active Agent Run.");
     if (active.sessionId !== input.sessionId) throw new Error("Question response does not match the active task session.");
     const respond = active.service.respondQuestion;
     if (!respond) return false;
@@ -776,6 +791,9 @@ export class TaskRunService {
   }
 
   async runDeliveryReview(taskId: string): Promise<DeliveryReview> {
+    if (this.liveMembers(taskId).length > 0) {
+      throw new Error("Wait for the assigned squad member to finish before delivery inspection.");
+    }
     const active = this.activeRun(taskId);
     if (active && active.lane !== "side") {
       if (!active.sessionIdle) throw new Error("Agent session is not idle; wait for idle or stop before reviewing delivery.");
@@ -814,8 +832,11 @@ export class TaskRunService {
     if (current.status === "abandoned") return current;
     if (current.status === "accepted") throw new Error("Task is accepted and can no longer be abandoned.");
 
-    const active = this.activeRun(taskId);
-    if (active) await this.haltActive(active, "Task was abandoned by the user.");
+    const actives = this.livesForTask(taskId);
+    for (const active of actives) {
+      await this.haltActive(active, "Task was abandoned by the user.");
+    }
+    await this.workflowService.reconcileAssignments(taskId, "stopped", "Task was abandoned by the user.");
 
     const abandoned = await this.projectService.setTaskStatus(
       taskId,
@@ -838,6 +859,7 @@ export class TaskRunService {
     for (const active of actives) {
       await this.haltActive(active, "Agent Run was stopped by the user.");
     }
+    await this.workflowService.reconcileAssignments(taskId, "stopped", "Agent session was stopped by the user.");
     const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "Agent session was stopped by the user.");
     const main = actives.find((active) => active.lane === "main") ?? actives[0]!;
     await this.recordAndEmit(main, { taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
@@ -858,6 +880,9 @@ export class TaskRunService {
       completedAt: new Date().toISOString(),
       issue,
     });
+    if (active.lane === "member") {
+      await this.closeMemberAssignment(active.taskId, active.runId, "stopped", issue);
+    }
   }
 
   async recoverAfterRestart(): Promise<void> {
@@ -882,6 +907,15 @@ export class TaskRunService {
           completedAt: new Date().toISOString(),
           issue: "App shut down while this side chat was open. Retry it to continue against a fresh snapshot.",
         }).catch(() => undefined);
+        return;
+      }
+      if (active.lane === "member") {
+        await this.workflowService.updateAgentRun(active.runId, {
+          status: "needs_attention",
+          completedAt: new Date().toISOString(),
+          issue: "App shut down while this squad assignment was active.",
+        }).catch(() => undefined);
+        await this.closeMemberAssignment(active.taskId, active.runId, "stopped", "App shut down while this squad assignment was active.").catch(() => undefined);
         return;
       }
       // Idle delivery review is waiting on the human, not an in-flight Agent turn.
@@ -1128,9 +1162,8 @@ export class TaskRunService {
           await this.finishMemberAssignment(active, "completed");
           return;
         }
-        if (active.pendingSquadAssignmentIds.length > 0) {
+        if (active.lane === "main") {
           await this.startQueuedSquadAssignments(active);
-          return;
         }
         if (this.liveMembers(active.taskId).length > 0) {
           await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
@@ -1173,6 +1206,7 @@ export class TaskRunService {
 
   private async dispatchNextFollowup(active: ActiveRun): Promise<boolean> {
     if (!this.isCurrentActive(active) || !active.sessionId || !active.sessionIdle || active.sendingFollowup) return false;
+    if (active.lane === "main" && this.writableMemberLive(active.taskId)) return false;
     const followup = active.pendingFollowups.shift();
     if (!followup) return false;
     active.sendingFollowup = true;
@@ -1186,7 +1220,7 @@ export class TaskRunService {
         message: followup.message,
         attachments: await this.attachmentMetadata(followup.attachments),
         status: "sent",
-        source: "followup",
+        source: followup.source ?? "followup",
       });
       await this.recordAndEmit(active, {
         taskId: active.taskId,
@@ -1211,6 +1245,7 @@ export class TaskRunService {
 
   private async interruptPendingFollowup(active: ActiveRun, messageId: string): Promise<boolean> {
     if (!this.isCurrentActive(active) || !active.sessionId || active.sendingFollowup) return false;
+    if (active.lane === "main" && this.writableMemberLive(active.taskId)) return false;
     const steer = active.service.steer;
     if (!steer) return false;
     const index = active.pendingFollowups.findIndex((followup) => followup.id === messageId);
@@ -2106,7 +2141,10 @@ ${message}`;
   }
 
   private async startQueuedSquadAssignments(active: ActiveRun): Promise<void> {
-    const queued = [...active.pendingSquadAssignmentIds];
+    const stored = (await this.workflowService.listTaskAssignments(active.taskId))
+      .filter((item) => item.status === "pending" && item.memberRunId === null)
+      .map((item) => item.id);
+    const queued = [...new Set([...active.pendingSquadAssignmentIds, ...stored])];
     active.pendingSquadAssignmentIds = [];
     if (queued.length === 0 || !this.isCurrentActive(active)) return;
     for (const assignmentId of queued) {
@@ -2210,9 +2248,9 @@ ${message}`;
     if (await this.taskIsTerminal(taskId)) return;
     const leader = this.liveMain(taskId);
     if (leader?.sessionId) {
-      const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments: [] as ImageAttachmentInput[] };
+      const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments: [] as ImageAttachmentInput[], source: "squad-assignment" as const };
       leader.pendingFollowups.push(followup);
-      if (!leader.sessionIdle) {
+      if (!leader.sessionIdle || this.writableMemberLive(taskId)) {
         await this.recordAndEmit(leader, {
           taskId,
           kind: "followup",
@@ -2220,7 +2258,7 @@ ${message}`;
           message,
           attachments: [],
           status: "queued",
-          source: "followup",
+          source: "squad-assignment",
         });
         return;
       }

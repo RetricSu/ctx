@@ -8,6 +8,7 @@ import { friendlyErrorMessage, MarkdownMessage, PermissionPrompt, QuestionPrompt
 
 interface SquadMemberCardProps {
   run: AgentRun;
+  goal?: string | null;
   liveSessions: readonly LiveAgentSession[];
   timeline: TaskTimelineItem[];
   busyAction: string | null;
@@ -31,7 +32,7 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
         <span className={`run-status-icon is-${tone}`}><StatusIcon size={13} className={live ? "run-status-spin" : undefined} /></span>
         <span className="squad-member-card-copy">
           <strong>{props.run.agent.name}</strong>
-          <small>{props.run.agent.role} · {label}</small>
+          <small>{props.run.agent.role} · {label}{props.goal ? ` · ${props.goal}` : ""}</small>
         </span>
         <ChevronDown size={15} />
       </button>

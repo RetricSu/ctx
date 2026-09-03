@@ -120,6 +120,11 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   assert.match(member.system, /squad member assignment/);
   assert.match(member.prompt, /Review the diff/);
   assert.doesNotMatch(member.prompt, /rename_task/);
+
+  const side = builder.build({ task, briefing, agent, squad, lane: "side", purpose: "custom" });
+  assert.doesNotMatch(side.system, /leader of squad/);
+  assert.doesNotMatch(side.system, /assign_squad_member/);
+  assert.match(side.system, /advisory side chat/i);
 });
 
 function fakeTask(): TaskRecord {

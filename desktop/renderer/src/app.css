@@ -5914,6 +5914,7 @@ button.home-warning:hover {
 .squad-member-card.is-working { border-color: color-mix(in srgb, #5b6ee1 35%, var(--border-subtle)); }
 .squad-member-card.is-success { border-color: color-mix(in srgb, #27856f 35%, var(--border-subtle)); }
 .squad-member-card.is-danger { border-color: color-mix(in srgb, #c45c4a 35%, var(--border-subtle)); }
+.squad-assignment-result { white-space: pre-wrap; }
 .agent-field-grid input[type="color"] { height: 34px; padding: 3px; }
 .agent-field-grid textarea { resize: vertical; line-height: 1.45; }
 .agent-runtime-default { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; color: var(--text-muted); font-size: 11px; }

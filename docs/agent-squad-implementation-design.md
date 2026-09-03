@@ -43,7 +43,7 @@ Electron `userData` + `ctx-desktop-v0` (see `desktop/main/index.ts`):
 
 ```text
 {userData}/ctx-desktop-v0/
-  desktop-state.json              # schema v4 metadata, atomic temp+rename
+  desktop-state.json              # schema v5 metadata, atomic temp+rename
   run-event-sequence              # monotonic sequence for run events
   runs/<runId>/events.jsonl       # bounded per-run transcript
   image-attachments/<sha256>      # run image attachments
@@ -57,23 +57,25 @@ cannot clobber each other. A failed write leaves the previous valid JSON.
 Transcripts stay out of `desktop-state.json` on purpose (design §12.2). Cap:
 1000 events or 2 MB per run, then compact.
 
-### 2.2 Schema v4 records
+### 2.2 Schema v5 records
 
 ```text
-DesktopStateV4
+DesktopStateV5
   agents            Record<id, AgentDefinition>      // roster
+  agentSquads       Record<id, AgentSquad>           // first-class squads
   agentContinuity   Record<id, AgentContinuityEntry> // per-agent lessons
   agentRuns         Record<id, AgentRun>             // per-task run history
   handoffs          Record<id, HandoffArtifact>      // cross-task ownership
-  preferences.defaultAgentId                         // new-task default only
-  tasks[].ownerAgentId                               // conversational owner
+  squadAssignments  Record<id, SquadAssignment>      // same-task member dispatch
+  preferences.defaultOwner                           // agent or squad for new tasks
+  tasks[].ownerAgentId                               // conversational owner (leader if squad)
+  tasks[].owner / squadSnapshot                      // first-class squad owner
   tasks[].agentSnapshot                              // frozen at first run
 ```
 
-There is **no** `agentSquads` (or equivalent) key. `WorkflowService` still
-exists as a run/handoff helper; schema v3→v4 **deleted** `workflows`,
-`workflowRuns`, `defaultWorkflowId`, and per-run `stepId` after linear
-playbooks were withdrawn.
+`WorkflowService` still exists as a run/handoff/assignment helper; schema
+v3→v4 **deleted** `workflows`, `workflowRuns`, `defaultWorkflowId`, and per-run
+`stepId` after linear playbooks were withdrawn. Schema v5 added squads.
 
 ### 2.3 AgentDefinition (the individual)
 
@@ -424,16 +426,17 @@ Keep the current single-active-run limit. Parallel member runs are S2 / A5.
    - you remain accountable for the task output contract.
 3. Leader calls `assign_squad_member`:
    - validate `toAgentId` ∈ squad snapshot and active;
-   - capture delivery snapshot;
    - persist `SquadAssignment`;
-   - complete/release the leader session (same as today's side-chat park);
-   - start a `lane: "member"` run with the **member's** snapshot, continuity,
-     runtime defaults, and access intersection;
-   - member prompt = assignment artifact + ctx briefing + output contract.
-4. Member completes (idle + output fingerprint, same completion rule as
-   other runs). Result is stored on the assignment, not as a new task.
-5. Leader session resumes with the result injected as a structured follow-up
-   (inspectable in the main timeline, with a link to the member run).
+   - **read-only** members start immediately on `lane: "member"` in parallel;
+   - **writable** members queue until this leader turn is idle, and only one
+     writable member runs at a time;
+   - the leader session is **parked idle** (same session), not completed;
+   - while a writable member runs, the leader cannot take a write turn
+     (follow-ups stay queued; mutating permissions are rejected).
+4. Member completes. Result is stored on the assignment and injected into the
+   parked leader session as a `squad-assignment` follow-up.
+5. The main timeline shows member work as accordion cards, not a second
+   Composer. The human still talks only to the leader.
 6. Human still accepts delivery. Reviewer/QA members still cannot write if
    their `workspaceMode` is `read_only`.
 
