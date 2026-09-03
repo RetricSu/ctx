@@ -162,33 +162,21 @@ ${invokeHelperSource()}
 }
 
 function dshPluginSource(port: number, token: string, tools: ToolDefinition[]): string {
-  const im = "import";
-  const registrations = tools.map((tool) => {
-    const parameters = Object.fromEntries(
-      Object.entries(tool.inputSchema.properties).map(([name, property]) => [
-        name,
-        {
-          ...adapterProperty(property),
-          required: tool.inputSchema.required.includes(name),
-        },
-      ]),
-    );
-    return `  ctx.tools.register(defineTool({
+  // Loaded from a temp path via `dsh --patch`. Must not import packages —
+  // Node resolves them from this file's directory, which has no node_modules.
+  const registrations = tools.map((tool) => `  ctx.tools.register({
     name: ${JSON.stringify(tool.name)},
     description: ${JSON.stringify(tool.description)},
-    parameters: ${JSON.stringify(parameters)},
+    parameters: ${JSON.stringify(tool.inputSchema)},
     output: {
-      schema: { type: "string", required: true },
-      render(_args, value) { return String(value); },
+      schema: { type: "string" },
+      render(_args, value) { return [{ type: "text", text: String(value) }]; },
     },
     async execute(args) {
       return invoke(${port}, ${JSON.stringify(token)}, ${JSON.stringify(tool.name)}, args);
     },
-  }));`;
-  }).join("\n");
-  return `${im} { defineTool } from "@deepseek-ai/dsh-tools";
-
-export const name = "ctx-tools";
+  });`).join("\n");
+  return `export const name = "ctx-tools";
 export const inject = ["tools"];
 
 export function apply(ctx) {

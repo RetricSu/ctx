@@ -254,8 +254,9 @@ export class DshWebService implements AgentRuntimeService {
       client.openHost((frame, rpcId) => this.handleHostFrame(frame, rpcId), (reason) => this.handleStreamClosed(reason));
       this.watchChild(child);
     } catch (error) {
+      const message = errorMessage(error);
       await this.cleanupAfterFailedStart();
-      this.setStatus("crashed");
+      this.setStatus("crashed", message);
       throw error;
     }
 
@@ -720,7 +721,13 @@ export class DshWebService implements AgentRuntimeService {
       child.stderr.on("data", onData);
       child.once("error", (error) => finish(error));
       child.once("close", (code, signal) => {
-        finish(new Error(`DeepSeek Harness web host exited before serving (${signal ?? code ?? "unknown"}).`));
+        const reason = signal ?? code ?? "unknown";
+        const summary = summarizeHostOutput(output);
+        finish(new Error(
+          summary
+            ? `DeepSeek Harness web host exited before serving (${reason}): ${summary}`
+            : `DeepSeek Harness web host exited before serving (${reason}).`,
+        ));
       });
     });
   }
@@ -792,9 +799,9 @@ export class DshWebService implements AgentRuntimeService {
     return this.startOptions;
   }
 
-  private setStatus(status: AgentRuntimeStatus): void {
+  private setStatus(status: AgentRuntimeStatus, detail?: string): void {
     this._status = status;
-    this.emit({ kind: "server", status });
+    this.emit({ kind: "server", status, ...(detail ? { detail } : {}) });
   }
 
   private emit(event: AgentRuntimeEvent): void {
@@ -933,6 +940,13 @@ function parseSemanticVersion(version: string): { core: [number, number, number]
     core: [Number(match[1]), Number(match[2]), Number(match[3])],
     prerelease: match[4]?.split(".") ?? null,
   };
+}
+
+function summarizeHostOutput(output: string): string {
+  const compact = output.replace(/\s+/g, " ").trim();
+  if (!compact) return "";
+  const index = compact.indexOf("Error: ");
+  return (index >= 0 ? compact.slice(index) : compact).slice(0, 800);
 }
 
 function errorMessage(error: unknown): string {

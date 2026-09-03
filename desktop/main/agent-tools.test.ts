@@ -191,6 +191,11 @@ test("adapters split Codex MCP servers by approval and keep import out of templa
     assert.match(pi, /rename_task/);
     const dsh = readFileSync(session.adapters.dshPatchPath, "utf8");
     assert.match(dsh, /id: ctx-tools/);
+    const dshPlugin = readFileSync(path.join(path.dirname(session.adapters.dshPatchPath), "dsh-tools.mjs"), "utf8");
+    assert.doesNotMatch(dshPlugin, /@deepseek-ai\/dsh-tools/);
+    assert.doesNotMatch(dshPlugin, /\bdefineTool\b/);
+    assert.match(dshPlugin, /ctx\.tools\.register\(/);
+    assert.match(dshPlugin, /type: "text"/);
   } finally {
     await session.close();
   }
