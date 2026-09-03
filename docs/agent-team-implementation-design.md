@@ -5,6 +5,9 @@
 - Implementation completed: 2026-08-27
 - Product principles: [`agent-team-product-principles.md`](agent-team-product-principles.md)
 - Current Desktop baseline: [`desktop-v0-implementation.md`](desktop-v0-implementation.md)
+- Squads (first-class composition of existing Agents + one leader) are a
+  separate, unimplemented design: [`agent-squad-implementation-design.md`](agent-squad-implementation-design.md).
+  Do not treat the current "Agent team" roster copy as a squad.
 
 ## 1. Purpose and status
 
