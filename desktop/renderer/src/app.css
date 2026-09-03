@@ -3030,11 +3030,9 @@ button.home-warning:hover {
   margin: 0 auto 8px;
   border: 1px solid #eeeeee;
   border-radius: var(--radius-lg);
-  padding: 8px 10px 8px 12px;
+  padding: 7px 10px;
   background: var(--surface-subtle);
   color: var(--text-primary);
-  text-align: left;
-  cursor: pointer;
 }
 
 .side-chat-reopen:hover {
@@ -3042,7 +3040,22 @@ button.home-warning:hover {
   background: var(--surface-hover);
 }
 
-.side-chat-reopen > span {
+.side-chat-reopen-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  padding: 1px 0 1px 2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-chat-reopen-copy > span {
   display: grid;
   min-width: 0;
   gap: 1px;
@@ -3064,17 +3077,121 @@ button.home-warning:hover {
   white-space: nowrap;
 }
 
-.side-chat-reopen-action {
+.side-chat-reopen-actions {
+  display: flex;
   flex: 0 0 auto;
-  margin-left: auto;
-  border: 1px solid var(--border-strong);
-  border-radius: 9px;
-  padding: 5px 9px;
-  background: var(--surface-main);
-  color: var(--text-secondary);
+  align-items: center;
+  gap: 6px;
+}
+
+.side-chat-reopen-actions .button-quiet {
+  padding: 4px 9px;
   font-size: 12px;
-  font-weight: 540;
+}
+
+.side-chat-reopen-actions .button-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* Side chats rows living under Run history in the Agent control panel. */
+.side-chat-history-list {
+  display: grid;
+  gap: 6px;
+}
+
+.side-chat-history-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 7px 8px 7px 10px;
+  background: var(--surface-subtle);
+}
+
+.side-chat-history-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.side-chat-history-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.side-chat-history-head > i {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.side-chat-history-head > strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.side-chat-history-head > small {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.side-chat-history-snippet {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-chat-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.side-chat-history-actions .button-quiet {
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+/* Light "forwarded from a side chat" marker inside a main-thread user message. */
+.side-chat-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+  border: 1px solid rgba(95, 121, 223, 0.22);
+  border-radius: 999px;
+  padding: 3px 9px;
+  background: rgba(95, 121, 223, 0.07);
+  color: #4d63b7;
+  font-size: 11px;
+  font-weight: 540;
+  cursor: pointer;
+}
+
+.side-chat-source:hover {
+  border-color: rgba(95, 121, 223, 0.4);
+  background: rgba(95, 121, 223, 0.12);
+  color: #3f53a4;
 }
 
 .composer-wrap {

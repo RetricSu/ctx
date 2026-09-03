@@ -38,6 +38,7 @@ import type {
 } from "../../../shared/ipc.js";
 import { hasLiveRun, hasLiveSideSession, isAgentRunInProgress } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import { sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js";
 import { ImpactCard, isTransportFailure } from "./Conversation.js";
 import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
 
@@ -60,6 +61,10 @@ interface AgentControlPanelProps {
   onStartSideChat(agentId: string, message: string, runtimeTarget: RuntimeTarget): void;
   onCreateHandoffTask(agentId: string, note: string, runtimeTarget: RuntimeTarget): void;
   onOpenSideChat(runId: string): void;
+  /** One-click forward of a past side chat to the main Agent (same path as the drawer footer). */
+  onSendSideChatToMain?(runId: string): void;
+  /** First user question per side run, keyed by run id; filled by the App from the recorded timeline. */
+  sideChatSnippets?: Record<string, string | null>;
   onOpenRun(runId: string): void;
   onSelectLinkedTask(taskId: string): void;
   onRetry(runId: string): void;
@@ -90,7 +95,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const actionAgent = availableAgents.find((agent) => agent.id === actionAgentId) ?? availableAgents[0] ?? null;
   const ownerName = props.agent?.name ?? "The current Agent";
   const sideRuns = props.runs.filter((run) => run.lane === "side");
-  const latestSideRun = sideRuns.at(-1) ?? null;
+  const agentColorById = new Map(props.agents.map((agent) => [agent.id, agent.color]));
   const sideChatActive = hasLiveSideSession(props.liveSessions, props.task.id);
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
   const showLeaveTask = canAbandonTask(props.task.status);
@@ -242,12 +247,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                     {actionForm === "handoff" ? actionConfiguration : null}
                   </div>
                 </div>
-                {latestSideRun ? (
-                  <button className="agent-control-chip is-side" type="button" onClick={() => props.onOpenSideChat(latestSideRun.id)}>
-                    <MessagesSquare size={12} />
-                    Side chat · {latestSideRun.status.replaceAll("_", " ")}
-                  </button>
-                ) : null}
                 {props.task.handedOffToTaskId ? (
                   <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffToTaskId!)}>
                     Handed off → open new chat
@@ -292,6 +291,18 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           onStop={props.onStop}
           onOpenRun={props.onOpenRun}
         />
+        {sideRuns.length > 0 ? (
+          <SideChatRunList
+            runs={sideRuns}
+            liveSessions={props.liveSessions}
+            agentColorById={agentColorById}
+            busy={props.busy}
+            onOpenSideChat={props.onOpenSideChat}
+            onStop={props.onStop}
+            {...(props.sideChatSnippets ? { snippets: props.sideChatSnippets } : {})}
+            {...(props.onSendSideChatToMain ? { onSendToMain: props.onSendSideChatToMain } : {})}
+          />
+        ) : null}
         {showLeaveTask ? (
           <section className="agent-control-section abandon-control">
             <header>
@@ -752,8 +763,66 @@ function RunHistory(props: {
   );
 }
 
-function runSectionHeading(
-  runCount: number,
+/** Side chats live in the same history area as main runs: one place per task
+ * that lists what this task has done. Each row carries its own state so the
+ * rows never borrow the main-run inspector semantics (retry, delivery, …). */
+function SideChatRunList(props: {
+  runs: AgentRun[];
+  liveSessions: readonly LiveAgentSession[];
+  snippets?: Record<string, string | null>;
+  agentColorById: Map<string, string>;
+  busy: boolean;
+  onOpenSideChat(runId: string): void;
+  onStop(runId: string): void;
+  onSendToMain?(runId: string): void;
+}): ReactElement {
+  return (
+    <section className="agent-control-section run-history side-chat-history" aria-label="Side chats">
+      <header>
+        <span className="agent-control-section-title">
+          <strong><MessagesSquare size={13} /> Side chats ({props.runs.length})</strong>
+          <small>Read-only advice; only what you forward reaches the main Agent.</small>
+        </span>
+      </header>
+      <div className="side-chat-history-list">
+        {props.runs.map((run) => {
+          const live = hasLiveRun(props.liveSessions, run.id);
+          const ui = sideChatUiState(run.status, live);
+          const presentation = sideChatRowPresentation(run.status, live);
+          const sent = run.status === "completed";
+          const snippet = props.snippets?.[run.id] ?? null;
+          const color = props.agentColorById.get(run.agent.agentId) ?? "#8a8f98";
+          const openLabel = run.status === "stale" ? "View" : "Open";
+          const sendToMain = props.onSendToMain;
+          return (
+            <div className={`side-chat-history-row is-${presentation.tone}`} key={run.id}>
+              <div className="side-chat-history-copy">
+                <span className="side-chat-history-head">
+                  <i style={{ background: color }} aria-hidden="true" />
+                  <strong>{run.agent.name}</strong>
+                  <small>{formatRunClock(run.startedAt)}</small>
+                </span>
+                <small className="side-chat-history-snippet">{snippet || "—"}</small>
+              </div>
+              <span className={`run-status-pill${presentation.tone === "muted" ? "" : ` is-${presentation.tone}`}`}>{presentation.label}</span>
+              <span className="side-chat-history-actions">
+                <button className="button-quiet" type="button" disabled={props.busy} onClick={() => props.onOpenSideChat(run.id)}>{openLabel}</button>
+                {ui.canEnd ? (
+                  <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={() => props.onStop(run.id)}>End</button>
+                ) : null}
+                {!sent && run.status !== "stale" && ui.canSendToMain && sendToMain ? (
+                  <button className="button-quiet" type="button" disabled={props.busy} onClick={() => sendToMain(run.id)}>Send to main</button>
+                ) : null}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function runSectionHeading(  runCount: number,
   selectedRun: AgentRun | null,
   selectedRunIsLive: boolean,
 ): string {

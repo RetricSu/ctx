@@ -236,6 +236,8 @@ function DeliveryPanel(props: {
   live?: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
   liveSessions?: { taskId: string; runId: string; lane: "main" | "side" }[];
   runInsights?: Record<string, AgentRunConversationInsight>;
+  sideChatSnippets?: Record<string, string | null>;
+  onSendSideChatToMain?: (runId: string) => void;
 }): ReactElement {
   return (
     <AgentControlPanel
@@ -253,6 +255,8 @@ function DeliveryPanel(props: {
       open={true}
       focusedRunId={props.focusedRunId ?? null}
       {...(props.runInsights ? { runInsights: props.runInsights } : {})}
+      {...(props.sideChatSnippets ? { sideChatSnippets: props.sideChatSnippets } : {})}
+      {...(props.onSendSideChatToMain ? { onSendSideChatToMain: props.onSendSideChatToMain } : {})}
       onOpenChange={noop}
       onStartSideChat={noop}
       onCreateHandoffTask={noop}
@@ -276,6 +280,28 @@ const reviewerSnapshot: AgentSnapshot = {
   name: reviewer.name,
   role: reviewer.role,
 };
+
+/** Run history with a completed main run plus side chats in several states. */
+function SideChatHistoryFixture(): ReactElement {
+  return (
+    <DeliveryPanel
+      status="needs_attention"
+      runs={[
+        makeRun(1, "completed"),
+        makeRun(2, "idle", { id: "run-side-1", lane: "side", purpose: "review", agent: reviewerSnapshot, startedAt: "2026-09-02T09:20:00.000Z" }),
+        makeRun(3, "completed", { id: "run-side-2", lane: "side", purpose: "review", agent: reviewerSnapshot, startedAt: "2026-09-02T09:05:00.000Z" }),
+        makeRun(4, "stale", { id: "run-side-3", lane: "side", purpose: "review", agent: agentSnapshot, startedAt: "2026-09-02T08:40:00.000Z" }),
+      ]}
+      liveSessions={[{ taskId: "task-fixture", runId: "run-side-1", lane: "side" }]}
+      sideChatSnippets={{
+        "run-side-1": "长视频 process 崩了之后的行为现在到底符不符合 PRODUCT.md？",
+        "run-side-2": "那把续跑和目录收敛一起修掉，别留尾巴。",
+        "run-side-3": "workdir 现在为什么还会长出新的中间文件夹？",
+      }}
+      onSendSideChatToMain={noop}
+    />
+  );
+}
 
 let sideSequence = 0;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -657,6 +683,12 @@ const catalog: FixtureSection[] = [
             }}
           />
         ),
+      },
+      {
+        id: "side-chats",
+        title: "Side chats",
+        note: "rows under run history",
+        render: () => <SideChatHistoryFixture />,
       },
     ],
   },
