@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
+import { stat } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import {
@@ -308,6 +309,25 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     assertString(runId, "runId");
     return runService.listRunEvents(runId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.inspectAgentRunConversation, async (event, runId: unknown) => {
+    assertTrustedSender(event);
+    assertString(runId, "runId");
+    return runService.inspectAgentRunConversation(runId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.revealAgentRunConversation, async (event, runId: unknown) => {
+    assertTrustedSender(event);
+    assertString(runId, "runId");
+    const revealPath = await runService.revealAgentRunConversationPath(runId);
+    const info = await stat(revealPath).catch(() => null);
+    if (info?.isFile()) {
+      shell.showItemInFolder(revealPath);
+      return;
+    }
+    const error = await shell.openPath(info?.isDirectory() ? revealPath : path.dirname(revealPath));
+    if (error) throw new Error(error);
   });
 
   ipcMain.handle(DESKTOP_IPC.readImageAttachment, async (event, storageId: unknown) => {

@@ -139,6 +139,15 @@ test("workflow, side chat, handoff, and gates use narrow validated IPC", () => {
   assert.match(ipcSource, /decision must be approve, reject, or retry/);
 });
 
+test("run conversation inspection and reveal stay behind validated IPC", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.inspectAgentRunConversation/);
+  assert.match(ipcSource, /return runService\.inspectAgentRunConversation\(runId\)/);
+  assert.match(ipcSource, /DESKTOP_IPC\.revealAgentRunConversation/);
+  assert.match(ipcSource, /runService\.revealAgentRunConversationPath\(runId\)/);
+  assert.match(ipcSource, /shell\.showItemInFolder\(revealPath\)/);
+  assert.doesNotMatch(ipcSource, /revealAgentRunConversation[\s\S]*openPath\(runId\)/);
+});
+
 test("handoff summary read stays behind a narrow validated IPC channel", () => {
   assert.match(ipcSource, /DESKTOP_IPC\.getTaskHandoff/);
   assert.match(ipcSource, /return runService\.getTaskHandoff\(taskId\)/);

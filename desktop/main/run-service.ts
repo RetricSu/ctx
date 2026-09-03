@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import {
   runtimeTargetKey,
@@ -16,8 +17,14 @@ import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
 import { renameTaskTool, showImageTool, type ShowImageInput } from "./agent-tool-commands.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
+import {
+  conversationRevealPath,
+  inspectRunConversation,
+  nodeRunConversationFs,
+} from "./run-conversation.js";
 import type {
   AgentRun,
+  AgentRunConversationInsight,
   AgentStepDefinition,
   CreateHandoffTaskInput,
   DeliveryReceipt,
@@ -184,6 +191,25 @@ export class TaskRunService {
 
   listRunEvents(runId: string): Promise<RunEventRecord[]> {
     return this.eventStore.list(runId);
+  }
+
+  async inspectAgentRunConversation(runId: string): Promise<AgentRunConversationInsight> {
+    const run = await this.workflowService.getAgentRun(runId);
+    return inspectRunConversation({
+      run,
+      eventsPath: this.eventStore.eventsFile(runId),
+      fs: nodeRunConversationFs({
+        homedir: os.homedir(),
+        ...(process.env.CODEX_HOME?.trim() ? { codexHome: process.env.CODEX_HOME.trim() } : {}),
+      }),
+    });
+  }
+
+  async revealAgentRunConversationPath(runId: string): Promise<string> {
+    const insight = await this.inspectAgentRunConversation(runId);
+    const target = conversationRevealPath(insight);
+    await mkdir(path.extname(target) ? path.dirname(target) : target, { recursive: true });
+    return target;
   }
 
   readImageAttachment(storageId: string): Promise<Uint8Array> {

@@ -63,6 +63,8 @@ export const DESKTOP_IPC = {
   getTaskWorkflowRun: "ctx-desktop:workflow:get-task-run",
   getTaskHandoff: "ctx-desktop:workflow:get-task-handoff",
   listRunEvents: "ctx-desktop:workflow:list-run-events",
+  inspectAgentRunConversation: "ctx-desktop:run:inspect-conversation",
+  revealAgentRunConversation: "ctx-desktop:run:reveal-conversation",
   readImageAttachment: "ctx-desktop:attachment:read-image",
   startWorkflow: "ctx-desktop:workflow:start",
   startSideChat: "ctx-desktop:workflow:side-chat",
@@ -332,6 +334,8 @@ export interface DesktopApi {
   getTaskWorkflowRun(taskId: string): Promise<WorkflowRun | null>;
   getTaskHandoff(taskId: string): Promise<HandoffArtifact | null>;
   listRunEvents(runId: string): Promise<RunEventRecord[]>;
+  inspectAgentRunConversation(runId: string): Promise<AgentRunConversationInsight>;
+  revealAgentRunConversation(runId: string): Promise<void>;
   readImageAttachment(storageId: string): Promise<Uint8Array>;
   startWorkflow(input: StartWorkflowInput): Promise<WorkflowRun>;
   startSideChat(input: StartSideChatInput): Promise<AgentRun>;
@@ -730,6 +734,15 @@ export interface AgentRun {
   updatedAt: string;
   completedAt: string | null;
   issue: string | null;
+}
+
+/** Read-only projection of a run's session occupancy and on-disk conversation file. */
+export interface AgentRunConversationInsight {
+  runId: string;
+  usedTokens: number | null;
+  windowTokens: number | null;
+  conversationPath: string | null;
+  eventsPath: string;
 }
 
 /** Process-local presence of an Agent session. Not persisted; never infer this from AgentRun.status. */

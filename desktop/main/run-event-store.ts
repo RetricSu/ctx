@@ -52,6 +52,14 @@ export class RunEventStore {
     return this.serialized(async () => this.read(runId));
   }
 
+  eventsFile(runId: string): string {
+    return this.eventsPath(runId);
+  }
+
+  runDirectory(runId: string): string {
+    return path.dirname(this.eventsPath(runId));
+  }
+
   async saveImageAttachments(attachments: ImageAttachmentInput[]): Promise<ImageAttachmentMetadata[]> {
     if (attachments.length === 0) return [];
     await mkdir(this.attachmentsPath(), { recursive: true });

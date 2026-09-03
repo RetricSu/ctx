@@ -283,12 +283,18 @@ test("protected linear playbooks expose snapshots, run controls, retries, and hu
   assert.match(workflowRailSource, /aria-label="Playbook"/);
 });
 
-test("run history keeps attempt selection compact", () => {
+test("run history keeps run selection compact and shows occupancy, model, and duration", () => {
   assert.doesNotMatch(workflowRailSource, /select one to inspect/);
-  assert.match(workflowRailSource, /<strong>Attempt \{run\.attempt\}<\/strong>/);
-  assert.match(workflowRailSource, /props\.runs\.length === 1\s*\?/);
+  assert.doesNotMatch(workflowRailSource, /Attempt \{run\.attempt\}|Attempts \(/);
+  assert.match(workflowRailSource, /runModelLabel\(run\)/);
+  assert.match(workflowRailSource, /Open conversation data/);
+  assert.match(workflowRailSource, /Context now/);
+  assert.match(workflowRailSource, /api\.inspectAgentRunConversation/);
+  assert.match(workflowRailSource, /revealAgentRunConversation/);
   assert.match(appStyles, /\.agent-run-tabs button \{[^}]*border: 0;/);
   assert.match(appStyles, /\.agent-run-tabs button\.is-selected \{ background: var\(--surface-subtle\); \}/);
+  assert.match(appStyles, /\.run-context-meter/);
+  assert.match(appStyles, /\.run-inspector-facts \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
 });
 
 test("failed runs can be retried or the task can be abandoned", () => {
@@ -495,8 +501,9 @@ test("stop buttons follow live sessions instead of persisted idle or checking st
   assert.match(appSource, /api\.onLiveSessions/);
   assert.match(appSource, /api\.listLiveSessions/);
   assert.match(appSource, /liveSessions=\{liveSessions\}/);
-  assert.match(workflowRailSource, /hasLiveRun\(props\.liveSessions, selectedRun\.id\)/);
-  assert.match(workflowRailSource, /isAgentRunInProgress\(selectedRun\.status\)/);
+  assert.match(workflowRailSource, /hasLiveRun\(props\.liveSessions, run\.id\) && isAgentRunInProgress\(run\.status\)/);
+  assert.match(workflowRailSource, /selectedRunIsLive/);
+  assert.match(workflowRailSource, /isAgentRunInProgress\(run\.status\)/);
   assert.match(workflowRailSource, /hasLiveSideSession\(props\.liveSessions, props\.task\.id\)/);
   assert.match(sideChatDrawerSource, /LIVE_COMPOSE_STATUSES/);
   assert.match(sideChatDrawerSource, /live && LIVE_COMPOSE_STATUSES\.has\(status\)/);
