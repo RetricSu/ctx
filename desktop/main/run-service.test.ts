@@ -348,6 +348,45 @@ test("TaskRunService show_image stores a worktree image and emits a persisted im
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService create_agent adds a teammate without changing the default", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Create agent task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  const text = await toolSession.invoke("create_agent", {
+    name: "Scout",
+    instructions: "Look around.",
+    outputContract: "Report findings.",
+    role: "custom",
+    workspaceMode: "read_write",
+    accessCeiling: "full",
+  });
+  assert.match(text, /Created Agent Scout \(agent_/);
+
+  const agents = new AgentService(projectService.getStateStore());
+  const created = (await agents.listAgents()).find((agent) => agent.name === "Scout");
+  assert.ok(created);
+  assert.equal(created.role, "custom");
+  assert.equal(created.workspaceMode, "read_write");
+  assert.equal(created.accessCeiling, "full");
+  assert.equal(created.runtimeDefaults, null);
+  assert.equal((await agents.getPreferences()).defaultAgentId, "agent_generalist");
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService keeps idle delivery sessions for follow-up and releases them only after accept", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

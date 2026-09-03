@@ -1,3 +1,9 @@
+import type {
+  AgentEditableFields,
+  AgentRole,
+  AgentWorkspaceMode,
+  TaskAccessMode,
+} from "../shared/ipc.js";
 import type { ToolContext, ToolDefinition } from "./agent-tools.js";
 
 export const RENAME_TASK_NAME = "rename_task";
@@ -6,15 +12,23 @@ export const RENAME_TASK_DESCRIPTION = "Rename this ctx task. Call once after yo
 export const SHOW_IMAGE_NAME = "show_image";
 export const SHOW_IMAGE_DESCRIPTION = "Show an image file inline in this ctx task conversation. Use it for screenshots, diagrams, or generated visuals the human should see — image file paths pasted into chat text are not rendered.";
 
+export const CREATE_AGENT_NAME = "create_agent";
+export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form. Adds it to the Agent team; does not start a run or change the default Agent.";
+
+const AGENT_ROLES: AgentRole[] = ["generalist", "builder", "reviewer", "qa", "custom"];
+const WORKSPACE_MODES: AgentWorkspaceMode[] = ["read_only", "read_write"];
+const ACCESS_CEILINGS: TaskAccessMode[] = ["ask", "auto", "full"];
+const AGENT_ICONS = ["sparkles", "hammer", "search", "check"];
+
 /**
  * Application commands that Agent tools may call.
  *
  * Registered now:
  * - RenameTask — low risk, main lane, auto-approved, repeats allowed
  * - ShowImage — low risk, main lane, auto-approved, worktree images only
+ * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  *
  * Next (not registered until product semantics are decided):
- * - CreateAgent — human approval, no privilege escalation, inherit caller access
  * - CreateTask — human approval, current repo, isolated worktree, create only
  */
 export function renameTaskTool(
@@ -105,4 +119,65 @@ export function parseShowImageInput(input: unknown): ShowImageInput {
     ? record.caption.trim().slice(0, 200)
     : null;
   return { path: record.path, caption };
+}
+
+export function createAgentTool(
+  execute: (input: AgentEditableFields, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: CREATE_AGENT_NAME,
+    description: CREATE_AGENT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        name: { type: "string", description: "Agent name, max 80 chars." },
+        description: { type: "string", description: "Short description, max 600 chars." },
+        role: { type: "string", enum: AGENT_ROLES, description: "Agent role." },
+        instructions: { type: "string", description: "Role instructions, max 12000 chars." },
+        outputContract: { type: "string", description: "Output contract, max 4000 chars." },
+        icon: { type: "string", enum: AGENT_ICONS, description: "Roster icon name." },
+        color: { type: "string", description: "Six-digit hex color, for example #5b6ee1." },
+        workspaceMode: { type: "string", enum: WORKSPACE_MODES, description: "read_write or read_only." },
+        accessCeiling: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
+      },
+      required: ["name", "instructions", "outputContract"],
+    },
+    policy: {
+      lanes: ["main"],
+      modes: ["implementation", "review", "test"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseCreateAgentInput,
+    execute: (input, context) => execute(input as AgentEditableFields, context),
+    pi: {
+      label: "Create Agent",
+      promptSnippet: "Create a personal Agent in the team roster",
+      promptGuidelines: [
+        "Use create_agent to add a teammate to the Agent team, same as the Agent Manager Create Agent form. It does not start a run or change the default Agent.",
+      ],
+    },
+  };
+}
+
+export function parseCreateAgentInput(input: unknown): AgentEditableFields {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.name !== "string") throw new Error("name required");
+  if (typeof record.instructions !== "string") throw new Error("instructions required");
+  if (typeof record.outputContract !== "string") throw new Error("outputContract required");
+  return {
+    name: record.name,
+    description: typeof record.description === "string" ? record.description : "",
+    role: typeof record.role === "string" ? record.role as AgentRole : "custom",
+    instructions: record.instructions,
+    outputContract: record.outputContract,
+    icon: typeof record.icon === "string" ? record.icon : "sparkles",
+    color: typeof record.color === "string" ? record.color : "#5b6ee1",
+    workspaceMode: typeof record.workspaceMode === "string" ? record.workspaceMode as AgentWorkspaceMode : "read_write",
+    accessCeiling: typeof record.accessCeiling === "string" ? record.accessCeiling as TaskAccessMode : "ask",
+    runtimeDefaults: null,
+  };
 }

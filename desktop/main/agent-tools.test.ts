@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
-import { parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME } from "./agent-tool-commands.js";
+import { createAgentTool, CREATE_AGENT_NAME, parseCreateAgentInput, parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME } from "./agent-tool-commands.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -46,6 +46,14 @@ test("selectTools hides show_image from side chats and candidate mode", () => {
   assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
 
+test("selectTools hides create_agent from side chats and candidate mode", () => {
+  const tool = createAgentTool(async (input) => input.name);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_AGENT_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
+  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
+});
+
 test("parseShowImageInput requires a path and normalizes the caption", () => {
   assert.deepEqual(parseShowImageInput({ path: "/repo/shot.png" }), { path: "/repo/shot.png", caption: null });
   assert.deepEqual(parseShowImageInput({ path: "/repo/shot.png", caption: "  Home page  " }), { path: "/repo/shot.png", caption: "Home page" });
@@ -80,6 +88,35 @@ test("ToolHost invokes show_image over HTTP", async () => {
   } finally {
     await session.close();
   }
+});
+
+test("parseCreateAgentInput requires name, instructions, and outputContract", () => {
+  assert.deepEqual(parseCreateAgentInput({
+    name: "Scout",
+    instructions: "Look around.",
+    outputContract: "Report findings.",
+  }), {
+    name: "Scout",
+    description: "",
+    role: "custom",
+    instructions: "Look around.",
+    outputContract: "Report findings.",
+    icon: "sparkles",
+    color: "#5b6ee1",
+    workspaceMode: "read_write",
+    accessCeiling: "ask",
+    runtimeDefaults: null,
+  });
+  assert.equal(parseCreateAgentInput({
+    name: "QA helper",
+    role: "qa",
+    instructions: "Test.",
+    outputContract: "Results.",
+    workspaceMode: "read_only",
+    accessCeiling: "full",
+  }).accessCeiling, "full");
+  assert.throws(() => parseCreateAgentInput({}), /name required/);
+  assert.throws(() => parseCreateAgentInput({ name: "Scout" }), /instructions required/);
 });
 
 test("parseRenameTaskInput requires a string title", () => {
