@@ -549,7 +549,11 @@ export class PiCliService implements AgentRuntimeService {
       // Modern Pi still emits agent_end before compaction/retry/follow-up, then
       // agent_settled. Treating agent_end as idle lets delivery-review jump any
       // in-flight text_deltas and split one sentence into two bubbles.
-      if (value.willRetry !== true && this.idleOnAgentEnd && !this.settled) this.finishTurns(sessionId);
+      if (value.willRetry === true) {
+        this.emit({ kind: "retrying", sessionId, message: "The model provider is reconnecting." });
+        return;
+      }
+      if (this.idleOnAgentEnd && !this.settled) this.finishTurns(sessionId);
       return;
     }
     if (type === "extension_error") {

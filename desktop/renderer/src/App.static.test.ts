@@ -653,6 +653,15 @@ test("switching runtime in an existing task chat shows a quiet pending hint and 
   assert.doesNotMatch(appSource, /The next message starts a new session with a handoff brief/);
 });
 
+test("provider reconnects surface a visible countdown notice instead of silent stops", () => {
+  assert.match(appSource, /isReconnectStatus/);
+  assert.match(appSource, /<ReconnectNotice/);
+  assert.match(conversationSource, /Reconnecting in \\d\+s/);
+  assert.match(conversationSource, /Provider connection lost/);
+  assert.match(conversationSource, /Provider connection restored/);
+  assert.match(appStyles, /\.reconnect-notice/);
+});
+
 test("in-progress messages animate the text without a separate dot indicator", () => {
   assert.doesNotMatch(appSource, /className="thinking-line"><i/);
   assert.match(appStyles, /\.thinking-line[\s\S]*?background-clip: text/);

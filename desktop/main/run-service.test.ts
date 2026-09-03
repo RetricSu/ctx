@@ -688,7 +688,7 @@ test("TaskRunService abandons a failed task instead of requiring another retry",
   const preflight = await projectService.selectRepository(repo);
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Failed then abandoned", checkCommand: "" });
   const fake = new FakeOpenCodeRun();
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake), undefined, undefined, undefined, { reconnectAttempts: 0 });
 
   await runService.runTask(task.id);
   fake.emit({ kind: "error", sessionId: "session-run", message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)" });
@@ -730,7 +730,7 @@ test("TaskRunService abandon wins over an in-flight failure write", async () => 
   const preflight = await projectService.selectRepository(repo);
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Abandon during failure", checkCommand: "" });
   const fake = new FakeOpenCodeRun();
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake), undefined, undefined, undefined, { reconnectAttempts: 0 });
 
   await runService.runTask(task.id);
   fake.emit({ kind: "error", sessionId: "session-run", message: "unexpected status 503 Service Unavailable" });
@@ -818,6 +818,73 @@ test("TaskRunService ignores events from non-active sessions", async () => {
   await pause();
   assert.equal((await projectService.getTask(task.id)).status, "running");
   assert.equal(JSON.stringify(runEvents).includes("stale-session"), false);
+});
+
+test("TaskRunService auto-reconnects a transport failure by re-issuing the same prompt", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Reconnect after 503", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake), undefined, undefined, undefined, { reconnectAttempts: 2, reconnectDelayMs: 5 });
+
+  await runService.runTask(task.id);
+  const before = fake.prompts.length;
+  assert.ok(before >= 1);
+  fake.emit({ kind: "error", sessionId: "session-run", message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)" });
+  await waitForCondition(() => fake.prompts.length > before);
+  assert.equal(fake.prompts.length, before + 1);
+  assert.equal(fake.prompts[before]!.sessionId, "session-run");
+  // The run is still alive while it reconnects instead of being failed.
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.notEqual(runs.at(-1)?.status, "failed");
+  await runService.stopTask(task.id);
+});
+
+test("TaskRunService fails an implement run with an explicit issue when reconnect attempts are exhausted", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Reconnect exhausted", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake), undefined, undefined, undefined, { reconnectAttempts: 1, reconnectDelayMs: 5 });
+
+  await runService.runTask(task.id);
+  const before = fake.prompts.length;
+  // First outage: reconnect attempt runs (prompt succeeds) but has no budget left.
+  fake.emit({ kind: "error", sessionId: "session-run", message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)" });
+  await waitForCondition(() => fake.prompts.length === before + 1);
+  // Second outage: no reconnect attempts left, so the run fails explicitly.
+  fake.emit({ kind: "error", sessionId: "session-run", message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.at(-1)?.status, "failed");
+  assert.match(runs.at(-1)?.issue ?? "", /503 Service Unavailable/);
+  await runService.abandonTask(task.id);
+});
+
+test("TaskRunService surfaces a runtime retrying signal as a reconnect status without failing", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Runtime retry notice", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const runEvents: unknown[] = [];
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "retrying", sessionId: "session-run", attempt: 1, message: "Provider is reconnecting." });
+  await pause();
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+  const statuses = runEvents.filter((event): event is TaskRunEvent => Boolean(event) && typeof event === "object" && (event as { kind?: string }).kind === "status");
+  assert.equal(statuses.some((event) => /Provider connection lost/.test((event as { message?: string }).message ?? "")), true);
+  await runService.stopTask(task.id);
 });
 
 test("TaskRunService stop aborts an in-flight delivery review check", async () => {

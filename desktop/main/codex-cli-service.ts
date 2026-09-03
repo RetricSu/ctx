@@ -558,11 +558,21 @@ export class CodexCliService implements AgentRuntimeService {
       return;
     }
     if (notification.method === "error") {
-      if (params.willRetry === true || params.will_retry === true) return;
+      const message = notificationErrorMessage(notification.params);
+      // Codex will retry the request itself: relay the transient failure so the
+      // task stays alive and the user sees a reconnect notice instead of silence.
+      if (params.willRetry === true || params.will_retry === true) {
+        this.emit({
+          kind: "retrying",
+          ...(sessionId ? { sessionId } : {}),
+          message: message || "The model provider is reconnecting.",
+        });
+        return;
+      }
       this.emit({
         kind: "error",
         ...(sessionId ? { sessionId } : {}),
-        message: notificationErrorMessage(notification.params),
+        message,
       });
       return;
     }

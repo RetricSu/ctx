@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { friendlyErrorMessage, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseToolSections, toolEventSubject } from "./Conversation.js";
+import { friendlyErrorMessage, isReconnectStatus, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseToolSections, toolEventSubject } from "./Conversation.js";
 
 test("tool detail parsing removes empty duplicate input and retains structured todos", () => {
   const sections = parseToolSections(`Input
@@ -82,6 +82,13 @@ test("transport failures are classified separately from agent failures", () => {
   assert.equal(isTransportFailure("Agent runtime crashed."), false);
   assert.equal(isTransportFailure("Worktree changed while this read-only stage was running."), false);
   assert.equal(isTransportFailure("bash command timed out"), false);
+});
+
+test("reconnect status copy is classified for the timeline notice", () => {
+  assert.equal(isReconnectStatus("Provider connection lost. Reconnecting in 5s (attempt 1/3)…"), true);
+  assert.equal(isReconnectStatus("Provider connection restored."), true);
+  assert.equal(isReconnectStatus("Follow-up sent to the same Agent session."), false);
+  assert.equal(isReconnectStatus("Agent is idle. Summarizing changes and checking Context."), false);
 });
 
 test("markdown parsing turns headings, emphasis, lists, and nested code into structure", () => {

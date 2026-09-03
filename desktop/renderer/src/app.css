@@ -4138,6 +4138,20 @@ button.home-warning:hover {
   line-height: 1.45;
 }
 
+.reconnect-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.reconnect-notice > svg {
+  flex: 0 0 auto;
+}
+
 .runtime-switch-notice > p {
   display: flex;
   align-items: center;

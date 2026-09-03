@@ -994,7 +994,15 @@ function normalizeSdkEvent(input: unknown, state: SdkEventState): OpenCodeServic
   if (type === "message.updated") {
     const info = isRecord(properties.info) ? properties.info : {};
     const messageId = stringValue(info.id);
-    if (messageId && stringValue(info.role) === "user") state.userMessageIds.add(messageId);
+    const role = stringValue(info.role);
+    if (messageId && role === "user") state.userMessageIds.add(messageId);
+    // An assistant message that ended in an error is a failed turn, not idle
+    // completion. Surface it so TaskRunService fails (or reconnects) instead of
+    // treating the following session.idle as a successful delivery.
+    if (role === "assistant" && info.error !== undefined) {
+      const failed = extractErrorText(info.error) ?? extractErrorText(properties.error) ?? "The model provider failed this turn.";
+      return [{ kind: "error", ...(sessionId ? { sessionId } : {}), message: failed }];
+    }
     return [{ kind: "raw", type }];
   }
 
@@ -1027,6 +1035,28 @@ function normalizeSdkEvent(input: unknown, state: SdkEventState): OpenCodeServic
         ...(detail ? { detail } : {}),
       }];
     }
+    if (part.type === "retry") {
+      const attempt = numberValue(part.attempt);
+      return [{
+        kind: "retrying",
+        sessionId: partSessionId,
+        ...(attempt === undefined ? {} : { attempt }),
+        message: extractErrorText(part.error) ?? "The model provider is retrying this request.",
+      }];
+    }
+    return [{ kind: "raw", type, sessionId: partSessionId }];
+  }
+
+  if (type === "session.next.retried" || type === "session.next.retry") {
+    const sessionRetryId = stringValue(properties.sessionID) ?? sessionId;
+    if (!sessionRetryId) return [{ kind: "raw", type }];
+    const attempt = numberValue(properties.attempt);
+    return [{
+      kind: "retrying",
+      sessionId: sessionRetryId,
+      ...(attempt === undefined ? {} : { attempt }),
+      message: extractErrorText(properties.error) ?? "The model provider is reconnecting.",
+    }];
   }
 
   if ((type === "question.asked" || type === "question.v2.asked") && sessionId) {
@@ -1079,10 +1109,23 @@ function normalizeSdkEvent(input: unknown, state: SdkEventState): OpenCodeServic
 
   if (type === "session.idle" && sessionId) return [{ kind: "idle", sessionId }];
   if (type === "session.status" && sessionId) {
-    const statusValue = isRecord(properties.status)
-      ? stringValue(properties.status.type)
-      : stringValue(properties.status);
-    return [{ kind: "session-status", sessionId, status: statusValue ?? "unknown" }];
+    const statusRecord = isRecord(properties.status) ? properties.status : {};
+    const statusValue = stringValue(statusRecord.type)
+      ?? stringValue(properties.status)
+      ?? "unknown";
+    // Session status "retry" is opencode's own reconnect loop (SessionStatus has
+    // attempt/message/next). Surface it as a live reconnect signal so TaskRunService
+    // keeps the run alive and tells the user, instead of sitting in silence.
+    if (statusValue === "retry") {
+      const attempt = numberValue(statusRecord.attempt);
+      return [{
+        kind: "retrying",
+        sessionId,
+        ...(attempt === undefined ? {} : { attempt }),
+        message: stringValue(statusRecord.message) ?? "The model provider is reconnecting.",
+      }];
+    }
+    return [{ kind: "session-status", sessionId, status: statusValue }];
   }
   if (type === "session.error") {
     return [{
@@ -1097,6 +1140,10 @@ function normalizeSdkEvent(input: unknown, state: SdkEventState): OpenCodeServic
 
 function toolStatus(value: unknown): "pending" | "running" | "completed" | "error" {
   return value === "running" || value === "completed" || value === "error" ? value : "pending";
+}
+
+function numberValue(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function normalizeQuestion(value: unknown, index: number): TaskQuestionRequest["questions"][number][] {

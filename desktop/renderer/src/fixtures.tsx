@@ -24,7 +24,7 @@ import type {
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { QueuedFollowupPreview } from "./components/Composer.js";
-import { HandoffProgress, ThreadMessage } from "./components/Conversation.js";
+import { HandoffProgress, ReconnectNotice, ThreadMessage } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
@@ -820,6 +820,30 @@ const catalog: FixtureSection[] = [
         note: "compact source chip under the user bubble",
         width: 720,
         render: () => <SideChatSourceFixture />,
+      },
+      {
+        id: "provider-reconnect",
+        title: "Provider reconnect",
+        note: "reconnecting in Xs",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Provider reconnect">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Fix the flaky test.</p></ThreadMessage>
+            </div>
+            <ThreadMessage role="system" runId="run-1">
+              <ReconnectNotice
+                message="Provider connection lost. Reconnecting in 5s (attempt 1/3)… (unexpected status 503 Service Unavailable: 无可用渠道 (distributor))"
+                occurredAt={now}
+              />
+            </ThreadMessage>
+            <div className="user-message-group">
+              <ThreadMessage role="assistant" copyText="Done.">
+                <p>Done.</p>
+              </ThreadMessage>
+            </div>
+          </section>
+        ),
       },
     ],
   },
