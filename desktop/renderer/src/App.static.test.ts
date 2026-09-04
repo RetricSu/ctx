@@ -801,7 +801,11 @@ test("runtime target remains project-scoped and runtime, profile, model stay swi
 
 test("composer owner menu scrolls a long roster and hides runtime switching for squads", () => {
   assert.match(appStyles, /\.agent-picker-menu-scroller \{[^}]*max-height: min\(340px, calc\(100vh - 180px\)\);[^}]*overflow-y: auto;/);
+  assert.match(appStyles, /\.agent-picker-search \{[^}]*background: var\(--surface-subtle\);/);
   assert.match(composerSource, /agent-picker-menu-scroller/);
+  assert.match(composerSource, /className="agent-picker-search"/);
+  assert.match(composerSource, /aria-label="Filter agents and squads"/);
+  assert.match(composerSource, /matchesOwnerFilter/);
   assert.match(composerSource, /scrollIntoView\(\{ block: "nearest" \}\)/);
   assert.match(composerSource, /selectedOwner\?\.type === "squad" \? null : \(/);
   assert.match(appSource, /if \(owner\?\.type === "squad"\) return;/);

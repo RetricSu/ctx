@@ -3844,6 +3844,12 @@ button.composer-diff {
 .agent-picker.is-disabled { opacity: .72; pointer-events: none; }
 .agent-picker-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
 .agent-picker-menu { position: absolute; z-index: 42; bottom: calc(100% + 10px); left: -24px; width: min(360px, calc(100vw - 64px)); overflow: hidden; border: 1px solid #d9d9d9; border-radius: 16px; padding: 10px; background: #fff; box-shadow: var(--shadow-popover); }
+.agent-picker-search { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; border-radius: 11px; padding: 0 10px; background: var(--surface-subtle); color: var(--text-muted); }
+.agent-picker-search svg { flex: 0 0 auto; }
+.agent-picker-search input { width: 100%; min-width: 0; height: 32px; border: 0; padding: 0; background: transparent; color: var(--text-primary); font-size: 13px; outline: 0; }
+.agent-picker-search input[type="search"] { -webkit-appearance: none; appearance: none; }
+.agent-picker-search input::placeholder { color: var(--text-muted); }
+.agent-picker-empty { margin: 0; padding: 18px 10px; color: var(--text-muted); font-size: 12px; text-align: center; }
 .agent-picker-menu-scroller { display: grid; align-content: start; max-height: min(340px, calc(100vh - 180px)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .agent-picker-menu button { display: grid; grid-template-columns: 28px minmax(0,1fr) 18px; align-items: center; gap: 9px; width: 100%; border: 0; border-radius: 11px; padding: 8px; background: transparent; text-align: left; cursor: pointer; }
 .agent-picker-menu button:hover,
