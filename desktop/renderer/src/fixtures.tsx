@@ -18,6 +18,9 @@ import type {
   RosterOwner,
   RuntimeInventory,
   RuntimeTarget,
+  UsageProviderSnapshot,
+  UsageSnapshot,
+  UsageWindow,
   ProjectFilePreview,
   SavedProject,
   TaskRecord,
@@ -801,10 +804,15 @@ function AgentDockFixture(props: {
   agents?: AgentDefinition[];
   defaultAgentId?: string | null;
   blocked?: boolean;
+  usage?: UsageSnapshot | null;
+  openUsage?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     hostRef.current?.querySelector("details.agent-dock")?.setAttribute("open", "");
+    if (props.openUsage) {
+      hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="View agent usage"]')?.click();
+    }
   }, []);
   return (
     <div ref={hostRef} className="fixture-sidebar-host">
@@ -832,7 +840,7 @@ function AgentDockFixture(props: {
         onInspectRuntime={noop}
         onSetDefaultAgent={noop}
         onManageAgents={noop}
-        usage={null}
+        usage={props.usage === undefined ? null : props.usage}
         usageLoading={false}
         experimentalUsageEnabled={false}
         onOpenUsage={noop}
@@ -843,6 +851,80 @@ function AgentDockFixture(props: {
     </div>
   );
 }
+
+function makeUsageWindow(id: string, label: string, usedPercent: number, extra: Partial<UsageWindow> = {}): UsageWindow {
+  return { id, label, usedPercent, resetsAt: null, windowDurationMinutes: null, ...extra };
+}
+
+function makeUsageProvider(overrides: Partial<UsageProviderSnapshot> & Pick<UsageProviderSnapshot, "id" | "label">): UsageProviderSnapshot {
+  return {
+    mark: overrides.label.slice(0, 1),
+    status: "ready",
+    plan: null,
+    windows: [],
+    consumption: null,
+    balance: null,
+    source: "official-api",
+    confidence: "reported",
+    fetchedAt: "2026-09-02T09:30:00.000Z",
+    message: "",
+    experimental: false,
+    ...overrides,
+  };
+}
+
+// Enough providers and windows to overflow the dock panel so the custom
+// scrollbar styling is visible in the fixture.
+const usageSnapshot: UsageSnapshot = {
+  fetchedAt: "2026-09-02T09:30:00.000Z",
+  providers: [
+    makeUsageProvider({
+      id: "grok",
+      label: "Grok",
+      windows: [makeUsageWindow("grok-week", "Weekly window", 82, { resetsAt: Date.parse("2026-09-03T02:30:00.000Z") })],
+    }),
+    makeUsageProvider({
+      id: "kimi",
+      label: "Kimi",
+      plan: "Intermediate",
+      windows: [
+        makeUsageWindow("kimi-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T11:30:00.000Z") }),
+        makeUsageWindow("kimi-week", "Weekly window", 91, { resetsAt: Date.parse("2026-09-03T01:30:00.000Z") }),
+      ],
+    }),
+    makeUsageProvider({
+      id: "deepseek",
+      label: "DeepSeek",
+      balance: { amount: 28.57, currency: "CN¥" },
+    }),
+    makeUsageProvider({
+      id: "opencode",
+      label: "OpenCode",
+      plan: "Go",
+      windows: [
+        makeUsageWindow("oc-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") }),
+        makeUsageWindow("oc-week", "Weekly window", 6, { resetsAt: Date.parse("2026-09-07T09:30:00.000Z") }),
+        makeUsageWindow("oc-month", "Monthly window", 44, { resetsAt: Date.parse("2026-09-20T09:30:00.000Z") }),
+      ],
+    }),
+    makeUsageProvider({
+      id: "codex",
+      label: "Codex",
+      plan: "experimental",
+      status: "network-error",
+      message: "Could not refresh this provider.",
+      experimental: true,
+    }),
+    makeUsageProvider({
+      id: "claude",
+      label: "Claude",
+      windows: [
+        makeUsageWindow("claude-5h", "5-hour window", 12, { resetsAt: Date.parse("2026-09-02T13:30:00.000Z") }),
+        makeUsageWindow("claude-week", "Weekly window", 34, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") }),
+      ],
+    }),
+  ],
+};
 
 function makeFilePreview(overrides: Partial<ProjectFilePreview> = {}): ProjectFilePreview {
   return {
@@ -915,6 +997,7 @@ const catalog: FixtureSection[] = [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
+      { id: "usage", title: "Usage pane", note: "scrollable provider list", frame: "sidebar", render: () => <AgentDockFixture usage={usageSnapshot} openUsage /> },
     ],
   },
   {

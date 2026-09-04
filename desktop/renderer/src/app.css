@@ -238,14 +238,16 @@ select:disabled {
 .sidebar-scroll::-webkit-scrollbar,
 .main-scroll::-webkit-scrollbar,
 .reminders-list::-webkit-scrollbar,
-.agent-picker-menu-scroller::-webkit-scrollbar {
+.agent-picker-menu-scroller::-webkit-scrollbar,
+.agent-dock-panel::-webkit-scrollbar {
   width: 8px;
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb,
 .main-scroll::-webkit-scrollbar-thumb,
 .reminders-list::-webkit-scrollbar-thumb,
-.agent-picker-menu-scroller::-webkit-scrollbar-thumb {
+.agent-picker-menu-scroller::-webkit-scrollbar-thumb,
+.agent-dock-panel::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 8px;
   background: #d7d7d7;
