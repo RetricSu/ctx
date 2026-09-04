@@ -2232,14 +2232,6 @@ export function App(): ReactElement {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setPaletteOpen((current) => !current);
-      }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
-        event.preventDefault();
-        startInboxTask();
-      }
       if (
         event.ctrlKey
         && !event.metaKey
@@ -2249,6 +2241,16 @@ export function App(): ReactElement {
       ) {
         event.preventDefault();
         if (activeRepoId) setTerminalOpen((open) => !open);
+        return;
+      }
+      if (event.target instanceof Element && event.target.closest(".xterm")) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((current) => !current);
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        startInboxTask();
       }
       if (event.key === "Escape") setPaletteOpen(false);
     };

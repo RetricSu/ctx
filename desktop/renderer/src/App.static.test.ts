@@ -1025,7 +1025,8 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(terminalSource, /Restart terminal/);
   assert.match(terminalSource, /MAX_WRITE_CHARS/);
   assert.match(terminalSource, /Press Enter to restart/);
-  assert.match(terminalSource, /navigator\.clipboard/);
+  assert.match(terminalSource, /navigator\.clipboard\.writeText/);
+  assert.doesNotMatch(terminalSource, /clipboard\.readText/);
   assert.match(terminalSource, /attachCustomKeyEventHandler/);
   assert.match(terminalSource, /pointercancel/);
   assert.match(terminalSource, /if \(identityChanged \|\| exitedRef\.current\)/);
@@ -1033,6 +1034,7 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.doesNotMatch(terminalSource, /addon-web-links/);
   assert.doesNotMatch(terminalSource, /Split|split-pane|new tab/i);
   assert.match(appSource, /Backquote/);
+  assert.match(appSource, /closest\("\.xterm"\)/);
   assert.match(fixturesSource, /id: "terminal"/);
   assert.match(fixturesSource, /<ProjectTerminal/);
   assert.match(appStyles, /\.terminal-resize/);

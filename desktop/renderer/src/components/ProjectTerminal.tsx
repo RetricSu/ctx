@@ -138,16 +138,6 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
         }
         return false;
       }
-      if (key === "v") {
-        event.preventDefault();
-        void navigator.clipboard.readText().then((text) => {
-          if (text) term.paste(text);
-        }).catch((caught: unknown) => {
-          const message = caught instanceof Error ? caught.message : String(caught);
-          term.write(`\r\n${message}\r\n`);
-        });
-        return false;
-      }
       return true;
     });
 
