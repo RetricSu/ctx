@@ -291,6 +291,59 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.deepEqual(events, []);
 });
 
+test("a named task does not receive rename_task on later Agent runs", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-named-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "The sidebar currently shows a truncated first user message",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  await projectService.setTaskTitle(task.id, "Fix sidebar stickiness");
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+  assert.doesNotMatch(fake.prompts[0]?.prompt ?? "", /rename_task/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /task's identity/);
+  assert.equal(typeof fake.starts[0]?.toolSession?.invoke, "function");
+  await assert.rejects(
+    fake.starts[0]!.toolSession!.invoke("rename_task", { title: "Resolve merge conflict" }),
+    /Unknown tool: rename_task/,
+  );
+  await runService.stopTask(task.id);
+});
+
+test("rename_task refuses once the title is no longer the first message", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-renamed-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "The sidebar currently shows a truncated first user message",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+  assert.match(fake.prompts[0]?.prompt ?? "", /rename_task/);
+  assert.equal(
+    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Fix sidebar stickiness" }),
+    "Renamed to Fix sidebar stickiness",
+  );
+  await assert.rejects(
+    fake.starts[0]!.toolSession!.invoke("rename_task", { title: "Resolve merge conflict" }),
+    /already has a name/,
+  );
+  await runService.stopTask(task.id);
+});
+
 test("TaskRunService show_image stores a worktree image and emits a persisted image event", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
