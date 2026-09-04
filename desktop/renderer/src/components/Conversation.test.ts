@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { friendlyErrorMessage, isReconnectStatus, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseReconnectStatus, parseToolSections, toolEventSubject } from "./Conversation.js";
+import { friendlyErrorMessage, isReconnectStatus, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseReconnectStatus, parseSquadAssignmentResult, parseToolSections, toolEventSubject } from "./Conversation.js";
 
 test("tool detail parsing removes empty duplicate input and retains structured todos", () => {
   const sections = parseToolSections(`Input
@@ -141,5 +141,29 @@ test("markdown parsing turns headings, emphasis, lists, and nested code into str
   assert.deepEqual(
     inline[0].children.map((child) => child.type === "code" || child.type === "text" ? child.value : ""),
     ["no ", "ws://", "/", "http://"],
+  );
+});
+
+test("squad assignment results strip the leader prompt and keep the member summary", () => {
+  const parsed = parseSquadAssignmentResult([
+    "Squad assignment result from Forge:",
+    "Goal: Fix the reuse badge.",
+    "Summary:\n## S1 — dead export\n\n`reuseStatus` is unused.\n\n- Delete it.",
+    "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.",
+  ].join("\n\n"));
+
+  assert.deepEqual(parsed, {
+    memberName: "Forge",
+    goal: "Fix the reuse badge.",
+    summary: "## S1 — dead export\n\n`reuseStatus` is unused.\n\n- Delete it.",
+  });
+  assert.equal(parseSquadAssignmentResult("just a follow-up"), null);
+  assert.equal(
+    parseSquadAssignmentResult([
+      "Squad assignment result from Forge:",
+      "The member returned no summary.",
+      "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.",
+    ].join("\n\n"))?.summary,
+    "",
   );
 });

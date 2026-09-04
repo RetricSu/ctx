@@ -381,24 +381,27 @@ export function Sidebar(props: SidebarProps): ReactElement {
               </div>
               <label className="agent-default-select">
                 <span>Default for new tasks</span>
-                <select
-                  aria-label="Default agent or squad"
-                  disabled={activeAgents.length === 0}
-                  value={defaultOwner ? `${defaultOwner.type}:${defaultOwner.id}` : defaultAgent ? `agent:${defaultAgent.id}` : ""}
-                  onChange={(event) => {
-                    const next = parseOwnerSelectValue(event.target.value);
-                    if (!next) return;
-                    if (props.onSetDefaultOwner) props.onSetDefaultOwner(next);
-                    else if (next.type === "agent") props.onSetDefaultAgent(next.id);
-                  }}
-                >
-                  {activeAgents.length === 0 ? <option value="">No active agents</option> : (
-                    <>
-                      {activeAgents.map((agent) => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name}</option>)}
-                      {activeSquads.map((squad) => <option key={squad.id} value={`squad:${squad.id}`}>{squad.name} (squad)</option>)}
-                    </>
-                  )}
-                </select>
+                <span className="agent-default-select-control">
+                  <select
+                    aria-label="Default agent or squad"
+                    disabled={activeAgents.length === 0}
+                    value={defaultOwner ? `${defaultOwner.type}:${defaultOwner.id}` : defaultAgent ? `agent:${defaultAgent.id}` : ""}
+                    onChange={(event) => {
+                      const next = parseOwnerSelectValue(event.target.value);
+                      if (!next) return;
+                      if (props.onSetDefaultOwner) props.onSetDefaultOwner(next);
+                      else if (next.type === "agent") props.onSetDefaultAgent(next.id);
+                    }}
+                  >
+                    {activeAgents.length === 0 ? <option value="">No active agents</option> : (
+                      <>
+                        {activeAgents.map((agent) => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name}</option>)}
+                        {activeSquads.map((squad) => <option key={squad.id} value={`squad:${squad.id}`}>{squad.name} (squad)</option>)}
+                      </>
+                    )}
+                  </select>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </span>
               </label>
               <div className="agent-dock-tools">
                 <button
