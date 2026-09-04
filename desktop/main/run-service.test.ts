@@ -1910,6 +1910,118 @@ test("TaskRunService keeps the live session when the runtime switch is reverted 
   assert.equal(previous.stopped, false);
 });
 
+test("TaskRunService recycles the live process and resumes the same conversation when access mode changes", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Idle access recycle",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  let created = 0;
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    created += 1;
+    return created === 1 ? previous : next;
+  }));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  assert.equal(previous.starts[0]?.accessMode, "auto");
+  previous.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  assert.equal(previous.stopped, false);
+
+  const updated = await projectService.setTaskAccessMode(task.id, "full");
+  assert.equal(updated.accessMode, "full");
+  assert.equal(previous.stopped, false);
+
+  await runService.sendFollowup({ taskId: task.id, message: "Continue with more permission." });
+
+  assert.equal(previous.stopped, true);
+  assert.equal(previous.prompts.some((item) => item.prompt.includes("handing this task off")), false);
+  assert.equal(next.starts.length, 1);
+  assert.equal(next.starts[0]?.accessMode, "full");
+  assert.deepEqual(next.resumes, ["session-run"]);
+  assert.equal(next.prompts.at(-1)?.prompt, "Continue with more permission.");
+  assert.equal(next.prompts.at(-1)?.prompt.includes("Accepted ctx claims"), false);
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Continuing the same Agent conversation.")));
+  assert.equal(runEvents.some((event) => JSON.stringify(event).includes("Summarizing the previous conversation before switching runtimes.")), false);
+  assert.equal(runEvents.some((event) => JSON.stringify(event).includes("handoff brief")), false);
+  assert.equal((await projectService.getTask(task.id)).conversation?.sessionId, "session-run");
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.at(-1)?.effectiveAccessMode, "full");
+  const state = await projectService.getStateStore().read();
+  assert.equal(Object.values(state.handoffs).some((item) => item.taskId === task.id), false);
+});
+
+test("TaskRunService keeps the live session when an access change is reverted before send", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Revert access",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  let created = 0;
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    created += 1;
+    return created === 1 ? previous : next;
+  }));
+
+  await runService.runTask(task.id);
+  previous.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  await projectService.setTaskAccessMode(task.id, "full");
+  await projectService.setTaskAccessMode(task.id, "auto");
+  await runService.sendFollowup({ taskId: task.id, message: "Stay on auto." });
+
+  await waitForCondition(() => previous.prompts.some((item) => item.prompt === "Stay on auto."));
+  assert.equal(next.starts.length, 0);
+  assert.equal(previous.stopped, false);
+});
+
+test("TaskRunService does not let a Full selection raise a Reviewer past its frozen ceiling", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Reviewer ceiling",
+    checkCommand: "",
+    accessMode: "ask",
+    owner: { type: "agent", id: "agent_reviewer" },
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+  assert.equal(fake.starts[0]?.accessMode, "ask");
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  await projectService.setTaskAccessMode(task.id, "full");
+  await runService.sendFollowup({ taskId: task.id, message: "Stay on ask." });
+
+  await waitForCondition(() => fake.prompts.some((item) => item.prompt === "Stay on ask."));
+  assert.equal(fake.starts.length, 1);
+  assert.equal(fake.starts[0]?.accessMode, "ask");
+  assert.equal(fake.stopped, false);
+  assert.equal((await projectService.getTask(task.id)).accessMode, "full");
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.at(-1)?.effectiveAccessMode, "ask");
+});
+
 test("TaskRunService starts a fresh run for Codex because it cannot resume conversations", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

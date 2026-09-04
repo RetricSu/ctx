@@ -11,7 +11,7 @@ import {
   type AgentRuntimeService,
 } from "./agent-runtime.js";
 import { ProjectService, type CapturedDeliverySnapshot } from "./project-service.js";
-import { AgentService, type PreparedAgentRun } from "./agent-service.js";
+import { AgentService, intersectAccessModes, type PreparedAgentRun } from "./agent-service.js";
 import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-builder.js";
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
@@ -51,6 +51,7 @@ import type {
   TaskFollowupInput,
   TaskPermissionResponseInput,
   TaskQuestionResponseInput,
+  TaskAccessMode,
   TaskRecord,
   TaskRunEvent,
   TaskRunResult,
@@ -72,6 +73,7 @@ interface ActiveRun {
   sessionIdle: boolean;
   stopping: boolean;
   target: RuntimeTarget;
+  accessMode: TaskAccessMode;
   outputText: string;
   pendingFollowups: QueuedFollowup[];
   idleHandling: boolean;
@@ -335,6 +337,7 @@ export class TaskRunService {
       sessionIdle: false,
       stopping: false,
       target: run.runtimeTarget,
+      accessMode: run.effectiveAccessMode,
       outputText: "",
       pendingFollowups: [],
       idleHandling: false,
@@ -685,13 +688,22 @@ export class TaskRunService {
       if (!live.sessionIdle) throw new Error("Wait for the Agent to finish this turn before switching runtimes.");
       await this.handoffLiveSessionForRuntimeSwitch(live);
     }
+    const liveMain = this.liveMain(input.taskId);
+    if (liveMain && this.sessionAccessModeDiffers(liveMain, await this.projectService.getTask(input.taskId))) {
+      if (!liveMain.sessionIdle) throw new Error("Wait for the Agent to finish this turn before changing access.");
+      await this.recycleLiveSessionForAccessMode(liveMain);
+    }
     if (!this.liveMain(input.taskId) && !this.live(input.taskId, "side")) {
       const task = await this.projectService.getTask(input.taskId);
       if (task.status !== "ready_to_run" && task.status !== "needs_attention" && task.status !== "delivery_review") {
         throw new Error("No active Agent session for this task.");
       }
       const inventory = await this.runtimeFactory.inspectAll();
-      const prepared = await this.agentService.prepareAgentRun({ taskId: task.id, agentId: task.ownerAgentId, inventory });
+      const preparedBase = await this.agentService.prepareAgentRun({ taskId: task.id, agentId: task.ownerAgentId, inventory });
+      const prepared = {
+        ...preparedBase,
+        effectiveAccessMode: this.desiredEffectiveAccessMode(task, preparedBase.snapshot.accessCeiling),
+      };
       const fingerprint = await this.projectService.getWorktreeFingerprint(task.id);
       const run = await this.workflowService.createAgentRun({ taskId: task.id, purpose: "implement", prepared, inputFingerprint: fingerprint });
       const currentBriefingHash = await this.currentBriefingHash(task.id);
@@ -1037,6 +1049,7 @@ export class TaskRunService {
       sessionIdle: false,
       stopping: false,
       target: run.runtimeTarget,
+      accessMode: run.effectiveAccessMode,
       outputText: "",
       pendingFollowups: [],
       idleHandling: false,
@@ -1898,6 +1911,18 @@ ${message}`;
     return desired.runtimeId !== active.target.runtimeId || desired.profileId !== active.target.profileId;
   }
 
+  private desiredEffectiveAccessMode(task: TaskRecord, fallbackCeiling: TaskAccessMode): TaskAccessMode {
+    return intersectAccessModes(task.accessMode ?? "ask", task.agentSnapshot?.accessCeiling ?? fallbackCeiling);
+  }
+
+  private sessionAccessModeDiffers(active: ActiveRun, task: TaskRecord): boolean {
+    return this.desiredEffectiveAccessMode(task, active.accessMode) !== active.accessMode;
+  }
+
+  private async recycleLiveSessionForAccessMode(active: ActiveRun): Promise<void> {
+    await this.completeAndReleaseActive(active, []);
+  }
+
   private async handoffLiveSessionForRuntimeSwitch(active: ActiveRun): Promise<void> {
     const summary = await this.requestHandoffSummary(active, RUNTIME_SWITCH_INSTRUCTIONS);
     const task = await this.projectService.getTask(active.taskId);
@@ -2082,6 +2107,7 @@ ${message}`;
       sessionIdle: false,
       stopping: false,
       target: run.runtimeTarget,
+      accessMode: run.effectiveAccessMode,
       outputText: "",
       pendingFollowups: [],
       idleHandling: false,

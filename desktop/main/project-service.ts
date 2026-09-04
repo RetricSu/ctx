@@ -50,6 +50,7 @@ import {
   type TaskRecord,
   type TaskStatus,
   applyTaskStatus,
+  canChangeTaskAccessMode,
   taskOccupiesPrimaryCheckout,
 } from "../shared/ipc.js";
 import { deleteClaimObject, initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
@@ -376,7 +377,7 @@ export class ProjectService {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    if (!["ready_to_run", "needs_attention", "context_review"].includes(task.status)) {
+    if (!canChangeTaskAccessMode(task.status)) {
       throw new Error(`Task access cannot be changed while the task is ${task.status}.`);
     }
     const updated: TaskRecord = {

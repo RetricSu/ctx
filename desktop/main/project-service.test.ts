@@ -535,6 +535,44 @@ test("persists the task access mode used to start OpenCode", async () => {
   assert.equal((await freshService.getTask(task.id)).accessMode, "auto");
 });
 
+test("setTaskAccessMode allows idle-between-round statuses and rejects mid-turn and terminal tasks", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
+  const service = makeService(stateRoot);
+  const preflight = await service.selectRepository(repo);
+  const idleTask = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Idle access edits",
+    accessMode: "ask",
+  });
+
+  for (const status of ["ready_to_run", "needs_attention", "context_review", "delivery_review"] as const) {
+    await service.setTaskStatus(idleTask.id, status);
+    const updated = await service.setTaskAccessMode(idleTask.id, status === "delivery_review" ? "full" : "auto");
+    assert.equal(updated.accessMode, status === "delivery_review" ? "full" : "auto");
+  }
+  assert.equal((await service.getTask(idleTask.id)).accessMode, "full");
+
+  for (const status of ["running", "needs_permission", "needs_input", "checking"] as const) {
+    await service.setTaskStatus(idleTask.id, status);
+    await assert.rejects(
+      () => service.setTaskAccessMode(idleTask.id, "ask"),
+      new RegExp(`Task access cannot be changed while the task is ${status}`),
+    );
+  }
+
+  await service.setTaskStatus(idleTask.id, "accepted");
+  await assert.rejects(() => service.setTaskAccessMode(idleTask.id, "ask"), /accepted/);
+
+  const abandoned = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Abandoned access edits",
+    accessMode: "ask",
+  });
+  await service.setTaskStatus(abandoned.id, "abandoned");
+  await assert.rejects(() => service.setTaskAccessMode(abandoned.id, "full"), /abandoned/);
+});
+
 test("recovers transient task states conservatively after restart", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));

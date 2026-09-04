@@ -61,6 +61,7 @@ import {
   MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
+  canChangeTaskAccessMode,
   hasLiveMainSession,
   hasLiveRun,
   hasLiveSideSession,
@@ -2707,7 +2708,7 @@ export function App(): ReactElement {
             accessMode={selectedTask?.accessMode ?? selectedAccessMode}
             accessDisabled={selectedTaskBusy
               || memoryStage !== "idle"
-              || Boolean(selectedTask && !["ready_to_run", "needs_attention", "context_review"].includes(selectedTask.status))}
+              || Boolean(selectedTask && !canChangeTaskAccessMode(selectedTask.status))}
             agents={agents}
             agentId={currentAgent?.id ?? null}
             agentDisabled={Boolean(selectedTask) || selectedTaskBusy || memoryStage !== "idle"}
