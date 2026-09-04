@@ -764,7 +764,7 @@ function AgentManagerPanel(props: {
       onUpdateSquad={ignoreAgentWrite}
       onArchiveSquad={ignoreAgentWrite}
       onSetDefaultOwner={ignoreAgentWrite}
-      startOn={props.startOn}
+      {...(props.startOn ? { startOn: props.startOn } : {})}
     />
   );
 }
