@@ -1215,6 +1215,10 @@ export interface CheckResult {
   timedOut: boolean;
   /** False until Accept delivery runs the command. Missing means a stored already-run result. */
   ran?: boolean;
+  /** UTF-8 size of the on-disk interleaved check log sidecar. */
+  logBytes?: number;
+  /** Line count of the on-disk interleaved check log sidecar. */
+  logLines?: number;
 }
 
 export type DeliveryCheckEvent =

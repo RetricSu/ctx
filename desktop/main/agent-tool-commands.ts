@@ -9,6 +9,7 @@ import type {
   TaskAccessMode,
   TaskPlacement,
 } from "../shared/ipc.js";
+import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
 import type { ToolContext, ToolDefinition } from "./agent-tools.js";
 
 export const RENAME_TASK_NAME = "rename_task";
@@ -21,6 +22,9 @@ export function taskTitleNeedsRename(task: { title: string; initialMessage?: str
 
 export const SHOW_IMAGE_NAME = "show_image";
 export const SHOW_IMAGE_DESCRIPTION = "Show an image file inline in this ctx task conversation. Use it for screenshots, diagrams, or generated visuals the human should see — image file paths pasted into chat text are not rendered.";
+
+export const READ_CHECK_LOG_NAME = "read_check_log";
+export const READ_CHECK_LOG_DESCRIPTION = "Read the latest acceptance-check log for this task by line number. Use it when check output in chat was truncated. Lines are 1-based.";
 
 export const CREATE_AGENT_NAME = "create_agent";
 export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form, including optional runtime/profile/provider/model/reasoning defaults. Adds it to the Agent team; does not start a run or change the default Agent.";
@@ -66,6 +70,7 @@ const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
  * Registered now:
  * - RenameTask — low risk, main lane, auto-approved, only while the title is still the first message
  * - ShowImage — low risk, main lane, auto-approved, worktree images only
+ * - ReadCheckLog — low risk, main lane, auto-approved, this task's check log only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
@@ -114,6 +119,11 @@ export interface ShowImageInput {
   caption: string | null;
 }
 
+export interface ReadCheckLogInput {
+  startLine: number;
+  lineCount: number;
+}
+
 export function showImageTool(
   execute: (input: ShowImageInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
@@ -159,6 +169,49 @@ export function parseShowImageInput(input: unknown): ShowImageInput {
     ? record.caption.trim().slice(0, 200)
     : null;
   return { path: record.path, caption };
+}
+
+export function readCheckLogTool(
+  execute: (input: ReadCheckLogInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: READ_CHECK_LOG_NAME,
+    description: READ_CHECK_LOG_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        startLine: { type: "number", description: "1-based first line to return. Defaults to 1." },
+        lineCount: { type: "number", description: `Number of lines to return. Defaults to ${CHECK_LOG_READ_DEFAULT_LINES}, max ${CHECK_LOG_READ_MAX_LINES}.` },
+      },
+      required: [],
+    },
+    policy: {
+      lanes: ["main"],
+      modes: ["implementation", "review", "test"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseReadCheckLogInput,
+    execute: (input, context) => execute(input as ReadCheckLogInput, context),
+    pi: {
+      label: "Read check log",
+      promptSnippet: "Read the original acceptance-check log by line number",
+      promptGuidelines: [
+        "Use read_check_log to page through the original acceptance check log after a truncated failure. startLine is 1-based. Keep lineCount small.",
+      ],
+    },
+  };
+}
+
+export function parseReadCheckLogInput(input: unknown): ReadCheckLogInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { startLine?: unknown; lineCount?: unknown }
+    : {};
+  return {
+    startLine: optionalPositiveInt(record.startLine, "startLine", 1),
+    lineCount: optionalPositiveInt(record.lineCount, "lineCount", CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES),
+  };
 }
 
 export function createAgentTool(
@@ -479,4 +532,12 @@ function optionalEnum<T extends string>(value: unknown, allowed: readonly T[], l
     throw new Error(`${label} must be ${allowed.join(", ")}`);
   }
   return value as T;
+}
+
+function optionalPositiveInt(value: unknown, label: string, fallback: number, max?: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value)) throw new Error(`${label} must be an integer`);
+  if (value < 1) throw new Error(`${label} must be >= 1`);
+  if (max !== undefined && value > max) throw new Error(`${label} must be <= ${max}`);
+  return value;
 }

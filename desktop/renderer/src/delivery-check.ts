@@ -1,4 +1,5 @@
 import type { CheckResult, DeliveryReview } from "../../shared/ipc.js";
+import { CHECK_FEEDBACK_LOG_CHARS, truncateTail } from "../../shared/check-log.js";
 
 export interface AcceptanceFailureNotice {
   taskId: string;
@@ -19,7 +20,13 @@ export function isAcceptanceCheckIssue(issue: string | null | undefined): boolea
 
 export function deliveryCheckFeedback(check: CheckResult, blockers: string[]): string {
   const status = check.timedOut ? `timed out after ${Math.round(check.durationMs / 1_000)}s` : `exited with code ${check.exitCode}`;
-  const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim() || "(no output)";
+  const combined = [check.stdout, check.stderr].filter(Boolean).join("\n").trim() || "(no output)";
+  const { text, truncated } = truncateTail(combined, CHECK_FEEDBACK_LOG_CHARS);
+  const originalChars = check.logBytes ?? combined.length;
+  const clipped = truncated || originalChars > text.length;
+  const outputHeader = clipped
+    ? `Check output (tail; ${check.logLines != null ? `${check.logLines} lines, ` : ""}${originalChars} bytes). Use read_check_log to read the original log by line number (1-based).`
+    : "Check output:";
   return [
     "The delivery acceptance check failed. Please inspect the task worktree, fix the issue, commit the changes, and ask me to retry the check.",
     "",
@@ -27,9 +34,9 @@ export function deliveryCheckFeedback(check: CheckResult, blockers: string[]): s
     `Result: ${status}`,
     blockers.length > 0 ? `Blockers: ${blockers.join(" ")}` : "",
     "",
-    "Check output:",
+    outputHeader,
     "```text",
-    output,
+    text,
     "```",
   ].filter(Boolean).join("\n");
 }

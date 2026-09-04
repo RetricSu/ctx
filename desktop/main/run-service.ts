@@ -16,7 +16,7 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, renameTaskTool, showImageTool, taskTitleNeedsRename, type AssignSquadMemberInput, type CreateTaskToolInput, type ShowImageInput } from "./agent-tool-commands.js";
+import { assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, readCheckLogTool, renameTaskTool, showImageTool, taskTitleNeedsRename, type AssignSquadMemberInput, type CreateTaskToolInput, type ReadCheckLogInput, type ShowImageInput } from "./agent-tool-commands.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -2250,6 +2250,7 @@ ${message}`;
     const tools = selectTools([
       ...(taskTitleNeedsRename(task) ? [renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title))] : []),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
+      readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
@@ -2511,6 +2512,11 @@ ${message}`;
     const attachment = await this.storeWorktreeImage(task.worktreePath, input.path);
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "image", attachment, caption: input.caption });
     return `Shown in the conversation: ${attachment.name} (${Math.ceil(attachment.size / 1024)} KB)`;
+  }
+
+  private async executeReadCheckLog(context: ToolContext, input: ReadCheckLogInput): Promise<string> {
+    this.activeForTool(context);
+    return this.projectService.readCheckLog(context.taskId, input);
   }
 
   private async storeWorktreeImage(worktreePath: string, imagePath: string): Promise<ImageAttachmentMetadata> {

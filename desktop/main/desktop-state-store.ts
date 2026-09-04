@@ -256,6 +256,11 @@ export function reviewDiffPath(stateRoot: string, taskId: string): string {
   return path.join(stateRoot, "reviews", taskId, "diff.txt");
 }
 
+export function reviewCheckLogPath(stateRoot: string, taskId: string): string {
+  assertSafeId(taskId, "Task id");
+  return path.join(stateRoot, "reviews", taskId, "check.log");
+}
+
 export function reviewArchivePath(stateRoot: string, taskId: string): string {
   assertSafeId(taskId, "Task id");
   return path.join(stateRoot, "reviews", "archive", `${taskId}.json`);

@@ -442,6 +442,7 @@ test("acceptance failure on another task names the task and offers open or send-
   assert.match(acceptanceFailureToastSource, /Send to Agent/);
   assert.match(acceptanceFailureToastSource, /props\.notice\.taskTitle/);
   assert.match(deliveryCheckSource, /Acceptance check failed/);
+  assert.match(deliveryCheckSource, /read_check_log/);
   assert.match(sidebarSource, /Acceptance check failed/);
   assert.match(appStyles, /\.toast-acceptance \{/);
   assert.match(workflowRailSource, /deliveryCheckFeedback/);

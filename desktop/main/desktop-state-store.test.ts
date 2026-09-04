@@ -9,10 +9,16 @@ import {
   GENERALIST_AGENT_ID,
   handoffDiffPath,
   reviewArchivePath,
+  reviewCheckLogPath,
   reviewDiffPath,
 } from "./desktop-state-store.js";
 
 const NOW = "2026-08-26T08:00:00.000Z";
+
+test("reviewCheckLogPath sits beside the review diff sidecar", () => {
+  assert.equal(reviewCheckLogPath("/tmp/state", "task_1"), path.join("/tmp/state", "reviews", "task_1", "check.log"));
+  assert.throws(() => reviewCheckLogPath("/tmp/state", "../x"), /invalid format/);
+});
 
 test("DesktopStateStore migrates schema v1 to v6 once without losing records", async () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-migration-"));

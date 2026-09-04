@@ -66,7 +66,8 @@ import {
   validateCandidateDraft,
 } from "./candidates.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
-import { DesktopStateStore, type DesktopStateV4, type ProjectRecord } from "./desktop-state-store.js";
+import { DesktopStateStore, reviewCheckLogPath, type DesktopStateV4, type ProjectRecord } from "./desktop-state-store.js";
+import { CHECK_RESULT_STREAM_CHARS, formatCheckLogRead, splitLogLines, truncateTailWithNotice } from "../shared/check-log.js";
 import { assertSquadRunnable, snapshotSquad } from "./agent-service.js";
 import { isRosterOwner, type RosterOwner, type SquadSnapshot } from "../shared/ipc.js";
 import {
@@ -1005,6 +1006,29 @@ export class ProjectService {
     return this.store.getDeliveryReview(taskId);
   }
 
+  async readCheckLog(taskId: string, input: { startLine: number; lineCount: number }): Promise<string> {
+    const state = await this.loadState();
+    if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
+    const review = await this.store.getDeliveryReview(taskId);
+    if (!review || review.check.ran === false) {
+      throw new Error("No acceptance check log for this task yet.");
+    }
+    let text = "";
+    try {
+      text = await readFile(reviewCheckLogPath(this.stateRoot, taskId), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      text = [review.check.stdout, review.check.stderr].filter(Boolean).join("\n");
+    }
+    return formatCheckLogRead({
+      command: review.check.command,
+      text,
+      totalBytes: review.check.logBytes ?? Buffer.byteLength(text, "utf8"),
+      startLine: input.startLine,
+      lineCount: input.lineCount,
+    });
+  }
+
   async getWorktreeFingerprint(taskId: string): Promise<string> {
     const task = await this.requireTask(taskId);
     await assertDirectory(task.worktreePath);
@@ -1055,6 +1079,7 @@ export class ProjectService {
         CTX_WORKTREE: task.worktreePath,
         CTX_BRANCH: currentBranch,
       },
+      logPath: reviewCheckLogPath(this.stateRoot, taskId),
       onOutput: (stream, text) => options.onEvent?.({ taskId, kind: "output", stream, text }),
       ...(options.signal ? { signal: options.signal } : {}),
     });
@@ -1891,6 +1916,7 @@ async function runCheckCommand(
     timeoutMs: number;
     env?: NodeJS.ProcessEnv;
     signal?: AbortSignal;
+    logPath?: string;
     onOutput?: (stream: "stdout" | "stderr", text: string) => void;
   },
 ) {
@@ -1899,6 +1925,7 @@ async function runCheckCommand(
   const trimmed = command.trim();
   if (!trimmed) {
     const completed = new Date();
+    if (options.logPath) await rm(options.logPath, { force: true }).catch(() => undefined);
     return {
       command: "",
       exitCode: 0,
@@ -1917,6 +1944,7 @@ async function runCheckCommand(
     let timedOut = false;
     let stdout = "";
     let stderr = "";
+    let log = "";
     const child = spawn("/bin/zsh", ["-c", trimmed], {
       cwd: worktreePath,
       detached: true,
@@ -1936,17 +1964,22 @@ async function runCheckCommand(
       clearTimeout(timeout);
       options.signal?.removeEventListener("abort", abort);
       const completed = new Date();
-      resolve({
+      const logText = extraStderr ? boundedAppend(log, extraStderr) : log;
+      const result: CheckResult = {
         command: trimmed,
         exitCode,
-        stdout: truncateText(stdout),
-        stderr: truncateText(`${stderr}${extraStderr}`),
+        stdout: truncateTailWithNotice(stdout, CHECK_RESULT_STREAM_CHARS),
+        stderr: truncateTailWithNotice(`${stderr}${extraStderr}`, CHECK_RESULT_STREAM_CHARS),
         durationMs: Date.now() - startMs,
         startedAt: started.toISOString(),
         completedAt: completed.toISOString(),
         timedOut,
         ran: true,
-      });
+      };
+      void persistCheckLog(options.logPath, logText).then(
+        (stats) => resolve(stats ? { ...result, logBytes: stats.logBytes, logLines: stats.logLines } : result),
+        () => resolve(result),
+      );
     };
 
     const abort = () => {
@@ -1962,11 +1995,13 @@ async function runCheckCommand(
     child.stdout?.on("data", (chunk) => {
       const text = String(chunk);
       stdout = boundedAppend(stdout, text);
+      log = boundedAppend(log, text);
       options.onOutput?.("stdout", text);
     });
     child.stderr?.on("data", (chunk) => {
       const text = String(chunk);
       stderr = boundedAppend(stderr, text);
+      log = boundedAppend(log, text);
       options.onOutput?.("stderr", text);
     });
     child.on("error", (error) => {
@@ -2001,6 +2036,13 @@ function boundedAppend(current: string, chunk: string): string {
   const limit = 10 * 1024 * 1024;
   const next = current + chunk;
   return next.length > limit ? next.slice(-limit) : next;
+}
+
+async function persistCheckLog(logPath: string | undefined, text: string): Promise<{ logBytes: number; logLines: number } | null> {
+  if (!logPath) return null;
+  await mkdir(path.dirname(logPath), { recursive: true });
+  await writeFile(logPath, text);
+  return { logBytes: Buffer.byteLength(text, "utf8"), logLines: splitLogLines(text).length };
 }
 
 function killProcessGroup(pid: number | undefined): void {
