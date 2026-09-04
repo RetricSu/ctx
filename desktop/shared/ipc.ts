@@ -785,8 +785,6 @@ export interface UpdateTaskAccessModeInput {
   accessMode: TaskAccessMode;
 }
 
-export type AgentRunPurpose = "implement" | "review" | "test" | "custom";
-
 export type AgentRunStatus = "pending" | "starting" | "running" | "needs_permission" | "needs_input" | "idle" | "checking" | "completed" | "failed" | "stopped" | "stale" | "needs_attention";
 
 /** A live session can remain open while waiting for delivery review; that is not an executing Agent run. */
@@ -800,7 +798,6 @@ export interface AgentRun {
   id: string;
   taskId: string;
   attempt: number;
-  purpose: AgentRunPurpose;
   lane: AgentRunLane;
   agent: AgentSnapshot;
   runtimeTarget: RuntimeTarget;

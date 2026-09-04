@@ -20,7 +20,7 @@ test("reviewCheckLogPath sits beside the review diff sidecar", () => {
   assert.throws(() => reviewCheckLogPath("/tmp/state", "../x"), /invalid format/);
 });
 
-test("DesktopStateStore migrates schema v1 to v6 once without losing records", async () => {
+test("DesktopStateStore migrates schema v1 to v7 once without losing records", async () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-migration-"));
   const statePath = path.join(stateRoot, "desktop-state.json");
   writeFileSync(statePath, JSON.stringify({
@@ -56,7 +56,7 @@ test("DesktopStateStore migrates schema v1 to v6 once without losing records", a
   const second = await store.read();
   const persisted = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
 
-  assert.equal(first.schemaVersion, 6);
+  assert.equal(first.schemaVersion, 7);
   assert.deepEqual(first.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
   assert.deepEqual(first.agentSquads, {});
   assert.deepEqual(first.squadAssignments, {});
@@ -75,7 +75,7 @@ test("DesktopStateStore migrates schema v1 to v6 once without losing records", a
   assert.equal((first.repos.repo_one as unknown as { custom: string }).custom, "preserved");
   assert.equal(Object.keys(first.agents).length, 4);
   assert.deepEqual(second.agents, first.agents);
-  assert.equal(persisted.schemaVersion, 6);
+  assert.equal(persisted.schemaVersion, 7);
   assert.equal("workflows" in persisted, false);
 });
 
@@ -92,7 +92,7 @@ test("DesktopStateStore migrates schema v3 by dropping playbook fields", async (
   })}\n`);
   const next = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
   const migrated = await next.read();
-  assert.equal(migrated.schemaVersion, 6);
+  assert.equal(migrated.schemaVersion, 7);
   assert.deepEqual(migrated.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
   assert.deepEqual(migrated.agentSquads, {});
   assert.equal("workflows" in migrated, false);
@@ -114,7 +114,7 @@ test("DesktopStateStore migrates schema v4 by adding empty squads and defaultOwn
   writeFileSync(path.join(stateRoot, "desktop-state.json"), `${JSON.stringify(v4)}\n`);
   const next = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
   const migrated = await next.read();
-  assert.equal(migrated.schemaVersion, 6);
+  assert.equal(migrated.schemaVersion, 7);
   assert.deepEqual(migrated.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
   assert.equal(Object.keys(migrated.agentSquads).length, 0);
   assert.equal(Object.keys(migrated.squadAssignments).length, 0);
@@ -218,11 +218,11 @@ test("DesktopStateStore externalizes diffs, archives cold reviews, and lazy-load
     handoffs: Record<string, { exactDiff: string }>;
   };
 
-  assert.equal(migrated.schemaVersion, 6);
+  assert.equal(migrated.schemaVersion, 7);
   assert.equal(migrated.deliveryReviews.task_hot?.diffText, "");
   assert.equal(migrated.deliveryReviews.task_cold, undefined);
   assert.equal(migrated.handoffs.handoff_1?.exactDiff, "");
-  assert.equal(persisted.schemaVersion, 6);
+  assert.equal(persisted.schemaVersion, 7);
   assert.equal(persisted.deliveryReviews.task_hot?.diffText, "");
   assert.equal("task_cold" in persisted.deliveryReviews, false);
   assert.equal(persisted.handoffs.handoff_1?.exactDiff, "");
@@ -241,16 +241,18 @@ test("DesktopStateStore externalizes diffs, archives cold reviews, and lazy-load
   assert.match(hydrated.exactDiff, /foo\.ts/);
 });
 
-test("DesktopStateStore loads leftover agent role and omits it on write", async () => {
+test("DesktopStateStore loads legacy Agent fields and omits them on write", async () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-role-"));
   const statePath = path.join(stateRoot, "desktop-state.json");
   const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
   const seeded = await store.read();
   const withRole = structuredClone(seeded) as unknown as {
+    schemaVersion: number;
     agents: Record<string, Record<string, unknown>>;
     tasks: Record<string, Record<string, unknown>>;
     agentRuns: Record<string, Record<string, unknown>>;
   };
+  withRole.schemaVersion = 6;
   for (const agent of Object.values(withRole.agents)) {
     agent.role = "generalist";
   }
@@ -283,7 +285,7 @@ test("DesktopStateStore loads leftover agent role and omits it on write", async 
     id: "run_legacy",
     taskId: "task_legacy",
     attempt: 1,
-    purpose: "implement",
+    purpose: "review",
     lane: "main",
     agent: {
       agentId: GENERALIST_AGENT_ID,
@@ -321,16 +323,19 @@ test("DesktopStateStore loads leftover agent role and omits it on write", async 
     { agentId: "agent_reviewer", name: "Reviewer", workspaceMode: "read_only" },
   ]);
   assert.equal("role" in (loaded.agentRuns.run_legacy?.agent ?? {}), false);
+  assert.equal(loaded.agentRuns.run_legacy?.agent.workspaceMode, "read_only");
+  assert.equal("purpose" in (loaded.agentRuns.run_legacy ?? {}), false);
 
   const persisted = JSON.parse(readFileSync(statePath, "utf8")) as {
     agents: Record<string, Record<string, unknown>>;
     tasks: Record<string, { agentSnapshot?: Record<string, unknown>; squadSnapshot?: { members: Array<Record<string, unknown>> } }>;
-    agentRuns: Record<string, { agent: Record<string, unknown> }>;
+    agentRuns: Record<string, { agent: Record<string, unknown>; purpose?: unknown }>;
   };
   assert.equal("role" in (persisted.agents[GENERALIST_AGENT_ID] ?? {}), false);
   assert.equal("role" in (persisted.tasks.task_legacy?.agentSnapshot ?? {}), false);
   assert.equal("role" in (persisted.tasks.task_legacy?.squadSnapshot?.members[0] ?? {}), false);
   assert.equal("role" in (persisted.agentRuns.run_legacy?.agent ?? {}), false);
+  assert.equal("purpose" in (persisted.agentRuns.run_legacy ?? {}), false);
   assert.equal(persisted.tasks.task_legacy?.squadSnapshot?.members[1]?.workspaceMode, "read_only");
 });
 

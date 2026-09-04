@@ -142,7 +142,6 @@ export function renameTaskTool(
     },
     policy: {
       lanes: ["main"],
-      modes: ["implementation", "review", "test"],
       risk: "low",
       approval: "auto",
     },
@@ -193,7 +192,6 @@ export function showImageTool(
     },
     policy: {
       lanes: ["main"],
-      modes: ["implementation", "review", "test"],
       risk: "low",
       approval: "auto",
     },
@@ -240,7 +238,6 @@ export function readCheckLogTool(
     },
     policy: {
       lanes: ["main"],
-      modes: ["implementation", "review", "test"],
       risk: "low",
       approval: "auto",
     },
@@ -280,7 +277,6 @@ export function createAgentTool(
     },
     policy: {
       lanes: ["main"],
-      modes: ["implementation", "review", "test"],
       risk: "low",
       approval: "auto",
     },
@@ -333,7 +329,6 @@ export function updateAgentTool(
     },
     policy: {
       lanes: ["main"],
-      modes: ["implementation", "review", "test"],
       risk: "low",
       approval: "auto",
     },
@@ -486,7 +481,6 @@ export function createSquadTool(
     },
     policy: {
       lanes: ["main"],
-      modes: ["implementation", "review", "test"],
       risk: "low",
       approval: "auto",
     },
@@ -543,7 +537,6 @@ export function assignSquadMemberTool(
     },
     policy: {
       lanes: ["main"],
-      modes: ["implementation", "review", "test"],
       risk: "low",
       approval: "auto",
     },
@@ -604,7 +597,6 @@ export function createTaskTool(
     },
     policy: {
       lanes: ["main"],
-      modes: ["implementation", "review", "test"],
       risk: "low",
       approval: "auto",
     },
@@ -846,7 +838,6 @@ function listFilterTool(options: {
     },
     policy: {
       lanes: ["main"],
-      modes: ["implementation", "review", "test"],
       risk: "low",
       approval: "auto",
     },

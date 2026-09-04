@@ -163,7 +163,7 @@ export class RuntimeCandidateGenerator implements CandidateGeneratorPort {
     void crashed.catch(() => undefined);
     let unsubscribe: () => void = () => undefined;
     try {
-      await service.start({ cwd: input.task.worktreePath, mode: "candidate", target: selectedTarget });
+      await service.start({ cwd: input.task.worktreePath, candidate: true, target: selectedTarget });
       const sessionId = await service.createSession(title);
       const session: CandidatePromptSession = {
         key: interviewKey(input),

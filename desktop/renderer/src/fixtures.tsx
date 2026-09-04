@@ -147,7 +147,6 @@ function makeRun(attempt: number, status: AgentRunStatus, overrides: Partial<Age
     id: `run-${attempt}`,
     taskId: "task-fixture",
     attempt,
-    purpose: "implement",
     lane: "main",
     agent: agentSnapshot,
     runtimeTarget,
@@ -179,7 +178,6 @@ function SquadMemberCardPanel(props: {
   const run = makeRun(2, props.status, {
     id: "run-member-forge",
     lane: "member",
-    purpose: "implement",
     agent: { ...agentSnapshot, agentId: "agent-forge", name: "Forge" },
   });
   const timeline: TaskTimelineItem[] = [
@@ -451,9 +449,9 @@ function SideChatHistoryFixture(): ReactElement {
       status="needs_attention"
       runs={[
         makeRun(1, "completed"),
-        makeRun(2, "idle", { id: "run-side-1", lane: "side", purpose: "review", agent: reviewerSnapshot, startedAt: "2026-09-02T09:20:00.000Z" }),
-        makeRun(3, "completed", { id: "run-side-2", lane: "side", purpose: "review", agent: reviewerSnapshot, startedAt: "2026-09-02T09:05:00.000Z" }),
-        makeRun(4, "stale", { id: "run-side-3", lane: "side", purpose: "review", agent: agentSnapshot, startedAt: "2026-09-02T08:40:00.000Z" }),
+        makeRun(2, "idle", { id: "run-side-1", lane: "side", agent: reviewerSnapshot, startedAt: "2026-09-02T09:20:00.000Z" }),
+        makeRun(3, "completed", { id: "run-side-2", lane: "side", agent: reviewerSnapshot, startedAt: "2026-09-02T09:05:00.000Z" }),
+        makeRun(4, "stale", { id: "run-side-3", lane: "side", agent: agentSnapshot, startedAt: "2026-09-02T08:40:00.000Z" }),
       ]}
       liveSessions={[{ taskId: "task-fixture", runId: "run-side-1", lane: "side" }]}
       sideChatSnippets={{
@@ -539,7 +537,7 @@ const sideTimelineBase: TaskTimelineItem[] = [
 function SideChatPanel(props: { status: AgentRunStatus; live?: boolean }): ReactElement {
   return (
     <SideChatDrawer
-      run={makeRun(1, props.status, { id: "run-side-1", lane: "side", purpose: "review", agent: reviewerSnapshot })}
+      run={makeRun(1, props.status, { id: "run-side-1", lane: "side", agent: reviewerSnapshot })}
       live={props.live ?? true}
       agent={reviewer}
       timeline={sideTimelineBase}

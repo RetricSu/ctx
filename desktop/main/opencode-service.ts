@@ -24,7 +24,6 @@ import type { TaskAccessMode } from "../shared/ipc.js";
 import {
   RuntimeStructuredOutputError,
   type AgentRuntimeEvent,
-  type AgentRuntimeMode,
   type AgentRuntimePermissionReply,
   type AgentRuntimeService,
   type AgentRuntimeStatus,
@@ -35,7 +34,6 @@ import { runtimeToolAdapters, type AgentToolSession } from "./agent-tools.js";
 const execFileAsync = promisify(execFile);
 const LOOPBACK_HOST = "127.0.0.1";
 
-export type OpenCodeMode = AgentRuntimeMode;
 export type PermissionReply = AgentRuntimePermissionReply;
 export type ServiceStatus = AgentRuntimeStatus;
 
@@ -128,7 +126,8 @@ export interface OpenCodeServiceOptions {
 
 export interface StartOptions {
   cwd: string;
-  mode: OpenCodeMode;
+  /** Candidate generation is a private read-only pipeline, not an Agent role. */
+  candidate?: boolean;
   accessMode?: TaskAccessMode;
   workspaceMode?: "read_only" | "read_write";
   target?: RuntimeTarget;
@@ -224,14 +223,14 @@ export class OpenCodeService implements AgentRuntimeService {
       );
       const password = this.dependencies.randomPassword();
       const baseUrl = `http://${LOOPBACK_HOST}:${port}`;
-      const config = permissionConfig(options.mode, options.accessMode ?? "ask", options.workspaceMode ?? "read_write");
+      const config = permissionConfig(options.candidate, options.accessMode ?? "ask", options.workspaceMode ?? "read_write");
       const adapters = runtimeToolAdapters(options);
       if (adapters && Object.keys(adapters.opencodePermissions).length > 0) {
         Object.assign(config, { permission: mergePermission(config.permission, adapters.opencodePermissions) });
       }
       const serveArgs = [
         "serve",
-        ...(options.mode === "candidate" ? ["--pure"] : []),
+        ...(options.candidate ? ["--pure"] : []),
         "--hostname",
         LOOPBACK_HOST,
         "--port",
@@ -618,11 +617,11 @@ export async function inspectOpenCodeInstallation(
 }
 
 function permissionConfig(
-  mode: OpenCodeMode,
+  candidate: boolean | undefined,
   accessMode: TaskAccessMode,
   workspaceMode: "read_only" | "read_write",
 ): Record<string, unknown> {
-  if (mode === "candidate") {
+  if (candidate) {
     return {
       permission: {
         "*": "deny",
@@ -645,7 +644,7 @@ function permissionConfig(
     };
   }
 
-  if (workspaceMode === "read_only" || mode === "review" || mode === "test") {
+  if (workspaceMode === "read_only") {
     return {
       permission: {
         "*": "deny",

@@ -51,7 +51,6 @@ test("Pi RPC starts, lists models, streams a prompt, and applies read-only tools
 
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       target: {
         runtimeId: "pi",
@@ -85,12 +84,11 @@ test("Pi RPC starts, lists models, streams a prompt, and applies read-only tools
     try {
       await readOnlyService.start({
         cwd: root,
-        mode: "review",
         accessMode: "full",
         workspaceMode: "read_only",
         target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
       });
-      await readOnlyService.createSession("Read-only review");
+      await readOnlyService.createSession("Read-only workspace");
     } finally {
       await readOnlyService.stop();
     }
@@ -111,7 +109,7 @@ test("generated runtime plugin templates do not embed static import declarations
   assert.doesNotMatch(source, /return `[ \t\n]*import\s/);
 });
 
-test("Pi implementation mode injects a rename_task extension when a tool session is provided", async () => {
+test("Pi injects a rename_task extension for a main-lane Agent", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-rename-"));
   const logPath = path.join(root, "requests.jsonl");
   const binaryPath = path.join(root, "fake-pi");
@@ -121,13 +119,12 @@ test("Pi implementation mode injects a rename_task extension when a tool session
   process.env.FAKE_PI_LOG = logPath;
   const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
   const session = await openAgentToolSession({
-    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main", purpose: "implement", mode: "implementation" },
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [renameTaskTool(async (title) => `Renamed to ${title.trim()}`)],
   });
   try {
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
       toolSession: session,
@@ -163,7 +160,6 @@ test("Pi RPC waits for agent_settled so agent_end cannot split streamed text", a
   try {
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
     });
@@ -195,7 +191,6 @@ test("Pi tool events keep command and path titles instead of the tool name", asy
   try {
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
     });
@@ -234,7 +229,6 @@ test("Pi RPC still idles on agent_end when agent_settled is unavailable", async 
   try {
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
     });
@@ -265,7 +259,6 @@ test("Pi RPC relays a willRetry agent_end as a reconnect signal instead of silen
   try {
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
     });

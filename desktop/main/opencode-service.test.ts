@@ -202,7 +202,7 @@ test("rejects incompatible OpenCode before spawning the server", async () => {
   });
 
   await assert.rejects(
-    () => service.start({ cwd: process.cwd(), mode: "implementation" }),
+    () => service.start({ cwd: process.cwd() }),
     /1\.17\.15/,
   );
   assert.equal(spawned, false);
@@ -239,7 +239,7 @@ test("rejects startup when event subscription setup fails", async () => {
     service.subscribe((event) => emitted.push(event));
 
     await assert.rejects(
-      () => service.start({ cwd: process.cwd(), mode: "implementation" }),
+      () => service.start({ cwd: process.cwd() }),
       /SSE setup failed/,
     );
 
@@ -275,12 +275,12 @@ test("stop cancels a start waiting on installation inspection before it can spaw
     },
   });
 
-  const starting = service.start({ cwd: process.cwd(), mode: "implementation" });
+  const starting = service.start({ cwd: process.cwd() });
   const startRejected = assert.rejects(starting, /start was cancelled/);
   await inspectionStarted.promise;
   assert.equal(service.status, "starting");
   await assert.rejects(
-    () => service.start({ cwd: process.cwd(), mode: "implementation" }),
+    () => service.start({ cwd: process.cwd() }),
     /cannot start while starting/,
   );
 
@@ -292,10 +292,10 @@ test("stop cancels a start waiting on installation inspection before it can spaw
   assert.equal(service.status, "stopped");
 });
 
-test("starts official serve mode with loopback auth and implementation permissions", async () => {
+test("starts the official server with loopback auth and default permissions", async () => {
   const { service, child, client, spawns, clientOptions, emitted } = createHarness();
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
 
   assert.equal(service.status, "running");
   assert.equal(client.healthCalls, 1);
@@ -332,7 +332,7 @@ test("starts official serve mode with loopback auth and implementation permissio
 
 test("maps auto and full conversation access to OpenCode permissions", async () => {
   const automatic = createHarness();
-  await automatic.service.start({ cwd: process.cwd(), mode: "implementation", accessMode: "auto" });
+  await automatic.service.start({ cwd: process.cwd(), accessMode: "auto" });
   const automaticConfig = JSON.parse(String(automatic.spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
   assert.deepEqual(automaticConfig.permission, {
     "*": "allow",
@@ -342,7 +342,7 @@ test("maps auto and full conversation access to OpenCode permissions", async () 
   await automatic.service.stop();
 
   const full = createHarness();
-  await full.service.start({ cwd: process.cwd(), mode: "implementation", accessMode: "full" });
+  await full.service.start({ cwd: process.cwd(), accessMode: "full" });
   const fullConfig = JSON.parse(String(full.spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
   assert.equal(fullConfig.permission, "allow");
   await full.service.stop();
@@ -352,7 +352,6 @@ test("read-only Agent workspace policy disables edits, shell, and subagents", as
   const readOnly = createHarness();
   await readOnly.service.start({
     cwd: process.cwd(),
-    mode: "implementation",
     accessMode: "full",
     workspaceMode: "read_only",
   });
@@ -366,23 +365,10 @@ test("read-only Agent workspace policy disables edits, shell, and subagents", as
   await readOnly.service.stop();
 });
 
-test("review and test stage policy stays read-only even for a read-write Agent with full task access", async () => {
-  for (const mode of ["review", "test"] as const) {
-    const harness = createHarness();
-    await harness.service.start({ cwd: process.cwd(), mode, accessMode: "full", workspaceMode: "read_write" });
-    const config = JSON.parse(String(harness.spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
-    assert.equal(config.tools.edit, false);
-    assert.equal(config.tools.bash, false);
-    assert.equal(config.tools.task, false);
-    assert.equal(config.permission.read, "allow");
-    await harness.service.stop();
-  }
-});
-
-test("candidate mode denies mutating and broad-access permissions", async () => {
+test("candidate generation denies mutating and broad-access permissions", async () => {
   const { service, spawns } = createHarness();
 
-  await service.start({ cwd: process.cwd(), mode: "candidate" });
+  await service.start({ cwd: process.cwd(), candidate: true });
 
   assert.deepEqual(spawns[0]?.args, ["serve", "--pure", "--hostname", "127.0.0.1", "--port", "41025"]);
   const config = JSON.parse(String(spawns[0]?.options.env.OPENCODE_CONFIG_CONTENT));
@@ -393,16 +379,15 @@ test("candidate mode denies mutating and broad-access permissions", async () => 
   await service.stop();
 });
 
-test("implementation mode injects a compact rename_task tool when a tool session is provided", async () => {
+test("a main-lane Agent injects a compact rename_task tool when a tool session is provided", async () => {
   const { service, spawns } = createHarness();
   const session = await openAgentToolSession({
-    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main", purpose: "implement", mode: "implementation" },
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [renameTaskTool(async (title) => title)],
   });
   try {
     await service.start({
       cwd: process.cwd(),
-      mode: "implementation",
       toolSession: session,
     });
 
@@ -449,7 +434,7 @@ test("normalizes v2 text, tool, permission, reply, and idle events", async () =>
     { type: "session.idle", data: { sessionID: "s1" } },
   ]);
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(
@@ -487,7 +472,7 @@ test("parses session.error payloads instead of dumping raw JSON", async () => {
     },
   ]);
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(
@@ -515,7 +500,7 @@ test("parses question.asked events and replies through the pending request", asy
     },
   ]);
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(
@@ -559,7 +544,7 @@ test("suppresses user message part echoes so injected prompts never render as as
     },
   ]);
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(
@@ -577,7 +562,7 @@ test("surfaces assistant message errors so failed turns never look like silent s
     { type: "message.updated", data: { sessionID: "s1", info: { id: "msg_assistant", role: "assistant", sessionID: "s1", error: { name: "APIError", data: { message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)", isRetryable: true } } } } },
   ]);
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(
@@ -598,7 +583,7 @@ test("relays retry parts and session retry status as reconnect signals", async (
     { type: "session.next.retried", data: { sessionID: "s1", attempt: 4, error: { name: "APIError", data: { message: "no available channel", isRetryable: true } } } },
   ]);
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(
@@ -616,7 +601,7 @@ test("relays retry parts and session retry status as reconnect signals", async (
 test("routes session prompts, permission replies, and aborts through the SDK port", async () => {
   const { service, client } = createHarness();
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   const sessionId = await service.createSession("M1 smoke");
   assert.deepEqual(await service.listModels(), { runtimeId: "opencode", profileId: null, models: [] });
   await service.prompt(sessionId, "run pwd", "stay brief", { providerId: "openai", modelId: "gpt-5" });
@@ -674,7 +659,7 @@ test("marks the server crashed when the SSE event stream ends unexpectedly", asy
   });
   service.subscribe((event) => emitted.push(event));
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.equal(service.status, "crashed");
@@ -707,7 +692,7 @@ test("marks the server crashed when the SSE event iterator throws", async () => 
   });
   service.subscribe((event) => emitted.push(event));
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   await new Promise((resolve) => setImmediate(resolve));
 
   const crashes = emitted.filter(
@@ -724,7 +709,7 @@ test("marks the server crashed when the SSE event iterator throws", async () => 
 test("emits crashed status when the OpenCode server exits unexpectedly", async () => {
   const { service, child, emitted } = createHarness();
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   child.crash(23);
 
   assert.equal(service.status, "crashed");
@@ -765,11 +750,11 @@ test("cleans up a crashed server before starting again", async () => {
     },
   });
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
   firstChild.crash(1);
   assert.equal(service.status, "crashed");
 
-  await service.start({ cwd: process.cwd(), mode: "implementation" });
+  await service.start({ cwd: process.cwd() });
 
   assert.equal(firstClient.disposed, true);
   assert.equal(service.status, "running");

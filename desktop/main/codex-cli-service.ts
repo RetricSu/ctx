@@ -188,7 +188,7 @@ export class CodexCliService implements AgentRuntimeService {
       config,
       ...(model ? { model: model.modelId } : {}),
       ...(model?.providerId ? { modelProvider: model.providerId } : {}),
-      ephemeral: options.mode === "candidate",
+      ephemeral: options.candidate === true,
     }) as ThreadStartResult;
     const sessionId = result.thread.id;
     await this.request("thread/name/set", { threadId: sessionId, name: title.slice(0, 120) }).catch(() => undefined);
@@ -766,10 +766,10 @@ function codexAccess(options: AgentRuntimeStartOptions): {
   approvalsReviewer: "user" | "auto_review";
   sandbox: "read-only" | "workspace-write" | "danger-full-access";
 } {
-  if (options.mode === "candidate") {
+  if (options.candidate) {
     return { approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only" };
   }
-  if (options.workspaceMode === "read_only" || options.mode === "review" || options.mode === "test") {
+  if (options.workspaceMode === "read_only") {
     return { approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only" };
   }
   if (options.accessMode === "full") {

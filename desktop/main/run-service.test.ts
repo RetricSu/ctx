@@ -194,7 +194,7 @@ function fakeSwitchFactory(
   };
 }
 
-test("TaskRunService starts implementation mode, handles permissions, follow-up, and stop", async () => {
+test("TaskRunService starts a main-lane Agent, handles permissions, follow-up, and stop", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -217,7 +217,6 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.equal(result.sessionId, "session-run");
   assert.equal(fake.starts.length, 1);
   assert.equal(fake.starts[0]?.cwd, task.worktreePath);
-  assert.equal(fake.starts[0]?.mode, "implementation");
   assert.equal(fake.starts[0]?.accessMode, "auto");
   assert.equal(fake.starts[0]?.workspaceMode, "read_write");
   assert.deepEqual(fake.starts[0]?.target, task.runtimeTarget);
@@ -526,7 +525,7 @@ test("TaskRunService list tools return compact roster and project rows", async (
 
   const agents = await toolSession.invoke("list_agents", {});
   assert.match(agents, /Agents 4 · default agent:agent_generalist/);
-  assert.match(agents, /agent_generalist  Generalist  generalist  rw\/full  default  current/);
+  assert.match(agents, /agent_generalist  Generalist  rw\/full  default  current/);
   assert.doesNotMatch(agents, /pragmatic generalist/i);
   assert.doesNotMatch(agents, /Return a concise summary/);
 
@@ -1236,7 +1235,6 @@ test("handoff opens a new task chat, carries worktree changes, and keeps the sou
   assert.equal(created.id === task.id, false);
   assert.equal(created.runtimeTarget?.model?.modelId, "gpt-5");
   assert.equal(readFileSync(path.join(created.worktreePath, "change.ts"), "utf8"), "export const changed = true;\n");
-  assert.equal(successor.starts[0]?.mode, "implementation");
   const handoff = await runService.getTaskHandoff(created.id);
   assert.match(handoff?.exactDiff ?? "", /change\.ts/);
   assert.match(handoff?.summaryDocument ?? "", /Decided to keep the cache layered\./);
@@ -1297,10 +1295,8 @@ test("side chat is multi-turn, read-only, role-agnostic, and isolated until expl
 
   const run = await runService.startSideChat({ taskId: task.id, agentId: "agent_builder", message: "What approach would you take?" });
   assert.equal(run.lane, "side");
-  assert.equal(run.purpose, "custom");
   assert.equal(run.effectiveAccessMode, "ask");
   assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_generalist");
-  assert.equal(sideAgent.starts[0]?.mode, "implementation");
   assert.equal(sideAgent.starts[0]?.workspaceMode, "read_only");
   assert.equal(sideAgent.starts[0]?.accessMode, "ask");
   assert.equal(sideAgent.starts[0]?.toolSession, undefined);
@@ -2468,7 +2464,6 @@ test("squad member permission is answered on the member run while the leader sta
   assert.equal(assignments[0]?.toAgentId, "agent_reviewer");
   const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
   assert.ok(memberRun);
-  assert.equal(memberRun.purpose, "custom");
   assert.equal(runService.listLiveSessions().sessions.filter((session) => session.taskId === task.id).length, 2);
 
   member.emit({

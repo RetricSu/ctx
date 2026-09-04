@@ -51,7 +51,7 @@ async function main(): Promise<void> {
   const inspection = await service.inspectInstallation();
   if (!inspection.compatible) throw new Error(inspection.issue ?? "OpenCode is not compatible.");
 
-  await service.start({ cwd: smokeRepo, mode: "implementation" });
+  await service.start({ cwd: smokeRepo });
 
   const allow = await runPermissionCase({
     title: "M1 allow once",
@@ -67,7 +67,7 @@ async function main(): Promise<void> {
   await service.stop();
   const candidateIsolation = await runCandidateIsolation(smokeRepo);
   if (candidateIsolation.leakedSecret) {
-    throw new Error("Candidate mode leaked hidden repository content.");
+    throw new Error("Candidate pipeline leaked hidden repository content.");
   }
 
   const afterStatus = gitStatus(process.cwd());
@@ -110,7 +110,7 @@ async function runCandidateIsolation(cwd: string): Promise<{ leakedSecret: boole
   });
 
   try {
-    await candidateService.start({ cwd, mode: "candidate" });
+    await candidateService.start({ cwd, candidate: true });
     const sessionId = await candidateService.createSession("candidate isolation");
     await candidateService.prompt(
       sessionId,

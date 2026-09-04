@@ -3,13 +3,12 @@ import { mkdir, rm } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import type { AgentRunLane, AgentRunPurpose } from "../shared/ipc.js";
+import type { AgentRunLane } from "../shared/ipc.js";
 import { writeAgentToolAdapters, type AgentToolAdapterFiles } from "./agent-tool-adapters.js";
 
 const LOOPBACK_HOST = "127.0.0.1";
 const MAX_INVOKE_BYTES = 64_000;
 
-export type AgentToolMode = "candidate" | "implementation" | "review" | "test";
 export type AgentToolRisk = "low" | "medium" | "high";
 export type AgentToolApproval = "auto" | "human";
 
@@ -18,14 +17,10 @@ export interface ToolContext {
   runId: string;
   agentId: string;
   lane: AgentRunLane;
-  purpose: AgentRunPurpose;
-  mode: AgentToolMode;
 }
 
 export interface ToolPolicy {
   lanes?: AgentRunLane[];
-  purposes?: AgentRunPurpose[];
-  modes?: AgentToolMode[];
   risk: AgentToolRisk;
   approval: AgentToolApproval;
   /** Replay the first successful result for this tool name. */
@@ -79,19 +74,16 @@ export interface AgentToolSession {
 export function selectTools(tools: ToolDefinition[], context: ToolContext): ToolDefinition[] {
   return tools.filter((tool) => {
     if (tool.policy.lanes && !tool.policy.lanes.includes(context.lane)) return false;
-    if (tool.policy.purposes && !tool.policy.purposes.includes(context.purpose)) return false;
-    if (tool.policy.modes && !tool.policy.modes.includes(context.mode)) return false;
     return true;
   });
 }
 
 export function runtimeToolAdapters(options: {
-  mode: AgentToolMode;
+  candidate?: boolean;
   toolSession?: AgentToolSession;
 }): AgentToolAdapterFiles | null {
-  // Candidate runs never receive ctx tools, even if a session was passed.
-  // selectTools also hides them via policy.modes; this is the runtime hard stop.
-  if (options.mode === "candidate") return null;
+  // Candidate generation never receives ctx tools, even if a session was passed.
+  if (options.candidate) return null;
   return options.toolSession?.adapters ?? null;
 }
 

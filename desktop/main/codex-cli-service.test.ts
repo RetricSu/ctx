@@ -64,7 +64,6 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
 
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "codex", profileId: "relay", model: null, reasoningEffort: null },
     });
@@ -96,7 +95,6 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
     try {
       await readOnlyService.start({
         cwd: root,
-        mode: "implementation",
         accessMode: "full",
         workspaceMode: "read_only",
         target: { runtimeId: "codex", profileId: "relay", model: null, reasoningEffort: null },
@@ -118,7 +116,7 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
   }
 });
 
-test("Codex implementation mode injects an auto-approved ctx_tools MCP server when a tool session is provided", async () => {
+test("Codex injects an auto-approved ctx_tools MCP server for a main-lane Agent", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-rename-"));
   const logPath = path.join(root, "requests.jsonl");
   const binaryPath = path.join(root, "fake-codex");
@@ -128,13 +126,12 @@ test("Codex implementation mode injects an auto-approved ctx_tools MCP server wh
   process.env.FAKE_CODEX_LOG = logPath;
   const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
   const session = await openAgentToolSession({
-    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main", purpose: "implement", mode: "implementation" },
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [renameTaskTool(async (title) => `Renamed to ${title.trim()}`)],
   });
   try {
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
       toolSession: session,
@@ -169,7 +166,7 @@ test("Codex ask MCP server is injected without auto-approval", async () => {
   process.env.FAKE_CODEX_LOG = logPath;
   const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
   const session = await openAgentToolSession({
-    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main", purpose: "implement", mode: "implementation" },
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [
       renameTaskTool(async (title) => title),
       {
@@ -185,7 +182,6 @@ test("Codex ask MCP server is injected without auto-approval", async () => {
   try {
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
       toolSession: session,
@@ -221,7 +217,6 @@ test("Codex CLI surfaces nested error notification messages instead of a generic
   try {
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
     });
