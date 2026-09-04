@@ -1014,15 +1014,15 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(terminalSource, /api\.startProjectTerminal/);
   assert.match(terminalSource, /api\.writeProjectTerminal/);
   const toolOrder = [
-    appSource.indexOf('aria-label="Floor"'),
     appSource.indexOf("<AgentControlPanel"),
+    appSource.indexOf('aria-label="Floor"'),
     appSource.indexOf("<ContextWorkspace"),
     appSource.indexOf("<WorktreeManager"),
     appSource.indexOf('aria-label="Terminal"'),
     appSource.indexOf('aria-label="File tree"'),
   ];
   assert.ok(toolOrder.every((index) => index >= 0), "titlebar tools must all be present");
-  assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: floor, agent, context, worktree, terminal, file tree");
+  assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: agent, floor, context, worktree, terminal, file tree");
   assert.match(appSource, /<TaskFloor/);
   assert.match(appSource, /<LayoutGrid size=\{16\} \/>/);
   assert.match(appSource, /setFloorOpen/);

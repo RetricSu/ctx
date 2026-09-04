@@ -2378,27 +2378,6 @@ export function App(): ReactElement {
             </div>
           )}
           <div className="main-titlebar-actions">
-            {activeProject ? (
-              <button
-                className={`workspace-tool${floorOpen ? " is-active" : ""}`}
-                type="button"
-                aria-pressed={floorOpen}
-                aria-label="Floor"
-                title="Floor"
-                onClick={() => {
-                  setFloorOpen((open) => {
-                    const next = !open;
-                    if (next) {
-                      setAgentPanelOpen(false);
-                      setFloorNowMs(Date.now());
-                    }
-                    return next;
-                  });
-                }}
-              >
-                <LayoutGrid size={16} />
-              </button>
-            ) : null}
             {selectedTask && !floorOpen ? (
               <AgentControlPanel
                 task={selectedTask}
@@ -2454,6 +2433,27 @@ export function App(): ReactElement {
                 onSendDeliveryFeedback={(message) => void sendDeliveryFeedback(selectedTask.id, message)}
                 onStopDeliveryCheck={() => void stopDeliveryCheck()}
               />
+            ) : null}
+            {activeProject ? (
+              <button
+                className={`workspace-tool${floorOpen ? " is-active" : ""}`}
+                type="button"
+                aria-pressed={floorOpen}
+                aria-label="Floor"
+                title="Floor"
+                onClick={() => {
+                  setFloorOpen((open) => {
+                    const next = !open;
+                    if (next) {
+                      setAgentPanelOpen(false);
+                      setFloorNowMs(Date.now());
+                    }
+                    return next;
+                  });
+                }}
+              >
+                <LayoutGrid size={16} />
+              </button>
             ) : null}
             {activeProject ? (
               <>
