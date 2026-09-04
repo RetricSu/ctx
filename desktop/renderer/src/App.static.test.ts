@@ -419,7 +419,7 @@ test("delivery acceptance keeps other task composers and controls available", ()
 test("switching back to an accepting task keeps its in-progress state visible", () => {
   assert.match(appSource, /const deliveryAccepting = selectedTaskBusyAction === "finish-task"/);
   assert.match(appSource, /deliveryAccepting=\{deliveryAccepting\}/);
-  assert.match(appSource, /disabled=\{composerDisabled \|\| deliveryAccepting\}/);
+  assert.match(appSource, /disabled=\{composerDisabled \|\| \(!floorOpen && deliveryAccepting\)\}/);
   assert.match(workflowRailSource, /deliveryAccepting: boolean/);
   assert.match(workflowRailSource, /props\.deliveryReview \|\| props\.deliveryAccepting/);
   assert.match(workflowRailSource, /if \(running\) \{[\s\S]*?No check configured · finalizing delivery/);
@@ -661,7 +661,7 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
 });
 
 test("unsent composer drafts and attachments are restored when returning to a project or chat", () => {
-  assert.match(appSource, /composerDraftKey\(activeRepoId, selectedTaskId\)/);
+  assert.match(appSource, /composerDraftKey\(activeRepoId, composerTask\?\.id \?\? null\)/);
   assert.match(appSource, /switchComposerDraft/);
   assert.match(appSource, /useLayoutEffect/);
   assert.match(appSource, /fromKey: previousKey/);
@@ -746,7 +746,7 @@ test("restart composer placeholder reflects whether the conversation can resume"
 
 test("switching runtime in an existing task chat shows a quiet pending hint and a brief viewer after send", () => {
   assert.match(appSource, /\$\{runtimeDisplayName\(conversationRuntimeId\)\} → \$\{runtimeDisplayName\(effectiveRuntimeTarget\.runtimeId\)\} on next send/);
-  assert.match(appSource, /runtimeHandoffNotice=\{runtimeHandoffNotice\}/);
+  assert.match(appSource, /runtimeHandoffNotice=\{floorOpen \? null : runtimeHandoffNotice\}/);
   assert.match(appSource, /isVisibleRuntimeSwitchStatus/);
   assert.match(appSource, /isCompletedRuntimeSwitchStatus/);
   assert.match(appSource, /Send to continue on \$\{runtimeDisplayName\(taskRuntimeTarget\(task\)\?\.runtimeId\)\}/);
@@ -890,7 +890,7 @@ test("composer owner menu scrolls a long roster and hides runtime switching for 
   assert.match(appSource, /if \(owner\?\.type === "squad"\) return;/);
   assert.match(appSource, /newTaskRuntimeOverride && draftOwner\?\.type !== "squad"/);
   assert.match(appSource, /newTaskRuntimeOverride && composerOwner\?\.type !== "squad"/);
-  assert.match(appSource, /if \(!selectedTask && newTaskRuntimeOverride\)/);
+  assert.match(appSource, /if \(!composerTask && newTaskRuntimeOverride\)/);
 });
 
 test("project context opens as a titlebar card with list-first claim management", () => {
@@ -1020,15 +1020,15 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(terminalSource, /api\.startProjectTerminal/);
   assert.match(terminalSource, /api\.writeProjectTerminal/);
   const toolOrder = [
-    appSource.indexOf('aria-label="Floor"'),
     appSource.indexOf("<AgentControlPanel"),
+    appSource.indexOf('aria-label="Floor"'),
     appSource.indexOf("<ContextWorkspace"),
     appSource.indexOf("<WorktreeManager"),
     appSource.indexOf('aria-label="Terminal"'),
     appSource.indexOf('aria-label="File tree"'),
   ];
   assert.ok(toolOrder.every((index) => index >= 0), "titlebar tools must all be present");
-  assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: floor, agent, context, worktree, terminal, file tree");
+  assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: agent, floor, context, worktree, terminal, file tree");
   assert.match(appSource, /<TaskFloor/);
   assert.match(appSource, /<LayoutGrid size=\{16\} \/>/);
   assert.match(appSource, /setFloorOpen/);
@@ -1040,6 +1040,18 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(appStyles, /\.file-tree-row\.is-previewing/);
   assert.match(appStyles, /\.terminal-panel/);
   assert.match(appStyles, /\.workspace-tool/);
+});
+
+test("the floor keeps a new-task composer and packed bricks that share each band", () => {
+  assert.match(appSource, /const composerTask = floorOpen \? null : selectedTask/);
+  assert.match(appSource, /getComposerMode\(activeProject, composerTask, memoryStage\)/);
+  assert.match(appSource, /composerDraftKey\(activeRepoId, composerTask\?\.id \?\? null\)/);
+  assert.match(appSource, /composerDraftKey\(activeProject\.repoId, floorOpen \? null : task\.id\)/);
+  assert.doesNotMatch(appSource, /\{!floorOpen \? \(\s*<div className="composer-dock"/);
+  assert.match(appSource, /busy=\{floorOpen \? busyAction === "create-task" : selectedTaskBusy\}/);
+  assert.match(appSource, /canStop=\{!floorOpen && canStopTask\}/);
+  assert.match(appStyles, /flex: var\(--floor-heat\) 1 40px/);
+  assert.match(fixturesSource, /id: "dispatch"/);
 });
 
 test("project acceptance check opens in a standalone modal and is surfaced in the delivery panel", () => {
