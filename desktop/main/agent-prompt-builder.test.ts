@@ -91,6 +91,8 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   const leader = builder.build({ task, briefing, agent, squad });
   assert.match(leader.system, /leader of squad Delivery/);
   assert.match(leader.system, /assign_squad_member/);
+  assert.match(leader.system, /short slice of work/);
+  assert.match(leader.system, /Do not paste the user message/);
   assert.match(leader.prompt, /rename_task/);
 
   const member = builder.build({

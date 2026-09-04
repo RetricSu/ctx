@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
-import { createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME } from "./agent-tool-commands.js";
+import { ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME } from "./agent-tool-commands.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -242,6 +242,25 @@ test("parseCreateSquadInput requires name, leader, and members", () => {
     leaderAgentId: "agent_generalist",
     memberAgentIds: ["agent_generalist", 3],
   }), /memberAgentIds must be Agent ids/);
+});
+
+test("parseAssignSquadMemberInput truncates a long goal instead of failing", () => {
+  assert.deepEqual(parseAssignSquadMemberInput({
+    agentId: "agent_reviewer",
+    goal: "Review the diff",
+  }), {
+    agentId: "agent_reviewer",
+    goal: "Review the diff",
+    successCriteria: [],
+  });
+  const long = "x".repeat(ASSIGN_SQUAD_MEMBER_GOAL_MAX + 1);
+  const truncated = parseAssignSquadMemberInput({ agentId: "agent_builder", goal: `  ${long}  ` });
+  assert.equal(truncated.goal.length, ASSIGN_SQUAD_MEMBER_GOAL_MAX);
+  assert.equal(truncated.goal, "x".repeat(ASSIGN_SQUAD_MEMBER_GOAL_MAX));
+  assert.equal(truncated.goalTruncatedFrom, ASSIGN_SQUAD_MEMBER_GOAL_MAX + 1);
+  assert.throws(() => parseAssignSquadMemberInput({}), /agentId required/);
+  assert.throws(() => parseAssignSquadMemberInput({ agentId: "agent_builder" }), /goal required/);
+  assert.throws(() => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "   " }), /goal required/);
 });
 
 test("parseCreateTaskInput matches the human New Task composer fields", () => {

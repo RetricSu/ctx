@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   SquareTerminal,
   TriangleAlert,
+  Users,
   Wrench,
 } from "lucide-react";
 import type { CandidateRecord, ChangedFileSummary, DeliveryImpactCard, HandoffArtifact, HandoffProgressPhase, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
@@ -789,6 +790,7 @@ function toolPresentation(tool: string, title: string | null | undefined, sectio
   if (/edit|write|patch|change/.test(normalized)) return { label: "Changed files", ...selected, icon: <FileCode2 size={14} /> };
   if (/grep|glob|search|find/.test(normalized)) return { label: "Searched", ...selected, icon: <Search size={14} /> };
   if (/web|fetch|browser/.test(normalized)) return { label: "Opened web", ...selected, icon: <Globe2 size={14} /> };
+  if (/assignsquadmember/.test(normalized)) return { label: "Assign squad member", ...selected, icon: <Users size={14} /> };
   return { label: titleCaseTool(tool), ...selected, icon: <Wrench size={14} /> };
 }
 
@@ -807,7 +809,7 @@ function selectToolSubject(tool: string, title: string | null | undefined, secti
 }
 
 function subjectCandidatesFromSections(sections: ParsedToolSection[]): string[] {
-  const keys = ["command", "path", "file_path", "pattern", "glob", "query", "url", "target"];
+  const keys = ["command", "path", "file_path", "pattern", "glob", "query", "url", "target", "goal"];
   const candidates: string[] = [];
   for (const key of keys) {
     for (const section of sections) {
@@ -920,7 +922,7 @@ function renderToolSection(section: ParsedToolSection, index: number): ReactElem
       <section className="tool-section" key={`${section.label}-${index}`}>
         <strong>{friendlySectionLabel(section.label)}</strong>
         <dl className="tool-key-values">
-          {entries.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{compactValue(value)}</dd></div>)}
+          {entries.map(([key, value]) => <div key={key}><dt>{key}</dt><dd title={typeof value === "string" ? value : undefined}>{typeof value === "string" ? value : compactValue(value)}</dd></div>)}
         </dl>
       </section>
     );

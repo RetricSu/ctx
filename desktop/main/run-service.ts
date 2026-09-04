@@ -2335,9 +2335,12 @@ ${message}`;
       status: "pending",
       completedAt: null,
     });
+    const truncation = input.goalTruncatedFrom
+      ? ` Goal truncated from ${input.goalTruncatedFrom} to ${input.goal.length} characters; rewrite if the cut lost the slice.`
+      : "";
     if (!writable) {
       await this.launchMemberAssignment(active, assignment.id, prepared, member.name);
-      return `Started ${member.name} (${member.role}) on this task. Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.`;
+      return `Started ${member.name} (${member.role}) on this task. Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.${truncation}`;
     }
     active.pendingSquadAssignmentIds.push(assignment.id);
     await this.recordAndEmit(active, {
@@ -2346,7 +2349,7 @@ ${message}`;
       status: "running",
       message: `Queued assignment to ${member.name}. They take exclusive write access after this turn.`,
     });
-    return `Queued ${member.name} (${member.role}). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.`;
+    return `Queued ${member.name} (${member.role}). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
   }
 
   private async hasQueuedWritableAssignment(leader: ActiveRun, taskId: string): Promise<boolean> {
