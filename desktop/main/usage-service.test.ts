@@ -65,6 +65,37 @@ test("normalizes Codex account windows and daily activity without mixing the two
   });
 });
 
+test("normalizes Codex private-api windows nested under rate_limit", () => {
+  const snapshot = normalizeCodexUsage({
+    plan_type: "plus",
+    rate_limit: {
+      allowed: true,
+      primary_window: {
+        used_percent: 0,
+        limit_window_seconds: 18_000,
+        reset_at: 1_800_000_000,
+      },
+      secondary_window: {
+        used_percent: 95,
+        limit_window_seconds: 604_800,
+        reset_at: 1_800_500_000,
+      },
+    },
+  }, null, "2026-08-31T00:00:00.000Z", "private-api", true);
+
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.experimental, true);
+  assert.deepEqual(snapshot.windows.map((window) => ({
+    id: window.id,
+    label: window.label,
+    usedPercent: window.usedPercent,
+    windowDurationMinutes: window.windowDurationMinutes,
+  })), [
+    { id: "primary_window", label: "5-hour window", usedPercent: 0, windowDurationMinutes: 300 },
+    { id: "secondary_window", label: "Weekly window", usedPercent: 95, windowDurationMinutes: 10_080 },
+  ]);
+});
+
 test("normalizes Claude OAuth usage windows from nested usage payloads", () => {
   const snapshot = normalizeClaudeUsage({
     usage: {

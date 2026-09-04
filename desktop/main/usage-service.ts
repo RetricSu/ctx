@@ -662,7 +662,7 @@ export function normalizeCodexUsage(
   experimental = false,
 ): UsageProviderSnapshot {
   const provider = PROVIDERS.codex;
-  const windows = normalizeNamedWindows(rateLimitsValue, [
+  const windows = normalizeNamedWindows(mergeCodexRateLimits(rateLimitsValue), [
     ["primary", "Current window"],
     ["secondary", "Weekly window"],
     ["primary_window", "Current window"],
@@ -1201,7 +1201,12 @@ function normalizeWindow(value: Record<string, unknown>, id: string, label: stri
     "windowDurationMinutes",
     "window_duration_minutes",
   ]);
-  const durationSeconds = numberByKeys(value, ["windowDurationSeconds", "window_duration_seconds"]);
+  const durationSeconds = numberByKeys(value, [
+    "windowDurationSeconds",
+    "window_duration_seconds",
+    "limitWindowSeconds",
+    "limit_window_seconds",
+  ]);
   const windowDurationMinutes = duration ?? (durationSeconds === null ? null : durationSeconds / 60);
   if (usedPercent === null && resetsAt === null && windowDurationMinutes === null) return null;
   return {
@@ -1333,6 +1338,12 @@ function normalizeDeepSeekBalance(value: unknown): UsageBalance | null {
     amount,
     currency: stringByKeys(first, ["currency", "currencyCode", "currency_code"]) ?? "CNY",
   };
+}
+
+function mergeCodexRateLimits(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const nested = recordByKeys(value, ["rate_limit", "rateLimit"]);
+  return nested ? { ...value, ...nested } : value;
 }
 
 function unwrapUsageRecord(value: unknown): Record<string, unknown> {
