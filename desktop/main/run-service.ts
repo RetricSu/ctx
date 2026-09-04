@@ -16,7 +16,7 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { assignSquadMemberTool, createAgentTool, createSquadTool, renameTaskTool, showImageTool, type AssignSquadMemberInput, type ShowImageInput } from "./agent-tool-commands.js";
+import { assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, renameTaskTool, showImageTool, type AssignSquadMemberInput, type CreateTaskToolInput, type ShowImageInput } from "./agent-tool-commands.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -2242,6 +2242,7 @@ ${message}`;
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
+      createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
       assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
     ], context);
     if (tools.length === 0) return;
@@ -2275,6 +2276,26 @@ ${message}`;
     this.activeForTool(context);
     const created = await this.agentService.createSquad(input);
     return `Created Squad ${created.name} (${created.id}).`;
+  }
+
+  private async executeCreateTask(context: ToolContext, input: CreateTaskToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    const source = await this.projectService.getTask(context.taskId);
+    const created = await this.projectService.createTask({
+      repoId: source.repoId,
+      title: input.title,
+      ...(input.prompt ? { initialMessage: input.prompt } : {}),
+      ...(input.runtimeTarget ? { runtimeTarget: input.runtimeTarget } : {}),
+      ownerAgentId: input.ownerAgentId ?? context.agentId,
+      placement: "isolated",
+    });
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Created task ${created.title}.`,
+    });
+    return `Created task ${created.title} (${created.id}). Isolated worktree in this repo; ready to run. Does not start a run or change this task.`;
   }
 
   private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {

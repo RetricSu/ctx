@@ -711,6 +711,9 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
   const input = value as Record<string, unknown>;
   assertString(input.repoId, "repoId");
   assertString(input.title, "title");
+  if (input.initialMessage !== undefined && typeof input.initialMessage !== "string") {
+    throw new Error("initialMessage must be a string when provided.");
+  }
   if (input.checkCommand !== undefined && typeof input.checkCommand !== "string") {
     throw new Error("checkCommand must be a string when provided.");
   }
@@ -720,6 +723,7 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
   return {
     repoId: input.repoId,
     title: input.title,
+    ...(typeof input.initialMessage === "string" ? { initialMessage: input.initialMessage } : {}),
     ...(typeof input.checkCommand === "string" ? { checkCommand: input.checkCommand } : {}),
     ...(input.runtimeTarget === undefined ? {} : { runtimeTarget: assertRuntimeTarget(input.runtimeTarget) }),
     accessMode: assertTaskAccessMode(input.accessMode),

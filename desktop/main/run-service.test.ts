@@ -444,6 +444,64 @@ test("TaskRunService create_squad adds a squad without changing the default", as
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService create_task adds an isolated sibling without starting it", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Create task tool",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  const text = await toolSession.invoke("create_task", {
+    title: "  Fix filter stickiness  ",
+    prompt: "Make the project filter persist across reloads.",
+    ownerAgentId: "agent_reviewer",
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  });
+  assert.match(text, /Created task Fix filter stickiness \(task_/);
+  assert.match(text, /Does not start a run/);
+
+  const created = (await projectService.listTasks()).find((item) => item.title === "Fix filter stickiness");
+  assert.ok(created);
+  assert.equal(created.repoId, task.repoId);
+  assert.equal(created.placement, "isolated");
+  assert.equal(created.status, "ready_to_run");
+  assert.equal(created.ownerAgentId, "agent_reviewer");
+  assert.equal(created.initialMessage, "Make the project filter persist across reloads.");
+  assert.notEqual(created.worktreePath, task.worktreePath);
+  assert.deepEqual(created.runtimeTarget, {
+    runtimeId: "opencode",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: null,
+  });
+  assert.equal(fake.starts.length, 1);
+  assert.equal((await projectService.getTask(task.id)).title, "Create task tool");
+
+  const inherited = await toolSession.invoke("create_task", { title: "Follow-up polish" });
+  assert.match(inherited, /Created task Follow-up polish \(task_/);
+  const sibling = (await projectService.listTasks()).find((item) => item.title === "Follow-up polish");
+  assert.ok(sibling);
+  assert.equal(sibling.ownerAgentId, "agent_generalist");
+  assert.equal(sibling.initialMessage, "Follow-up polish");
+  assert.equal(fake.starts.length, 1);
+
+  await assert.rejects(toolSession.invoke("create_task", {}), /title required/);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService keeps idle delivery sessions for follow-up and releases them only after accept", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

@@ -24,10 +24,20 @@ export const CREATE_SQUAD_DESCRIPTION = "Create a personal Agent squad. Same fie
 export const ASSIGN_SQUAD_MEMBER_NAME = "assign_squad_member";
 export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this.";
 
+export const CREATE_TASK_NAME = "create_task";
+export const CREATE_TASK_DESCRIPTION = "Create a new ctx task in the current repo. Same as the human New Task composer: isolated worktree, optional owner and runtime. Adds it to the sidebar; does not start a run or change this task.";
+
 export interface AssignSquadMemberInput {
   agentId: string;
   goal: string;
   successCriteria: string[];
+}
+
+export interface CreateTaskToolInput {
+  title: string;
+  prompt: string | null;
+  ownerAgentId: string | null;
+  runtimeTarget: RuntimeTarget | null;
 }
 
 const AGENT_ROLES: AgentRole[] = ["generalist", "builder", "reviewer", "qa", "custom"];
@@ -45,9 +55,7 @@ const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
- *
- * Next (not registered until product semantics are decided):
- * - CreateTask — human approval, current repo, isolated worktree, create only
+ * - CreateTask — current repo, isolated worktree, create only; does not start a run
  */
 export function renameTaskTool(
   execute: (title: string, context: ToolContext) => Promise<string>,
@@ -344,6 +352,72 @@ export function parseAssignSquadMemberInput(input: unknown): AssignSquadMemberIn
   if (goal.length > 2000) throw new Error("goal exceeds 2000 characters");
   const successCriteria = parseSuccessCriteria(record.successCriteria);
   return { agentId: record.agentId.trim(), goal, successCriteria };
+}
+
+export function createTaskTool(
+  execute: (input: CreateTaskToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: CREATE_TASK_NAME,
+    description: CREATE_TASK_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        title: { type: "string", description: "Task title, max 80 chars." },
+        prompt: { type: "string", description: "Optional first user message. If omitted, title is used." },
+        ownerAgentId: { type: "string", description: "Owner Agent id. Omit to keep the current Agent." },
+        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, or dsh. Omit to use the owner's default." },
+        profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
+        providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode and Pi models." },
+        modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
+        reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
+      },
+      required: ["title"],
+    },
+    policy: {
+      lanes: ["main"],
+      modes: ["implementation", "review", "test"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseCreateTaskInput,
+    execute: (input, context) => execute(input as CreateTaskToolInput, context),
+    pi: {
+      label: "Create task",
+      promptSnippet: "Create a sibling task in the current repo",
+      promptGuidelines: [
+        "Use create_task to add a sibling task in this project. Keep the title under 80 characters and name the work. Put the first user message in prompt. Omit ownerAgentId to keep the current Agent. Omit runtime fields to use that owner's default. It does not start a run or switch the current task.",
+      ],
+    },
+  };
+}
+
+export function parseCreateTaskInput(input: unknown): CreateTaskToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.title !== "string") throw new Error("title required");
+  const title = record.title.trim().replace(/\s+/g, " ").slice(0, 80);
+  if (!title) throw new Error("title required");
+  if (record.prompt !== undefined && record.prompt !== null && typeof record.prompt !== "string") {
+    throw new Error("prompt must be text");
+  }
+  const prompt = typeof record.prompt === "string" && record.prompt.trim()
+    ? record.prompt.trim().slice(0, 20_000)
+    : null;
+  if (record.ownerAgentId !== undefined && record.ownerAgentId !== null && typeof record.ownerAgentId !== "string") {
+    throw new Error("ownerAgentId must be text");
+  }
+  const ownerAgentId = typeof record.ownerAgentId === "string" && record.ownerAgentId.trim()
+    ? record.ownerAgentId.trim()
+    : null;
+  return {
+    title,
+    prompt,
+    ownerAgentId,
+    runtimeTarget: parseRuntimeDefaults(record),
+  };
 }
 
 function parseMemberAgentIds(value: unknown): string[] {
