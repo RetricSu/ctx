@@ -45,7 +45,7 @@ export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this sa
 export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
 
 export const CREATE_TASK_NAME = "create_task";
-export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; does not start a run or change this task.";
+export const CREATE_TASK_DESCRIPTION = "Create a ctx task and start its first run. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar and starts the task; does not change this task.";
 
 export const LIST_AGENTS_NAME = "list_agents";
 export const LIST_AGENTS_DESCRIPTION = "List personal Agents as compact id/name/access rows. Active only by default; omits instructions and contracts. Use before update_agent if you need an id.";
@@ -614,7 +614,7 @@ export function createTaskTool(
       label: "Create task",
       promptSnippet: "Create a task with the human New Task composer fields",
       promptGuidelines: [
-        "Use create_task to add a task in this project, same as the human New Task composer. title is the first user message. ownerType is agent or squad; omit ownerId to keep the current Agent. accessMode is ask, auto, or full. placement is isolated or primary. Omit runtime fields to use the owner's default. Squad owners cannot set a runtime override. It does not start a run or switch the current task.",
+        "Use create_task to add a task in this project, same as the human New Task composer. title is the first user message. ownerType is agent or squad; omit ownerId to keep the current Agent. accessMode is ask, auto, or full. placement is isolated or primary. Omit runtime fields to use the owner's default. Squad owners cannot set a runtime override. It starts the new task's first run, but does not switch the current task.",
       ],
     },
   };
