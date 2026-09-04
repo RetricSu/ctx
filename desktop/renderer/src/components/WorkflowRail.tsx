@@ -106,6 +106,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const sideRuns = props.runs.filter((run) => run.lane === "side");
   const agentColorById = new Map(props.agents.map((agent) => [agent.id, agent.color]));
   const sideChatActive = hasLiveSideSession(props.liveSessions, props.task.id);
+  const memberLive = props.liveSessions.some((session) => session.taskId === props.task.id && session.lane === "member");
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
   const showLeaveTask = canAbandonTask(props.task.status);
 
@@ -300,7 +301,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           </section>
         ) : null}
 
-        {props.deliveryReview || props.deliveryAccepting || ["accepted", "abandoned", "delivery_review"].includes(props.task.status) ? (
+        {!memberLive && (props.deliveryReview || props.deliveryAccepting || ["accepted", "abandoned", "delivery_review"].includes(props.task.status)) ? (
           <DeliveryControl
             task={props.task}
             review={props.deliveryReview}

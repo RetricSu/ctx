@@ -420,6 +420,14 @@ test("delivery acceptance keeps other task composers and controls available", ()
   assert.match(appSource, /startedAt: Date\.now\(\)/);
 });
 
+test("delivery controls stay quiet while a squad member is live", () => {
+  assert.match(appSource, /const memberLive = Boolean\(selectedTask && liveSessions\.some\(\(session\) => session\.taskId === selectedTask\.id && session\.lane === "member"\)\)/);
+  assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive && !memberLive/);
+  assert.match(appSource, /deliveryReview\?\.taskId === selectedTask\.id \|\| memberLive/);
+  assert.match(workflowRailSource, /const memberLive = props\.liveSessions\.some\(\(session\) => session\.taskId === props\.task\.id && session\.lane === "member"\)/);
+  assert.match(workflowRailSource, /!memberLive && \(props\.deliveryReview \|\| props\.deliveryAccepting/);
+});
+
 test("switching back to an accepting task keeps its in-progress state visible", () => {
   assert.match(appSource, /const deliveryAccepting = selectedTaskBusyAction === "finish-task"/);
   assert.match(appSource, /deliveryAccepting=\{deliveryAccepting\}/);

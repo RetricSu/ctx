@@ -562,7 +562,8 @@ export function App(): ReactElement {
     && isAgentRunInProgress(latestMainRun.status)
     && hasLiveMainSession(liveSessions, selectedTask.id));
   const sideChatActive = Boolean(selectedTask && hasLiveSideSession(liveSessions, selectedTask.id));
-  const canResolveDelivery = selectedTask?.status === "delivery_review" && !sideChatActive;
+  const memberLive = Boolean(selectedTask && liveSessions.some((session) => session.taskId === selectedTask.id && session.lane === "member"));
+  const canResolveDelivery = selectedTask?.status === "delivery_review" && !sideChatActive && !memberLive;
   const canSendFollowup = selectedTask && !sideChatActive
     ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
     : false;
@@ -1741,7 +1742,7 @@ export function App(): ReactElement {
 
   const verifyImpact = useCallback(async (claimId: string) => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask) return;
+    if (!api || !selectedTask || memberLive) return;
     const taskId = selectedTask.id;
     beginTaskAction(taskId, claimId);
     try {
@@ -1752,11 +1753,11 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, claimId);
     }
-  }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, memberLive, refreshWorkspace, selectedTask]);
 
   const finishTask = useCallback(async (options?: { skipCheck?: boolean }) => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask) return;
+    if (!api || !selectedTask || memberLive) return;
     const taskId = selectedTask.id;
     const taskTitle = selectedTask.title;
     setDeliverySkippingCheck(options?.skipCheck === true);
@@ -1790,7 +1791,7 @@ export function App(): ReactElement {
       });
       endTaskAction(taskId, "finish-task");
     }
-  }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, memberLive, refreshWorkspace, selectedTask]);
 
   const stopDeliveryCheck = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1829,7 +1830,7 @@ export function App(): ReactElement {
 
   const rerunDeliveryReview = useCallback(async () => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || selectedTask.status !== "delivery_review") return;
+    if (!api || !selectedTask || selectedTask.status !== "delivery_review" || memberLive) return;
     const taskId = selectedTask.id;
     beginTaskAction(taskId, "rerun-delivery-review");
     try {
@@ -1840,7 +1841,7 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, "rerun-delivery-review");
     }
-  }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, memberLive, refreshWorkspace, selectedTask]);
 
   const abandonTask = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1981,7 +1982,7 @@ export function App(): ReactElement {
 
   useEffect(() => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || deliveryReview?.taskId === selectedTask.id) return;
+    if (!api || !selectedTask || deliveryReview?.taskId === selectedTask.id || memberLive) return;
     const status = selectedTask.status;
     if (status !== "delivery_review" && status !== "accepted") return;
     let cancelled = false;
@@ -2001,7 +2002,7 @@ export function App(): ReactElement {
       if (!cancelled) setNotice(errorMessage(error));
     });
     return () => { cancelled = true; };
-  }, [deliveryReview?.taskId, selectedTask?.id, selectedTask?.status]);
+  }, [deliveryReview?.taskId, memberLive, selectedTask?.id, selectedTask?.status]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
