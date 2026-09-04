@@ -1,15 +1,47 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { chmodSync, existsSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
+import path from "node:path";
 import type { ProjectTerminalEvent, ProjectTerminalSession } from "../shared/ipc.js";
 
-const MAX_WRITE_BYTES = 8_192;
+const MAX_WRITE_CHARS = 8_192;
+const MIN_SIZE = 1;
+const MAX_SIZE = 512;
+const DEFAULT_COLS = 80;
+const DEFAULT_ROWS = 24;
+const STOP_GRACE_MS = 500;
+const DEFAULT_LANG = "en_US.UTF-8";
+
+interface PtyProcess {
+  write(data: string): void;
+  resize(columns: number, rows: number): void;
+  kill(signal?: string): void;
+  onData(listener: (data: string) => void): { dispose(): void };
+  onExit(listener: (event: { exitCode: number; signal?: number }) => void): { dispose(): void };
+}
+
+type PtySpawn = (
+  file: string,
+  args: string[] | string,
+  options: {
+    name?: string;
+    cols?: number;
+    rows?: number;
+    cwd?: string;
+    env?: Record<string, string>;
+    encoding?: string | null;
+  },
+) => PtyProcess;
+
+let ptySpawn: PtySpawn | undefined;
 
 export class TerminalService {
   private readonly sessions = new Map<string, {
-    child: ChildProcessWithoutNullStreams;
+    pty: PtyProcess;
     webContentsId: number;
     cwd: string;
     repoId: string;
+    taskId: string | null;
     shell: string;
   }>();
 
@@ -18,82 +50,191 @@ export class TerminalService {
     private readonly shellPath = process.env.SHELL && process.env.SHELL.trim() ? process.env.SHELL : "/bin/zsh",
   ) {}
 
-  start(input: { webContentsId: number; repoId: string; cwd: string }): ProjectTerminalSession {
+  async start(input: {
+    webContentsId: number;
+    repoId: string;
+    cwd: string;
+    taskId?: string | null;
+    cols?: number;
+    rows?: number;
+  }): Promise<ProjectTerminalSession> {
+    const cols = input.cols ?? DEFAULT_COLS;
+    const rows = input.rows ?? DEFAULT_ROWS;
+    const taskId = input.taskId ?? null;
+    assertTerminalSize(cols, rows);
+
     for (const [sessionId, session] of this.sessions) {
-      if (session.webContentsId === input.webContentsId && session.repoId === input.repoId && session.cwd === input.cwd) {
+      if (
+        session.webContentsId === input.webContentsId
+        && session.repoId === input.repoId
+        && session.cwd === input.cwd
+        && session.taskId === taskId
+      ) {
+        session.pty.resize(cols, rows);
         return { sessionId, cwd: session.cwd, shell: session.shell };
       }
     }
     for (const [sessionId, session] of [...this.sessions]) {
-      if (session.webContentsId === input.webContentsId) void this.stop(sessionId);
+      if (session.webContentsId === input.webContentsId) await this.stop(sessionId);
     }
 
     const shell = this.shellPath;
-    const child = spawn(shell, ["-s"], {
+    const pty = loadPtySpawn()(shell, shellLaunchArgs(shell), {
+      name: "xterm-256color",
+      cols,
+      rows,
       cwd: input.cwd,
-      env: {
-        ...process.env,
-        TERM: "dumb",
-        NO_COLOR: "1",
-        GIT_TERMINAL_PROMPT: "0",
-      },
-      stdio: ["pipe", "pipe", "pipe"],
+      env: buildPtyEnvironment(),
+      encoding: "utf8",
     });
     const sessionId = `term_${randomBytes(6).toString("hex")}`;
     this.sessions.set(sessionId, {
-      child,
+      pty,
       webContentsId: input.webContentsId,
       cwd: input.cwd,
       repoId: input.repoId,
+      taskId,
       shell,
     });
 
-    const forward = (chunk: Buffer) => {
-      const data = chunk.toString("utf8");
+    pty.onData((data) => {
       if (!data) return;
       this.emit(input.webContentsId, { kind: "data", sessionId, data });
-    };
-    child.stdout.on("data", forward);
-    child.stderr.on("data", forward);
-    child.on("error", (error) => {
-      this.emit(input.webContentsId, { kind: "data", sessionId, data: `${error.message}\n` });
     });
-    child.on("close", (code) => {
-      this.sessions.delete(sessionId);
-      this.emit(input.webContentsId, { kind: "exit", sessionId, exitCode: code });
+    pty.onExit(({ exitCode }) => {
+      if (!this.sessions.delete(sessionId)) return;
+      this.emit(input.webContentsId, { kind: "exit", sessionId, exitCode });
     });
 
     return { sessionId, cwd: input.cwd, shell };
   }
 
-  write(sessionId: string, data: string): void {
-    if (data.length === 0 || data.length > MAX_WRITE_BYTES) {
+  write(sessionId: string, data: string, webContentsId: number): void {
+    if (data.length === 0 || data.length > MAX_WRITE_CHARS) {
       throw new Error("Terminal write must be between 1 and 8192 characters.");
     }
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("Terminal session is not running.");
-    session.child.stdin.write(data);
+    this.requireOwnedSession(sessionId, webContentsId).pty.write(data);
   }
 
-  async stop(sessionId: string): Promise<void> {
+  resize(sessionId: string, cols: number, rows: number, webContentsId: number): void {
+    assertTerminalSize(cols, rows);
+    this.requireOwnedSession(sessionId, webContentsId).pty.resize(cols, rows);
+  }
+
+  async stop(sessionId: string, webContentsId?: number): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session) return;
-    this.sessions.delete(sessionId);
-    session.child.stdin.end();
-    session.child.kill("SIGTERM");
-    await wait(80);
-    if (session.child.exitCode === null && session.child.signalCode === null) {
-      session.child.kill("SIGKILL");
+    if (webContentsId !== undefined && session.webContentsId !== webContentsId) {
+      throw new Error("Terminal session is not running.");
     }
+    this.sessions.delete(sessionId);
+    await killPty(session.pty);
   }
 
   async stopAll(): Promise<void> {
     await Promise.all([...this.sessions.keys()].map((sessionId) => this.stop(sessionId)));
   }
+
+  private requireOwnedSession(sessionId: string, webContentsId: number) {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.webContentsId !== webContentsId) {
+      throw new Error("Terminal session is not running.");
+    }
+    return session;
+  }
 }
 
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+export function shellLaunchArgs(shellPath: string): string[] {
+  const name = path.basename(shellPath).toLowerCase();
+  if (name === "zsh" || name === "bash" || name === "sh" || name === "fish") return ["-il"];
+  return ["-il"];
+}
+
+export function buildPtyEnvironment(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined || key === "NO_COLOR" || key.startsWith("ELECTRON_")) continue;
+    env[key] = value;
+  }
+  env.TERM = "xterm-256color";
+  if (!env.COLORTERM) env.COLORTERM = "truecolor";
+  if (!env.LANG) env.LANG = DEFAULT_LANG;
+  if (!env.LC_CTYPE) env.LC_CTYPE = env.LANG;
+  return env;
+}
+
+export function resolveSpawnHelperRoot(ptyRoot: string): string {
+  return ptyRoot.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+}
+
+function assertTerminalSize(cols: number, rows: number): void {
+  if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < MIN_SIZE || rows < MIN_SIZE || cols > MAX_SIZE || rows > MAX_SIZE) {
+    throw new Error("Terminal size must be integers from 1 to 512.");
+  }
+}
+
+function loadPtySpawn(): PtySpawn {
+  if (ptySpawn) return ptySpawn;
+  try {
+    const require = createRequire(import.meta.url);
+    ensureSpawnHelperExecutable(path.dirname(require.resolve("node-pty/package.json")));
+    const loaded: unknown = require("node-pty");
+    if (typeof loaded !== "object" || loaded === null || !("spawn" in loaded)) {
+      throw new Error("node-pty did not export spawn.");
+    }
+    const spawn = loaded.spawn;
+    if (typeof spawn !== "function") {
+      throw new Error("node-pty spawn is unavailable.");
+    }
+    ptySpawn = spawn as PtySpawn;
+    return ptySpawn;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to load node-pty. ${detail}`);
+  }
+}
+
+function ensureSpawnHelperExecutable(ptyRoot: string): void {
+  const root = resolveSpawnHelperRoot(ptyRoot);
+  const candidates = [
+    path.join(root, "prebuilds", `${process.platform}-${process.arch}`, "spawn-helper"),
+    path.join(root, "build", "Release", "spawn-helper"),
+  ];
+  for (const helper of candidates) {
+    if (!existsSync(helper)) continue;
+    try {
+      const mode = statSync(helper).mode;
+      if ((mode & 0o111) === 0) chmodSync(helper, 0o755);
+      return;
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+    }
+  }
+}
+
+async function killPty(pty: PtyProcess): Promise<void> {
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      try {
+        pty.kill("SIGKILL");
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+      }
+      finish();
+    }, STOP_GRACE_MS);
+    try {
+      pty.onExit(() => finish());
+      pty.kill("SIGTERM");
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      finish();
+    }
   });
 }

@@ -45,6 +45,7 @@ import {
   type ListProjectFileTreeInput,
   type PreviewProjectFileInput,
   type RemoveProjectWorktreeInput,
+  type ResizeProjectTerminalInput,
   type StartProjectTerminalInput,
   type WriteProjectTerminalInput,
 } from "../shared/ipc.js";
@@ -657,19 +658,28 @@ export function registerDesktopIpc(
       webContentsId: event.sender.id,
       repoId: parsed.repoId,
       cwd: workspace.cwd,
+      taskId: parsed.taskId ?? null,
+      ...(parsed.cols === undefined ? {} : { cols: parsed.cols }),
+      ...(parsed.rows === undefined ? {} : { rows: parsed.rows }),
     });
   });
 
   ipcMain.handle(DESKTOP_IPC.writeProjectTerminal, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertWriteProjectTerminalInput(input);
-    terminalService.write(parsed.sessionId, parsed.data);
+    terminalService.write(parsed.sessionId, parsed.data, event.sender.id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.resizeProjectTerminal, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertResizeProjectTerminalInput(input);
+    terminalService.resize(parsed.sessionId, parsed.cols, parsed.rows, event.sender.id);
   });
 
   ipcMain.handle(DESKTOP_IPC.stopProjectTerminal, async (event, sessionId: unknown) => {
     assertTrustedSender(event);
     assertString(sessionId, "sessionId");
-    await terminalService.stop(sessionId);
+    await terminalService.stop(sessionId, event.sender.id);
   });
 
   return () => {
@@ -1370,7 +1380,14 @@ function assertStartProjectTerminalInput(value: unknown): StartProjectTerminalIn
   const input = value as Record<string, unknown>;
   assertString(input.repoId, "repoId");
   const taskId = assertOptionalTaskId(input.taskId);
-  return { repoId: input.repoId, ...(taskId ? { taskId } : {}) };
+  const cols = assertOptionalTerminalDimension(input.cols, "cols");
+  const rows = assertOptionalTerminalDimension(input.rows, "rows");
+  return {
+    repoId: input.repoId,
+    ...(taskId ? { taskId } : {}),
+    ...(cols === undefined ? {} : { cols }),
+    ...(rows === undefined ? {} : { rows }),
+  };
 }
 
 function assertWriteProjectTerminalInput(value: unknown): WriteProjectTerminalInput {
@@ -1384,6 +1401,23 @@ function assertWriteProjectTerminalInput(value: unknown): WriteProjectTerminalIn
     throw new Error("data must be between 1 and 8192 characters.");
   }
   return { sessionId: input.sessionId, data: input.data };
+}
+
+function assertResizeProjectTerminalInput(value: unknown): ResizeProjectTerminalInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Terminal resize input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.sessionId, "sessionId");
+  assertIntegerInRange(input.cols, "cols", 1, 512);
+  assertIntegerInRange(input.rows, "rows", 1, 512);
+  return { sessionId: input.sessionId, cols: input.cols, rows: input.rows };
+}
+
+function assertOptionalTerminalDimension(value: unknown, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  assertIntegerInRange(value, name, 1, 512);
+  return value;
 }
 
 function assertSaveProjectClaimInput(value: unknown): SaveProjectClaimInput {

@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent, ReactElement } from "react";
-import { LoaderCircle, SquareTerminal, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
+import { LoaderCircle, RotateCcw, SquareTerminal, X } from "lucide-react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
 import type { ProjectTerminalSession } from "../../../shared/ipc.js";
 
 interface ProjectTerminalProps {
@@ -10,127 +13,302 @@ interface ProjectTerminalProps {
   onClose(): void;
 }
 
-const MAX_OUTPUT = 200_000;
+const DEFAULT_HEIGHT = 220;
+const MIN_HEIGHT = 140;
+const MAX_WRITE_CHARS = 8_192;
 
 export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
-  const outputRef = useRef<HTMLPreElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const fitAddonRef = useRef<FitAddon | null>(null);
   const sessionRef = useRef<ProjectTerminalSession | null>(null);
+  const openRef = useRef(props.open);
+  const exitedRef = useRef(false);
+  const identityRef = useRef<string | null>(null);
+  const lastSizeRef = useRef({ cols: 0, rows: 0 });
+  const writeChainRef = useRef(Promise.resolve());
+  const restartRef = useRef<() => Promise<void>>(async () => undefined);
   const [session, setSession] = useState<ProjectTerminalSession | null>(null);
-  const [output, setOutput] = useState("");
-  const [command, setCommand] = useState("");
   const [busy, setBusy] = useState(false);
   const [exited, setExited] = useState(false);
+  const [height, setHeight] = useState(DEFAULT_HEIGHT);
+  const [resizing, setResizing] = useState(false);
+
+  openRef.current = props.open;
+  sessionRef.current = session;
+  exitedRef.current = exited;
+
+  const fitToPty = useCallback(() => {
+    const term = termRef.current;
+    const fitAddon = fitAddonRef.current;
+    const api = window.ctxDesktop;
+    const current = sessionRef.current;
+    if (!term || !fitAddon || !openRef.current) return;
+    const proposed = fitAddon.proposeDimensions();
+    if (!proposed || proposed.cols < 2 || proposed.rows < 1) return;
+    fitAddon.fit();
+    if (!api || !current || exitedRef.current) return;
+    if (term.cols === lastSizeRef.current.cols && term.rows === lastSizeRef.current.rows) return;
+    lastSizeRef.current = { cols: term.cols, rows: term.rows };
+    void api.resizeProjectTerminal({
+      sessionId: current.sessionId,
+      cols: term.cols,
+      rows: term.rows,
+    }).catch((caught: unknown) => {
+      const message = caught instanceof Error ? caught.message : String(caught);
+      term.write(`\r\n${message}\r\n`);
+    });
+  }, []);
 
   useEffect(() => {
-    sessionRef.current = session;
-  }, [session]);
+    const container = containerRef.current;
+    if (!container) return;
+    const term = new Terminal({
+      convertEol: false,
+      cursorBlink: true,
+      cursorStyle: "block",
+      fontFamily: 'SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
+      fontSize: 12,
+      lineHeight: 1.2,
+      scrollback: 5_000,
+      theme: {
+        background: "#18191b",
+        foreground: "#d7d8da",
+        cursor: "#ececec",
+        cursorAccent: "#18191b",
+        selectionBackground: "#3d3f44",
+        selectionForeground: "#ffffff",
+        black: "#18191b",
+        red: "#e06c75",
+        green: "#6bcb8b",
+        yellow: "#e6c07b",
+        blue: "#82aaff",
+        magenta: "#c792ea",
+        cyan: "#7dcfff",
+        white: "#d7d8da",
+        brightBlack: "#6d6e71",
+        brightRed: "#f08087",
+        brightGreen: "#8dd9a4",
+        brightYellow: "#edd49a",
+        brightBlue: "#9bb6ff",
+        brightMagenta: "#d4a6f0",
+        brightCyan: "#96dbff",
+        brightWhite: "#ffffff",
+      },
+      macOptionIsMeta: true,
+    });
+    const fitAddon = new FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(container);
+    termRef.current = term;
+    fitAddonRef.current = fitAddon;
+
+    const dataDisposable = term.onData((data) => {
+      if (exitedRef.current) {
+        if (data === "\r" || data === "\n" || data === "\r\n") void restartRef.current();
+        return;
+      }
+      const api = window.ctxDesktop;
+      const current = sessionRef.current;
+      if (!api || !current) return;
+      writeChainRef.current = writeChainRef.current
+        .then(async () => {
+          for (let offset = 0; offset < data.length; offset += MAX_WRITE_CHARS) {
+            const chunk = data.slice(offset, offset + MAX_WRITE_CHARS);
+            if (chunk.length === 0) continue;
+            await api.writeProjectTerminal({ sessionId: current.sessionId, data: chunk });
+          }
+        })
+        .catch((caught: unknown) => {
+          const message = caught instanceof Error ? caught.message : String(caught);
+          term.write(`\r\n${message}\r\n`);
+        });
+    });
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== "keydown" || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return true;
+      const key = event.key.toLowerCase();
+      if (key === "c") {
+        event.preventDefault();
+        const selection = term.getSelection();
+        if (selection) {
+          void navigator.clipboard.writeText(selection).catch((caught: unknown) => {
+            const message = caught instanceof Error ? caught.message : String(caught);
+            term.write(`\r\n${message}\r\n`);
+          });
+        }
+        return false;
+      }
+      return true;
+    });
+
+    const observer = new ResizeObserver(() => {
+      if (!openRef.current) return;
+      fitToPty();
+    });
+    observer.observe(container);
+
+    return () => {
+      observer.disconnect();
+      dataDisposable.dispose();
+      term.dispose();
+      termRef.current = null;
+      fitAddonRef.current = null;
+    };
+  }, [fitToPty]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
     if (!api) return;
     return api.onTerminalEvent((event) => {
       const current = sessionRef.current;
-      if (!current || event.sessionId !== current.sessionId) return;
+      const term = termRef.current;
+      if (!current || event.sessionId !== current.sessionId || !term) return;
       if (event.kind === "data") {
-        setOutput((value) => trimOutput(value + event.data));
+        term.write(event.data);
         return;
       }
       setExited(true);
-      setOutput((value) => trimOutput(`${value}\n[process exited with ${event.exitCode ?? "null"}]\n`));
+      exitedRef.current = true;
+      term.write(`\r\n[process exited with ${event.exitCode ?? "null"}]\r\nPress Enter to restart.\r\n`);
     });
   }, []);
 
-  useEffect(() => {
-    if (!props.open) return;
-    void startSession();
-  }, [props.open, props.repoId, props.taskId]);
-
-  useEffect(() => {
-    if (!props.open) return;
-    outputRef.current?.scrollTo(0, outputRef.current.scrollHeight);
-  }, [output, props.open]);
-
-  const startSession = async () => {
+  const startSession = useCallback(async () => {
     const api = window.ctxDesktop;
-    if (!api) return;
+    const term = termRef.current;
+    const fitAddon = fitAddonRef.current;
+    if (!api || !term || !fitAddon) return;
+    const proposed = fitAddon.proposeDimensions();
+    if (proposed && proposed.cols >= 2 && proposed.rows >= 1) fitAddon.fit();
     setBusy(true);
     setExited(false);
+    exitedRef.current = false;
     try {
       const next = await api.startProjectTerminal({
         repoId: props.repoId,
         ...(props.taskId ? { taskId: props.taskId } : {}),
+        cols: Math.max(2, term.cols),
+        rows: Math.max(1, term.rows),
       });
-      const reused = sessionRef.current?.sessionId === next.sessionId;
       setSession(next);
-      if (!reused) setOutput(`$  ${shortPath(next.cwd)}\n`);
+      sessionRef.current = next;
+      lastSizeRef.current = { cols: term.cols, rows: term.rows };
+      requestAnimationFrame(() => term.focus());
     } catch (caught) {
-      setOutput((value) => trimOutput(`${value}${caught instanceof Error ? caught.message : String(caught)}\n`));
+      const message = caught instanceof Error ? caught.message : String(caught);
+      term.write(`\r\n${message}\r\n`);
     } finally {
       setBusy(false);
     }
-  };
+  }, [props.repoId, props.taskId]);
 
-  const submit = async (event?: FormEvent) => {
-    event?.preventDefault();
+  useEffect(() => {
+    if (!props.open) return;
+    const identity = `${props.repoId}:${props.taskId ?? ""}`;
+    const identityChanged = identityRef.current !== null && identityRef.current !== identity;
+    identityRef.current = identity;
+    if (identityChanged || exitedRef.current) {
+      termRef.current?.reset();
+      sessionRef.current = null;
+      setSession(null);
+    }
+    void startSession();
+  }, [props.open, props.repoId, props.taskId, startSession]);
+
+  useEffect(() => {
+    if (!props.open) return;
+    const frame = requestAnimationFrame(() => {
+      fitToPty();
+      termRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [fitToPty, props.open]);
+
+  const restart = async () => {
     const api = window.ctxDesktop;
     const current = sessionRef.current;
-    const text = command;
-    if (!api || !current || exited || !text.trim()) {
-      setCommand("");
-      return;
+    const term = termRef.current;
+    if (!api || !term) return;
+    term.reset();
+    sessionRef.current = null;
+    setSession(null);
+    setExited(false);
+    exitedRef.current = false;
+    if (current) {
+      try {
+        await api.stopProjectTerminal(current.sessionId);
+      } catch (caught) {
+        const message = caught instanceof Error ? caught.message : String(caught);
+        if (!/not running/i.test(message)) term.write(`\r\n${message}\r\n`);
+      }
     }
-    setCommand("");
-    setOutput((value) => trimOutput(`${value}$ ${text}\n`));
-    try {
-      await api.writeProjectTerminal({ sessionId: current.sessionId, data: `${text}\n` });
-    } catch (caught) {
-      setOutput((value) => trimOutput(`${value}${caught instanceof Error ? caught.message : String(caught)}\n`));
-    }
+    await startSession();
   };
+  restartRef.current = restart;
 
-  const onInputKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "c" && event.ctrlKey) {
-      event.preventDefault();
-      const api = window.ctxDesktop;
-      const current = sessionRef.current;
-      if (api && current && !exited) void api.writeProjectTerminal({ sessionId: current.sessionId, data: "\u0003" });
-    }
+  const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    const startY = event.clientY;
+    const startHeight = height;
+    setResizing(true);
+    const onMove = (move: PointerEvent) => {
+      const next = Math.round(startHeight + (startY - move.clientY));
+      const maxHeight = Math.max(MIN_HEIGHT, Math.floor(window.innerHeight * 0.7));
+      setHeight(Math.min(maxHeight, Math.max(MIN_HEIGHT, next)));
+    };
+    const onUp = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      setResizing(false);
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
   };
 
   return (
-    <section className={`terminal-panel${props.open ? "" : " is-collapsed"}`} aria-label="Project terminal" hidden={!props.open}>
+    <section
+      className={`terminal-panel${props.open ? "" : " is-collapsed"}${resizing ? " is-resizing" : ""}`}
+      aria-label="Project terminal"
+      hidden={!props.open}
+      style={props.open ? { height, flexBasis: height } : undefined}
+    >
+      <div
+        className="terminal-resize"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize terminal"
+        onPointerDown={onResizePointerDown}
+      />
       <header className="terminal-heading">
-        <SquareTerminal size={14} />
+        {busy ? <LoaderCircle size={14} className="spin" /> : <SquareTerminal size={14} />}
         <span>
           <strong>Terminal</strong>
           <small>{session ? shortPath(session.cwd) : "Project path"}</small>
         </span>
-        <button className="icon-button compact" type="button" onClick={props.onClose} aria-label="Close terminal">
-          <X size={15} />
-        </button>
+        <div className="terminal-heading-actions">
+          <button
+            className="icon-button compact"
+            type="button"
+            onClick={() => void restart()}
+            disabled={busy}
+            aria-label="Restart terminal"
+            title="Restart"
+          >
+            <RotateCcw size={15} />
+          </button>
+          <button className="icon-button compact" type="button" onClick={props.onClose} aria-label="Close terminal">
+            <X size={15} />
+          </button>
+        </div>
       </header>
-      <pre className="terminal-output" ref={outputRef} onClick={() => inputRef.current?.focus()}>{output || (busy ? "Starting shell…" : "")}</pre>
-      <form className="terminal-input-row" onSubmit={(event) => void submit(event)}>
-        <span>{busy ? <LoaderCircle size={13} className="spin" /> : "$"}</span>
-        <input
-          ref={inputRef}
-          value={command}
-          onChange={(event) => setCommand(event.target.value)}
-          onKeyDown={onInputKey}
-          placeholder={exited ? "Shell exited" : "Run a command in this project"}
-          disabled={busy || exited || !session}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoComplete="off"
-        />
-      </form>
+      <div className="terminal-xterm" ref={containerRef} />
     </section>
   );
-}
-
-function trimOutput(value: string): string {
-  return value.length > MAX_OUTPUT ? value.slice(value.length - MAX_OUTPUT) : value;
 }
 
 function shortPath(value: string): string {

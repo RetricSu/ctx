@@ -4,13 +4,14 @@ import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin({ include: ["node-pty"] })],
     build: {
       rollupOptions: {
         input: {
           index: resolve("desktop/main/index.ts"),
           "speech-worker": resolve("desktop/main/speech-worker.ts"),
         },
+        external: ["node-pty"],
       },
     },
   },

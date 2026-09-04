@@ -37,6 +37,7 @@ import { FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, S
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { FilePreview } from "./components/FilePreview.js";
+import { ProjectTerminal } from "./components/ProjectTerminal.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
@@ -975,6 +976,20 @@ function FilePreviewFixture(props: {
   );
 }
 
+function TerminalPanelFixture(props: { open: boolean }): ReactElement {
+  return (
+    <div className="workspace-main" style={{ height: 420, width: "100%" }}>
+      <div className="main-scroll" style={{ flex: 1, minHeight: 0, background: "var(--surface-subtle)" }} />
+      <ProjectTerminal
+        open={props.open}
+        repoId="repo-fixture"
+        taskId="task-fixture"
+        onClose={() => undefined}
+      />
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Catalog. One section per component, one fixture per state.
 // Deep link: #section/id   Chrome-less capture: ?shot=section/id
@@ -985,7 +1000,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
-  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "terminal";
   render(): ReactElement;
 }
 
@@ -1793,6 +1808,30 @@ const catalog: FixtureSection[] = [
         title: "Loading",
         frame: "file-preview",
         render: () => <FilePreviewFixture preview={null} loading />,
+      },
+    ],
+  },
+  {
+    id: "terminal",
+    title: "Terminal",
+    component: "ProjectTerminal",
+    files: ["ProjectTerminal.tsx"],
+    fixtures: [
+      {
+        id: "open",
+        title: "Open",
+        note: "PTY panel, drag the top edge",
+        width: 720,
+        frame: "terminal",
+        render: () => <TerminalPanelFixture open />,
+      },
+      {
+        id: "closed",
+        title: "Closed",
+        note: "collapsed; session kept",
+        width: 720,
+        frame: "terminal",
+        render: () => <TerminalPanelFixture open={false} />,
       },
     ],
   },

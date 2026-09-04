@@ -44,6 +44,7 @@ import {
   type PreviewProjectFileInput,
   type ProjectTerminalEvent,
   type RemoveProjectWorktreeInput,
+  type ResizeProjectTerminalInput,
   type StartProjectTerminalInput,
   type SpeechStreamChunkInput,
   type SpeechStreamEvent,
@@ -171,6 +172,7 @@ const api: DesktopApi = Object.freeze({
   previewProjectFile: (input: PreviewProjectFileInput) => ipcRenderer.invoke(DESKTOP_IPC.previewProjectFile, input),
   startProjectTerminal: (input: StartProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.startProjectTerminal, input),
   writeProjectTerminal: (input: WriteProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.writeProjectTerminal, input),
+  resizeProjectTerminal: (input: ResizeProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.resizeProjectTerminal, input),
   stopProjectTerminal: (sessionId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopProjectTerminal, sessionId),
   onTerminalEvent: (listener: (event: ProjectTerminalEvent) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: ProjectTerminalEvent) => listener(payload);
