@@ -34,10 +34,10 @@
 
 给对方用对方的默认，留给以后 Agent 给别人建任务。本轮不改这两处。
 
-## 以后 Agent 建任务（不实现）
+## Agent 建任务
 
 ```text
-create_task({ ownerAgentId, title, runtimeTarget? })
+create_task({ title, accessMode?, ownerType?, ownerId?, placement?, runtimeTarget? })
 ```
 
-没有用户 Composer 时：省略 Runtime = 用那个 Agent 的默认；传入 = 这一次覆盖。
+字段对齐人类 New Task Composer。当前仓库；只创建不启动。省略 Runtime = 用 owner 的默认；传入 = 这一次覆盖（squad 不能覆盖）。省略 owner = 当前 Agent。placement 默认 isolated，accessMode 默认 ask。

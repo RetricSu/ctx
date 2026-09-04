@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
-import { createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, parseCreateAgentInput, parseCreateSquadInput, parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME } from "./agent-tool-commands.js";
+import { createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME } from "./agent-tool-commands.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -57,6 +57,15 @@ test("selectTools hides create_agent from side chats and candidate mode", () => 
 test("selectTools hides create_squad from side chats and candidate mode", () => {
   const tool = createSquadTool(async (input) => input.name);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_SQUAD_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
+  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
+});
+
+test("selectTools hides create_task from side chats and candidate mode", () => {
+  const tool = createTaskTool(async (input) => input.title);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_TASK_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
@@ -233,6 +242,61 @@ test("parseCreateSquadInput requires name, leader, and members", () => {
     leaderAgentId: "agent_generalist",
     memberAgentIds: ["agent_generalist", 3],
   }), /memberAgentIds must be Agent ids/);
+});
+
+test("parseCreateTaskInput matches the human New Task composer fields", () => {
+  assert.deepEqual(parseCreateTaskInput({ title: "  Fix sidebar  " }), {
+    title: "Fix sidebar",
+    accessMode: "ask",
+    owner: null,
+    placement: "isolated",
+    runtimeTarget: null,
+  });
+  assert.deepEqual(parseCreateTaskInput({
+    title: "Fix sidebar",
+    accessMode: "full",
+    ownerType: "agent",
+    ownerId: " agent_reviewer ",
+    placement: "primary",
+    runtimeId: "pi",
+    profileId: "work",
+    providerId: "xai",
+    modelId: "grok-4.6",
+    reasoningEffort: "xhigh",
+  }), {
+    title: "Fix sidebar",
+    accessMode: "full",
+    owner: { type: "agent", id: "agent_reviewer" },
+    placement: "primary",
+    runtimeTarget: {
+      runtimeId: "pi",
+      profileId: "work",
+      model: { providerId: "xai", modelId: "grok-4.6" },
+      reasoningEffort: "xhigh",
+    },
+  });
+  assert.deepEqual(parseCreateTaskInput({
+    title: "Review the diff",
+    ownerType: "squad",
+    ownerId: "squad_delivery",
+  }).owner, { type: "squad", id: "squad_delivery" });
+  assert.throws(() => parseCreateTaskInput({}), /title required/);
+  assert.throws(() => parseCreateTaskInput({ title: "   " }), /title required/);
+  assert.throws(() => parseCreateTaskInput({ title: "Fix", accessMode: "maybe" }), /accessMode must be ask, auto, full/);
+  assert.throws(() => parseCreateTaskInput({ title: "Fix", ownerType: "squad" }), /ownerId required for a squad owner/);
+  assert.throws(() => parseCreateTaskInput({
+    title: "Fix",
+    ownerType: "squad",
+    ownerId: "squad_delivery",
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /Squad owners cannot override runtime/);
+  assert.throws(() => parseCreateTaskInput({
+    title: "Fix",
+    runtimeId: "pi",
+    modelId: "grok-4.6",
+  }), /OpenCode and Pi models require providerId/);
 });
 
 test("parseRenameTaskInput requires a string title", () => {
