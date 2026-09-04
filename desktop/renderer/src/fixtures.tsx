@@ -1367,25 +1367,6 @@ const catalog: FixtureSection[] = [
           </section>
         ),
       },
-      {
-        id: "provider-reconnect-restored",
-        title: "Provider reconnected",
-        note: "quiet restored line",
-        width: 720,
-        render: () => (
-          <section className="thread" aria-label="Provider reconnected">
-            <div className="user-message-group">
-              <ThreadMessage role="user"><p>Fix the flaky test.</p></ThreadMessage>
-            </div>
-            <ReconnectNotice message="Provider connection restored." occurredAt={now} runId="run-1" />
-            <div className="user-message-group">
-              <ThreadMessage role="assistant" copyText="Done.">
-                <p>Done.</p>
-              </ThreadMessage>
-            </div>
-          </section>
-        ),
-      },
     ],
   },
   {

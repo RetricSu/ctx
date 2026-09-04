@@ -4249,18 +4249,6 @@ button.composer-diff {
   color: #737578;
 }
 
-.reconnect-notice.is-restored {
-  gap: 6px;
-  padding: 4px 4px 4px 2px;
-  background: transparent;
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.reconnect-notice.is-restored > svg {
-  color: var(--success);
-}
-
 .reconnect-notice-label {
   font-variant-numeric: tabular-nums;
 }

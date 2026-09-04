@@ -324,7 +324,7 @@ function cleanReconnectDetail(text: string): string | null {
 }
 
 /** Compact Codex/Claude-style reconnect chip. Technical detail stays in the tooltip. */
-export function ReconnectNotice(props: { message: string; occurredAt: string; runId?: string | null }): ReactElement {
+export function ReconnectNotice(props: { message: string; occurredAt: string; runId?: string | null }): ReactElement | null {
   const parsed = parseReconnectStatus(props.message);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -332,33 +332,31 @@ export function ReconnectNotice(props: { message: string; occurredAt: string; ru
     const timer = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(timer);
   }, [parsed.restored, parsed.delaySeconds, props.message]);
+  // A successful reconnect speaks for itself — the conversation simply
+  // resumes, so the chip disappears instead of lingering as a restored
+  // badge. (The restored status event still supersedes the live spinner in
+  // the timeline; see lastReconnectNoticeId in App.tsx.)
+  if (parsed.restored) return null;
   const remaining = parsed.delaySeconds !== null
     ? Math.max(0, parsed.delaySeconds - Math.floor((now - Date.parse(props.occurredAt)) / 1_000))
     : null;
-  const live = !parsed.restored;
-  const label = parsed.restored
-    ? "Reconnected"
-    : remaining !== null && remaining > 0
-      ? `Reconnecting in ${remaining}s`
-      : "Reconnecting…";
+  const label = remaining !== null && remaining > 0
+    ? `Reconnecting in ${remaining}s`
+    : "Reconnecting…";
   const attempt = parsed.attempt != null
     ? parsed.total != null ? `${parsed.attempt}/${parsed.total}` : String(parsed.attempt)
     : null;
-  const ariaLabel = parsed.restored
-    ? "Provider connection restored"
-    : attempt ? `${label}, attempt ${attempt}` : label;
+  const ariaLabel = attempt ? `${label}, attempt ${attempt}` : label;
   return (
     <div
-      className={`reconnect-notice${live ? " is-live" : " is-restored"}`}
+      className="reconnect-notice"
       role="status"
       aria-live="polite"
       aria-label={ariaLabel}
       data-run-id={props.runId || undefined}
       title={parsed.detail ?? undefined}
     >
-      {live
-        ? <LoaderCircle className="run-status-spin" size={14} aria-hidden="true" />
-        : <Check size={14} aria-hidden="true" />}
+      <LoaderCircle className="run-status-spin" size={14} aria-hidden="true" />
       <span className="reconnect-notice-label">{label}</span>
       {attempt ? <span className="reconnect-notice-attempt">{attempt}</span> : null}
     </div>
