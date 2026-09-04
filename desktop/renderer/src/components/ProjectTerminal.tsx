@@ -123,6 +123,20 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
           term.write(`\r\n${message}\r\n`);
         });
     });
+    let pasteLocked = false;
+    const pasteOnce = () => {
+      if (pasteLocked) return;
+      const api = window.ctxDesktop;
+      const current = sessionRef.current;
+      if (!api || !current || exitedRef.current) return;
+      pasteLocked = true;
+      void api.pasteProjectTerminal(current.sessionId).catch((caught: unknown) => {
+        const message = caught instanceof Error ? caught.message : String(caught);
+        term.write(`\r\n${message}\r\n`);
+      }).finally(() => {
+        pasteLocked = false;
+      });
+    };
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown" || event.altKey || event.shiftKey) return true;
       const key = event.key.toLowerCase();
@@ -139,17 +153,18 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
       }
       if ((event.metaKey || event.ctrlKey) && key === "v") {
         event.preventDefault();
-        const api = window.ctxDesktop;
-        const current = sessionRef.current;
-        if (!api || !current || exitedRef.current) return false;
-        void api.pasteProjectTerminal(current.sessionId).catch((caught: unknown) => {
-          const message = caught instanceof Error ? caught.message : String(caught);
-          term.write(`\r\n${message}\r\n`);
-        });
+        pasteOnce();
         return false;
       }
       return true;
     });
+
+    const onPaste = (event: ClipboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      pasteOnce();
+    };
+    container.addEventListener("paste", onPaste, true);
 
     const observer = new ResizeObserver(() => {
       if (!openRef.current) return;
@@ -159,6 +174,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
 
     return () => {
       observer.disconnect();
+      container.removeEventListener("paste", onPaste, true);
       dataDisposable.dispose();
       term.dispose();
       termRef.current = null;

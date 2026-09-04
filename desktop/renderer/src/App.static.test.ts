@@ -1069,7 +1069,11 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(terminalSource, /navigator\.clipboard\.writeText/);
   assert.doesNotMatch(terminalSource, /clipboard\.readText/);
   assert.match(terminalSource, /attachCustomKeyEventHandler/);
-  assert.match(terminalSource, /\(event\.metaKey \|\| event\.ctrlKey\) && key === "v"/);
+  assert.match(terminalSource, /const pasteOnce = \(\) =>/);
+  assert.match(terminalSource, /if \(pasteLocked\) return/);
+  assert.match(terminalSource, /\(event\.metaKey \|\| event\.ctrlKey\) && key === "v"[\s\S]*pasteOnce\(\)/);
+  assert.match(terminalSource, /stopPropagation[\s\S]*pasteOnce\(\)/);
+  assert.match(terminalSource, /stopPropagation[\s\S]*addEventListener\("paste", onPaste, true\)/);
   assert.match(terminalSource, /pointercancel/);
   assert.match(terminalSource, /wasExited \|\| \(previousId !== null && previousId !== next\.sessionId\)/);
   assert.doesNotMatch(terminalSource, /identityChanged/);
