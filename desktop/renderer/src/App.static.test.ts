@@ -731,6 +731,17 @@ test("squad member cards keep the assignment goal out of the header wall", () =>
   assert.doesNotMatch(appStyles, /\.squad-member-card-copy small \{[^}]*text-transform: capitalize;/);
 });
 
+test("squad assignment results render markdown deliveries and the leader bot takes color", () => {
+  assert.match(conversationSource, /export function SquadAssignmentResult/);
+  assert.match(conversationSource, /export function parseSquadAssignmentResult/);
+  assert.match(appSource, /<SquadAssignmentResult/);
+  assert.match(appSource, /has-leader-accent/);
+  assert.match(appSource, /selectedTask\.squadSnapshot && currentAgent\?\.color/);
+  assert.match(appStyles, /\.squad-assignment-result-heading/);
+  assert.match(appStyles, /\.thread\.has-leader-accent \.thread-message\.role-assistant \.message-avatar\.avatar-ctx/);
+  assert.doesNotMatch(appSource, /<p className="squad-assignment-result">/);
+});
+
 test("runtime target remains project-scoped and runtime, profile, model stay switchable", () => {
   assert.match(appSource, /api\.listRuntimeModels\(\{ repoId: activeRepoId, target: effectiveRuntimeTarget \}\)/);
   assert.match(appSource, /runtimeTarget: selectedRuntimeTarget/);

@@ -4468,6 +4468,12 @@ button.home-warning:hover {
   color: #5d5f62;
 }
 
+.thread.has-leader-accent .thread-message.role-assistant .message-avatar.avatar-ctx {
+  border-color: color-mix(in srgb, var(--thread-leader-accent) 48%, var(--border-subtle));
+  background: color-mix(in srgb, var(--thread-leader-accent) 18%, var(--surface-main));
+  color: var(--thread-leader-accent);
+}
+
 .message-avatar.avatar-success {
   color: var(--success);
 }
@@ -5942,7 +5948,59 @@ button.home-warning:hover {
 .squad-member-card.is-working { border-color: color-mix(in srgb, #5b6ee1 35%, var(--border-subtle)); }
 .squad-member-card.is-success { border-color: color-mix(in srgb, #27856f 35%, var(--border-subtle)); }
 .squad-member-card.is-danger { border-color: color-mix(in srgb, #c45c4a 35%, var(--border-subtle)); }
-.squad-assignment-result { white-space: pre-wrap; }
+.squad-assignment-result {
+  display: grid;
+  gap: 10px;
+  border: 1px solid color-mix(in srgb, var(--success) 32%, var(--border-subtle));
+  border-radius: 12px;
+  padding: 10px 12px 12px;
+  background: var(--surface-raised, var(--surface-main));
+}
+.squad-assignment-result-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.squad-assignment-result-icon {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--surface-main);
+  color: #5d5f62;
+}
+.squad-assignment-result-title {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+.squad-assignment-result-title small {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.squad-assignment-result-title strong {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 620;
+}
+.squad-assignment-result-status {
+  display: inline-flex;
+  margin-left: auto;
+  align-items: center;
+  gap: 4px;
+  color: var(--success);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.squad-assignment-result .markdown-body p {
+  white-space: pre-wrap;
+}
 .agent-field-grid input[type="color"] { height: 34px; padding: 3px; }
 .agent-field-grid textarea { resize: vertical; line-height: 1.45; }
 .agent-runtime-default { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; color: var(--text-muted); font-size: 11px; }
