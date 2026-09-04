@@ -196,6 +196,10 @@ test("Agent continuity requires an explicit retain or dismiss decision", () => {
 test("task Agent actions choose the action before its Agent and runtime", () => {
   assert.match(workflowRailSource, />Side chat</);
   assert.match(workflowRailSource, />Hand off</);
+  // Handing off starts a new task and gives up ownership, so it gates on an explicit confirm.
+  assert.match(workflowRailSource, /if \(!handoffConfirming\) \{\s*setHandoffConfirming\(true\);\s*return;/);
+  assert.match(workflowRailSource, /Hand off to \$\{actionAgent\.name\}\?/);
+  assert.match(workflowRailSource, /agent-action-confirm/);
   assert.match(workflowRailSource, /\{mainInactive \? \(\s*<section className="agent-control-section">/);
   assert.match(workflowRailSource, /className="agent-action-config-grid"[\s\S]*?<small>Chat with<\/small>[\s\S]*?<small>Run with<\/small>/);
   assert.match(workflowRailSource, /aria-expanded=\{actionForm === "side"\}/);
