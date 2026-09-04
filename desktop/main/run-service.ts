@@ -16,7 +16,7 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, readCheckLogTool, renameTaskTool, showImageTool, taskTitleNeedsRename, type AssignSquadMemberInput, type CreateTaskToolInput, type ReadCheckLogInput, type ShowImageInput } from "./agent-tool-commands.js";
+import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, readCheckLogTool, renameTaskTool, showImageTool, taskTitleNeedsRename, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type ReadCheckLogInput, type ShowImageInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -2267,6 +2267,7 @@ ${message}`;
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
+      updateAgentTool((input, ctx) => this.executeUpdateAgent(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
       assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
@@ -2300,6 +2301,15 @@ ${message}`;
     this.activeForTool(context);
     const created = await this.agentService.createAgent(input);
     return `Created Agent ${created.name} (${created.id}).`;
+  }
+
+  private async executeUpdateAgent(context: ToolContext, input: UpdateAgentToolInput): Promise<string> {
+    this.activeForTool(context);
+    const id = input.id ?? context.agentId;
+    const current = (await this.agentService.listAgents()).find((agent) => agent.id === id);
+    if (!current) throw new Error(`Unknown Agent: ${id}`);
+    const updated = await this.agentService.updateAgent(applyAgentUpdate(current, input));
+    return `Updated Agent ${updated.name} (${updated.id}).`;
   }
 
   private async executeCreateSquad(context: ToolContext, input: SquadEditableFields): Promise<string> {

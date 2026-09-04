@@ -8,9 +8,10 @@ import type {
   SquadEditableFields,
   TaskAccessMode,
   TaskPlacement,
+  UpdateAgentInput,
 } from "../shared/ipc.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
-import type { ToolContext, ToolDefinition } from "./agent-tools.js";
+import type { ToolContext, ToolDefinition, ToolInputProperty } from "./agent-tools.js";
 
 export const RENAME_TASK_NAME = "rename_task";
 export const RENAME_TASK_DESCRIPTION = "Rename this ctx task. Call once after you understand the request so the Projects sidebar shows a short name instead of the first message.";
@@ -28,6 +29,9 @@ export const READ_CHECK_LOG_DESCRIPTION = "Read the latest acceptance-check log 
 
 export const CREATE_AGENT_NAME = "create_agent";
 export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form, including optional runtime/profile/provider/model/reasoning defaults. Adds it to the Agent team; does not start a run or change the default Agent.";
+
+export const UPDATE_AGENT_NAME = "update_agent";
+export const UPDATE_AGENT_DESCRIPTION = "Update a personal Agent. Same fields as the Agent Manager Save Agent form, including optional runtime/profile/provider/model/reasoning defaults. Omit id to update the current Agent; only send fields you want to change. Does not start a run, change the default Agent, or rewrite this task's snapshot.";
 
 export const CREATE_SQUAD_NAME = "create_squad";
 export const CREATE_SQUAD_DESCRIPTION = "Create a personal Agent squad. Same fields as the Agent Manager New Squad form: name, description, icon, color, leaderAgentId, and memberAgentIds. Adds it to the roster; does not start a run or change the default owner. Members must be existing Agent ids and include the leader.";
@@ -63,6 +67,26 @@ const OWNER_TYPES: RosterOwner["type"][] = ["agent", "squad"];
 const PLACEMENTS: TaskPlacement[] = ["isolated", "primary"];
 const AGENT_ICONS = ["sparkles", "hammer", "search", "check"];
 const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
+const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
+  name: { type: "string", description: "Agent name, max 80 chars." },
+  description: { type: "string", description: "Short description, max 600 chars." },
+  role: { type: "string", enum: AGENT_ROLES, description: "Agent role." },
+  instructions: { type: "string", description: "Role instructions, max 12000 chars." },
+  outputContract: { type: "string", description: "Output contract, max 4000 chars." },
+  icon: { type: "string", enum: AGENT_ICONS, description: "Roster icon name." },
+  color: { type: "string", description: "Six-digit hex color, for example #5b6ee1." },
+  workspaceMode: { type: "string", enum: WORKSPACE_MODES, description: "read_write or read_only." },
+  accessCeiling: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
+  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, or dsh. Omit to leave unset." },
+  profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
+  providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode and Pi models." },
+  modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
+  reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
+};
+
+export type UpdateAgentToolInput = {
+  id: string | null;
+} & Partial<AgentEditableFields>;
 
 /**
  * Application commands that Agent tools may call.
@@ -72,6 +96,7 @@ const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
  * - ShowImage — low risk, main lane, auto-approved, worktree images only
  * - ReadCheckLog — low risk, main lane, auto-approved, this task's check log only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
+ * - UpdateAgent — same as human Save Agent; patches roster fields; does not rewrite this task's snapshot
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
  * - CreateTask — same fields as human New Task; current repo; create only
@@ -223,22 +248,7 @@ export function createAgentTool(
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: {
-        name: { type: "string", description: "Agent name, max 80 chars." },
-        description: { type: "string", description: "Short description, max 600 chars." },
-        role: { type: "string", enum: AGENT_ROLES, description: "Agent role." },
-        instructions: { type: "string", description: "Role instructions, max 12000 chars." },
-        outputContract: { type: "string", description: "Output contract, max 4000 chars." },
-        icon: { type: "string", enum: AGENT_ICONS, description: "Roster icon name." },
-        color: { type: "string", description: "Six-digit hex color, for example #5b6ee1." },
-        workspaceMode: { type: "string", enum: WORKSPACE_MODES, description: "read_write or read_only." },
-        accessCeiling: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
-        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, or dsh. Omit to leave unset." },
-        profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
-        providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode and Pi models." },
-        modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
-        reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
-      },
+      properties: AGENT_EDITABLE_PROPERTIES,
       required: ["name", "instructions", "outputContract"],
     },
     policy: {
@@ -278,6 +288,125 @@ export function parseCreateAgentInput(input: unknown): AgentEditableFields {
     accessCeiling: typeof record.accessCeiling === "string" ? record.accessCeiling as TaskAccessMode : "ask",
     runtimeDefaults: parseRuntimeDefaults(record),
   };
+}
+
+export function updateAgentTool(
+  execute: (input: UpdateAgentToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: UPDATE_AGENT_NAME,
+    description: UPDATE_AGENT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        id: { type: "string", description: "Agent id, for example agent_generalist. Omit to update the current Agent." },
+        ...AGENT_EDITABLE_PROPERTIES,
+      },
+      required: [],
+    },
+    policy: {
+      lanes: ["main"],
+      modes: ["implementation", "review", "test"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseUpdateAgentInput,
+    execute: (input, context) => execute(input as UpdateAgentToolInput, context),
+    pi: {
+      label: "Update Agent",
+      promptSnippet: "Update a personal Agent in the team roster",
+      promptGuidelines: [
+        "Use update_agent to change an existing Agent's settings, same as the Agent Manager Save Agent form. Omit id to update the current Agent. Only send fields you want to change. Optional runtimeId, profileId, providerId, modelId, and reasoningEffort replace the Agent's runtime default. It does not start a run, change the default Agent, or rewrite this task's snapshot.",
+      ],
+    },
+  };
+}
+
+export function parseUpdateAgentInput(input: unknown): UpdateAgentToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  const patch: UpdateAgentToolInput = {
+    id: record.id === undefined || record.id === null
+      ? null
+      : optionalNullableText(record.id, "id"),
+  };
+  if (record.id !== undefined && record.id !== null && !patch.id) throw new Error("id required");
+  if (record.name !== undefined) {
+    if (typeof record.name !== "string") throw new Error("name must be text");
+    patch.name = record.name;
+  }
+  if (record.description !== undefined) {
+    if (typeof record.description !== "string") throw new Error("description must be text");
+    patch.description = record.description;
+  }
+  if (record.role !== undefined) {
+    const role = optionalEnum(record.role, AGENT_ROLES, "role");
+    if (!role) throw new Error("role must be generalist, builder, reviewer, qa, custom");
+    patch.role = role;
+  }
+  if (record.instructions !== undefined) {
+    if (typeof record.instructions !== "string") throw new Error("instructions must be text");
+    patch.instructions = record.instructions;
+  }
+  if (record.outputContract !== undefined) {
+    if (typeof record.outputContract !== "string") throw new Error("outputContract must be text");
+    patch.outputContract = record.outputContract;
+  }
+  if (record.icon !== undefined) {
+    if (typeof record.icon !== "string") throw new Error("icon must be text");
+    patch.icon = record.icon;
+  }
+  if (record.color !== undefined) {
+    if (typeof record.color !== "string") throw new Error("color must be text");
+    patch.color = record.color;
+  }
+  if (record.workspaceMode !== undefined) {
+    const workspaceMode = optionalEnum(record.workspaceMode, WORKSPACE_MODES, "workspaceMode");
+    if (!workspaceMode) throw new Error("workspaceMode must be read_only, read_write");
+    patch.workspaceMode = workspaceMode;
+  }
+  if (record.accessCeiling !== undefined) {
+    const accessCeiling = optionalEnum(record.accessCeiling, ACCESS_CEILINGS, "accessCeiling");
+    if (!accessCeiling) throw new Error("accessCeiling must be ask, auto, full");
+    patch.accessCeiling = accessCeiling;
+  }
+  const runtimeDefaults = parseOptionalRuntimeDefaults(record);
+  if (runtimeDefaults !== undefined) patch.runtimeDefaults = runtimeDefaults;
+  if (Object.keys(patch).every((key) => key === "id")) throw new Error("at least one field to change");
+  return patch;
+}
+
+export function applyAgentUpdate(
+  current: AgentEditableFields & { id: string },
+  patch: UpdateAgentToolInput,
+): UpdateAgentInput {
+  return {
+    id: current.id,
+    name: patch.name ?? current.name,
+    description: patch.description ?? current.description,
+    role: patch.role ?? current.role,
+    instructions: patch.instructions ?? current.instructions,
+    outputContract: patch.outputContract ?? current.outputContract,
+    icon: patch.icon ?? current.icon,
+    color: patch.color ?? current.color,
+    workspaceMode: patch.workspaceMode ?? current.workspaceMode,
+    accessCeiling: patch.accessCeiling ?? current.accessCeiling,
+    runtimeDefaults: patch.runtimeDefaults !== undefined ? patch.runtimeDefaults : current.runtimeDefaults,
+  };
+}
+
+function parseOptionalRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | undefined {
+  if (
+    record.runtimeId === undefined
+    && record.providerId === undefined
+    && record.modelId === undefined
+    && record.profileId === undefined
+    && record.reasoningEffort === undefined
+  ) return undefined;
+  const parsed = parseRuntimeDefaults(record);
+  return parsed ?? undefined;
 }
 
 function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | null {

@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
-import { ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, taskTitleNeedsRename } from "./agent-tool-commands.js";
+import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -66,6 +66,14 @@ test("selectTools hides read_check_log from side chats, members, and candidate m
 test("selectTools hides create_agent from side chats and candidate mode", () => {
   const tool = createAgentTool(async (input) => input.name);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_AGENT_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
+  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
+});
+
+test("selectTools hides update_agent from side chats and candidate mode", () => {
+  const tool = updateAgentTool(async (input) => input.id ?? "current");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), UPDATE_AGENT_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
   assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
@@ -228,6 +236,75 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
     runtimeId: "pi",
     reasoningEffort: 3,
   }), /reasoningEffort must be text/);
+});
+
+test("parseUpdateAgentInput patches listed fields and leaves the rest unset", () => {
+  assert.deepEqual(parseUpdateAgentInput({ instructions: "Be brief." }), {
+    id: null,
+    instructions: "Be brief.",
+  });
+  assert.deepEqual(parseUpdateAgentInput({
+    id: " agent_builder ",
+    name: "Implementer",
+    accessCeiling: "ask",
+    runtimeId: "codex",
+    profileId: "review",
+    reasoningEffort: "high",
+  }), {
+    id: "agent_builder",
+    name: "Implementer",
+    accessCeiling: "ask",
+    runtimeDefaults: {
+      runtimeId: "codex",
+      profileId: "review",
+      model: null,
+      reasoningEffort: "high",
+    },
+  });
+  assert.throws(() => parseUpdateAgentInput({}), /at least one field to change/);
+  assert.throws(() => parseUpdateAgentInput({ id: "agent_builder" }), /at least one field to change/);
+  assert.throws(() => parseUpdateAgentInput({ id: "   ", instructions: "Be brief." }), /id required/);
+  assert.throws(() => parseUpdateAgentInput({ role: "nope" }), /role must be generalist, builder, reviewer, qa, custom/);
+  assert.throws(() => parseUpdateAgentInput({ runtimeId: "pi", modelId: "grok-4.6" }), /OpenCode and Pi models require providerId/);
+});
+
+test("applyAgentUpdate keeps unspecified roster fields", () => {
+  const current = parseCreateAgentInput({
+    name: "Scout",
+    description: "Looks around",
+    role: "custom",
+    instructions: "Look around.",
+    outputContract: "Report findings.",
+    icon: "search",
+    color: "#123456",
+    workspaceMode: "read_only",
+    accessCeiling: "full",
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  });
+  assert.deepEqual(applyAgentUpdate({ ...current, id: "agent_scout" }, {
+    id: "agent_scout",
+    instructions: "Stay close.",
+  }), {
+    id: "agent_scout",
+    ...current,
+    instructions: "Stay close.",
+  });
+  assert.deepEqual(applyAgentUpdate({ ...current, id: "agent_scout" }, {
+    id: null,
+    runtimeDefaults: {
+      runtimeId: "codex",
+      profileId: null,
+      model: null,
+      reasoningEffort: "high",
+    },
+  }).runtimeDefaults, {
+    runtimeId: "codex",
+    profileId: null,
+    model: null,
+    reasoningEffort: "high",
+  });
 });
 
 test("parseCreateSquadInput requires name, leader, and members", () => {
