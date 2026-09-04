@@ -819,10 +819,14 @@ function AgentDockFixture(props: {
   blocked?: boolean;
   usage?: UsageSnapshot | null;
   openUsage?: boolean;
+  tasks?: TaskRecord[];
+  openDock?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    hostRef.current?.querySelector("details.agent-dock")?.setAttribute("open", "");
+    if (props.openDock !== false) {
+      hostRef.current?.querySelector("details.agent-dock")?.setAttribute("open", "");
+    }
     if (props.openUsage) {
       hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="View agent usage"]')?.click();
     }
@@ -831,7 +835,7 @@ function AgentDockFixture(props: {
     <div ref={hostRef} className="fixture-sidebar-host">
       <Sidebar
         projects={sidebarProjects}
-        tasks={sidebarTasks}
+        tasks={props.tasks ?? sidebarTasks}
         activeRepoId="repo-fixture"
         selectedTaskId={null}
         runtime={props.blocked
@@ -1025,6 +1029,21 @@ const catalog: FixtureSection[] = [
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
       { id: "usage", title: "Usage pane", note: "scrollable provider list", frame: "sidebar", render: () => <AgentDockFixture usage={usageSnapshot} openUsage /> },
+      {
+        id: "handoff-badges",
+        title: "Handoff badges",
+        note: "in/out widths align",
+        width: 360,
+        render: () => (
+          <AgentDockFixture
+            openDock={false}
+            tasks={[
+              { ...makeFloorTask("in-1", "running", "Review the terminal migration plan and the handoff notes"), handedOffFromTaskId: "task-other" },
+              { ...makeFloorTask("out-1", "running", "Two tasks need triage before continuing the delivery review"), handedOffToTaskId: "task-other" },
+            ]}
+          />
+        ),
+      },
     ],
   },
   {
