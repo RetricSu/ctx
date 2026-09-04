@@ -7068,13 +7068,13 @@ button.composer-diff {
 .terminal-panel {
   position: relative;
   display: flex;
-  height: 220px;
+  height: 280px;
   flex: 0 0 auto;
   flex-direction: column;
   overflow: hidden;
   border-top: 1px solid var(--border-strong);
-  background: #18191b;
-  color: #ececec;
+  background: var(--surface-main);
+  color: var(--text-primary);
 }
 
 .terminal-panel.is-collapsed {
@@ -7099,7 +7099,7 @@ button.composer-diff {
 
 .terminal-resize:hover,
 .terminal-panel.is-resizing .terminal-resize {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(32, 33, 36, 0.1);
 }
 
 .terminal-heading {
@@ -7107,8 +7107,10 @@ button.composer-diff {
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px 6px 12px;
-  color: #c7c8ca;
+  padding: 6px 10px 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-main);
+  color: var(--text-secondary);
 }
 
 .terminal-heading-actions {
@@ -7125,32 +7127,25 @@ button.composer-diff {
 }
 
 .terminal-heading strong {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--text-primary);
 }
 
 .terminal-heading small {
   overflow: hidden;
-  color: #8c8e91;
+  color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.terminal-heading .icon-button {
-  color: #c7c8ca;
-}
-
-.terminal-heading .icon-button:hover:not(:disabled) {
-  background: #2a2b2e;
-  color: #fff;
-}
-
 .terminal-xterm {
   min-height: 0;
   flex: 1;
   padding: 0 8px 8px;
+  background: #18191b;
 }
 
 .terminal-xterm .xterm {

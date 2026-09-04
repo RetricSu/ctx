@@ -13,8 +13,8 @@ interface ProjectTerminalProps {
   onClose(): void;
 }
 
-const DEFAULT_HEIGHT = 220;
-const MIN_HEIGHT = 140;
+const DEFAULT_HEIGHT = 280;
+const MIN_HEIGHT = 160;
 const MAX_WRITE_CHARS = 8_192;
 
 export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
@@ -24,7 +24,6 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
   const sessionRef = useRef<ProjectTerminalSession | null>(null);
   const openRef = useRef(props.open);
   const exitedRef = useRef(false);
-  const identityRef = useRef<string | null>(null);
   const lastSizeRef = useRef({ cols: 0, rows: 0 });
   const writeChainRef = useRef(Promise.resolve());
   const restartRef = useRef<() => Promise<void>>(async () => undefined);
@@ -68,7 +67,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
       cursorBlink: true,
       cursorStyle: "block",
       fontFamily: 'SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
-      fontSize: 12,
+      fontSize: 13,
       lineHeight: 1.2,
       scrollback: 5_000,
       theme: {
@@ -125,9 +124,9 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
         });
     });
     term.attachCustomKeyEventHandler((event) => {
-      if (event.type !== "keydown" || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return true;
+      if (event.type !== "keydown" || event.altKey || event.shiftKey) return true;
       const key = event.key.toLowerCase();
-      if (key === "c") {
+      if (event.metaKey && !event.ctrlKey && key === "c") {
         event.preventDefault();
         const selection = term.getSelection();
         if (selection) {
@@ -136,6 +135,17 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
             term.write(`\r\n${message}\r\n`);
           });
         }
+        return false;
+      }
+      if ((event.metaKey || event.ctrlKey) && key === "v") {
+        event.preventDefault();
+        const api = window.ctxDesktop;
+        const current = sessionRef.current;
+        if (!api || !current || exitedRef.current) return false;
+        void api.pasteProjectTerminal(current.sessionId).catch((caught: unknown) => {
+          const message = caught instanceof Error ? caught.message : String(caught);
+          term.write(`\r\n${message}\r\n`);
+        });
         return false;
       }
       return true;
@@ -180,6 +190,8 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     if (!api || !term || !fitAddon) return;
     const proposed = fitAddon.proposeDimensions();
     if (proposed && proposed.cols >= 2 && proposed.rows >= 1) fitAddon.fit();
+    const previousId = sessionRef.current?.sessionId ?? null;
+    const wasExited = exitedRef.current;
     setBusy(true);
     setExited(false);
     exitedRef.current = false;
@@ -190,6 +202,9 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
         cols: Math.max(2, term.cols),
         rows: Math.max(1, term.rows),
       });
+      if (wasExited || (previousId !== null && previousId !== next.sessionId)) {
+        term.reset();
+      }
       setSession(next);
       sessionRef.current = next;
       lastSizeRef.current = { cols: term.cols, rows: term.rows };
@@ -204,16 +219,8 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
 
   useEffect(() => {
     if (!props.open) return;
-    const identity = `${props.repoId}:${props.taskId ?? ""}`;
-    const identityChanged = identityRef.current !== null && identityRef.current !== identity;
-    identityRef.current = identity;
-    if (identityChanged || exitedRef.current) {
-      termRef.current?.reset();
-      sessionRef.current = null;
-      setSession(null);
-    }
     void startSession();
-  }, [props.open, props.repoId, props.taskId, startSession]);
+  }, [props.open, startSession]);
 
   useEffect(() => {
     if (!props.open) return;

@@ -41,7 +41,6 @@ export class TerminalService {
     webContentsId: number;
     cwd: string;
     repoId: string;
-    taskId: string | null;
     shell: string;
   }>();
 
@@ -54,13 +53,11 @@ export class TerminalService {
     webContentsId: number;
     repoId: string;
     cwd: string;
-    taskId?: string | null;
     cols?: number;
     rows?: number;
   }): Promise<ProjectTerminalSession> {
     const cols = input.cols ?? DEFAULT_COLS;
     const rows = input.rows ?? DEFAULT_ROWS;
-    const taskId = input.taskId ?? null;
     assertTerminalSize(cols, rows);
 
     for (const [sessionId, session] of this.sessions) {
@@ -68,7 +65,6 @@ export class TerminalService {
         session.webContentsId === input.webContentsId
         && session.repoId === input.repoId
         && session.cwd === input.cwd
-        && session.taskId === taskId
       ) {
         session.pty.resize(cols, rows);
         return { sessionId, cwd: session.cwd, shell: session.shell };
@@ -93,7 +89,6 @@ export class TerminalService {
       webContentsId: input.webContentsId,
       cwd: input.cwd,
       repoId: input.repoId,
-      taskId,
       shell,
     });
 
@@ -114,6 +109,15 @@ export class TerminalService {
       throw new Error("Terminal write must be between 1 and 8192 characters.");
     }
     this.requireOwnedSession(sessionId, webContentsId).pty.write(data);
+  }
+
+  paste(sessionId: string, webContentsId: number, data: string): void {
+    if (data.length === 0) return;
+    for (let offset = 0; offset < data.length; offset += MAX_WRITE_CHARS) {
+      const chunk = data.slice(offset, offset + MAX_WRITE_CHARS);
+      if (chunk.length === 0) continue;
+      this.write(sessionId, chunk, webContentsId);
+    }
   }
 
   resize(sessionId: string, cols: number, rows: number, webContentsId: number): void {

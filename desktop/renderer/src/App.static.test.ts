@@ -1059,6 +1059,7 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(filePreviewSource, /Changes/);
   assert.match(terminalSource, /api\.startProjectTerminal/);
   assert.match(terminalSource, /api\.writeProjectTerminal/);
+  assert.match(terminalSource, /api\.pasteProjectTerminal/);
   assert.match(terminalSource, /api\.resizeProjectTerminal/);
   assert.match(terminalSource, /@xterm\/xterm/);
   assert.match(terminalSource, /FitAddon/);
@@ -1068,17 +1069,28 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(terminalSource, /navigator\.clipboard\.writeText/);
   assert.doesNotMatch(terminalSource, /clipboard\.readText/);
   assert.match(terminalSource, /attachCustomKeyEventHandler/);
+  assert.match(terminalSource, /\(event\.metaKey \|\| event\.ctrlKey\) && key === "v"/);
   assert.match(terminalSource, /pointercancel/);
-  assert.match(terminalSource, /if \(identityChanged \|\| exitedRef\.current\)/);
+  assert.match(terminalSource, /wasExited \|\| \(previousId !== null && previousId !== next\.sessionId\)/);
+  assert.doesNotMatch(terminalSource, /identityChanged/);
   assert.doesNotMatch(terminalSource, /terminal-input-row/);
   assert.doesNotMatch(terminalSource, /addon-web-links/);
   assert.doesNotMatch(terminalSource, /Split|split-pane|new tab/i);
   assert.match(appSource, /Backquote/);
+  assert.match(appSource, /\(event\.metaKey \|\| event\.ctrlKey\)/);
+  assert.doesNotMatch(appSource, /event\.ctrlKey\s*&&\s*!event\.metaKey/);
   assert.match(appSource, /closest\("\.xterm"\)/);
   assert.match(fixturesSource, /id: "terminal"/);
+  assert.match(fixturesSource, /id: "open"/);
+  assert.match(fixturesSource, /id: "closed"/);
   assert.match(fixturesSource, /<ProjectTerminal/);
+
   assert.match(appStyles, /\.terminal-resize/);
+  assert.match(appStyles, /\.terminal-heading/);
   assert.match(appStyles, /\.terminal-xterm/);
+  assert.match(appStyles, /\.terminal-panel \{[^}]*background: var\(--surface-main\)/);
+  assert.match(appStyles, /\.terminal-xterm \{[^}]*background: #18191b/);
+
   const toolOrder = [
     appSource.indexOf("<AgentControlPanel"),
     appSource.indexOf('aria-label="Floor"'),

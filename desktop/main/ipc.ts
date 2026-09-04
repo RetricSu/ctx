@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import { stat } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
@@ -659,7 +659,6 @@ export function registerDesktopIpc(
       webContentsId: event.sender.id,
       repoId: parsed.repoId,
       cwd: workspace.cwd,
-      taskId: parsed.taskId ?? null,
       ...(parsed.cols === undefined ? {} : { cols: parsed.cols }),
       ...(parsed.rows === undefined ? {} : { rows: parsed.rows }),
     });
@@ -669,6 +668,12 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertWriteProjectTerminalInput(input);
     terminalService.write(parsed.sessionId, parsed.data, event.sender.id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.pasteProjectTerminal, async (event, sessionId: unknown) => {
+    assertTrustedSender(event);
+    assertString(sessionId, "sessionId");
+    terminalService.paste(sessionId, event.sender.id, clipboard.readText());
   });
 
   ipcMain.handle(DESKTOP_IPC.resizeProjectTerminal, async (event, input: unknown) => {
