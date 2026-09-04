@@ -3203,9 +3203,12 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       flushTools();
       if (isReconnectStatus(event.message)) {
         rendered.push(
-          <ThreadMessage role="system" runId={event.runId ?? null} key={item.id}>
-            <ReconnectNotice message={event.message} occurredAt={item.createdAt} />
-          </ThreadMessage>,
+          <ReconnectNotice
+            key={item.id}
+            message={event.message}
+            occurredAt={item.createdAt}
+            runId={event.runId ?? null}
+          />,
         );
         continue;
       }

@@ -912,19 +912,50 @@ const catalog: FixtureSection[] = [
       {
         id: "provider-reconnect",
         title: "Provider reconnect",
-        note: "reconnecting in Xs",
+        note: "countdown chip",
         width: 720,
         render: () => (
           <section className="thread" aria-label="Provider reconnect">
             <div className="user-message-group">
               <ThreadMessage role="user"><p>Fix the flaky test.</p></ThreadMessage>
             </div>
-            <ThreadMessage role="system" runId="run-1">
-              <ReconnectNotice
-                message="Provider connection lost. Reconnecting in 5s (attempt 1/3)… (unexpected status 503 Service Unavailable: 无可用渠道 (distributor))"
-                occurredAt={now}
-              />
-            </ThreadMessage>
+            <ReconnectNotice
+              message="Provider connection lost. Reconnecting in 5s (attempt 1/3)… (unexpected status 503 Service Unavailable: 无可用渠道 (distributor))"
+              occurredAt={new Date().toISOString()}
+              runId="run-1"
+            />
+          </section>
+        ),
+      },
+      {
+        id: "provider-reconnect-runtime",
+        title: "Provider reconnect, runtime retry",
+        note: "no countdown",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Provider reconnect runtime">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Fix the flaky test.</p></ThreadMessage>
+            </div>
+            <ReconnectNotice
+              message="Provider connection lost. Reconnecting the provider channel — Reconnecting... 1/5 stream disconnected before completion: stream closed before response.completed…"
+              occurredAt={now}
+              runId="run-1"
+            />
+          </section>
+        ),
+      },
+      {
+        id: "provider-reconnect-restored",
+        title: "Provider reconnected",
+        note: "quiet restored line",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Provider reconnected">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Fix the flaky test.</p></ThreadMessage>
+            </div>
+            <ReconnectNotice message="Provider connection restored." occurredAt={now} runId="run-1" />
             <div className="user-message-group">
               <ThreadMessage role="assistant" copyText="Done.">
                 <p>Done.</p>
