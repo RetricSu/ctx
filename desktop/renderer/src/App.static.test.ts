@@ -12,6 +12,7 @@ const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
 const acceptanceCheckSource = readFileSync(path.join(rendererRoot, "components", "AcceptanceCheckDialog.tsx"), "utf8");
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
+const fixturesSource = readFileSync(path.join(rendererRoot, "fixtures.tsx"), "utf8");
 const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
 const acceptanceFailureToastSource = readFileSync(path.join(rendererRoot, "components", "AcceptanceFailureToast.tsx"), "utf8");
 const deliveryCheckSource = readFileSync(path.join(rendererRoot, "delivery-check.ts"), "utf8");
@@ -585,6 +586,59 @@ test("Agent runtime default uses the same picker as Composer and can be cleared"
   assert.match(appSource, /repoId=\{activeRepoId\}/);
   assert.doesNotMatch(agentManagerSource, /Workspace default/);
   assert.match(appStyles, /\.agent-runtime-default \{[^}]*grid-column: 1 \/ -1;/);
+});
+
+test("Agent manager is typographic, grouped, and keeps identity data off-canvas", () => {
+  assert.doesNotMatch(agentManagerSource, /agentGlyph|agentTileStyle|agent-large-avatar/);
+  assert.doesNotMatch(agentManagerSource, /type="color"/);
+  assert.doesNotMatch(agentManagerSource, /agent-add-button/);
+  assert.doesNotMatch(agentManagerSource, /type="search"/);
+  assert.match(agentManagerSource, /aria-label="New Agent"/);
+  assert.match(agentManagerSource, /aria-label="New Squad"/);
+  assert.match(agentManagerSource, />Agents</);
+  assert.match(agentManagerSource, />Squads</);
+  assert.match(agentManagerSource, /sortArchivedLast/);
+  assert.match(agentManagerSource, /icon: selected\.icon, color: selected\.color/);
+  assert.match(agentManagerSource, /icon: selectedSquad\.icon, color: selectedSquad\.color/);
+  const instructions = agentManagerSource.indexOf("Role instructions");
+  const output = agentManagerSource.indexOf("Output contract");
+  const description = agentManagerSource.indexOf("Description <small>optional</small>");
+  const permissions = agentManagerSource.indexOf(">Permissions<");
+  const workspace = agentManagerSource.indexOf(">Workspace<");
+  const access = agentManagerSource.indexOf("Access ceiling");
+  const runtime = agentManagerSource.indexOf("<AgentRuntimeDefaultField");
+  const continuity = agentManagerSource.indexOf("Agent continuity");
+  assert.ok(instructions > 0 && instructions < output && output < description && description < permissions && permissions < workspace && workspace < access && access < runtime && runtime < continuity);
+  const managerCss = appStyles.slice(appStyles.indexOf(".agent-manager-backdrop"), appStyles.indexOf(".squad-member-card {"));
+  assert.match(managerCss, /border-radius: var\(--radius-xl\)/);
+  assert.match(managerCss, /box-shadow: var\(--shadow-popover\)/);
+  assert.match(managerCss, /background: var\(--surface-selected\)/);
+  assert.doesNotMatch(managerCss, /dashed/);
+  assert.doesNotMatch(managerCss, /rgba\(91,110,225/);
+  assert.doesNotMatch(managerCss, /agent-add-button|agent-large-avatar|agent-editor-heading/);
+  assert.match(agentManagerSource, /className="agent-editor-fields"/);
+  assert.match(agentManagerSource, /Role instructions<\/span><textarea rows=\{5\}/);
+  assert.match(agentManagerSource, /No agents yet/);
+  assert.match(agentManagerSource, /role === "qa" \? "QA"/);
+  assert.match(agentManagerSource, /creatingAgent \? " is-selected"/);
+  assert.match(agentManagerSource, /creatingSquad \? " is-selected"/);
+  assert.doesNotMatch(agentManagerSource, /Squad ·/);
+  const fields = agentManagerSource.indexOf("agent-editor-fields");
+  const issue = agentManagerSource.indexOf("agent-form-issue");
+  const footer = agentManagerSource.indexOf("<footer>");
+  assert.ok(fields > 0 && fields < issue && issue < footer);
+  assert.match(managerCss, /\.agent-editor \{[^}]*overflow: hidden;/);
+  assert.match(managerCss, /\.agent-editor-fields \{[^}]*overflow: auto;/);
+  assert.match(managerCss, /\.agent-editor-fields \{[^}]*padding-bottom:/);
+  assert.doesNotMatch(managerCss, /\.agent-editor \{[^}]*overflow: auto;/);
+  assert.match(managerCss, /\.agent-field-hero textarea \{[^}]*min-height: 100px;/);
+  assert.match(appStyles, /\.agent-editor > footer \{[^}]*border-top: 1px solid var\(--border-subtle\)/);
+  assert.match(appStyles, /\.agent-editor > footer \{[^}]*background: var\(--surface-main\)/);
+  assert.match(fixturesSource, /Work as a pragmatic generalist/);
+  assert.match(fixturesSource, /Return a concise summary of the work/);
+  const generalistBlock = fixturesSource.slice(fixturesSource.indexOf("const generalist"), fixturesSource.indexOf("const reviewer"));
+  assert.doesNotMatch(generalistBlock, /instructions: ""/);
+  assert.doesNotMatch(generalistBlock, /outputContract: ""/);
 });
 
 test("unsent composer drafts and attachments are restored when returning to a project or chat", () => {
