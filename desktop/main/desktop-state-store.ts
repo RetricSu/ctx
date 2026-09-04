@@ -19,6 +19,7 @@ import type {
   SquadAssignment,
   SquadSnapshot,
   TaskBriefing,
+  TaskDiffLedger,
   TaskRecord,
 } from "../shared/ipc.js";
 import { isRosterOwner } from "../shared/ipc.js";
@@ -561,6 +562,9 @@ export function assertDesktopStateV4(value: unknown): asserts value is DesktopSt
       throw new Error(`Task ${id} has an invalid handoff source.`);
     }
     if (!isRuntimeSelection(rawTask.runtimeSelection)) throw new Error(`Task ${id} has an invalid runtime selection.`);
+    if (rawTask.diffLedger != null && !isTaskDiffLedger(rawTask.diffLedger)) {
+      throw new Error(`Task ${id} has an invalid diff ledger.`);
+    }
   }
   for (const [id, entry] of Object.entries(value.agentContinuity as Record<string, unknown>)) {
     if (!isAgentContinuityEntry(entry) || entry.id !== id || !agents[entry.agentId]) {
@@ -635,6 +639,22 @@ function isAgentDefinition(value: unknown): value is AgentDefinition {
 function isRuntimeSelection(value: unknown): boolean {
   if (!isRecord(value) || (value.mode !== "inherit" && value.mode !== "override")) return false;
   return value.mode === "inherit" ? value.target === null : isRuntimeTarget(value.target);
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isTaskDiffLedger(value: unknown): value is TaskDiffLedger {
+  if (!isRecord(value)) return false;
+  return typeof value.baseHead === "string"
+    && (value.tipHead === null || typeof value.tipHead === "string")
+    && typeof value.capturedAt === "string"
+    && (value.source === "inspect" || value.source === "accept" || value.source === "abandon")
+    && isNonNegativeInt(value.changed)
+    && isNonNegativeInt(value.untracked)
+    && isNonNegativeInt(value.additions)
+    && isNonNegativeInt(value.deletions);
 }
 
 function isRuntimeTarget(value: unknown): value is RuntimeTarget {

@@ -550,6 +550,14 @@ const diffSummaryMixed: WorktreeDiffSummary = {
   deletions: 6,
 };
 
+const diffSummaryFrozen: WorktreeDiffSummary = {
+  ...diffSummaryDirty,
+  frozen: true,
+  capturedAt: "2026-08-23T12:00:00.000Z",
+  baseHead: "6259768",
+  tipHead: "a1b2c3d",
+};
+
 const queuedFollowupLong: QueuedFollowupPreview = {
   messageId: "queued-1",
   message: "然后我觉得这个 pnpm run test:desktop 是否也可以考虑分层拆分，因为很多agent日常开发工作还是会习惯去跑这个大的测试。可能没必要每次都跑全量。",
@@ -1354,6 +1362,14 @@ const catalog: FixtureSection[] = [
         width: 520,
         frame: "composer",
         render: () => <ComposerPanel diffSummary={diffSummaryMixed} />,
+      },
+      {
+        id: "diff-frozen",
+        title: "Recorded task changes",
+        note: "after accept / worktree gone",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel diffSummary={diffSummaryFrozen} />,
       },
       {
         id: "files",

@@ -183,24 +183,30 @@ export async function inspectProjectFileTree(options: {
 export async function inspectWorktreeDiffSummary(options: {
   repoId: string;
   cwd: string;
+  baseHead?: string | null;
 }): Promise<WorktreeDiffSummary> {
   const cwd = await normalizePath(options.cwd);
+  const againstBase = Boolean(options.baseHead?.trim());
+  const baseline = options.baseHead?.trim() || "HEAD";
   const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z"]).catch(() => ""));
-  const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", "HEAD"]).catch(() => ""));
+  const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", baseline, "--"]).catch(() => ""));
   let changed = 0;
   let untracked = 0;
   for (const [filePath, status] of statusMap) {
     if (hasSkippedSegment(filePath)) continue;
     if (statusFromXY(status.xy) === "untracked") untracked += 1;
-    else changed += 1;
+    else if (!againstBase) changed += 1;
   }
   let additions = 0;
   let deletions = 0;
+  let baselineFiles = 0;
   for (const [filePath, stat] of numstat) {
     if (hasSkippedSegment(filePath)) continue;
+    baselineFiles += 1;
     additions += stat.additions ?? 0;
     deletions += stat.deletions ?? 0;
   }
+  if (againstBase) changed = baselineFiles;
   return {
     repoId: options.repoId,
     cwd,

@@ -45,6 +45,7 @@ import {
   type TaskBriefing,
   type TaskConversationOutboxMessage,
   type TaskConversationState,
+  type TaskDiffLedger,
   type TaskPlacement,
   type TaskRecord,
   type TaskStatus,
@@ -295,11 +296,17 @@ export class ProjectService {
     if ((task.status === "accepted" || task.status === "abandoned") && status !== task.status) {
       return { ...task };
     }
+    let diffLedger = task.diffLedger;
+    if (status === "accepted" || status === "abandoned") {
+      const captured = await this.readLiveDiffLedger(task, status === "accepted" ? "accept" : "abandon");
+      if (captured) diffLedger = captured;
+    }
     const updated: TaskRecord = {
       ...task,
       status,
       issue,
       updatedAt: this.isoNow(),
+      ...(diffLedger ? { diffLedger } : {}),
     };
     state.tasks[taskId] = updated;
     await this.saveState(state);
@@ -1290,12 +1297,14 @@ export class ProjectService {
       provisionalDecision: review.provisionalDecision,
       finalDecision: "accepted",
     };
+    const captured = await this.readLiveDiffLedger(task, "accept");
     state.deliveryReceipts[receipt.id] = receipt;
     state.tasks[taskId] = {
       ...task,
       status: "accepted",
       issue: null,
       updatedAt: receipt.acceptedAt,
+      ...(captured ? { diffLedger: captured } : {}),
     };
     await this.saveState(state);
     return receipt;
@@ -1357,11 +1366,74 @@ export class ProjectService {
   }
 
   async listWorktreeDiffSummary(repoId: string, taskId: string | null): Promise<WorktreeDiffSummary> {
-    const workspace = await this.resolveWorkspacePath(repoId, taskId);
-    return inspectWorktreeDiffSummary({
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    if (!taskId) {
+      await assertDirectory(repo.repoRoot);
+      return inspectWorktreeDiffSummary({ repoId, cwd: repo.repoRoot });
+    }
+    const task = state.tasks[taskId];
+    if (!task || task.repoId !== repoId) throw new Error(`Unknown task: ${taskId}`);
+    const cold = task.status === "accepted" || task.status === "abandoned";
+    if (cold && task.diffLedger) return worktreeDiffSummaryFromLedger(task, task.diffLedger);
+
+    const source = cold ? (task.status === "accepted" ? "accept" : "abandon") : "inspect";
+    const captured = await this.readLiveDiffLedger(task, source);
+    if (!captured) {
+      if (task.diffLedger) return worktreeDiffSummaryFromLedger(task, task.diffLedger);
+      return {
+        repoId,
+        cwd: task.worktreePath,
+        changed: 0,
+        untracked: 0,
+        additions: 0,
+        deletions: 0,
+        frozen: true,
+        capturedAt: null,
+        baseHead: task.baseHead,
+        tipHead: null,
+      };
+    }
+    if (cold || !taskDiffLedgerPayloadEqual(task.diffLedger, captured)) {
+      state.tasks[taskId] = { ...task, diffLedger: captured };
+      await this.saveState(state);
+    }
+    if (cold) return worktreeDiffSummaryFromLedger({ ...task, diffLedger: captured }, captured);
+    return {
       repoId,
-      cwd: workspace.cwd,
+      cwd: task.worktreePath,
+      changed: captured.changed,
+      untracked: captured.untracked,
+      additions: captured.additions,
+      deletions: captured.deletions,
+      frozen: false,
+      capturedAt: captured.capturedAt,
+      baseHead: captured.baseHead,
+      tipHead: captured.tipHead,
+    };
+  }
+
+  private async readLiveDiffLedger(task: TaskRecord, source: TaskDiffLedger["source"]): Promise<TaskDiffLedger | null> {
+    const worktree = await stat(task.worktreePath).catch(() => null);
+    if (!worktree?.isDirectory()) return null;
+    const tipHead = (await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => "")) || null;
+    if (!tipHead) return null;
+    const live = await inspectWorktreeDiffSummary({
+      repoId: task.repoId,
+      cwd: task.worktreePath,
+      baseHead: task.baseHead,
     });
+    return {
+      baseHead: task.baseHead,
+      tipHead,
+      capturedAt: this.isoNow(),
+      source,
+      changed: live.changed,
+      untracked: live.untracked,
+      additions: live.additions,
+      deletions: live.deletions,
+    };
   }
 
   async previewProjectFile(repoId: string, taskId: string | null, relativePath: string): Promise<ProjectFilePreview> {
@@ -1907,6 +1979,32 @@ function assertTaskContextMutable(task: TaskRecord, action: string): void {
   if (task.status === "accepted" || task.status === "abandoned") {
     throw new Error(`Task is ${task.status} and cannot ${action}.`);
   }
+}
+
+function taskDiffLedgerPayloadEqual(left: TaskDiffLedger | null | undefined, right: TaskDiffLedger): boolean {
+  if (!left) return false;
+  return left.baseHead === right.baseHead
+    && left.tipHead === right.tipHead
+    && left.source === right.source
+    && left.changed === right.changed
+    && left.untracked === right.untracked
+    && left.additions === right.additions
+    && left.deletions === right.deletions;
+}
+
+function worktreeDiffSummaryFromLedger(task: TaskRecord, ledger: TaskDiffLedger): WorktreeDiffSummary {
+  return {
+    repoId: task.repoId,
+    cwd: task.worktreePath,
+    changed: ledger.changed,
+    untracked: ledger.untracked,
+    additions: ledger.additions,
+    deletions: ledger.deletions,
+    frozen: true,
+    capturedAt: ledger.capturedAt,
+    baseHead: ledger.baseHead,
+    tipHead: ledger.tipHead,
+  };
 }
 
 async function runCheckCommand(

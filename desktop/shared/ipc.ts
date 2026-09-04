@@ -681,6 +681,21 @@ export interface TaskRecord {
   issue: string | null;
   conversation?: TaskConversationState | null;
   conversationOutbox?: TaskConversationOutboxMessage[];
+  /** Last observed task-vs-baseHead diff counts; used after the worktree is gone. */
+  diffLedger?: TaskDiffLedger | null;
+}
+
+export type TaskDiffLedgerSource = "inspect" | "accept" | "abandon";
+
+export interface TaskDiffLedger {
+  baseHead: string;
+  tipHead: string | null;
+  capturedAt: string;
+  source: TaskDiffLedgerSource;
+  changed: number;
+  untracked: number;
+  additions: number;
+  deletions: number;
 }
 
 export function taskOccupiesPrimaryCheckout(task: {
@@ -1428,6 +1443,10 @@ export interface WorktreeDiffSummary {
   untracked: number;
   additions: number;
   deletions: number;
+  frozen?: boolean;
+  capturedAt?: string | null;
+  baseHead?: string | null;
+  tipHead?: string | null;
 }
 
 export type FilePreviewKind = "text" | "image" | "binary";
