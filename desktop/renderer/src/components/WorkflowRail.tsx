@@ -11,6 +11,7 @@ import {
   CircleX,
   Clipboard,
   Clock3,
+  FastForward,
   FolderOpen,
   History,
   Hourglass,
@@ -75,6 +76,9 @@ interface AgentControlPanelProps {
   onAbandon(): void;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
+  onSkipCheck(): void;
+  /** True while an accept-without-check (skip) delivery is in flight. */
+  deliverySkippingCheck: boolean;
   onRerunReview(): void;
   onSendDeliveryFeedback(message: string): void;
   onStopDeliveryCheck(): void;
@@ -306,6 +310,8 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             canResolve={props.canResolveDelivery}
             onVerifyImpact={props.onVerifyImpact}
             onFinish={props.onFinish}
+            onSkipCheck={props.onSkipCheck}
+            skipping={props.deliverySkippingCheck}
             onRerun={props.onRerunReview}
             onSendDeliveryFeedback={props.onSendDeliveryFeedback}
             onStop={props.onStopDeliveryCheck}
@@ -374,10 +380,13 @@ function DeliveryControl(props: {
   canResolve: boolean;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
+  onSkipCheck(): void;
+  skipping: boolean;
   onRerun(): void;
   onSendDeliveryFeedback(message: string): void;
   onStop(): void;
 }): ReactElement {
+  const [skipConfirming, setSkipConfirming] = useState(false);
   if (props.task.status === "accepted") {
     return (
       <section className="agent-control-section delivery-control is-complete">
@@ -413,7 +422,7 @@ function DeliveryControl(props: {
   return (
     <section className={`agent-control-section delivery-control${props.acceptingDelivery ? " is-running" : ""}`}>
       <DeliveryControlHeader heading={heading} detail={detail} running={props.acceptingDelivery} />
-      <DeliveryCheckBlock check={props.review.check} blockers={props.review.acceptBlockers} live={props.liveDeliveryCheck} busy={props.busy} acceptingDelivery={props.acceptingDelivery} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} onStop={props.onStop} />
+      <DeliveryCheckBlock check={props.review.check} blockers={props.review.acceptBlockers} live={props.liveDeliveryCheck} busy={props.busy} acceptingDelivery={props.acceptingDelivery} skipping={props.skipping} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} onStop={props.onStop} />
       {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
       ) : null}
@@ -437,6 +446,16 @@ function DeliveryControl(props: {
       ) : null}
       <div className="agent-control-finish">
         <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>{props.acceptingDelivery ? "Accepting delivery…" : "Accept delivery"}</button>
+        {props.review.check.command.trim() && props.review.canAccept ? (
+          <SkipCheckAccept
+            busy={props.busy}
+            accepting={props.acceptingDelivery}
+            canAccept={props.canResolve && props.review.canAccept}
+            confirming={skipConfirming}
+            setConfirming={setSkipConfirming}
+            onSkip={props.onSkipCheck}
+          />
+        ) : null}
       </div>
     </section>
   );
@@ -458,18 +477,21 @@ function DeliveryControlHeader(props: { heading: string; detail: string; running
 function DeliveryCheckRecord(props: { check: CheckResult }): ReactElement | null {
   const check = props.check;
   if (!check.command || check.ran === false) return null;
-  const failed = Boolean(check.stopped) || check.timedOut || check.exitCode !== 0;
-  const label = check.stopped ? "Check stopped" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
+  const skipped = Boolean(check.skipped);
+  const failed = !skipped && (Boolean(check.stopped) || check.timedOut || check.exitCode !== 0);
+  const label = skipped ? "Check skipped" : check.stopped ? "Check stopped" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
   const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim();
   const seconds = Math.round(check.durationMs / 100) / 10;
+  const tone = failed ? "danger" : skipped ? "muted" : "success";
   return (
     <div className={`delivery-check${failed ? " is-failed" : ""}`}>
       <div className="delivery-check-head">
-        <span className={`run-status-pill is-${failed ? "danger" : "success"}`}>{label}</span>
+        <span className={`run-status-pill is-${tone}`}>{label}</span>
         <code title={check.command}>{check.command}</code>
-        <small>{seconds}s</small>
+        <small>{skipped ? "Not run" : `${seconds}s`}</small>
       </div>
-      {output ? (
+      {skipped ? <p className="delivery-check-skipping">Accepted without running this check.</p> : null}
+      {output && !skipped ? (
         <details className="delivery-check-output">
           <summary>Check output</summary>
           <pre>{output}</pre>
@@ -497,6 +519,34 @@ function DeliveryAcceptanceProgress(props: { onStop(): void }): ReactElement {
   );
 }
 
+function SkipCheckAccept(props: {
+  busy: boolean;
+  accepting: boolean;
+  canAccept: boolean;
+  confirming: boolean;
+  setConfirming(value: boolean): void;
+  onSkip(): void;
+}): ReactElement {
+  return (
+    <div className="delivery-skip">
+      {props.confirming ? (
+        <span className="delivery-skip-confirm">
+          <button className="button-quiet delivery-skip-link" type="button" disabled={props.busy || props.accepting || !props.canAccept} onClick={props.onSkip}>
+            Accept without the check
+          </button>
+          <button className="button-quiet" type="button" disabled={props.busy || props.accepting} onClick={() => props.setConfirming(false)}>Keep</button>
+          <small className="delivery-skip-note">Skips the check; delivery is accepted anyway.</small>
+        </span>
+      ) : (
+        <button className="button-quiet delivery-skip-link" type="button" title="Accept delivery without running the acceptance check" disabled={props.busy || props.accepting || !props.canAccept} onClick={() => props.setConfirming(true)}>
+          <FastForward size={12} />
+          Skip check &amp; accept
+        </button>
+      )}
+    </div>
+  );
+}
+
 function DeliveryCheckStopButton(props: { onStop(): void }): ReactElement {
   return (
     <button
@@ -518,6 +568,7 @@ function DeliveryCheckBlock(props: {
   live: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
   busy: boolean;
   acceptingDelivery: boolean;
+  skipping: boolean;
   onRerun(): void;
   onSendDeliveryFeedback(message: string): void;
   onStop(): void;
@@ -570,6 +621,19 @@ function DeliveryCheckBlock(props: {
     );
   }
   if (props.acceptingDelivery) {
+    if (props.skipping) {
+      // Skip-accept runs no check and cannot be stopped, so it must not wear
+      // the check-running chrome (which offers a non-functional Stop).
+      return (
+        <div className="delivery-check is-pending" role="status">
+          <div className="delivery-check-head">
+            <span className="run-status-pill"><LoaderCircle size={12} className="run-status-spin" />Accepting delivery</span>
+            <small>Check skipped</small>
+          </div>
+          <p className="delivery-check-skipping">Accepting without running the acceptance check…</p>
+        </div>
+      );
+    }
     return <DeliveryAcceptanceProgress onStop={props.onStop} />;
   }
   if (!command) {
@@ -596,15 +660,16 @@ function DeliveryCheckBlock(props: {
       </div>
     );
   }
-  const label = running ? "Running check" : check.stopped ? "Check stopped" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
+  const label = running ? "Running check" : check.skipped ? "Check skipped" : check.stopped ? "Check stopped" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
   const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim();
   const seconds = Math.round(check.durationMs / 100) / 10;
+  const pillTone = failed && !running ? "danger" : check.skipped ? "muted" : "success";
   return (
     <div className={`delivery-check${failed && !running ? " is-failed" : ""}`}>
       <div className="delivery-check-head">
-        <span className={`run-status-pill${running ? "" : ` is-${failed ? "danger" : "success"}`}`}>{label}</span>
+        <span className={`run-status-pill${running ? "" : ` is-${pillTone}`}`}>{label}</span>
         <code title={command}>{command}</code>
-        <small>{running ? formatCheckTimeout(props.live!.timeoutMs) : `${seconds}s`}</small>
+        <small>{running ? formatCheckTimeout(props.live!.timeoutMs) : check.skipped ? "Not run" : `${seconds}s`}</small>
         <button className="button-quiet delivery-check-rerun" type="button" disabled={props.busy} onClick={props.onRerun}>
           <RotateCcw size={12} />
           Re-run

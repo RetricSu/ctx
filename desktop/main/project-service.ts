@@ -1244,7 +1244,11 @@ export class ProjectService {
 
   async acceptDelivery(
     taskId: string,
-    options: { onCheckEvent?: (event: DeliveryCheckEvent) => void; signal?: AbortSignal } = {},
+    options: {
+      onCheckEvent?: (event: DeliveryCheckEvent) => void;
+      signal?: AbortSignal;
+      skipCheck?: boolean;
+    } = {},
   ): Promise<DeliveryReceipt> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
@@ -1266,10 +1270,12 @@ export class ProjectService {
       throw new Error(`Delivery cannot be accepted: ${reviewBlockers.join(" ")}`);
     }
 
-    const check = await this.runConfiguredProjectCheck(taskId, {
-      ...(options.onCheckEvent ? { onEvent: options.onCheckEvent } : {}),
-      ...(options.signal ? { signal: options.signal } : {}),
-    });
+    const check = options.skipCheck
+      ? skippedCheckResult(task.checkCommand.trim() || state.repos[task.repoId]?.acceptCheck?.trim() || "")
+      : await this.runConfiguredProjectCheck(taskId, {
+          ...(options.onCheckEvent ? { onEvent: options.onCheckEvent } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
     const checkBlockers = checkCommandBlockers(check);
     const now = this.isoNow();
     const updated: DeliveryReview = {
@@ -1294,6 +1300,7 @@ export class ProjectService {
       worktreePath: review.worktreePath,
       checkCommand: check.command,
       checkExitCode: check.exitCode,
+      ...(check.skipped ? { checkSkipped: true } : {}),
       changedFiles: review.changedFiles,
       impacts: review.impacts,
       ctxDiagnostics: review.ctxDiagnostics,
@@ -2318,6 +2325,22 @@ async function deliveryCtxState(
         })),
       };
     }),
+  };
+}
+
+function skippedCheckResult(command: string): CheckResult {
+  const now = new Date().toISOString();
+  return {
+    command: command.trim(),
+    exitCode: 0,
+    stdout: "Acceptance check skipped by the user.\n",
+    stderr: "",
+    durationMs: 0,
+    startedAt: now,
+    completedAt: now,
+    timedOut: false,
+    ran: true,
+    skipped: true,
   };
 }
 

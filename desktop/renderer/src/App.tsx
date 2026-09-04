@@ -277,6 +277,7 @@ export function App(): ReactElement {
   const [sideChatTransfer, setSideChatTransfer] = useState<SideChatTransfer | null>(null);
   const [deliveryReview, setDeliveryReview] = useState<DeliveryReview | null>(null);
   const [liveDeliveryChecks, setLiveDeliveryChecks] = useState<Record<string, LiveDeliveryCheck>>({});
+  const [deliverySkippingCheck, setDeliverySkippingCheck] = useState(false);
   // App-wide work uses busyAction; task work must not lock another task's chat.
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [taskBusyActions, setTaskBusyActions] = useState<Record<string, string>>({});
@@ -1753,14 +1754,15 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
-  const finishTask = useCallback(async () => {
+  const finishTask = useCallback(async (options?: { skipCheck?: boolean }) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
     const taskId = selectedTask.id;
     const taskTitle = selectedTask.title;
+    setDeliverySkippingCheck(options?.skipCheck === true);
     beginTaskAction(taskId, "finish-task");
     try {
-      await api.acceptDelivery(taskId);
+      await api.acceptDelivery(taskId, options);
       await refreshWorkspace();
     } catch (error) {
       const detail = errorMessage(error);
@@ -1779,6 +1781,7 @@ export function App(): ReactElement {
         }));
       }
     } finally {
+      setDeliverySkippingCheck(false);
       setLiveDeliveryChecks((current) => {
         if (!current[taskId]) return current;
         const next = { ...current };
@@ -2404,6 +2407,7 @@ export function App(): ReactElement {
                 liveDeliveryCheck={liveDeliveryChecks[selectedTask.id] ?? null}
                 busy={selectedTaskBusy}
                 deliveryAccepting={deliveryAccepting}
+                deliverySkippingCheck={deliverySkippingCheck}
                 handoffProgress={handoffTransfer?.taskId === selectedTask.id ? handoffTransfer : null}
                 canResolveDelivery={canResolveDelivery}
                 runtimeInventory={runtime.inspection}
@@ -2443,6 +2447,7 @@ export function App(): ReactElement {
                 onAbandon={() => void abandonTask()}
                 onVerifyImpact={(claimId) => void verifyImpact(claimId)}
                 onFinish={() => void finishTask()}
+                onSkipCheck={() => void finishTask({ skipCheck: true })}
                 onRerunReview={() => void rerunDeliveryReview()}
                 onSendDeliveryFeedback={(message) => void sendDeliveryFeedback(selectedTask.id, message)}
                 onStopDeliveryCheck={() => void stopDeliveryCheck()}

@@ -1300,6 +1300,26 @@ test("acceptance check runs on accept and blocks a failing command", async () =>
   assert.equal((await service.getTask(ready.id)).status, "delivery_review");
 });
 
+test("acceptDelivery can skip the configured check and accept anyway", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Skip check", checkCommand: "exit 7" });
+  await service.runDeliveryReview(task.id);
+
+  const receipt = await service.acceptDelivery(task.id, { skipCheck: true });
+
+  assert.equal(receipt.checkSkipped, true);
+  assert.equal(receipt.checkExitCode, 0);
+  assert.match(receipt.checkCommand, /exit 7/);
+  assert.equal(receipt.finalDecision, "accepted");
+  const stored = await service.getLatestDeliveryReview(task.id);
+  assert.equal(stored?.check.skipped, true);
+  assert.equal(stored?.check.ran, true);
+  assert.equal(stored?.check.exitCode, 0);
+  assert.equal((await service.getTask(task.id)).status, "accepted");
+});
+
 test("delivery review falls back to the project acceptance check when the task has none", async () => {
   const repo = makeRepo();
   const service = makeService();
@@ -1588,6 +1608,25 @@ test("delivery acceptance rejects changes made after the reviewed worktree finge
   writeFileSync(path.join(ready.worktreePath, "late.txt"), "late\n");
 
   await assert.rejects(() => service.acceptDelivery(ready.id), /changed after the last delivery review/i);
+});
+
+test("skipCheck still cannot bypass ctx errors or a dirty fingerprint", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const dirty = await service.createTask({ repoId: preflight.repoId, title: "Late change", checkCommand: "exit 7" });
+  const dirtyReady = await service.confirmCtxInit(dirty.id);
+  await service.runDeliveryReview(dirtyReady.id);
+  writeFileSync(path.join(dirtyReady.worktreePath, "late.txt"), "late\n");
+
+  await assert.rejects(() => service.acceptDelivery(dirtyReady.id, { skipCheck: true }), /changed after the last delivery review/i);
+
+  const badCtx = await service.createTask({ repoId: preflight.repoId, title: "Bad ctx", checkCommand: "exit 7" });
+  const badCtxReady = await service.confirmCtxInit(badCtx.id);
+  fs.mkdirSync(path.join(badCtxReady.worktreePath, ".ctx", "claims"), { recursive: true });
+  writeFileSync(path.join(badCtxReady.worktreePath, ".ctx", "claims", "bad.json"), "{}\n");
+  await service.runDeliveryReview(badCtxReady.id);
+  await assert.rejects(() => service.acceptDelivery(badCtxReady.id, { skipCheck: true }), /ctx error/);
 });
 
 test("delivery review blocks acceptance when ctx graph has diagnostics errors", async () => {
