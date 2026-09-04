@@ -178,12 +178,19 @@ test("worktree, file tree, and terminal stay behind validated IPC without render
   assert.match(ipcSource, /path: parseWorkspaceRelativePath\(input\.path\)/);
   assert.match(ipcSource, /projectService\.resolveWorkspacePath\(parsed\.repoId, parsed\.taskId \?\? null\)/);
   assert.match(ipcSource, /terminalService\.start\(\{/);
-  assert.match(ipcSource, /taskId: parsed\.taskId \?\? null/);
+  assert.doesNotMatch(ipcSource, /taskId: parsed\.taskId \?\? null/);
   assert.match(ipcSource, /terminalService\.write\(parsed\.sessionId, parsed\.data, event\.sender\.id\)/);
+  assert.match(ipcSource, /DESKTOP_IPC\.pasteProjectTerminal/);
+  assert.match(ipcSource, /assertTrustedSender\(event\);\s*assertString\(sessionId, "sessionId"\);\s*terminalService\.paste\(sessionId, event\.sender\.id, clipboard\.readText\(\)\)/);
   assert.match(ipcSource, /terminalService\.resize\(parsed\.sessionId, parsed\.cols, parsed\.rows, event\.sender\.id\)/);
   assert.match(ipcSource, /terminalService\.stop\(sessionId, event\.sender\.id\)/);
   assert.doesNotMatch(ipcSource, /input\.(cwd|command|shell|repoRoot)/);
   assert.match(ipcSource, /channel !== DESKTOP_IPC\.terminalEvent/);
+  assert.doesNotMatch(ipcSource, /clipboard-read/);
+  assert.match(ipcSource, /from "electron"/);
+  assert.match(ipcSource, /clipboard/);
+  assert.match(ipcSource, /clipboard\.readText\(\)/);
+
 });
 
 test("project acceptance check updates stay behind validated IPC", () => {

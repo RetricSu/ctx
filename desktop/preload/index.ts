@@ -172,6 +172,7 @@ const api: DesktopApi = Object.freeze({
   previewProjectFile: (input: PreviewProjectFileInput) => ipcRenderer.invoke(DESKTOP_IPC.previewProjectFile, input),
   startProjectTerminal: (input: StartProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.startProjectTerminal, input),
   writeProjectTerminal: (input: WriteProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.writeProjectTerminal, input),
+  pasteProjectTerminal: (sessionId: string) => ipcRenderer.invoke(DESKTOP_IPC.pasteProjectTerminal, sessionId),
   resizeProjectTerminal: (input: ResizeProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.resizeProjectTerminal, input),
   stopProjectTerminal: (sessionId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopProjectTerminal, sessionId),
   onTerminalEvent: (listener: (event: ProjectTerminalEvent) => void) => {

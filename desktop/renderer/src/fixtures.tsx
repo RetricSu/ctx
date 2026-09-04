@@ -1916,7 +1916,7 @@ const catalog: FixtureSection[] = [
       {
         id: "open",
         title: "Open",
-        note: "PTY panel, drag the top edge",
+        note: "light heading, dark PTY, drag the top edge",
         width: 720,
         frame: "terminal",
         render: () => <TerminalPanelFixture open />,
@@ -1924,7 +1924,7 @@ const catalog: FixtureSection[] = [
       {
         id: "closed",
         title: "Closed",
-        note: "collapsed; session kept",
+        note: "collapsed; same-task session kept",
         width: 720,
         frame: "terminal",
         render: () => <TerminalPanelFixture open={false} />,

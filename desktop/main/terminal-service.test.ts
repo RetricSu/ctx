@@ -27,15 +27,14 @@ test("project terminal runs a command in a real PTY and streams output", async (
   await service.stop(session.sessionId, 1);
 });
 
-test("a second start on the same window, cwd, and task reuses the session", async () => {
+test("a second start on the same window, repo, and cwd reuses the session", async () => {
   const cwd = mkdtempSync(pathJoin());
   const service = new TerminalService(() => undefined, "/bin/sh");
-  const first = await service.start({ webContentsId: 7, repoId: "repo_test", cwd, taskId: "task_a" });
+  const first = await service.start({ webContentsId: 7, repoId: "repo_test", cwd });
   const second = await service.start({
     webContentsId: 7,
     repoId: "repo_test",
     cwd,
-    taskId: "task_a",
     cols: 100,
     rows: 30,
   });
@@ -43,11 +42,11 @@ test("a second start on the same window, cwd, and task reuses the session", asyn
   await service.stopAll();
 });
 
-test("same cwd with a different taskId opens a new session", async () => {
+test("same cwd with a different repoId opens a new session", async () => {
   const cwd = mkdtempSync(pathJoin());
   const service = new TerminalService(() => undefined, "/bin/sh");
-  const first = await service.start({ webContentsId: 7, repoId: "repo_test", cwd, taskId: "task_a" });
-  const second = await service.start({ webContentsId: 7, repoId: "repo_test", cwd, taskId: "task_b" });
+  const first = await service.start({ webContentsId: 7, repoId: "repo_a", cwd });
+  const second = await service.start({ webContentsId: 7, repoId: "repo_b", cwd });
   assert.notEqual(first.sessionId, second.sessionId);
   assert.throws(() => service.write(first.sessionId, "x", 7), /not running/);
   await service.stopAll();
@@ -67,14 +66,29 @@ test("resize updates the PTY window size", async () => {
   await service.stopAll();
 });
 
-test("write, resize, and stop require the owning window", async () => {
+test("write, resize, paste, and stop require the owning window", async () => {
   const cwd = mkdtempSync(pathJoin());
   const service = new TerminalService(() => undefined, "/bin/sh");
   const session = await service.start({ webContentsId: 1, repoId: "repo_test", cwd });
   assert.throws(() => service.write(session.sessionId, "x", 2), /not running/);
   assert.throws(() => service.resize(session.sessionId, 80, 24, 2), /not running/);
+  assert.throws(() => service.paste(session.sessionId, 2, "x"), /not running/);
   await assert.rejects(() => service.stop(session.sessionId, 2), /not running/);
   await service.stop(session.sessionId, 1);
+});
+
+test("paste writes through the owning PTY in 8192-character slices", async () => {
+  const cwd = mkdtempSync(pathJoin());
+  const events: ProjectTerminalEvent[] = [];
+  const service = new TerminalService((_id, event) => events.push(event), "/bin/sh");
+  const session = await service.start({ webContentsId: 4, repoId: "repo_test", cwd });
+  service.paste(session.sessionId, 4, "");
+  service.paste(session.sessionId, 4, "echo paste-ok\n");
+  await waitUntil(() => events.some((event) => event.kind === "data" && event.data.includes("paste-ok")));
+  assert.match(serviceSource, /paste\(sessionId: string, webContentsId: number, data: string\)/);
+  assert.match(serviceSource, /offset \+= MAX_WRITE_CHARS/);
+  assert.doesNotMatch(serviceSource, /session\.taskId/);
+  await service.stopAll();
 });
 
 test("login shells get -il and PTY env drops Electron while filling locale", () => {
