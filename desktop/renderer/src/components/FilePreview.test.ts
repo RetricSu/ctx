@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { ProjectFilePreview } from "../../../shared/ipc.js";
+import { buildFileDiffHunks, diffSides } from "./FilePreview.js";
+
+function preview(partial: Partial<ProjectFilePreview> = {}): ProjectFilePreview {
+  return {
+    repoId: "repo",
+    path: "src/app.ts",
+    name: "app.ts",
+    status: "clean",
+    kind: "text",
+    bytes: 12,
+    truncated: false,
+    content: "one\n",
+    original: null,
+    additions: null,
+    deletions: null,
+    mimeType: null,
+    image: null,
+    ...partial,
+  };
+}
+
+test("clean files have no diff sides", () => {
+  assert.equal(diffSides(preview()), null);
+});
+
+test("modified files produce hunks with add and delete lines", () => {
+  const sides = diffSides(preview({
+    status: "modified",
+    original: "export const n = 1;\n",
+    content: "export const n = 2;\n",
+  }));
+  assert.ok(sides);
+  const hunks = buildFileDiffHunks(sides!.original, sides!.content);
+  assert.ok(hunks.length >= 1);
+  const lines = hunks.flatMap((hunk) => hunk.lines);
+  assert.equal(lines.some((line) => line.type === "del" && line.text.includes("n = 1")), true);
+  assert.equal(lines.some((line) => line.type === "add" && line.text.includes("n = 2")), true);
+});
+
+test("untracked files diff against an empty original", () => {
+  const sides = diffSides(preview({
+    status: "untracked",
+    original: null,
+    content: "new file\n",
+  }));
+  assert.deepEqual(sides, { original: "", content: "new file\n" });
+});
+
+test("binary and image previews skip textual diffs", () => {
+  assert.equal(diffSides(preview({ kind: "binary", status: "modified" })), null);
+  assert.equal(diffSides(preview({ kind: "image", status: "modified", mimeType: "image/png" })), null);
+});

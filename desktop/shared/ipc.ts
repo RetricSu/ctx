@@ -112,6 +112,7 @@ export const DESKTOP_IPC = {
   removeStaleProjectWorktrees: "ctx-desktop:workspace:remove-stale-worktrees",
   listProjectFileTree: "ctx-desktop:workspace:list-file-tree",
   listWorktreeDiffSummary: "ctx-desktop:workspace:list-diff-summary",
+  previewProjectFile: "ctx-desktop:workspace:preview-file",
   startProjectTerminal: "ctx-desktop:workspace:start-terminal",
   writeProjectTerminal: "ctx-desktop:workspace:write-terminal",
   stopProjectTerminal: "ctx-desktop:workspace:stop-terminal",
@@ -384,6 +385,7 @@ export interface DesktopApi {
   removeStaleProjectWorktrees(repoId: string): Promise<ProjectWorktreeSnapshot>;
   listProjectFileTree(input: ListProjectFileTreeInput): Promise<ProjectFileTree>;
   listWorktreeDiffSummary(input: ListProjectFileTreeInput): Promise<WorktreeDiffSummary>;
+  previewProjectFile(input: PreviewProjectFileInput): Promise<ProjectFilePreview>;
   startProjectTerminal(input: StartProjectTerminalInput): Promise<ProjectTerminalSession>;
   writeProjectTerminal(input: WriteProjectTerminalInput): Promise<void>;
   stopProjectTerminal(sessionId: string): Promise<void>;
@@ -1387,6 +1389,12 @@ export interface ListProjectFileTreeInput {
   taskId?: string | null;
 }
 
+export interface PreviewProjectFileInput {
+  repoId: string;
+  taskId?: string | null;
+  path: string;
+}
+
 export type FileTreeStatus = "clean" | "modified" | "added" | "deleted" | "untracked" | "conflict" | "renamed";
 
 export interface FileTreeNode {
@@ -1420,6 +1428,24 @@ export interface WorktreeDiffSummary {
   untracked: number;
   additions: number;
   deletions: number;
+}
+
+export type FilePreviewKind = "text" | "image" | "binary";
+
+export interface ProjectFilePreview {
+  repoId: string;
+  path: string;
+  name: string;
+  status: FileTreeStatus;
+  kind: FilePreviewKind;
+  bytes: number | null;
+  truncated: boolean;
+  content: string | null;
+  original: string | null;
+  additions: number | null;
+  deletions: number | null;
+  mimeType: string | null;
+  image: Uint8Array | null;
 }
 
 export interface StartProjectTerminalInput {

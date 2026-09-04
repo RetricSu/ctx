@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import { ChevronRight, File, Folder, FolderOpen, LoaderCircle, RefreshCw } from "lucide-react";
-import type { FileTreeNode, ProjectFileTree } from "../../../shared/ipc.js";
+import type { FileTreeNode, ProjectFilePreview, ProjectFileTree } from "../../../shared/ipc.js";
+import { FilePreview } from "./FilePreview.js";
 
 interface FileTreeProps {
   repoId: string;
@@ -9,11 +10,21 @@ interface FileTreeProps {
   projectName: string;
 }
 
+interface PreviewState {
+  path: string;
+  name: string;
+  preview: ProjectFilePreview | null;
+  loading: boolean;
+  error: string | null;
+}
+
 export function FileTree(props: FileTreeProps): ReactElement {
   const [tree, setTree] = useState<ProjectFileTree | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const previewRequest = useRef(0);
 
   const reload = async (resetExpanded = false) => {
     const api = window.ctxDesktop;
@@ -36,6 +47,7 @@ export function FileTree(props: FileTreeProps): ReactElement {
 
   useEffect(() => {
     void reload(true);
+    setPreview(null);
   }, [props.repoId, props.taskId]);
 
   const toggle = (path: string) => {
@@ -45,6 +57,32 @@ export function FileTree(props: FileTreeProps): ReactElement {
       else next.add(path);
       return next;
     });
+  };
+
+  const openPreview = async (node: FileTreeNode) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    const request = previewRequest.current + 1;
+    previewRequest.current = request;
+    setPreview({ path: node.path, name: node.name, preview: null, loading: true, error: null });
+    try {
+      const next = await api.previewProjectFile({
+        repoId: props.repoId,
+        ...(props.taskId ? { taskId: props.taskId } : {}),
+        path: node.path,
+      });
+      if (previewRequest.current !== request) return;
+      setPreview({ path: node.path, name: node.name, preview: next, loading: false, error: null });
+    } catch (caught) {
+      if (previewRequest.current !== request) return;
+      setPreview({
+        path: node.path,
+        name: node.name,
+        preview: null,
+        loading: false,
+        error: caught instanceof Error ? caught.message : String(caught),
+      });
+    }
   };
 
   return (
@@ -77,9 +115,30 @@ export function FileTree(props: FileTreeProps): ReactElement {
       {tree?.truncated ? <p className="file-tree-error">Showing the first {tree.stats.files} files.</p> : null}
       <div className="file-tree-body">
         {tree?.entries.map((node) => (
-          <TreeNode key={node.path} node={node} depth={0} expanded={expanded} onToggle={toggle} />
+          <TreeNode
+            key={node.path}
+            node={node}
+            depth={0}
+            expanded={expanded}
+            previewPath={preview?.path ?? null}
+            onToggle={toggle}
+            onPreview={(file) => void openPreview(file)}
+          />
         ))}
       </div>
+      {preview ? (
+        <FilePreview
+          path={preview.path}
+          name={preview.name}
+          preview={preview.preview}
+          loading={preview.loading}
+          error={preview.error}
+          onClose={() => {
+            previewRequest.current += 1;
+            setPreview(null);
+          }}
+        />
+      ) : null}
     </aside>
   );
 }
@@ -88,18 +147,22 @@ function TreeNode(props: {
   node: FileTreeNode;
   depth: number;
   expanded: Set<string>;
+  previewPath: string | null;
   onToggle(path: string): void;
+  onPreview(node: FileTreeNode): void;
 }): ReactElement {
   const directory = props.node.kind === "directory";
   const open = directory && props.expanded.has(props.node.path);
+  const previewing = !directory && props.previewPath === props.node.path;
   return (
     <div className="file-tree-node">
       <button
-        className={`file-tree-row is-${props.node.status}${directory ? " is-directory" : ""}`}
+        className={`file-tree-row is-${props.node.status}${directory ? " is-directory" : ""}${previewing ? " is-previewing" : ""}`}
         type="button"
         style={{ paddingLeft: 8 + props.depth * 12 }}
-        onClick={() => directory && props.onToggle(props.node.path)}
+        onClick={() => (directory ? props.onToggle(props.node.path) : props.onPreview(props.node))}
         title={props.node.path}
+        aria-label={directory ? undefined : `Preview ${props.node.name}`}
       >
         {directory ? <ChevronRight size={13} className={open ? "is-open" : ""} /> : <span className="file-tree-spacer" />}
         {directory ? (open ? <FolderOpen size={14} /> : <Folder size={14} />) : <File size={14} />}
@@ -107,7 +170,15 @@ function TreeNode(props: {
         <DiffCount additions={props.node.additions} deletions={props.node.deletions} />
       </button>
       {open ? props.node.children?.map((child) => (
-        <TreeNode key={child.path} node={child} depth={props.depth + 1} expanded={props.expanded} onToggle={props.onToggle} />
+        <TreeNode
+          key={child.path}
+          node={child}
+          depth={props.depth + 1}
+          expanded={props.expanded}
+          previewPath={props.previewPath}
+          onToggle={props.onToggle}
+          onPreview={props.onPreview}
+        />
       )) : null}
     </div>
   );

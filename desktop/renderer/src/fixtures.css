@@ -351,6 +351,23 @@ body {
   border-right: 0;
 }
 
+.fixture-frame-file-preview {
+  width: 920px;
+  max-width: 100%;
+}
+
+.fixture-frame-file-preview .file-preview-backdrop {
+  position: static;
+  display: block;
+  padding: 0;
+  background: transparent;
+}
+
+.fixture-frame-file-preview .file-preview-dialog {
+  width: 100%;
+  height: 640px;
+}
+
 html.is-shot,
 html.is-shot body,
 html.is-shot #root {

@@ -905,6 +905,7 @@ test("composer context bar shows a worktree diff summary that opens the file tre
 test("titlebar workspace tools manage worktrees, a project terminal, and a file tree overview", () => {
   const worktreeSource = readFileSync(path.join(rendererRoot, "components", "WorktreeManager.tsx"), "utf8");
   const fileTreeSource = readFileSync(path.join(rendererRoot, "components", "FileTree.tsx"), "utf8");
+  const filePreviewSource = readFileSync(path.join(rendererRoot, "components", "FilePreview.tsx"), "utf8");
   const terminalSource = readFileSync(path.join(rendererRoot, "components", "ProjectTerminal.tsx"), "utf8");
   assert.match(appSource, /<WorktreeManager/);
   assert.match(appSource, /<ProjectTerminal/);
@@ -916,7 +917,15 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(worktreeSource, /api\.removeProjectWorktree/);
   assert.match(worktreeSource, /api\.removeStaleProjectWorktrees/);
   assert.match(fileTreeSource, /api\.listProjectFileTree/);
+  assert.match(fileTreeSource, /api\.previewProjectFile/);
+  assert.match(fileTreeSource, /<FilePreview/);
+  assert.match(fileTreeSource, /Preview \$\{props\.node\.name\}/);
   assert.match(fileTreeSource, /diff-add/);
+  assert.match(filePreviewSource, /from "diff"/);
+  assert.match(filePreviewSource, /structuredPatch/);
+  assert.match(filePreviewSource, /role="dialog"/);
+  assert.match(filePreviewSource, /event\.key === "Escape"/);
+  assert.match(filePreviewSource, /Changes/);
   assert.match(terminalSource, /api\.startProjectTerminal/);
   assert.match(terminalSource, /api\.writeProjectTerminal/);
   const toolOrder = [
@@ -929,6 +938,9 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.ok(toolOrder.every((index) => index >= 0), "titlebar tools must all be present");
   assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: agent, context, worktree, terminal, file tree");
   assert.match(appStyles, /\.file-tree-panel/);
+  assert.match(appStyles, /\.file-preview-dialog/);
+  assert.match(appStyles, /\.file-preview-line\.is-add/);
+  assert.match(appStyles, /\.file-tree-row\.is-previewing/);
   assert.match(appStyles, /\.terminal-panel/);
   assert.match(appStyles, /\.workspace-tool/);
 });
