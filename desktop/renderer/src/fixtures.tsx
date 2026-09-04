@@ -125,6 +125,7 @@ function makeFloorTask(id: string, status: TaskStatus, title: string, extra: Par
 
 function FloorPanel(props: {
   tasks: TaskRecord[];
+  runs?: AgentRun[];
   live?: LiveAgentSession[];
   selectedTaskId?: string | null;
   nowMs?: number;
@@ -132,6 +133,7 @@ function FloorPanel(props: {
   return (
     <TaskFloor
       tasks={props.tasks}
+      runs={props.runs ?? []}
       agents={[generalist, reviewer]}
       liveSessions={props.live ?? []}
       selectedTaskId={props.selectedTaskId ?? null}
@@ -139,6 +141,17 @@ function FloorPanel(props: {
       onSelectTask={() => undefined}
     />
   );
+}
+
+function makeFloorRun(taskId: string, durationMs: number, status: AgentRunStatus = "completed"): AgentRun {
+  const inProgress = ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(status);
+  return makeRun(1, status, {
+    id: `run-${taskId}`,
+    taskId,
+    startedAt: new Date(Date.parse(now) - durationMs).toISOString(),
+    completedAt: inProgress ? null : now,
+    updatedAt: now,
+  });
 }
 
 function makeRun(attempt: number, status: AgentRunStatus, overrides: Partial<AgentRun> = {}): AgentRun {
@@ -1059,14 +1072,14 @@ const catalog: FixtureSection[] = [
       {
         id: "empty",
         title: "Empty",
-        note: "no active tasks",
+        note: "no tasks in the project",
         width: 720,
-        render: () => <FloorPanel tasks={[makeFloorTask("done", "accepted", "Shipped last week")]} />,
+        render: () => <FloorPanel tasks={[]} />,
       },
       {
         id: "healthy",
         title: "Healthy",
-        note: "running mass in the middle",
+        note: "live work as quiet green bricks",
         width: 720,
         render: () => (
           <FloorPanel
@@ -1077,6 +1090,13 @@ const catalog: FixtureSection[] = [
               makeFloorTask("run-4", "checking", "Delivery snapshot"),
               makeFloorTask("run-5", "running", "Speech playback gap"),
               makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+            ]}
+            runs={[
+              makeFloorRun("run-1", 48 * 60_000, "running"),
+              makeFloorRun("run-2", 22 * 60_000, "running"),
+              makeFloorRun("run-3", 9 * 60_000, "running"),
+              makeFloorRun("run-4", 16 * 60_000, "checking"),
+              makeFloorRun("run-5", 5 * 60_000, "running"),
             ]}
             live={[
               { taskId: "run-1", runId: "r1", lane: "main" },
@@ -1090,7 +1110,7 @@ const catalog: FixtureSection[] = [
       {
         id: "bottleneck",
         title: "Bottleneck",
-        note: "waiting inventory on top",
+        note: "waiting work sits with the rest",
         width: 720,
         render: () => (
           <FloorPanel
@@ -1107,8 +1127,46 @@ const catalog: FixtureSection[] = [
               makeFloorTask("run-1", "running", "Still implementing"),
               makeFloorTask("q1", "ready_to_run", "Queued follow-up"),
             ]}
+            runs={[
+              makeFloorRun("d1", 74 * 60_000),
+              makeFloorRun("d2", 31 * 60_000),
+              makeFloorRun("u1", 18 * 60_000),
+              makeFloorRun("u2", 41 * 60_000),
+              makeFloorRun("r1", 12 * 60_000),
+              makeFloorRun("run-1", 6 * 60_000, "running"),
+            ]}
             live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
             selectedTaskId="d2"
+          />
+        ),
+      },
+      {
+        id: "durations",
+        title: "含已完成 + 不同时长",
+        note: "accepted and abandoned stay on the wall",
+        width: 720,
+        render: () => (
+          <FloorPanel
+            tasks={[
+              makeFloorTask("done-long", "accepted", "Shipped the sidebar rename"),
+              makeFloorTask("done-short", "accepted", "Docs pass"),
+              makeFloorTask("gone", "abandoned", "Dropped the old runtime probe"),
+              makeFloorTask("run-long", "running", "Still implementing delivery"),
+              makeFloorTask("run-short", "checking", "Snapshot check"),
+              makeFloorTask("wait", "needs_input", "Which default stays?"),
+              makeFloorTask("queued", "ready_to_run", "Queued follow-up"),
+              makeFloorTask("perm", "needs_permission", "Git write in worktree"),
+            ]}
+            runs={[
+              makeFloorRun("done-long", 96 * 60_000),
+              makeFloorRun("done-short", 7 * 60_000),
+              makeFloorRun("gone", 28 * 60_000),
+              makeFloorRun("run-long", 54 * 60_000, "running"),
+              makeFloorRun("run-short", 14 * 60_000, "checking"),
+              makeFloorRun("wait", 21 * 60_000),
+              makeFloorRun("perm", 4 * 60_000),
+            ]}
+            live={[{ taskId: "run-long", runId: "r-long", lane: "main" }]}
           />
         ),
       },
@@ -1123,6 +1181,11 @@ const catalog: FixtureSection[] = [
               `run-${index}`,
               index === 3 ? "checking" : "running",
               `Parallel slice ${index + 1}`,
+            ))}
+            runs={Array.from({ length: 18 }, (_, index) => makeFloorRun(
+              `run-${index}`,
+              (index + 1) * 4 * 60_000,
+              index === 3 ? "checking" : "running",
             ))}
             live={Array.from({ length: 14 }, (_, index) => ({ taskId: `run-${index}`, runId: `r${index}`, lane: "main" as const }))}
           />
@@ -1141,6 +1204,11 @@ const catalog: FixtureSection[] = [
                 makeFloorTask("run-1", "running", "Wire the composer queue"),
                 makeFloorTask("run-2", "running", "Fix worktree recovery"),
                 makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+              ]}
+              runs={[
+                makeFloorRun("d1", 42 * 60_000),
+                makeFloorRun("run-1", 19 * 60_000, "running"),
+                makeFloorRun("run-2", 8 * 60_000, "running"),
               ]}
               live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
             />

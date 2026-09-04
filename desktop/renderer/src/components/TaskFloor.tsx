@@ -1,14 +1,14 @@
 import { useMemo } from "react";
 import type { CSSProperties, ReactElement } from "react";
-import type { AgentDefinition, AgentSquad, LiveAgentSession, TaskRecord } from "../../../shared/ipc.js";
+import type { AgentDefinition, AgentRun, AgentSquad, LiveAgentSession, TaskRecord } from "../../../shared/ipc.js";
 import {
-  brickDwellCopy,
+  brickAriaDetail,
   buildTaskFloor,
-  floorStatusLabel,
 } from "../task-floor.js";
 
 interface TaskFloorProps {
   tasks: readonly TaskRecord[];
+  runs: readonly AgentRun[];
   agents: readonly AgentDefinition[];
   squads?: readonly AgentSquad[];
   liveSessions: readonly LiveAgentSession[];
@@ -48,51 +48,40 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
     () => new Set(props.liveSessions.map((session) => session.taskId)),
     [props.liveSessions],
   );
-  const bands = useMemo(
-    () => buildTaskFloor(props.tasks, liveTaskIds, props.nowMs),
-    [liveTaskIds, props.nowMs, props.tasks],
+  const bricks = useMemo(
+    () => buildTaskFloor(props.tasks, props.runs, liveTaskIds, props.nowMs),
+    [liveTaskIds, props.nowMs, props.runs, props.tasks],
   );
 
-  if (bands.length === 0) {
+  if (props.tasks.length === 0) {
     return (
       <div className="task-floor is-empty">
-        <p>No active tasks in this project</p>
+        <p>No tasks in this project</p>
       </div>
     );
   }
 
   return (
     <div className="task-floor">
-      {bands.map((band) => (
-        <section key={band.id} className={`floor-band floor-band-${band.id}`}>
-          <header className="floor-band-header">
-            <strong>{band.label}</strong>
-            <span>{band.bricks.length}</span>
-          </header>
-          <div className="floor-band-bricks">
-            {band.bricks.map((brick) => {
-              const owner = brickOwnerName(brick.task, props.agents, squads);
-              const status = floorStatusLabel(brick.task.status);
-              const dwell = brickDwellCopy(brick, props.nowMs);
-              const label = `${brick.task.title}, ${owner}, ${status}, ${dwell}`;
-              return (
-                <button
-                  key={brick.task.id}
-                  type="button"
-                  className={`floor-brick${props.selectedTaskId === brick.task.id ? " is-current" : ""}`}
-                  style={{
-                    "--floor-heat": String(brick.heat),
-                    "--floor-owner": brickOwnerColor(brick.task, props.agents, squads),
-                  } as CSSProperties}
-                  title={label}
-                  aria-label={label}
-                  onClick={() => props.onSelectTask(brick.task)}
-                />
-              );
-            })}
-          </div>
-        </section>
-      ))}
+      {bricks.map((brick) => {
+        const owner = brickOwnerName(brick.task, props.agents, squads);
+        const detail = brickAriaDetail(brick);
+        const label = `${brick.task.title}, ${owner}, ${detail}`;
+        return (
+          <button
+            key={brick.task.id}
+            type="button"
+            className={`floor-brick is-${brick.tone}${props.selectedTaskId === brick.task.id ? " is-current" : ""}`}
+            style={{
+              "--floor-width": `${brick.widthPx}px`,
+              "--floor-owner": brickOwnerColor(brick.task, props.agents, squads),
+            } as CSSProperties}
+            title={label}
+            aria-label={label}
+            onClick={() => props.onSelectTask(brick.task)}
+          />
+        );
+      })}
     </div>
   );
 }
