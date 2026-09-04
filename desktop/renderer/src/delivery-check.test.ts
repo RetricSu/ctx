@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CheckResult, DeliveryReview } from "../../shared/ipc.js";
+import { CHECK_FEEDBACK_LOG_CHARS } from "../../shared/check-log.js";
 import {
   acceptanceFailureNotice,
   deliveryCheckFailed,
@@ -40,6 +41,21 @@ test("deliveryCheckFeedback names the command and asks the agent to retry", () =
   assert.match(feedback, /exited with code 1/);
   assert.match(feedback, /boom/);
   assert.match(feedback, /ask me to retry the check/);
+  assert.doesNotMatch(feedback, /read_check_log/);
+});
+
+test("deliveryCheckFeedback sends a tail and points at read_check_log when output is long", () => {
+  const feedback = deliveryCheckFeedback({
+    ...failedCheck,
+    stdout: `${"noise\n".repeat(2_000)}FAIL_AT_END`,
+    stderr: "",
+    logBytes: 80_000,
+    logLines: 2_001,
+  }, ["Check command exited 1."]);
+  assert.match(feedback, /FAIL_AT_END/);
+  assert.match(feedback, /read_check_log/);
+  assert.match(feedback, /2001 lines, 80000 bytes/);
+  assert.ok(feedback.length < CHECK_FEEDBACK_LOG_CHARS + 1_200);
 });
 
 test("acceptanceFailureNotice names the task and strips the delivery prefix", () => {

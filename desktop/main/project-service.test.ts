@@ -11,7 +11,7 @@ import type { CandidateDraft, DeliveryCheckEvent } from "../shared/ipc.js";
 import { discoverHighSignalSources, readInventorySourceContents } from "./candidates.js";
 import { ProjectService, type ProjectServiceOptions } from "./project-service.js";
 import { runtimeProcessEnvironment } from "./runtime-binary.js";
-import { DesktopStateStore } from "./desktop-state-store.js";
+import { DesktopStateStore, reviewCheckLogPath } from "./desktop-state-store.js";
 import { AgentService } from "./agent-service.js";
 
 test("persists task conversation and outbox across service restarts", async () => {
@@ -1278,6 +1278,36 @@ test("delivery review falls back to the project acceptance check when the task h
   assert.equal(review.check.ran, false);
   assert.equal(review.canAccept, true);
   await assert.rejects(() => service.acceptDelivery(task.id), /exited 9/);
+});
+
+test("acceptance check keeps a tailed sidecar log that readCheckLog can page", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
+  const service = makeService(stateRoot);
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Long check log",
+    checkCommand: "node -e 'process.stdout.write(\"A\".repeat(50000)+\"\\nERROR_AT_END\\n\"); process.exit(1)'",
+  });
+
+  await service.runDeliveryReview(task.id);
+  await assert.rejects(() => service.acceptDelivery(task.id), /exited/);
+  const review = await service.getLatestDeliveryReview(task.id);
+  assert.match(review?.check.stdout ?? "", /ERROR_AT_END/);
+  assert.match(review?.check.stdout ?? "", /truncated/);
+  assert.doesNotMatch(review?.check.stdout ?? "", /^A{100}/);
+  assert.ok((review?.check.logBytes ?? 0) > 50_000);
+  assert.equal(review?.check.logLines, 2);
+
+  const logPath = reviewCheckLogPath(stateRoot, task.id);
+  assert.match(readFileSync(logPath, "utf8"), /ERROR_AT_END/);
+  assert.match(readFileSync(logPath, "utf8"), /^A{100}/);
+
+  const page = await service.readCheckLog(task.id, { startLine: 2, lineCount: 1 });
+  assert.match(page, /lines 2-2 of 2/);
+  assert.match(page, /ERROR_AT_END/);
+  assert.doesNotMatch(page, /^A{100}/m);
 });
 
 test("acceptance check uses the saved timeout, streams output, and exposes task worktree variables", async () => {

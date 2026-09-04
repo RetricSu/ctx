@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
-import { ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, taskTitleNeedsRename } from "./agent-tool-commands.js";
+import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
+import { ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, taskTitleNeedsRename } from "./agent-tool-commands.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -53,6 +54,15 @@ test("selectTools hides show_image from side chats and candidate mode", () => {
   assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
 
+test("selectTools hides read_check_log from side chats, members, and candidate mode", () => {
+  const tool = readCheckLogTool(async () => "ok");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), READ_CHECK_LOG_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
+  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
+});
+
 test("selectTools hides create_agent from side chats and candidate mode", () => {
   const tool = createAgentTool(async (input) => input.name);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_AGENT_NAME);
@@ -77,6 +87,21 @@ test("selectTools hides create_task from side chats and candidate mode", () => {
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
   assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
+});
+
+test("parseReadCheckLogInput defaults and rejects unsafe windows", () => {
+  assert.deepEqual(parseReadCheckLogInput({}), { startLine: 1, lineCount: CHECK_LOG_READ_DEFAULT_LINES });
+  assert.deepEqual(parseReadCheckLogInput({ startLine: 40, lineCount: 20 }), { startLine: 40, lineCount: 20 });
+  assert.throws(() => parseReadCheckLogInput({ startLine: 0 }), /startLine must be >= 1/);
+  assert.throws(() => parseReadCheckLogInput({ lineCount: CHECK_LOG_READ_MAX_LINES + 1 }), /lineCount must be <=/);
+  assert.throws(() => parseReadCheckLogInput({ startLine: 1.5 }), /startLine must be an integer/);
+  assert.throws(() => parseReadCheckLogInput({ lineCount: "10" }), /lineCount must be an integer/);
+});
+
+test("run-service registers read_check_log on main-lane sessions", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /readCheckLogTool/);
+  assert.match(source, /executeReadCheckLog/);
 });
 
 test("parseShowImageInput requires a path and normalizes the caption", () => {
