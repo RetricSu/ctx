@@ -441,45 +441,42 @@ function WorktreeDiffBadge(props: {
 }): ReactElement | null {
   if (!props.summary) return null;
   const summary = props.summary;
-  const clean = summary.changed === 0 && summary.untracked === 0;
+  if (summary.changed === 0 && summary.untracked === 0) return null;
   const label = worktreeDiffLabel(summary);
-  const inner = clean ? (
-    <>Clean</>
-  ) : (
+  const hasLineDiff = summary.additions > 0 || summary.deletions > 0;
+  const inner = (
     <>
       {summary.additions > 0 ? <em className="diff-add">+{summary.additions}</em> : null}
       {summary.deletions > 0 ? <em className="diff-del">-{summary.deletions}</em> : null}
-      {summary.changed > 0 && summary.additions === 0 && summary.deletions === 0
+      {summary.changed > 0 && !hasLineDiff
         ? <span>{summary.changed} {summary.changed === 1 ? "file" : "files"}</span>
         : null}
       {summary.untracked > 0 ? (
         <>
-          {summary.changed > 0 || summary.additions > 0 || summary.deletions > 0
+          {summary.changed > 0 || hasLineDiff
             ? <span className="composer-diff-sep" aria-hidden="true">·</span>
             : null}
-          <span className="composer-diff-untracked">{summary.untracked} untracked</span>
+          <span className="composer-diff-untracked">{summary.untracked}</span>
         </>
       ) : null}
     </>
   );
-  const className = `composer-diff${clean ? " is-clean" : ""}`;
   if (props.onOpen) {
     return (
-      <button className={className} type="button" aria-label={label} title={label} onClick={props.onOpen}>
+      <button className="composer-diff" type="button" aria-label={label} title={label} onClick={props.onOpen}>
         {inner}
       </button>
     );
   }
-  return <span className={className} aria-label={label} title={label}>{inner}</span>;
+  return <span className="composer-diff" aria-label={label} title={label}>{inner}</span>;
 }
 
 function worktreeDiffLabel(summary: WorktreeDiffSummary): string {
-  if (summary.changed === 0 && summary.untracked === 0) return "Working tree is clean";
   const parts: string[] = [];
   if (summary.changed > 0) parts.push(`${summary.changed} changed file${summary.changed === 1 ? "" : "s"}`);
   if (summary.additions > 0) parts.push(`+${summary.additions}`);
   if (summary.deletions > 0) parts.push(`−${summary.deletions}`);
-  if (summary.untracked > 0) parts.push(`${summary.untracked} untracked`);
+  if (summary.untracked > 0) parts.push(`${summary.untracked} untracked file${summary.untracked === 1 ? "" : "s"}`);
   return `${parts.join(", ")}. Open file tree`;
 }
 

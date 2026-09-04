@@ -858,8 +858,8 @@ test("composer context bar shows a worktree diff summary that opens the file tre
   const diffHookSource = readFileSync(path.join(rendererRoot, "hooks", "useWorktreeDiffSummary.ts"), "utf8");
   assert.match(composerSource, /WorktreeDiffBadge/);
   assert.match(composerSource, /useWorktreeDiffSummary/);
-  assert.match(composerSource, /Working tree is clean/);
-  assert.match(composerSource, /untracked/);
+  assert.match(composerSource, /untracked file/);
+  assert.doesNotMatch(composerSource, />Clean</);
   assert.match(diffHookSource, /api\.listWorktreeDiffSummary/);
   assert.match(appSource, /repoId=\{activeProject\?\.repoId \?\? null\}/);
   assert.match(appSource, /onOpenFileTree=\{\(\) => setFileTreeOpen\(true\)\}/);

@@ -3355,13 +3355,6 @@ button.composer-diff {
   cursor: pointer;
 }
 
-.composer-diff.is-clean {
-  color: var(--text-muted);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-}
-
 .composer-diff-sep {
   color: var(--text-faint);
 }
@@ -3376,10 +3369,6 @@ button.composer-diff {
 
 .composer-diff:hover:not(:disabled) .composer-diff-untracked {
   color: var(--warning);
-}
-
-.composer-diff:hover:not(:disabled).is-clean {
-  color: var(--text-secondary);
 }
 
 .composer-queued {

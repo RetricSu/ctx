@@ -1157,14 +1157,6 @@ const catalog: FixtureSection[] = [
         render: () => <ComposerPanel />,
       },
       {
-        id: "diff-clean",
-        title: "Clean worktree",
-        note: "status bar right: committed clean",
-        width: 520,
-        frame: "composer",
-        render: () => <ComposerPanel diffSummary={diffSummaryClean} />,
-      },
-      {
         id: "diff-dirty",
         title: "Dirty worktree",
         note: "+ / − counts",
@@ -1175,7 +1167,7 @@ const catalog: FixtureSection[] = [
       {
         id: "diff-untracked",
         title: "Untracked files",
-        note: "leftover untracked after a run",
+        note: "yellow count, hover explains",
         width: 520,
         frame: "composer",
         render: () => <ComposerPanel diffSummary={diffSummaryUntracked} />,
