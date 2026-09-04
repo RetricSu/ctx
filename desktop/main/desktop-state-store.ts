@@ -657,7 +657,8 @@ function isTaskDiffLedger(value: unknown): value is TaskDiffLedger {
     && isNonNegativeInt(value.changed)
     && isNonNegativeInt(value.untracked)
     && isNonNegativeInt(value.additions)
-    && isNonNegativeInt(value.deletions);
+    && isNonNegativeInt(value.deletions)
+    && (value.dirty === undefined || typeof value.dirty === "boolean");
 }
 
 function isRuntimeTarget(value: unknown): value is RuntimeTarget {

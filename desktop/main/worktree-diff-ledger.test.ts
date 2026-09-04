@@ -19,6 +19,7 @@ test("task diff summary stays after commit and freezes when the worktree is gone
   const dirty = await service.listWorktreeDiffSummary(preflight.repoId, task.id);
   assert.equal(dirty.frozen, false);
   assert.equal(dirty.changed, 1);
+  assert.equal(dirty.dirty, true);
   assert.ok(dirty.additions > 0);
 
   git(task.worktreePath, "add", "README.md");
@@ -26,6 +27,7 @@ test("task diff summary stays after commit and freezes when the worktree is gone
   const committed = await service.listWorktreeDiffSummary(preflight.repoId, task.id);
   assert.equal(committed.frozen, false);
   assert.equal(committed.changed, 1);
+  assert.equal(committed.dirty, false);
   assert.equal(committed.additions, dirty.additions);
   assert.equal(committed.untracked, 0);
 

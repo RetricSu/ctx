@@ -127,6 +127,7 @@ test("diff summary counts tracked edits separately from untracked files", async 
   const summary = await inspectWorktreeDiffSummary({ repoId: "repo_test", cwd: repo });
   assert.equal(summary.changed, 1);
   assert.equal(summary.untracked, 1);
+  assert.equal(summary.dirty, true);
   assert.ok(summary.additions > 0);
   assert.equal(summary.deletions, 0);
 });
@@ -138,6 +139,7 @@ test("diff summary is clean when the worktree matches HEAD", async () => {
   assert.equal(summary.untracked, 0);
   assert.equal(summary.additions, 0);
   assert.equal(summary.deletions, 0);
+  assert.equal(summary.dirty, false);
 });
 
 test("diff summary against baseHead still counts committed task edits", async () => {
@@ -151,10 +153,12 @@ test("diff summary against baseHead still counts committed task edits", async ()
   const vsHead = await inspectWorktreeDiffSummary({ repoId: "repo_test", cwd: repo });
   assert.equal(vsHead.changed, 0);
   assert.equal(vsHead.untracked, 0);
+  assert.equal(vsHead.dirty, false);
   const vsBase = await inspectWorktreeDiffSummary({ repoId: "repo_test", cwd: repo, baseHead });
   assert.equal(vsBase.changed, 2);
   assert.equal(vsBase.untracked, 0);
   assert.ok(vsBase.additions > 0);
+  assert.equal(vsBase.dirty, false);
 });
 
 test("file tree reports nested files and diff counts", async () => {

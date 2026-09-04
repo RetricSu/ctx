@@ -3383,6 +3383,18 @@ button.composer-diff {
   color: var(--warning);
 }
 
+.composer-diff-committed {
+  display: inline-flex;
+  align-items: center;
+  color: var(--success);
+}
+
+.composer-diff-dirty {
+  display: inline-flex;
+  align-items: center;
+  color: var(--warning);
+}
+
 .composer-diff:hover:not(:disabled) {
   color: var(--text-primary);
 }

@@ -558,6 +558,7 @@ const diffSummaryClean: WorktreeDiffSummary = {
   untracked: 0,
   additions: 0,
   deletions: 0,
+  dirty: false,
 };
 
 const diffSummaryDirty: WorktreeDiffSummary = {
@@ -565,11 +566,21 @@ const diffSummaryDirty: WorktreeDiffSummary = {
   changed: 3,
   additions: 42,
   deletions: 8,
+  dirty: true,
+};
+
+const diffSummaryCommitted: WorktreeDiffSummary = {
+  ...diffSummaryClean,
+  changed: 3,
+  additions: 42,
+  deletions: 8,
+  dirty: false,
 };
 
 const diffSummaryUntracked: WorktreeDiffSummary = {
   ...diffSummaryClean,
   untracked: 2,
+  dirty: true,
 };
 
 const diffSummaryMixed: WorktreeDiffSummary = {
@@ -578,6 +589,7 @@ const diffSummaryMixed: WorktreeDiffSummary = {
   untracked: 2,
   additions: 24,
   deletions: 6,
+  dirty: true,
 };
 
 const diffSummaryFrozen: WorktreeDiffSummary = {
@@ -586,6 +598,7 @@ const diffSummaryFrozen: WorktreeDiffSummary = {
   capturedAt: "2026-08-23T12:00:00.000Z",
   baseHead: "6259768",
   tipHead: "a1b2c3d",
+  dirty: false,
 };
 
 const queuedFollowupLong: QueuedFollowupPreview = {
@@ -1616,6 +1629,14 @@ const catalog: FixtureSection[] = [
             }]}
           />
         ),
+      },
+      {
+        id: "diff-committed",
+        title: "Committed worktree",
+        note: "green node, all changes committed",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel diffSummary={diffSummaryCommitted} />,
       },
       {
         id: "diff-dirty",
