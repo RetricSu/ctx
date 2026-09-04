@@ -87,6 +87,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const defaultSideAgent = availableAgents.find((agent) => agent.id !== props.task.ownerAgentId) ?? availableAgents[0] ?? null;
   const [actionAgentId, setActionAgentId] = useState(defaultSideAgent?.id ?? "");
   const [actionForm, setActionForm] = useState<null | "side" | "handoff">(null);
+  const [handoffConfirming, setHandoffConfirming] = useState(false);
   const [sideChatMessage, setSideChatMessage] = useState("");
   const [actionNote, setActionNote] = useState("");
   const [actionRuntimeTarget, setActionRuntimeTarget] = useState<RuntimeTarget>(() => props.task.runtimeTarget ?? {
@@ -110,6 +111,9 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   useEffect(() => {
     if (!mainInactive) setActionForm(null);
   }, [mainInactive]);
+  useEffect(() => {
+    if (actionForm !== "handoff") setHandoffConfirming(false);
+  }, [actionForm]);
   useEffect(() => {
     if (panelRef.current && panelRef.current.open !== props.open) panelRef.current.open = props.open;
   }, [props.open]);
@@ -136,9 +140,16 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           setActionForm(null);
           return;
         }
+        // Hand off starts a new task and hands over ownership, so it needs an
+        // explicit confirm so a stray click on "Open new chat" can't misfire.
+        if (!handoffConfirming) {
+          setHandoffConfirming(true);
+          return;
+        }
         props.onCreateHandoffTask(actionAgent.id, actionNote.trim(), actionRuntimeTarget);
         setActionNote("");
         setActionForm(null);
+        setHandoffConfirming(false);
       }}
     >
       <div className="agent-action-config-grid">
@@ -202,8 +213,16 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         type="submit"
         disabled={props.busy || !mainInactive || sideChatActive || actionCatalog.state !== "ready" || (actionForm === "side" && !sideChatMessage.trim())}
       >
-        {actionForm === "side" ? "Start side chat" : "Open new chat"}
+        {actionForm === "side" ? "Start side chat" : handoffConfirming ? `Hand off to ${actionAgent.name}?` : "Open new chat"}
       </button>
+      {actionForm === "handoff" && handoffConfirming ? (
+        <div className="agent-action-confirm" role="alert">
+          <p><strong>Start a new task for {actionAgent.name}?</strong> This hands off ownership and keeps the current task open. Click “Hand off to {actionAgent.name}?” again to confirm, or go back.</p>
+          <div className="agent-action-confirm-actions">
+            <button className="button-quiet" type="button" onClick={() => setHandoffConfirming(false)}>Go back</button>
+          </div>
+        </div>
+      ) : null}
     </form>
   ) : null;
 

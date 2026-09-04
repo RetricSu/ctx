@@ -2327,6 +2327,33 @@ button.project-row {
   justify-self: end;
 }
 
+.agent-action-confirm {
+  display: grid;
+  gap: 10px;
+  margin-top: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+}
+
+.agent-action-confirm > p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.agent-action-confirm > p strong {
+  color: var(--text-primary);
+}
+
+.agent-action-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .agent-control-chip {
   display: inline-flex;
   width: fit-content;
