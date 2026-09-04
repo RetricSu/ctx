@@ -546,7 +546,7 @@ test("suppresses user message part echoes so injected prompts never render as as
     { type: "message.updated", data: { info: { id: "msg_user", role: "user", sessionID: "s1" } } },
     {
       type: "message.part.updated",
-      data: { part: { type: "text", messageID: "msg_user", sessionID: "s1", text: "You are implementing one ctx Desktop task." } },
+      data: { part: { type: "text", messageID: "msg_user", sessionID: "s1", text: "You are working on one ctx Desktop task." } },
     },
     {
       type: "message.part.updated",

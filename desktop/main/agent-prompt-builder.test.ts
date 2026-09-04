@@ -38,6 +38,8 @@ test("AgentPromptBuilder deterministically separates Agent identity from reposit
   assert.match(first.system, /do not switch checkouts/);
   assert.match(first.prompt, /product\.boundary/);
   assert.match(first.prompt, /Required output contract/);
+  assert.match(first.prompt, /Complete this task within the Agent contract above/);
+  assert.doesNotMatch(first.prompt, /implementation task/);
   assert.match(first.prompt, /rename_task/);
   assert.doesNotMatch(first.prompt, /pending candidate/i);
 

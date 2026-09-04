@@ -643,7 +643,7 @@ export class TaskRunService {
     const result = await this.executeAgentRun(
       run,
       prepared,
-      "Complete this implementation task within the Agent contract above.",
+      "Complete this task within the Agent contract above.",
       null,
       null,
       null,
