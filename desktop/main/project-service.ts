@@ -38,6 +38,7 @@ import {
   type SourceInventory,
   isInboxProject,
   type SourceInventoryItem,
+  type ProjectFilePreview,
   type ProjectFileTree,
   type ProjectWorktreeSnapshot,
   type WorktreeDiffSummary,
@@ -69,6 +70,7 @@ import { assertSquadRunnable, snapshotSquad } from "./agent-service.js";
 import { isRosterOwner, type RosterOwner, type SquadSnapshot } from "../shared/ipc.js";
 import {
   bulkRemovableWorktrees,
+  inspectProjectFilePreview,
   inspectProjectFileTree,
   inspectProjectWorktrees,
   inspectWorktreeDiffSummary,
@@ -1359,6 +1361,15 @@ export class ProjectService {
     return inspectWorktreeDiffSummary({
       repoId,
       cwd: workspace.cwd,
+    });
+  }
+
+  async previewProjectFile(repoId: string, taskId: string | null, relativePath: string): Promise<ProjectFilePreview> {
+    const workspace = await this.resolveWorkspacePath(repoId, taskId);
+    return inspectProjectFilePreview({
+      repoId,
+      cwd: workspace.cwd,
+      path: relativePath,
     });
   }
 

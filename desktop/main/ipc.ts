@@ -43,10 +43,12 @@ import {
   type VerifyImpactedClaimInput,
   type VerifyProjectClaimInput,
   type ListProjectFileTreeInput,
+  type PreviewProjectFileInput,
   type RemoveProjectWorktreeInput,
   type StartProjectTerminalInput,
   type WriteProjectTerminalInput,
 } from "../shared/ipc.js";
+import { parseWorkspaceRelativePath } from "./workspace-view.js";
 import { ProjectService } from "./project-service.js";
 import { AgentService } from "./agent-service.js";
 import { TaskRunService } from "./run-service.js";
@@ -633,6 +635,12 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertListProjectFileTreeInput(input);
     return projectService.listWorktreeDiffSummary(parsed.repoId, parsed.taskId ?? null);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.previewProjectFile, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertPreviewProjectFileInput(input);
+    return projectService.previewProjectFile(parsed.repoId, parsed.taskId ?? null, parsed.path);
   });
 
   ipcMain.handle(DESKTOP_IPC.startProjectTerminal, async (event, input: unknown) => {
@@ -1337,6 +1345,21 @@ function assertListProjectFileTreeInput(value: unknown): ListProjectFileTreeInpu
   assertString(input.repoId, "repoId");
   const taskId = assertOptionalTaskId(input.taskId);
   return { repoId: input.repoId, ...(taskId ? { taskId } : {}) };
+}
+
+function assertPreviewProjectFileInput(value: unknown): PreviewProjectFileInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("File preview input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  assertString(input.path, "path");
+  const taskId = assertOptionalTaskId(input.taskId);
+  return {
+    repoId: input.repoId,
+    path: parseWorkspaceRelativePath(input.path),
+    ...(taskId ? { taskId } : {}),
+  };
 }
 
 function assertStartProjectTerminalInput(value: unknown): StartProjectTerminalInput {

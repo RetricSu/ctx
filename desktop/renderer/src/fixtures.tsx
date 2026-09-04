@@ -17,6 +17,7 @@ import type {
   RosterOwner,
   RuntimeInventory,
   RuntimeTarget,
+  ProjectFilePreview,
   SavedProject,
   TaskRecord,
   TaskRunEvent,
@@ -30,6 +31,7 @@ import type { ComposerImageAttachment, QueuedFollowupPreview } from "./component
 import { HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
+import { FilePreview } from "./components/FilePreview.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
@@ -786,6 +788,45 @@ function AgentDockFixture(props: {
   );
 }
 
+function makeFilePreview(overrides: Partial<ProjectFilePreview> = {}): ProjectFilePreview {
+  return {
+    repoId: "repo-fixture",
+    path: "src/app.ts",
+    name: "app.ts",
+    status: "clean",
+    kind: "text",
+    bytes: 84,
+    truncated: false,
+    content: "export function greet(name: string): string {\n  return `Hello, ${name}`;\n}\n",
+    original: null,
+    additions: null,
+    deletions: null,
+    mimeType: null,
+    image: null,
+    ...overrides,
+  };
+}
+
+function FilePreviewFixture(props: {
+  preview?: ProjectFilePreview | null;
+  path?: string;
+  name?: string;
+  loading?: boolean;
+  error?: string | null;
+}): ReactElement {
+  const preview = props.preview === undefined ? makeFilePreview() : props.preview;
+  return (
+    <FilePreview
+      path={props.path ?? preview?.path ?? "src/app.ts"}
+      name={props.name ?? preview?.name ?? "app.ts"}
+      preview={preview}
+      loading={props.loading === true}
+      error={props.error ?? null}
+      onClose={noop}
+    />
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Catalog. One section per component, one fixture per state.
 // Deep link: #section/id   Chrome-less capture: ?shot=section/id
@@ -796,7 +837,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
-  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview";
   render(): ReactElement;
 }
 
@@ -1382,6 +1423,61 @@ const catalog: FixtureSection[] = [
             />
           </div>
         ),
+      },
+    ],
+  },
+  {
+    id: "file-preview",
+    title: "File preview",
+    component: "FilePreview",
+    files: ["FilePreview.tsx", "FileTree.tsx"],
+    fixtures: [
+      {
+        id: "clean",
+        title: "Clean file",
+        note: "line numbers, no diff",
+        frame: "file-preview",
+        render: () => <FilePreviewFixture />,
+      },
+      {
+        id: "changes",
+        title: "With changes",
+        note: "unified diff from jsdiff",
+        frame: "file-preview",
+        render: () => (
+          <FilePreviewFixture
+            preview={makeFilePreview({
+              status: "modified",
+              additions: 2,
+              deletions: 1,
+              original: "export function greet(name: string): string {\n  return `Hello, ${name}`;\n}\n",
+              content: "export function greet(name: string): string {\n  const greeting = `Hello, ${name}`;\n  return greeting;\n}\n",
+            })}
+          />
+        ),
+      },
+      {
+        id: "binary",
+        title: "Binary file",
+        note: "can't preview",
+        frame: "file-preview",
+        render: () => (
+          <FilePreviewFixture
+            preview={makeFilePreview({
+              path: "assets/icon.bin",
+              name: "icon.bin",
+              kind: "binary",
+              content: null,
+              bytes: 12_288,
+            })}
+          />
+        ),
+      },
+      {
+        id: "loading",
+        title: "Loading",
+        frame: "file-preview",
+        render: () => <FilePreviewFixture preview={null} loading />,
       },
     ],
   },

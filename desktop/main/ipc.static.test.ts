@@ -173,6 +173,8 @@ test("worktree, file tree, and terminal stay behind validated IPC without render
   assert.match(ipcSource, /worktreePath must be an absolute path/);
   assert.match(ipcSource, /return projectService\.listProjectFileTree\(parsed\.repoId, parsed\.taskId \?\? null\)/);
   assert.match(ipcSource, /return projectService\.listWorktreeDiffSummary\(parsed\.repoId, parsed\.taskId \?\? null\)/);
+  assert.match(ipcSource, /return projectService\.previewProjectFile\(parsed\.repoId, parsed\.taskId \?\? null, parsed\.path\)/);
+  assert.match(ipcSource, /path: parseWorkspaceRelativePath\(input\.path\)/);
   assert.match(ipcSource, /projectService\.resolveWorkspacePath\(parsed\.repoId, parsed\.taskId \?\? null\)/);
   assert.match(ipcSource, /terminalService\.start\(\{/);
   assert.match(ipcSource, /terminalService\.write\(parsed\.sessionId, parsed\.data\)/);

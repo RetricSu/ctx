@@ -6,10 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  inspectProjectFilePreview,
   inspectProjectFileTree,
   inspectProjectWorktrees,
   inspectWorktreeDiffSummary,
   parseStatusZ,
+  parseWorkspaceRelativePath,
   parseWorktreePorcelain,
   removeInspectedWorktree,
 } from "./workspace-view.js";
@@ -155,6 +157,46 @@ test("file tree reports nested files and diff counts", async () => {
   assert.equal(readme?.status, "modified");
   assert.equal(src?.kind, "directory");
   assert.equal(src?.children?.some((child) => child.name === "new.ts" && child.status === "untracked"), true);
+});
+
+test("workspace relative paths reject traversal and skipped segments", () => {
+  assert.equal(parseWorkspaceRelativePath("src/app.ts"), "src/app.ts");
+  assert.throws(() => parseWorkspaceRelativePath("../secret"), /outside the workspace/);
+  assert.throws(() => parseWorkspaceRelativePath("/etc/passwd"), /relative to the workspace/);
+  assert.throws(() => parseWorkspaceRelativePath("node_modules/left-pad/index.js"), /outside the workspace/);
+});
+
+test("file preview returns text, original, and a diff for modified files", async () => {
+  const repo = makeRepo();
+  writeFileSync(path.join(repo, "README.md"), "# repo\nchanged\n");
+  const preview = await inspectProjectFilePreview({ repoId: "repo_test", cwd: repo, path: "README.md" });
+  assert.equal(preview.kind, "text");
+  assert.equal(preview.status, "modified");
+  assert.equal(preview.original, "# repo\n");
+  assert.equal(preview.content, "# repo\nchanged\n");
+  assert.ok((preview.additions ?? 0) > 0);
+});
+
+test("file preview treats untracked files as added content", async () => {
+  const repo = makeRepo();
+  writeFileSync(path.join(repo, "notes.txt"), "hello\n");
+  const preview = await inspectProjectFilePreview({ repoId: "repo_test", cwd: repo, path: "notes.txt" });
+  assert.equal(preview.status, "untracked");
+  assert.equal(preview.content, "hello\n");
+  assert.equal(preview.original, null);
+});
+
+test("file preview refuses directories and missing files", async () => {
+  const repo = makeRepo();
+  mkdirSync(path.join(repo, "src"), { recursive: true });
+  await assert.rejects(
+    () => inspectProjectFilePreview({ repoId: "repo_test", cwd: repo, path: "src" }),
+    /directory/i,
+  );
+  await assert.rejects(
+    () => inspectProjectFilePreview({ repoId: "repo_test", cwd: repo, path: "missing.ts" }),
+    /not found/i,
+  );
 });
 
 function makeRepo(): string {

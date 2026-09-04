@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { realpath, stat } from "node:fs/promises";
+import { open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type {
   FileTreeNode,
   FileTreeStatus,
+  ProjectFilePreview,
   ProjectFileTree,
   ProjectWorktree,
   ProjectWorktreeKind,
@@ -17,7 +18,19 @@ import type {
 const execFileAsync = promisify(execFile);
 const MAX_WORKTREES = 50;
 const MAX_TREE_FILES = 4_000;
+const MAX_TEXT_PREVIEW_BYTES = 512_000;
+const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
 const SKIP_SEGMENTS = new Set([".git", "node_modules"]);
+const IMAGE_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  bmp: "image/bmp",
+  ico: "image/x-icon",
+  avif: "image/avif",
+};
 
 interface RawGitWorktree {
   path: string;
@@ -195,6 +208,113 @@ export async function inspectWorktreeDiffSummary(options: {
     untracked,
     additions,
     deletions,
+  };
+}
+
+export function parseWorkspaceRelativePath(value: string): string {
+  const posix = value.replaceAll("\\", "/").trim();
+  if (!posix) throw new Error("path must be a non-empty string.");
+  if (posix.length > 1_024) throw new Error("path is too long.");
+  if (posix.includes("\0")) throw new Error("path is invalid.");
+  if (posix.startsWith("/") || /^[A-Za-z]:/.test(posix)) {
+    throw new Error("path must be relative to the workspace.");
+  }
+  const parts = posix.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === ".." || SKIP_SEGMENTS.has(part))) {
+    throw new Error("path is outside the workspace.");
+  }
+  return parts.join("/");
+}
+
+export async function inspectProjectFilePreview(options: {
+  repoId: string;
+  cwd: string;
+  path: string;
+}): Promise<ProjectFilePreview> {
+  const relative = parseWorkspaceRelativePath(options.path);
+  const cwd = await normalizePath(options.cwd);
+  const absolute = path.resolve(cwd, ...relative.split("/"));
+  if (!isInsideDir(cwd, absolute)) throw new Error("path is outside the workspace.");
+  const realTarget = await realpath(absolute).catch(() => null);
+  if (realTarget && !isInsideDir(cwd, realTarget)) throw new Error("path is outside the workspace.");
+  const diskPath = realTarget ?? absolute;
+  const entry = await stat(diskPath).catch(() => null);
+  if (entry?.isDirectory()) throw new Error("That path is a directory.");
+
+  const name = relative.split("/").at(-1) ?? relative;
+  const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--", relative]).catch(() => ""));
+  const statusEntry = statusMap.get(relative);
+  const inHead = await gitSucceeds(cwd, ["cat-file", "-e", `HEAD:${relative}`]);
+  if (!entry?.isFile() && !inHead) throw new Error("File not found.");
+  const status: FileTreeStatus = statusEntry
+    ? statusFromXY(statusEntry.xy)
+    : entry?.isFile() ? "clean" : "deleted";
+
+  const imageMime = IMAGE_MIME[fileExtension(name)] ?? null;
+  const maxBytes = imageMime ? MAX_IMAGE_PREVIEW_BYTES : MAX_TEXT_PREVIEW_BYTES;
+  const current = entry?.isFile() ? await readFilePrefix(diskPath, maxBytes) : null;
+  const originalRead = status !== "clean" && inHead ? await gitShowBytes(cwd, relative, maxBytes) : null;
+  const bytes = entry?.isFile() ? entry.size : await gitBlobSize(cwd, relative);
+  const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", "HEAD", "--", relative]).catch(() => ""));
+  const diffCounts = numstat.get(relative);
+
+  const base = {
+    repoId: options.repoId,
+    path: relative,
+    name,
+    status,
+    bytes,
+    mimeType: imageMime,
+    image: null as Uint8Array | null,
+  };
+
+  if (imageMime) {
+    const truncated = Boolean(current?.truncated || originalRead?.truncated);
+    const imageBuffer = current && !current.truncated
+      ? current.buffer
+      : !current && originalRead && !originalRead.truncated
+        ? originalRead.buffer
+        : null;
+    return {
+      ...base,
+      kind: "image",
+      truncated,
+      content: null,
+      original: null,
+      additions: diffCounts?.additions ?? null,
+      deletions: diffCounts?.deletions ?? null,
+      image: imageBuffer ? new Uint8Array(imageBuffer) : null,
+    };
+  }
+
+  const currentBinary = current ? isBinaryBuffer(current.buffer) : false;
+  const originalBinary = originalRead ? isBinaryBuffer(originalRead.buffer) : false;
+  if (currentBinary || (!current && originalBinary)) {
+    return {
+      ...base,
+      kind: "binary",
+      truncated: Boolean(current?.truncated || originalRead?.truncated),
+      content: null,
+      original: null,
+      additions: diffCounts?.additions ?? null,
+      deletions: diffCounts?.deletions ?? null,
+      mimeType: null,
+    };
+  }
+
+  const content = current ? decodeText(current.buffer) : null;
+  const original = originalRead ? decodeText(originalRead.buffer) : null;
+  const additions = diffCounts?.additions ?? inferredLineDelta(status, original, content, "add");
+  const deletions = diffCounts?.deletions ?? inferredLineDelta(status, original, content, "del");
+  return {
+    ...base,
+    kind: "text",
+    truncated: Boolean(current?.truncated || originalRead?.truncated),
+    content,
+    original,
+    additions,
+    deletions,
+    mimeType: null,
   };
 }
 
@@ -569,6 +689,93 @@ async function git(cwd: string, args: string[]): Promise<string> {
     const err = error as { stderr?: string; message?: string };
     throw new Error((err.stderr ?? err.message ?? "git command failed").trim());
   }
+}
+
+function isInsideDir(root: string, target: string): boolean {
+  const resolvedRoot = path.resolve(root);
+  const resolvedTarget = path.resolve(target);
+  const prefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
+  return resolvedTarget === resolvedRoot || resolvedTarget.startsWith(prefix);
+}
+
+function fileExtension(name: string): string {
+  const base = name.startsWith(".") ? name.slice(1) : name;
+  const dot = base.lastIndexOf(".");
+  return dot === -1 ? "" : base.slice(dot + 1).toLowerCase();
+}
+
+function isBinaryBuffer(buffer: Buffer): boolean {
+  return buffer.subarray(0, Math.min(buffer.length, 8_000)).includes(0);
+}
+
+function decodeText(buffer: Buffer): string {
+  let text = buffer.toString("utf8");
+  if (text.startsWith("\uFEFF")) text = text.slice(1);
+  return text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+}
+
+function lineCount(text: string): number {
+  if (!text) return 0;
+  return text.endsWith("\n") ? text.slice(0, -1).split("\n").length : text.split("\n").length;
+}
+
+function inferredLineDelta(
+  status: FileTreeStatus,
+  original: string | null,
+  content: string | null,
+  side: "add" | "del",
+): number | null {
+  if (status === "untracked" || status === "added") {
+    return side === "add" ? lineCount(content ?? "") : 0;
+  }
+  if (status === "deleted") {
+    return side === "del" ? lineCount(original ?? "") : 0;
+  }
+  return null;
+}
+
+async function readFilePrefix(absolute: string, maxBytes: number): Promise<{ buffer: Buffer; truncated: boolean } | null> {
+  const entry = await stat(absolute).catch(() => null);
+  if (!entry?.isFile()) return null;
+  const handle = await open(absolute, "r");
+  try {
+    const length = Math.min(entry.size, maxBytes);
+    const buffer = Buffer.alloc(length);
+    if (length > 0) await handle.read(buffer, 0, length, 0);
+    return { buffer, truncated: entry.size > maxBytes };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function gitShowBytes(
+  cwd: string,
+  relative: string,
+  maxBytes: number,
+): Promise<{ buffer: Buffer; truncated: boolean } | null> {
+  try {
+    const buffer = await gitBytes(cwd, ["show", `HEAD:${relative}`], maxBytes + 65_536);
+    return buffer.length > maxBytes
+      ? { buffer: buffer.subarray(0, maxBytes), truncated: true }
+      : { buffer, truncated: false };
+  } catch {
+    return null;
+  }
+}
+
+async function gitBlobSize(cwd: string, relative: string): Promise<number | null> {
+  const output = await git(cwd, ["cat-file", "-s", `HEAD:${relative}`]).catch(() => "");
+  const size = Number(output.trim());
+  return Number.isFinite(size) ? size : null;
+}
+
+function gitBytes(cwd: string, args: string[], maxBuffer: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    execFile("git", args, { cwd, encoding: "buffer", maxBuffer, timeout: 8_000 }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(stdout);
+    });
+  });
 }
 
 async function gitSucceeds(cwd: string, args: string[]): Promise<boolean> {
