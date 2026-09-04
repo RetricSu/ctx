@@ -1034,6 +1034,27 @@ test("TaskRunService surfaces a runtime retrying signal as a reconnect status wi
   await runService.stopTask(task.id);
 });
 
+test("TaskRunService clears a reconnect notice when recovery ends in idle", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Reconnect then idle", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const runEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "retrying", sessionId: "session-run", attempt: 1, message: "Provider is reconnecting." });
+  await waitForCondition(() => runEvents.some((event) => event.kind === "status" && /Provider connection lost/.test(event.message)));
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => runEvents.some((event) => event.kind === "status" && event.message === "Provider connection restored."));
+
+  assert.equal(runEvents.some((event) => event.kind === "status" && event.message === "Provider connection restored."), true);
+  await runService.stopTask(task.id);
+});
+
 test("TaskRunService stop aborts an in-flight delivery review check", async () => {
   const task = fakeTask("checking-task", "ready_to_run");
   const projectService = new AbortableProjectService(task);

@@ -3167,6 +3167,12 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   const lastSwitchNoticeId = [...props.timeline].reverse().find((item) => (
     item.kind === "run" && item.event.kind === "status" && isCompletedRuntimeSwitchStatus(item.event.message)
   ))?.id ?? null;
+  // A restored event supersedes the earlier live notice. Keep only the latest
+  // reconnect state visible so a successful recovery cannot leave an old
+  // spinner stranded above the rest of the conversation.
+  const lastReconnectNoticeId = [...props.timeline].reverse().find((item) => (
+    item.kind === "run" && item.event.kind === "status" && isReconnectStatus(item.event.message)
+  ))?.id ?? null;
   const timings = buildMessageTimings(props.timeline, props.agentRuns, props.task);
   let textBuffer = "";
   let textKey = "";
@@ -3265,6 +3271,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       flushText();
       flushTools();
       if (isReconnectStatus(event.message)) {
+        if (item.id !== lastReconnectNoticeId) continue;
         rendered.push(
           <ReconnectNotice
             key={item.id}
