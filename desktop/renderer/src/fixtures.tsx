@@ -602,6 +602,8 @@ function ComposerPanel(props: {
   fileAttachments?: Array<{ id: string; name: string; text: string }>;
   imageAttachments?: ComposerImageAttachment[];
   value?: string;
+  placeholder?: string;
+  canStop?: boolean;
   agents?: AgentDefinition[];
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
@@ -622,9 +624,9 @@ function ComposerPanel(props: {
           ? { diffSummary: props.diffSummary, onOpenFileTree: noop }
           : {})}
         value={props.value ?? ""}
-        placeholder="Ask for a change or send a follow-up"
+        placeholder={props.placeholder ?? "Ask for a change or send a follow-up"}
         busy={false}
-        canStop={true}
+        canStop={props.canStop ?? true}
         accessMode="full"
         agents={props.agents ?? [generalist]}
         agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
@@ -1076,6 +1078,26 @@ const catalog: FixtureSection[] = [
             ))}
             live={Array.from({ length: 14 }, (_, index) => ({ taskId: `run-${index}`, runId: `r${index}`, lane: "main" as const }))}
           />
+        ),
+      },
+      {
+        id: "dispatch",
+        title: "Dispatch",
+        note: "new-task composer at the bottom",
+        width: 720,
+        render: () => (
+          <div className="floor-dispatch">
+            <FloorPanel
+              tasks={[
+                makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+                makeFloorTask("run-1", "running", "Wire the composer queue"),
+                makeFloorTask("run-2", "running", "Fix worktree recovery"),
+                makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+              ]}
+              live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
+            />
+            <ComposerPanel placeholder="Do anything" canStop={false} />
+          </div>
         ),
       },
     ],
