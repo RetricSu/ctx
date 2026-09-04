@@ -248,7 +248,7 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
     if (item.kind === "local") {
       flushText();
       flushTools();
-      rendered.push(<ThreadMessage role="user" key={item.id}><p>{item.text}</p></ThreadMessage>);
+      rendered.push(<ThreadMessage role="user" key={item.id}><MarkdownMessage text={item.text} /></ThreadMessage>);
       continue;
     }
     const event = item.event;
@@ -271,7 +271,7 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
     if (event.kind === "followup" && event.status !== "cancelled") {
       rendered.push(
         <ThreadMessage role="user" key={item.id}>
-          {event.message ? <p>{event.message}</p> : null}
+          {event.message ? <MarkdownMessage text={event.message} /> : null}
           {event.status === "queued" ? <small className="side-chat-queued">Queued</small> : null}
         </ThreadMessage>,
       );

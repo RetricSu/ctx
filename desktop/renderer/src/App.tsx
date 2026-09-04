@@ -3041,7 +3041,7 @@ const TaskThread = memo(function TaskThread(props: {
         <div className="user-message-group">
           {initialAttachments.length > 0 ? <MessageAttachmentList attachments={initialAttachments} /> : null}
           <ThreadMessage role="user">
-            <p>{initialMessage}</p>
+            <MarkdownMessage text={initialMessage} />
           </ThreadMessage>
         </div>
       ) : null}
@@ -3327,7 +3327,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           {item.text ? (
             <>
               <ThreadMessage role="user">
-                <p>{item.text}</p>
+                <MarkdownMessage text={item.text} />
               </ThreadMessage>
               {renderSideSource(item.text)}
             </>
@@ -3425,7 +3425,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         <div className="user-message-group" data-run-id={event.runId || undefined} key={item.id}>
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
           <ThreadMessage role="user">
-            {event.message ? <p>{event.message}</p> : null}
+            {event.message ? <MarkdownMessage text={event.message} /> : null}
           </ThreadMessage>
           <FollowupDelivered />
           {renderSideSource(event.message)}

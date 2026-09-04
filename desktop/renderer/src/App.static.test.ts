@@ -523,8 +523,8 @@ test("composer plus attaches files and the card accepts file drops", () => {
 });
 
 test("message and composer image thumbnails open the shared accessible preview", () => {
-  assert.match(appSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>[\s\S]{0,80}<p>\{initialMessage\}<\/p>/);
-  assert.match(appSource, /<MessageAttachmentList attachments=\{event\.attachments\} \/>[\s\S]{0,80}\{event\.message \? <p>/);
+  assert.match(appSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>[\s\S]{0,80}<MarkdownMessage text=\{initialMessage\} \/>/);
+  assert.match(appSource, /<MessageAttachmentList attachments=\{event\.attachments\} \/>[\s\S]{0,80}\{event\.message \? <MarkdownMessage/);
   assert.match(appSource, /api\.readImageAttachment|window\.ctxDesktop\.readImageAttachment/);
   assert.match(composerSource, /className="composer-attachment-preview"/);
   assert.match(imagePreviewSource, /dialogRef\.current/);

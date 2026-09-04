@@ -4454,6 +4454,22 @@ button.composer-diff {
   color: #2f3032;
 }
 
+.thread-message.role-user .markdown-body {
+  max-width: none;
+}
+
+.thread-message.role-user .markdown-body pre {
+  background: rgba(31, 33, 35, 0.055);
+}
+
+.thread-message.role-user .markdown-body code {
+  background: rgba(31, 33, 35, 0.08);
+}
+
+.thread-message.role-user .markdown-body pre code {
+  background: none;
+}
+
 .user-message-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
