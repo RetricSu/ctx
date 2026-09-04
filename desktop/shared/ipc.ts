@@ -725,6 +725,8 @@ export interface TaskDiffLedger {
   untracked: number;
   additions: number;
   deletions: number;
+  /** True when the worktree held uncommitted changes at capture; false when the diff was already committed. */
+  dirty?: boolean;
 }
 
 export function applyTaskStatus(
@@ -1494,6 +1496,8 @@ export interface WorktreeDiffSummary {
   untracked: number;
   additions: number;
   deletions: number;
+  /** True when the worktree holds uncommitted changes (a dirty diff); false means the shown diff is already committed. */
+  dirty: boolean;
   frozen?: boolean;
   capturedAt?: string | null;
   baseHead?: string | null;

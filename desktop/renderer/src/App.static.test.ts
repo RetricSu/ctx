@@ -986,12 +986,18 @@ test("composer context bar shows a worktree diff summary that opens the file tre
   assert.doesNotMatch(composerSource, />Clean</);
   assert.match(composerSource, /summary\.frozen/);
   assert.match(composerSource, /Recorded task changes/);
+  assert.match(composerSource, /summary\.dirty/);
+  assert.match(composerSource, /composer-diff-committed/);
+  assert.match(composerSource, /composer-diff-dirty/);
+  assert.match(composerSource, /uncommitted changes/);
   assert.match(diffHookSource, /api\.listWorktreeDiffSummary/);
   assert.doesNotMatch(diffHookSource, /setInterval|POLL_MS|setTimeout/);
   assert.match(appSource, /repoId=\{activeProject\?\.repoId \?\? null\}/);
   assert.match(appSource, /onOpenFileTree=\{\(\) => setFileTreeOpen\(true\)\}/);
   assert.match(appStyles, /\.composer-diff/);
   assert.match(appStyles, /composer-diff-untracked/);
+  assert.match(appStyles, /\.composer-diff-committed/);
+  assert.match(appStyles, /\.composer-diff-dirty/);
 });
 
 test("titlebar workspace tools manage worktrees, a project terminal, and a file tree overview", () => {

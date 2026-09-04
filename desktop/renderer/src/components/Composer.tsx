@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
   AgentSquad,
@@ -486,6 +486,9 @@ function WorktreeDiffBadge(props: {
   const hasLineDiff = summary.additions > 0 || summary.deletions > 0;
   const inner = (
     <>
+      {summary.dirty
+        ? <Circle size={12} fill="currentColor" strokeWidth={2} className="composer-diff-dirty" aria-hidden="true" />
+        : <GitCommitHorizontal size={13} strokeWidth={2} className="composer-diff-committed" aria-hidden="true" />}
       {summary.additions > 0 ? <em className="diff-add">+{summary.additions}</em> : null}
       {summary.deletions > 0 ? <em className="diff-del">-{summary.deletions}</em> : null}
       {summary.changed > 0 && !hasLineDiff
@@ -513,6 +516,8 @@ function WorktreeDiffBadge(props: {
 
 function worktreeDiffLabel(summary: WorktreeDiffSummary): string {
   const parts: string[] = [];
+  if (summary.dirty) parts.push("uncommitted changes");
+  else parts.push("committed");
   if (summary.changed > 0) parts.push(`${summary.changed} changed file${summary.changed === 1 ? "" : "s"}`);
   if (summary.additions > 0) parts.push(`+${summary.additions}`);
   if (summary.deletions > 0) parts.push(`−${summary.deletions}`);

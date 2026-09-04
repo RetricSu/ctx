@@ -192,8 +192,10 @@ export async function inspectWorktreeDiffSummary(options: {
   const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", baseline, "--"]).catch(() => ""));
   let changed = 0;
   let untracked = 0;
+  let dirty = false;
   for (const [filePath, status] of statusMap) {
     if (hasSkippedSegment(filePath)) continue;
+    dirty = true;
     if (statusFromXY(status.xy) === "untracked") untracked += 1;
     else if (!againstBase) changed += 1;
   }
@@ -214,6 +216,7 @@ export async function inspectWorktreeDiffSummary(options: {
     untracked,
     additions,
     deletions,
+    dirty,
   };
 }
 

@@ -1392,6 +1392,7 @@ export class ProjectService {
         untracked: 0,
         additions: 0,
         deletions: 0,
+        dirty: false,
         frozen: true,
         capturedAt: null,
         baseHead: task.baseHead,
@@ -1410,6 +1411,7 @@ export class ProjectService {
       untracked: captured.untracked,
       additions: captured.additions,
       deletions: captured.deletions,
+      dirty: captured.dirty ?? false,
       frozen: false,
       capturedAt: captured.capturedAt,
       baseHead: captured.baseHead,
@@ -1436,6 +1438,7 @@ export class ProjectService {
       untracked: live.untracked,
       additions: live.additions,
       deletions: live.deletions,
+      dirty: live.dirty,
     };
   }
 
@@ -1993,7 +1996,8 @@ function taskDiffLedgerPayloadEqual(left: TaskDiffLedger | null | undefined, rig
     && left.changed === right.changed
     && left.untracked === right.untracked
     && left.additions === right.additions
-    && left.deletions === right.deletions;
+    && left.deletions === right.deletions
+    && (left.dirty ?? false) === (right.dirty ?? false);
 }
 
 function worktreeDiffSummaryFromLedger(task: TaskRecord, ledger: TaskDiffLedger): WorktreeDiffSummary {
@@ -2004,6 +2008,7 @@ function worktreeDiffSummaryFromLedger(task: TaskRecord, ledger: TaskDiffLedger)
     untracked: ledger.untracked,
     additions: ledger.additions,
     deletions: ledger.deletions,
+    dirty: ledger.dirty ?? false,
     frozen: true,
     capturedAt: ledger.capturedAt,
     baseHead: ledger.baseHead,
