@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
-import type {
-  AgentRun,
-  HandoffArtifact,
-  HandoffProgressPhase,
-  SquadAssignment,
-  TaskRecord,
-  WorkflowEvent,
+import {
+  applyTaskStatus,
+  type AgentRun,
+  type HandoffArtifact,
+  type HandoffProgressPhase,
+  type SquadAssignment,
+  type TaskRecord,
+  type WorkflowEvent,
 } from "../shared/ipc.js";
 import type { PreparedAgentRun } from "./agent-service.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
@@ -225,7 +226,7 @@ export class WorkflowService {
       for (const task of Object.values(state.tasks)) {
         if (task.status === "accepted" || task.status === "abandoned") continue;
         const relevant = agentRuns.some((run) => run.taskId === task.id);
-        if (relevant) state.tasks[task.id] = { ...task, status: "needs_attention", issue: "App restarted during an Agent Run. Inspect before retrying.", updatedAt: now };
+        if (relevant) state.tasks[task.id] = applyTaskStatus(task, "needs_attention", now, "App restarted during an Agent Run. Inspect before retrying.");
       }
       this.reconcileAssignmentRecords(state, now, null, "stopped", "App restarted while this Agent Run was active. Inspect evidence and retry as a new attempt.");
       return { agentRuns };

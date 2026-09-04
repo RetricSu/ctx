@@ -420,6 +420,27 @@ export type TaskStatus =
   | "delivery_review"
   | "accepted"
   | "abandoned";
+export type TaskFloorBand = "delivery" | "unblock" | "repair" | "running" | "queued";
+
+export function taskFloorBand(status: TaskStatus): TaskFloorBand | null {
+  switch (status) {
+    case "delivery_review":
+      return "delivery";
+    case "needs_permission":
+    case "needs_input":
+      return "unblock";
+    case "needs_attention":
+    case "context_review":
+      return "repair";
+    case "running":
+    case "checking":
+      return "running";
+    case "ready_to_run":
+      return "queued";
+    default:
+      return null;
+  }
+}
 export type CtxInitState = "not_needed" | "pending" | "initialized";
 export type TaskAccessMode = "ask" | "auto" | "full";
 export type TaskPlacement = "isolated" | "primary";
@@ -678,6 +699,8 @@ export interface TaskRecord {
   placement?: TaskPlacement;
   createdAt: string;
   updatedAt: string;
+  /** When the task last entered its current floor band. Legacy tasks fall back to updatedAt. */
+  statusChangedAt?: string;
   issue: string | null;
   conversation?: TaskConversationState | null;
   conversationOutbox?: TaskConversationOutboxMessage[];
@@ -696,6 +719,22 @@ export interface TaskDiffLedger {
   untracked: number;
   additions: number;
   deletions: number;
+}
+
+export function applyTaskStatus(
+  task: TaskRecord,
+  status: TaskStatus,
+  now: string,
+  issue: string | null = null,
+): TaskRecord {
+  const sameBand = taskFloorBand(task.status) === taskFloorBand(status);
+  return {
+    ...task,
+    status,
+    issue,
+    updatedAt: now,
+    statusChangedAt: sameBand ? (task.statusChangedAt ?? now) : now,
+  };
 }
 
 export function taskOccupiesPrimaryCheckout(task: {

@@ -88,6 +88,15 @@ export function ThreadMessage(props: {
   );
 }
 
+export function FollowupDelivered(): ReactElement {
+  return (
+    <span className="followup-status">
+      <Check size={12} aria-hidden="true" />
+      <span className="sr-only">Delivered</span>
+    </span>
+  );
+}
+
 /**
  * Runtime analysis instructions are useful as a progress signal, but the raw
  * prompt is much harder to scan than the actual work plan. Keep the details

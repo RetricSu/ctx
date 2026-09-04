@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
-import { Check, MessagesSquare } from "lucide-react";
+import { MessagesSquare } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -14,6 +14,7 @@ import type {
   CheckResult,
   DeliveryReview,
   HandoffProgressPhase,
+  LiveAgentSession,
   RosterOwner,
   RuntimeInventory,
   RuntimeTarget,
@@ -28,7 +29,7 @@ import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
-import { HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
+import { FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { FilePreview } from "./components/FilePreview.js";
@@ -36,6 +37,7 @@ import { Sidebar } from "./components/Sidebar.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
+import { TaskFloor } from "./components/TaskFloor.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
 
 // ---------------------------------------------------------------------------
@@ -107,6 +109,34 @@ function makeTask(status: TaskStatus): TaskRecord {
     updatedAt: now,
     issue: null,
   };
+}
+
+function makeFloorTask(id: string, status: TaskStatus, title: string, extra: Partial<TaskRecord> = {}): TaskRecord {
+  return {
+    ...makeTask(status),
+    id,
+    title,
+    statusChangedAt: now,
+    ...extra,
+  };
+}
+
+function FloorPanel(props: {
+  tasks: TaskRecord[];
+  live?: LiveAgentSession[];
+  selectedTaskId?: string | null;
+  nowMs?: number;
+}): ReactElement {
+  return (
+    <TaskFloor
+      tasks={props.tasks}
+      agents={[generalist, reviewer]}
+      liveSessions={props.live ?? []}
+      selectedTaskId={props.selectedTaskId ?? null}
+      nowMs={props.nowMs ?? Date.parse(now)}
+      onSelectTask={() => undefined}
+    />
+  );
 }
 
 function makeRun(attempt: number, status: AgentRunStatus, overrides: Partial<AgentRun> = {}): AgentRun {
@@ -441,10 +471,8 @@ function SideChatSourceFixture(): ReactElement {
             "Treat this as advisory context and incorporate it where appropriate.",
           ].join("\n")}
         </p>
-        <small className="followup-status status-sent">
-          <Check size={12} />Delivered to the Agent
-        </small>
       </ThreadMessage>
+      <FollowupDelivered />
       <button type="button" className="side-chat-source" title="Open the side chat with Reviewer">
         <MessagesSquare size={11} />
         From Reviewer
@@ -870,6 +898,86 @@ const catalog: FixtureSection[] = [
     ],
   },
   {
+    id: "floor",
+    title: "Task floor",
+    component: "TaskFloor",
+    files: ["TaskFloor.tsx"],
+    fixtures: [
+      {
+        id: "empty",
+        title: "Empty",
+        note: "no active tasks",
+        width: 720,
+        render: () => <FloorPanel tasks={[makeFloorTask("done", "accepted", "Shipped last week")]} />,
+      },
+      {
+        id: "healthy",
+        title: "Healthy",
+        note: "running mass in the middle",
+        width: 720,
+        render: () => (
+          <FloorPanel
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+              makeFloorTask("run-2", "running", "Fix worktree recovery"),
+              makeFloorTask("run-3", "running", "Squad assignment cards"),
+              makeFloorTask("run-4", "checking", "Delivery snapshot"),
+              makeFloorTask("run-5", "running", "Speech playback gap"),
+              makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+            ]}
+            live={[
+              { taskId: "run-1", runId: "r1", lane: "main" },
+              { taskId: "run-2", runId: "r2", lane: "main" },
+              { taskId: "run-3", runId: "r3", lane: "member" },
+              { taskId: "run-5", runId: "r5", lane: "main" },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "bottleneck",
+        title: "Bottleneck",
+        note: "waiting inventory on top",
+        width: 720,
+        render: () => (
+          <FloorPanel
+            tasks={[
+              makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+              makeFloorTask("d2", "delivery_review", "Ship the floor toggle", {
+                statusChangedAt: "2026-09-02T09:30:00.000Z",
+              }),
+              makeFloorTask("u1", "needs_permission", "Git write in worktree"),
+              makeFloorTask("u2", "needs_input", "Which runtime stays default?", {
+                statusChangedAt: "2026-09-02T09:20:00.000Z",
+              }),
+              makeFloorTask("r1", "needs_attention", "Leader archived mid-run"),
+              makeFloorTask("run-1", "running", "Still implementing"),
+              makeFloorTask("q1", "ready_to_run", "Queued follow-up"),
+            ]}
+            live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
+            selectedTaskId="d2"
+          />
+        ),
+      },
+      {
+        id: "thick",
+        title: "Thick running band",
+        note: "row wraps into a mosaic",
+        width: 420,
+        render: () => (
+          <FloorPanel
+            tasks={Array.from({ length: 18 }, (_, index) => makeFloorTask(
+              `run-${index}`,
+              index === 3 ? "checking" : "running",
+              `Parallel slice ${index + 1}`,
+            ))}
+            live={Array.from({ length: 14 }, (_, index) => ({ taskId: `run-${index}`, runId: `r${index}`, lane: "main" as const }))}
+          />
+        ),
+      },
+    ],
+  },
+  {
     id: "delivery",
     title: "Delivery panel",
     component: "AgentControlPanel",
@@ -1098,6 +1206,20 @@ const catalog: FixtureSection[] = [
     component: "TaskThread",
     files: ["App.tsx", "Conversation.tsx"],
     fixtures: [
+      {
+        id: "delivered-check",
+        title: "Delivered check",
+        note: "small tick under the user bubble",
+        width: 420,
+        render: () => (
+          <section className="thread" aria-label="Delivered check">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>好，开始实现</p></ThreadMessage>
+              <FollowupDelivered />
+            </div>
+          </section>
+        ),
+      },
       {
         id: "side-source",
         title: "Forwarded side chat",
@@ -1426,7 +1548,7 @@ const catalog: FixtureSection[] = [
       {
         id: "owner-menu",
         title: "Owner menu",
-        note: "long roster scrolls inside the picker",
+        note: "filter a long roster inside the picker",
         width: 560,
         frame: "composer",
         render: () => (

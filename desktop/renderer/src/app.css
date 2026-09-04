@@ -3844,6 +3844,12 @@ button.composer-diff {
 .agent-picker.is-disabled { opacity: .72; pointer-events: none; }
 .agent-picker-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
 .agent-picker-menu { position: absolute; z-index: 42; bottom: calc(100% + 10px); left: -24px; width: min(360px, calc(100vw - 64px)); overflow: hidden; border: 1px solid #d9d9d9; border-radius: 16px; padding: 10px; background: #fff; box-shadow: var(--shadow-popover); }
+.agent-picker-search { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; border-radius: 11px; padding: 0 10px; background: var(--surface-subtle); color: var(--text-muted); }
+.agent-picker-search svg { flex: 0 0 auto; }
+.agent-picker-search input { width: 100%; min-width: 0; height: 32px; border: 0; padding: 0; background: transparent; color: var(--text-primary); font-size: 13px; outline: 0; }
+.agent-picker-search input[type="search"] { -webkit-appearance: none; appearance: none; }
+.agent-picker-search input::placeholder { color: var(--text-muted); }
+.agent-picker-empty { margin: 0; padding: 18px 10px; color: var(--text-muted); font-size: 12px; text-align: center; }
 .agent-picker-menu-scroller { display: grid; align-content: start; max-height: min(340px, calc(100vh - 180px)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .agent-picker-menu button { display: grid; grid-template-columns: 28px minmax(0,1fr) 18px; align-items: center; gap: 9px; width: 100%; border: 0; border-radius: 11px; padding: 8px; background: transparent; text-align: left; cursor: pointer; }
 .agent-picker-menu button:hover,
@@ -4440,24 +4446,29 @@ button.composer-diff {
   color: #2f3032;
 }
 
-.thread-message.role-user .followup-status {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  margin-top: 6px;
-  color: #7c7e81;
-  font-size: 10px;
-}
-
-.thread-message.role-user .followup-status svg {
-  color: var(--success);
-}
-
-
 .user-message-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+}
+
+.user-message-group > .thread-message {
+  width: 100%;
+  min-width: 0;
+}
+
+.user-message-group > .followup-status {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  margin: -2px 3px 0 0;
+  color: var(--success);
+  line-height: 0;
+}
+
+.user-message-group > .followup-status svg {
+  display: block;
+  stroke-width: 2.4;
 }
 
 .message-attachments {
@@ -7072,6 +7083,80 @@ button.composer-diff {
     padding-left: 0;
   }
 }
+
+.task-floor {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-height: 100%;
+  padding: 28px 32px 48px;
+  background: var(--surface-main);
+}
+
+.task-floor.is-empty {
+  align-items: center;
+  justify-content: center;
+  min-height: 280px;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.task-floor.is-empty p {
+  margin: 0;
+}
+
+.floor-band-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.floor-band-header strong {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 620;
+}
+
+.floor-band-header span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.floor-band-bricks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.floor-brick {
+  width: 34px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-left: 2px solid var(--floor-owner, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--floor-ink) calc(var(--floor-heat) * 100%), #ececed);
+  box-shadow: inset 0 0 0 1px rgba(32, 33, 36, 0.06);
+  cursor: pointer;
+}
+
+.floor-brick:hover,
+.floor-brick:focus-visible {
+  outline: 1px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+.floor-brick.is-current {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+.floor-band-delivery { --floor-ink: #d46a24; }
+.floor-band-unblock { --floor-ink: #e0943f; }
+.floor-band-repair { --floor-ink: #c45c38; }
+.floor-band-running { --floor-ink: #2a8f6f; }
+.floor-band-queued { --floor-ink: #b4b5b7; }
 
 @media (prefers-reduced-motion: reduce) {
   *,

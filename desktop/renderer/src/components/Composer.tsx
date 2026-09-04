@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
   AgentSquad,
@@ -100,11 +100,13 @@ function syncComposerTextareaHeight(node: HTMLTextAreaElement): void {
 export function Composer(props: ComposerProps): ReactElement {
   const accessMenuRef = useRef<HTMLDetailsElement>(null);
   const agentMenuRef = useRef<HTMLDetailsElement>(null);
+  const ownerSearchRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composingRef = useRef(false);
   const lastEmittedValueRef = useRef(props.value);
   const [dragDepth, setDragDepth] = useState(0);
+  const [ownerQuery, setOwnerQuery] = useState("");
   useLayoutEffect(() => {
     const node = textareaRef.current;
     if (!node) return;
@@ -124,6 +126,12 @@ export function Composer(props: ComposerProps): ReactElement {
   const attachmentsDisabled = props.attachmentsDisabled === true || props.disabled === true;
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const activeSquads = (props.squads ?? []).filter((squad) => squad.status === "active");
+  const ownerFilter = ownerQuery.trim().toLowerCase();
+  const visibleAgents = props.agents.filter((agent) => agent.status === "active" && matchesOwnerFilter(ownerFilter, agent.name, agent.description, agent.role));
+  const visibleSquads = activeSquads.filter((squad) => {
+    const leader = props.agents.find((agent) => agent.id === squad.leaderAgentId);
+    return matchesOwnerFilter(ownerFilter, squad.name, squad.description, leader?.name);
+  });
   const selectedOwner = props.owner ?? (props.agentId ? { type: "agent" as const, id: props.agentId } : null);
   const selectedSquad = selectedOwner?.type === "squad" ? activeSquads.find((squad) => squad.id === selectedOwner.id) ?? null : null;
   const selectedAgent = selectedSquad
@@ -340,7 +348,11 @@ export function Composer(props: ComposerProps): ReactElement {
               className={`agent-picker${props.agentDisabled ? " is-disabled" : ""}`}
               ref={agentMenuRef}
               onToggle={(event) => {
-                if (!event.currentTarget.open) return;
+                if (!event.currentTarget.open) {
+                  setOwnerQuery("");
+                  return;
+                }
+                ownerSearchRef.current?.focus({ preventScroll: true });
                 event.currentTarget.querySelector<HTMLElement>("button.is-selected")?.scrollIntoView({ block: "nearest" });
               }}
             >
@@ -349,10 +361,23 @@ export function Composer(props: ComposerProps): ReactElement {
                 <span>{selectedOwnerName}</span>
                 <ChevronDown size={14} />
               </summary>
-              <div className="agent-picker-menu" role="menu" aria-label="Choose the Agent or squad for this new task">
-                <div className="agent-picker-menu-scroller">
-                <div className="access-menu-heading">Responsible Agent</div>
-                {props.agents.filter((agent) => agent.status === "active").map((agent) => {
+              <div className="agent-picker-menu">
+                <label className="agent-picker-search">
+                  <Search size={14} />
+                  <input
+                    ref={ownerSearchRef}
+                    type="search"
+                    aria-label="Filter agents and squads"
+                    placeholder="Filter"
+                    value={ownerQuery}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) => setOwnerQuery(event.target.value)}
+                  />
+                </label>
+                <div className="agent-picker-menu-scroller" role="menu" aria-label="Choose the Agent or squad for this new task">
+                {visibleAgents.length > 0 ? <div className="access-menu-heading">Responsible Agent</div> : null}
+                {visibleAgents.map((agent) => {
                   const AgentGlyph = agentGlyph(agent.icon);
                   const selected = rosterOwnersEqual(selectedOwner, { type: "agent", id: agent.id });
                   return (
@@ -370,8 +395,8 @@ export function Composer(props: ComposerProps): ReactElement {
                   </button>
                   );
                 })}
-                {activeSquads.length > 0 ? <div className="access-menu-heading">Squads</div> : null}
-                {activeSquads.map((squad) => {
+                {visibleSquads.length > 0 ? <div className="access-menu-heading">Squads</div> : null}
+                {visibleSquads.map((squad) => {
                   const SquadGlyph = agentGlyph(squad.icon);
                   const selected = rosterOwnersEqual(selectedOwner, { type: "squad", id: squad.id });
                   const leader = props.agents.find((agent) => agent.id === squad.leaderAgentId);
@@ -390,6 +415,9 @@ export function Composer(props: ComposerProps): ReactElement {
                   </button>
                   );
                 })}
+                {ownerFilter && visibleAgents.length === 0 && visibleSquads.length === 0 ? (
+                  <p className="agent-picker-empty">No matching agents</p>
+                ) : null}
                 </div>
               </div>
             </details>
@@ -603,6 +631,11 @@ const ACCESS_OPTIONS: Array<{ value: TaskAccessMode; label: string; detail: stri
   { value: "auto", label: "Approve for me", detail: "Allow project work; ask for external files or unsafe loops" },
   { value: "full", label: "Full access", detail: "Unrestricted access to the internet and any file" },
 ];
+
+function matchesOwnerFilter(query: string, ...parts: Array<string | null | undefined>): boolean {
+  if (!query) return true;
+  return parts.some((part) => part?.toLowerCase().includes(query));
+}
 
 function accessLabel(mode: TaskAccessMode): string {
   return ACCESS_OPTIONS.find((option) => option.value === mode)?.label ?? "Ask for approval";
