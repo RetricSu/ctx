@@ -479,6 +479,49 @@ export function MarkdownMessage(props: { text: string }): ReactElement {
   );
 }
 
+const SQUAD_ASSIGNMENT_FOOTER = "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.";
+
+export function parseSquadAssignmentResult(message: string): { memberName: string; goal: string | null; summary: string } | null {
+  const text = message.replaceAll("\r\n", "\n").replaceAll("\r", "\n").trim();
+  const header = text.match(/^Squad assignment result from (.+):\n\n([\s\S]*)$/);
+  if (!header?.[1] || header[2] === undefined) return null;
+  const memberName = header[1].trim();
+  let body = header[2];
+  if (body.endsWith(SQUAD_ASSIGNMENT_FOOTER)) {
+    body = body.slice(0, -SQUAD_ASSIGNMENT_FOOTER.length).trim();
+  }
+  let goal: string | null = null;
+  if (body.startsWith("Goal:")) {
+    const split = body.indexOf("\n\n");
+    const goalBlock = (split === -1 ? body : body.slice(0, split)).replace(/^Goal:\s*/, "").trim();
+    goal = goalBlock || null;
+    body = split === -1 ? "" : body.slice(split + 2).trim();
+  }
+  if (body.startsWith("Summary:\n")) body = body.slice("Summary:\n".length);
+  else if (body.startsWith("Summary:")) body = body.slice("Summary:".length).trimStart();
+  if (body === "The member returned no summary.") body = "";
+  return { memberName, goal, summary: body.trim() };
+}
+
+export function SquadAssignmentResult(props: { message: string }): ReactElement {
+  const parsed = parseSquadAssignmentResult(props.message);
+  const memberName = parsed?.memberName ?? "member";
+  const summary = parsed ? parsed.summary : props.message.trim();
+  return (
+    <article className="squad-assignment-result">
+      <header className="squad-assignment-result-heading">
+        <span className="squad-assignment-result-icon"><Bot size={15} /></span>
+        <span className="squad-assignment-result-title">
+          <small>Returned to leader</small>
+          <strong>{memberName}</strong>
+        </span>
+        <span className="squad-assignment-result-status"><Check size={12} />Delivered</span>
+      </header>
+      {summary ? <MarkdownMessage text={summary} /> : <p className="muted-answer">No summary.</p>}
+    </article>
+  );
+}
+
 function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
   const block = props.block;
   if (block.type === "heading") {

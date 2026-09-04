@@ -1,5 +1,5 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactElement } from "react";
+import type { CSSProperties, ReactElement } from "react";
 import {
   ArrowRight,
   Bookmark,
@@ -89,6 +89,7 @@ import {
   RuntimeSwitchNotice,
   PermissionPrompt,
   QuestionPrompt,
+  SquadAssignmentResult,
   ThreadMessage,
   ToolEvent,
 } from "./components/Conversation.js";
@@ -2437,6 +2438,7 @@ export function App(): ReactElement {
               busyAction={mainThreadBusyAction}
               canStartTask={canStartTask}
               agentName={currentAgent?.name ?? "Agent"}
+              agentColor={selectedTask.squadSnapshot && currentAgent?.color ? currentAgent.color : null}
               agentRuns={mainRuns}
               memberRuns={memberRuns}
               memberTimeline={memberTimeline}
@@ -2865,6 +2867,7 @@ const TaskThread = memo(function TaskThread(props: {
   busyAction: string | null;
   canStartTask: boolean;
   agentName: string;
+  agentColor?: string | null;
   agentRuns: AgentRun[];
   memberRuns?: AgentRun[];
   memberTimeline?: TaskTimelineItem[];
@@ -2903,7 +2906,11 @@ const TaskThread = memo(function TaskThread(props: {
     : (props.optimisticInitialAttachments ?? []);
 
   return (
-    <section className="thread" aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}>
+    <section
+      className={props.agentColor ? "thread has-leader-accent" : "thread"}
+      style={props.agentColor ? { "--thread-leader-accent": props.agentColor } as CSSProperties : undefined}
+      aria-label={props.projectKickoff ? "Project kickoff" : `Task ${props.task.title}`}
+    >
       {!props.projectKickoff ? (
         <div className="user-message-group">
           {initialAttachments.length > 0 ? <MessageAttachmentList attachments={initialAttachments} /> : null}
@@ -3274,11 +3281,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       // sent; discarded ones leave no trace in the thread at all.
       if (event.source === "squad-assignment") {
         if (event.status !== "sent") continue;
-        rendered.push(
-          <ThreadMessage role="system" runId={event.runId ?? null} key={item.id}>
-            <p className="squad-assignment-result">{event.message}</p>
-          </ThreadMessage>,
-        );
+        rendered.push(<SquadAssignmentResult key={item.id} message={event.message} />);
         continue;
       }
       if (event.source === "initial" || event.status !== "sent") continue;
