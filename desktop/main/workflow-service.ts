@@ -27,7 +27,6 @@ export interface WorkflowServiceOptions {
 
 export interface CreateAgentRunInput {
   taskId: string;
-  purpose: AgentRun["purpose"];
   lane?: AgentRun["lane"];
   prepared: PreparedAgentRun;
   inputFingerprint: string;
@@ -117,7 +116,6 @@ export class WorkflowService {
       const lane = input.lane ?? "main";
       const existingAttempts = Object.values(state.agentRuns).filter((candidate) =>
         candidate.taskId === input.taskId
-        && candidate.purpose === input.purpose
         && candidate.lane === lane);
       const attempt = input.attempt ?? existingAttempts.length + 1;
       const now = this.isoNow();
@@ -125,7 +123,6 @@ export class WorkflowService {
         id: this.uniqueId("agent_run", state.agentRuns),
         taskId: input.taskId,
         attempt,
-        purpose: input.purpose,
         lane,
         agent: structuredClone(input.prepared.snapshot),
         runtimeTarget: structuredClone(input.prepared.runtimeTarget),
@@ -206,7 +203,7 @@ export class WorkflowService {
       for (const assignment of Object.values(state.squadAssignments)) {
         if (assignment.taskId !== taskId || assignment.status !== "completed") continue;
         const member = assignment.memberRunId ? state.agentRuns[assignment.memberRunId] : null;
-        if (!member || !["review", "test"].includes(member.purpose)) continue;
+        if (!member || member.agent.workspaceMode !== "read_only") continue;
         if (assignment.inputFingerprint === currentFingerprint) continue;
         state.squadAssignments[assignment.id] = { ...assignment, status: "stale" };
       }
@@ -328,5 +325,5 @@ function shouldMarkRunStale(run: AgentRun): boolean {
     if (run.status === "completed" || run.status === "stale") return false;
     return ["idle", "stopped", "failed", "needs_attention"].includes(run.status);
   }
-  return ["review", "test"].includes(run.purpose) && run.status === "completed";
+  return run.agent.workspaceMode === "read_only" && run.status === "completed";
 }

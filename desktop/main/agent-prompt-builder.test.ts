@@ -49,7 +49,6 @@ test("AgentPromptBuilder deterministically separates Agent identity from reposit
     task,
     briefing,
     agent: { ...agent, workspaceMode: "read_only", accessCeiling: "ask" },
-    purpose: "custom",
     lane: "side",
   });
   assert.match(side.system, /advisory side chat with its own context/i);
@@ -153,7 +152,6 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
     briefing,
     agent: { ...agent, agentId: "agent_reviewer", name: "Reviewer", workspaceMode: "read_only" },
     lane: "member",
-    purpose: "custom",
     squad,
     assignment: {
       id: "assign_one",
@@ -176,7 +174,7 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   assert.match(member.prompt, /Review the diff/);
   assert.doesNotMatch(member.prompt, /rename_task/);
 
-  const side = builder.build({ task, briefing, agent, squad, lane: "side", purpose: "custom" });
+  const side = builder.build({ task, briefing, agent, squad, lane: "side" });
   assert.doesNotMatch(side.system, /leader of squad/);
   assert.doesNotMatch(side.system, /assign_squad_member/);
   assert.match(side.system, /advisory side chat/i);

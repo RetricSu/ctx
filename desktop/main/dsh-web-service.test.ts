@@ -92,7 +92,7 @@ function fakeClient(): FakeClient {
   };
 }
 
-async function startService(options: { accessMode?: "ask" | "full"; workspaceMode?: "read_only" | "read_write"; mode?: "candidate" | "implementation" | "review" | "test" } = {}) {
+async function startService(options: { accessMode?: "ask" | "full"; workspaceMode?: "read_only" | "read_write" } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-dsh-web-"));
   const logPath = path.join(root, "requests.jsonl");
   const binaryPath = path.join(root, "fake-dsh");
@@ -105,7 +105,6 @@ async function startService(options: { accessMode?: "ask" | "full"; workspaceMod
   service.subscribe((event) => events.push(event));
   await service.start({
     cwd: root,
-    mode: options.mode ?? "implementation",
     accessMode: options.accessMode ?? "ask",
     workspaceMode: options.workspaceMode ?? "read_write",
     target: { runtimeId: "dsh", profileId: null, model: null, reasoningEffort: null },
@@ -156,7 +155,7 @@ test("DeepSeek Harness rejects releases older than the supported CLI contract", 
 
 test("DeepSeek Harness injects a ctx-tools patch when a tool session is provided", async () => {
   const session = await openAgentToolSession({
-    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main", purpose: "implement", mode: "implementation" },
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [renameTaskTool(async (title) => title)],
   });
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-dsh-tools-"));
@@ -170,7 +169,6 @@ test("DeepSeek Harness injects a ctx-tools patch when a tool session is provided
   try {
     await service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       workspaceMode: "read_write",
       target: { runtimeId: "dsh", profileId: null, model: null, reasoningEffort: null },
@@ -198,7 +196,6 @@ test("DeepSeek Harness surfaces host stderr when the web process dies before ser
   await assert.rejects(
     () => service.start({
       cwd: root,
-      mode: "implementation",
       accessMode: "ask",
       workspaceMode: "read_write",
       target: { runtimeId: "dsh", profileId: null, model: null, reasoningEffort: null },
@@ -210,7 +207,7 @@ test("DeepSeek Harness surfaces host stderr when the web process dies before ser
 });
 
 test("DeepSeek Harness boots the web profile with loopback flags and the mapped permission mode", async () => {
-  const { service, logPath } = await startService({ accessMode: "full", workspaceMode: "read_only", mode: "review" });
+  const { service, logPath } = await startService({ accessMode: "full", workspaceMode: "read_only" });
   try {
     const requests = readLoggedRequests(logPath);
     assert.equal(requests.length, 1);

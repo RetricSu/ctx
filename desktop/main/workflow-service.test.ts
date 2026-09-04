@@ -25,12 +25,11 @@ const INVENTORY = { runtimes: [{
   profiles: [{ id: "", label: "Default", isDefault: true }],
 }] };
 
-test("Agent Runs recover conservatively and exact-fingerprint review evidence becomes stale", async () => {
+test("Agent Runs recover conservatively and exact-fingerprint read-only evidence becomes stale", async () => {
   const { store, workflows, agents } = await setup();
   const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_reviewer", inventory: INVENTORY });
   const run = await workflows.createAgentRun({
     taskId: "task_flow",
-    purpose: "review",
     prepared,
     inputFingerprint: "sha256:one",
   });
@@ -40,7 +39,6 @@ test("Agent Runs recover conservatively and exact-fingerprint review evidence be
 
   const second = await workflows.createAgentRun({
     taskId: "task_flow",
-    purpose: "review",
     prepared,
     inputFingerprint: "sha256:two",
   });
@@ -55,7 +53,6 @@ test("forwarded side chats stay completed when the worktree fingerprint changes"
   const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_reviewer", inventory: INVENTORY });
   const run = await workflows.createAgentRun({
     taskId: "task_flow",
-    purpose: "custom",
     lane: "side",
     prepared,
     inputFingerprint: "sha256:one",
@@ -71,7 +68,6 @@ test("parked side chats become stale when the worktree fingerprint changes", asy
   const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_reviewer", inventory: INVENTORY });
   const run = await workflows.createAgentRun({
     taskId: "task_flow",
-    purpose: "custom",
     lane: "side",
     prepared,
     inputFingerprint: "sha256:one",
@@ -87,7 +83,6 @@ test("idle Agent Runs are not interrupted by restart recovery", async () => {
   const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
   const run = await workflows.createAgentRun({
     taskId: "task_flow",
-    purpose: "implement",
     prepared,
     inputFingerprint: "sha256:one",
   });
@@ -102,13 +97,11 @@ test("task Agent Runs keep start order when an older run is updated later", asyn
   const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
   const first = await workflows.createAgentRun({
     taskId: "task_flow",
-    purpose: "implement",
     prepared,
     inputFingerprint: "sha256:first",
   });
   const second = await workflows.createAgentRun({
     taskId: "task_flow",
-    purpose: "implement",
     prepared,
     inputFingerprint: "sha256:second",
   });

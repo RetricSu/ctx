@@ -21,17 +21,17 @@ task's `accessMode`.
 
 `TaskRunService` starts each process with `effectiveAccessMode`, the
 intersection of `task.accessMode` and the frozen Agent snapshot `accessCeiling`
-(`ask` < `auto` < `full`). A user Full selection cannot raise a Reviewer past
-that ceiling.
+(`ask` < `auto` < `full`). A user Full selection cannot raise a read-only Agent
+past its workspace policy or access ceiling.
 
 - `ask` allows project reading and requires approval for all other actions;
 - `auto` allows project-local actions and internet access, while external
   directories and repeated-action recovery still ask;
 - `full` sets OpenCode permission to `allow` without overrides.
 
-Candidate generation remains a separate read-only mode and ignores the task
-access selection. The renderer menu mirrors these three modes but IPC validates
-the enum and the main process remains the authority.
+Candidate generation remains a separate private read-only pipeline and ignores
+the task access selection. The renderer menu mirrors these access levels, while
+IPC validates the enum and the main process remains the authority.
 
 When the next follow-up finds a live same-runtime process started with a
 different `effectiveAccessMode`, the service stops that process and resumes the

@@ -170,7 +170,7 @@ editing code:
   reviews, and receipts.
 - `TaskRecord` currently owns `runtimeTarget` and `accessMode`.
 - `TaskRunService` currently has one global `active` session and automatically
-  moves an idle implementation session into delivery review.
+  moves an idle main-lane session into delivery review.
 - `AgentRuntimeService` already abstracts OpenCode and Codex runtime operations;
   `RuntimeRegistry` creates provider-specific services.
 - Renderer timeline events are held in React state and are not durable across
@@ -327,8 +327,6 @@ but new code should resolve execution through `runtimeSelection`.
 ### 7.5 Agent run
 
 ```ts
-type AgentRunPurpose = "implement" | "review" | "test" | "custom";
-
 type AgentRunStatus =
   | "pending"
   | "starting"
@@ -345,7 +343,7 @@ interface AgentRun {
   id: string;
   taskId: string;
   attempt: number;
-  purpose: AgentRunPurpose;
+  lane: "main" | "side" | "member";
   agent: AgentSnapshot;
   runtimeTarget: RuntimeTarget;
   effectiveAccessMode: TaskAccessMode;
@@ -467,20 +465,19 @@ Effective access is the most restrictive combination of:
 - task-selected access mode;
 - agent `accessCeiling`;
 - agent `workspaceMode`;
-- stage policy;
 - runtime capabilities.
 
 Use the ordering `ask < auto < full` only for approval posture. Enforce
-`read_only` independently through runtime configuration. A Reviewer remains
-read-only even when the task was created with `full` access.
+`read_only` independently through runtime configuration. A read-only Agent
+remains read-only even when the task was created with `full` access.
 
 For the first built-in workflow, read-only means the model runtime cannot edit
 files or execute arbitrary shell commands. Deterministic project checks run in
-the main process and QA interprets their stored results. Do not reuse
-`AgentRuntimeMode = "candidate"` as an accidental Reviewer policy: candidate
-generation and read-only task review have different prompts, tools, outputs,
-and trust boundaries. Add an explicit runtime capability policy or explicit
-`review`/`test` modes and test each adapter's mapping.
+the main process and the Agent interprets their stored results. Agent behavior
+comes from its instructions, output contract, and task-specific instructions;
+the run does not carry a semantic implementation/review/test purpose. Candidate
+generation remains a private read-only pipeline with no ctx tools and does not
+enter the normal Agent workflow.
 
 The renderer is descriptive. Main-process validation and runtime configuration
 remain authoritative.
@@ -554,17 +551,15 @@ persisted `AgentRun`:
   intentionally implemented later.
 
 Keeping one active Agent Run initially reduces risk without preventing a task
-from moving sequentially through Builder, Reviewer, and QA.
+from moving sequentially through task-specific Agent work and optional squad
+assignments.
 
-The current idle handler assumes every session is an implementation session and
-immediately calls delivery review. Replace that assumption with purpose-aware
-completion:
+Keep completion tied to the lane and the Agent's actual workspace policy:
 
-- implementation idle requests a trusted change snapshot and advances the
-  workflow;
-- review idle stores findings for the exact input fingerprint;
-- test/QA idle stores interpretation of already trusted check results;
-- custom idle validates its declared output contract or stops for attention.
+- a main-lane idle requests a trusted change snapshot and advances delivery
+  review;
+- a side-chat idle remains advisory until its summary is explicitly sent;
+- a squad-member idle reports evidence to the leader and never accepts delivery.
 
 Do not infer stage semantics from the Agent's display name.
 

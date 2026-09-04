@@ -25,7 +25,7 @@ import type {
 import { isRosterOwner } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 
-export const DESKTOP_STATE_SCHEMA_VERSION = 6;
+export const DESKTOP_STATE_SCHEMA_VERSION = 7;
 export const GENERALIST_AGENT_ID = "agent_generalist";
 const COLD_TASK_STATUSES = new Set(["accepted", "abandoned"]);
 
@@ -43,8 +43,8 @@ export interface ProjectRecord {
   acceptCheckTimeoutMs?: number;
 }
 
-export interface DesktopStateV6 {
-  schemaVersion: 6;
+export interface DesktopStateV7 {
+  schemaVersion: 7;
   repos: Record<string, ProjectRecord>;
   tasks: Record<string, TaskRecord>;
   candidates: Record<string, CandidateRecord>;
@@ -60,9 +60,10 @@ export interface DesktopStateV6 {
   preferences: AgentPreferences;
 }
 
-/** @deprecated Use DesktopStateV6. Kept as an alias so existing service imports compile during the bump. */
-export type DesktopStateV5 = DesktopStateV6;
-export type DesktopStateV4 = DesktopStateV6;
+/** @deprecated Use DesktopStateV7. Kept as aliases so existing service imports compile during the bump. */
+export type DesktopStateV6 = DesktopStateV7;
+export type DesktopStateV5 = DesktopStateV7;
+export type DesktopStateV4 = DesktopStateV7;
 
 export interface DesktopStateStoreOptions {
   stateRoot: string;
@@ -164,13 +165,13 @@ export class DesktopStateStore {
     try {
       const raw = JSON.parse(await readFile(this.statePath, "utf8")) as unknown;
       if (isRecord(raw) && raw.schemaVersion === DESKTOP_STATE_SCHEMA_VERSION) {
-        const stripped = stripLegacyAgentRoles(raw);
+        const stripped = stripLegacyAgentFields(raw);
         assertDesktopStateV4(raw);
         this.cached = raw;
         return { state: raw, needsWrite: stripped || needsExternalization(raw) };
       }
       const migrated = migrateDesktopState(raw, this.now().toISOString());
-      stripLegacyAgentRoles(migrated as unknown as Record<string, unknown>);
+      stripLegacyAgentFields(migrated as unknown as Record<string, unknown>);
       assertDesktopStateV4(migrated);
       this.cached = migrated;
       return { state: migrated, needsWrite: true };
@@ -185,7 +186,7 @@ export class DesktopStateStore {
 
   private async write(state: DesktopStateV4): Promise<void> {
     await mkdir(this.stateRoot, { recursive: true });
-    stripLegacyAgentRoles(state as unknown as Record<string, unknown>);
+    stripLegacyAgentFields(state as unknown as Record<string, unknown>);
     const sorted = sortDesktopState(state);
     assertDesktopStateV4(sorted);
     const persisted = await this.persistExternal(sorted);
@@ -364,6 +365,7 @@ export function emptyDesktopState(now: string): DesktopStateV4 {
 }
 
 export function migrateDesktopState(value: unknown, now: string): DesktopStateV4 {
+  if (isRecord(value) && value.schemaVersion === 6) return migrateDesktopStateV6(value);
   if (isRecord(value) && value.schemaVersion === 5) return migrateDesktopStateV5(value);
   if (isRecord(value) && value.schemaVersion === 4) return migrateDesktopStateV5(migrateDesktopStateV4(value));
   if (isRecord(value) && value.schemaVersion === 3) return migrateDesktopStateV5(migrateDesktopStateV4(migrateDesktopStateV3(value)));
@@ -489,6 +491,14 @@ function migrateDesktopStateV4(value: Record<string, unknown>): Record<string, u
 
 function migrateDesktopStateV5(value: Record<string, unknown>): DesktopStateV4 {
   const cloned = structuredClone(value);
+  stripLegacyAgentFields(cloned);
+  cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
+  return cloned as unknown as DesktopStateV4;
+}
+
+function migrateDesktopStateV6(value: Record<string, unknown>): DesktopStateV4 {
+  const cloned = structuredClone(value);
+  stripLegacyAgentFields(cloned);
   cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
   return cloned as unknown as DesktopStateV4;
 }
@@ -688,7 +698,6 @@ function isAgentRun(value: unknown): value is AgentRun {
     && typeof value.id === "string"
     && typeof value.taskId === "string"
     && Number.isInteger(value.attempt)
-    && ["implement", "review", "test", "custom"].includes(String(value.purpose))
     && (value.lane === "main" || value.lane === "side" || value.lane === "member")
     && isRecord(value.agent)
     && isRuntimeTarget(value.runtimeTarget)
@@ -793,7 +802,7 @@ function assertSafeId(id: string, label: string): void {
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error(`${label} has an invalid format.`);
 }
 
-function stripLegacyAgentRoles(state: Record<string, unknown>): boolean {
+function stripLegacyAgentFields(state: Record<string, unknown>): boolean {
   let changed = false;
   const agents = isRecord(state.agents) ? state.agents : {};
   const stripRole = (record: Record<string, unknown>): void => {
@@ -830,7 +839,17 @@ function stripLegacyAgentRoles(state: Record<string, unknown>): boolean {
   }
   if (isRecord(state.agentRuns)) {
     for (const run of Object.values(state.agentRuns)) {
-      if (isRecord(run) && isRecord(run.agent)) stripRole(run.agent);
+      if (!isRecord(run)) continue;
+      if (isRecord(run.agent)) stripRole(run.agent);
+      // Preserve the old read-only guarantee while removing the semantic purpose field.
+      if ((run.purpose === "review" || run.purpose === "test") && isRecord(run.agent) && run.agent.workspaceMode === "read_write") {
+        run.agent.workspaceMode = "read_only";
+        changed = true;
+      }
+      if ("purpose" in run) {
+        delete run.purpose;
+        changed = true;
+      }
     }
   }
   return changed;

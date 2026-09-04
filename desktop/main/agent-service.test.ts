@@ -112,7 +112,6 @@ test("Agent continuity stays candidate-only until retained and is bounded in fut
       id: "run_complete",
       taskId: task.id,
       attempt: 1,
-      purpose: "implement",
       lane: "main",
       agent: prepared.snapshot,
       runtimeTarget: prepared.runtimeTarget,

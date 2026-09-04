@@ -12,7 +12,6 @@ import type {
 } from "../shared/ipc.js";
 import type { AgentToolSession } from "./agent-tools.js";
 
-export type AgentRuntimeMode = "candidate" | "implementation" | "review" | "test";
 export type AgentRuntimeStatus = "stopped" | "starting" | "running" | "stopping" | "crashed";
 export type AgentRuntimePermissionReply = "once" | "reject";
 
@@ -42,7 +41,8 @@ export type AgentRuntimeEvent =
 
 export interface AgentRuntimeStartOptions {
   cwd: string;
-  mode: AgentRuntimeMode;
+  /** Candidate generation is a private read-only pipeline, not an Agent role. */
+  candidate?: boolean;
   accessMode?: TaskAccessMode;
   workspaceMode?: AgentWorkspaceMode;
   target: RuntimeTarget;

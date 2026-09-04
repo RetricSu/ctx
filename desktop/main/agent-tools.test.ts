@@ -11,8 +11,6 @@ const context: ToolContext = {
   runId: "run_test",
   agentId: "agent_test",
   lane: "main",
-  purpose: "implement",
-  mode: "implementation",
 };
 
 function stubTool(overrides: Partial<ToolDefinition> & Pick<ToolDefinition, "name">): ToolDefinition {
@@ -38,63 +36,49 @@ test("taskTitleNeedsRename is true only while the title is still the first messa
   assert.equal(taskTitleNeedsRename({ title: "  Fix sidebar  ", initialMessage: "Fix sidebar" }), true);
 });
 
-test("selectTools hides rename_task from side chats and candidate mode", () => {
+test("selectTools hides rename_task from side chats", () => {
   const tool = renameTaskTool(async (title) => title);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), RENAME_TASK_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
-  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
-  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
 
-test("selectTools hides show_image from side chats and candidate mode", () => {
+test("selectTools hides show_image from side chats", () => {
   const tool = showImageTool(async () => "ok");
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), SHOW_IMAGE_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
-  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
-  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
 
-test("selectTools hides read_check_log from side chats, members, and candidate mode", () => {
+test("selectTools hides read_check_log from side chats and members", () => {
   const tool = readCheckLogTool(async () => "ok");
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), READ_CHECK_LOG_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
-  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
-  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
 
-test("selectTools hides create_agent from side chats and candidate mode", () => {
+test("selectTools hides create_agent from side chats", () => {
   const tool = createAgentTool(async (input) => input.name);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_AGENT_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
-  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
-  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
 
-test("selectTools hides update_agent from side chats and candidate mode", () => {
+test("selectTools hides update_agent from side chats", () => {
   const tool = updateAgentTool(async (input) => input.id);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), UPDATE_AGENT_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
-  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
-  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
 
-test("selectTools hides create_squad from side chats and candidate mode", () => {
+test("selectTools hides create_squad from side chats and members", () => {
   const tool = createSquadTool(async (input) => input.name);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_SQUAD_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
-  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
-  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
 
-test("selectTools hides create_task from side chats and candidate mode", () => {
+test("selectTools hides create_task from side chats and members", () => {
   const tool = createTaskTool(async (input) => input.title);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_TASK_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
-  assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
-  assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
 
 test("no agent tool writes the current task accessMode", () => {
@@ -105,7 +89,7 @@ test("no agent tool writes the current task accessMode", () => {
   assert.doesNotMatch(runSource, /setTaskAccessMode/);
 });
 
-test("selectTools hides list tools from side chats and candidate mode", () => {
+test("selectTools hides list tools from side chats and members", () => {
   const tools = [
     listAgentsTool(async () => "agents"),
     listSquadsTool(async () => "squads"),
@@ -114,8 +98,6 @@ test("selectTools hides list tools from side chats and candidate mode", () => {
   assert.deepEqual(selectTools(tools, context).map((item) => item.name), [LIST_AGENTS_NAME, LIST_SQUADS_NAME, LIST_TASKS_NAME]);
   assert.deepEqual(selectTools(tools, { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools(tools, { ...context, lane: "member" }), []);
-  assert.deepEqual(selectTools(tools, { ...context, mode: "candidate" }), []);
-  assert.equal(selectTools(tools, { ...context, purpose: "review", mode: "review" }).length, 3);
 });
 
 test("parseReadCheckLogInput defaults and rejects unsafe windows", () => {

@@ -64,7 +64,6 @@ interface ActiveRun {
   taskId: string;
   runId: string;
   agentId: string;
-  purpose: AgentRun["purpose"];
   lane: AgentRun["lane"];
   sessionId: string | null;
   service: AgentRuntimeService;
@@ -271,7 +270,6 @@ export class TaskRunService {
     const snapshot = await this.projectService.captureDeliverySnapshot(input.taskId);
     const run = await this.workflowService.createAgentRun({
       taskId: input.taskId,
-      purpose: "custom",
       lane: "side",
       prepared,
       inputFingerprint: snapshot.worktreeFingerprint,
@@ -328,7 +326,6 @@ export class TaskRunService {
       taskId: run.taskId,
       runId: run.id,
       agentId: run.agent.agentId,
-      purpose: run.purpose,
       lane: "side",
       sessionId: null,
       service,
@@ -356,7 +353,6 @@ export class TaskRunService {
       await this.workflowService.updateAgentRun(run.id, { status: "starting", issue: null, completedAt: null });
       await service.start({
         cwd: task.worktreePath,
-        mode: run.purpose === "review" ? "review" : run.purpose === "test" ? "test" : "implementation",
         accessMode: run.effectiveAccessMode,
         workspaceMode: "read_only",
         target: run.runtimeTarget,
@@ -405,7 +401,7 @@ export class TaskRunService {
           ...(transcript ? [`Transcript so far:\n\n${transcript}`] : []),
           `Latest message from the user:\n\n${message}`,
         ].join("\n\n");
-        const prompt = this.promptBuilder.build({ task, briefing, agent: run.agent, purpose: run.purpose, lane: "side", stageInstructions, handoff: null, repositorySnapshot: null });
+        const prompt = this.promptBuilder.build({ task, briefing, agent: run.agent, lane: "side", stageInstructions, handoff: null, repositorySnapshot: null });
         this.recordTurnPrompt(resumed, prompt.prompt, prompt.system, resumed.target.model ?? undefined, false);
         await service.prompt(sessionId, prompt.prompt, prompt.system, resumed.target.model ?? undefined);
       }
@@ -526,7 +522,6 @@ export class TaskRunService {
       const fingerprint = await this.projectService.getWorktreeFingerprint(newTask.id);
       const run = await this.workflowService.createAgentRun({
         taskId: newTask.id,
-        purpose: "implement",
         prepared,
         inputFingerprint: fingerprint,
         inputArtifactIds: [handoff.id],
@@ -568,7 +563,7 @@ export class TaskRunService {
           effectiveAccessMode: "ask",
         }
       : basePrepared;
-    const snapshot = previous.lane === "side" || ["review", "test"].includes(previous.purpose)
+    const snapshot = previous.lane === "side" || previous.agent.workspaceMode === "read_only"
       ? await this.projectService.captureDeliverySnapshot(previous.taskId)
       : null;
     const fingerprint = snapshot?.worktreeFingerprint ?? await this.projectService.getWorktreeFingerprint(previous.taskId);
@@ -576,7 +571,6 @@ export class TaskRunService {
     if (snapshot && handoff?.worktreeFingerprint !== snapshot.worktreeFingerprint) handoff = null;
     const retry = await this.workflowService.createAgentRun({
       taskId: previous.taskId,
-      purpose: previous.purpose,
       lane: previous.lane,
       prepared,
       inputFingerprint: fingerprint,
@@ -642,7 +636,7 @@ export class TaskRunService {
       ? await this.agentService.prepareTaskRun(taskId, inventory)
       : await this.agentService.prepareAgentRun({ taskId, agentId: task.ownerAgentId, inventory });
     const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
-    const run = await this.workflowService.createAgentRun({ taskId, purpose: "implement", prepared, inputFingerprint: fingerprint });
+    const run = await this.workflowService.createAgentRun({ taskId, prepared, inputFingerprint: fingerprint });
     const result = await this.executeAgentRun(
       run,
       prepared,
@@ -705,7 +699,7 @@ export class TaskRunService {
         effectiveAccessMode: this.desiredEffectiveAccessMode(task, preparedBase.snapshot.accessCeiling),
       };
       const fingerprint = await this.projectService.getWorktreeFingerprint(task.id);
-      const run = await this.workflowService.createAgentRun({ taskId: task.id, purpose: "implement", prepared, inputFingerprint: fingerprint });
+      const run = await this.workflowService.createAgentRun({ taskId: task.id, prepared, inputFingerprint: fingerprint });
       const currentBriefingHash = await this.currentBriefingHash(task.id);
       const canResume = this.runtimeSupportsResume(prepared.runtimeTarget);
       const continuity = this.evaluateContinuity(task, prepared.runtimeTarget.runtimeId, currentBriefingHash, canResume);
@@ -996,7 +990,7 @@ export class TaskRunService {
     const cwd = await this.projectService.getRepositoryRoot(repoId);
     const service = this.runtimeFactory.createService(target);
     try {
-      await service.start({ cwd, mode: "implementation", target });
+      await service.start({ cwd, target });
       return await service.listModels();
     } finally {
       await service.stop().catch(() => undefined);
@@ -1027,7 +1021,6 @@ export class TaskRunService {
       task: prepared.task,
       briefing,
       agent: prepared.snapshot,
-      purpose: run.purpose,
       lane: run.lane,
       stageInstructions,
       handoff,
@@ -1040,7 +1033,6 @@ export class TaskRunService {
       taskId: run.taskId,
       runId: run.id,
       agentId: run.agent.agentId,
-      purpose: run.purpose,
       lane: run.lane,
       sessionId: null,
       service,
@@ -1069,7 +1061,6 @@ export class TaskRunService {
       await this.attachToolSession(active);
       await service.start({
         cwd: prepared.task.worktreePath,
-        mode: run.purpose === "review" ? "review" : run.purpose === "test" ? "test" : "implementation",
         accessMode: run.effectiveAccessMode,
         workspaceMode: run.lane === "side" ? "read_only" : run.agent.workspaceMode,
         target: run.runtimeTarget,
@@ -1091,7 +1082,7 @@ export class TaskRunService {
           source: "followup",
         });
       }
-      if (run.purpose === "implement" && initialAttachments.length > 0) {
+      if (run.lane === "main" && initialAttachments.length > 0) {
         await this.recordAndEmit(active, {
           taskId: run.taskId,
           kind: "followup",
@@ -1889,7 +1880,7 @@ ${message}`;
   }
 
   private async persistTaskConversation(run: AgentRun, sessionId: string): Promise<void> {
-    if (run.purpose !== "implement") return;
+    if (run.lane !== "main") return;
     const task = await this.projectService.getTask(run.taskId);
     await this.projectService.setTaskConversation(run.taskId, {
       sessionId,
@@ -1937,7 +1928,7 @@ ${message}`;
 
   private async transcriptBrief(task: TaskRecord, conversation: TaskConversationState | null): Promise<string | null> {
     const runs = (await this.workflowService.listTaskAgentRuns(task.id))
-      .filter((run) => run.lane !== "side" && run.purpose === "implement");
+      .filter((run) => run.lane === "main");
     const fromRun = (conversation && [...runs].reverse().find((run) => run.sessionId === conversation.sessionId))
       ?? runs.at(-1)
       ?? null;
@@ -2025,7 +2016,6 @@ ${message}`;
     try {
       await service.start({
         cwd: task.worktreePath,
-        mode: "implementation",
         accessMode: task.accessMode ?? "ask",
         workspaceMode: "read_write",
         target,
@@ -2098,7 +2088,6 @@ ${message}`;
       taskId: run.taskId,
       runId: run.id,
       agentId: run.agent.agentId,
-      purpose: run.purpose,
       lane: run.lane,
       sessionId: null,
       service,
@@ -2130,7 +2119,6 @@ ${message}`;
       await this.attachToolSession(active);
       await service.start({
         cwd: prepared.task.worktreePath,
-        mode: run.purpose === "review" ? "review" : run.purpose === "test" ? "test" : "implementation",
         accessMode: run.effectiveAccessMode,
         workspaceMode: run.lane === "side" ? "read_only" : run.agent.workspaceMode,
         target: run.runtimeTarget,
@@ -2247,7 +2235,7 @@ ${message}`;
       await this.resumeLeaderAfterAssignment(active.taskId, `Squad assignment failed: ${message}\n\nContinue as squad leader.`);
       return;
     }
-    if (active.purpose === "implement") {
+    if (active.lane === "main") {
       try {
         const review = await this.projectService.runDeliveryReview(active.taskId);
         if (await this.taskIsTerminal(active.taskId)) return;
@@ -2284,8 +2272,6 @@ ${message}`;
       runId: active.runId,
       agentId: active.agentId,
       lane: active.lane,
-      purpose: active.purpose,
-      mode: active.purpose === "review" ? "review" : active.purpose === "test" ? "test" : "implementation",
     };
     const tools = selectTools([
       renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
@@ -2508,7 +2494,6 @@ ${message}`;
     const snapshot = await this.projectService.captureDeliverySnapshot(task.id);
     const run = await this.workflowService.createAgentRun({
       taskId: task.id,
-      purpose: "custom",
       lane: "member",
       prepared,
       inputFingerprint: snapshot.worktreeFingerprint,

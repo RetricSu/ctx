@@ -195,7 +195,7 @@ test("OpenCode candidate generator uses native structured output with a final-te
     sources: [{ ...inventory.sources[0]!, content: "# Rules\nNever auto-verify claims.\n" }],
   });
 
-  assert.deepEqual(fake.starts, [{ cwd: "/tmp/worktree", mode: "candidate", target: task.runtimeTarget }]);
+  assert.deepEqual(fake.starts, [{ cwd: "/tmp/worktree", candidate: true, target: task.runtimeTarget }]);
   assert.equal(fake.prompts[0]?.prompt.includes("file_sha256"), true);
   assert.equal(fake.prompts[0]?.schema.type, "object");
   assert.deepEqual(fake.prompts[0]?.model, { providerId: "openai", modelId: "gpt-5" });

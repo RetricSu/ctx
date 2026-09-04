@@ -860,7 +860,7 @@ export async function inspectDshInstallation(
 }
 
 function dshPermissionMode(options: AgentRuntimeStartOptions): "read-only" | "workspace-write" | "danger-full-access" {
-  if (options.mode === "candidate" || options.workspaceMode === "read_only" || options.mode === "review" || options.mode === "test") {
+  if (options.candidate || options.workspaceMode === "read_only") {
     return "read-only";
   }
   return options.accessMode === "full" ? "danger-full-access" : "workspace-write";

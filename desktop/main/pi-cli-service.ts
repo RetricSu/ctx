@@ -671,9 +671,9 @@ function piSpawnArgs(options: AgentRuntimeStartOptions): string[] {
   const args = ["--mode", "rpc"];
   const adapters = runtimeToolAdapters(options);
   if (adapters?.piExtensionPath) args.push("-e", adapters.piExtensionPath);
-  if (options.mode === "candidate") {
+  if (options.candidate) {
     args.push("--no-tools", "--no-session", "--no-approve");
-  } else if (options.workspaceMode === "read_only" || options.mode === "review" || options.mode === "test") {
+  } else if (options.workspaceMode === "read_only") {
     args.push("--tools", READ_ONLY_TOOLS, "--approve");
   } else {
     args.push("--approve");
