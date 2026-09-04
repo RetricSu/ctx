@@ -18,6 +18,9 @@ import type {
   RosterOwner,
   RuntimeInventory,
   RuntimeTarget,
+  UsageProviderSnapshot,
+  UsageSnapshot,
+  UsageWindow,
   ProjectFilePreview,
   SavedProject,
   TaskRecord,
@@ -58,7 +61,6 @@ const generalist: AgentDefinition = {
   id: "agent-generalist",
   name: "Generalist",
   description: "Pragmatic generalist Agent.",
-  role: "generalist",
   instructions: "Work as a pragmatic generalist. Inspect current evidence, keep changes scoped, and surface uncertainty clearly.",
   outputContract: "Return a concise summary of the work, changed files, checks run, and any unresolved risks.",
   icon: "bot",
@@ -75,14 +77,12 @@ const reviewer: AgentDefinition = {
   ...generalist,
   id: "agent-reviewer",
   name: "Reviewer",
-  role: "reviewer",
   color: "#26835d",
 };
 
 const agentSnapshot: AgentSnapshot = {
   agentId: generalist.id,
   name: generalist.name,
-  role: generalist.role,
   instructions: "",
   outputContract: "",
   workspaceMode: "read_write",
@@ -178,7 +178,7 @@ function SquadMemberCardPanel(props: {
     id: "run-member-forge",
     lane: "member",
     purpose: "implement",
-    agent: { ...agentSnapshot, agentId: "agent-forge", name: "Forge", role: "builder" },
+    agent: { ...agentSnapshot, agentId: "agent-forge", name: "Forge" },
   });
   const timeline: TaskTimelineItem[] = [
     {
@@ -436,7 +436,6 @@ const reviewerSnapshot: AgentSnapshot = {
   ...agentSnapshot,
   agentId: reviewer.id,
   name: reviewer.name,
-  role: reviewer.role,
 };
 
 /** Run history with a completed main run plus side chats in several states. */
@@ -599,6 +598,8 @@ function ComposerPanel(props: {
   fileAttachments?: Array<{ id: string; name: string; text: string }>;
   imageAttachments?: ComposerImageAttachment[];
   value?: string;
+  placeholder?: string;
+  canStop?: boolean;
   agents?: AgentDefinition[];
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
@@ -619,9 +620,9 @@ function ComposerPanel(props: {
           ? { diffSummary: props.diffSummary, onOpenFileTree: noop }
           : {})}
         value={props.value ?? ""}
-        placeholder="Ask for a change or send a follow-up"
+        placeholder={props.placeholder ?? "Ask for a change or send a follow-up"}
         busy={false}
-        canStop={true}
+        canStop={props.canStop ?? true}
         accessMode="full"
         agents={props.agents ?? [generalist]}
         agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
@@ -663,7 +664,6 @@ const builder: AgentDefinition = {
   ...generalist,
   id: "agent-builder",
   name: "Builder",
-  role: "builder",
   color: "#b4690e",
   icon: "hammer",
 };
@@ -672,7 +672,6 @@ const qa: AgentDefinition = {
   ...generalist,
   id: "agent-qa",
   name: "QA",
-  role: "qa",
   color: "#7a5af8",
   icon: "check",
 };
@@ -801,10 +800,15 @@ function AgentDockFixture(props: {
   agents?: AgentDefinition[];
   defaultAgentId?: string | null;
   blocked?: boolean;
+  usage?: UsageSnapshot | null;
+  openUsage?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     hostRef.current?.querySelector("details.agent-dock")?.setAttribute("open", "");
+    if (props.openUsage) {
+      hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="View agent usage"]')?.click();
+    }
   }, []);
   return (
     <div ref={hostRef} className="fixture-sidebar-host">
@@ -832,7 +836,7 @@ function AgentDockFixture(props: {
         onInspectRuntime={noop}
         onSetDefaultAgent={noop}
         onManageAgents={noop}
-        usage={null}
+        usage={props.usage === undefined ? null : props.usage}
         usageLoading={false}
         experimentalUsageEnabled={false}
         onOpenUsage={noop}
@@ -843,6 +847,80 @@ function AgentDockFixture(props: {
     </div>
   );
 }
+
+function makeUsageWindow(id: string, label: string, usedPercent: number, extra: Partial<UsageWindow> = {}): UsageWindow {
+  return { id, label, usedPercent, resetsAt: null, windowDurationMinutes: null, ...extra };
+}
+
+function makeUsageProvider(overrides: Partial<UsageProviderSnapshot> & Pick<UsageProviderSnapshot, "id" | "label">): UsageProviderSnapshot {
+  return {
+    mark: overrides.label.slice(0, 1),
+    status: "ready",
+    plan: null,
+    windows: [],
+    consumption: null,
+    balance: null,
+    source: "official-api",
+    confidence: "reported",
+    fetchedAt: "2026-09-02T09:30:00.000Z",
+    message: "",
+    experimental: false,
+    ...overrides,
+  };
+}
+
+// Enough providers and windows to overflow the dock panel so the custom
+// scrollbar styling is visible in the fixture.
+const usageSnapshot: UsageSnapshot = {
+  fetchedAt: "2026-09-02T09:30:00.000Z",
+  providers: [
+    makeUsageProvider({
+      id: "grok",
+      label: "Grok",
+      windows: [makeUsageWindow("grok-week", "Weekly window", 82, { resetsAt: Date.parse("2026-09-03T02:30:00.000Z") })],
+    }),
+    makeUsageProvider({
+      id: "kimi",
+      label: "Kimi",
+      plan: "Intermediate",
+      windows: [
+        makeUsageWindow("kimi-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T11:30:00.000Z") }),
+        makeUsageWindow("kimi-week", "Weekly window", 91, { resetsAt: Date.parse("2026-09-03T01:30:00.000Z") }),
+      ],
+    }),
+    makeUsageProvider({
+      id: "deepseek",
+      label: "DeepSeek",
+      balance: { amount: 28.57, currency: "CN¥" },
+    }),
+    makeUsageProvider({
+      id: "opencode",
+      label: "OpenCode",
+      plan: "Go",
+      windows: [
+        makeUsageWindow("oc-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") }),
+        makeUsageWindow("oc-week", "Weekly window", 6, { resetsAt: Date.parse("2026-09-07T09:30:00.000Z") }),
+        makeUsageWindow("oc-month", "Monthly window", 44, { resetsAt: Date.parse("2026-09-20T09:30:00.000Z") }),
+      ],
+    }),
+    makeUsageProvider({
+      id: "codex",
+      label: "Codex",
+      plan: "experimental",
+      status: "network-error",
+      message: "Could not refresh this provider.",
+      experimental: true,
+    }),
+    makeUsageProvider({
+      id: "claude",
+      label: "Claude",
+      windows: [
+        makeUsageWindow("claude-5h", "5-hour window", 12, { resetsAt: Date.parse("2026-09-02T13:30:00.000Z") }),
+        makeUsageWindow("claude-week", "Weekly window", 34, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") }),
+      ],
+    }),
+  ],
+};
 
 function makeFilePreview(overrides: Partial<ProjectFilePreview> = {}): ProjectFilePreview {
   return {
@@ -915,6 +993,7 @@ const catalog: FixtureSection[] = [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
+      { id: "usage", title: "Usage pane", note: "scrollable provider list", frame: "sidebar", render: () => <AgentDockFixture usage={usageSnapshot} openUsage /> },
     ],
   },
   {
@@ -993,6 +1072,26 @@ const catalog: FixtureSection[] = [
             ))}
             live={Array.from({ length: 14 }, (_, index) => ({ taskId: `run-${index}`, runId: `r${index}`, lane: "main" as const }))}
           />
+        ),
+      },
+      {
+        id: "dispatch",
+        title: "Dispatch",
+        note: "new-task composer at the bottom",
+        width: 720,
+        render: () => (
+          <div className="floor-dispatch">
+            <FloorPanel
+              tasks={[
+                makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+                makeFloorTask("run-1", "running", "Wire the composer queue"),
+                makeFloorTask("run-2", "running", "Fix worktree recovery"),
+                makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+              ]}
+              live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
+            />
+            <ComposerPanel placeholder="Do anything" canStop={false} />
+          </div>
         ),
       },
     ],
@@ -1281,25 +1380,6 @@ const catalog: FixtureSection[] = [
               occurredAt={now}
               runId="run-1"
             />
-          </section>
-        ),
-      },
-      {
-        id: "provider-reconnect-restored",
-        title: "Provider reconnected",
-        note: "quiet restored line",
-        width: 720,
-        render: () => (
-          <section className="thread" aria-label="Provider reconnected">
-            <div className="user-message-group">
-              <ThreadMessage role="user"><p>Fix the flaky test.</p></ThreadMessage>
-            </div>
-            <ReconnectNotice message="Provider connection restored." occurredAt={now} runId="run-1" />
-            <div className="user-message-group">
-              <ThreadMessage role="assistant" copyText="Done.">
-                <p>Done.</p>
-              </ThreadMessage>
-            </div>
           </section>
         ),
       },

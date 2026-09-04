@@ -5,7 +5,6 @@ import type {
   AgentContinuityEntry,
   AgentDefinition,
   AgentEditableFields,
-  AgentRole,
   AgentSquad,
   CreateSquadInput,
   RosterOwner,
@@ -49,7 +48,6 @@ const EMPTY_SQUAD: SquadEditableFields = {
 const EMPTY_AGENT: AgentEditableFields = {
   name: "",
   description: "",
-  role: "custom",
   instructions: "Inspect current evidence and complete the assigned responsibility carefully.",
   outputContract: "Return the result, evidence inspected, checks performed, and unresolved risks.",
   icon: "sparkles",
@@ -72,7 +70,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
   const selected = selectedKind === "agent" ? props.agents.find((agent) => agent.id === selectedId) ?? null : null;
   const selectedSquad = selectedKind === "squad" ? squads.find((squad) => squad.id === selectedId) ?? null : null;
   const defaultOwner = props.defaultOwner ?? (props.defaultAgentId ? { type: "agent" as const, id: props.defaultAgentId } : null);
-  const rosterAgents = sortArchivedLast(props.agents).filter((agent) => matchesRosterQuery(query, agent.name, agent.role, agent.description));
+  const rosterAgents = sortArchivedLast(props.agents).filter((agent) => matchesRosterQuery(query, agent.name, agent.description, agent.workspaceMode));
   const rosterSquads = sortArchivedLast(squads).filter((squad) => matchesRosterQuery(query, squad.name, squad.description));
   const showSquads = Boolean(props.onCreateSquad) || squads.length > 0;
   const creatingAgent = selectedKind === "agent" && selectedId === null;
@@ -158,7 +156,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
                 <RosterItem
                   key={agent.id}
                   name={agent.name}
-                  meta={agent.status === "archived" ? "Archived" : formatRole(agent.role)}
+                  meta={agent.status === "archived" ? "Archived" : formatWorkspaceMode(agent.workspaceMode)}
                   selected={selectedKind === "agent" && agent.id === selectedId}
                   archived={agent.status === "archived"}
                   isDefault={rosterOwnersEqual(defaultOwner, { type: "agent", id: agent.id })}
@@ -226,7 +224,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
                           setSquadDraft({ ...squadDraft, memberAgentIds, leaderAgentId });
                         }}
                       />
-                      <span>{agent.name}<small>{agent.role}</small></span>
+                      <span>{agent.name}<small>{formatWorkspaceMode(agent.workspaceMode)}</small></span>
                     </label>
                   );
                 })}
@@ -243,11 +241,8 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
             </div>
             ) : (
             <div className="agent-field-grid">
-              <label><span>Name</span><input value={draft.name} maxLength={80} required onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
-              <label><span>Role</span><select value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value as AgentRole })}>
-                <option value="generalist">Generalist</option><option value="builder">Builder</option><option value="reviewer">Reviewer</option><option value="qa">QA</option><option value="custom">Custom</option>
-              </select></label>
-              <label className="span-two agent-field-hero"><span>Role instructions</span><textarea rows={5} value={draft.instructions} maxLength={12000} required onChange={(event) => setDraft({ ...draft, instructions: event.target.value })} /></label>
+              <label className="span-two"><span>Name</span><input value={draft.name} maxLength={80} required onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+              <label className="span-two agent-field-hero"><span>Instructions</span><textarea rows={5} value={draft.instructions} maxLength={12000} required onChange={(event) => setDraft({ ...draft, instructions: event.target.value })} /></label>
               <label className="span-two"><span>Output contract</span><textarea rows={3} value={draft.outputContract} maxLength={4000} required onChange={(event) => setDraft({ ...draft, outputContract: event.target.value })} /></label>
               <label className="span-two"><span>Description <small>optional</small></span><input value={draft.description} maxLength={600} placeholder="Shown in the team" onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
               <div className="span-two agent-field-section">Permissions</div>
@@ -391,8 +386,8 @@ function matchesRosterQuery(query: string, ...fields: string[]): boolean {
   return fields.some((field) => field.toLowerCase().includes(needle));
 }
 
-function formatRole(role: string): string {
-  return role === "qa" ? "QA" : `${role.charAt(0).toUpperCase()}${role.slice(1)}`;
+function formatWorkspaceMode(mode: AgentDefinition["workspaceMode"]): string {
+  return mode === "read_only" ? "Read only" : "Read and write";
 }
 
 function editableSquad(squad: AgentSquad): SquadEditableFields {
@@ -410,7 +405,6 @@ function editable(agent: AgentDefinition): AgentEditableFields {
   return {
     name: agent.name,
     description: agent.description,
-    role: agent.role,
     instructions: agent.instructions,
     outputContract: agent.outputContract,
     icon: agent.icon,

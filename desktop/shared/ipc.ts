@@ -457,7 +457,6 @@ export function canChangeTaskAccessMode(status: TaskStatus): boolean {
 
 export type AgentStatus = "active" | "archived";
 export type AgentWorkspaceMode = "read_only" | "read_write";
-export type AgentRole = "generalist" | "builder" | "reviewer" | "qa" | "custom";
 export type AgentContinuityKind = "collaboration_preference" | "working_pattern" | "role_lesson";
 export type AgentContinuityStatus = "candidate" | "retained" | "dismissed";
 
@@ -465,7 +464,6 @@ export interface AgentDefinition {
   id: string;
   name: string;
   description: string;
-  role: AgentRole;
   instructions: string;
   outputContract: string;
   icon: string;
@@ -481,7 +479,6 @@ export interface AgentDefinition {
 export interface AgentSnapshot {
   agentId: string;
   name: string;
-  role: AgentRole;
   instructions: string;
   outputContract: string;
   workspaceMode: AgentWorkspaceMode;
@@ -544,7 +541,7 @@ export interface SquadSnapshot {
   members: Array<{
     agentId: string;
     name: string;
-    role: AgentRole;
+    workspaceMode: AgentWorkspaceMode;
   }>;
   protocol: SquadProtocol;
   capturedAt: string;
@@ -604,7 +601,6 @@ export interface UpdateAgentContinuityInput {
 export interface AgentEditableFields {
   name: string;
   description: string;
-  role: AgentRole;
   instructions: string;
   outputContract: string;
   icon: string;

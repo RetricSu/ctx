@@ -2,7 +2,6 @@ import {
   taskRosterOwner,
   type AgentDefinition,
   type AgentEditableFields,
-  type AgentRole,
   type AgentSquad,
   type AgentWorkspaceMode,
   type RosterOwner,
@@ -49,7 +48,7 @@ export const CREATE_TASK_NAME = "create_task";
 export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; does not start a run or change this task.";
 
 export const LIST_AGENTS_NAME = "list_agents";
-export const LIST_AGENTS_DESCRIPTION = "List personal Agents as compact id/name/role/access rows. Active only by default; omits instructions and contracts. Use before update_agent if you need an id.";
+export const LIST_AGENTS_DESCRIPTION = "List personal Agents as compact id/name/access rows. Active only by default; omits instructions and contracts. Use before update_agent if you need an id.";
 
 export const LIST_SQUADS_NAME = "list_squads";
 export const LIST_SQUADS_DESCRIPTION = "List personal squads as compact id/name/leader/member rows. Active only by default; omits descriptions. Does not start a run or change the default owner.";
@@ -79,7 +78,6 @@ export interface CreateTaskToolInput {
   runtimeTarget: RuntimeTarget | null;
 }
 
-const AGENT_ROLES: AgentRole[] = ["generalist", "builder", "reviewer", "qa", "custom"];
 const WORKSPACE_MODES: AgentWorkspaceMode[] = ["read_only", "read_write"];
 const ACCESS_CEILINGS: TaskAccessMode[] = ["ask", "auto", "full"];
 const OWNER_TYPES: RosterOwner["type"][] = ["agent", "squad"];
@@ -89,8 +87,7 @@ const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
 const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   name: { type: "string", description: "Agent name, max 80 chars." },
   description: { type: "string", description: "Short description, max 600 chars." },
-  role: { type: "string", enum: AGENT_ROLES, description: "Agent role." },
-  instructions: { type: "string", description: "Role instructions, max 12000 chars." },
+  instructions: { type: "string", description: "Instructions, max 12000 chars." },
   outputContract: { type: "string", description: "Output contract, max 4000 chars." },
   icon: { type: "string", enum: AGENT_ICONS, description: "Roster icon name." },
   color: { type: "string", description: "Six-digit hex color, for example #5b6ee1." },
@@ -113,7 +110,7 @@ export interface ListFilterInput {
   limit: number;
 }
 
-export type ListableAgent = Pick<AgentDefinition, "id" | "name" | "role" | "description" | "status" | "workspaceMode" | "accessCeiling" | "runtimeDefaults">;
+export type ListableAgent = Pick<AgentDefinition, "id" | "name" | "description" | "status" | "workspaceMode" | "accessCeiling" | "runtimeDefaults">;
 export type ListableSquad = Pick<AgentSquad, "id" | "name" | "description" | "status" | "leaderAgentId" | "memberAgentIds">;
 export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status" | "ownerAgentId" | "owner" | "createdAt">;
 
@@ -309,7 +306,6 @@ export function parseCreateAgentInput(input: unknown): AgentEditableFields {
   return {
     name: record.name,
     description: typeof record.description === "string" ? record.description : "",
-    role: typeof record.role === "string" ? record.role as AgentRole : "custom",
     instructions: record.instructions,
     outputContract: record.outputContract,
     icon: typeof record.icon === "string" ? record.icon : "sparkles",
@@ -368,11 +364,6 @@ export function parseUpdateAgentInput(input: unknown): UpdateAgentToolInput {
     if (typeof record.description !== "string") throw new Error("description must be text");
     patch.description = record.description;
   }
-  if (record.role !== undefined) {
-    const role = optionalEnum(record.role, AGENT_ROLES, "role");
-    if (!role) throw new Error("role must be generalist, builder, reviewer, qa, custom");
-    patch.role = role;
-  }
   if (record.instructions !== undefined) {
     if (typeof record.instructions !== "string") throw new Error("instructions must be text");
     patch.instructions = record.instructions;
@@ -413,7 +404,6 @@ export function applyAgentUpdate(
     id: current.id,
     name: patch.name ?? current.name,
     description: patch.description ?? current.description,
-    role: patch.role ?? current.role,
     instructions: patch.instructions ?? current.instructions,
     outputContract: patch.outputContract ?? current.outputContract,
     icon: patch.icon ?? current.icon,
@@ -722,7 +712,7 @@ export function formatAgentList(options: {
 }): string {
   const matched = options.agents.filter((agent) => {
     if (!options.includeArchived && agent.status !== "active") return false;
-    return matchesQuery(options.query, [agent.id, agent.name, agent.role, agent.description]);
+    return matchesQuery(options.query, [agent.id, agent.name, agent.description]);
   });
   const shown = matched.slice(0, options.limit);
   const header = formatListHeader({
@@ -744,7 +734,6 @@ export function formatAgentList(options: {
     return [
       agent.id,
       compactText(agent.name, LIST_TOOL_NAME_MAX),
-      agent.role,
       `${agent.workspaceMode === "read_write" ? "rw" : "ro"}/${agent.accessCeiling}`,
       ...flags,
     ].join("  ");

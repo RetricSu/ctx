@@ -205,7 +205,6 @@ function agentFields(name: string): AgentEditableFields {
   return {
     name,
     description: "A custom teammate.",
-    role: "custom",
     instructions: "Inspect evidence and report clearly.",
     outputContract: "Return evidence and risks.",
     icon: "sparkles",

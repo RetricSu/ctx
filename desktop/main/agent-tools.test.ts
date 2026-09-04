@@ -177,7 +177,6 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
   }), {
     name: "Scout",
     description: "",
-    role: "custom",
     instructions: "Look around.",
     outputContract: "Report findings.",
     icon: "sparkles",
@@ -188,7 +187,6 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
   });
   assert.equal(parseCreateAgentInput({
     name: "QA helper",
-    role: "qa",
     instructions: "Test.",
     outputContract: "Results.",
     workspaceMode: "read_only",
@@ -286,7 +284,7 @@ test("parseUpdateAgentInput requires id and patches listed fields", () => {
   assert.throws(() => parseUpdateAgentInput({ instructions: "Be brief." }), /id required/);
   assert.throws(() => parseUpdateAgentInput({ id: "agent_builder" }), /at least one field to change/);
   assert.throws(() => parseUpdateAgentInput({ id: "   ", instructions: "Be brief." }), /id required/);
-  assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", role: "nope" }), /role must be generalist, builder, reviewer, qa, custom/);
+  assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", role: "nope" }), /at least one field to change/);
   assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", runtimeId: "pi", modelId: "grok-4.6" }), /OpenCode and Pi models require providerId/);
 });
 
@@ -294,7 +292,6 @@ test("applyAgentUpdate keeps unspecified roster fields", () => {
   const current = parseCreateAgentInput({
     name: "Scout",
     description: "Looks around",
-    role: "custom",
     instructions: "Look around.",
     outputContract: "Report findings.",
     icon: "search",
@@ -469,7 +466,6 @@ test("formatAgentList stays compact and hides archived Agents by default", () =>
   const generalist = {
     id: "agent_generalist",
     name: "Generalist",
-    role: "generalist" as const,
     description: "Flexible collaborator",
     status: "active" as const,
     workspaceMode: "read_write" as const,
@@ -482,7 +478,6 @@ test("formatAgentList stays compact and hides archived Agents by default", () =>
     {
       id: "agent_builder",
       name: "Builder",
-      role: "builder" as const,
       description: "Implementation-focused",
       status: "active" as const,
       workspaceMode: "read_write" as const,
@@ -492,7 +487,6 @@ test("formatAgentList stays compact and hides archived Agents by default", () =>
     {
       id: "agent_old",
       name: "Old",
-      role: "custom" as const,
       description: "Retired",
       status: "archived" as const,
       workspaceMode: "read_only" as const,
@@ -509,8 +503,8 @@ test("formatAgentList stays compact and hides archived Agents by default", () =>
     limit: 20,
   });
   assert.match(text, /^Agents 2 · default agent:agent_generalist\n/);
-  assert.match(text, /agent_generalist  Generalist  generalist  rw\/full  default  current/);
-  assert.match(text, /agent_builder  Builder  builder  rw\/full  rt=opencode\/gpt-5\/high/);
+  assert.match(text, /agent_generalist  Generalist  rw\/full  default  current/);
+  assert.match(text, /agent_builder  Builder  rw\/full  rt=opencode\/gpt-5\/high/);
   assert.doesNotMatch(text, /agent_old/);
   assert.doesNotMatch(text, /SECRET_INSTRUCTIONS/);
   assert.doesNotMatch(text, /Flexible collaborator/);
@@ -769,7 +763,7 @@ test("adapters render boolean and enum parameters", async () => {
         additionalProperties: false,
         properties: {
           name: { type: "string", description: "Agent name" },
-          role: { type: "string", enum: ["generalist", "builder"], description: "Role" },
+          mode: { type: "string", enum: ["fast", "careful"], description: "Mode" },
           isolated: { type: "boolean", description: "Isolated worktree" },
         },
         required: ["name"],
@@ -780,10 +774,10 @@ test("adapters render boolean and enum parameters", async () => {
     const pi = readFileSync(session.adapters.piExtensionPath, "utf8");
     assert.match(pi, /Type\.Boolean/);
     assert.match(pi, /Type\.Union/);
-    assert.match(pi, /Type\.Literal\("generalist"\)/);
+    assert.match(pi, /Type\.Literal\("fast"\)/);
     const opencode = readFileSync(path.join(session.adapters.opencodePluginDir, "tools", "draft_agent.js"), "utf8");
     assert.match(opencode, /"type":"boolean"/);
-    assert.match(opencode, /"enum":\["generalist","builder"\]/);
+    assert.match(opencode, /"enum":\["fast","careful"\]/);
   } finally {
     await session.close();
   }

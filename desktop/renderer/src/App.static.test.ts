@@ -419,7 +419,7 @@ test("delivery acceptance keeps other task composers and controls available", ()
 test("switching back to an accepting task keeps its in-progress state visible", () => {
   assert.match(appSource, /const deliveryAccepting = selectedTaskBusyAction === "finish-task"/);
   assert.match(appSource, /deliveryAccepting=\{deliveryAccepting\}/);
-  assert.match(appSource, /disabled=\{composerDisabled \|\| deliveryAccepting\}/);
+  assert.match(appSource, /disabled=\{composerDisabled \|\| \(!floorOpen && deliveryAccepting\)\}/);
   assert.match(workflowRailSource, /deliveryAccepting: boolean/);
   assert.match(workflowRailSource, /props\.deliveryReview \|\| props\.deliveryAccepting/);
   assert.match(workflowRailSource, /if \(running\) \{[\s\S]*?No check configured · finalizing delivery/);
@@ -570,8 +570,8 @@ test("composer access control is persisted per task and maps to three permission
   assert.match(composerSource, /Full access/);
   assert.match(appSource, /accessMode: selectedAccessMode/);
   assert.match(appSource, /api\.updateTaskAccessMode/);
-  assert.match(appSource, /canChangeTaskAccessMode\(selectedTask\.status\)/);
-  assert.match(appSource, /agentDisabled=\{Boolean\(selectedTask\) \|\| selectedTaskBusy \|\| memoryStage !== "idle"\}/);
+  assert.match(appSource, /canChangeTaskAccessMode\(composerTask\.status\)/);
+  assert.match(appSource, /agentDisabled=\{Boolean\(composerTask\) \|\| \(!floorOpen && selectedTaskBusy\) \|\| memoryStage !== "idle"\}/);
 });
 
 test("new-task composer remembers runtime and access preferences per project", () => {
@@ -604,7 +604,7 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   assert.match(agentManagerSource, /className="agent-roster-search"/);
   assert.match(agentManagerSource, /<Search size=\{15\} \/>/);
   assert.match(agentManagerSource, /placeholder="Search"/);
-  assert.match(agentManagerSource, /matchesRosterQuery\(query, agent\.name, agent\.role, agent\.description\)/);
+  assert.match(agentManagerSource, /matchesRosterQuery\(query, agent\.name, agent\.description, agent\.workspaceMode\)/);
   assert.match(agentManagerSource, /matchesRosterQuery\(query, squad\.name, squad\.description\)/);
   assert.match(agentManagerSource, /setQuery\(""\)/);
   assert.match(agentManagerSource, /No matches/);
@@ -616,7 +616,7 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   assert.match(agentManagerSource, /sortArchivedLast/);
   assert.match(agentManagerSource, /icon: selected\.icon, color: selected\.color/);
   assert.match(agentManagerSource, /icon: selectedSquad\.icon, color: selectedSquad\.color/);
-  const instructions = agentManagerSource.indexOf("Role instructions");
+  const instructions = agentManagerSource.indexOf(">Instructions<");
   const output = agentManagerSource.indexOf("Output contract");
   const description = agentManagerSource.indexOf("Description <small>optional</small>");
   const permissions = agentManagerSource.indexOf(">Permissions<");
@@ -633,9 +633,9 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   assert.doesNotMatch(managerCss, /rgba\(91,110,225/);
   assert.doesNotMatch(managerCss, /agent-add-button|agent-large-avatar|agent-editor-heading/);
   assert.match(agentManagerSource, /className="agent-editor-fields"/);
-  assert.match(agentManagerSource, /Role instructions<\/span><textarea rows=\{5\}/);
+  assert.match(agentManagerSource, /Instructions<\/span><textarea rows=\{5\}/);
   assert.match(agentManagerSource, /No agents yet/);
-  assert.match(agentManagerSource, /role === "qa" \? "QA"/);
+  assert.doesNotMatch(agentManagerSource, /Role instructions|formatRole|AgentRole/);
   assert.match(agentManagerSource, /creatingAgent \? " is-selected"/);
   assert.match(agentManagerSource, /creatingSquad \? " is-selected"/);
   assert.doesNotMatch(agentManagerSource, /Squad ·/);
@@ -663,7 +663,7 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
 });
 
 test("unsent composer drafts and attachments are restored when returning to a project or chat", () => {
-  assert.match(appSource, /composerDraftKey\(activeRepoId, selectedTaskId\)/);
+  assert.match(appSource, /composerDraftKey\(activeRepoId, composerTask\?\.id \?\? null\)/);
   assert.match(appSource, /switchComposerDraft/);
   assert.match(appSource, /useLayoutEffect/);
   assert.match(appSource, /fromKey: previousKey/);
@@ -748,7 +748,7 @@ test("restart composer placeholder reflects whether the conversation can resume"
 
 test("switching runtime in an existing task chat shows a quiet pending hint and a brief viewer after send", () => {
   assert.match(appSource, /\$\{runtimeDisplayName\(conversationRuntimeId\)\} → \$\{runtimeDisplayName\(effectiveRuntimeTarget\.runtimeId\)\} on next send/);
-  assert.match(appSource, /runtimeHandoffNotice=\{runtimeHandoffNotice\}/);
+  assert.match(appSource, /runtimeHandoffNotice=\{floorOpen \? null : runtimeHandoffNotice\}/);
   assert.match(appSource, /isVisibleRuntimeSwitchStatus/);
   assert.match(appSource, /isCompletedRuntimeSwitchStatus/);
   assert.match(appSource, /Send to continue on \$\{runtimeDisplayName\(taskRuntimeTarget\(task\)\?\.runtimeId\)\}/);
@@ -773,9 +773,15 @@ test("provider reconnects surface a visible countdown notice instead of silent s
   assert.match(conversationSource, /Provider connection restored/);
   assert.match(conversationSource, /parseReconnectStatus/);
   assert.match(conversationSource, /reconnect-notice-label/);
-  assert.match(appStyles, /\.reconnect-notice\.is-restored/);
   assert.match(appStyles, /\.reconnect-notice-attempt/);
   assert.doesNotMatch(appSource, /<ThreadMessage role="system"[^>]*>\s*<ReconnectNotice/);
+});
+
+test("a restored provider connection drops the notice instead of lingering", () => {
+  assert.match(conversationSource, /if \(parsed\.restored\) return null/);
+  assert.doesNotMatch(conversationSource, /"Reconnected"/);
+  assert.doesNotMatch(conversationSource, /is-restored/);
+  assert.doesNotMatch(appStyles, /reconnect-notice\.is-restored/);
 });
 
 test("provider reconnect notices render only the latest reconnect state", () => {
@@ -886,7 +892,7 @@ test("composer owner menu scrolls a long roster and hides runtime switching for 
   assert.match(appSource, /if \(owner\?\.type === "squad"\) return;/);
   assert.match(appSource, /newTaskRuntimeOverride && draftOwner\?\.type !== "squad"/);
   assert.match(appSource, /newTaskRuntimeOverride && composerOwner\?\.type !== "squad"/);
-  assert.match(appSource, /if \(!selectedTask && newTaskRuntimeOverride\)/);
+  assert.match(appSource, /if \(!composerTask && newTaskRuntimeOverride\)/);
 });
 
 test("project context opens as a titlebar card with list-first claim management", () => {
@@ -1016,15 +1022,15 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(terminalSource, /api\.startProjectTerminal/);
   assert.match(terminalSource, /api\.writeProjectTerminal/);
   const toolOrder = [
-    appSource.indexOf('aria-label="Floor"'),
     appSource.indexOf("<AgentControlPanel"),
+    appSource.indexOf('aria-label="Floor"'),
     appSource.indexOf("<ContextWorkspace"),
     appSource.indexOf("<WorktreeManager"),
     appSource.indexOf('aria-label="Terminal"'),
     appSource.indexOf('aria-label="File tree"'),
   ];
   assert.ok(toolOrder.every((index) => index >= 0), "titlebar tools must all be present");
-  assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: floor, agent, context, worktree, terminal, file tree");
+  assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: agent, floor, context, worktree, terminal, file tree");
   assert.match(appSource, /<TaskFloor/);
   assert.match(appSource, /<LayoutGrid size=\{16\} \/>/);
   assert.match(appSource, /setFloorOpen/);
@@ -1036,6 +1042,18 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(appStyles, /\.file-tree-row\.is-previewing/);
   assert.match(appStyles, /\.terminal-panel/);
   assert.match(appStyles, /\.workspace-tool/);
+});
+
+test("the floor keeps a new-task composer and packed bricks that share each band", () => {
+  assert.match(appSource, /const composerTask = floorOpen \? null : selectedTask/);
+  assert.match(appSource, /getComposerMode\(activeProject, composerTask, memoryStage\)/);
+  assert.match(appSource, /composerDraftKey\(activeRepoId, composerTask\?\.id \?\? null\)/);
+  assert.match(appSource, /composerDraftKey\(activeProject\.repoId, floorOpen \? null : task\.id\)/);
+  assert.doesNotMatch(appSource, /\{!floorOpen \? \(\s*<div className="composer-dock"/);
+  assert.match(appSource, /busy=\{floorOpen \? busyAction === "create-task" : selectedTaskBusy\}/);
+  assert.match(appSource, /canStop=\{!floorOpen && canStopTask\}/);
+  assert.match(appStyles, /flex: var\(--floor-heat\) 1 40px/);
+  assert.match(fixturesSource, /id: "dispatch"/);
 });
 
 test("project acceptance check opens in a standalone modal and is surfaced in the delivery panel", () => {

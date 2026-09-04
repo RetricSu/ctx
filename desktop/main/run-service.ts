@@ -262,7 +262,7 @@ export class TaskRunService {
       runtimeOverride: input.runtimeOverride ?? null,
     });
     // Side chats share the main task worktree without owning it, so they are
-    // always read-only regardless of the selected Agent role or access ceiling.
+    // always read-only regardless of the selected Agent workspace mode or access ceiling.
     const prepared: PreparedAgentRun = {
       ...base,
       snapshot: { ...base.snapshot, workspaceMode: "read_only", accessCeiling: "ask" },
@@ -2447,7 +2447,7 @@ ${message}`;
       : "";
     if (!writable) {
       await this.launchMemberAssignment(active, assignment.id, prepared, member.name);
-      return `Started ${member.name} (${member.role}) on this task. Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.${truncation}`;
+      return `Started ${member.name} (${member.workspaceMode}) on this task. Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.${truncation}`;
     }
     active.pendingSquadAssignmentIds.push(assignment.id);
     await this.recordAndEmit(active, {
@@ -2456,7 +2456,7 @@ ${message}`;
       status: "running",
       message: `Queued assignment to ${member.name}. They take exclusive write access after this turn.`,
     });
-    return `Queued ${member.name} (${member.role}). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
+    return `Queued ${member.name} (${member.workspaceMode}). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
   }
 
   private async hasQueuedWritableAssignment(leader: ActiveRun, taskId: string): Promise<boolean> {
@@ -2505,10 +2505,9 @@ ${message}`;
     if (prepared.snapshot.workspaceMode === "read_write" && this.writableMemberLive(task.id)) return true;
     const memberName = memberNameOverride ?? member.name;
     const snapshot = await this.projectService.captureDeliverySnapshot(task.id);
-    const purpose = member.role === "reviewer" ? "review" : member.role === "qa" ? "test" : "custom";
     const run = await this.workflowService.createAgentRun({
       taskId: task.id,
-      purpose,
+      purpose: "custom",
       lane: "member",
       prepared,
       inputFingerprint: snapshot.worktreeFingerprint,

@@ -18,7 +18,6 @@ test("AgentPromptBuilder deterministically separates Agent identity from reposit
   const agent: AgentSnapshot = {
     agentId: "agent_builder",
     name: "Builder",
-    role: "builder",
     instructions: "Implement the smallest complete change.",
     outputContract: "Return changed files and checks.",
     workspaceMode: "read_write",
@@ -32,6 +31,9 @@ test("AgentPromptBuilder deterministically separates Agent identity from reposit
 
   assert.deepEqual(first, second);
   assert.match(first.system, /Name: Builder/);
+  assert.match(first.system, /Workspace mode: read_write/);
+  assert.match(first.system, /^Instructions:/m);
+  assert.doesNotMatch(first.system, /^Role:/m);
   assert.match(first.system, /non-authoritative/);
   assert.match(first.system, /Only the human may authorize Context verification/);
   assert.match(first.system, /Fresh task workspaces may lack dependencies/);
@@ -46,7 +48,7 @@ test("AgentPromptBuilder deterministically separates Agent identity from reposit
   const side = builder.build({
     task,
     briefing,
-    agent: { ...agent, role: "builder", workspaceMode: "read_only", accessCeiling: "ask" },
+    agent: { ...agent, workspaceMode: "read_only", accessCeiling: "ask" },
     purpose: "custom",
     lane: "side",
   });
@@ -70,7 +72,6 @@ test("AgentPromptBuilder keeps rename_task available and asks later turns to nam
   const agent: AgentSnapshot = {
     agentId: "agent_builder",
     name: "Builder",
-    role: "builder",
     instructions: "Implement the smallest complete change.",
     outputContract: "Return changed files and checks.",
     workspaceMode: "read_write",
@@ -120,7 +121,6 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   const agent: AgentSnapshot = {
     agentId: "agent_builder",
     name: "Builder",
-    role: "builder",
     instructions: "Implement the smallest complete change.",
     outputContract: "Return changed files and checks.",
     workspaceMode: "read_write",
@@ -135,12 +135,14 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
     protocol: "leader_dispatch" as const,
     capturedAt: "2026-08-26T08:00:00.000Z",
     members: [
-      { agentId: "agent_builder", name: "Builder", role: "builder" as const },
-      { agentId: "agent_reviewer", name: "Reviewer", role: "reviewer" as const },
+      { agentId: "agent_builder", name: "Builder", workspaceMode: "read_write" as const },
+      { agentId: "agent_reviewer", name: "Reviewer", workspaceMode: "read_only" as const },
     ],
   };
   const leader = builder.build({ task, briefing, agent, squad });
   assert.match(leader.system, /leader of squad Delivery/);
+  assert.match(leader.system, /Builder \(read_write, agent_builder\)/);
+  assert.match(leader.system, /Reviewer \(read_only, agent_reviewer\)/);
   assert.match(leader.system, /assign_squad_member/);
   assert.match(leader.system, /short slice of work/);
   assert.match(leader.system, /Do not paste the user message/);
@@ -149,9 +151,9 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   const member = builder.build({
     task,
     briefing,
-    agent: { ...agent, agentId: "agent_reviewer", name: "Reviewer", role: "reviewer", workspaceMode: "read_only" },
+    agent: { ...agent, agentId: "agent_reviewer", name: "Reviewer", workspaceMode: "read_only" },
     lane: "member",
-    purpose: "review",
+    purpose: "custom",
     squad,
     assignment: {
       id: "assign_one",

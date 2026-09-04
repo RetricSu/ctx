@@ -331,6 +331,25 @@ body {
   padding-inline: 16px;
 }
 
+.floor-dispatch {
+  display: flex;
+  min-height: 420px;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--surface-main);
+}
+
+.floor-dispatch .task-floor {
+  min-height: 0;
+  flex: 1;
+}
+
+.floor-dispatch .composer-dock {
+  padding-inline: 16px;
+}
+
 .composer-owner-menu-fixture {
   padding-top: 430px;
 }
