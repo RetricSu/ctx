@@ -470,7 +470,11 @@ test("TaskRunService update_agent patches roster fields without rewriting the sn
   assert.ok(toolSession);
   const snapshotInstructions = (await projectService.getTask(task.id)).agentSnapshot?.instructions;
 
+  await assert.rejects(toolSession.invoke("update_agent", {
+    instructions: "Be brief and keep diffs small.",
+  }), /id required/);
   const text = await toolSession.invoke("update_agent", {
+    id: "agent_generalist",
     instructions: "Be brief and keep diffs small.",
     accessCeiling: "ask",
   });

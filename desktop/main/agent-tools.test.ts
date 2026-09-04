@@ -72,7 +72,7 @@ test("selectTools hides create_agent from side chats and candidate mode", () => 
 });
 
 test("selectTools hides update_agent from side chats and candidate mode", () => {
-  const tool = updateAgentTool(async (input) => input.id ?? "current");
+  const tool = updateAgentTool(async (input) => input.id);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), UPDATE_AGENT_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
@@ -251,9 +251,9 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
   }), /reasoningEffort must be text/);
 });
 
-test("parseUpdateAgentInput patches listed fields and leaves the rest unset", () => {
-  assert.deepEqual(parseUpdateAgentInput({ instructions: "Be brief." }), {
-    id: null,
+test("parseUpdateAgentInput requires id and patches listed fields", () => {
+  assert.deepEqual(parseUpdateAgentInput({ id: "agent_generalist", instructions: "Be brief." }), {
+    id: "agent_generalist",
     instructions: "Be brief.",
   });
   assert.deepEqual(parseUpdateAgentInput({
@@ -274,11 +274,12 @@ test("parseUpdateAgentInput patches listed fields and leaves the rest unset", ()
       reasoningEffort: "high",
     },
   });
-  assert.throws(() => parseUpdateAgentInput({}), /at least one field to change/);
+  assert.throws(() => parseUpdateAgentInput({}), /id required/);
+  assert.throws(() => parseUpdateAgentInput({ instructions: "Be brief." }), /id required/);
   assert.throws(() => parseUpdateAgentInput({ id: "agent_builder" }), /at least one field to change/);
   assert.throws(() => parseUpdateAgentInput({ id: "   ", instructions: "Be brief." }), /id required/);
-  assert.throws(() => parseUpdateAgentInput({ role: "nope" }), /role must be generalist, builder, reviewer, qa, custom/);
-  assert.throws(() => parseUpdateAgentInput({ runtimeId: "pi", modelId: "grok-4.6" }), /OpenCode and Pi models require providerId/);
+  assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", role: "nope" }), /role must be generalist, builder, reviewer, qa, custom/);
+  assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", runtimeId: "pi", modelId: "grok-4.6" }), /OpenCode and Pi models require providerId/);
 });
 
 test("applyAgentUpdate keeps unspecified roster fields", () => {
@@ -305,7 +306,7 @@ test("applyAgentUpdate keeps unspecified roster fields", () => {
     instructions: "Stay close.",
   });
   assert.deepEqual(applyAgentUpdate({ ...current, id: "agent_scout" }, {
-    id: null,
+    id: "agent_scout",
     runtimeDefaults: {
       runtimeId: "codex",
       profileId: null,

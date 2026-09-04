@@ -2308,9 +2308,8 @@ ${message}`;
 
   private async executeUpdateAgent(context: ToolContext, input: UpdateAgentToolInput): Promise<string> {
     this.activeForTool(context);
-    const id = input.id ?? context.agentId;
-    const current = (await this.agentService.listAgents()).find((agent) => agent.id === id);
-    if (!current) throw new Error(`Unknown Agent: ${id}`);
+    const current = (await this.agentService.listAgents()).find((agent) => agent.id === input.id);
+    if (!current) throw new Error(`Unknown Agent: ${input.id}`);
     const updated = await this.agentService.updateAgent(applyAgentUpdate(current, input));
     return `Updated Agent ${updated.name} (${updated.id}).`;
   }

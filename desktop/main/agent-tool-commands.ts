@@ -35,7 +35,7 @@ export const CREATE_AGENT_NAME = "create_agent";
 export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form, including optional runtime/profile/provider/model/reasoning defaults. Adds it to the Agent team; does not start a run or change the default Agent.";
 
 export const UPDATE_AGENT_NAME = "update_agent";
-export const UPDATE_AGENT_DESCRIPTION = "Update a personal Agent. Same fields as the Agent Manager Save Agent form, including optional runtime/profile/provider/model/reasoning defaults. Omit id to update the current Agent; only send fields you want to change. Does not start a run, change the default Agent, or rewrite this task's snapshot.";
+export const UPDATE_AGENT_DESCRIPTION = "Update a personal Agent. Same fields as the Agent Manager Save Agent form, including optional runtime/profile/provider/model/reasoning defaults. id is required; only send fields you want to change. Does not start a run, change the default Agent, or rewrite this task's snapshot.";
 
 export const CREATE_SQUAD_NAME = "create_squad";
 export const CREATE_SQUAD_DESCRIPTION = "Create a personal Agent squad. Same fields as the Agent Manager New Squad form: name, description, icon, color, leaderAgentId, and memberAgentIds. Adds it to the roster; does not start a run or change the default owner. Members must be existing Agent ids and include the leader.";
@@ -104,7 +104,7 @@ const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
 };
 
 export type UpdateAgentToolInput = {
-  id: string | null;
+  id: string;
 } & Partial<AgentEditableFields>;
 
 export interface ListFilterInput {
@@ -330,10 +330,10 @@ export function updateAgentTool(
       type: "object",
       additionalProperties: false,
       properties: {
-        id: { type: "string", description: "Agent id, for example agent_generalist. Omit to update the current Agent." },
+        id: { type: "string", description: "Agent id, for example agent_generalist." },
         ...AGENT_EDITABLE_PROPERTIES,
       },
-      required: [],
+      required: ["id"],
     },
     policy: {
       lanes: ["main"],
@@ -347,7 +347,7 @@ export function updateAgentTool(
       label: "Update Agent",
       promptSnippet: "Update a personal Agent in the team roster",
       promptGuidelines: [
-        "Use update_agent to change an existing Agent's settings, same as the Agent Manager Save Agent form. Omit id to update the current Agent. Use list_agents if you need an id. Only send fields you want to change. Optional runtimeId, profileId, providerId, modelId, and reasoningEffort replace the Agent's runtime default. It does not start a run, change the default Agent, or rewrite this task's snapshot.",
+        "Use update_agent to change an existing Agent's settings, same as the Agent Manager Save Agent form. id is required; use list_agents if you need one. Only send fields you want to change. Optional runtimeId, profileId, providerId, modelId, and reasoningEffort replace the Agent's runtime default. It does not start a run, change the default Agent, or rewrite this task's snapshot.",
       ],
     },
   };
@@ -357,12 +357,9 @@ export function parseUpdateAgentInput(input: unknown): UpdateAgentToolInput {
   const record = input && typeof input === "object" && !Array.isArray(input)
     ? input as Record<string, unknown>
     : {};
-  const patch: UpdateAgentToolInput = {
-    id: record.id === undefined || record.id === null
-      ? null
-      : optionalNullableText(record.id, "id"),
-  };
-  if (record.id !== undefined && record.id !== null && !patch.id) throw new Error("id required");
+  const id = optionalNullableText(record.id, "id");
+  if (!id) throw new Error("id required");
+  const patch: UpdateAgentToolInput = { id };
   if (record.name !== undefined) {
     if (typeof record.name !== "string") throw new Error("name must be text");
     patch.name = record.name;
