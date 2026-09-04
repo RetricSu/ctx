@@ -1219,6 +1219,15 @@ export class TaskRunService {
       if (active.reconnect?.timer) return;
       // A turn that is about to complete normally ends the reconnect watch; the
       // next prompt dispatch re-arms it with fresh content.
+      const reconnectWasActive = active.reconnect !== null;
+      if (reconnectWasActive) {
+        await this.recordAndEmit(active, {
+          ...identity,
+          kind: "status",
+          status: "running",
+          message: reconnectResumedMessage(),
+        });
+      }
       this.clearReconnect(active);
       active.idleHandling = true;
       try {

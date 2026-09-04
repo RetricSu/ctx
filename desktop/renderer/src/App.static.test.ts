@@ -703,6 +703,11 @@ test("provider reconnects surface a visible countdown notice instead of silent s
   assert.doesNotMatch(appSource, /<ThreadMessage role="system"[^>]*>\s*<ReconnectNotice/);
 });
 
+test("provider reconnect notices render only the latest reconnect state", () => {
+  assert.match(appSource, /lastReconnectNoticeId/);
+  assert.match(appSource, /item\.id !== lastReconnectNoticeId/);
+});
+
 test("in-progress messages animate the text without a separate dot indicator", () => {
   assert.doesNotMatch(appSource, /className="thinking-line"><i/);
   assert.match(appStyles, /\.thinking-line[\s\S]*?background-clip: text/);
