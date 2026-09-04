@@ -586,7 +586,10 @@ export function SquadAssignmentResult(props: { message: string }): ReactElement 
         </span>
         <span className="squad-assignment-result-status"><Check size={12} />Delivered</span>
       </header>
-      {summary ? <MarkdownMessage text={summary} /> : <p className="muted-answer">No summary.</p>}
+      <details className="squad-assignment-result-details">
+        <summary>View delivery note</summary>
+        {summary ? <MarkdownMessage text={summary} /> : <p className="muted-answer">No summary.</p>}
+      </details>
     </article>
   );
 }

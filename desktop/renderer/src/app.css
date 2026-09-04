@@ -6222,6 +6222,26 @@ button.composer-diff {
 .squad-assignment-result .markdown-body p {
   white-space: pre-wrap;
 }
+.squad-assignment-result-details {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+.squad-assignment-result-details > summary {
+  width: fit-content;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  list-style: none;
+}
+.squad-assignment-result-details > summary::-webkit-details-marker {
+  display: none;
+}
+.squad-assignment-result-details > summary::after {
+  content: " +";
+}
+.squad-assignment-result-details[open] > summary::after {
+  content: " −";
+}
 .agent-field-grid textarea { resize: vertical; line-height: 1.45; }
 .agent-runtime-default { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; color: var(--text-muted); font-size: 11px; }
 .agent-runtime-default > .span-two,
