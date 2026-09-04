@@ -1410,7 +1410,7 @@ const catalog: FixtureSection[] = [
       {
         id: "owner-menu",
         title: "Owner menu",
-        note: "long roster scrolls inside the picker",
+        note: "filter a long roster inside the picker",
         width: 560,
         frame: "composer",
         render: () => (
