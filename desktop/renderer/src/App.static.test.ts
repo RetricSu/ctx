@@ -480,6 +480,16 @@ test("candidate decisions remain explicit and immutable after the task starts", 
   assert.match(appSource, /mutable=\{props\.projectKickoff \|\| props\.canStartTask\}/);
 });
 
+test("composer textarea grows with the draft instead of clipping extra lines", () => {
+  assert.match(composerSource, /syncComposerTextareaHeight/);
+  assert.match(composerSource, /node\.style\.height = "0px"/);
+  assert.match(composerSource, /scrollHeight/);
+  assert.match(composerSource, /rows=\{1\}/);
+  assert.match(appStyles, /\.composer-card textarea \{[^}]*min-height: 56px;/);
+  assert.match(appStyles, /\.composer-card textarea \{[^}]*max-height: 160px;/);
+  assert.match(appStyles, /\.composer-card textarea \{[^}]*overflow-y: auto;/);
+});
+
 test("composer image attachments sit above the textarea so the toolbar stays next to the input", () => {
   const attachmentsIndex = composerSource.indexOf("className=\"composer-attachments\"");
   const textareaIndex = composerSource.indexOf("<textarea");

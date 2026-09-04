@@ -82,6 +82,14 @@ export interface QueuedFollowupPreview {
   attachments: ImageAttachmentMetadata[];
 }
 
+const COMPOSER_TEXTAREA_MIN_PX = 56;
+const COMPOSER_TEXTAREA_MAX_PX = 160;
+
+function syncComposerTextareaHeight(node: HTMLTextAreaElement): void {
+  node.style.height = "0px";
+  node.style.height = `${Math.min(Math.max(node.scrollHeight, COMPOSER_TEXTAREA_MIN_PX), COMPOSER_TEXTAREA_MAX_PX)}px`;
+}
+
 export function Composer(props: ComposerProps): ReactElement {
   const accessMenuRef = useRef<HTMLDetailsElement>(null);
   const agentMenuRef = useRef<HTMLDetailsElement>(null);
@@ -93,10 +101,12 @@ export function Composer(props: ComposerProps): ReactElement {
   useLayoutEffect(() => {
     const node = textareaRef.current;
     if (!node) return;
-    if (composingRef.current && props.value === lastEmittedValueRef.current) return;
-    if (node.value !== props.value) node.value = props.value;
-    lastEmittedValueRef.current = props.value;
-  }, [props.value]);
+    if (!(composingRef.current && props.value === lastEmittedValueRef.current)) {
+      if (node.value !== props.value) node.value = props.value;
+      lastEmittedValueRef.current = props.value;
+    }
+    syncComposerTextareaHeight(node);
+  }, [props.value, props.imageAttachments.length, props.fileAttachments.length, props.runtimeHandoffNotice]);
   useDismissibleDetails(accessMenuRef, agentMenuRef);
   const attachmentsDisabled = props.attachmentsDisabled === true || props.disabled === true;
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
@@ -237,18 +247,20 @@ export function Composer(props: ComposerProps): ReactElement {
           disabled={props.disabled}
           onChange={(event) => {
             lastEmittedValueRef.current = event.target.value;
+            syncComposerTextareaHeight(event.currentTarget);
             props.onChange(event.target.value);
           }}
           onCompositionStart={() => { composingRef.current = true; }}
           onCompositionEnd={(event) => {
             composingRef.current = false;
             lastEmittedValueRef.current = event.currentTarget.value;
+            syncComposerTextareaHeight(event.currentTarget);
             props.onChange(event.currentTarget.value);
           }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           placeholder={props.placeholder}
-          rows={3}
+          rows={1}
           defaultValue={props.value}
         />
         {props.voiceStatus === "recording" && props.voicePartial ? (
