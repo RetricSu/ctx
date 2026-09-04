@@ -1243,7 +1243,7 @@ export class ProjectService {
 
   async acceptDelivery(
     taskId: string,
-    options: { onCheckEvent?: (event: DeliveryCheckEvent) => void } = {},
+    options: { onCheckEvent?: (event: DeliveryCheckEvent) => void; signal?: AbortSignal } = {},
   ): Promise<DeliveryReceipt> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
@@ -1267,6 +1267,7 @@ export class ProjectService {
 
     const check = await this.runConfiguredProjectCheck(taskId, {
       ...(options.onCheckEvent ? { onEvent: options.onCheckEvent } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
     });
     const checkBlockers = checkCommandBlockers(check);
     const now = this.isoNow();
@@ -2042,6 +2043,7 @@ async function runCheckCommand(
   return new Promise<CheckResult>((resolve, reject) => {
     let settled = false;
     let timedOut = false;
+    let stopped = false;
     let stdout = "";
     let stderr = "";
     let log = "";
@@ -2074,6 +2076,7 @@ async function runCheckCommand(
         startedAt: started.toISOString(),
         completedAt: completed.toISOString(),
         timedOut,
+        stopped,
         ran: true,
       };
       void persistCheckLog(options.logPath, logText).then(
@@ -2084,10 +2087,9 @@ async function runCheckCommand(
 
     const abort = () => {
       if (settled) return;
+      stopped = true;
       killProcessGroup(child.pid);
-      settled = true;
-      clearTimeout(timeout);
-      reject(new Error("Delivery review was cancelled."));
+      finish(1, "Check command was stopped by the user.\n");
     };
 
     child.stdout?.setEncoding("utf8");
@@ -2121,6 +2123,7 @@ async function runCheckCommand(
       abort();
     } else {
       options.signal?.addEventListener("abort", abort, { once: true });
+      if (options.signal?.aborted) abort();
     }
   });
 }
@@ -2343,6 +2346,7 @@ function pendingCheckResult(command: string): CheckResult {
 
 function checkCommandBlockers(check: CheckResult): string[] {
   if (check.ran === false) return [];
+  if (check.stopped) return ["Check command was stopped."];
   const blockers: string[] = [];
   if (check.exitCode !== 0) blockers.push(`Check command exited ${check.exitCode}.`);
   if (check.timedOut) blockers.push("Check command timed out.");

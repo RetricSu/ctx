@@ -77,6 +77,7 @@ interface AgentControlPanelProps {
   onFinish(): void;
   onRerunReview(): void;
   onSendDeliveryFeedback(message: string): void;
+  onStopDeliveryCheck(): void;
 }
 
 export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
@@ -288,6 +289,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             onFinish={props.onFinish}
             onRerun={props.onRerunReview}
             onSendDeliveryFeedback={props.onSendDeliveryFeedback}
+            onStop={props.onStopDeliveryCheck}
           />
         ) : null}
 
@@ -355,6 +357,7 @@ function DeliveryControl(props: {
   onFinish(): void;
   onRerun(): void;
   onSendDeliveryFeedback(message: string): void;
+  onStop(): void;
 }): ReactElement {
   if (props.task.status === "accepted") {
     return (
@@ -375,7 +378,7 @@ function DeliveryControl(props: {
           detail={props.acceptingDelivery ? "Running the final acceptance steps" : "Preparing a change and Context check…"}
           running={props.acceptingDelivery}
         />
-        {props.acceptingDelivery ? <DeliveryAcceptanceProgress /> : null}
+        {props.acceptingDelivery ? <DeliveryAcceptanceProgress onStop={props.onStop} /> : null}
       </section>
     );
   }
@@ -391,7 +394,7 @@ function DeliveryControl(props: {
   return (
     <section className={`agent-control-section delivery-control${props.acceptingDelivery ? " is-running" : ""}`}>
       <DeliveryControlHeader heading={heading} detail={detail} running={props.acceptingDelivery} />
-      <DeliveryCheckBlock check={props.review.check} blockers={props.review.acceptBlockers} live={props.liveDeliveryCheck} busy={props.busy} acceptingDelivery={props.acceptingDelivery} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} />
+      <DeliveryCheckBlock check={props.review.check} blockers={props.review.acceptBlockers} live={props.liveDeliveryCheck} busy={props.busy} acceptingDelivery={props.acceptingDelivery} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} onStop={props.onStop} />
       {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
       ) : null}
@@ -436,8 +439,8 @@ function DeliveryControlHeader(props: { heading: string; detail: string; running
 function DeliveryCheckRecord(props: { check: CheckResult }): ReactElement | null {
   const check = props.check;
   if (!check.command || check.ran === false) return null;
-  const failed = check.timedOut || check.exitCode !== 0;
-  const label = check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
+  const failed = Boolean(check.stopped) || check.timedOut || check.exitCode !== 0;
+  const label = check.stopped ? "Check stopped" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
   const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim();
   const seconds = Math.round(check.durationMs / 100) / 10;
   return (
@@ -457,7 +460,7 @@ function DeliveryCheckRecord(props: { check: CheckResult }): ReactElement | null
   );
 }
 
-function DeliveryAcceptanceProgress(): ReactElement {
+function DeliveryAcceptanceProgress(props: { onStop(): void }): ReactElement {
   return (
     <div className="delivery-check delivery-check-ci is-pending" role="status">
       <div className="delivery-check-ci-header">
@@ -465,10 +468,28 @@ function DeliveryAcceptanceProgress(): ReactElement {
           <span className="delivery-check-ci-icon is-working"><LoaderCircle size={14} className="run-status-spin" /></span>
           <span><strong>Acceptance check</strong><small>Starting in the task worktree</small></span>
         </div>
-        <span className="delivery-check-elapsed is-starting"><small>Preparing</small></span>
+        <div className="delivery-check-ci-meta">
+          <span className="delivery-check-elapsed is-starting"><small>Preparing</small></span>
+          <DeliveryCheckStopButton onStop={props.onStop} />
+        </div>
       </div>
       <div className="delivery-check-progress" aria-hidden="true"><span /></div>
     </div>
+  );
+}
+
+function DeliveryCheckStopButton(props: { onStop(): void }): ReactElement {
+  return (
+    <button
+      className="button-quiet is-danger delivery-check-stop"
+      type="button"
+      aria-label="Stop acceptance check"
+      title="Stop this check. Delivery stays unaccepted and the check fails."
+      onClick={props.onStop}
+    >
+      <CircleStop size={14} />
+      Stop
+    </button>
   );
 }
 
@@ -480,6 +501,7 @@ function DeliveryCheckBlock(props: {
   acceptingDelivery: boolean;
   onRerun(): void;
   onSendDeliveryFeedback(message: string): void;
+  onStop(): void;
 }): ReactElement {
   const [autoRelay, setAutoRelay] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -487,7 +509,7 @@ function DeliveryCheckBlock(props: {
   const check = props.check;
   const command = props.live?.command ?? check.command;
   const running = props.live !== null;
-  const failed = check.timedOut || check.exitCode !== 0;
+  const failed = Boolean(check.stopped) || check.timedOut || check.exitCode !== 0;
   const feedback = deliveryCheckFeedback(check, props.blockers);
   const checkKey = `${check.completedAt}:${check.exitCode}:${check.timedOut}:${check.stderr.length}:${check.stdout.length}`;
   useEffect(() => {
@@ -513,7 +535,10 @@ function DeliveryCheckBlock(props: {
             <span className="delivery-check-ci-icon is-working"><SquareTerminal size={14} /></span>
             <span><strong>Acceptance check</strong><small>{props.acceptingDelivery ? "Running in the task worktree" : "Running check"}</small></span>
           </div>
-          <DeliveryCheckElapsed startedAt={props.live!.startedAt} />
+          <div className="delivery-check-ci-meta">
+            <DeliveryCheckElapsed startedAt={props.live!.startedAt} />
+            <DeliveryCheckStopButton onStop={props.onStop} />
+          </div>
         </div>
         <div className="delivery-check-command">
           <span className="delivery-check-command-icon" aria-hidden="true"><SquareTerminal size={12} /></span>
@@ -526,7 +551,7 @@ function DeliveryCheckBlock(props: {
     );
   }
   if (props.acceptingDelivery) {
-    return <DeliveryAcceptanceProgress />;
+    return <DeliveryAcceptanceProgress onStop={props.onStop} />;
   }
   if (!command) {
     return (
@@ -552,7 +577,7 @@ function DeliveryCheckBlock(props: {
       </div>
     );
   }
-  const label = running ? "Running check" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
+  const label = running ? "Running check" : check.stopped ? "Check stopped" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
   const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim();
   const seconds = Math.round(check.durationMs / 100) / 10;
   return (

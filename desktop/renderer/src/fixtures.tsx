@@ -382,6 +382,7 @@ function DeliveryPanel(props: {
   runInsights?: Record<string, AgentRunConversationInsight>;
   sideChatSnippets?: Record<string, string | null>;
   onSendSideChatToMain?: (runId: string) => void;
+  accepting?: boolean;
 }): ReactElement {
   return (
     <AgentControlPanel
@@ -392,8 +393,8 @@ function DeliveryPanel(props: {
       liveSessions={props.liveSessions ?? []}
       deliveryReview={props.review ?? null}
       liveDeliveryCheck={props.live ?? null}
-      busy={false}
-      deliveryAccepting={false}
+      busy={props.accepting === true}
+      deliveryAccepting={props.accepting === true}
       handoffProgress={null}
       canResolveDelivery={true}
       runtimeInventory={null}
@@ -415,6 +416,7 @@ function DeliveryPanel(props: {
       onFinish={noop}
       onRerunReview={noop}
       onSendDeliveryFeedback={noop}
+      onStopDeliveryCheck={noop}
     />
   );
 }
@@ -1008,10 +1010,11 @@ const catalog: FixtureSection[] = [
       {
         id: "check-running",
         title: "Check running",
-        note: "live output",
+        note: "live output + stop",
         render: () => (
           <DeliveryPanel
             status="delivery_review"
+            accepting
             review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })}
             live={{ command: "pnpm test", timeoutMs: 120_000, startedAt: Date.now() - 74_000, output: "> ctx@0.1.0 test\n> node --test\n\n▶ core\n  ✔ validates context (4.2ms)\n  ✔ pins claims (1.1ms)\n…" }}
           />

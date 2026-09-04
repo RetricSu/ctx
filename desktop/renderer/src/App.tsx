@@ -1787,6 +1787,16 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
+  const stopDeliveryCheck = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    try {
+      await api.stopDeliveryCheck(selectedTask.id);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, [selectedTask]);
+
   const openAcceptanceFailureTask = useCallback(() => {
     const failed = acceptanceFailure;
     if (!failed) return;
@@ -2442,6 +2452,7 @@ export function App(): ReactElement {
                 onFinish={() => void finishTask()}
                 onRerunReview={() => void rerunDeliveryReview()}
                 onSendDeliveryFeedback={(message) => void sendDeliveryFeedback(selectedTask.id, message)}
+                onStopDeliveryCheck={() => void stopDeliveryCheck()}
               />
             ) : null}
             {activeProject ? (

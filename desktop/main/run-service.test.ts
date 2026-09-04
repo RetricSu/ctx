@@ -938,6 +938,31 @@ test("TaskRunService rejects delivery acceptance while the active session is not
   assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
 });
 
+test("TaskRunService can stop an in-flight acceptance check", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Stop accept check",
+    checkCommand: `${process.execPath} -e "process.stdout.write('hi\\n'); setTimeout(() => {}, 30000)"`,
+  });
+  await projectService.runDeliveryReview(task.id);
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => new FakeOpenCodeRun()));
+  const pending = runService.acceptDelivery(task.id, {
+    onCheckEvent: (event) => {
+      if (event.kind === "started") void runService.stopDeliveryCheck(task.id);
+    },
+  });
+
+  await assert.rejects(() => pending, /stopped/);
+  const failed = await projectService.getLatestDeliveryReview(task.id);
+  assert.equal(failed?.check.stopped, true);
+  assert.equal(failed?.check.ran, true);
+  assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+});
+
 test("TaskRunService ignores events from non-active sessions", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

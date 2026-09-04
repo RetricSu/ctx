@@ -102,6 +102,7 @@ export const DESKTOP_IPC = {
   getLatestDeliveryReview: "ctx-desktop:delivery:latest-review",
   verifyImpactedClaim: "ctx-desktop:delivery:verify-claim",
   acceptDelivery: "ctx-desktop:delivery:accept",
+  stopDeliveryCheck: "ctx-desktop:delivery:stop-check",
   deliveryCheckEvent: "ctx-desktop:delivery:check-event",
   getProjectContext: "ctx-desktop:context:get",
   saveProjectClaim: "ctx-desktop:context:save-claim",
@@ -375,6 +376,7 @@ export interface DesktopApi {
   getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null>;
   verifyImpactedClaim(input: VerifyImpactedClaimInput): Promise<DeliveryReview>;
   acceptDelivery(taskId: string): Promise<DeliveryReceipt>;
+  stopDeliveryCheck(taskId: string): Promise<void>;
   onDeliveryCheckEvent(listener: (event: DeliveryCheckEvent) => void): () => void;
   getProjectContext(repoId: string): Promise<ProjectContextSnapshot>;
   saveProjectClaim(input: SaveProjectClaimInput): Promise<ProjectContextSnapshot>;
@@ -1228,6 +1230,8 @@ export interface CheckResult {
   startedAt: string;
   completedAt: string;
   timedOut: boolean;
+  /** True when the user stopped the in-flight acceptance check. Missing on stored results. */
+  stopped?: boolean;
   /** False until Accept delivery runs the command. Missing means a stored already-run result. */
   ran?: boolean;
   /** UTF-8 size of the on-disk interleaved check log sidecar. */

@@ -2662,6 +2662,24 @@ button.project-row {
   gap: 12px;
 }
 
+.delivery-check-ci-meta {
+  display: grid;
+  flex: 0 0 auto;
+  justify-items: end;
+  gap: 6px;
+}
+
+.delivery-check-stop {
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 620;
+}
+
 .delivery-check-ci-title {
   display: flex;
   min-width: 0;

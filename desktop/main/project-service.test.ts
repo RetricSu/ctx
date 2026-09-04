@@ -1593,6 +1593,35 @@ test("accept delivery times out and gates a hung check command", async () => {
   assert.equal((await service.getTask(ready.id)).status, "delivery_review");
 });
 
+test("stopping an in-flight acceptance check fails delivery and keeps review", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Stop check",
+    checkCommand: `${process.execPath} -e "process.stdout.write('hi\\n'); setTimeout(() => {}, 30000)"`,
+  });
+  const ready = await service.confirmCtxInit(task.id);
+  await service.runDeliveryReview(ready.id);
+  const abort = new AbortController();
+  const pending = service.acceptDelivery(ready.id, {
+    signal: abort.signal,
+    onCheckEvent: (event) => {
+      if (event.kind === "output") abort.abort();
+    },
+  });
+
+  await assert.rejects(() => pending, /stopped/);
+  const failed = await service.getLatestDeliveryReview(ready.id);
+  assert.equal(failed?.check.stopped, true);
+  assert.equal(failed?.check.ran, true);
+  assert.notEqual(failed?.check.exitCode, 0);
+  assert.match(failed?.check.stderr ?? "", /stopped by the user/);
+  assert.equal(failed?.acceptBlockers.some((blocker) => /stopped/.test(blocker)), true);
+  assert.equal((await service.getTask(ready.id)).status, "delivery_review");
+});
+
 test("blocking ctx impact prevents delivery until an explicit verify creates a receipt", async () => {
   const repo = makeRepo();
   const service = makeService();
