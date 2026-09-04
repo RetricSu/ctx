@@ -409,7 +409,7 @@ test("new tasks can start while another Agent Run is still active", () => {
 test("delivery acceptance keeps other task composers and controls available", () => {
   assert.match(appSource, /const \[taskBusyActions, setTaskBusyActions\]/);
   assert.match(appSource, /const selectedTaskBusyAction = taskBusyAction\(taskBusyActions, selectedTask\?\.id \?\? null\)/);
-  assert.match(appSource, /const taskId = selectedTask\.id;\s*const taskTitle = selectedTask\.title;\s*beginTaskAction\(taskId, "finish-task"\)/);
+  assert.match(appSource, /const taskId = selectedTask\.id;[\s\S]*?const taskTitle = selectedTask\.title;[\s\S]*?beginTaskAction\(taskId, "finish-task"\)/);
   assert.match(appSource, /busy=\{selectedTaskBusy\}/);
   assert.match(appSource, /liveDeliveryChecks\[selectedTask\.id\]/);
   assert.match(appSource, /\[event\.taskId\]: \{ taskId: event\.taskId, command: event\.command/);
@@ -440,12 +440,19 @@ test("delivery panel offers a small skip-check-to-accept escape hatch", () => {
   assert.match(appSource, /onSkipCheck=\{\(\) => void finishTask\(\{ skipCheck: true \}\)\}/);
   assert.match(appSource, /const finishTask = useCallback\(async \(options\?: \{ skipCheck\?: boolean \}\)/);
   assert.match(appSource, /await api\.acceptDelivery\(taskId, options\)/);
+  assert.match(appSource, /setDeliverySkippingCheck\(options\?\.skipCheck === true\)/);
+  assert.match(appSource, /deliverySkippingCheck=\{deliverySkippingCheck\}/);
   assert.match(workflowRailSource, /onSkipCheck\(\): void/);
+  assert.match(workflowRailSource, /deliverySkippingCheck: boolean/);
   assert.match(workflowRailSource, /Skip check &amp; accept/);
   assert.match(workflowRailSource, /Accept without the check/);
   assert.match(workflowRailSource, /props\.review\.check\.command\.trim\(\) && props\.review\.canAccept \?/);
   assert.match(workflowRailSource, /check\.skipped \? "Check skipped"/);
+  assert.match(workflowRailSource, /Accepting without running the acceptance check/);
+  assert.match(workflowRailSource, /check\.skipped \? "Not run"/);
+  assert.match(workflowRailSource, /props\.skipping/);
   assert.match(appStyles, /\.delivery-skip-link/);
+  assert.match(appStyles, /\.delivery-check-skipping/);
 });
 
 test("acceptance failure on another task names the task and offers open or send-to-agent actions", () => {

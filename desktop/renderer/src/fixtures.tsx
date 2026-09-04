@@ -304,6 +304,7 @@ const failedCheck: CheckResult = {
 };
 
 const pendingCheck: CheckResult = { ...passedCheck, ran: false };
+const skippedCheck: CheckResult = { ...passedCheck, skipped: true, durationMs: 0 };
 
 const changedFiles = [
   "desktop/renderer/src/components/WorkflowRail.tsx",
@@ -385,6 +386,7 @@ function DeliveryPanel(props: {
   sideChatSnippets?: Record<string, string | null>;
   onSendSideChatToMain?: (runId: string) => void;
   accepting?: boolean;
+  skipping?: boolean;
 }): ReactElement {
   return (
     <AgentControlPanel
@@ -397,6 +399,7 @@ function DeliveryPanel(props: {
       liveDeliveryCheck={props.live ?? null}
       busy={props.accepting === true}
       deliveryAccepting={props.accepting === true}
+      deliverySkippingCheck={props.skipping === true}
       handoffProgress={null}
       canResolveDelivery={true}
       runtimeInventory={null}
@@ -1158,6 +1161,8 @@ const catalog: FixtureSection[] = [
       { id: "check-failed", title: "Check failed", render: () => <DeliveryPanel status="delivery_review" review={failedReview} /> },
       { id: "runs-on-accept", title: "Runs on accept", note: "check not run yet", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "skip-check", title: "Skip check & accept", note: "rare escape hatch", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "skip-progress", title: "Skip accepting", note: "no stop", render: () => <DeliveryPanel status="delivery_review" accepting skipping review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "accepted-skipped", title: "Accepted · skipped", note: "record not a 0s pass", render: () => <DeliveryPanel status="accepted" review={makeReview(skippedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
       {
         id: "check-running",
         title: "Check running",

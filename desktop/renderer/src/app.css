@@ -2652,8 +2652,11 @@ button.project-row {
 .delivery-skip-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 2px 6px;
+  min-height: 0;
+  padding: 1px 5px;
+  line-height: 1.5;
   font-size: 12px;
   font-weight: 500;
   color: var(--text-muted);
@@ -2665,14 +2668,29 @@ button.project-row {
 
 .delivery-skip-confirm {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   font-size: 12px;
 }
 
 .delivery-skip-confirm .button-quiet {
-  padding: 2px 6px;
+  min-height: 0;
+  padding: 1px 5px;
+  line-height: 1.5;
   font-size: 12px;
+}
+
+.delivery-skip-note {
+  width: 100%;
+  color: var(--text-muted);
+}
+
+.delivery-check-skipping {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .delivery-check {
