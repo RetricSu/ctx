@@ -3350,8 +3350,8 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
           <ThreadMessage role="user">
             {event.message ? <p>{event.message}</p> : null}
+            <FollowupDelivered />
           </ThreadMessage>
-          <FollowupDelivered />
           {renderSideSource(event.message)}
         </div>,
       );

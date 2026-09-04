@@ -91,7 +91,7 @@ export function ThreadMessage(props: {
 export function FollowupDelivered(): ReactElement {
   return (
     <span className="followup-status">
-      <Check size={12} aria-hidden="true" />
+      <Check size={9} aria-hidden="true" />
       <span className="sr-only">Delivered</span>
     </span>
   );
