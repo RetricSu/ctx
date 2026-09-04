@@ -59,8 +59,8 @@ const generalist: AgentDefinition = {
   name: "Generalist",
   description: "Pragmatic generalist Agent.",
   role: "generalist",
-  instructions: "",
-  outputContract: "",
+  instructions: "Work as a pragmatic generalist. Inspect current evidence, keep changes scoped, and surface uncertainty clearly.",
+  outputContract: "Return a concise summary of the work, changed files, checks run, and any unresolved risks.",
   icon: "bot",
   color: "#5b6ee1",
   status: "active",
@@ -697,8 +697,26 @@ const composerRosterAgents: AgentDefinition[] = [
   { ...reviewer, id: "agent-sentinel", name: "Sentinel", description: "Reviews correctness, quality, and maintainability." },
 ];
 
-function AgentManagerPanel(props: { runtimeDefaults?: RuntimeTarget | null; squads?: AgentSquad[] }): ReactElement {
-  const agents = teamAgents.map((agent, index) => (
+const archivedReviewer: AgentDefinition = {
+  ...reviewer,
+  id: "agent-reviewer-old",
+  name: "Old Reviewer",
+  status: "archived",
+};
+
+const archivedSquad: AgentSquad = {
+  ...deliverySquad,
+  id: "squad-old",
+  name: "Old Delivery",
+  status: "archived",
+};
+
+function AgentManagerPanel(props: {
+  runtimeDefaults?: RuntimeTarget | null;
+  squads?: AgentSquad[];
+  agents?: AgentDefinition[];
+}): ReactElement {
+  const agents = (props.agents ?? teamAgents).map((agent, index) => (
     index === 0 && props.runtimeDefaults !== undefined
       ? { ...agent, runtimeDefaults: props.runtimeDefaults }
       : agent
@@ -1628,10 +1646,39 @@ const catalog: FixtureSection[] = [
       {
         id: "with-squad",
         title: "Squad in the roster",
-        note: "first-class squad beside Agents",
+        note: "Agents then Squads, quiet section create",
         width: 900,
         frame: "agent-manager",
         render: () => <AgentManagerPanel squads={[deliverySquad]} />,
+      },
+      {
+        id: "archived",
+        title: "Archived last",
+        note: "archived Agents and Squads sit at the end of their group",
+        width: 900,
+        frame: "agent-manager",
+        render: () => (
+          <AgentManagerPanel
+            agents={[...teamAgents, archivedReviewer]}
+            squads={[deliverySquad, archivedSquad]}
+          />
+        ),
+      },
+      {
+        id: "empty",
+        title: "Empty roster",
+        note: "empty line, selected create control, no avatar chrome",
+        width: 900,
+        frame: "agent-manager",
+        render: () => <AgentManagerPanel agents={[]} />,
+      },
+      {
+        id: "long-roster",
+        title: "Long roster",
+        note: "quiet type-to-filter over a longer team",
+        width: 900,
+        frame: "agent-manager",
+        render: () => <AgentManagerPanel agents={composerRosterAgents} squads={[deliverySquad]} />,
       },
     ],
   },
