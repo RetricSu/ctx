@@ -888,6 +888,20 @@ test("voice input streams PCM chunks and renders live partial transcripts", () =
   assert.match(appStyles, /\.composer-voice-partial/);
 });
 
+test("composer context bar shows a worktree diff summary that opens the file tree", () => {
+  const diffHookSource = readFileSync(path.join(rendererRoot, "hooks", "useWorktreeDiffSummary.ts"), "utf8");
+  assert.match(composerSource, /WorktreeDiffBadge/);
+  assert.match(composerSource, /useWorktreeDiffSummary/);
+  assert.match(composerSource, /untracked file/);
+  assert.doesNotMatch(composerSource, />Clean</);
+  assert.match(diffHookSource, /api\.listWorktreeDiffSummary/);
+  assert.doesNotMatch(diffHookSource, /setInterval|POLL_MS|setTimeout/);
+  assert.match(appSource, /repoId=\{activeProject\?\.repoId \?\? null\}/);
+  assert.match(appSource, /onOpenFileTree=\{\(\) => setFileTreeOpen\(true\)\}/);
+  assert.match(appStyles, /\.composer-diff/);
+  assert.match(appStyles, /composer-diff-untracked/);
+});
+
 test("titlebar workspace tools manage worktrees, a project terminal, and a file tree overview", () => {
   const worktreeSource = readFileSync(path.join(rendererRoot, "components", "WorktreeManager.tsx"), "utf8");
   const fileTreeSource = readFileSync(path.join(rendererRoot, "components", "FileTree.tsx"), "utf8");

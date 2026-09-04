@@ -54,6 +54,50 @@ test("AgentPromptBuilder deterministically separates Agent identity from reposit
   assert.doesNotMatch(side.prompt, /rename_task/);
 });
 
+test("AgentPromptBuilder only asks rename_task while the title is still the first message", () => {
+  const builder = new AgentPromptBuilder();
+  const briefing: TaskBriefing = {
+    taskId: "task_prompt",
+    title: "Build prompt",
+    worktreePath: "/tmp/worktree",
+    acceptedClaims: [],
+    taskOnlyCandidates: [],
+    prompt: "Accepted ctx claims:\n- product.boundary: Keep Context authoritative.",
+    createdAt: "2026-08-26T08:00:00.000Z",
+  };
+  const agent: AgentSnapshot = {
+    agentId: "agent_builder",
+    name: "Builder",
+    role: "builder",
+    instructions: "Implement the smallest complete change.",
+    outputContract: "Return changed files and checks.",
+    workspaceMode: "read_write",
+    accessCeiling: "auto",
+    continuity: [],
+    capturedAt: "2026-08-26T08:00:00.000Z",
+  };
+
+  const unnamed = builder.build({
+    task: { ...fakeTask(), title: "Long first message", initialMessage: "Long first message" },
+    briefing,
+    agent,
+  });
+  assert.match(unnamed.prompt, /rename_task/);
+  assert.match(unnamed.prompt, /truncated first user message/);
+
+  const named = builder.build({
+    task: { ...fakeTask(), title: "Fix sidebar", initialMessage: "Long first message" },
+    briefing,
+    agent,
+  });
+  assert.doesNotMatch(named.prompt, /rename_task/);
+  assert.match(named.prompt, /task's identity/);
+  assert.match(named.prompt, /Do not rename it based on this turn's follow-up/);
+
+  const legacy = builder.build({ task: fakeTask(), briefing, agent });
+  assert.match(legacy.prompt, /rename_task/);
+});
+
 test("AgentPromptBuilder adds a squad leader contract and isolated member assignment", () => {
   const builder = new AgentPromptBuilder();
   const task = fakeTask();

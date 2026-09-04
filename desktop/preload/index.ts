@@ -165,6 +165,7 @@ const api: DesktopApi = Object.freeze({
   removeProjectWorktree: (input: RemoveProjectWorktreeInput) => ipcRenderer.invoke(DESKTOP_IPC.removeProjectWorktree, input),
   removeStaleProjectWorktrees: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.removeStaleProjectWorktrees, repoId),
   listProjectFileTree: (input: ListProjectFileTreeInput) => ipcRenderer.invoke(DESKTOP_IPC.listProjectFileTree, input),
+  listWorktreeDiffSummary: (input: ListProjectFileTreeInput) => ipcRenderer.invoke(DESKTOP_IPC.listWorktreeDiffSummary, input),
   startProjectTerminal: (input: StartProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.startProjectTerminal, input),
   writeProjectTerminal: (input: WriteProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.writeProjectTerminal, input),
   stopProjectTerminal: (sessionId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopProjectTerminal, sessionId),

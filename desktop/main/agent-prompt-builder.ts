@@ -11,6 +11,7 @@ import type {
   TaskRecord,
   AgentRunPurpose,
 } from "../shared/ipc.js";
+import { taskTitleNeedsRename } from "./agent-tool-commands.js";
 
 export interface AgentPromptInput {
   task: TaskRecord;
@@ -92,11 +93,7 @@ export class AgentPromptBuilder {
       "Stage instructions:",
       input.stageInstructions?.trim() || "Complete this implementation task within the Agent contract above.",
       ...(input.assignment ? ["", "Squad assignment:", formatAssignment(input.assignment)] : []),
-      ...(input.lane === "side" || input.lane === "member" ? [] : [
-        "",
-        "Task title:",
-        "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Use a short title (max 80 chars) that names the work, not a paste of the first message.",
-      ]),
+      ...taskTitleInstructions(input.task, input.lane),
       "",
       "Required output contract:",
       input.agent.outputContract,
@@ -107,6 +104,17 @@ export class AgentPromptBuilder {
     ].join("\n");
     return { system, prompt };
   }
+}
+
+function taskTitleInstructions(task: TaskRecord, lane?: AgentRunLane): string[] {
+  if (lane === "side" || lane === "member") return [];
+  return [
+    "",
+    "Task title:",
+    taskTitleNeedsRename(task)
+      ? "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Use a short title (max 80 chars) that names the work, not a paste of the first message."
+      : "The current title is this task's identity. Do not rename it based on this turn's follow-up.",
+  ];
 }
 
 function formatSquadLeaderContract(squad: SquadSnapshot): string[] {

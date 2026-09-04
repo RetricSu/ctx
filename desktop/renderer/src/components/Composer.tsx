@@ -10,9 +10,11 @@ import type {
   RuntimeModelCatalog,
   RuntimeTarget,
   TaskAccessMode,
+  WorktreeDiffSummary,
 } from "../../../shared/ipc.js";
 import { rosterOwnersEqual } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import { useWorktreeDiffSummary } from "../hooks/useWorktreeDiffSummary.js";
 import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
 import type { ComposerFileAttachment } from "../composer-files.js";
@@ -24,6 +26,11 @@ export type { ComposerFileAttachment };
 interface ComposerProps {
   projectName: string | null;
   branch: string | null;
+  repoId?: string | null;
+  taskId?: string | null;
+  /** Fixture override. When set, live git polling is skipped. */
+  diffSummary?: WorktreeDiffSummary | null;
+  onOpenFileTree?(): void;
   value: string;
   placeholder: string;
   disabled?: boolean;
@@ -108,6 +115,12 @@ export function Composer(props: ComposerProps): ReactElement {
     syncComposerTextareaHeight(node);
   }, [props.value, props.imageAttachments.length, props.fileAttachments.length, props.runtimeHandoffNotice]);
   useDismissibleDetails(accessMenuRef, agentMenuRef);
+  const liveDiffSummary = useWorktreeDiffSummary(
+    props.diffSummary !== undefined ? null : props.repoId,
+    props.taskId,
+    props.busy,
+  );
+  const diffSummary = props.diffSummary !== undefined ? props.diffSummary : liveDiffSummary;
   const attachmentsDisabled = props.attachmentsDisabled === true || props.disabled === true;
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const activeSquads = (props.squads ?? []).filter((squad) => squad.status === "active");
@@ -197,6 +210,7 @@ export function Composer(props: ComposerProps): ReactElement {
           <span><Folder size={17} />{props.projectName ?? "No project"}</span>
           <span><Laptop size={17} />Local</span>
           <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
+          <WorktreeDiffBadge summary={diffSummary} {...(props.onOpenFileTree ? { onOpen: props.onOpenFileTree } : {})} />
         </div>
       )}
       <div className={`composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}>
@@ -431,6 +445,51 @@ export function Composer(props: ComposerProps): ReactElement {
       </div>
     </div>
   );
+}
+
+function WorktreeDiffBadge(props: {
+  summary: WorktreeDiffSummary | null;
+  onOpen?(): void;
+}): ReactElement | null {
+  if (!props.summary) return null;
+  const summary = props.summary;
+  if (summary.changed === 0 && summary.untracked === 0) return null;
+  const label = worktreeDiffLabel(summary);
+  const hasLineDiff = summary.additions > 0 || summary.deletions > 0;
+  const inner = (
+    <>
+      {summary.additions > 0 ? <em className="diff-add">+{summary.additions}</em> : null}
+      {summary.deletions > 0 ? <em className="diff-del">-{summary.deletions}</em> : null}
+      {summary.changed > 0 && !hasLineDiff
+        ? <span>{summary.changed} {summary.changed === 1 ? "file" : "files"}</span>
+        : null}
+      {summary.untracked > 0 ? (
+        <>
+          {summary.changed > 0 || hasLineDiff
+            ? <span className="composer-diff-sep" aria-hidden="true">·</span>
+            : null}
+          <span className="composer-diff-untracked">{summary.untracked}</span>
+        </>
+      ) : null}
+    </>
+  );
+  if (props.onOpen) {
+    return (
+      <button className="composer-diff" type="button" aria-label={label} title={label} onClick={props.onOpen}>
+        {inner}
+      </button>
+    );
+  }
+  return <span className="composer-diff" aria-label={label} title={label}>{inner}</span>;
+}
+
+function worktreeDiffLabel(summary: WorktreeDiffSummary): string {
+  const parts: string[] = [];
+  if (summary.changed > 0) parts.push(`${summary.changed} changed file${summary.changed === 1 ? "" : "s"}`);
+  if (summary.additions > 0) parts.push(`+${summary.additions}`);
+  if (summary.deletions > 0) parts.push(`−${summary.deletions}`);
+  if (summary.untracked > 0) parts.push(`${summary.untracked} untracked file${summary.untracked === 1 ? "" : "s"}`);
+  return `${parts.join(", ")}. Open file tree`;
 }
 
 function QueuedFollowupRow(props: {

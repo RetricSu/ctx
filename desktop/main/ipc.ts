@@ -629,6 +629,12 @@ export function registerDesktopIpc(
     return projectService.listProjectFileTree(parsed.repoId, parsed.taskId ?? null);
   });
 
+  ipcMain.handle(DESKTOP_IPC.listWorktreeDiffSummary, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertListProjectFileTreeInput(input);
+    return projectService.listWorktreeDiffSummary(parsed.repoId, parsed.taskId ?? null);
+  });
+
   ipcMain.handle(DESKTOP_IPC.startProjectTerminal, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertStartProjectTerminalInput(input);
