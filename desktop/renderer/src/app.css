@@ -2644,6 +2644,37 @@ button.project-row {
   justify-content: center;
 }
 
+.delivery-skip {
+  display: flex;
+  justify-content: center;
+}
+
+.delivery-skip-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.delivery-skip-link:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.delivery-skip-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.delivery-skip-confirm .button-quiet {
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
 .delivery-check {
   display: grid;
   gap: 6px;

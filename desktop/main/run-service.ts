@@ -866,7 +866,7 @@ export class TaskRunService {
 
   async acceptDelivery(
     taskId: string,
-    options: { onCheckEvent?: (event: DeliveryCheckEvent) => void } = {},
+    options: { onCheckEvent?: (event: DeliveryCheckEvent) => void; skipCheck?: boolean } = {},
   ): Promise<DeliveryReceipt> {
     const active = this.activeRun(taskId);
     if (this.live(taskId, "side")) throw new Error("Finish or stop the side chat before accepting delivery.");

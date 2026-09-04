@@ -376,7 +376,7 @@ export interface DesktopApi {
   runDeliveryReview(taskId: string): Promise<DeliveryReview>;
   getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null>;
   verifyImpactedClaim(input: VerifyImpactedClaimInput): Promise<DeliveryReview>;
-  acceptDelivery(taskId: string): Promise<DeliveryReceipt>;
+  acceptDelivery(taskId: string, options?: { skipCheck?: boolean }): Promise<DeliveryReceipt>;
   stopDeliveryCheck(taskId: string): Promise<void>;
   onDeliveryCheckEvent(listener: (event: DeliveryCheckEvent) => void): () => void;
   getProjectContext(repoId: string): Promise<ProjectContextSnapshot>;
@@ -1242,6 +1242,8 @@ export interface CheckResult {
   stopped?: boolean;
   /** False until Accept delivery runs the command. Missing means a stored already-run result. */
   ran?: boolean;
+  /** True when the human skipped the acceptance check and accepted delivery anyway. */
+  skipped?: boolean;
   /** UTF-8 size of the on-disk interleaved check log sidecar. */
   logBytes?: number;
   /** Line count of the on-disk interleaved check log sidecar. */
@@ -1319,6 +1321,8 @@ export interface DeliveryReceipt {
   worktreePath: string;
   checkCommand: string;
   checkExitCode: number;
+  /** True when the acceptance check was skipped and delivery accepted anyway. */
+  checkSkipped?: boolean;
   changedFiles: ChangedFileSummary[];
   impacts: DeliveryImpactCard[];
   ctxDiagnostics: CtxDiagnosticCard[];

@@ -1753,14 +1753,14 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
-  const finishTask = useCallback(async () => {
+  const finishTask = useCallback(async (options?: { skipCheck?: boolean }) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
     const taskId = selectedTask.id;
     const taskTitle = selectedTask.title;
     beginTaskAction(taskId, "finish-task");
     try {
-      await api.acceptDelivery(taskId);
+      await api.acceptDelivery(taskId, options);
       await refreshWorkspace();
     } catch (error) {
       const detail = errorMessage(error);
@@ -2443,6 +2443,7 @@ export function App(): ReactElement {
                 onAbandon={() => void abandonTask()}
                 onVerifyImpact={(claimId) => void verifyImpact(claimId)}
                 onFinish={() => void finishTask()}
+                onSkipCheck={() => void finishTask({ skipCheck: true })}
                 onRerunReview={() => void rerunDeliveryReview()}
                 onSendDeliveryFeedback={(message) => void sendDeliveryFeedback(selectedTask.id, message)}
                 onStopDeliveryCheck={() => void stopDeliveryCheck()}

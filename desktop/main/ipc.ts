@@ -569,10 +569,11 @@ export function registerDesktopIpc(
     return runService.verifyImpactedClaim(parsed.taskId, parsed.claimId);
   });
 
-  ipcMain.handle(DESKTOP_IPC.acceptDelivery, async (event, taskId: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.acceptDelivery, async (event, taskId: unknown, options: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
     return runService.acceptDelivery(taskId, {
+      ...assertAcceptDeliveryOptions(options),
       onCheckEvent: (payload) => {
         if (!event.sender.isDestroyed()) event.sender.send(DESKTOP_IPC.deliveryCheckEvent, payload);
       },
@@ -720,6 +721,18 @@ function assertString(value: unknown, name: string): asserts value is string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`${name} must be a non-empty string.`);
   }
+}
+
+function assertAcceptDeliveryOptions(value: unknown): { skipCheck?: boolean } {
+  if (value === undefined) return {};
+  if (typeof value !== "object" || value === null) {
+    throw new Error("acceptDelivery options must be an object.");
+  }
+  const options = value as { skipCheck?: unknown };
+  if (options.skipCheck !== undefined && typeof options.skipCheck !== "boolean") {
+    throw new Error("acceptDelivery skipCheck must be a boolean.");
+  }
+  return { ...(options.skipCheck === true ? { skipCheck: true } : {}) };
 }
 
 function assertPossiblyEmptyString(value: unknown, name: string): asserts value is string {

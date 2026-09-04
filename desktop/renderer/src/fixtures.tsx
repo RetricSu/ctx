@@ -416,6 +416,7 @@ function DeliveryPanel(props: {
       onAbandon={noop}
       onVerifyImpact={noop}
       onFinish={noop}
+      onSkipCheck={noop}
       onRerunReview={noop}
       onSendDeliveryFeedback={noop}
       onStopDeliveryCheck={noop}
@@ -1156,6 +1157,7 @@ const catalog: FixtureSection[] = [
       { id: "check-passed", title: "Check passed", render: () => <DeliveryPanel status="delivery_review" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
       { id: "check-failed", title: "Check failed", render: () => <DeliveryPanel status="delivery_review" review={failedReview} /> },
       { id: "runs-on-accept", title: "Runs on accept", note: "check not run yet", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "skip-check", title: "Skip check & accept", note: "rare escape hatch", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       {
         id: "check-running",
         title: "Check running",

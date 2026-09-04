@@ -11,6 +11,7 @@ import {
   CircleX,
   Clipboard,
   Clock3,
+  FastForward,
   FolderOpen,
   History,
   Hourglass,
@@ -75,6 +76,7 @@ interface AgentControlPanelProps {
   onAbandon(): void;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
+  onSkipCheck(): void;
   onRerunReview(): void;
   onSendDeliveryFeedback(message: string): void;
   onStopDeliveryCheck(): void;
@@ -287,6 +289,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             canResolve={props.canResolveDelivery}
             onVerifyImpact={props.onVerifyImpact}
             onFinish={props.onFinish}
+            onSkipCheck={props.onSkipCheck}
             onRerun={props.onRerunReview}
             onSendDeliveryFeedback={props.onSendDeliveryFeedback}
             onStop={props.onStopDeliveryCheck}
@@ -355,10 +358,12 @@ function DeliveryControl(props: {
   canResolve: boolean;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
+  onSkipCheck(): void;
   onRerun(): void;
   onSendDeliveryFeedback(message: string): void;
   onStop(): void;
 }): ReactElement {
+  const [skipConfirming, setSkipConfirming] = useState(false);
   if (props.task.status === "accepted") {
     return (
       <section className="agent-control-section delivery-control is-complete">
@@ -418,6 +423,16 @@ function DeliveryControl(props: {
       ) : null}
       <div className="agent-control-finish">
         <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>{props.acceptingDelivery ? "Accepting delivery…" : "Accept delivery"}</button>
+        {props.review.check.command.trim() && props.review.canAccept ? (
+          <SkipCheckAccept
+            busy={props.busy}
+            accepting={props.acceptingDelivery}
+            canAccept={props.canResolve && props.review.canAccept}
+            confirming={skipConfirming}
+            setConfirming={setSkipConfirming}
+            onSkip={props.onSkipCheck}
+          />
+        ) : null}
       </div>
     </section>
   );
@@ -440,7 +455,7 @@ function DeliveryCheckRecord(props: { check: CheckResult }): ReactElement | null
   const check = props.check;
   if (!check.command || check.ran === false) return null;
   const failed = Boolean(check.stopped) || check.timedOut || check.exitCode !== 0;
-  const label = check.stopped ? "Check stopped" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
+  const label = check.skipped ? "Check skipped" : check.stopped ? "Check stopped" : check.timedOut ? "Check timed out" : check.exitCode === 0 ? "Check passed" : `Check failed · exit ${check.exitCode}`;
   const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim();
   const seconds = Math.round(check.durationMs / 100) / 10;
   return (
@@ -474,6 +489,33 @@ function DeliveryAcceptanceProgress(props: { onStop(): void }): ReactElement {
         </div>
       </div>
       <div className="delivery-check-progress" aria-hidden="true"><span /></div>
+    </div>
+  );
+}
+
+function SkipCheckAccept(props: {
+  busy: boolean;
+  accepting: boolean;
+  canAccept: boolean;
+  confirming: boolean;
+  setConfirming(value: boolean): void;
+  onSkip(): void;
+}): ReactElement {
+  return (
+    <div className="delivery-skip">
+      {props.confirming ? (
+        <span className="delivery-skip-confirm">
+          <button className="button-quiet delivery-skip-link" type="button" disabled={props.busy || props.accepting || !props.canAccept} onClick={props.onSkip}>
+            Accept without the check
+          </button>
+          <button className="button-quiet" type="button" disabled={props.busy || props.accepting} onClick={() => props.setConfirming(false)}>Keep</button>
+        </span>
+      ) : (
+        <button className="button-quiet delivery-skip-link" type="button" title="Accept delivery without running the acceptance check" disabled={props.busy || props.accepting} onClick={() => props.setConfirming(true)}>
+          <FastForward size={12} />
+          Skip check &amp; accept
+        </button>
+      )}
     </div>
   );
 }

@@ -436,6 +436,18 @@ test("switching back to an accepting task keeps its in-progress state visible", 
   assert.match(appStyles, /\.delivery-check-ci-meta/);
 });
 
+test("delivery panel offers a small skip-check-to-accept escape hatch", () => {
+  assert.match(appSource, /onSkipCheck=\{\(\) => void finishTask\(\{ skipCheck: true \}\)\}/);
+  assert.match(appSource, /const finishTask = useCallback\(async \(options\?: \{ skipCheck\?: boolean \}\)/);
+  assert.match(appSource, /await api\.acceptDelivery\(taskId, options\)/);
+  assert.match(workflowRailSource, /onSkipCheck\(\): void/);
+  assert.match(workflowRailSource, /Skip check &amp; accept/);
+  assert.match(workflowRailSource, /Accept without the check/);
+  assert.match(workflowRailSource, /props\.review\.check\.command\.trim\(\) && props\.review\.canAccept \?/);
+  assert.match(workflowRailSource, /check\.skipped \? "Check skipped"/);
+  assert.match(appStyles, /\.delivery-skip-link/);
+});
+
 test("acceptance failure on another task names the task and offers open or send-to-agent actions", () => {
   assert.match(appSource, /const \[acceptanceFailure, setAcceptanceFailure\]/);
   assert.match(appSource, /selectedTaskIdRef\.current === taskId/);
