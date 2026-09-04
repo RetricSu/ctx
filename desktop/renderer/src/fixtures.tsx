@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
-import { Check, MessagesSquare } from "lucide-react";
+import { MessagesSquare } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -28,7 +28,7 @@ import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
-import { HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
+import { FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { FilePreview } from "./components/FilePreview.js";
@@ -441,10 +441,8 @@ function SideChatSourceFixture(): ReactElement {
             "Treat this as advisory context and incorporate it where appropriate.",
           ].join("\n")}
         </p>
-        <small className="followup-status status-sent">
-          <Check size={12} />Delivered to the Agent
-        </small>
       </ThreadMessage>
+      <FollowupDelivered />
       <button type="button" className="side-chat-source" title="Open the side chat with Reviewer">
         <MessagesSquare size={11} />
         From Reviewer
@@ -1090,6 +1088,20 @@ const catalog: FixtureSection[] = [
     component: "TaskThread",
     files: ["App.tsx", "Conversation.tsx"],
     fixtures: [
+      {
+        id: "delivered-check",
+        title: "Delivered check",
+        note: "small tick under the user bubble",
+        width: 420,
+        render: () => (
+          <section className="thread" aria-label="Delivered check">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>好，开始实现</p></ThreadMessage>
+              <FollowupDelivered />
+            </div>
+          </section>
+        ),
+      },
       {
         id: "side-source",
         title: "Forwarded side chat",
