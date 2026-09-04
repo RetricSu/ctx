@@ -771,9 +771,15 @@ test("provider reconnects surface a visible countdown notice instead of silent s
   assert.match(conversationSource, /Provider connection restored/);
   assert.match(conversationSource, /parseReconnectStatus/);
   assert.match(conversationSource, /reconnect-notice-label/);
-  assert.match(appStyles, /\.reconnect-notice\.is-restored/);
   assert.match(appStyles, /\.reconnect-notice-attempt/);
   assert.doesNotMatch(appSource, /<ThreadMessage role="system"[^>]*>\s*<ReconnectNotice/);
+});
+
+test("a restored provider connection drops the notice instead of lingering", () => {
+  assert.match(conversationSource, /if \(parsed\.restored\) return null/);
+  assert.doesNotMatch(conversationSource, /"Reconnected"/);
+  assert.doesNotMatch(conversationSource, /is-restored/);
+  assert.doesNotMatch(appStyles, /reconnect-notice\.is-restored/);
 });
 
 test("provider reconnect notices render only the latest reconnect state", () => {
