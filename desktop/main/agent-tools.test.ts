@@ -97,6 +97,14 @@ test("selectTools hides create_task from side chats and candidate mode", () => {
   assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
 });
 
+test("no agent tool writes the current task accessMode", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop/main/agent-tool-commands.ts"), "utf8");
+  const runSource = readFileSync(path.join(process.cwd(), "desktop/main/run-service.ts"), "utf8");
+  assert.doesNotMatch(source, /setTaskAccessMode/);
+  assert.doesNotMatch(source, /updateTaskAccessMode/);
+  assert.doesNotMatch(runSource, /setTaskAccessMode/);
+});
+
 test("selectTools hides list tools from side chats and candidate mode", () => {
   const tools = [
     listAgentsTool(async () => "agents"),

@@ -570,6 +570,8 @@ test("composer access control is persisted per task and maps to three permission
   assert.match(composerSource, /Full access/);
   assert.match(appSource, /accessMode: selectedAccessMode/);
   assert.match(appSource, /api\.updateTaskAccessMode/);
+  assert.match(appSource, /canChangeTaskAccessMode\(composerTask\.status\)/);
+  assert.match(appSource, /agentDisabled=\{Boolean\(composerTask\) \|\| \(!floorOpen && selectedTaskBusy\) \|\| memoryStage !== "idle"\}/);
 });
 
 test("new-task composer remembers runtime and access preferences per project", () => {

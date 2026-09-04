@@ -447,6 +447,14 @@ export type CtxInitState = "not_needed" | "pending" | "initialized";
 export type TaskAccessMode = "ask" | "auto" | "full";
 export type TaskPlacement = "isolated" | "primary";
 
+/** Human can change task access between rounds; mid-turn and terminal states stay locked. */
+export function canChangeTaskAccessMode(status: TaskStatus): boolean {
+  return status === "context_review"
+    || status === "ready_to_run"
+    || status === "needs_attention"
+    || status === "delivery_review";
+}
+
 export type AgentStatus = "active" | "archived";
 export type AgentWorkspaceMode = "read_only" | "read_write";
 export type AgentContinuityKind = "collaboration_preference" | "working_pattern" | "role_lesson";
