@@ -46,6 +46,7 @@ import {
   type TaskPlacement,
   type TaskRecord,
   type TaskStatus,
+  applyTaskStatus,
   taskOccupiesPrimaryCheckout,
 } from "../shared/ipc.js";
 import { deleteClaimObject, initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
@@ -192,23 +193,18 @@ export class ProjectService {
     const recovered: TaskRecord[] = [];
     for (const task of Object.values(state.tasks)) {
       if (task.status === "context_review" && task.ctxInit === "pending") {
-        const updated: TaskRecord = {
-          ...task,
-          status: "ready_to_run",
-          issue: null,
-          updatedAt: this.isoNow(),
-        };
+        const updated = applyTaskStatus(task, "ready_to_run", this.isoNow(), null);
         state.tasks[task.id] = updated;
         recovered.push(updated);
         continue;
       }
       if (!["running", "needs_permission", "needs_input", "checking"].includes(task.status)) continue;
-      const updated: TaskRecord = {
-        ...task,
-        status: "needs_attention",
-        issue: "App restarted while this task was active. Inspect the worktree before resuming.",
-        updatedAt: this.isoNow(),
-      };
+      const updated = applyTaskStatus(
+        task,
+        "needs_attention",
+        this.isoNow(),
+        "App restarted while this task was active. Inspect the worktree before resuming.",
+      );
       state.tasks[task.id] = updated;
       recovered.push(updated);
     }
@@ -291,12 +287,7 @@ export class ProjectService {
     if ((task.status === "accepted" || task.status === "abandoned") && status !== task.status) {
       return { ...task };
     }
-    const updated: TaskRecord = {
-      ...task,
-      status,
-      issue,
-      updatedAt: this.isoNow(),
-    };
+    const updated = applyTaskStatus(task, status, this.isoNow(), issue);
     state.tasks[taskId] = updated;
     await this.saveState(state);
     return updated;
@@ -471,6 +462,7 @@ export class ProjectService {
       placement,
       createdAt: now,
       updatedAt: now,
+      statusChangedAt: now,
       issue: null,
     };
 
@@ -551,11 +543,8 @@ export class ProjectService {
     await assertDirectory(task.worktreePath);
     initializeProject(task.worktreePath);
     const updated: TaskRecord = {
-      ...task,
+      ...applyTaskStatus(task, "ready_to_run", this.isoNow(), null),
       ctxInit: "initialized",
-      status: "ready_to_run",
-      updatedAt: this.isoNow(),
-      issue: null,
     };
     state.tasks[taskId] = updated;
     await this.saveState(state);
@@ -1108,12 +1097,12 @@ export class ProjectService {
       if (!current) throw new Error(`Unknown task: ${taskId}`);
       live.deliveryReviews[taskId] = review;
       if (current.status === "accepted" || current.status === "abandoned") return;
-      live.tasks[taskId] = {
-        ...current,
-        status: "delivery_review",
-        issue: reviewBlockers.length > 0 ? reviewBlockers.join(" ") : null,
-        updatedAt: now,
-      };
+      live.tasks[taskId] = applyTaskStatus(
+        current,
+        "delivery_review",
+        now,
+        reviewBlockers.length > 0 ? reviewBlockers.join(" ") : null,
+      );
     });
     return review;
   }
@@ -1133,12 +1122,7 @@ export class ProjectService {
       if (current.status === "accepted" || current.status === "abandoned") {
         throw new Error(`Task is ${current.status} and cannot enter delivery review again.`);
       }
-      live.tasks[taskId] = {
-        ...current,
-        status: "checking",
-        issue: null,
-        updatedAt: this.isoNow(),
-      };
+      live.tasks[taskId] = applyTaskStatus(current, "checking", this.isoNow(), null);
     });
 
     if (options.signal?.aborted) {
@@ -1210,12 +1194,12 @@ export class ProjectService {
     latest.deliveryReviews[taskId] = updated;
     const liveTask = latest.tasks[taskId] ?? task;
     if (liveTask.status !== "accepted" && liveTask.status !== "abandoned") {
-      latest.tasks[taskId] = {
-        ...liveTask,
-        status: "delivery_review",
-        issue: reviewBlockers.length > 0 ? reviewBlockers.join(" ") : null,
-        updatedAt: updated.updatedAt,
-      };
+      latest.tasks[taskId] = applyTaskStatus(
+        liveTask,
+        "delivery_review",
+        updated.updatedAt,
+        reviewBlockers.length > 0 ? reviewBlockers.join(" ") : null,
+      );
     }
     await this.saveState(latest);
     return (await this.store.getDeliveryReview(taskId)) ?? updated;
@@ -1259,12 +1243,7 @@ export class ProjectService {
     };
     state.deliveryReviews[taskId] = updated;
     if (checkBlockers.length > 0) {
-      state.tasks[taskId] = {
-        ...task,
-        status: "delivery_review",
-        issue: checkBlockers.join(" "),
-        updatedAt: now,
-      };
+      state.tasks[taskId] = applyTaskStatus(task, "delivery_review", now, checkBlockers.join(" "));
       await this.saveState(state);
       throw new Error(`Delivery cannot be accepted: ${checkBlockers.join(" ")}`);
     }
@@ -1287,12 +1266,7 @@ export class ProjectService {
       finalDecision: "accepted",
     };
     state.deliveryReceipts[receipt.id] = receipt;
-    state.tasks[taskId] = {
-      ...task,
-      status: "accepted",
-      issue: null,
-      updatedAt: receipt.acceptedAt,
-    };
+    state.tasks[taskId] = applyTaskStatus(task, "accepted", receipt.acceptedAt, null);
     await this.saveState(state);
     return receipt;
   }
@@ -1528,6 +1502,7 @@ export class ProjectService {
       placement: "primary",
       createdAt: now,
       updatedAt: now,
+      statusChangedAt: now,
       issue: null,
     };
   }
