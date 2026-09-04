@@ -427,6 +427,23 @@ test("parseCreateTaskInput matches the human New Task composer fields", () => {
     ownerType: "squad",
     ownerId: "squad_delivery",
   }).owner, { type: "squad", id: "squad_delivery" });
+  assert.deepEqual(parseCreateTaskInput({
+    title: "Squad review",
+    ownerType: "squad",
+    ownerId: "squad_delivery",
+    runtimeId: "",
+    profileId: "",
+    providerId: "",
+    modelId: "",
+    reasoningEffort: "",
+  }), {
+    title: "Squad review",
+    accessMode: "ask",
+    owner: { type: "squad", id: "squad_delivery" },
+    placement: "isolated",
+    runtimeTarget: null,
+  });
+  assert.equal(createTaskTool(async (input) => input.title).inputSchema.required.join(), "title");
   assert.throws(() => parseCreateTaskInput({}), /title required/);
   assert.throws(() => parseCreateTaskInput({ title: "   " }), /title required/);
   assert.throws(() => parseCreateTaskInput({ title: "Fix", accessMode: "maybe" }), /accessMode must be ask, auto, full/);
@@ -772,12 +789,30 @@ test("adapters render boolean and enum parameters", async () => {
   });
   try {
     const pi = readFileSync(session.adapters.piExtensionPath, "utf8");
-    assert.match(pi, /Type\.Boolean/);
-    assert.match(pi, /Type\.Union/);
+    assert.match(pi, /name: Type\.String/);
+    assert.match(pi, /mode: Type\.Optional\(Type\.Union/);
+    assert.match(pi, /isolated: Type\.Optional\(Type\.Boolean/);
     assert.match(pi, /Type\.Literal\("fast"\)/);
     const opencode = readFileSync(path.join(session.adapters.opencodePluginDir, "tools", "draft_agent.js"), "utf8");
     assert.match(opencode, /"type":"boolean"/);
     assert.match(opencode, /"enum":\["fast","careful"\]/);
+  } finally {
+    await session.close();
+  }
+});
+
+test("Pi create_task schema keeps runtime fields optional", async () => {
+  const session = await openAgentToolSession({
+    context,
+    tools: [createTaskTool(async (input) => input.title)],
+  });
+  try {
+    const pi = readFileSync(session.adapters.piExtensionPath, "utf8");
+    assert.match(pi, /title: Type\.String/);
+    assert.match(pi, /runtimeId: Type\.Optional\(/);
+    assert.match(pi, /providerId: Type\.Optional\(/);
+    assert.match(pi, /modelId: Type\.Optional\(/);
+    assert.doesNotMatch(pi, /runtimeId: Type\.Union/);
   } finally {
     await session.close();
   }

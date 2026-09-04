@@ -191,7 +191,11 @@ function dshPatchSource(pluginPath: string): string {
 }
 
 function piParametersSource(schema: ToolInputSchema): string {
-  const fields = Object.entries(schema.properties).map(([name, property]) => `${name}: ${piTypeSource(property)}`);
+  const required = new Set(schema.required);
+  const fields = Object.entries(schema.properties).map(([name, property]) => {
+    const type = piTypeSource(property);
+    return `${name}: ${required.has(name) ? type : `Type.Optional(${type})`}`;
+  });
   return `Type.Object({\n      ${fields.join(",\n      ")},\n    })`;
 }
 

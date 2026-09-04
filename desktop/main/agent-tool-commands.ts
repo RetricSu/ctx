@@ -414,13 +414,17 @@ export function applyAgentUpdate(
   };
 }
 
+function omittedRuntimeField(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === "string" && value.trim() === "");
+}
+
 function parseOptionalRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | undefined {
   if (
-    record.runtimeId === undefined
-    && record.providerId === undefined
-    && record.modelId === undefined
-    && record.profileId === undefined
-    && record.reasoningEffort === undefined
+    omittedRuntimeField(record.runtimeId)
+    && omittedRuntimeField(record.providerId)
+    && omittedRuntimeField(record.modelId)
+    && omittedRuntimeField(record.profileId)
+    && omittedRuntimeField(record.reasoningEffort)
   ) return undefined;
   const parsed = parseRuntimeDefaults(record);
   return parsed ?? undefined;
@@ -428,11 +432,11 @@ function parseOptionalRuntimeDefaults(record: Record<string, unknown>): RuntimeT
 
 function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | null {
   if (
-    record.runtimeId === undefined
-    && record.providerId === undefined
-    && record.modelId === undefined
-    && record.profileId === undefined
-    && record.reasoningEffort === undefined
+    omittedRuntimeField(record.runtimeId)
+    && omittedRuntimeField(record.providerId)
+    && omittedRuntimeField(record.modelId)
+    && omittedRuntimeField(record.profileId)
+    && omittedRuntimeField(record.reasoningEffort)
   ) return null;
   if (typeof record.runtimeId !== "string" || !RUNTIME_IDS.includes(record.runtimeId as RuntimeId)) {
     throw new Error("runtimeId must be opencode, codex, pi, or dsh");
@@ -440,7 +444,7 @@ function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | 
   const runtimeId = record.runtimeId as RuntimeId;
   const profileId = optionalNullableText(record.profileId, "profileId");
   const reasoningEffort = optionalNullableText(record.reasoningEffort, "reasoningEffort");
-  if (record.modelId === undefined && record.providerId === undefined) {
+  if (omittedRuntimeField(record.modelId) && omittedRuntimeField(record.providerId)) {
     return { runtimeId, profileId, model: null, reasoningEffort };
   }
   if (typeof record.modelId !== "string" || !record.modelId.trim()) throw new Error("modelId required when setting a provider or model");
