@@ -90,6 +90,7 @@ import {
   PermissionPrompt,
   QuestionPrompt,
   SquadAssignmentResult,
+  FollowupDelivered,
   ThreadMessage,
   ToolEvent,
 } from "./components/Conversation.js";
@@ -3349,10 +3350,8 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
           <ThreadMessage role="user">
             {event.message ? <p>{event.message}</p> : null}
-            <small className={`followup-status status-${event.status}`}>
-              <Check size={12} />Delivered to the Agent
-            </small>
           </ThreadMessage>
+          <FollowupDelivered />
           {renderSideSource(event.message)}
         </div>,
       );
