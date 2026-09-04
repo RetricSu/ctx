@@ -112,6 +112,7 @@ import {
   stripContinuityCandidates,
   type TaskTimelineItem,
 } from "./task-timeline.js";
+import { mergeSidebarProjects } from "./project-list.js";
 import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
   composerDraftKey,
@@ -581,7 +582,7 @@ export function App(): ReactElement {
       api.getAgentPreferences(),
     ]);
     if (requestId !== workspaceRequestRef.current) return;
-    setProjects(nextProjects);
+    setProjects((current) => mergeSidebarProjects(current, nextProjects));
     setTasks(nextTasks);
     setAgents(nextAgents);
     setSquads(nextSquads);
@@ -697,7 +698,7 @@ export function App(): ReactElement {
         ? {
             ...refreshed,
             kind: refreshed.kind ?? project.kind,
-            updatedAt: new Date().toISOString(),
+            updatedAt: project.updatedAt,
             acceptCheck: project.acceptCheck,
             acceptCheckTimeoutMs: project.acceptCheckTimeoutMs,
           }
