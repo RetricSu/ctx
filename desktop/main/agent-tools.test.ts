@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
-import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
+import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatSquadList, formatTaskList, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -95,6 +95,19 @@ test("selectTools hides create_task from side chats and candidate mode", () => {
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.deepEqual(selectTools([tool], { ...context, mode: "candidate" }), []);
   assert.equal(selectTools([tool], { ...context, purpose: "review", mode: "review" }).length, 1);
+});
+
+test("selectTools hides list tools from side chats and candidate mode", () => {
+  const tools = [
+    listAgentsTool(async () => "agents"),
+    listSquadsTool(async () => "squads"),
+    listTasksTool(async () => "tasks"),
+  ];
+  assert.deepEqual(selectTools(tools, context).map((item) => item.name), [LIST_AGENTS_NAME, LIST_SQUADS_NAME, LIST_TASKS_NAME]);
+  assert.deepEqual(selectTools(tools, { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools(tools, { ...context, lane: "member" }), []);
+  assert.deepEqual(selectTools(tools, { ...context, mode: "candidate" }), []);
+  assert.equal(selectTools(tools, { ...context, purpose: "review", mode: "review" }).length, 3);
 });
 
 test("parseReadCheckLogInput defaults and rejects unsafe windows", () => {
@@ -425,6 +438,153 @@ test("parseCreateTaskInput matches the human New Task composer fields", () => {
     runtimeId: "pi",
     modelId: "grok-4.6",
   }), /OpenCode and Pi models require providerId/);
+});
+
+test("parseListAgentsInput defaults to a short active list", () => {
+  assert.deepEqual(parseListAgentsInput({}), {
+    query: null,
+    includeHidden: false,
+    limit: LIST_TOOL_LIMIT_DEFAULT,
+  });
+  assert.deepEqual(parseListAgentsInput({ query: "  Builder  ", includeArchived: true, limit: 100 }), {
+    query: "Builder",
+    includeHidden: true,
+    limit: LIST_TOOL_LIMIT_MAX,
+  });
+  assert.equal(parseListTasksInput({ includeFinished: "true" }).includeHidden, true);
+  assert.throws(() => parseListAgentsInput({ limit: 0 }), /limit must be a positive integer/);
+  assert.throws(() => parseListAgentsInput({ includeArchived: "yes" }), /includeArchived must be true or false/);
+});
+
+test("formatAgentList stays compact and hides archived Agents by default", () => {
+  const generalist = {
+    id: "agent_generalist",
+    name: "Generalist",
+    role: "generalist" as const,
+    description: "Flexible collaborator",
+    status: "active" as const,
+    workspaceMode: "read_write" as const,
+    accessCeiling: "full" as const,
+    runtimeDefaults: null,
+    instructions: "SECRET_INSTRUCTIONS",
+  };
+  const agents = [
+    generalist,
+    {
+      id: "agent_builder",
+      name: "Builder",
+      role: "builder" as const,
+      description: "Implementation-focused",
+      status: "active" as const,
+      workspaceMode: "read_write" as const,
+      accessCeiling: "full" as const,
+      runtimeDefaults: { runtimeId: "opencode" as const, profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: "high" },
+    },
+    {
+      id: "agent_old",
+      name: "Old",
+      role: "custom" as const,
+      description: "Retired",
+      status: "archived" as const,
+      workspaceMode: "read_only" as const,
+      accessCeiling: "ask" as const,
+      runtimeDefaults: null,
+    },
+  ];
+  const text = formatAgentList({
+    agents,
+    defaultOwner: { type: "agent", id: "agent_generalist" },
+    currentAgentId: "agent_generalist",
+    query: null,
+    includeArchived: false,
+    limit: 20,
+  });
+  assert.match(text, /^Agents 2 · default agent:agent_generalist\n/);
+  assert.match(text, /agent_generalist  Generalist  generalist  rw\/full  default  current/);
+  assert.match(text, /agent_builder  Builder  builder  rw\/full  rt=opencode\/gpt-5\/high/);
+  assert.doesNotMatch(text, /agent_old/);
+  assert.doesNotMatch(text, /SECRET_INSTRUCTIONS/);
+  assert.doesNotMatch(text, /Flexible collaborator/);
+  const filtered = formatAgentList({
+    agents,
+    defaultOwner: { type: "agent", id: "agent_generalist" },
+    currentAgentId: "agent_builder",
+    query: "build",
+    includeArchived: false,
+    limit: 20,
+  });
+  assert.match(filtered, /Agents 1 · default agent:agent_generalist/);
+  assert.doesNotMatch(filtered, /agent_generalist  Generalist/);
+  const truncated = formatAgentList({
+    agents,
+    defaultOwner: { type: "agent", id: "agent_generalist" },
+    currentAgentId: "agent_generalist",
+    query: null,
+    includeArchived: true,
+    limit: 1,
+  });
+  assert.match(truncated, /Agents showing 1\/3 · default agent:agent_generalist · pass query or raise limit/);
+});
+
+test("formatSquadList and formatTaskList omit bulky fields and stay in-project", () => {
+  const squads = formatSquadList({
+    squads: [{
+      id: "squad_delivery",
+      name: "Delivery",
+      description: "LONG_SQUAD_DESCRIPTION",
+      status: "active",
+      leaderAgentId: "agent_generalist",
+      memberAgentIds: ["agent_generalist", "agent_reviewer"],
+    }],
+    defaultOwner: { type: "squad", id: "squad_delivery" },
+    query: null,
+    includeArchived: false,
+    limit: 20,
+  });
+  assert.match(squads, /squad_delivery  Delivery  leader=agent_generalist  members=agent_generalist,agent_reviewer  default/);
+  assert.doesNotMatch(squads, /LONG_SQUAD_DESCRIPTION/);
+
+  const openTask = {
+    id: "task_open",
+    repoId: "repo_a",
+    title: "Fix the filter stickiness in the sidebar search field",
+    status: "running" as const,
+    ownerAgentId: "agent_generalist",
+    owner: { type: "agent" as const, id: "agent_generalist" },
+    createdAt: "2026-09-04T08:00:00.000Z",
+    worktreePath: "/secret/worktree",
+  };
+  const tasks = formatTaskList({
+    tasks: [
+      openTask,
+      {
+        id: "task_done",
+        repoId: "repo_a",
+        title: "Old work",
+        status: "accepted",
+        ownerAgentId: "agent_builder",
+        createdAt: "2026-09-03T08:00:00.000Z",
+      },
+      {
+        id: "task_other",
+        repoId: "repo_b",
+        title: "Other project",
+        status: "running",
+        ownerAgentId: "agent_generalist",
+        createdAt: "2026-09-04T09:00:00.000Z",
+      },
+    ],
+    currentTaskId: "task_open",
+    currentRepoId: "repo_a",
+    query: null,
+    includeFinished: false,
+    limit: 20,
+  });
+  assert.match(tasks, /Tasks 1 in this project/);
+  assert.match(tasks, /task_open  running  agent:agent_generalist  Fix the filter stickiness in the sidebar search field  this/);
+  assert.doesNotMatch(tasks, /task_done/);
+  assert.doesNotMatch(tasks, /task_other/);
+  assert.doesNotMatch(tasks, /\/secret\/worktree/);
 });
 
 test("parseRenameTaskInput requires a string title", () => {

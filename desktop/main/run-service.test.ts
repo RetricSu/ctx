@@ -502,6 +502,44 @@ test("TaskRunService update_agent patches roster fields without rewriting the sn
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService list tools return compact roster and project rows", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "List tools task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  const agents = await toolSession.invoke("list_agents", {});
+  assert.match(agents, /Agents 4 · default agent:agent_generalist/);
+  assert.match(agents, /agent_generalist  Generalist  generalist  rw\/full  default  current/);
+  assert.doesNotMatch(agents, /pragmatic generalist/i);
+  assert.doesNotMatch(agents, /Return a concise summary/);
+
+  const filtered = await toolSession.invoke("list_agents", { query: "builder" });
+  assert.match(filtered, /agent_builder/);
+  assert.doesNotMatch(filtered, /agent_generalist  Generalist/);
+
+  const squads = await toolSession.invoke("list_squads", {});
+  assert.equal(squads, "No active Squads.");
+
+  const tasks = await toolSession.invoke("list_tasks", {});
+  assert.match(tasks, /Tasks 1 in this project/);
+  assert.match(tasks, new RegExp(`${task.id}  running  agent:agent_generalist  List tools task  this`));
+  assert.equal(tasks.includes(task.worktreePath), false);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService create_squad adds a squad without changing the default", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

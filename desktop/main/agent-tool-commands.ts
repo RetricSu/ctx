@@ -1,14 +1,18 @@
-import type {
-  AgentEditableFields,
-  AgentRole,
-  AgentWorkspaceMode,
-  RosterOwner,
-  RuntimeId,
-  RuntimeTarget,
-  SquadEditableFields,
-  TaskAccessMode,
-  TaskPlacement,
-  UpdateAgentInput,
+import {
+  taskRosterOwner,
+  type AgentDefinition,
+  type AgentEditableFields,
+  type AgentRole,
+  type AgentSquad,
+  type AgentWorkspaceMode,
+  type RosterOwner,
+  type RuntimeId,
+  type RuntimeTarget,
+  type SquadEditableFields,
+  type TaskAccessMode,
+  type TaskPlacement,
+  type TaskRecord,
+  type UpdateAgentInput,
 } from "../shared/ipc.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
 import type { ToolContext, ToolDefinition, ToolInputProperty } from "./agent-tools.js";
@@ -43,6 +47,21 @@ export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
 
 export const CREATE_TASK_NAME = "create_task";
 export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; does not start a run or change this task.";
+
+export const LIST_AGENTS_NAME = "list_agents";
+export const LIST_AGENTS_DESCRIPTION = "List personal Agents as compact id/name/role/access rows. Active only by default; omits instructions and contracts. Use before update_agent if you need an id.";
+
+export const LIST_SQUADS_NAME = "list_squads";
+export const LIST_SQUADS_DESCRIPTION = "List personal squads as compact id/name/leader/member rows. Active only by default; omits descriptions. Does not start a run or change the default owner.";
+
+export const LIST_TASKS_NAME = "list_tasks";
+export const LIST_TASKS_DESCRIPTION = "List tasks in this project as compact id/status/owner/title rows. Open tasks only by default; omits worktrees, snapshots, and transcripts.";
+
+export const LIST_TOOL_LIMIT_DEFAULT = 20;
+export const LIST_TOOL_LIMIT_MAX = 40;
+export const LIST_TOOL_QUERY_MAX = 80;
+export const LIST_TOOL_NAME_MAX = 40;
+export const LIST_TOOL_TITLE_MAX = 72;
 
 export interface AssignSquadMemberInput {
   agentId: string;
@@ -88,6 +107,16 @@ export type UpdateAgentToolInput = {
   id: string | null;
 } & Partial<AgentEditableFields>;
 
+export interface ListFilterInput {
+  query: string | null;
+  includeHidden: boolean;
+  limit: number;
+}
+
+export type ListableAgent = Pick<AgentDefinition, "id" | "name" | "role" | "description" | "status" | "workspaceMode" | "accessCeiling" | "runtimeDefaults">;
+export type ListableSquad = Pick<AgentSquad, "id" | "name" | "description" | "status" | "leaderAgentId" | "memberAgentIds">;
+export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status" | "ownerAgentId" | "owner" | "createdAt">;
+
 /**
  * Application commands that Agent tools may call.
  *
@@ -97,6 +126,7 @@ export type UpdateAgentToolInput = {
  * - ReadCheckLog — low risk, main lane, auto-approved, this task's check log only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - UpdateAgent — same as human Save Agent; patches roster fields; does not rewrite this task's snapshot
+ * - ListAgents / ListSquads / ListTasks — compact read-only rows, capped, current project for tasks
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
  * - CreateTask — same fields as human New Task; current repo; create only
@@ -317,7 +347,7 @@ export function updateAgentTool(
       label: "Update Agent",
       promptSnippet: "Update a personal Agent in the team roster",
       promptGuidelines: [
-        "Use update_agent to change an existing Agent's settings, same as the Agent Manager Save Agent form. Omit id to update the current Agent. Only send fields you want to change. Optional runtimeId, profileId, providerId, modelId, and reasoningEffort replace the Agent's runtime default. It does not start a run, change the default Agent, or rewrite this task's snapshot.",
+        "Use update_agent to change an existing Agent's settings, same as the Agent Manager Save Agent form. Omit id to update the current Agent. Use list_agents if you need an id. Only send fields you want to change. Optional runtimeId, profileId, providerId, modelId, and reasoningEffort replace the Agent's runtime default. It does not start a run, change the default Agent, or rewrite this task's snapshot.",
       ],
     },
   };
@@ -620,6 +650,289 @@ export function parseCreateTaskInput(input: unknown): CreateTaskToolInput {
     placement,
     runtimeTarget,
   };
+}
+
+export function listAgentsTool(
+  execute: (input: ListFilterInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return listFilterTool({
+    name: LIST_AGENTS_NAME,
+    description: LIST_AGENTS_DESCRIPTION,
+    hiddenKey: "includeArchived",
+    hiddenDescription: "Include archived Agents. Default false.",
+    label: "List Agents",
+    promptSnippet: "List personal Agents as compact roster rows",
+    promptGuidelines: [
+      "Use list_agents to find Agent ids before update_agent or create_squad. Active only by default. Rows omit instructions and contracts. Default limit 20, max 40. Pass query instead of raising limit.",
+    ],
+    execute,
+  });
+}
+
+export function listSquadsTool(
+  execute: (input: ListFilterInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return listFilterTool({
+    name: LIST_SQUADS_NAME,
+    description: LIST_SQUADS_DESCRIPTION,
+    hiddenKey: "includeArchived",
+    hiddenDescription: "Include archived squads. Default false.",
+    label: "List squads",
+    promptSnippet: "List personal squads as compact roster rows",
+    promptGuidelines: [
+      "Use list_squads to find squad ids. Active only by default. Rows omit descriptions. Default limit 20, max 40. Pass query instead of raising limit.",
+    ],
+    execute,
+  });
+}
+
+export function listTasksTool(
+  execute: (input: ListFilterInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return listFilterTool({
+    name: LIST_TASKS_NAME,
+    description: LIST_TASKS_DESCRIPTION,
+    hiddenKey: "includeFinished",
+    hiddenDescription: "Include accepted and abandoned tasks. Default false.",
+    label: "List tasks",
+    promptSnippet: "List tasks in this project as compact rows",
+    promptGuidelines: [
+      "Use list_tasks to find task ids in this project. Open tasks only by default. Rows omit worktrees, snapshots, and transcripts. Default limit 20, max 40. Pass query instead of raising limit.",
+    ],
+    execute,
+  });
+}
+
+export function parseListAgentsInput(input: unknown): ListFilterInput {
+  return parseListFilterInput(input, "includeArchived");
+}
+
+export function parseListSquadsInput(input: unknown): ListFilterInput {
+  return parseListFilterInput(input, "includeArchived");
+}
+
+export function parseListTasksInput(input: unknown): ListFilterInput {
+  return parseListFilterInput(input, "includeFinished");
+}
+
+export function formatAgentList(options: {
+  agents: ListableAgent[];
+  defaultOwner: RosterOwner;
+  currentAgentId: string;
+  query: string | null;
+  includeArchived: boolean;
+  limit: number;
+}): string {
+  const matched = options.agents.filter((agent) => {
+    if (!options.includeArchived && agent.status !== "active") return false;
+    return matchesQuery(options.query, [agent.id, agent.name, agent.role, agent.description]);
+  });
+  const shown = matched.slice(0, options.limit);
+  const header = formatListHeader({
+    noun: "Agents",
+    shown: shown.length,
+    matched: matched.length,
+    query: options.query,
+    empty: options.includeArchived ? "No Agents." : "No active Agents.",
+    suffix: ` · default ${options.defaultOwner.type}:${options.defaultOwner.id}`,
+  });
+  if (shown.length === 0) return header;
+  const rows = shown.map((agent) => {
+    const flags = [
+      compactRuntime(agent.runtimeDefaults),
+      agent.status === "archived" ? "archived" : null,
+      options.defaultOwner.type === "agent" && options.defaultOwner.id === agent.id ? "default" : null,
+      agent.id === options.currentAgentId ? "current" : null,
+    ].filter(Boolean);
+    return [
+      agent.id,
+      compactText(agent.name, LIST_TOOL_NAME_MAX),
+      agent.role,
+      `${agent.workspaceMode === "read_write" ? "rw" : "ro"}/${agent.accessCeiling}`,
+      ...flags,
+    ].join("  ");
+  });
+  return [header, ...rows].join("\n");
+}
+
+export function formatSquadList(options: {
+  squads: ListableSquad[];
+  defaultOwner: RosterOwner;
+  query: string | null;
+  includeArchived: boolean;
+  limit: number;
+}): string {
+  const matched = options.squads.filter((squad) => {
+    if (!options.includeArchived && squad.status !== "active") return false;
+    return matchesQuery(options.query, [squad.id, squad.name, squad.description, squad.leaderAgentId, ...squad.memberAgentIds]);
+  });
+  const shown = matched.slice(0, options.limit);
+  const header = formatListHeader({
+    noun: "Squads",
+    shown: shown.length,
+    matched: matched.length,
+    query: options.query,
+    empty: options.includeArchived ? "No squads." : "No active Squads.",
+    suffix: ` · default ${options.defaultOwner.type}:${options.defaultOwner.id}`,
+  });
+  if (shown.length === 0) return header;
+  const rows = shown.map((squad) => {
+    const flags = [
+      squad.status === "archived" ? "archived" : null,
+      options.defaultOwner.type === "squad" && options.defaultOwner.id === squad.id ? "default" : null,
+    ].filter(Boolean);
+    return [
+      squad.id,
+      compactText(squad.name, LIST_TOOL_NAME_MAX),
+      `leader=${squad.leaderAgentId}`,
+      `members=${squad.memberAgentIds.join(",")}`,
+      ...flags,
+    ].join("  ");
+  });
+  return [header, ...rows].join("\n");
+}
+
+export function formatTaskList(options: {
+  tasks: ListableTask[];
+  currentTaskId: string;
+  currentRepoId: string;
+  query: string | null;
+  includeFinished: boolean;
+  limit: number;
+}): string {
+  const inProject = options.tasks.filter((task) => task.repoId === options.currentRepoId);
+  const unfinished = inProject.filter((task) => !isFinishedTaskStatus(task.status));
+  const finished = inProject.filter((task) => isFinishedTaskStatus(task.status));
+  const ordered = options.includeFinished ? [...unfinished, ...finished] : unfinished;
+  const matched = ordered.filter((task) => {
+    const owner = taskRosterOwner(task);
+    return matchesQuery(options.query, [task.id, task.title, task.status, owner.type, owner.id]);
+  });
+  const shown = matched.slice(0, options.limit);
+  const header = formatListHeader({
+    noun: "Tasks",
+    shown: shown.length,
+    matched: matched.length,
+    query: options.query,
+    empty: options.includeFinished ? "No tasks in this project." : "No open tasks in this project.",
+    suffix: " in this project",
+  });
+  if (shown.length === 0) return header;
+  const rows = shown.map((task) => {
+    const owner = taskRosterOwner(task);
+    return [
+      task.id,
+      task.status,
+      `${owner.type}:${owner.id}`,
+      compactText(task.title, LIST_TOOL_TITLE_MAX),
+      ...(task.id === options.currentTaskId ? ["this"] : []),
+    ].join("  ");
+  });
+  return [header, ...rows].join("\n");
+}
+
+function listFilterTool(options: {
+  name: string;
+  description: string;
+  hiddenKey: "includeArchived" | "includeFinished";
+  hiddenDescription: string;
+  label: string;
+  promptSnippet: string;
+  promptGuidelines: string[];
+  execute: (input: ListFilterInput, context: ToolContext) => Promise<string>;
+}): ToolDefinition {
+  return {
+    name: options.name,
+    description: options.description,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        query: { type: "string", description: "Optional case-insensitive filter on id and name. Prefer this over raising limit." },
+        [options.hiddenKey]: { type: "boolean", description: options.hiddenDescription },
+        limit: { type: "number", description: `Max rows to return. Default ${LIST_TOOL_LIMIT_DEFAULT}, max ${LIST_TOOL_LIMIT_MAX}.` },
+      },
+      required: [],
+    },
+    policy: {
+      lanes: ["main"],
+      modes: ["implementation", "review", "test"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: (input) => parseListFilterInput(input, options.hiddenKey),
+    execute: (input, context) => options.execute(input as ListFilterInput, context),
+    pi: {
+      label: options.label,
+      promptSnippet: options.promptSnippet,
+      promptGuidelines: options.promptGuidelines,
+    },
+  };
+}
+
+function parseListFilterInput(input: unknown, hiddenKey: "includeArchived" | "includeFinished"): ListFilterInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  const query = optionalNullableText(record.query, "query");
+  return {
+    query: query ? query.slice(0, LIST_TOOL_QUERY_MAX) : null,
+    includeHidden: optionalBoolean(record[hiddenKey], hiddenKey),
+    limit: parseListLimit(record.limit),
+  };
+}
+
+function parseListLimit(value: unknown): number {
+  if (value === undefined || value === null || value === "") return LIST_TOOL_LIMIT_DEFAULT;
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  if (!Number.isInteger(n) || n < 1) throw new Error("limit must be a positive integer");
+  return Math.min(n, LIST_TOOL_LIMIT_MAX);
+}
+
+function optionalBoolean(value: unknown, label: string): boolean {
+  if (value === undefined || value === null || value === "") return false;
+  if (typeof value === "boolean") return value;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw new Error(`${label} must be true or false`);
+}
+
+function formatListHeader(options: {
+  noun: string;
+  shown: number;
+  matched: number;
+  query: string | null;
+  empty: string;
+  suffix: string;
+}): string {
+  if (options.matched === 0) return options.query ? `No matching ${options.noun}.` : options.empty;
+  const count = options.shown < options.matched
+    ? `showing ${options.shown}/${options.matched}`
+    : String(options.matched);
+  const hint = options.shown < options.matched ? " · pass query or raise limit" : "";
+  return `${options.noun} ${count}${options.suffix}${hint}`;
+}
+
+function matchesQuery(query: string | null, parts: Array<string | null | undefined>): boolean {
+  if (!query) return true;
+  const needle = query.toLocaleLowerCase();
+  return parts.some((part) => part?.toLocaleLowerCase().includes(needle));
+}
+
+function compactText(value: string, max: number): string {
+  const text = value.replace(/\s+/g, " ").trim();
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
+}
+
+function compactRuntime(target: RuntimeTarget | null): string | null {
+  if (!target) return null;
+  const bits = [target.runtimeId, target.profileId, target.model?.modelId, target.reasoningEffort].filter(Boolean);
+  return bits.length > 0 ? `rt=${bits.join("/")}` : null;
+}
+
+function isFinishedTaskStatus(status: TaskRecord["status"]): boolean {
+  return status === "accepted" || status === "abandoned";
 }
 
 function parseMemberAgentIds(value: unknown): string[] {

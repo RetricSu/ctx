@@ -16,7 +16,7 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, readCheckLogTool, renameTaskTool, showImageTool, taskTitleNeedsRename, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type ReadCheckLogInput, type ShowImageInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
+import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatSquadList, formatTaskList, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, taskTitleNeedsRename, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -2268,6 +2268,9 @@ ${message}`;
       readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
       updateAgentTool((input, ctx) => this.executeUpdateAgent(ctx, input)),
+      listAgentsTool((input, ctx) => this.executeListAgents(ctx, input)),
+      listSquadsTool((input, ctx) => this.executeListSquads(ctx, input)),
+      listTasksTool((input, ctx) => this.executeListTasks(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
       assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
@@ -2310,6 +2313,50 @@ ${message}`;
     if (!current) throw new Error(`Unknown Agent: ${id}`);
     const updated = await this.agentService.updateAgent(applyAgentUpdate(current, input));
     return `Updated Agent ${updated.name} (${updated.id}).`;
+  }
+
+  private async executeListAgents(context: ToolContext, input: ListFilterInput): Promise<string> {
+    this.activeForTool(context);
+    const [agents, preferences] = await Promise.all([
+      this.agentService.listAgents(),
+      this.agentService.getPreferences(),
+    ]);
+    return formatAgentList({
+      agents,
+      defaultOwner: preferences.defaultOwner,
+      currentAgentId: context.agentId,
+      query: input.query,
+      includeArchived: input.includeHidden,
+      limit: input.limit,
+    });
+  }
+
+  private async executeListSquads(context: ToolContext, input: ListFilterInput): Promise<string> {
+    this.activeForTool(context);
+    const [squads, preferences] = await Promise.all([
+      this.agentService.listSquads(),
+      this.agentService.getPreferences(),
+    ]);
+    return formatSquadList({
+      squads,
+      defaultOwner: preferences.defaultOwner,
+      query: input.query,
+      includeArchived: input.includeHidden,
+      limit: input.limit,
+    });
+  }
+
+  private async executeListTasks(context: ToolContext, input: ListFilterInput): Promise<string> {
+    const active = this.activeForTool(context);
+    const source = await this.projectService.getTask(active.taskId);
+    return formatTaskList({
+      tasks: await this.projectService.listTasks(),
+      currentTaskId: source.id,
+      currentRepoId: source.repoId,
+      query: input.query,
+      includeFinished: input.includeHidden,
+      limit: input.limit,
+    });
   }
 
   private async executeCreateSquad(context: ToolContext, input: SquadEditableFields): Promise<string> {
