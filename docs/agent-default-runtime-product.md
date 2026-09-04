@@ -40,4 +40,4 @@
 create_task({ title, accessMode?, ownerType?, ownerId?, placement?, runtimeTarget? })
 ```
 
-字段对齐人类 New Task Composer。当前仓库；只创建不启动。省略 Runtime = 用 owner 的默认；传入 = 这一次覆盖（squad 不能覆盖）。省略 owner = 当前 Agent。placement 默认 isolated，accessMode 默认 ask。
+字段对齐人类 New Task Composer。当前仓库；创建后启动首个 run。省略 Runtime = 用 owner 的默认；传入 = 这一次覆盖（squad 不能覆盖）。省略 owner = 当前 Agent。placement 默认 isolated，accessMode 默认 ask。

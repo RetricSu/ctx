@@ -2398,13 +2398,14 @@ ${message}`;
       ...(owner.type === "agent" ? { ownerAgentId: owner.id } : {}),
       placement: input.placement,
     });
+    await this.runTask(created.id);
     await this.recordAndEmit(active, {
       taskId: active.taskId,
       kind: "status",
       status: "running",
-      message: `Created task ${created.title}.`,
+      message: `Created and started task ${created.title}.`,
     });
-    return `Created task ${created.title} (${created.id}). Ready to run. Does not start a run or change this task.`;
+    return `Created task ${created.title} (${created.id}) and started its first run. It does not change this task.`;
   }
 
   private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {
