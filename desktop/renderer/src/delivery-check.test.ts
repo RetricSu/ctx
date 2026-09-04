@@ -39,8 +39,9 @@ test("isAcceptanceCheckIssue matches stored check blockers", () => {
 test("deliveryCheckFeedback names the command and asks the agent to retry", () => {
   const feedback = deliveryCheckFeedback(failedCheck, ["Check command exited 1."]);
   assert.match(feedback, /The delivery acceptance check failed/);
-  assert.match(feedback, /Command: pnpm test/);
-  assert.match(feedback, /exited with code 1/);
+  assert.match(feedback, /\*\*Command:\*\* `pnpm test`/);
+  assert.match(feedback, /\*\*Result:\*\* exited with code 1/);
+  assert.match(feedback, /\*\*Blockers:\*\* Check command exited 1\./);
   assert.match(feedback, /boom/);
   assert.match(feedback, /ask me to retry the check/);
   assert.doesNotMatch(feedback, /read_check_log/);
@@ -81,7 +82,7 @@ test("acceptanceFailureNotice names the task and strips the delivery prefix", ()
   assert.equal(notice.taskTitle, "Fix the sidebar");
   assert.equal(notice.headline, "Acceptance check failed");
   assert.equal(notice.detail, "Check command exited 1.");
-  assert.match(notice.feedback, /Command: pnpm test/);
+  assert.match(notice.feedback, /\*\*Command:\*\* `pnpm test`/);
 });
 
 test("acceptanceFailureNotice keeps non-check blockers as delivery failures", () => {

@@ -28,21 +28,30 @@ export function deliveryCheckFeedback(check: CheckResult, blockers: string[]): s
   const { text, truncated } = truncateTail(combined, CHECK_FEEDBACK_LOG_CHARS);
   const originalChars = check.logBytes ?? combined.length;
   const clipped = truncated || originalChars > text.length;
-  const outputHeader = clipped
-    ? `Check output (tail; ${check.logLines != null ? `${check.logLines} lines, ` : ""}${originalChars} bytes). Use read_check_log to read the original log by line number (1-based).`
-    : "Check output:";
-  return [
+  const summary = [
+    "## Delivery acceptance check failed",
+    "",
     "The delivery acceptance check failed. Please inspect the task worktree, fix the issue, commit the changes, and ask me to retry the check.",
     "",
-    `Command: ${check.command}`,
-    `Result: ${status}`,
-    blockers.length > 0 ? `Blockers: ${blockers.join(" ")}` : "",
-    "",
-    outputHeader,
+    `- **Command:** \`${check.command}\``,
+    `- **Result:** ${status}`,
+    blockers.length > 0 ? `- **Blockers:** ${blockers.join(" ")}` : "",
+  ].filter(Boolean);
+  const outputHeader = clipped
+    ? [
+      "",
+      "### Check output (tail)",
+      "",
+      `Only the last ${text.length} characters are shown. The full log has ${check.logLines != null ? `${check.logLines} lines, ` : ""}${originalChars} bytes. Use \`read_check_log\` to read the original log by line number (1-based).`,
+    ]
+    : ["", "### Check output", ""];
+  return [
+    ...summary,
+    ...outputHeader,
     "```text",
     text,
     "```",
-  ].filter(Boolean).join("\n");
+  ].join("\n");
 }
 
 export function acceptanceFailureNotice(input: {
@@ -60,7 +69,7 @@ export function acceptanceFailureNotice(input: {
     feedback: checkFailed && input.review
       ? deliveryCheckFeedback(input.review.check, input.review.acceptBlockers)
       : [
-        "Delivery could not be accepted.",
+        "## Delivery could not be accepted",
         "",
         input.errorText,
         "",

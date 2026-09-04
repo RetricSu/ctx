@@ -29,6 +29,7 @@ import type {
   WorktreeDiffSummary,
 } from "../../shared/ipc.js";
 import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
+import { deliveryCheckFeedback } from "./delivery-check.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
@@ -1335,6 +1336,60 @@ const catalog: FixtureSection[] = [
           <section className="thread" aria-label="Delivered check">
             <div className="user-message-group">
               <ThreadMessage role="user"><p>好，开始实现</p></ThreadMessage>
+              <FollowupDelivered />
+            </div>
+          </section>
+        ),
+      },
+      {
+        id: "user-markdown-check-feedback",
+        title: "User markdown: check feedback",
+        note: "auto-sent acceptance-check failure message renders as markdown in the user bubble",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="User markdown check feedback">
+            <div className="user-message-group">
+              <ThreadMessage role="user">
+                <MarkdownMessage text={deliveryCheckFeedback({
+                  command: "pnpm install && ./scripts/accept-check-fast.sh",
+                  exitCode: 1,
+                  stdout: "✔ task timeline does not duplicate the same record from live and hydration\n✔ task timeline grows streamed text when the same record is rewritten",
+                  stderr: "ELIFECYCLE Command failed with exit code 1.",
+                  durationMs: 412_000,
+                  startedAt: "2026-09-04T09:00:00.000Z",
+                  completedAt: "2026-09-04T09:06:52.000Z",
+                  timedOut: false,
+                  ran: true,
+                }, ["Check command exited 1."])} />
+              </ThreadMessage>
+              <FollowupDelivered />
+            </div>
+          </section>
+        ),
+      },
+      {
+        id: "user-markdown-truncated-log",
+        title: "User markdown: truncated log pointer",
+        note: "long check output points at read_check_log",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="User markdown truncated log">
+            <div className="user-message-group">
+              <ThreadMessage role="user">
+                <MarkdownMessage text={deliveryCheckFeedback({
+                  command: "pnpm run test:desktop",
+                  exitCode: 1,
+                  stdout: `${"passing test output line\n".repeat(60)}FAIL at desktop/renderer/src/App.static.test.ts:527`,
+                  stderr: "",
+                  durationMs: 96_000,
+                  startedAt: "2026-09-04T09:10:00.000Z",
+                  completedAt: "2026-09-04T09:11:36.000Z",
+                  timedOut: false,
+                  ran: true,
+                  logBytes: 80_000,
+                  logLines: 1_961,
+                }, ["Check command exited 1."])} />
+              </ThreadMessage>
               <FollowupDelivered />
             </div>
           </section>
