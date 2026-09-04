@@ -26,7 +26,7 @@ import type {
 import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
-import type { QueuedFollowupPreview } from "./components/Composer.js";
+import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
 import { HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
@@ -557,6 +557,8 @@ const queuedFollowupLong: QueuedFollowupPreview = {
 function ComposerPanel(props: {
   queuedFollowups?: QueuedFollowupPreview[];
   fileAttachments?: Array<{ id: string; name: string; text: string }>;
+  imageAttachments?: ComposerImageAttachment[];
+  value?: string;
   agents?: AgentDefinition[];
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
@@ -576,7 +578,7 @@ function ComposerPanel(props: {
         {...(props.diffSummary !== undefined
           ? { diffSummary: props.diffSummary, onOpenFileTree: noop }
           : {})}
-        value=""
+        value={props.value ?? ""}
         placeholder="Ask for a change or send a follow-up"
         busy={false}
         canStop={true}
@@ -590,7 +592,7 @@ function ComposerPanel(props: {
         modelCatalog={null}
         voiceStatus="idle"
         voiceElapsedSeconds={0}
-        imageAttachments={[]}
+        imageAttachments={props.imageAttachments ?? []}
         fileAttachments={props.fileAttachments ?? []}
         queuedFollowups={props.queuedFollowups ?? []}
         onSteerQueuedFollowup={noop}
@@ -1258,6 +1260,35 @@ const catalog: FixtureSection[] = [
         width: 520,
         frame: "composer",
         render: () => <ComposerPanel />,
+      },
+      {
+        id: "multiline",
+        title: "Multiline draft",
+        note: "textarea grows so every line stays visible",
+        width: 720,
+        frame: "composer",
+        render: () => (
+          <ComposerPanel
+            value={"composer组件打字多行的话好像有点难受\n你看看\n是不是这么个事"}
+          />
+        ),
+      },
+      {
+        id: "multiline-image",
+        title: "Multiline with image",
+        note: "attachment plus a three-line draft",
+        width: 720,
+        frame: "composer",
+        render: () => (
+          <ComposerPanel
+            value={"我觉得这个轮询代价好像挺大的。不需要这么实时吧？\n再说一行\n和第三行"}
+            imageAttachments={[{
+              id: "img-1",
+              name: "shot.png",
+              previewUrl: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='80' height='80' fill='%23f3f3f4'/><text x='12' y='46' font-size='14' fill='%23888'>shot</text></svg>",
+            }]}
+          />
+        ),
       },
       {
         id: "diff-dirty",
