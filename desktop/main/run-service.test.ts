@@ -452,6 +452,98 @@ test("TaskRunService create_agent adds a teammate without changing the default",
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService update_agent patches roster fields without rewriting the snapshot", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Update agent task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+  const snapshotInstructions = (await projectService.getTask(task.id)).agentSnapshot?.instructions;
+
+  await assert.rejects(toolSession.invoke("update_agent", {
+    instructions: "Be brief and keep diffs small.",
+  }), /id required/);
+  const text = await toolSession.invoke("update_agent", {
+    id: "agent_generalist",
+    instructions: "Be brief and keep diffs small.",
+    accessCeiling: "ask",
+  });
+  assert.match(text, /Updated Agent Generalist \(agent_generalist\)/);
+
+  const agents = new AgentService(projectService.getStateStore());
+  const generalist = (await agents.listAgents()).find((agent) => agent.id === "agent_generalist");
+  assert.ok(generalist);
+  assert.equal(generalist.instructions, "Be brief and keep diffs small.");
+  assert.equal(generalist.accessCeiling, "ask");
+  assert.equal(generalist.name, "Generalist");
+  assert.equal(generalist.role, "generalist");
+  assert.equal(generalist.workspaceMode, "read_write");
+  assert.equal((await projectService.getTask(task.id)).agentSnapshot?.instructions, snapshotInstructions);
+  assert.equal((await agents.getPreferences()).defaultAgentId, "agent_generalist");
+
+  const builderBefore = (await agents.listAgents()).find((agent) => agent.id === "agent_builder");
+  const builderText = await toolSession.invoke("update_agent", {
+    id: "agent_builder",
+    workspaceMode: "read_only",
+  });
+  assert.match(builderText, /Updated Agent Builder \(agent_builder\)/);
+  const builder = (await agents.listAgents()).find((agent) => agent.id === "agent_builder");
+  assert.equal(builder?.workspaceMode, "read_only");
+  assert.equal(builder?.instructions, builderBefore?.instructions);
+
+  await assert.rejects(toolSession.invoke("update_agent", { id: "agent_missing", name: "Nope" }), /Unknown Agent/);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
+test("TaskRunService list tools return compact roster and project rows", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "List tools task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  const agents = await toolSession.invoke("list_agents", {});
+  assert.match(agents, /Agents 4 · default agent:agent_generalist/);
+  assert.match(agents, /agent_generalist  Generalist  generalist  rw\/full  default  current/);
+  assert.doesNotMatch(agents, /pragmatic generalist/i);
+  assert.doesNotMatch(agents, /Return a concise summary/);
+
+  const filtered = await toolSession.invoke("list_agents", { query: "builder" });
+  assert.match(filtered, /agent_builder/);
+  assert.doesNotMatch(filtered, /agent_generalist  Generalist/);
+
+  const squads = await toolSession.invoke("list_squads", {});
+  assert.equal(squads, "No active Squads.");
+
+  const tasks = await toolSession.invoke("list_tasks", {});
+  assert.match(tasks, /Tasks 1 in this project/);
+  assert.match(tasks, new RegExp(`${task.id}  running  agent:agent_generalist  List tools task  this`));
+  assert.equal(tasks.includes(task.worktreePath), false);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService create_squad adds a squad without changing the default", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
