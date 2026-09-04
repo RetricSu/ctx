@@ -34,6 +34,7 @@ interface AgentManagerProps {
   onUpdateSquad?(input: UpdateSquadInput): Promise<void>;
   onArchiveSquad?(squadId: string): Promise<void>;
   onSetDefaultOwner?(owner: RosterOwner): Promise<void>;
+  startOn?: { kind: "agent" | "squad"; id: string | null };
 }
 
 const EMPTY_SQUAD: SquadEditableFields = {
@@ -77,16 +78,25 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
   const creatingSquad = selectedKind === "squad" && selectedId === null;
   const filtering = query.trim().length > 0;
   const noMatches = filtering && rosterAgents.length === 0 && (!showSquads || rosterSquads.length === 0);
+  const availableSquadAgents = props.agents.filter((agent) => agent.status === "active" && !squadDraft.memberAgentIds.includes(agent.id));
 
   useEffect(() => {
     if (!props.open) return;
+    setIssue(null);
+    setQuery("");
+    if (props.startOn?.kind === "squad") {
+      const squad = (props.squads ?? []).find((item) => item.id === props.startOn?.id) ?? null;
+      setSelectedKind("squad");
+      setSelectedId(squad?.id ?? null);
+      setSquadDraft(squad ? editableSquad(squad) : EMPTY_SQUAD);
+      setDraft(EMPTY_AGENT);
+      return;
+    }
     const next = props.agents.find((agent) => agent.id === selectedId) ?? props.agents[0] ?? null;
     setSelectedKind("agent");
     setSelectedId(next?.id ?? null);
     setDraft(next ? editable(next) : EMPTY_AGENT);
     setSquadDraft(EMPTY_SQUAD);
-    setIssue(null);
-    setQuery("");
   }, [props.open]);
 
   useEffect(() => {
@@ -207,28 +217,32 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
               <label className="span-two"><span>Description</span><input value={squadDraft.description} maxLength={600} onChange={(event) => setSquadDraft({ ...squadDraft, description: event.target.value })} /></label>
               <fieldset className="span-two squad-member-picker">
                 <legend>Members</legend>
-                <p>Pick at least two active Agents. One of them is the leader — the only teammate the user talks to.</p>
-                {props.agents.filter((agent) => agent.status === "active" || squadDraft.memberAgentIds.includes(agent.id)).map((agent) => {
-                  const checked = squadDraft.memberAgentIds.includes(agent.id);
-                  return (
-                    <label key={agent.id} className="squad-member-option">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={agent.status !== "active" && !checked}
-                        onChange={() => {
-                          const memberAgentIds = checked
-                            ? squadDraft.memberAgentIds.filter((id) => id !== agent.id)
-                            : [...squadDraft.memberAgentIds, agent.id];
-                          const leaderAgentId = memberAgentIds.includes(squadDraft.leaderAgentId) ? squadDraft.leaderAgentId : (memberAgentIds[0] ?? "");
-                          setSquadDraft({ ...squadDraft, memberAgentIds, leaderAgentId });
-                        }}
-                      />
-                      <span>{agent.name}<small>{formatWorkspaceMode(agent.workspaceMode)}</small></span>
-                    </label>
-                  );
-                })}
-                <label><span>Leader</span>
+                <p>Add at least two active Agents. The leader is the only teammate the user talks to.</p>
+                <div className="squad-member-chips">
+                  {squadDraft.memberAgentIds.map((id) => {
+                    const agent = props.agents.find((item) => item.id === id);
+                    return (
+                      <span key={id} className="squad-member-chip">
+                        {agent?.name ?? id}
+                        {id === squadDraft.leaderAgentId ? <em>Leader</em> : null}
+                        <button type="button" aria-label={`Remove ${agent?.name ?? id}`} onClick={() => setSquadDraft(withSquadMembers(squadDraft, squadDraft.memberAgentIds.filter((memberId) => memberId !== id)))}><X size={12} /></button>
+                      </span>
+                    );
+                  })}
+                  {availableSquadAgents.length > 0 ? (
+                    <select className="squad-member-add" value="" aria-label="Add agent" onChange={(event) => {
+                      const id = event.target.value;
+                      if (!id) return;
+                      setSquadDraft(withSquadMembers(squadDraft, [...squadDraft.memberAgentIds, id]));
+                    }}>
+                      <option value="">Add…</option>
+                      {availableSquadAgents.map((agent) => (
+                        <option key={agent.id} value={agent.id}>{agent.name}</option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
+                <label className="squad-member-leader"><span>Leader</span>
                   <select value={squadDraft.leaderAgentId} required onChange={(event) => setSquadDraft({ ...squadDraft, leaderAgentId: event.target.value })}>
                     <option value="">Choose a leader</option>
                     {squadDraft.memberAgentIds.map((id) => {
@@ -388,6 +402,11 @@ function matchesRosterQuery(query: string, ...fields: string[]): boolean {
 
 function formatWorkspaceMode(mode: AgentDefinition["workspaceMode"]): string {
   return mode === "read_only" ? "Read only" : "Read and write";
+}
+
+function withSquadMembers(draft: SquadEditableFields, memberAgentIds: string[]): SquadEditableFields {
+  const leaderAgentId = memberAgentIds.includes(draft.leaderAgentId) ? draft.leaderAgentId : (memberAgentIds[0] ?? "");
+  return { ...draft, memberAgentIds, leaderAgentId };
 }
 
 function editableSquad(squad: AgentSquad): SquadEditableFields {

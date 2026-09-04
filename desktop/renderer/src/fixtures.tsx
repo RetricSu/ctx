@@ -739,6 +739,7 @@ function AgentManagerPanel(props: {
   runtimeDefaults?: RuntimeTarget | null;
   squads?: AgentSquad[];
   agents?: AgentDefinition[];
+  startOn?: { kind: "agent" | "squad"; id: string | null };
 }): ReactElement {
   const agents = (props.agents ?? teamAgents).map((agent, index) => (
     index === 0 && props.runtimeDefaults !== undefined
@@ -763,6 +764,7 @@ function AgentManagerPanel(props: {
       onUpdateSquad={ignoreAgentWrite}
       onArchiveSquad={ignoreAgentWrite}
       onSetDefaultOwner={ignoreAgentWrite}
+      startOn={props.startOn}
     />
   );
 }
@@ -1864,6 +1866,14 @@ const catalog: FixtureSection[] = [
         width: 900,
         frame: "agent-manager",
         render: () => <AgentManagerPanel squads={[deliverySquad]} />,
+      },
+      {
+        id: "squad-editor",
+        title: "Squad members",
+        note: "added members plus remaining Agents in Add",
+        width: 900,
+        frame: "agent-manager",
+        render: () => <AgentManagerPanel squads={[deliverySquad]} startOn={{ kind: "squad", id: deliverySquad.id }} />,
       },
       {
         id: "archived",
