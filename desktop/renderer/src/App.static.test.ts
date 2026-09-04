@@ -861,6 +861,7 @@ test("composer context bar shows a worktree diff summary that opens the file tre
   assert.match(composerSource, /untracked file/);
   assert.doesNotMatch(composerSource, />Clean</);
   assert.match(diffHookSource, /api\.listWorktreeDiffSummary/);
+  assert.doesNotMatch(diffHookSource, /setInterval|POLL_MS|setTimeout/);
   assert.match(appSource, /repoId=\{activeProject\?\.repoId \?\? null\}/);
   assert.match(appSource, /onOpenFileTree=\{\(\) => setFileTreeOpen\(true\)\}/);
   assert.match(appStyles, /\.composer-diff/);
