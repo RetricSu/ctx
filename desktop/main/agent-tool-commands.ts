@@ -14,6 +14,11 @@ import type { ToolContext, ToolDefinition } from "./agent-tools.js";
 export const RENAME_TASK_NAME = "rename_task";
 export const RENAME_TASK_DESCRIPTION = "Rename this ctx task. Call once after you understand the request so the Projects sidebar shows a short name instead of the first message.";
 
+/** True while the sidebar title is still the original first user message. */
+export function taskTitleNeedsRename(task: { title: string; initialMessage?: string }): boolean {
+  return task.title.trim() === (task.initialMessage ?? task.title).trim();
+}
+
 export const SHOW_IMAGE_NAME = "show_image";
 export const SHOW_IMAGE_DESCRIPTION = "Show an image file inline in this ctx task conversation. Use it for screenshots, diagrams, or generated visuals the human should see — image file paths pasted into chat text are not rendered.";
 
@@ -59,7 +64,7 @@ const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
  * Application commands that Agent tools may call.
  *
  * Registered now:
- * - RenameTask — low risk, main lane, auto-approved, repeats allowed
+ * - RenameTask — low risk, main lane, auto-approved, only while the title is still the first message
  * - ShowImage — low risk, main lane, auto-approved, worktree images only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - CreateSquad — same as human Create Squad; composes existing Agents

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
-import { ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME } from "./agent-tool-commands.js";
+import { ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseRenameTaskInput, parseShowImageInput, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, taskTitleNeedsRename } from "./agent-tool-commands.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -29,6 +29,13 @@ function stubTool(overrides: Partial<ToolDefinition> & Pick<ToolDefinition, "nam
     ...overrides,
   };
 }
+
+test("taskTitleNeedsRename is true only while the title is still the first message", () => {
+  assert.equal(taskTitleNeedsRename({ title: "Long first message" }), true);
+  assert.equal(taskTitleNeedsRename({ title: "Long first message", initialMessage: "Long first message" }), true);
+  assert.equal(taskTitleNeedsRename({ title: "Fix sidebar", initialMessage: "Long first message" }), false);
+  assert.equal(taskTitleNeedsRename({ title: "  Fix sidebar  ", initialMessage: "Fix sidebar" }), true);
+});
 
 test("selectTools hides rename_task from side chats and candidate mode", () => {
   const tool = renameTaskTool(async (title) => title);
