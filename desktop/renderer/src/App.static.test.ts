@@ -666,7 +666,11 @@ test("provider reconnects surface a visible countdown notice instead of silent s
   assert.match(conversationSource, /Reconnecting in \\d\+s/);
   assert.match(conversationSource, /Provider connection lost/);
   assert.match(conversationSource, /Provider connection restored/);
-  assert.match(appStyles, /\.reconnect-notice/);
+  assert.match(conversationSource, /parseReconnectStatus/);
+  assert.match(conversationSource, /reconnect-notice-label/);
+  assert.match(appStyles, /\.reconnect-notice\.is-restored/);
+  assert.match(appStyles, /\.reconnect-notice-attempt/);
+  assert.doesNotMatch(appSource, /<ThreadMessage role="system"[^>]*>\s*<ReconnectNotice/);
 });
 
 test("in-progress messages animate the text without a separate dot indicator", () => {

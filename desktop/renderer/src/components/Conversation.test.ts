@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { friendlyErrorMessage, isReconnectStatus, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseSquadAssignmentResult, parseToolSections, toolEventSubject } from "./Conversation.js";
+import { friendlyErrorMessage, isReconnectStatus, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseReconnectStatus, parseSquadAssignmentResult, parseToolSections, toolEventSubject } from "./Conversation.js";
 
 test("tool detail parsing removes empty duplicate input and retains structured todos", () => {
   const sections = parseToolSections(`Input
@@ -97,6 +97,33 @@ test("reconnect status copy is classified for the timeline notice", () => {
   assert.equal(isReconnectStatus("Provider connection restored."), true);
   assert.equal(isReconnectStatus("Follow-up sent to the same Agent session."), false);
   assert.equal(isReconnectStatus("Agent is idle. Summarizing changes and checking Context."), false);
+});
+
+test("reconnect status copy is parsed into a short chip, not the raw error dump", () => {
+  assert.deepEqual(
+    parseReconnectStatus("Provider connection lost. Reconnecting in 5s (attempt 1/3)… (unexpected status 503 Service Unavailable: 无可用渠道 (distributor))"),
+    {
+      restored: false,
+      delaySeconds: 5,
+      attempt: 1,
+      total: 3,
+      detail: "unexpected status 503 Service Unavailable: 无可用渠道 distributor",
+    },
+  );
+  assert.deepEqual(
+    parseReconnectStatus("Provider connection lost. Reconnecting the provider channel — Reconnecting... 1/5 stream disconnected before completion: stream closed before response.completed…"),
+    {
+      restored: false,
+      delaySeconds: null,
+      attempt: 1,
+      total: 5,
+      detail: "stream disconnected before completion: stream closed before response.completed",
+    },
+  );
+  assert.deepEqual(
+    parseReconnectStatus("Provider connection restored."),
+    { restored: true, delaySeconds: null, attempt: null, total: null, detail: null },
+  );
 });
 
 test("markdown parsing turns headings, emphasis, lists, and nested code into structure", () => {
