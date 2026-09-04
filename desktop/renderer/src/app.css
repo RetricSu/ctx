@@ -4430,11 +4430,9 @@ button.composer-diff {
 }
 
 .thread-message.role-user .message-body {
-  position: relative;
   width: auto;
   max-width: min(78%, 560px);
   flex: 0 1 auto;
-  overflow: visible;
   border-radius: 17px 17px 5px 17px;
   padding: 10px 13px 8px;
   background: #f2f3f3;
@@ -4442,25 +4440,29 @@ button.composer-diff {
   color: #2f3032;
 }
 
-.thread-message.role-user .followup-status {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  z-index: 1;
-  display: inline-flex;
-  color: var(--success);
-  line-height: 0;
-  pointer-events: none;
-}
-
-.thread-message.role-user .followup-status svg {
-  display: block;
-  stroke-width: 2.75;
-}
-
 .user-message-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+}
+
+.user-message-group > .thread-message {
+  width: 100%;
+  min-width: 0;
+}
+
+.user-message-group > .followup-status {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  margin: -2px 3px 0 0;
+  color: var(--success);
+  line-height: 0;
+}
+
+.user-message-group > .followup-status svg {
+  display: block;
+  stroke-width: 2.4;
 }
 
 .message-attachments {

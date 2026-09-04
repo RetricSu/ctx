@@ -441,8 +441,8 @@ function SideChatSourceFixture(): ReactElement {
             "Treat this as advisory context and incorporate it where appropriate.",
           ].join("\n")}
         </p>
-        <FollowupDelivered />
       </ThreadMessage>
+      <FollowupDelivered />
       <button type="button" className="side-chat-source" title="Open the side chat with Reviewer">
         <MessagesSquare size={11} />
         From Reviewer
@@ -1091,15 +1091,13 @@ const catalog: FixtureSection[] = [
       {
         id: "delivered-check",
         title: "Delivered check",
-        note: "tiny tick hanging on the bubble corner",
+        note: "small tick under the user bubble",
         width: 420,
         render: () => (
           <section className="thread" aria-label="Delivered check">
             <div className="user-message-group">
-              <ThreadMessage role="user">
-                <p>好，开始实现</p>
-                <FollowupDelivered />
-              </ThreadMessage>
+              <ThreadMessage role="user"><p>好，开始实现</p></ThreadMessage>
+              <FollowupDelivered />
             </div>
           </section>
         ),
