@@ -140,6 +140,23 @@ test("diff summary is clean when the worktree matches HEAD", async () => {
   assert.equal(summary.deletions, 0);
 });
 
+test("diff summary against baseHead still counts committed task edits", async () => {
+  const repo = makeRepo();
+  const baseHead = git(repo, "rev-parse", "HEAD").trim();
+  writeFileSync(path.join(repo, "README.md"), "# repo\nchanged\n");
+  mkdirSync(path.join(repo, "src"), { recursive: true });
+  writeFileSync(path.join(repo, "src", "app.ts"), "export const n = 1;\n");
+  git(repo, "add", "README.md", "src/app.ts");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "task work");
+  const vsHead = await inspectWorktreeDiffSummary({ repoId: "repo_test", cwd: repo });
+  assert.equal(vsHead.changed, 0);
+  assert.equal(vsHead.untracked, 0);
+  const vsBase = await inspectWorktreeDiffSummary({ repoId: "repo_test", cwd: repo, baseHead });
+  assert.equal(vsBase.changed, 2);
+  assert.equal(vsBase.untracked, 0);
+  assert.ok(vsBase.additions > 0);
+});
+
 test("file tree reports nested files and diff counts", async () => {
   const repo = makeRepo();
   mkdirSync(path.join(repo, "src"), { recursive: true });
