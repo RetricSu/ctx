@@ -25,7 +25,7 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
   const pendingPermission = props.timeline.some((item) => item.kind === "run" && item.event.kind === "permission" && !props.repliedPermissionIds.has(item.event.request.requestId));
   const tone = live || pendingPermission ? "working" : props.run.status === "failed" || props.run.status === "needs_attention" ? "danger" : props.run.status === "completed" ? "success" : "muted";
   const StatusIcon = live ? LoaderCircle : props.run.status === "failed" ? CircleX : pendingPermission ? ShieldAlert : CircleCheck;
-  const label = pendingPermission ? "Needs permission" : live ? "Working" : props.run.status === "completed" ? "Done" : props.run.status.replaceAll("_", " ");
+  const label = pendingPermission ? "Needs permission" : live ? "Working" : props.run.status === "completed" ? "Returned to leader" : props.run.status.replaceAll("_", " ");
   return (
     <article className={`squad-member-card is-${tone}${open ? " is-open" : ""}`}>
       <button type="button" className="squad-member-card-header" onClick={() => setOpen((current) => !current)} aria-expanded={open}>

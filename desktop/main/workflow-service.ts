@@ -11,6 +11,15 @@ import {
 import type { PreparedAgentRun } from "./agent-service.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
 
+const MEMBER_ACTIVE_RUN_STATUSES: readonly AgentRun["status"][] = [
+  "pending",
+  "starting",
+  "running",
+  "needs_permission",
+  "needs_input",
+  "checking",
+];
+
 export interface WorkflowServiceOptions {
   now?: () => Date;
   idGenerator?: () => string;
@@ -282,7 +291,19 @@ export function aggregateTaskStatus(
   runs: AgentRun[],
 ): Pick<TaskRecord, "status" | "issue"> {
   if (task.status === "accepted" || task.status === "abandoned") return { status: task.status, issue: task.issue };
-  const latest = [...runs].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+  // A member can return an artifact while the leader is parked. That member
+  // transition must not turn the task into delivery_review; only a later
+  // leader transition is allowed to make that claim. Keep this rule here, not
+  // only in aggregateTaskRecord, because callers may pass the full run list.
+  const observed = [...runs]
+    .filter((run) => run.lane !== "side")
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+  if (observed?.lane === "member" && !MEMBER_ACTIVE_RUN_STATUSES.includes(observed.status)) {
+    return { status: task.status, issue: task.issue };
+  }
+  const latest = [...runs]
+    .filter((run) => run.lane !== "side" && (run.lane !== "member" || MEMBER_ACTIVE_RUN_STATUSES.includes(run.status)))
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
   if (latest?.status === "needs_permission") return { status: "needs_permission", issue: latest.issue };
   if (latest?.status === "needs_input") return { status: "needs_input", issue: latest.issue };
   if (latest && ["pending", "starting", "running"].includes(latest.status)) return { status: "running", issue: null };
@@ -295,16 +316,9 @@ export function aggregateTaskStatus(
 }
 
 function aggregateTaskRecord(task: TaskRecord, runs: AgentRun[], now: string): TaskRecord {
-  // Side chats are advisory child runs. Their lifecycle must never replace the
-  // task status owned by the main Agent run.
-  const relevant = runs.filter((run) => {
-    if (run.lane === "side") return false;
-    if (run.lane === "member") {
-      return ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(run.status);
-    }
-    return true;
-  });
-  return { ...task, ...aggregateTaskStatus(task, relevant), updatedAt: now };
+  // Side chats are advisory child runs. Member runs can keep a task active,
+  // but only the leader owns the task's delivery transition.
+  return { ...task, ...aggregateTaskStatus(task, runs), updatedAt: now };
 }
 
 function shouldMarkRunStale(run: AgentRun): boolean {
