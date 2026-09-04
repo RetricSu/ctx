@@ -119,7 +119,7 @@ import {
 } from "./task-timeline.js";
 import { acceptanceFailureNotice, type AcceptanceFailureNotice } from "./delivery-check.js";
 import { mergeSidebarProjects } from "./project-list.js";
-import { countFloorTasks, formatFloorHeadline } from "./task-floor.js";
+import { countFloorTasks, formatFloorHeadline, mergeFloorAgentRuns } from "./task-floor.js";
 import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
   composerDraftKey,
@@ -254,6 +254,7 @@ export function App(): ReactElement {
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
+  const [floorRuns, setFloorRuns] = useState<AgentRun[]>([]);
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
@@ -306,6 +307,7 @@ export function App(): ReactElement {
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
   const selectedTaskIdRef = useRef<string | null>(null);
+  const floorOpenRef = useRef(false);
   const openAgentPanelAfterSelectRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
   const composerValueRef = useRef("");
@@ -481,6 +483,7 @@ export function App(): ReactElement {
     ? `${runtimeDisplayName(conversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
     : null;
   const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
+  const floorTaskIdKey = projectTasks.map((task) => task.id).join("\0");
   const floorHeadline = formatFloorHeadline(countFloorTasks(projectTasks));
   const hasActiveRun = tasks.some((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
   const primaryCheckoutReady = Boolean(activeProject && canComposePrimaryTask(activeProject, tasks));
@@ -582,6 +585,7 @@ export function App(): ReactElement {
 
   activeRepoRef.current = activeRepoId;
   selectedTaskIdRef.current = selectedTaskId;
+  floorOpenRef.current = floorOpen;
   composerValueRef.current = composerValue;
   composerImageAttachmentsRef.current = composerImageAttachments;
   composerFileAttachmentsRef.current = composerFileAttachments;
@@ -2158,6 +2162,9 @@ export function App(): ReactElement {
             setSideChatByTask((current) => ({ ...current, [event.taskId]: event.agentRun.id }));
           }
         }
+        if (floorOpenRef.current && event.agentRun.lane === "main") {
+          setFloorRuns((current) => upsertAgentRun(current, event.agentRun));
+        }
         // Side runs never own task status. Updating their local run record is
         // sufficient and avoids reloading every project, task, Agent, and flow.
         if (event.agentRun.lane === "side" || event.agentRun.lane === "member") return;
@@ -2194,6 +2201,38 @@ export function App(): ReactElement {
     const timer = window.setInterval(() => setFloorNowMs(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, [floorOpen]);
+
+  useEffect(() => {
+    if (!floorOpen || !activeRepoId) {
+      setFloorRuns([]);
+      return;
+    }
+    const api = window.ctxDesktop;
+    if (!api) return;
+    let cancelled = false;
+    const taskIds = floorTaskIdKey === "" ? [] : floorTaskIdKey.split("\0");
+    void Promise.allSettled(taskIds.map((taskId) => api.listTaskAgentRuns(taskId))).then((results) => {
+      if (cancelled) return;
+      const listed: AgentRun[] = [];
+      let firstError: unknown;
+      let fulfilled = 0;
+      for (const result of results) {
+        if (result.status === "fulfilled") {
+          fulfilled += 1;
+          for (const run of result.value) {
+            if (run.lane === "main") listed.push(run);
+          }
+          continue;
+        }
+        if (firstError === undefined) firstError = result.reason;
+      }
+      setFloorRuns((current) => mergeFloorAgentRuns(current, listed));
+      if (fulfilled === 0 && firstError !== undefined) setNotice(errorMessage(firstError));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRepoId, floorOpen, floorTaskIdKey]);
 
   useEffect(() => {
     const question = currentMemoryQuestion(memoryInterview);
@@ -2541,6 +2580,7 @@ export function App(): ReactElement {
           ) : floorOpen ? (
             <TaskFloor
               tasks={projectTasks}
+              runs={floorRuns}
               agents={agents}
               squads={squads}
               liveSessions={liveSessions}

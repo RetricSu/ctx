@@ -1,80 +1,123 @@
 import {
+  isAgentRunInProgress,
   taskFloorBand,
-  type TaskFloorBand,
+  type AgentRun,
   type TaskRecord,
   type TaskStatus,
 } from "../../shared/ipc.js";
 
-export const FLOOR_BANDS: readonly TaskFloorBand[] = ["delivery", "unblock", "repair", "running", "queued"];
-export const FLOOR_WAIT_HEAT_MS = 15 * 60 * 1000;
+export const FLOOR_BRICK_MIN_WIDTH_PX = 32;
+export const FLOOR_BRICK_PX_PER_MINUTE = 8;
+export const FLOOR_BRICK_MAX_WIDTH_PX = 256;
 
-export const FLOOR_BAND_LABELS: Record<TaskFloorBand, string> = {
-  delivery: "Delivery",
-  unblock: "Unblock",
-  repair: "Repair",
-  running: "Running",
-  queued: "Queued",
-};
+export type FloorBrickTone = "success" | "warning" | "muted" | "border";
 
 export interface FloorBrick {
   task: TaskRecord;
-  band: TaskFloorBand;
-  heat: number;
+  durationMs: number;
+  widthPx: number;
   live: boolean;
-}
-
-export interface FloorBandView {
-  id: TaskFloorBand;
-  label: string;
-  bricks: FloorBrick[];
+  tone: FloorBrickTone;
 }
 
 export function taskStatusChangedAt(task: Pick<TaskRecord, "statusChangedAt" | "updatedAt">): string {
   return task.statusChangedAt ?? task.updatedAt;
 }
 
-export function floorHeat(input: {
-  band: TaskFloorBand;
-  statusChangedAt: string;
-  live: boolean;
-  nowMs: number;
-}): number {
-  const dwell = Math.max(0, input.nowMs - Date.parse(input.statusChangedAt));
-  const wait = Math.min(1, dwell / FLOOR_WAIT_HEAT_MS);
-  if (input.band === "queued") return 0.42;
-  if (input.band === "running") return input.live ? 0.88 : 0.38 + wait * 0.3;
-  return 0.55 + wait * 0.45;
+export function agentRunDurationMs(
+  run: Pick<AgentRun, "startedAt" | "completedAt" | "updatedAt" | "status">,
+  nowMs: number,
+): number {
+  if (!run.startedAt) return 0;
+  const start = Date.parse(run.startedAt);
+  if (!Number.isFinite(start)) return 0;
+  const end = run.completedAt
+    ? Date.parse(run.completedAt)
+    : isAgentRunInProgress(run.status)
+      ? nowMs
+      : Date.parse(run.updatedAt);
+  if (!Number.isFinite(end)) return 0;
+  return Math.max(0, end - start);
+}
+
+export function mainLaneDurationMs(runs: readonly AgentRun[], taskId: string, nowMs: number): number {
+  let total = 0;
+  for (const run of runs) {
+    if (run.taskId !== taskId || run.lane !== "main") continue;
+    total += agentRunDurationMs(run, nowMs);
+  }
+  return total;
+}
+
+export function floorBrickWidthPx(durationMs: number): number {
+  if (durationMs <= 0) return FLOOR_BRICK_MIN_WIDTH_PX;
+  return Math.min(
+    FLOOR_BRICK_MAX_WIDTH_PX,
+    FLOOR_BRICK_MIN_WIDTH_PX + Math.round((durationMs / 60_000) * FLOOR_BRICK_PX_PER_MINUTE),
+  );
+}
+
+export function mergeFloorAgentRuns(
+  current: readonly AgentRun[],
+  listed: readonly AgentRun[],
+): AgentRun[] {
+  const next = [...current];
+  const indexById = new Map(next.map((run, index) => [run.id, index]));
+  for (const run of listed) {
+    if (run.lane !== "main") continue;
+    const index = indexById.get(run.id);
+    if (index === undefined) {
+      indexById.set(run.id, next.length);
+      next.push(run);
+      continue;
+    }
+    const existing = next[index];
+    if (existing && existing.updatedAt >= run.updatedAt) continue;
+    next[index] = run;
+  }
+  return next;
+}
+
+export function floorBrickTone(status: TaskStatus): FloorBrickTone {
+  switch (status) {
+    case "running":
+    case "checking":
+      return "success";
+    case "needs_permission":
+    case "needs_input":
+    case "needs_attention":
+    case "delivery_review":
+    case "context_review":
+      return "warning";
+    case "ready_to_run":
+    case "accepted":
+      return "muted";
+    case "abandoned":
+      return "border";
+  }
 }
 
 export function buildTaskFloor(
   tasks: readonly TaskRecord[],
+  runs: readonly AgentRun[],
   liveTaskIds: ReadonlySet<string>,
   nowMs: number,
-): FloorBandView[] {
-  const buckets: Record<TaskFloorBand, FloorBrick[]> = {
-    delivery: [],
-    unblock: [],
-    repair: [],
-    running: [],
-    queued: [],
-  };
-  for (const task of tasks) {
-    const band = taskFloorBand(task.status);
-    if (!band) continue;
-    const live = liveTaskIds.has(task.id);
-    buckets[band].push({
+): FloorBrick[] {
+  const durationByTask = new Map<string, number>();
+  for (const run of runs) {
+    if (run.lane !== "main") continue;
+    durationByTask.set(run.taskId, (durationByTask.get(run.taskId) ?? 0) + agentRunDurationMs(run, nowMs));
+  }
+  return tasks.map((task) => {
+    const durationMs = durationByTask.get(task.id) ?? 0;
+    return {
       task,
-      band,
-      live,
-      heat: floorHeat({ band, statusChangedAt: taskStatusChangedAt(task), live, nowMs }),
-    });
-  }
-  for (const bricks of Object.values(buckets)) {
-    bricks.sort((left, right) => right.heat - left.heat || right.task.updatedAt.localeCompare(left.task.updatedAt));
-  }
-  return FLOOR_BANDS
-    .map((id) => ({ id, label: FLOOR_BAND_LABELS[id], bricks: buckets[id] }))
-    .filter((band) => band.bricks.length > 0);
+      durationMs,
+      widthPx: floorBrickWidthPx(durationMs),
+      live: liveTaskIds.has(task.id),
+      tone: floorBrickTone(task.status),
+    };
+  });
 }
 
 export function countFloorTasks(tasks: readonly TaskRecord[]): { waiting: number; running: number; active: number } {
@@ -96,16 +139,16 @@ export function formatFloorHeadline(counts: { waiting: number; running: number; 
   return `${counts.waiting} waiting · ${counts.running} running`;
 }
 
-export function formatFloorDwell(statusChangedAt: string, nowMs: number): string {
-  const minutes = Math.floor(Math.max(0, nowMs - Date.parse(statusChangedAt)) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes === 1) return "1 minute";
-  if (minutes < 60) return `${minutes} minutes`;
+export function formatFloorDuration(durationMs: number): string {
+  const totalSeconds = Math.floor(Math.max(0, durationMs) / 1_000);
+  if (totalSeconds < 1) return "no run";
+  if (totalSeconds < 60) return totalSeconds === 1 ? "1 second" : `${totalSeconds} seconds`;
+  const minutes = Math.floor(totalSeconds / 60);
+  if (minutes < 60) return minutes === 1 ? "1 minute" : `${minutes} minutes`;
   const hours = Math.floor(minutes / 60);
-  if (hours === 1) return "1 hour";
-  if (hours < 24) return `${hours} hours`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? "1 day" : `${days} days`;
+  const remainder = minutes % 60;
+  if (hours === 1) return remainder ? `1 hour ${remainder} min` : "1 hour";
+  return remainder ? `${hours} hours ${remainder} min` : `${hours} hours`;
 }
 
 export function floorStatusLabel(status: TaskStatus): string {
@@ -117,16 +160,11 @@ export function floorStatusLabel(status: TaskStatus): string {
   if (status === "running") return "Running";
   if (status === "checking") return "Checking";
   if (status === "ready_to_run") return "Queued";
+  if (status === "accepted") return "Accepted";
+  if (status === "abandoned") return "Abandoned";
   return status;
 }
 
-export function brickDwellCopy(brick: FloorBrick, nowMs: number): string {
-  const dwell = formatFloorDwell(taskStatusChangedAt(brick.task), nowMs);
-  if (brick.band === "running") {
-    if (brick.live) return "Running";
-    return dwell === "just now" ? "Quiet" : `Quiet for ${dwell}`;
-  }
-  if (brick.band === "queued") return "Queued";
-  if (dwell === "just now") return "Waiting";
-  return `Waiting ${dwell}`;
+export function brickAriaDetail(brick: FloorBrick): string {
+  return `${floorStatusLabel(brick.task.status)}, ${formatFloorDuration(brick.durationMs)}`;
 }

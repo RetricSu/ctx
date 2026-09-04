@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyTaskStatus, type TaskRecord, type TaskStatus } from "../../shared/ipc.js";
+import { applyTaskStatus, type AgentRun, type TaskRecord, type TaskStatus } from "../../shared/ipc.js";
 import {
-  brickDwellCopy,
+  brickAriaDetail,
   buildTaskFloor,
   countFloorTasks,
-  FLOOR_WAIT_HEAT_MS,
-  floorHeat,
+  FLOOR_BRICK_MAX_WIDTH_PX,
+  FLOOR_BRICK_MIN_WIDTH_PX,
+  FLOOR_BRICK_PX_PER_MINUTE,
+  floorBrickWidthPx,
+  formatFloorDuration,
   formatFloorHeadline,
+  mainLaneDurationMs,
+  mergeFloorAgentRuns,
   taskStatusChangedAt,
 } from "./task-floor.js";
 
@@ -36,59 +41,208 @@ function task(id: string, status: TaskStatus, extra: Partial<TaskRecord> = {}): 
   };
 }
 
-test("floor omits finished tasks and groups the rest by attention band", () => {
-  const bands = buildTaskFloor([
+function run(extra: Partial<AgentRun> & Pick<AgentRun, "taskId">): AgentRun {
+  return {
+    id: extra.id ?? `run-${extra.taskId}`,
+    taskId: extra.taskId,
+    attempt: extra.attempt ?? 1,
+    purpose: extra.purpose ?? "implement",
+    lane: extra.lane ?? "main",
+    agent: extra.agent ?? {
+      agentId: "agent_generalist",
+      name: "Generalist",
+      instructions: "",
+      outputContract: "",
+      workspaceMode: "read_write",
+      accessCeiling: "full",
+      continuity: [],
+      capturedAt: NOW,
+    },
+    runtimeTarget: extra.runtimeTarget ?? {
+      runtimeId: "opencode",
+      profileId: null,
+      model: { providerId: "github", modelId: "gpt-5.2" },
+      reasoningEffort: null,
+    },
+    effectiveAccessMode: extra.effectiveAccessMode ?? "full",
+    status: extra.status ?? "completed",
+    sessionId: extra.sessionId ?? null,
+    baseHead: extra.baseHead ?? "abc",
+    inputFingerprint: extra.inputFingerprint ?? "in",
+    outputFingerprint: extra.outputFingerprint ?? "out",
+    inputArtifactIds: extra.inputArtifactIds ?? [],
+    outputArtifactIds: extra.outputArtifactIds ?? [],
+    startedAt: extra.startedAt ?? NOW,
+    updatedAt: extra.updatedAt ?? NOW,
+    completedAt: extra.completedAt === undefined ? NOW : extra.completedAt,
+    issue: extra.issue ?? null,
+  };
+}
+
+test("floor keeps finished tasks and lays every task as one brick", () => {
+  const bricks = buildTaskFloor([
     task("done", "accepted"),
     task("gone", "abandoned"),
     task("ship", "delivery_review"),
     task("ask", "needs_input"),
-    task("perm", "needs_permission"),
-    task("fix", "needs_attention"),
-    task("kickoff", "context_review"),
     task("live", "running"),
-    task("check", "checking"),
     task("wait", "ready_to_run"),
-  ], new Set(["live"]), NOW_MS);
+  ], [], new Set(["live"]), NOW_MS);
 
-  assert.deepEqual(bands.map((band) => [band.id, band.bricks.map((brick) => brick.task.id)]), [
-    ["delivery", ["ship"]],
-    ["unblock", ["ask", "perm"]],
-    ["repair", ["fix", "kickoff"]],
-    ["running", ["live", "check"]],
-    ["queued", ["wait"]],
+  assert.deepEqual(bricks.map((brick) => [brick.task.id, brick.task.status, brick.tone]), [
+    ["done", "accepted", "muted"],
+    ["gone", "abandoned", "border"],
+    ["ship", "delivery_review", "warning"],
+    ["ask", "needs_input", "warning"],
+    ["live", "running", "success"],
+    ["wait", "ready_to_run", "muted"],
   ]);
+  assert.ok(bricks.every((brick) => brick.widthPx === FLOOR_BRICK_MIN_WIDTH_PX));
 });
 
-test("waiting heat climbs with dwell and running heat follows liveness, not work duration", () => {
-  const fresh = floorHeat({ band: "unblock", statusChangedAt: NOW, live: false, nowMs: NOW_MS });
-  const aged = floorHeat({
-    band: "unblock",
-    statusChangedAt: new Date(NOW_MS - FLOOR_WAIT_HEAT_MS).toISOString(),
-    live: true,
-    nowMs: NOW_MS,
-  });
-  const liveRun = floorHeat({ band: "running", statusChangedAt: NOW, live: true, nowMs: NOW_MS });
-  const quietRun = floorHeat({
-    band: "running",
-    statusChangedAt: new Date(NOW_MS - FLOOR_WAIT_HEAT_MS).toISOString(),
-    live: false,
-    nowMs: NOW_MS,
-  });
-  const queued = floorHeat({ band: "queued", statusChangedAt: new Date(NOW_MS - FLOOR_WAIT_HEAT_MS).toISOString(), live: false, nowMs: NOW_MS });
+test("brick width follows main-lane run duration, not waiting heat", () => {
+  const fiveMin = 5 * 60_000;
+  const hour = 60 * 60_000;
+  const bricks = buildTaskFloor([
+    task("short", "accepted"),
+    task("long", "running"),
+    task("queued", "ready_to_run"),
+  ], [
+    run({
+      taskId: "short",
+      startedAt: new Date(NOW_MS - fiveMin).toISOString(),
+      completedAt: NOW,
+    }),
+    run({
+      taskId: "long",
+      status: "running",
+      startedAt: new Date(NOW_MS - hour).toISOString(),
+      completedAt: null,
+    }),
+  ], new Set(["long"]), NOW_MS);
 
-  assert.equal(fresh, 0.55);
-  assert.equal(aged, 1);
-  assert.equal(liveRun, 0.88);
-  assert.ok(quietRun < liveRun);
-  assert.equal(queued, 0.42);
+  assert.equal(bricks[0]?.durationMs, fiveMin);
+  assert.equal(bricks[0]?.widthPx, floorBrickWidthPx(fiveMin));
+  assert.equal(bricks[1]?.durationMs, hour);
+  assert.equal(bricks[1]?.widthPx, floorBrickWidthPx(hour));
+  assert.equal(bricks[2]?.durationMs, 0);
+  assert.equal(bricks[2]?.widthPx, FLOOR_BRICK_MIN_WIDTH_PX);
+  assert.ok(bricks[1]!.widthPx > bricks[0]!.widthPx);
+  assert.equal(floorBrickWidthPx(60_000), FLOOR_BRICK_MIN_WIDTH_PX + FLOOR_BRICK_PX_PER_MINUTE);
+  assert.ok(floorBrickWidthPx(fiveMin) < FLOOR_BRICK_MAX_WIDTH_PX);
 });
 
-test("hotter bricks sort first inside a band", () => {
-  const bands = buildTaskFloor([
-    task("old", "needs_permission", { statusChangedAt: new Date(NOW_MS - FLOOR_WAIT_HEAT_MS).toISOString() }),
-    task("new", "needs_input", { statusChangedAt: NOW }),
+test("extra-long main runs cap brick width so the floor can pack", () => {
+  const day = 24 * 60 * 60_000;
+  assert.ok(FLOOR_BRICK_MAX_WIDTH_PX >= 240 && FLOOR_BRICK_MAX_WIDTH_PX <= 280);
+  assert.ok(
+    FLOOR_BRICK_MIN_WIDTH_PX + 60 * FLOOR_BRICK_PX_PER_MINUTE > FLOOR_BRICK_MAX_WIDTH_PX,
+  );
+  assert.equal(floorBrickWidthPx(day), FLOOR_BRICK_MAX_WIDTH_PX);
+  const bricks = buildTaskFloor([
+    task("marathon", "running"),
+  ], [
+    run({
+      taskId: "marathon",
+      status: "running",
+      startedAt: new Date(NOW_MS - day).toISOString(),
+      completedAt: null,
+    }),
+  ], new Set(["marathon"]), NOW_MS);
+  assert.equal(bricks[0]?.durationMs, day);
+  assert.equal(bricks[0]?.widthPx, FLOOR_BRICK_MAX_WIDTH_PX);
+  assert.ok(floorBrickWidthPx(5 * 60_000) < floorBrickWidthPx(20 * 60_000));
+  assert.ok(floorBrickWidthPx(20 * 60_000) < FLOOR_BRICK_MAX_WIDTH_PX);
+});
+
+test("list snapshots upsert by id and do not clobber a newer live run", () => {
+  const live = run({
+    id: "r1",
+    taskId: "keep",
+    status: "running",
+    updatedAt: "2026-09-04T12:00:00.000Z",
+    completedAt: null,
+  });
+  const stale = run({
+    id: "r1",
+    taskId: "keep",
+    status: "running",
+    updatedAt: "2026-09-04T11:59:00.000Z",
+    completedAt: null,
+  });
+  const extra = run({ id: "r2", taskId: "other" });
+  const side = run({ id: "r3", taskId: "keep", lane: "side" });
+  const merged = mergeFloorAgentRuns([live], [stale, extra, side]);
+  assert.equal(merged.find((item) => item.id === "r1")?.updatedAt, live.updatedAt);
+  assert.equal(merged.some((item) => item.id === "r2"), true);
+  assert.equal(merged.some((item) => item.id === "r3"), false);
+  const untouched = mergeFloorAgentRuns([live], []);
+  assert.equal(untouched.length, 1);
+  assert.equal(untouched[0]?.id, "r1");
+  assert.equal(untouched[0]?.updatedAt, live.updatedAt);
+  const older = run({
+    id: "r1",
+    taskId: "keep",
+    status: "running",
+    updatedAt: "2026-09-04T11:00:00.000Z",
+    completedAt: null,
+  });
+  assert.equal(mergeFloorAgentRuns([older], [live])[0]?.updatedAt, live.updatedAt);
+});
+
+test("in-progress main runs use nowMs and completed runs stay bounded", () => {
+  const started = new Date(NOW_MS - 12 * 60_000).toISOString();
+  const finished = new Date(NOW_MS - 4 * 60_000).toISOString();
+  const live = run({
+    taskId: "live",
+    status: "running",
+    startedAt: started,
+    completedAt: null,
+  });
+  const done = run({
+    id: "done-run",
+    taskId: "done",
+    status: "completed",
+    startedAt: started,
+    completedAt: finished,
+  });
+  assert.equal(mainLaneDurationMs([live], "live", NOW_MS), 12 * 60_000);
+  assert.equal(mainLaneDurationMs([done], "done", NOW_MS), 8 * 60_000);
+});
+
+test("side and member lanes do not widen the brick; main runs sum", () => {
+  const tenMin = 10 * 60_000;
+  const bricks = buildTaskFloor([task("work", "delivery_review")], [
+    run({
+      id: "main-1",
+      taskId: "work",
+      startedAt: new Date(NOW_MS - 20 * 60_000).toISOString(),
+      completedAt: new Date(NOW_MS - 10 * 60_000).toISOString(),
+    }),
+    run({
+      id: "main-2",
+      taskId: "work",
+      attempt: 2,
+      startedAt: new Date(NOW_MS - tenMin).toISOString(),
+      completedAt: NOW,
+    }),
+    run({
+      id: "side",
+      taskId: "work",
+      lane: "side",
+      startedAt: new Date(NOW_MS - 40 * 60_000).toISOString(),
+      completedAt: NOW,
+    }),
+    run({
+      id: "member",
+      taskId: "work",
+      lane: "member",
+      startedAt: new Date(NOW_MS - 40 * 60_000).toISOString(),
+      completedAt: NOW,
+    }),
   ], new Set(), NOW_MS);
-  assert.deepEqual(bands[0]?.bricks.map((brick) => brick.task.id), ["old", "new"]);
+  assert.equal(bricks[0]?.durationMs, 20 * 60_000);
+  assert.equal(bricks[0]?.widthPx, floorBrickWidthPx(20 * 60_000));
 });
 
 test("headline counts waiting versus running and ignores finished work", () => {
@@ -119,9 +273,31 @@ test("applyTaskStatus keeps the floor clock when the band does not change", () =
   assert.equal(blocked.statusChangedAt, NOW);
 });
 
-test("brick copy names waiting time and running quiet without implying completion", () => {
-  const waiting = buildTaskFloor([task("ask", "needs_input")], new Set(), NOW_MS)[0]!.bricks[0]!;
-  const live = buildTaskFloor([task("run", "running")], new Set(["run"]), NOW_MS)[0]!.bricks[0]!;
-  assert.equal(brickDwellCopy(waiting, NOW_MS), "Waiting");
-  assert.equal(brickDwellCopy(live, NOW_MS), "Running");
+test("aria copy names status and duration without a brick title", () => {
+  const waiting = buildTaskFloor(
+    [task("ask", "needs_input")],
+    [run({
+      taskId: "ask",
+      startedAt: new Date(NOW_MS - 3 * 60_000).toISOString(),
+      completedAt: NOW,
+    })],
+    new Set(),
+    NOW_MS,
+  )[0]!;
+  const live = buildTaskFloor(
+    [task("run", "running")],
+    [run({
+      taskId: "run",
+      status: "running",
+      startedAt: new Date(NOW_MS - 60_000).toISOString(),
+      completedAt: null,
+    })],
+    new Set(["run"]),
+    NOW_MS,
+  )[0]!;
+  const idle = buildTaskFloor([task("wait", "ready_to_run")], [], new Set(), NOW_MS)[0]!;
+  assert.equal(brickAriaDetail(waiting), "Waiting for an answer, 3 minutes");
+  assert.equal(brickAriaDetail(live), "Running, 1 minute");
+  assert.equal(brickAriaDetail(idle), "Queued, no run");
+  assert.equal(formatFloorDuration(0), "no run");
 });

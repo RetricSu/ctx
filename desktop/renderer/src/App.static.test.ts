@@ -1102,7 +1102,7 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(appStyles, /\.workspace-tool/);
 });
 
-test("the floor keeps a new-task composer and packed bricks that share each band", () => {
+test("the floor keeps a new-task composer and duration-packed bricks", () => {
   assert.match(appSource, /const composerTask = floorOpen \? null : selectedTask/);
   assert.match(appSource, /getComposerMode\(activeProject, composerTask, memoryStage\)/);
   assert.match(appSource, /composerDraftKey\(activeRepoId, composerTask\?\.id \?\? null\)/);
@@ -1110,8 +1110,23 @@ test("the floor keeps a new-task composer and packed bricks that share each band
   assert.doesNotMatch(appSource, /\{!floorOpen \? \(\s*<div className="composer-dock"/);
   assert.match(appSource, /busy=\{floorOpen \? busyAction === "create-task" : selectedTaskBusy\}/);
   assert.match(appSource, /canStop=\{!floorOpen && canStopTask\}/);
-  assert.match(appStyles, /flex: var\(--floor-heat\) 1 40px/);
+  assert.match(appSource, /runs=\{floorRuns\}/);
+  assert.match(appSource, /Promise\.allSettled/);
+  assert.match(appSource, /mergeFloorAgentRuns\(current, listed\)/);
+  assert.match(appSource, /setFloorRuns\(\(current\) => upsertAgentRun\(current, event\.agentRun\)\)/);
+  assert.match(appSource, /api\.listTaskAgentRuns\(taskId\)/);
+  assert.doesNotMatch(appSource, /setFloorRuns\(lists\.flat/);
+  assert.doesNotMatch(appStyles, /--floor-heat/);
+  assert.doesNotMatch(appStyles, /flex: var\(--floor-heat\) 1 40px/);
+  assert.match(appStyles, /width: var\(--floor-width\)/);
+  assert.match(appStyles, /\.floor-brick\s*\{[^}]*max-width: 100%/);
+  assert.doesNotMatch(appStyles, /#d46a24|#2a8f6f|#e0943f|#c45c38/);
+  assert.doesNotMatch(appStyles, /floor-band-delivery/);
+  assert.match(appStyles, /var\(--success\)/);
+  assert.match(appStyles, /\.floor-brick\.is-success/);
   assert.match(fixturesSource, /id: "dispatch"/);
+  assert.match(fixturesSource, /含已完成 \+ 不同时长/);
+  assert.match(fixturesSource, /<FloorPanel tasks=\{\[\]\} \/>/);
 });
 
 test("project acceptance check opens in a standalone modal and is surfaced in the delivery panel", () => {

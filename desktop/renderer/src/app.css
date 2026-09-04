@@ -7247,14 +7247,17 @@ button.composer-diff {
 
 .task-floor {
   display: flex;
-  flex-direction: column;
-  gap: 18px;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 3px;
   min-height: 100%;
   padding: 22px 28px 16px;
   background: var(--surface-main);
 }
 
 .task-floor.is-empty {
+  flex-direction: column;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
   min-height: 280px;
@@ -7266,49 +7269,35 @@ button.composer-diff {
   margin: 0;
 }
 
-.floor-band-header {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0 0 8px;
-}
-
-.floor-band-header strong {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 620;
-}
-
-.floor-band-header span {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.floor-band {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-}
-
-.floor-band-bricks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-  width: 100%;
-}
-
 .floor-brick {
-  flex: var(--floor-heat) 1 40px;
-  width: auto;
-  min-width: 40px;
-  height: 32px;
+  flex: 0 0 auto;
+  width: var(--floor-width);
+  min-width: 32px;
+  max-width: 100%;
+  height: 24px;
   padding: 0;
   border: 0;
   border-left: 3px solid var(--floor-owner, transparent);
   border-radius: 5px;
-  background: color-mix(in srgb, var(--floor-ink) calc(var(--floor-heat) * 100%), #ececed);
+  background: color-mix(in srgb, var(--text-muted) 20%, var(--surface-subtle));
   box-shadow: inset 0 0 0 1px rgba(32, 33, 36, 0.06);
   cursor: pointer;
+}
+
+.floor-brick.is-success {
+  background: color-mix(in srgb, var(--success) 22%, var(--surface-subtle));
+}
+
+.floor-brick.is-warning {
+  background: color-mix(in srgb, var(--warning) 18%, var(--surface-subtle));
+}
+
+.floor-brick.is-muted {
+  background: color-mix(in srgb, var(--text-muted) 20%, var(--surface-subtle));
+}
+
+.floor-brick.is-border {
+  background: var(--border-subtle);
 }
 
 .floor-brick:hover {
@@ -7323,12 +7312,6 @@ button.composer-diff {
 .floor-brick.is-current {
   box-shadow: inset 0 0 0 1px rgba(32, 33, 36, 0.16);
 }
-
-.floor-band-delivery { --floor-ink: #d46a24; }
-.floor-band-unblock { --floor-ink: #e0943f; }
-.floor-band-repair { --floor-ink: #c45c38; }
-.floor-band-running { --floor-ink: #2a8f6f; }
-.floor-band-queued { --floor-ink: #b4b5b7; }
 
 @media (prefers-reduced-motion: reduce) {
   *,
