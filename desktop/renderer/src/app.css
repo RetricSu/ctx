@@ -3318,7 +3318,7 @@ button.home-warning:hover {
   color: #343638;
 }
 
-.composer-context span {
+.composer-context > span {
   display: inline-flex;
   min-width: 0;
   align-items: center;
@@ -3327,10 +3327,48 @@ button.home-warning:hover {
   white-space: nowrap;
 }
 
-.composer-context span:first-child {
+.composer-context > span:first-child {
   max-width: 44%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.composer-diff {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-left: auto;
+  align-items: center;
+  gap: 6px;
+  appearance: none;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+button.composer-diff {
+  cursor: pointer;
+}
+
+.composer-diff-sep {
+  color: var(--text-faint);
+}
+
+.composer-diff-untracked {
+  color: var(--warning);
+}
+
+.composer-diff:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.composer-diff:hover:not(:disabled) .composer-diff-untracked {
+  color: var(--warning);
 }
 
 .composer-queued {

@@ -2625,6 +2625,9 @@ export function App(): ReactElement {
           <Composer
             projectName={activeProject?.name ?? null}
             branch={selectedTask?.branchName ?? activeProject?.branch ?? null}
+            repoId={activeProject?.repoId ?? null}
+            taskId={selectedTask?.id ?? null}
+            onOpenFileTree={() => setFileTreeOpen(true)}
             value={composerValue}
             placeholder={deliveryAccepting
               ? "Accepting delivery… You can chat again when it finishes"

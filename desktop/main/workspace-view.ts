@@ -11,6 +11,7 @@ import type {
   ProjectWorktreeSnapshot,
   TaskRecord,
   TaskStatus,
+  WorktreeDiffSummary,
 } from "../shared/ipc.js";
 
 const execFileAsync = promisify(execFile);
@@ -163,6 +164,37 @@ export async function inspectProjectFileTree(options: {
     truncated,
     entries,
     stats,
+  };
+}
+
+export async function inspectWorktreeDiffSummary(options: {
+  repoId: string;
+  cwd: string;
+}): Promise<WorktreeDiffSummary> {
+  const cwd = await normalizePath(options.cwd);
+  const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z"]).catch(() => ""));
+  const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", "HEAD"]).catch(() => ""));
+  let changed = 0;
+  let untracked = 0;
+  for (const [filePath, status] of statusMap) {
+    if (hasSkippedSegment(filePath)) continue;
+    if (statusFromXY(status.xy) === "untracked") untracked += 1;
+    else changed += 1;
+  }
+  let additions = 0;
+  let deletions = 0;
+  for (const [filePath, stat] of numstat) {
+    if (hasSkippedSegment(filePath)) continue;
+    additions += stat.additions ?? 0;
+    deletions += stat.deletions ?? 0;
+  }
+  return {
+    repoId: options.repoId,
+    cwd,
+    changed,
+    untracked,
+    additions,
+    deletions,
   };
 }
 
