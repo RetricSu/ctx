@@ -809,7 +809,6 @@ function assertAgentFields(value: unknown, updating: boolean): AgentEditableFiel
     ...(updating ? ["id"] : []),
     "name",
     "description",
-    "role",
     "instructions",
     "outputContract",
     "icon",
@@ -824,9 +823,6 @@ function assertAgentFields(value: unknown, updating: boolean): AgentEditableFiel
   for (const field of ["name", "description", "instructions", "outputContract", "icon", "color"] as const) {
     if (typeof input[field] !== "string") throw new Error(`${field} must be a string.`);
   }
-  if (!["generalist", "builder", "reviewer", "qa", "custom"].includes(String(input.role))) {
-    throw new Error("role is invalid.");
-  }
   if (input.workspaceMode !== "read_only" && input.workspaceMode !== "read_write") {
     throw new Error("workspaceMode is invalid.");
   }
@@ -836,7 +832,6 @@ function assertAgentFields(value: unknown, updating: boolean): AgentEditableFiel
     ...(updating ? { id: input.id as string } : {}),
     name: input.name as string,
     description: input.description as string,
-    role: input.role as AgentEditableFields["role"],
     instructions: input.instructions as string,
     outputContract: input.outputContract as string,
     icon: input.icon as string,

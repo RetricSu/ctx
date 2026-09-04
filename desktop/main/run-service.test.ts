@@ -429,7 +429,6 @@ test("TaskRunService create_agent adds a teammate without changing the default",
     name: "Scout",
     instructions: "Look around.",
     outputContract: "Report findings.",
-    role: "custom",
     workspaceMode: "read_write",
     accessCeiling: "full",
     runtimeId: "opencode",
@@ -442,7 +441,6 @@ test("TaskRunService create_agent adds a teammate without changing the default",
   const agents = new AgentService(projectService.getStateStore());
   const created = (await agents.listAgents()).find((agent) => agent.name === "Scout");
   assert.ok(created);
-  assert.equal(created.role, "custom");
   assert.equal(created.workspaceMode, "read_write");
   assert.equal(created.accessCeiling, "full");
   assert.deepEqual(created.runtimeDefaults, {
@@ -490,7 +488,6 @@ test("TaskRunService update_agent patches roster fields without rewriting the sn
   assert.equal(generalist.instructions, "Be brief and keep diffs small.");
   assert.equal(generalist.accessCeiling, "ask");
   assert.equal(generalist.name, "Generalist");
-  assert.equal(generalist.role, "generalist");
   assert.equal(generalist.workspaceMode, "read_write");
   assert.equal((await projectService.getTask(task.id)).agentSnapshot?.instructions, snapshotInstructions);
   assert.equal((await agents.getPreferences()).defaultAgentId, "agent_generalist");
@@ -1638,7 +1635,6 @@ function fakeAgentService(task: TaskRecord): AgentService {
   const snapshot = {
     agentId: "agent_generalist",
     name: "Generalist",
-    role: "generalist" as const,
     instructions: "Work carefully.",
     outputContract: "Return results.",
     workspaceMode: "read_write" as const,
@@ -1652,7 +1648,6 @@ function fakeAgentService(task: TaskRecord): AgentService {
         id: snapshot.agentId,
         name: snapshot.name,
         description: "",
-        role: snapshot.role,
         instructions: snapshot.instructions,
         outputContract: snapshot.outputContract,
         icon: "sparkles",
@@ -2361,6 +2356,7 @@ test("squad member permission is answered on the member run while the leader sta
   assert.equal(assignments[0]?.toAgentId, "agent_reviewer");
   const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
   assert.ok(memberRun);
+  assert.equal(memberRun.purpose, "custom");
   assert.equal(runService.listLiveSessions().sessions.filter((session) => session.taskId === task.id).length, 2);
 
   member.emit({

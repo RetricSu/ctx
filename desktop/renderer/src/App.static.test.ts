@@ -602,7 +602,7 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   assert.match(agentManagerSource, /className="agent-roster-search"/);
   assert.match(agentManagerSource, /<Search size=\{15\} \/>/);
   assert.match(agentManagerSource, /placeholder="Search"/);
-  assert.match(agentManagerSource, /matchesRosterQuery\(query, agent\.name, agent\.role, agent\.description\)/);
+  assert.match(agentManagerSource, /matchesRosterQuery\(query, agent\.name, agent\.description, agent\.workspaceMode\)/);
   assert.match(agentManagerSource, /matchesRosterQuery\(query, squad\.name, squad\.description\)/);
   assert.match(agentManagerSource, /setQuery\(""\)/);
   assert.match(agentManagerSource, /No matches/);
@@ -614,7 +614,7 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   assert.match(agentManagerSource, /sortArchivedLast/);
   assert.match(agentManagerSource, /icon: selected\.icon, color: selected\.color/);
   assert.match(agentManagerSource, /icon: selectedSquad\.icon, color: selectedSquad\.color/);
-  const instructions = agentManagerSource.indexOf("Role instructions");
+  const instructions = agentManagerSource.indexOf(">Instructions<");
   const output = agentManagerSource.indexOf("Output contract");
   const description = agentManagerSource.indexOf("Description <small>optional</small>");
   const permissions = agentManagerSource.indexOf(">Permissions<");
@@ -631,9 +631,9 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   assert.doesNotMatch(managerCss, /rgba\(91,110,225/);
   assert.doesNotMatch(managerCss, /agent-add-button|agent-large-avatar|agent-editor-heading/);
   assert.match(agentManagerSource, /className="agent-editor-fields"/);
-  assert.match(agentManagerSource, /Role instructions<\/span><textarea rows=\{5\}/);
+  assert.match(agentManagerSource, /Instructions<\/span><textarea rows=\{5\}/);
   assert.match(agentManagerSource, /No agents yet/);
-  assert.match(agentManagerSource, /role === "qa" \? "QA"/);
+  assert.doesNotMatch(agentManagerSource, /Role instructions|formatRole|AgentRole/);
   assert.match(agentManagerSource, /creatingAgent \? " is-selected"/);
   assert.match(agentManagerSource, /creatingSquad \? " is-selected"/);
   assert.doesNotMatch(agentManagerSource, /Squad ·/);

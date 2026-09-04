@@ -127,7 +127,7 @@ export function Composer(props: ComposerProps): ReactElement {
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const activeSquads = (props.squads ?? []).filter((squad) => squad.status === "active");
   const ownerFilter = ownerQuery.trim().toLowerCase();
-  const visibleAgents = props.agents.filter((agent) => agent.status === "active" && matchesOwnerFilter(ownerFilter, agent.name, agent.description, agent.role));
+  const visibleAgents = props.agents.filter((agent) => agent.status === "active" && matchesOwnerFilter(ownerFilter, agent.name, agent.description, agent.workspaceMode));
   const visibleSquads = activeSquads.filter((squad) => {
     const leader = props.agents.find((agent) => agent.id === squad.leaderAgentId);
     return matchesOwnerFilter(ownerFilter, squad.name, squad.description, leader?.name);
@@ -390,7 +390,7 @@ export function Composer(props: ComposerProps): ReactElement {
                     onClick={() => chooseOwner({ type: "agent", id: agent.id })}
                   >
                     <i style={agentTileStyle(agent.color)}><AgentGlyph size={14} /></i>
-                    <span><strong>{agent.name}</strong><small>{agent.description || agent.role}</small></span>
+                    <span><strong>{agent.name}</strong><small>{agent.description || (agent.workspaceMode === "read_only" ? "Read only" : "Read and write")}</small></span>
                     {selected ? <Check size={17} /> : null}
                   </button>
                   );

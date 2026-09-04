@@ -54,10 +54,9 @@ export class AgentPromptBuilder {
       "",
       "Agent identity:",
       `Name: ${input.agent.name}`,
-      `Role: ${input.agent.role}`,
       `Workspace mode: ${input.agent.workspaceMode}`,
       `Access ceiling: ${input.agent.accessCeiling}`,
-      "Role instructions:",
+      "Instructions:",
       input.agent.instructions,
       "",
       "Retained Agent continuity (non-authoritative):",
@@ -119,7 +118,7 @@ function taskTitleInstructions(task: TaskRecord, lane?: AgentRunLane): string[] 
 
 function formatSquadLeaderContract(squad: SquadSnapshot): string[] {
   const members = squad.members
-    .map((member) => `- ${member.name} (${member.role}, ${member.agentId})${member.agentId === squad.leaderAgentId ? " — leader" : ""}`)
+    .map((member) => `- ${member.name} (${member.workspaceMode}, ${member.agentId})${member.agentId === squad.leaderAgentId ? " — leader" : ""}`)
     .join("\n");
   return [
     "",

@@ -395,7 +395,7 @@ export function snapshotSquad(
     members: squad.memberAgentIds.map((agentId) => {
       const agent = agents[agentId];
       if (!agent) throw new Error(`Squad ${squad.name} references an unknown Agent.`);
-      return { agentId: agent.id, name: agent.name, role: agent.role };
+      return { agentId: agent.id, name: agent.name, workspaceMode: agent.workspaceMode };
     }),
   };
 }
@@ -408,7 +408,6 @@ export function snapshotAgent(
   return {
     agentId: agent.id,
     name: agent.name,
-    role: agent.role,
     instructions: agent.instructions,
     outputContract: agent.outputContract,
     workspaceMode: agent.workspaceMode,
@@ -476,9 +475,6 @@ function validateAgentFields(input: AgentEditableFields): AgentEditableFields {
   const icon = boundedText(input.icon, "Agent icon", 40, true);
   if (!/^[a-zA-Z0-9_-]+$/.test(icon)) throw new Error("Agent icon has an invalid format.");
   if (!/^#[0-9a-fA-F]{6}$/.test(input.color)) throw new Error("Agent color must be a six-digit hex color.");
-  if (!["generalist", "builder", "reviewer", "qa", "custom"].includes(input.role)) {
-    throw new Error("Agent role is invalid.");
-  }
   if (input.workspaceMode !== "read_only" && input.workspaceMode !== "read_write") {
     throw new Error("Agent workspace mode is invalid.");
   }
@@ -486,7 +482,6 @@ function validateAgentFields(input: AgentEditableFields): AgentEditableFields {
   return {
     name,
     description,
-    role: input.role,
     instructions,
     outputContract,
     icon,
