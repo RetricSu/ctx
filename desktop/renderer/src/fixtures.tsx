@@ -1608,7 +1608,7 @@ const catalog: FixtureSection[] = [
       {
         id: "leader-and-result",
         title: "Leader and result",
-        note: "colored leader bot vs uncolored member delivery",
+        note: "colored leader bot vs uncolored member result",
         width: 720,
         render: () => <SquadThreadFixture />,
       },

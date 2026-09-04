@@ -815,9 +815,10 @@ function RunHistory(props: {
   const selectedRunIsLive = selectedRun ? liveRunIds.includes(selectedRun.id) : false;
   const heading = runSectionHeading(props.runs.length, selectedRun, selectedRunIsLive);
   const selectedInsight = selectedRun ? insights[selectedRun.id] ?? null : null;
-  const selectedPresentation = selectedRun ? runStatusPresentation(selectedRun.status) : null;
+  const selectedPresentation = selectedRun ? runStatusPresentation(selectedRun.status, selectedRun.lane) : null;
   const SelectedStatusIcon = selectedPresentation?.Icon;
   const selectedDuration = selectedRun ? runDurationText(selectedRun, props.reviewEndAt, now) : null;
+  const selectedRunCanAcceptDelivery = props.canAcceptDelivery && selectedRun?.lane !== "member";
 
   if (props.runs.length === 0) return null;
 
@@ -831,7 +832,7 @@ function RunHistory(props: {
       {props.runs.length > 1 ? (
         <div className="agent-run-tabs">
           {props.runs.map((run) => {
-            const presentation = runStatusPresentation(run.status);
+            const presentation = runStatusPresentation(run.status, run.lane);
             const duration = runDurationText(run, props.reviewEndAt, now);
             const insight = insights[run.id];
             const { Icon } = presentation;
@@ -860,7 +861,7 @@ function RunHistory(props: {
             <div><dt>Access</dt><dd className="run-access-value">{selectedRun.effectiveAccessMode.replaceAll("_", " ")}</dd></div>
           </dl>
           {selectedRun.issue ? <p className="agent-form-issue">{selectedRun.issue}</p> : null}
-          {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <p className="run-failure-guidance">{failedRunGuidance(selectedRun.issue, props.canAcceptDelivery)}</p> : null}
+          {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <p className="run-failure-guidance">{failedRunGuidance(selectedRun.issue, selectedRunCanAcceptDelivery)}</p> : null}
           <div className="run-inspector-actions">
             <button className="button-secondary run-open-conversation" type="button" onClick={() => props.onOpenRun(selectedRun.id)}><MessagesSquare size={14} />View in conversation</button>
             <button
@@ -990,7 +991,7 @@ function taskStatusPresentation(status: TaskRecord["status"]): { label: string; 
 
 type RunStatusTone = "working" | "success" | "danger" | "warning" | "muted";
 
-function runStatusPresentation(status: AgentRunStatus): { label: string; tone: RunStatusTone; spin: boolean; Icon: LucideIcon } {
+function runStatusPresentation(status: AgentRunStatus, lane: AgentRun["lane"] = "main"): { label: string; tone: RunStatusTone; spin: boolean; Icon: LucideIcon } {
   switch (status) {
     case "pending": return { label: "Pending", tone: "muted", spin: false, Icon: Hourglass };
     case "starting": return { label: "Starting", tone: "working", spin: true, Icon: LoaderCircle };
@@ -999,7 +1000,7 @@ function runStatusPresentation(status: AgentRunStatus): { label: string; tone: R
     case "needs_permission": return { label: "Needs permission", tone: "warning", spin: false, Icon: KeyRound };
     case "needs_input": return { label: "Waiting for input", tone: "warning", spin: false, Icon: MessageCircleQuestionMark };
     case "idle": return { label: "Idle", tone: "muted", spin: false, Icon: Clock3 };
-    case "completed": return { label: "Completed", tone: "success", spin: false, Icon: CircleCheck };
+    case "completed": return { label: lane === "member" ? "Returned to leader" : "Completed", tone: "success", spin: false, Icon: CircleCheck };
     case "failed": return { label: "Failed", tone: "danger", spin: false, Icon: CircleX };
     case "stopped": return { label: "Stopped", tone: "muted", spin: false, Icon: CircleStop };
     case "stale": return { label: "Stale", tone: "warning", spin: false, Icon: TriangleAlert };

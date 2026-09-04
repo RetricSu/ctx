@@ -218,8 +218,11 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /side-chat-summary/);
   assert.match(appSource, /event\.lane === "side"/);
   assert.match(appSource, /run\.lane === "side"/);
-  assert.match(appSource, /if \(!isSideEvent && !isMemberEvent && event\.kind === "status"\)/);
-  assert.match(appSource, /if \(!isSideEvent && event\.kind === "permission"\)/);
+  assert.match(appSource, /const isLeaderEvent = !isSideEvent && !isMemberEvent;/);
+  assert.match(appSource, /if \(isLeaderEvent && event\.kind === "status"\)/);
+  assert.match(appSource, /if \(isLeaderEvent && event\.kind === "permission"\)/);
+  assert.match(appSource, /if \(isLeaderEvent && event\.kind === "delivery-review"\)/);
+  assert.match(appSource, /if \(isLeaderEvent && \["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive/);
   assert.match(appSource, /hasLiveSideSession\(liveSessions, selectedTask\.id\)/);
   assert.match(appSource, /Finish or send the side chat before continuing with the main Agent/);
@@ -895,11 +898,17 @@ test("squad member cards keep the assignment goal out of the header wall", () =>
   assert.match(appStyles, /\.squad-member-card-goal \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
   assert.match(appStyles, /\.squad-member-card-meta \{[^}]*text-transform: capitalize;/);
   assert.doesNotMatch(appStyles, /\.squad-member-card-copy small \{[^}]*text-transform: capitalize;/);
+  assert.match(squadMemberCardSource, /props\.run\.status === "completed" \? "Returned to leader"/);
 });
 
 test("squad assignment results render markdown deliveries and the leader bot takes color", () => {
   assert.match(conversationSource, /export function SquadAssignmentResult/);
   assert.match(conversationSource, /export function parseSquadAssignmentResult/);
+  assert.match(conversationSource, /squad-assignment-result-status.*Returned to leader/);
+  assert.match(conversationSource, /<summary>View assignment note<\/summary>/);
+  assert.match(workflowRailSource, /lane === "member" \? "Returned to leader" : "Completed"/);
+  assert.match(workflowRailSource, /props\.canAcceptDelivery && selectedRun\?\.lane !== "member"/);
+  assert.match(workflowRailSource, /failedRunGuidance\(selectedRun\.issue, selectedRunCanAcceptDelivery\)/);
   assert.match(appSource, /<SquadAssignmentResult/);
   assert.match(appSource, /has-leader-accent/);
   assert.match(appSource, /selectedTask\.squadSnapshot && currentAgent\?\.color/);

@@ -127,6 +127,19 @@ test("task aggregation keeps permission, input, and acceptance distinct", () => 
   assert.equal(aggregateTaskStatus({ ...task, status: "accepted" }, [{ status: "running" } as never]).status, "accepted");
 });
 
+test("member results never become delivery until the leader transitions", () => {
+  const parkedLeader = { lane: "main", status: "idle", updatedAt: NOW } as never;
+  const returnedMember = { lane: "member", status: "completed", updatedAt: "2026-08-26T08:00:01.000Z" } as never;
+  const runningTask = { ...fakeTask(), status: "running" as const };
+
+  assert.equal(aggregateTaskStatus(runningTask, [parkedLeader, returnedMember]).status, "running");
+  assert.equal(aggregateTaskStatus(fakeTask(), [returnedMember]).status, "ready_to_run");
+  assert.equal(
+    aggregateTaskStatus(runningTask, [{ lane: "main", status: "idle", updatedAt: "2026-08-26T08:00:02.000Z" } as never, returnedMember]).status,
+    "delivery_review",
+  );
+});
+
 async function setup() {
   const store = new DesktopStateStore({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-workflow-")), now: () => new Date(NOW) });
   const workflows = new WorkflowService(store, { now: () => new Date(NOW), idGenerator: (() => { let index = 0; return () => String(++index); })() });

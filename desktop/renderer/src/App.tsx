@@ -2067,6 +2067,7 @@ export function App(): ReactElement {
       if (event.lane === "member" && event.runId) memberRunIdsRef.current.add(event.runId);
       const isSideEvent = event.lane === "side" || Boolean(event.runId && sideRunIdsRef.current.has(event.runId));
       const isMemberEvent = event.lane === "member" || Boolean(event.runId && memberRunIdsRef.current.has(event.runId));
+      const isLeaderEvent = !isSideEvent && !isMemberEvent;
       const append = () => {
         const appendTo = isSideEvent ? setSideTimeline : isMemberEvent ? setMemberTimeline : setTaskTimeline;
         appendTo((current) => appendRunEvent(
@@ -2080,7 +2081,7 @@ export function App(): ReactElement {
       // typing, closing, and sending remain responsive under a dense event flow.
       if (isSideEvent || isMemberEvent) startTransition(append);
       else append();
-      if (!isSideEvent && !isMemberEvent && event.kind === "status") {
+      if (isLeaderEvent && event.kind === "status") {
         setTasks((current) => current.map((task) => {
           if (task.id !== event.taskId) return task;
           if ((task.status === "accepted" || task.status === "abandoned") && event.status !== "accepted" && event.status !== "abandoned") return task;
@@ -2096,32 +2097,32 @@ export function App(): ReactElement {
           };
         }));
       }
-      if (event.kind === "task-renamed") {
+      if (isLeaderEvent && event.kind === "task-renamed") {
         setTasks((current) => current.map((task) => task.id === event.taskId
           ? { ...task, title: event.title, updatedAt: new Date().toISOString() }
           : task));
       }
-      if (!isSideEvent && event.kind === "permission") {
+      if (isLeaderEvent && event.kind === "permission") {
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "needs_permission", updatedAt: new Date().toISOString() }
           : task));
       }
-      if (!isSideEvent && event.kind === "permission-replied") {
+      if (isLeaderEvent && event.kind === "permission-replied") {
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "running", issue: null, updatedAt: new Date().toISOString() }
           : task));
       }
-      if (!isSideEvent && event.kind === "question") {
+      if (isLeaderEvent && event.kind === "question") {
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "needs_input", issue: null, updatedAt: new Date().toISOString() }
           : task));
       }
-      if (!isSideEvent && event.kind === "question-replied") {
+      if (isLeaderEvent && event.kind === "question-replied") {
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "running", issue: null, updatedAt: new Date().toISOString() }
           : task));
       }
-      if (!isSideEvent && event.kind === "delivery-review") {
+      if (isLeaderEvent && event.kind === "delivery-review") {
         setDeliveryReview(event.review);
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned" ? {
           ...task,
@@ -2130,7 +2131,7 @@ export function App(): ReactElement {
           updatedAt: event.review.updatedAt,
         } : task));
       }
-      if (!isSideEvent && ["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
+      if (isLeaderEvent && ["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
       }
     });
