@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
 import { ArrowUp, Check, ChevronDown, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import type {
@@ -86,7 +86,17 @@ export function Composer(props: ComposerProps): ReactElement {
   const accessMenuRef = useRef<HTMLDetailsElement>(null);
   const agentMenuRef = useRef<HTMLDetailsElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composingRef = useRef(false);
+  const lastEmittedValueRef = useRef(props.value);
   const [dragDepth, setDragDepth] = useState(0);
+  useLayoutEffect(() => {
+    const node = textareaRef.current;
+    if (!node) return;
+    if (composingRef.current && props.value === lastEmittedValueRef.current) return;
+    if (node.value !== props.value) node.value = props.value;
+    lastEmittedValueRef.current = props.value;
+  }, [props.value]);
   useDismissibleDetails(accessMenuRef, agentMenuRef);
   const attachmentsDisabled = props.attachmentsDisabled === true || props.disabled === true;
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
@@ -222,14 +232,24 @@ export function Composer(props: ComposerProps): ReactElement {
           </div>
         ) : null}
         <textarea
+          ref={textareaRef}
           aria-label="Message"
           disabled={props.disabled}
-          onChange={(event) => props.onChange(event.target.value)}
+          onChange={(event) => {
+            lastEmittedValueRef.current = event.target.value;
+            props.onChange(event.target.value);
+          }}
+          onCompositionStart={() => { composingRef.current = true; }}
+          onCompositionEnd={(event) => {
+            composingRef.current = false;
+            lastEmittedValueRef.current = event.currentTarget.value;
+            props.onChange(event.currentTarget.value);
+          }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           placeholder={props.placeholder}
           rows={3}
-          value={props.value}
+          defaultValue={props.value}
         />
         {props.voiceStatus === "recording" && props.voicePartial ? (
           <p className="composer-voice-partial" role="status">{props.voicePartial}</p>

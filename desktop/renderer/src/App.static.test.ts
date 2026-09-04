@@ -31,6 +31,9 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(appSource, /What should we build in/);
   assert.match(composerSource, /event\.key !== "Enter"/);
   assert.match(composerSource, /event\.shiftKey/);
+  assert.match(composerSource, /onCompositionStart/);
+  assert.match(composerSource, /composingRef\.current/);
+  assert.match(appSource, /mergeSidebarProjects\(current, nextProjects\)/);
   assert.match(sidebarSource, /New task/);
   assert.match(sidebarSource, /Projects/);
   assert.match(sidebarSource, /Open \$\{project\.name\} in Finder/);
