@@ -91,7 +91,7 @@ export class AgentPromptBuilder {
       handoff,
       "",
       "Stage instructions:",
-      input.stageInstructions?.trim() || "Complete this implementation task within the Agent contract above.",
+      input.stageInstructions?.trim() || "Complete this task within the Agent contract above.",
       ...(input.assignment ? ["", "Squad assignment:", formatAssignment(input.assignment)] : []),
       ...taskTitleInstructions(input.task, input.lane),
       "",

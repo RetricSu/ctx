@@ -857,7 +857,7 @@ function renderBriefingPrompt(
     ].filter(Boolean).join("\n")).join("\n");
 
   return [
-    "You are implementing one ctx Desktop task.",
+    "You are working on one ctx Desktop task.",
     `Task: ${task.title}`,
     `Worktree: ${task.worktreePath}`,
     "",

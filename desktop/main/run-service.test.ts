@@ -226,6 +226,9 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.equal((await projectService.getTask(task.id)).title, "Sidebar buttons");
   assert.equal(fake.prompts[0]?.sessionId, "session-run");
   assert.equal(fake.prompts[0]?.prompt.includes("Accepted ctx claims"), true);
+  assert.match(fake.prompts[0]?.prompt ?? "", /You are working on one ctx Desktop task/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /Complete this task within the Agent contract above/);
+  assert.doesNotMatch(fake.prompts[0]?.prompt ?? "", /implementation task/);
   assert.equal(fake.prompts[0]?.system?.includes("Name: Generalist"), true);
   assert.equal(fake.prompts[0]?.prompt.includes("Required output contract"), true);
   assert.deepEqual(fake.prompts[0]?.model, { providerId: "openai", modelId: "gpt-5" });
