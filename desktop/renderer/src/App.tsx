@@ -9,6 +9,7 @@ import {
   Folder,
   Image as ImageIcon,
   Inbox,
+  LayoutGrid,
   LoaderCircle,
   MessagesSquare,
   PanelBottom,
@@ -100,6 +101,7 @@ import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
+import { TaskFloor } from "./components/TaskFloor.js";
 import { sideChatUiState } from "./side-chat-state.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
@@ -116,6 +118,7 @@ import {
 } from "./task-timeline.js";
 import { acceptanceFailureNotice, type AcceptanceFailureNotice } from "./delivery-check.js";
 import { mergeSidebarProjects } from "./project-list.js";
+import { countFloorTasks, formatFloorHeadline } from "./task-floor.js";
 import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
   composerDraftKey,
@@ -248,6 +251,8 @@ export function App(): ReactElement {
   const [worktreePanelOpen, setWorktreePanelOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
+  const [floorOpen, setFloorOpen] = useState(false);
+  const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
@@ -473,6 +478,7 @@ export function App(): ReactElement {
     ? `${runtimeDisplayName(conversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
     : null;
   const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
+  const floorHeadline = formatFloorHeadline(countFloorTasks(projectTasks));
   const hasActiveRun = tasks.some((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
   const primaryCheckoutReady = Boolean(activeProject && canComposePrimaryTask(activeProject, tasks));
   const contextReadOnly = Boolean(activeProject && tasks.some((task) => task.repoId === activeProject.repoId
@@ -764,6 +770,7 @@ export function App(): ReactElement {
     setSelectedTaskId(task.id);
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
+    setFloorOpen(false);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
 
@@ -777,6 +784,7 @@ export function App(): ReactElement {
     setSelectedTaskId(null);
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
+    setFloorOpen(false);
     setNotice(null);
   }, [agentPreferences, inboxProject]);
 
@@ -785,6 +793,7 @@ export function App(): ReactElement {
     setSelectedTaskId(null);
     setPendingPrimaryTask(true);
     setContextPanelOpen(false);
+    setFloorOpen(false);
     window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
     setNotice(null);
   }, []);
@@ -2165,6 +2174,13 @@ export function App(): ReactElement {
   }, []);
 
   useEffect(() => {
+    if (!floorOpen) return;
+    setFloorNowMs(Date.now());
+    const timer = window.setInterval(() => setFloorNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [floorOpen]);
+
+  useEffect(() => {
     const question = currentMemoryQuestion(memoryInterview);
     if (!kickoffVoiceEnabled || memoryStage !== "asking" || !question) return;
     if (spokenKickoffQuestionRef.current === question.id) return;
@@ -2328,7 +2344,14 @@ export function App(): ReactElement {
       <main className="main-surface">
         <header className="main-titlebar">
           <span className="sidebar-toggle-slot" aria-hidden="true" />
-          {selectedTask ? (
+          {floorOpen && activeProject ? (
+            <div className="main-titlebar-task">
+              <span className="main-titlebar-task-icon" aria-hidden="true">
+                {isInboxProject(activeProject) ? <Inbox size={16} /> : <Folder size={16} />}
+              </span>
+              <span className="main-titlebar-title">{floorHeadline}</span>
+            </div>
+          ) : selectedTask ? (
             <TaskTitleMenu
               key={selectedTask.id}
               title={selectedTask.title}
@@ -2345,7 +2368,28 @@ export function App(): ReactElement {
             </div>
           )}
           <div className="main-titlebar-actions">
-            {selectedTask ? (
+            {activeProject ? (
+              <button
+                className={`workspace-tool${floorOpen ? " is-active" : ""}`}
+                type="button"
+                aria-pressed={floorOpen}
+                aria-label="Floor"
+                title="Floor"
+                onClick={() => {
+                  setFloorOpen((open) => {
+                    const next = !open;
+                    if (next) {
+                      setAgentPanelOpen(false);
+                      setFloorNowMs(Date.now());
+                    }
+                    return next;
+                  });
+                }}
+              >
+                <LayoutGrid size={16} />
+              </button>
+            ) : null}
+            {selectedTask && !floorOpen ? (
               <AgentControlPanel
                 task={selectedTask}
                 agent={taskAgent}
@@ -2464,6 +2508,16 @@ export function App(): ReactElement {
         <div className="main-scroll" ref={scrollRef}>
           {!activeProject ? (
             <EmptyProject onOpen={() => void chooseProject()} busy={busyAction === "choose-project"} />
+          ) : floorOpen ? (
+            <TaskFloor
+              tasks={projectTasks}
+              agents={agents}
+              squads={squads}
+              liveSessions={liveSessions}
+              selectedTaskId={selectedTaskId}
+              nowMs={floorNowMs}
+              onSelectTask={selectTask}
+            />
           ) : selectedTask ? (
             <TaskThread
               task={selectedTask}
@@ -2595,6 +2649,7 @@ export function App(): ReactElement {
           </div>
         ) : null}
 
+        {!floorOpen ? (
         <div className="composer-dock">
           {hiddenLiveSideRun && hiddenSideUi ? (
             <div className="side-chat-reopen">
@@ -2695,6 +2750,7 @@ export function App(): ReactElement {
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
           />
         </div>
+        ) : null}
         {activeProject ? (
           <ProjectTerminal
             open={terminalOpen}
@@ -2704,7 +2760,7 @@ export function App(): ReactElement {
           />
         ) : null}
         </div>
-        {selectedTask && startingSideChat?.taskId === selectedTask.id ? (
+        {floorOpen ? null : selectedTask && startingSideChat?.taskId === selectedTask.id ? (
           <SideChatLaunchingDrawer
             agentName={startingSideChat.agentName}
             message={startingSideChat.message}
