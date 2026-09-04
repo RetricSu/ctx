@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { ReactElement, ReactNode } from "react";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { Check, MessagesSquare } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
@@ -26,7 +26,7 @@ import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { QueuedFollowupPreview } from "./components/Composer.js";
-import { HandoffProgress, ReconnectNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
+import { HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { Sidebar } from "./components/Sidebar.js";
@@ -193,6 +193,45 @@ function SquadMemberCardPanel(props: {
       onQuestion={noop}
       onStop={noop}
     />
+  );
+}
+
+const squadAssignmentResultMessage = [
+  "Squad assignment result from Forge:",
+  "Goal: Fix Sentinel's three nits on the vowel-nucleus reuse badge work. No new product behavior beyond these.",
+  [
+    "Summary:",
+    "## S1 — dead export",
+    "",
+    "`gui/src/operator-presentation.ts` `reuseStatus` is unused (`operator.tsx` already does `reuse.find`). Delete it. Do not add a second lookup helper unless you also switch operator.tsx to it.",
+    "",
+    "## S2 — expanded rebuild copy is wrong",
+    "",
+    "In `gui/src/components/operator.tsx` OperatorFields, `reuse === \"rebuild\"` currently shows `t(\"inputChangedRebuild\")` (\"当前输入已变...\" / \"Input changed...\"). Missing analysis files and cache miss are not an input change.",
+    "",
+    "- Rebuild note must not claim the input changed.",
+    "- Add `inputBoundRebuild`: EN \"This input-bound cache will be rebuilt this run.\" ZH \"绑定当前输入的缓存将在本次运行中重建。\"",
+    "- Use it for the rebuild branch. If `inputChangedRebuild` has no callers, delete the key from both locales.",
+  ].join("\n"),
+  "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.",
+].join("\n\n");
+
+function SquadThreadFixture(): ReactElement {
+  return (
+    <section
+      className="thread has-leader-accent"
+      style={{ "--thread-leader-accent": "#5b6ee1" } as CSSProperties}
+      aria-label="Squad thread"
+    >
+      <ThreadMessage role="assistant" copyText="I'll send Forge after the three nits.">
+        <MarkdownMessage text="I'll send Forge after the three nits." />
+      </ThreadMessage>
+      <SquadMemberCardPanel
+        status="completed"
+        goal="Fix Sentinel's three nits on the vowel-nucleus reuse badge work. No new product behavior beyond these."
+      />
+      <SquadAssignmentResult message={squadAssignmentResultMessage} />
+    </section>
   );
 }
 
@@ -984,19 +1023,50 @@ const catalog: FixtureSection[] = [
       {
         id: "provider-reconnect",
         title: "Provider reconnect",
-        note: "reconnecting in Xs",
+        note: "countdown chip",
         width: 720,
         render: () => (
           <section className="thread" aria-label="Provider reconnect">
             <div className="user-message-group">
               <ThreadMessage role="user"><p>Fix the flaky test.</p></ThreadMessage>
             </div>
-            <ThreadMessage role="system" runId="run-1">
-              <ReconnectNotice
-                message="Provider connection lost. Reconnecting in 5s (attempt 1/3)… (unexpected status 503 Service Unavailable: 无可用渠道 (distributor))"
-                occurredAt={now}
-              />
-            </ThreadMessage>
+            <ReconnectNotice
+              message="Provider connection lost. Reconnecting in 5s (attempt 1/3)… (unexpected status 503 Service Unavailable: 无可用渠道 (distributor))"
+              occurredAt={new Date().toISOString()}
+              runId="run-1"
+            />
+          </section>
+        ),
+      },
+      {
+        id: "provider-reconnect-runtime",
+        title: "Provider reconnect, runtime retry",
+        note: "no countdown",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Provider reconnect runtime">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Fix the flaky test.</p></ThreadMessage>
+            </div>
+            <ReconnectNotice
+              message="Provider connection lost. Reconnecting the provider channel — Reconnecting... 1/5 stream disconnected before completion: stream closed before response.completed…"
+              occurredAt={now}
+              runId="run-1"
+            />
+          </section>
+        ),
+      },
+      {
+        id: "provider-reconnect-restored",
+        title: "Provider reconnected",
+        note: "quiet restored line",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Provider reconnected">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Fix the flaky test.</p></ThreadMessage>
+            </div>
+            <ReconnectNotice message="Provider connection restored." occurredAt={now} runId="run-1" />
             <div className="user-message-group">
               <ThreadMessage role="assistant" copyText="Done.">
                 <p>Done.</p>
@@ -1040,6 +1110,20 @@ const catalog: FixtureSection[] = [
             detail={`Input\n${JSON.stringify({ agentId: "agent-forge", goal: longSquadGoal, successCriteria: "Reuse status is Reuse or Rebuild, never Pending." }, null, 2)}\n\nOutput\nQueued Forge (builder). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context. Goal truncated from 2841 to 2000 characters; rewrite if the cut lost the slice.`}
           />
         ),
+      },
+      {
+        id: "assignment-result",
+        title: "Assignment result",
+        note: "markdown delivery card, not a raw system dump",
+        width: 720,
+        render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} />,
+      },
+      {
+        id: "leader-and-result",
+        title: "Leader and result",
+        note: "colored leader bot vs uncolored member delivery",
+        width: 720,
+        render: () => <SquadThreadFixture />,
       },
     ],
   },

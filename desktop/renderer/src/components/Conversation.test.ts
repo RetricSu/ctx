@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { friendlyErrorMessage, isReconnectStatus, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseToolSections, toolEventSubject } from "./Conversation.js";
+import { friendlyErrorMessage, isReconnectStatus, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseReconnectStatus, parseSquadAssignmentResult, parseToolSections, toolEventSubject } from "./Conversation.js";
 
 test("tool detail parsing removes empty duplicate input and retains structured todos", () => {
   const sections = parseToolSections(`Input
@@ -99,6 +99,33 @@ test("reconnect status copy is classified for the timeline notice", () => {
   assert.equal(isReconnectStatus("Agent is idle. Summarizing changes and checking Context."), false);
 });
 
+test("reconnect status copy is parsed into a short chip, not the raw error dump", () => {
+  assert.deepEqual(
+    parseReconnectStatus("Provider connection lost. Reconnecting in 5s (attempt 1/3)… (unexpected status 503 Service Unavailable: 无可用渠道 (distributor))"),
+    {
+      restored: false,
+      delaySeconds: 5,
+      attempt: 1,
+      total: 3,
+      detail: "unexpected status 503 Service Unavailable: 无可用渠道 distributor",
+    },
+  );
+  assert.deepEqual(
+    parseReconnectStatus("Provider connection lost. Reconnecting the provider channel — Reconnecting... 1/5 stream disconnected before completion: stream closed before response.completed…"),
+    {
+      restored: false,
+      delaySeconds: null,
+      attempt: 1,
+      total: 5,
+      detail: "stream disconnected before completion: stream closed before response.completed",
+    },
+  );
+  assert.deepEqual(
+    parseReconnectStatus("Provider connection restored."),
+    { restored: true, delaySeconds: null, attempt: null, total: null, detail: null },
+  );
+});
+
 test("markdown parsing turns headings, emphasis, lists, and nested code into structure", () => {
   const blocks = parseMarkdownBlocks(`Let me synthesize.\n\n## Context gathered (verified from source)\n\n**App is Electron**, with a strict security posture:\n\n- \`webPreferences\`: sandbox\n- Prod CSP: \`connect-src 'self'\`\n\nDone.`);
 
@@ -114,5 +141,29 @@ test("markdown parsing turns headings, emphasis, lists, and nested code into str
   assert.deepEqual(
     inline[0].children.map((child) => child.type === "code" || child.type === "text" ? child.value : ""),
     ["no ", "ws://", "/", "http://"],
+  );
+});
+
+test("squad assignment results strip the leader prompt and keep the member summary", () => {
+  const parsed = parseSquadAssignmentResult([
+    "Squad assignment result from Forge:",
+    "Goal: Fix the reuse badge.",
+    "Summary:\n## S1 — dead export\n\n`reuseStatus` is unused.\n\n- Delete it.",
+    "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.",
+  ].join("\n\n"));
+
+  assert.deepEqual(parsed, {
+    memberName: "Forge",
+    goal: "Fix the reuse badge.",
+    summary: "## S1 — dead export\n\n`reuseStatus` is unused.\n\n- Delete it.",
+  });
+  assert.equal(parseSquadAssignmentResult("just a follow-up"), null);
+  assert.equal(
+    parseSquadAssignmentResult([
+      "Squad assignment result from Forge:",
+      "The member returned no summary.",
+      "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.",
+    ].join("\n\n"))?.summary,
+    "",
   );
 });

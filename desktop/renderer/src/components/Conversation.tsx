@@ -268,29 +268,91 @@ export function isReconnectStatus(message: string): boolean {
   return /Provider connection lost|Provider connection restored|Reconnecting in \d+s \(attempt \d+\/\d+\)|Reconnecting the provider channel/i.test(message);
 }
 
-/** Live reconnect banner for provider/server outages (Claude-style "reconnecting in Xs"). */
-export function ReconnectNotice(props: { message: string; occurredAt: string }): ReactElement {
+export interface ReconnectStatusView {
+  restored: boolean;
+  delaySeconds: number | null;
+  attempt: number | null;
+  total: number | null;
+  detail: string | null;
+}
+
+/** Pull countdown / attempt / reason out of the stored reconnect status line. */
+export function parseReconnectStatus(message: string): ReconnectStatusView {
+  const text = message.replace(/\s+/g, " ").trim();
+  if (/Provider connection restored/i.test(text)) {
+    return { restored: true, delaySeconds: null, attempt: null, total: null, detail: null };
+  }
+
+  const delayMatch = text.match(/Reconnecting in (\d+)s/i);
+  const pairMatch = text.match(/\(attempt\s+(\d+)\s*\/\s*(\d+)\)/i);
+  const soloMatch = pairMatch ? null : text.match(/\(attempt\s+(\d+)\)/i);
+  const slashMatch = pairMatch ? null : text.match(/Reconnecting(?:\s+in\s+\d+s)?(?:\.\.\.|…)?[^\d]{0,24}(\d+)\s*\/\s*(\d+)/i);
+
+  return {
+    restored: false,
+    delaySeconds: delayMatch ? Number(delayMatch[1]) : null,
+    attempt: pairMatch ? Number(pairMatch[1]) : soloMatch ? Number(soloMatch[1]) : slashMatch ? Number(slashMatch[1]) : null,
+    total: pairMatch ? Number(pairMatch[2]) : slashMatch ? Number(slashMatch[2]) : null,
+    detail: cleanReconnectDetail(text),
+  };
+}
+
+function cleanReconnectDetail(text: string): string | null {
+  const detail = text
+    .replace(/Provider connection lost\.?/ig, "")
+    .replace(/Reconnecting the provider channel/ig, "")
+    .replace(/Reconnecting in \d+s/ig, "")
+    .replace(/\(attempt\s+\d+(?:\s*\/\s*\d+)?\)/ig, "")
+    .replace(/\bReconnecting(?:\.\.\.|…)?/ig, "")
+    .replace(/\b\d+\s*\/\s*\d+\b/, "")
+    .replace(/[—–]+/g, " ")
+    .replace(/[()]/g, " ")
+    .replace(/^[.\s,:;–—…-]+/, "")
+    .replace(/[.\s,:;–—…-]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return detail || null;
+}
+
+/** Compact Codex/Claude-style reconnect chip. Technical detail stays in the tooltip. */
+export function ReconnectNotice(props: { message: string; occurredAt: string; runId?: string | null }): ReactElement {
+  const parsed = parseReconnectStatus(props.message);
   const [now, setNow] = useState(() => Date.now());
-  const match = props.message.match(/Reconnecting in (\d+)s/);
-  const seconds = match ? Number(match[1]) : null;
   useEffect(() => {
-    if (seconds === null) return;
+    if (parsed.restored || parsed.delaySeconds === null) return;
     const timer = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(timer);
-  }, [seconds, props.message]);
-  const remaining = seconds !== null
-    ? Math.max(0, seconds - Math.floor((now - Date.parse(props.occurredAt)) / 1_000))
+  }, [parsed.restored, parsed.delaySeconds, props.message]);
+  const remaining = parsed.delaySeconds !== null
+    ? Math.max(0, parsed.delaySeconds - Math.floor((now - Date.parse(props.occurredAt)) / 1_000))
     : null;
-  const text = remaining !== null
-    ? props.message
-        .replace(/in \d+s/, `in ${remaining}s`)
-        .replace(/Reconnecting in 0s/, "Reconnecting")
-    : props.message;
+  const live = !parsed.restored;
+  const label = parsed.restored
+    ? "Reconnected"
+    : remaining !== null && remaining > 0
+      ? `Reconnecting in ${remaining}s`
+      : "Reconnecting…";
+  const attempt = parsed.attempt != null
+    ? parsed.total != null ? `${parsed.attempt}/${parsed.total}` : String(parsed.attempt)
+    : null;
+  const ariaLabel = parsed.restored
+    ? "Provider connection restored"
+    : attempt ? `${label}, attempt ${attempt}` : label;
   return (
-    <p className="reconnect-notice">
-      <LoaderCircle className="run-status-spin" size={13} aria-hidden="true" />
-      {text}
-    </p>
+    <div
+      className={`reconnect-notice${live ? " is-live" : " is-restored"}`}
+      role="status"
+      aria-live="polite"
+      aria-label={ariaLabel}
+      data-run-id={props.runId || undefined}
+      title={parsed.detail ?? undefined}
+    >
+      {live
+        ? <LoaderCircle className="run-status-spin" size={14} aria-hidden="true" />
+        : <Check size={14} aria-hidden="true" />}
+      <span className="reconnect-notice-label">{label}</span>
+      {attempt ? <span className="reconnect-notice-attempt">{attempt}</span> : null}
+    </div>
   );
 }
 
@@ -476,6 +538,49 @@ export function MarkdownMessage(props: { text: string }): ReactElement {
         <MarkdownBlockView block={block} key={`${block.type}-${index}`} />
       ))}
     </div>
+  );
+}
+
+const SQUAD_ASSIGNMENT_FOOTER = "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.";
+
+export function parseSquadAssignmentResult(message: string): { memberName: string; goal: string | null; summary: string } | null {
+  const text = message.replaceAll("\r\n", "\n").replaceAll("\r", "\n").trim();
+  const header = text.match(/^Squad assignment result from (.+):\n\n([\s\S]*)$/);
+  if (!header?.[1] || header[2] === undefined) return null;
+  const memberName = header[1].trim();
+  let body = header[2];
+  if (body.endsWith(SQUAD_ASSIGNMENT_FOOTER)) {
+    body = body.slice(0, -SQUAD_ASSIGNMENT_FOOTER.length).trim();
+  }
+  let goal: string | null = null;
+  if (body.startsWith("Goal:")) {
+    const split = body.indexOf("\n\n");
+    const goalBlock = (split === -1 ? body : body.slice(0, split)).replace(/^Goal:\s*/, "").trim();
+    goal = goalBlock || null;
+    body = split === -1 ? "" : body.slice(split + 2).trim();
+  }
+  if (body.startsWith("Summary:\n")) body = body.slice("Summary:\n".length);
+  else if (body.startsWith("Summary:")) body = body.slice("Summary:".length).trimStart();
+  if (body === "The member returned no summary.") body = "";
+  return { memberName, goal, summary: body.trim() };
+}
+
+export function SquadAssignmentResult(props: { message: string }): ReactElement {
+  const parsed = parseSquadAssignmentResult(props.message);
+  const memberName = parsed?.memberName ?? "member";
+  const summary = parsed ? parsed.summary : props.message.trim();
+  return (
+    <article className="squad-assignment-result">
+      <header className="squad-assignment-result-heading">
+        <span className="squad-assignment-result-icon"><Bot size={15} /></span>
+        <span className="squad-assignment-result-title">
+          <small>Returned to leader</small>
+          <strong>{memberName}</strong>
+        </span>
+        <span className="squad-assignment-result-status"><Check size={12} />Delivered</span>
+      </header>
+      {summary ? <MarkdownMessage text={summary} /> : <p className="muted-answer">No summary.</p>}
+    </article>
   );
 }
 

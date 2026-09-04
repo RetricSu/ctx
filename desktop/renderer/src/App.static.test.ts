@@ -33,6 +33,9 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(appSource, /What should we build in/);
   assert.match(composerSource, /event\.key !== "Enter"/);
   assert.match(composerSource, /event\.shiftKey/);
+  assert.match(composerSource, /onCompositionStart/);
+  assert.match(composerSource, /composingRef\.current/);
+  assert.match(appSource, /mergeSidebarProjects\(current, nextProjects\)/);
   assert.match(sidebarSource, /New task/);
   assert.match(sidebarSource, /Projects/);
   assert.match(sidebarSource, /Open \$\{project\.name\} in Finder/);
@@ -683,7 +686,11 @@ test("provider reconnects surface a visible countdown notice instead of silent s
   assert.match(conversationSource, /Reconnecting in \\d\+s/);
   assert.match(conversationSource, /Provider connection lost/);
   assert.match(conversationSource, /Provider connection restored/);
-  assert.match(appStyles, /\.reconnect-notice/);
+  assert.match(conversationSource, /parseReconnectStatus/);
+  assert.match(conversationSource, /reconnect-notice-label/);
+  assert.match(appStyles, /\.reconnect-notice\.is-restored/);
+  assert.match(appStyles, /\.reconnect-notice-attempt/);
+  assert.doesNotMatch(appSource, /<ThreadMessage role="system"[^>]*>\s*<ReconnectNotice/);
 });
 
 test("in-progress messages animate the text without a separate dot indicator", () => {
@@ -752,6 +759,17 @@ test("squad member cards keep the assignment goal out of the header wall", () =>
   assert.match(appStyles, /\.squad-member-card-goal \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
   assert.match(appStyles, /\.squad-member-card-meta \{[^}]*text-transform: capitalize;/);
   assert.doesNotMatch(appStyles, /\.squad-member-card-copy small \{[^}]*text-transform: capitalize;/);
+});
+
+test("squad assignment results render markdown deliveries and the leader bot takes color", () => {
+  assert.match(conversationSource, /export function SquadAssignmentResult/);
+  assert.match(conversationSource, /export function parseSquadAssignmentResult/);
+  assert.match(appSource, /<SquadAssignmentResult/);
+  assert.match(appSource, /has-leader-accent/);
+  assert.match(appSource, /selectedTask\.squadSnapshot && currentAgent\?\.color/);
+  assert.match(appStyles, /\.squad-assignment-result-heading/);
+  assert.match(appStyles, /\.thread\.has-leader-accent \.thread-message\.role-assistant \.message-avatar\.avatar-ctx/);
+  assert.doesNotMatch(appSource, /<p className="squad-assignment-result">/);
 });
 
 test("runtime target remains project-scoped and runtime, profile, model stay switchable", () => {
