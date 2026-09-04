@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CheckResult, DeliveryReview } from "../../shared/ipc.js";
+import { CHECK_FEEDBACK_LOG_CHARS } from "../../shared/check-log.js";
 import {
   acceptanceFailureNotice,
   deliveryCheckFailed,
@@ -54,7 +55,7 @@ test("deliveryCheckFeedback sends a tail and points at read_check_log when outpu
   assert.match(feedback, /FAIL_AT_END/);
   assert.match(feedback, /read_check_log/);
   assert.match(feedback, /2001 lines, 80000 bytes/);
-  assert.ok(feedback.length < 12_000);
+  assert.ok(feedback.length < CHECK_FEEDBACK_LOG_CHARS + 1_200);
 });
 
 test("acceptanceFailureNotice names the task and strips the delivery prefix", () => {

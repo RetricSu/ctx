@@ -1,11 +1,12 @@
 /** Max characters of check output inlined into the Agent follow-up. */
-export const CHECK_FEEDBACK_LOG_CHARS = 8_000;
+export const CHECK_FEEDBACK_LOG_CHARS = 4_000;
 /** Max characters of stdout/stderr kept on the stored CheckResult (each stream). */
 export const CHECK_RESULT_STREAM_CHARS = 40_000;
-export const CHECK_LOG_READ_DEFAULT_LINES = 120;
+export const CHECK_LOG_READ_DEFAULT_LINES = 80;
 export const CHECK_LOG_READ_MAX_LINES = 200;
-export const CHECK_LOG_READ_MAX_CHARS = 16_000;
-export const CHECK_LOG_LINE_MAX_CHARS = 4_000;
+/** Max characters returned by one read_check_log call. */
+export const CHECK_LOG_READ_MAX_CHARS = 8_000;
+export const CHECK_LOG_LINE_MAX_CHARS = 2_000;
 
 export function truncateTail(value: string, limit: number): { text: string; truncated: boolean; originalChars: number } {
   if (value.length <= limit) return { text: value, truncated: false, originalChars: value.length };

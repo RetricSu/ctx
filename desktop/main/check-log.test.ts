@@ -82,7 +82,7 @@ test("formatCheckLogRead caps a huge line and stops at the character budget", ()
     lineCount: 10,
   });
   assert.match(hugePage, /\[line truncated\]/);
-  assert.doesNotMatch(hugePage, /H{4010}/);
+  assert.doesNotMatch(hugePage, new RegExp(`H{${CHECK_LOG_LINE_MAX_CHARS + 10}}`));
 
   const many = Array.from({ length: 400 }, (_, index) => `line-${index + 1}-${"y".repeat(80)}`).join("\n");
   const capped = formatCheckLogRead({
