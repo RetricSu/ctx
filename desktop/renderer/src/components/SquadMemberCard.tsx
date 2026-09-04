@@ -32,18 +32,24 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
         <span className={`run-status-icon is-${tone}`}><StatusIcon size={13} className={live ? "run-status-spin" : undefined} /></span>
         <span className="squad-member-card-copy">
           <strong>{props.run.agent.name}</strong>
-          <small>{props.run.agent.role} · {label}{props.goal ? ` · ${props.goal}` : ""}</small>
+          <small className="squad-member-card-meta">{props.run.agent.role} · {label}</small>
+          {props.goal && !open ? <span className="squad-member-card-goal" title={props.goal}>{oneLineGoal(props.goal)}</span> : null}
         </span>
         <ChevronDown size={15} />
       </button>
       {open ? (
         <div className="squad-member-card-body">
+          {props.goal ? <p className="squad-member-card-brief">{props.goal}</p> : null}
           {renderMemberTimeline(props)}
           {live ? <button className="button-quiet is-danger" type="button" disabled={props.busyAction !== null} onClick={props.onStop}>Stop</button> : null}
         </div>
       ) : pendingPermission ? <p className="squad-member-card-alert">Needs your permission. Open to review.</p> : null}
     </article>
   );
+}
+
+function oneLineGoal(goal: string): string {
+  return goal.replaceAll(/\s+/g, " ").trim();
 }
 
 function renderMemberTimeline(props: SquadMemberCardProps): ReactElement[] {

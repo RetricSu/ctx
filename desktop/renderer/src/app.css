@@ -5486,10 +5486,13 @@ button.home-warning:hover {
 .tool-key-values dd {
   min-width: 0;
   margin: 0;
+  max-height: 7.8em;
+  overflow: auto;
   overflow-wrap: anywhere;
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 10px;
+  white-space: pre-wrap;
 }
 
 .tool-value-list li {
@@ -5926,13 +5929,15 @@ button.home-warning:hover {
 .squad-member-option { display: flex; gap: 8px; align-items: center; color: var(--text-primary); font-size: 13px; }
 .squad-member-option small { margin-left: 6px; color: var(--text-muted); }
 .squad-member-card { border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-raised, var(--surface-main)); overflow: hidden; }
-.squad-member-card-header { display: flex; width: 100%; align-items: center; gap: 8px; padding: 10px 12px; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.squad-member-card-copy { display: grid; flex: 1; min-width: 0; }
+.squad-member-card-header { display: flex; width: 100%; align-items: flex-start; gap: 8px; padding: 10px 12px; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.squad-member-card-copy { display: grid; flex: 1; min-width: 0; gap: 2px; }
 .squad-member-card-copy strong { font-size: 13px; font-weight: 600; }
-.squad-member-card-copy small { color: var(--text-muted); font-size: 11px; text-transform: capitalize; }
+.squad-member-card-meta { color: var(--text-muted); font-size: 11px; text-transform: capitalize; }
+.squad-member-card-goal { overflow: hidden; color: var(--text-secondary); font-size: 11px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .squad-member-card-header svg:last-child { color: var(--text-muted); transition: transform .15s ease; }
 .squad-member-card.is-open .squad-member-card-header svg:last-child { transform: rotate(180deg); }
 .squad-member-card-body { display: grid; gap: 10px; border-top: 1px solid var(--border-subtle); padding: 10px 12px 12px; }
+.squad-member-card-brief { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .squad-member-card-alert { margin: 0 12px 10px; color: var(--text-secondary); font-size: 12px; }
 .squad-member-card.is-working { border-color: color-mix(in srgb, #5b6ee1 35%, var(--border-subtle)); }
 .squad-member-card.is-success { border-color: color-mix(in srgb, #27856f 35%, var(--border-subtle)); }

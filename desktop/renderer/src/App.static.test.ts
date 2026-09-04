@@ -18,6 +18,7 @@ const sideChatStateSource = readFileSync(path.join(rendererRoot, "side-chat-stat
 const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
 const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
+const squadMemberCardSource = readFileSync(path.join(rendererRoot, "components", "SquadMemberCard.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
 const dismissibleDetailsSource = readFileSync(path.join(rendererRoot, "hooks", "useDismissibleDetails.ts"), "utf8");
@@ -714,8 +715,20 @@ test("tool events parse known payloads and keep raw data secondary", () => {
   assert.match(conversationSource, /parseToolSections/);
   assert.match(conversationSource, /toolEventSubject/);
   assert.match(conversationSource, /Updated plan/);
+  assert.match(conversationSource, /Assign squad member/);
   assert.match(conversationSource, /tool-key-values/);
   assert.match(conversationSource, /View raw input/);
+});
+
+test("squad member cards keep the assignment goal out of the header wall", () => {
+  assert.match(squadMemberCardSource, /squad-member-card-goal/);
+  assert.match(squadMemberCardSource, /squad-member-card-brief/);
+  assert.match(squadMemberCardSource, /squad-member-card-meta/);
+  assert.doesNotMatch(squadMemberCardSource, /role\} · \{label\}\{props\.goal/);
+  assert.match(appStyles, /\.squad-member-card-header \{[^}]*align-items: flex-start;/);
+  assert.match(appStyles, /\.squad-member-card-goal \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
+  assert.match(appStyles, /\.squad-member-card-meta \{[^}]*text-transform: capitalize;/);
+  assert.doesNotMatch(appStyles, /\.squad-member-card-copy small \{[^}]*text-transform: capitalize;/);
 });
 
 test("runtime target remains project-scoped and runtime, profile, model stay switchable", () => {

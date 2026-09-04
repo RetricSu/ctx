@@ -25,8 +25,9 @@ import type {
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { QueuedFollowupPreview } from "./components/Composer.js";
-import { HandoffProgress, ReconnectNotice, ThreadMessage } from "./components/Conversation.js";
+import { HandoffProgress, ReconnectNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
+import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
@@ -131,6 +132,68 @@ function makeRun(attempt: number, status: AgentRunStatus, overrides: Partial<Age
 }
 
 const defaultRun = makeRun(1, "completed");
+
+const longSquadGoal = "Fix vowel-nucleus reuse badge stuck on Pending (\u201c\u7b49\u5f85\u540e\u7aef\u9884\u5224\u201d) after a successful GUI run. Verified root cause: three merged PRs already work (backend preflight, shared workdir, ASR marker). Prepare/ASR/analyze artifacts and the vowel donor bank exist for test-1min.mp3. The badge stays Pending because vowel_nucleus_reuse_preview in src/recipe_api.rs returns Pending when edl_interval_seed is missing and timeline.Fillers is non-empty. GUI plan compile never has a seed. User recipe has process_unit_seconds=300 + 5 fillers, so it always hits this branch. The regression tests/reuse_preflight_after_run_test.rs omitted process_unit_seconds, short-circuiting to rebuild before the seed check. For this recipe (vowel-nucleus only, cut_prob=1.0) the EditPlan is seed-invariant; lookup with seed 0 would hit. Pending blocks a real cache hit. Edit_plan dump has Seed: 3721027631039576588. Change vowel_nucleus_reuse_preview: never Pending for missing seed.";
+
+function SquadMemberCardPanel(props: {
+  status: AgentRunStatus;
+  live?: boolean;
+  goal?: string;
+}): ReactElement {
+  const run = makeRun(2, props.status, {
+    id: "run-member-forge",
+    lane: "member",
+    purpose: "implement",
+    agent: { ...agentSnapshot, agentId: "agent-forge", name: "Forge", role: "builder" },
+  });
+  const timeline: TaskTimelineItem[] = [
+    {
+      id: "member-text",
+      kind: "run",
+      taskId: run.taskId,
+      createdAt: now,
+      updatedAt: now,
+      event: {
+        taskId: run.taskId,
+        runId: run.id,
+        kind: "text",
+        sessionId: "session-member",
+        text: "\u5148\u8bfb\u4efb\u52a1\u76f8\u5173\u4ee3\u7801\u548c\u6d4b\u8bd5\uff0c\u5b9a\u4f4d vowel_nucleus_reuse_preview \u4e3a\u4f55\u5728\u7f3a seed \u65f6\u4e00\u76f4 Pending\u3002",
+      },
+    },
+    {
+      id: "member-tool",
+      kind: "run",
+      taskId: run.taskId,
+      createdAt: now,
+      updatedAt: now,
+      event: {
+        taskId: run.taskId,
+        runId: run.id,
+        kind: "tool",
+        sessionId: "session-member",
+        tool: "bash",
+        status: "completed",
+        title: "ls src && rg -n \"vowel_nucleus_reuse_preview\" --type rust",
+        detail: "command\nls src && rg -n \"vowel_nucleus_reuse_preview\" --type rust\n\noutput\nsrc/recipe_api.rs:184: fn vowel_nucleus_reuse_preview",
+      },
+    },
+  ];
+  return (
+    <SquadMemberCard
+      run={run}
+      goal={props.goal ?? longSquadGoal}
+      liveSessions={props.live ? [{ taskId: run.taskId, runId: run.id, lane: "member" }] : []}
+      timeline={timeline}
+      busyAction={null}
+      repliedPermissionIds={new Set()}
+      repliedQuestionIds={new Set()}
+      onPermission={noop}
+      onQuestion={noop}
+      onStop={noop}
+    />
+  );
+}
 
 const noCheck: CheckResult = {
   command: "",
@@ -868,6 +931,42 @@ const catalog: FixtureSection[] = [
               </ThreadMessage>
             </div>
           </section>
+        ),
+      },
+    ],
+  },
+  {
+    id: "squad-member",
+    title: "Squad member card",
+    component: "SquadMemberCard",
+    files: ["SquadMemberCard.tsx", "Conversation.tsx"],
+    fixtures: [
+      {
+        id: "working-long-goal",
+        title: "Working, long goal",
+        note: "header clamps; full brief in the body",
+        width: 720,
+        render: () => <SquadMemberCardPanel status="running" live />,
+      },
+      {
+        id: "collapsed-long-goal",
+        title: "Collapsed, long goal",
+        note: "one-line ellipsis, no title-case wall",
+        width: 720,
+        render: () => <SquadMemberCardPanel status="completed" />,
+      },
+      {
+        id: "assign-tool",
+        title: "Assign tool",
+        note: "subject is a short goal slice",
+        width: 720,
+        render: () => (
+          <ToolEvent
+            tool="assign_squad_member"
+            title={null}
+            status="completed"
+            detail={`Input\n${JSON.stringify({ agentId: "agent-forge", goal: longSquadGoal, successCriteria: "Reuse status is Reuse or Rebuild, never Pending." }, null, 2)}\n\nOutput\nQueued Forge (builder). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context. Goal truncated from 2841 to 2000 characters; rewrite if the cut lost the slice.`}
+          />
         ),
       },
     ],

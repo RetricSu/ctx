@@ -61,6 +61,14 @@ test("tool detail parsing splits concatenated JSON payloads", () => {
   assert.equal(sections.some((section) => section.label === "Output" && section.value.includes("M file.ts")), true);
 });
 
+test("assign squad member summaries use a short goal slice", () => {
+  const goal = "Fix vowel-nucleus reuse badge stuck on Pending after a successful GUI run. ".repeat(20);
+  const sections = parseToolSections(`Input\n${JSON.stringify({ agentId: "agent_forge", goal }, null, 2)}`);
+  const subject = toolEventSubject("assign_squad_member", "assign_squad_member", sections);
+  assert.match(subject, /^Fix vowel-nucleus/);
+  assert.ok(subject.length <= 120);
+});
+
 test("runtime JSON error payloads render as a readable message", () => {
   assert.equal(
     friendlyErrorMessage('{"name":"MessageAbortedError","data":{"message":"Aborted"}}'),

@@ -24,10 +24,14 @@ export const CREATE_SQUAD_DESCRIPTION = "Create a personal Agent squad. Same fie
 export const ASSIGN_SQUAD_MEMBER_NAME = "assign_squad_member";
 export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this.";
 
+export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
+
 export interface AssignSquadMemberInput {
   agentId: string;
   goal: string;
   successCriteria: string[];
+  /** Present when parse truncated `goal`; not persisted. */
+  goalTruncatedFrom?: number;
 }
 
 const AGENT_ROLES: AgentRole[] = ["generalist", "builder", "reviewer", "qa", "custom"];
@@ -311,7 +315,7 @@ export function assignSquadMemberTool(
       additionalProperties: false,
       properties: {
         agentId: { type: "string", description: "Member Agent id from the squad snapshot." },
-        goal: { type: "string", description: "What the member should do, max 2000 chars." },
+        goal: { type: "string", description: "Short slice of what the member should do, not the user message. Max 2000 chars; longer text is truncated." },
         successCriteria: { type: "string", description: "Optional newline-separated success criteria." },
       },
       required: ["agentId", "goal"],
@@ -329,6 +333,7 @@ export function assignSquadMemberTool(
       promptSnippet: "Assign a squad member on this task",
       promptGuidelines: [
         "Use assign_squad_member only as squad leader. Read-only members start immediately in parallel. Writable members start after this turn, one at a time. Do not treat their output as accepted Context.",
+        "Write goal as a short slice (a few sentences), not the user message. The member already has the task briefing. Goals longer than 2000 characters are truncated.",
       ],
     },
   };
@@ -341,9 +346,16 @@ export function parseAssignSquadMemberInput(input: unknown): AssignSquadMemberIn
   if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
   if (typeof record.goal !== "string" || !record.goal.trim()) throw new Error("goal required");
   const goal = record.goal.trim();
-  if (goal.length > 2000) throw new Error("goal exceeds 2000 characters");
   const successCriteria = parseSuccessCriteria(record.successCriteria);
-  return { agentId: record.agentId.trim(), goal, successCriteria };
+  if (goal.length <= ASSIGN_SQUAD_MEMBER_GOAL_MAX) {
+    return { agentId: record.agentId.trim(), goal, successCriteria };
+  }
+  return {
+    agentId: record.agentId.trim(),
+    goal: goal.slice(0, ASSIGN_SQUAD_MEMBER_GOAL_MAX),
+    successCriteria,
+    goalTruncatedFrom: goal.length,
+  };
 }
 
 function parseMemberAgentIds(value: unknown): string[] {
