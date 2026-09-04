@@ -111,6 +111,7 @@ export const DESKTOP_IPC = {
   removeProjectWorktree: "ctx-desktop:workspace:remove-worktree",
   removeStaleProjectWorktrees: "ctx-desktop:workspace:remove-stale-worktrees",
   listProjectFileTree: "ctx-desktop:workspace:list-file-tree",
+  listWorktreeDiffSummary: "ctx-desktop:workspace:list-diff-summary",
   startProjectTerminal: "ctx-desktop:workspace:start-terminal",
   writeProjectTerminal: "ctx-desktop:workspace:write-terminal",
   stopProjectTerminal: "ctx-desktop:workspace:stop-terminal",
@@ -382,6 +383,7 @@ export interface DesktopApi {
   removeProjectWorktree(input: RemoveProjectWorktreeInput): Promise<ProjectWorktreeSnapshot>;
   removeStaleProjectWorktrees(repoId: string): Promise<ProjectWorktreeSnapshot>;
   listProjectFileTree(input: ListProjectFileTreeInput): Promise<ProjectFileTree>;
+  listWorktreeDiffSummary(input: ListProjectFileTreeInput): Promise<WorktreeDiffSummary>;
   startProjectTerminal(input: StartProjectTerminalInput): Promise<ProjectTerminalSession>;
   writeProjectTerminal(input: WriteProjectTerminalInput): Promise<void>;
   stopProjectTerminal(sessionId: string): Promise<void>;
@@ -1409,6 +1411,15 @@ export interface ProjectFileTree {
     additions: number;
     deletions: number;
   };
+}
+
+export interface WorktreeDiffSummary {
+  repoId: string;
+  cwd: string;
+  changed: number;
+  untracked: number;
+  additions: number;
+  deletions: number;
 }
 
 export interface StartProjectTerminalInput {

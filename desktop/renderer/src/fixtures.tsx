@@ -21,6 +21,7 @@ import type {
   TaskRecord,
   TaskRunEvent,
   TaskStatus,
+  WorktreeDiffSummary,
 } from "../../shared/ipc.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
@@ -517,6 +518,35 @@ function SideChatPanel(props: { status: AgentRunStatus; live?: boolean }): React
   );
 }
 
+const diffSummaryClean: WorktreeDiffSummary = {
+  repoId: "repo_fixture",
+  cwd: "/tmp/ctx-fixture-worktree",
+  changed: 0,
+  untracked: 0,
+  additions: 0,
+  deletions: 0,
+};
+
+const diffSummaryDirty: WorktreeDiffSummary = {
+  ...diffSummaryClean,
+  changed: 3,
+  additions: 42,
+  deletions: 8,
+};
+
+const diffSummaryUntracked: WorktreeDiffSummary = {
+  ...diffSummaryClean,
+  untracked: 2,
+};
+
+const diffSummaryMixed: WorktreeDiffSummary = {
+  ...diffSummaryClean,
+  changed: 4,
+  untracked: 2,
+  additions: 24,
+  deletions: 6,
+};
+
 const queuedFollowupLong: QueuedFollowupPreview = {
   messageId: "queued-1",
   message: "然后我觉得这个 pnpm run test:desktop 是否也可以考虑分层拆分，因为很多agent日常开发工作还是会习惯去跑这个大的测试。可能没必要每次都跑全量。",
@@ -530,6 +560,7 @@ function ComposerPanel(props: {
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
   agentMenuOpen?: boolean;
+  diffSummary?: WorktreeDiffSummary | null;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -541,6 +572,9 @@ function ComposerPanel(props: {
       <Composer
         projectName="ctx"
         branch="ctx/task-fixture"
+        {...(props.diffSummary !== undefined
+          ? { diffSummary: props.diffSummary, onOpenFileTree: noop }
+          : {})}
         value=""
         placeholder="Ask for a change or send a follow-up"
         busy={false}
@@ -1121,6 +1155,38 @@ const catalog: FixtureSection[] = [
         width: 520,
         frame: "composer",
         render: () => <ComposerPanel />,
+      },
+      {
+        id: "diff-clean",
+        title: "Clean worktree",
+        note: "status bar right: committed clean",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel diffSummary={diffSummaryClean} />,
+      },
+      {
+        id: "diff-dirty",
+        title: "Dirty worktree",
+        note: "+ / − counts",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel diffSummary={diffSummaryDirty} />,
+      },
+      {
+        id: "diff-untracked",
+        title: "Untracked files",
+        note: "leftover untracked after a run",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel diffSummary={diffSummaryUntracked} />,
+      },
+      {
+        id: "diff-mixed",
+        title: "Diff and untracked",
+        note: "the glanceable leftover state",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel diffSummary={diffSummaryMixed} />,
       },
       {
         id: "files",

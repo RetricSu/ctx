@@ -8,6 +8,7 @@ import test from "node:test";
 import {
   inspectProjectFileTree,
   inspectProjectWorktrees,
+  inspectWorktreeDiffSummary,
   parseStatusZ,
   parseWorktreePorcelain,
   removeInspectedWorktree,
@@ -111,6 +112,30 @@ test("refuses to remove an active task worktree", async () => {
     }),
     /in use/i,
   );
+});
+
+test("diff summary counts tracked edits separately from untracked files", async () => {
+  const repo = makeRepo();
+  mkdirSync(path.join(repo, "src"), { recursive: true });
+  writeFileSync(path.join(repo, "src", "app.ts"), "export const n = 1;\n");
+  git(repo, "add", "src/app.ts");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "app");
+  writeFileSync(path.join(repo, "README.md"), "# repo\nchanged\n");
+  writeFileSync(path.join(repo, "src", "new.ts"), "export const x = 2;\n");
+  const summary = await inspectWorktreeDiffSummary({ repoId: "repo_test", cwd: repo });
+  assert.equal(summary.changed, 1);
+  assert.equal(summary.untracked, 1);
+  assert.ok(summary.additions > 0);
+  assert.equal(summary.deletions, 0);
+});
+
+test("diff summary is clean when the worktree matches HEAD", async () => {
+  const repo = makeRepo();
+  const summary = await inspectWorktreeDiffSummary({ repoId: "repo_test", cwd: repo });
+  assert.equal(summary.changed, 0);
+  assert.equal(summary.untracked, 0);
+  assert.equal(summary.additions, 0);
+  assert.equal(summary.deletions, 0);
 });
 
 test("file tree reports nested files and diff counts", async () => {

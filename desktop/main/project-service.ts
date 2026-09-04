@@ -40,6 +40,7 @@ import {
   type SourceInventoryItem,
   type ProjectFileTree,
   type ProjectWorktreeSnapshot,
+  type WorktreeDiffSummary,
   type TaskBriefing,
   type TaskConversationOutboxMessage,
   type TaskConversationState,
@@ -70,6 +71,7 @@ import {
   bulkRemovableWorktrees,
   inspectProjectFileTree,
   inspectProjectWorktrees,
+  inspectWorktreeDiffSummary,
   removeInspectedWorktree,
 } from "./workspace-view.js";
 
@@ -1349,6 +1351,14 @@ export class ProjectService {
       repoId,
       cwd: workspace.cwd,
       rootName: workspace.name,
+    });
+  }
+
+  async listWorktreeDiffSummary(repoId: string, taskId: string | null): Promise<WorktreeDiffSummary> {
+    const workspace = await this.resolveWorkspacePath(repoId, taskId);
+    return inspectWorktreeDiffSummary({
+      repoId,
+      cwd: workspace.cwd,
     });
   }
 
