@@ -112,8 +112,8 @@ function taskTitleInstructions(task: TaskRecord, lane?: AgentRunLane): string[] 
     "",
     "Task title:",
     taskTitleNeedsRename(task)
-      ? "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Use a short title (max 80 chars) that names the work, not a paste of the first message."
-      : "The current title is this task's identity. Do not rename it based on this turn's follow-up.",
+      ? "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Use a short title (max 80 chars) that names the work, not a paste of the first message. Later turns may rename again only if the overall work has shifted; name the whole conversation, not just the latest follow-up."
+      : "The current title is already a short name for this task. You may call rename_task if the overall work has genuinely shifted across turns. Name the whole conversation — original request plus later turns — not just this follow-up.",
   ];
 }
 

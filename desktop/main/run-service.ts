@@ -16,7 +16,7 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatSquadList, formatTaskList, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, taskTitleNeedsRename, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
+import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatSquadList, formatTaskList, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -2261,9 +2261,8 @@ ${message}`;
       purpose: active.purpose,
       mode: active.purpose === "review" ? "review" : active.purpose === "test" ? "test" : "implementation",
     };
-    const task = await this.projectService.getTask(active.taskId);
     const tools = selectTools([
-      ...(taskTitleNeedsRename(task) ? [renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title))] : []),
+      renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
@@ -2291,10 +2290,6 @@ ${message}`;
 
   private async renameActiveTask(active: ActiveRun, title: string): Promise<string> {
     if (!this.isCurrentActive(active)) throw new Error("Task is no longer active.");
-    const current = await this.projectService.getTask(active.taskId);
-    if (!taskTitleNeedsRename(current)) {
-      throw new Error("Task already has a name. Do not rename it based on this turn.");
-    }
     const updated = await this.projectService.setTaskTitle(active.taskId, title);
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "task-renamed", title: updated.title });
     return `Renamed to ${updated.title}`;
