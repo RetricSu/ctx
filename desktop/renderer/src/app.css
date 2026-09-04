@@ -7231,15 +7231,17 @@ button.composer-diff {
   cursor: pointer;
 }
 
-.floor-brick:hover,
+.floor-brick:hover {
+  box-shadow: inset 0 0 0 1px rgba(32, 33, 36, 0.12);
+}
+
 .floor-brick:focus-visible {
-  outline: 1px solid var(--text-primary);
-  outline-offset: 1px;
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .floor-brick.is-current {
-  outline: 2px solid var(--text-primary);
-  outline-offset: 1px;
+  box-shadow: inset 0 0 0 1px rgba(32, 33, 36, 0.16);
 }
 
 .floor-band-delivery { --floor-ink: #d46a24; }
