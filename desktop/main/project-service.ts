@@ -452,7 +452,7 @@ export class ProjectService {
       id: taskId,
       repoId: preflight.repoId,
       title,
-      initialMessage: input.initialMessage?.trim() || title,
+      initialMessage: title,
       checkCommand: input.checkCommand?.trim() ?? "",
       runtimeTarget: input.runtimeTarget ?? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget(),
       runtimeSelection: input.runtimeTarget

@@ -37,7 +37,7 @@
 ## Agent 建任务
 
 ```text
-create_task({ title, prompt?, ownerAgentId?, runtimeTarget? })
+create_task({ title, accessMode?, ownerType?, ownerId?, placement?, runtimeTarget? })
 ```
 
-当前仓库、隔离 worktree、只创建不启动。没有用户 Composer 时：省略 Runtime = 用那个 Agent 的默认；传入 = 这一次覆盖。省略 ownerAgentId = 当前 Agent。
+字段对齐人类 New Task Composer。当前仓库；只创建不启动。省略 Runtime = 用 owner 的默认；传入 = 这一次覆盖（squad 不能覆盖）。省略 owner = 当前 Agent。placement 默认 isolated，accessMode 默认 ask。

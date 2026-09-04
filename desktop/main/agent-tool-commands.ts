@@ -2,10 +2,12 @@ import type {
   AgentEditableFields,
   AgentRole,
   AgentWorkspaceMode,
+  RosterOwner,
   RuntimeId,
   RuntimeTarget,
   SquadEditableFields,
   TaskAccessMode,
+  TaskPlacement,
 } from "../shared/ipc.js";
 import type { ToolContext, ToolDefinition } from "./agent-tools.js";
 
@@ -25,7 +27,7 @@ export const ASSIGN_SQUAD_MEMBER_NAME = "assign_squad_member";
 export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this.";
 
 export const CREATE_TASK_NAME = "create_task";
-export const CREATE_TASK_DESCRIPTION = "Create a new ctx task in the current repo. Same as the human New Task composer: isolated worktree, optional owner and runtime. Adds it to the sidebar; does not start a run or change this task.";
+export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; does not start a run or change this task.";
 
 export interface AssignSquadMemberInput {
   agentId: string;
@@ -35,14 +37,17 @@ export interface AssignSquadMemberInput {
 
 export interface CreateTaskToolInput {
   title: string;
-  prompt: string | null;
-  ownerAgentId: string | null;
+  accessMode: TaskAccessMode;
+  owner: RosterOwner | null;
+  placement: TaskPlacement;
   runtimeTarget: RuntimeTarget | null;
 }
 
 const AGENT_ROLES: AgentRole[] = ["generalist", "builder", "reviewer", "qa", "custom"];
 const WORKSPACE_MODES: AgentWorkspaceMode[] = ["read_only", "read_write"];
 const ACCESS_CEILINGS: TaskAccessMode[] = ["ask", "auto", "full"];
+const OWNER_TYPES: RosterOwner["type"][] = ["agent", "squad"];
+const PLACEMENTS: TaskPlacement[] = ["isolated", "primary"];
 const AGENT_ICONS = ["sparkles", "hammer", "search", "check"];
 const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
 
@@ -55,7 +60,7 @@ const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
- * - CreateTask — current repo, isolated worktree, create only; does not start a run
+ * - CreateTask — same fields as human New Task; current repo; create only
  */
 export function renameTaskTool(
   execute: (title: string, context: ToolContext) => Promise<string>,
@@ -364,10 +369,12 @@ export function createTaskTool(
       type: "object",
       additionalProperties: false,
       properties: {
-        title: { type: "string", description: "Task title, max 80 chars." },
-        prompt: { type: "string", description: "Optional first user message. If omitted, title is used." },
-        ownerAgentId: { type: "string", description: "Owner Agent id. Omit to keep the current Agent." },
-        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, or dsh. Omit to use the owner's default." },
+        title: { type: "string", description: "First user message, same as the composer." },
+        accessMode: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full. Defaults to ask." },
+        ownerType: { type: "string", enum: OWNER_TYPES, description: "agent or squad. Defaults to agent." },
+        ownerId: { type: "string", description: "Owner Agent or Squad id. Omit to keep the current Agent." },
+        placement: { type: "string", enum: PLACEMENTS, description: "isolated or primary. Defaults to isolated." },
+        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, or dsh. Omit to use the owner's default. Squad owners cannot override." },
         profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
         providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode and Pi models." },
         modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
@@ -385,9 +392,9 @@ export function createTaskTool(
     execute: (input, context) => execute(input as CreateTaskToolInput, context),
     pi: {
       label: "Create task",
-      promptSnippet: "Create a sibling task in the current repo",
+      promptSnippet: "Create a task with the human New Task composer fields",
       promptGuidelines: [
-        "Use create_task to add a sibling task in this project. Keep the title under 80 characters and name the work. Put the first user message in prompt. Omit ownerAgentId to keep the current Agent. Omit runtime fields to use that owner's default. It does not start a run or switch the current task.",
+        "Use create_task to add a task in this project, same as the human New Task composer. title is the first user message. ownerType is agent or squad; omit ownerId to keep the current Agent. accessMode is ask, auto, or full. placement is isolated or primary. Omit runtime fields to use the owner's default. Squad owners cannot set a runtime override. It does not start a run or switch the current task.",
       ],
     },
   };
@@ -398,25 +405,21 @@ export function parseCreateTaskInput(input: unknown): CreateTaskToolInput {
     ? input as Record<string, unknown>
     : {};
   if (typeof record.title !== "string") throw new Error("title required");
-  const title = record.title.trim().replace(/\s+/g, " ").slice(0, 80);
+  const title = record.title.trim();
   if (!title) throw new Error("title required");
-  if (record.prompt !== undefined && record.prompt !== null && typeof record.prompt !== "string") {
-    throw new Error("prompt must be text");
-  }
-  const prompt = typeof record.prompt === "string" && record.prompt.trim()
-    ? record.prompt.trim().slice(0, 20_000)
-    : null;
-  if (record.ownerAgentId !== undefined && record.ownerAgentId !== null && typeof record.ownerAgentId !== "string") {
-    throw new Error("ownerAgentId must be text");
-  }
-  const ownerAgentId = typeof record.ownerAgentId === "string" && record.ownerAgentId.trim()
-    ? record.ownerAgentId.trim()
-    : null;
+  const accessMode = optionalEnum(record.accessMode, ACCESS_CEILINGS, "accessMode") ?? "ask";
+  const ownerType = optionalEnum(record.ownerType, OWNER_TYPES, "ownerType") ?? "agent";
+  const ownerId = optionalNullableText(record.ownerId, "ownerId");
+  if (ownerType === "squad" && !ownerId) throw new Error("ownerId required for a squad owner");
+  const placement = optionalEnum(record.placement, PLACEMENTS, "placement") ?? "isolated";
+  const runtimeTarget = parseRuntimeDefaults(record);
+  if (ownerType === "squad" && runtimeTarget) throw new Error("Squad owners cannot override runtime");
   return {
     title,
-    prompt,
-    ownerAgentId,
-    runtimeTarget: parseRuntimeDefaults(record),
+    accessMode,
+    owner: ownerId ? { type: ownerType, id: ownerId } : null,
+    placement,
+    runtimeTarget,
   };
 }
 
@@ -451,4 +454,12 @@ function optionalNullableText(value: unknown, label: string): string | null {
   if (typeof value !== "string") throw new Error(`${label} must be text`);
   const trimmed = value.trim();
   return trimmed ? trimmed : null;
+}
+
+function optionalEnum<T extends string>(value: unknown, allowed: readonly T[], label: string): T | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || !allowed.includes(value as T)) {
+    throw new Error(`${label} must be ${allowed.join(", ")}`);
+  }
+  return value as T;
 }

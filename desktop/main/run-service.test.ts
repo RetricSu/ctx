@@ -463,8 +463,10 @@ test("TaskRunService create_task adds an isolated sibling without starting it", 
 
   const text = await toolSession.invoke("create_task", {
     title: "  Fix filter stickiness  ",
-    prompt: "Make the project filter persist across reloads.",
-    ownerAgentId: "agent_reviewer",
+    accessMode: "full",
+    ownerType: "agent",
+    ownerId: "agent_reviewer",
+    placement: "isolated",
     runtimeId: "opencode",
     providerId: "openai",
     modelId: "gpt-5",
@@ -477,8 +479,10 @@ test("TaskRunService create_task adds an isolated sibling without starting it", 
   assert.equal(created.repoId, task.repoId);
   assert.equal(created.placement, "isolated");
   assert.equal(created.status, "ready_to_run");
+  assert.equal(created.accessMode, "full");
   assert.equal(created.ownerAgentId, "agent_reviewer");
-  assert.equal(created.initialMessage, "Make the project filter persist across reloads.");
+  assert.deepEqual(created.owner, { type: "agent", id: "agent_reviewer" });
+  assert.equal(created.initialMessage, "Fix filter stickiness");
   assert.notEqual(created.worktreePath, task.worktreePath);
   assert.deepEqual(created.runtimeTarget, {
     runtimeId: "opencode",
@@ -493,11 +497,43 @@ test("TaskRunService create_task adds an isolated sibling without starting it", 
   assert.match(inherited, /Created task Follow-up polish \(task_/);
   const sibling = (await projectService.listTasks()).find((item) => item.title === "Follow-up polish");
   assert.ok(sibling);
+  assert.equal(sibling.accessMode, "ask");
+  assert.equal(sibling.placement, "isolated");
   assert.equal(sibling.ownerAgentId, "agent_generalist");
+  assert.deepEqual(sibling.owner, { type: "agent", id: "agent_generalist" });
   assert.equal(sibling.initialMessage, "Follow-up polish");
   assert.equal(fake.starts.length, 1);
 
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const squadOwned = await toolSession.invoke("create_task", {
+    title: "Squad review",
+    ownerType: "squad",
+    ownerId: squad.id,
+  });
+  assert.match(squadOwned, /Created task Squad review \(task_/);
+  const squadTask = (await projectService.listTasks()).find((item) => item.title === "Squad review");
+  assert.ok(squadTask);
+  assert.equal(squadTask.ownerAgentId, "agent_generalist");
+  assert.deepEqual(squadTask.owner, { type: "squad", id: squad.id });
+  assert.equal(fake.starts.length, 1);
+
   await assert.rejects(toolSession.invoke("create_task", {}), /title required/);
+  await assert.rejects(toolSession.invoke("create_task", {
+    title: "Nope",
+    ownerType: "squad",
+    ownerId: squad.id,
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /Squad owners cannot override runtime/);
 
   await runService.stopTask(task.id).catch(() => undefined);
 });

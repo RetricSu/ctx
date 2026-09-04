@@ -2281,13 +2281,15 @@ ${message}`;
   private async executeCreateTask(context: ToolContext, input: CreateTaskToolInput): Promise<string> {
     const active = this.activeForTool(context);
     const source = await this.projectService.getTask(context.taskId);
+    const owner = input.owner ?? { type: "agent" as const, id: context.agentId };
     const created = await this.projectService.createTask({
       repoId: source.repoId,
       title: input.title,
-      ...(input.prompt ? { initialMessage: input.prompt } : {}),
-      ...(input.runtimeTarget ? { runtimeTarget: input.runtimeTarget } : {}),
-      ownerAgentId: input.ownerAgentId ?? context.agentId,
-      placement: "isolated",
+      accessMode: input.accessMode,
+      ...(input.runtimeTarget && owner.type !== "squad" ? { runtimeTarget: input.runtimeTarget } : {}),
+      owner,
+      ...(owner.type === "agent" ? { ownerAgentId: owner.id } : {}),
+      placement: input.placement,
     });
     await this.recordAndEmit(active, {
       taskId: active.taskId,
@@ -2295,7 +2297,7 @@ ${message}`;
       status: "running",
       message: `Created task ${created.title}.`,
     });
-    return `Created task ${created.title} (${created.id}). Isolated worktree in this repo; ready to run. Does not start a run or change this task.`;
+    return `Created task ${created.title} (${created.id}). Ready to run. Does not start a run or change this task.`;
   }
 
   private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {

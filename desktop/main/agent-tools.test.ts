@@ -244,17 +244,20 @@ test("parseCreateSquadInput requires name, leader, and members", () => {
   }), /memberAgentIds must be Agent ids/);
 });
 
-test("parseCreateTaskInput requires a title and flattens runtime fields", () => {
+test("parseCreateTaskInput matches the human New Task composer fields", () => {
   assert.deepEqual(parseCreateTaskInput({ title: "  Fix sidebar  " }), {
     title: "Fix sidebar",
-    prompt: null,
-    ownerAgentId: null,
+    accessMode: "ask",
+    owner: null,
+    placement: "isolated",
     runtimeTarget: null,
   });
   assert.deepEqual(parseCreateTaskInput({
     title: "Fix sidebar",
-    prompt: "  Make the filter stick.  ",
-    ownerAgentId: " agent_reviewer ",
+    accessMode: "full",
+    ownerType: "agent",
+    ownerId: " agent_reviewer ",
+    placement: "primary",
     runtimeId: "pi",
     profileId: "work",
     providerId: "xai",
@@ -262,8 +265,9 @@ test("parseCreateTaskInput requires a title and flattens runtime fields", () => 
     reasoningEffort: "xhigh",
   }), {
     title: "Fix sidebar",
-    prompt: "Make the filter stick.",
-    ownerAgentId: "agent_reviewer",
+    accessMode: "full",
+    owner: { type: "agent", id: "agent_reviewer" },
+    placement: "primary",
     runtimeTarget: {
       runtimeId: "pi",
       profileId: "work",
@@ -271,10 +275,23 @@ test("parseCreateTaskInput requires a title and flattens runtime fields", () => 
       reasoningEffort: "xhigh",
     },
   });
-  assert.equal(parseCreateTaskInput({ title: `${"a".repeat(90)}` }).title.length, 80);
+  assert.deepEqual(parseCreateTaskInput({
+    title: "Review the diff",
+    ownerType: "squad",
+    ownerId: "squad_delivery",
+  }).owner, { type: "squad", id: "squad_delivery" });
   assert.throws(() => parseCreateTaskInput({}), /title required/);
   assert.throws(() => parseCreateTaskInput({ title: "   " }), /title required/);
-  assert.throws(() => parseCreateTaskInput({ title: "Fix", prompt: 3 }), /prompt must be text/);
+  assert.throws(() => parseCreateTaskInput({ title: "Fix", accessMode: "maybe" }), /accessMode must be ask, auto, full/);
+  assert.throws(() => parseCreateTaskInput({ title: "Fix", ownerType: "squad" }), /ownerId required for a squad owner/);
+  assert.throws(() => parseCreateTaskInput({
+    title: "Fix",
+    ownerType: "squad",
+    ownerId: "squad_delivery",
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /Squad owners cannot override runtime/);
   assert.throws(() => parseCreateTaskInput({
     title: "Fix",
     runtimeId: "pi",

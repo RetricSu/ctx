@@ -689,8 +689,6 @@ export function taskOccupiesPrimaryCheckout(task: {
 export interface CreateTaskInput {
   repoId: string;
   title: string;
-  /** Immutable first user message. Defaults to title. */
-  initialMessage?: string;
   checkCommand?: string;
   runtimeTarget?: RuntimeTarget;
   accessMode?: TaskAccessMode;
