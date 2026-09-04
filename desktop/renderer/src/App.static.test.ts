@@ -1019,6 +1019,24 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(filePreviewSource, /Changes/);
   assert.match(terminalSource, /api\.startProjectTerminal/);
   assert.match(terminalSource, /api\.writeProjectTerminal/);
+  assert.match(terminalSource, /api\.resizeProjectTerminal/);
+  assert.match(terminalSource, /@xterm\/xterm/);
+  assert.match(terminalSource, /FitAddon/);
+  assert.match(terminalSource, /Restart terminal/);
+  assert.match(terminalSource, /MAX_WRITE_CHARS/);
+  assert.match(terminalSource, /Press Enter to restart/);
+  assert.match(terminalSource, /navigator\.clipboard/);
+  assert.match(terminalSource, /attachCustomKeyEventHandler/);
+  assert.match(terminalSource, /pointercancel/);
+  assert.match(terminalSource, /if \(identityChanged \|\| exitedRef\.current\)/);
+  assert.doesNotMatch(terminalSource, /terminal-input-row/);
+  assert.doesNotMatch(terminalSource, /addon-web-links/);
+  assert.doesNotMatch(terminalSource, /Split|split-pane|new tab/i);
+  assert.match(appSource, /Backquote/);
+  assert.match(fixturesSource, /id: "terminal"/);
+  assert.match(fixturesSource, /<ProjectTerminal/);
+  assert.match(appStyles, /\.terminal-resize/);
+  assert.match(appStyles, /\.terminal-xterm/);
   const toolOrder = [
     appSource.indexOf('aria-label="Floor"'),
     appSource.indexOf("<AgentControlPanel"),

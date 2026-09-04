@@ -2240,11 +2240,21 @@ export function App(): ReactElement {
         event.preventDefault();
         startInboxTask();
       }
+      if (
+        event.ctrlKey
+        && !event.metaKey
+        && !event.altKey
+        && !event.shiftKey
+        && (event.code === "Backquote" || event.key === "`")
+      ) {
+        event.preventDefault();
+        if (activeRepoId) setTerminalOpen((open) => !open);
+      }
       if (event.key === "Escape") setPaletteOpen(false);
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [startInboxTask]);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [activeRepoId, startInboxTask]);
 
   const commands = useMemo<CommandItem[]>(() => [
     {
@@ -2494,7 +2504,7 @@ export function App(): ReactElement {
                   type="button"
                   aria-pressed={terminalOpen}
                   aria-label="Terminal"
-                  title="Terminal"
+                  title="Terminal (Control+`)"
                   onClick={() => setTerminalOpen((open) => !open)}
                 >
                   <PanelBottom size={16} />

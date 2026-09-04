@@ -368,6 +368,19 @@ body {
   height: 640px;
 }
 
+.fixture-frame-terminal {
+  width: 720px;
+  height: 420px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface-main);
+}
+
+.fixture-frame-terminal .workspace-main {
+  height: 100%;
+}
+
 html.is-shot,
 html.is-shot body,
 html.is-shot #root {

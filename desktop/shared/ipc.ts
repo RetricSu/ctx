@@ -116,6 +116,7 @@ export const DESKTOP_IPC = {
   previewProjectFile: "ctx-desktop:workspace:preview-file",
   startProjectTerminal: "ctx-desktop:workspace:start-terminal",
   writeProjectTerminal: "ctx-desktop:workspace:write-terminal",
+  resizeProjectTerminal: "ctx-desktop:workspace:resize-terminal",
   stopProjectTerminal: "ctx-desktop:workspace:stop-terminal",
   terminalEvent: "ctx-desktop:workspace:terminal-event",
 } as const;
@@ -390,6 +391,7 @@ export interface DesktopApi {
   previewProjectFile(input: PreviewProjectFileInput): Promise<ProjectFilePreview>;
   startProjectTerminal(input: StartProjectTerminalInput): Promise<ProjectTerminalSession>;
   writeProjectTerminal(input: WriteProjectTerminalInput): Promise<void>;
+  resizeProjectTerminal(input: ResizeProjectTerminalInput): Promise<void>;
   stopProjectTerminal(sessionId: string): Promise<void>;
   onTerminalEvent(listener: (event: ProjectTerminalEvent) => void): () => void;
 }
@@ -1513,6 +1515,8 @@ export interface ProjectFilePreview {
 export interface StartProjectTerminalInput {
   repoId: string;
   taskId?: string | null;
+  cols?: number;
+  rows?: number;
 }
 
 export interface ProjectTerminalSession {
@@ -1524,6 +1528,12 @@ export interface ProjectTerminalSession {
 export interface WriteProjectTerminalInput {
   sessionId: string;
   data: string;
+}
+
+export interface ResizeProjectTerminalInput {
+  sessionId: string;
+  cols: number;
+  rows: number;
 }
 
 export type ProjectTerminalEvent =
