@@ -15,6 +15,7 @@ import {
 } from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import { isAcceptanceCheckIssue } from "../delivery-check.js";
 import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { UsagePanel } from "./UsagePanel.js";
@@ -69,12 +70,14 @@ interface ReminderItem {
   action(): void;
 }
 
-function waitingTaskLabel(status: TaskRecord["status"]): string {
-  if (status === "needs_permission") return "Waiting for permission";
-  if (status === "needs_input") return "Waiting for an answer";
-  if (status === "delivery_review") return "Ready for delivery review";
-  if (status === "needs_attention") return "Needs attention";
-  return status;
+function waitingTaskLabel(task: TaskRecord): string {
+  if (task.status === "needs_permission") return "Waiting for permission";
+  if (task.status === "needs_input") return "Waiting for an answer";
+  if (task.status === "delivery_review") {
+    return isAcceptanceCheckIssue(task.issue) ? "Acceptance check failed" : "Ready for delivery review";
+  }
+  if (task.status === "needs_attention") return "Needs attention";
+  return task.status;
 }
 
 function taskHandoffLabel(task: TaskRecord): string | null {
@@ -115,7 +118,7 @@ function buildReminders(props: SidebarProps): ReminderItem[] {
     reminders.push({
       id: `task:${task.id}`,
       title: task.title,
-      detail: [waitingTaskLabel(task.status), project?.name, task.issue].filter(Boolean).join(" · "),
+      detail: [waitingTaskLabel(task), project?.name, task.issue].filter(Boolean).join(" · "),
       action: () => props.onSelectTask(task),
     });
   }

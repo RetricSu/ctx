@@ -5893,6 +5893,74 @@ button.home-warning:hover {
   font-size: 12px;
 }
 
+.toast-acceptance {
+  top: 54px;
+  width: min(calc(100% - 40px), 440px);
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 10px 12px 14px;
+}
+
+.toast-acceptance-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.toast-acceptance-icon {
+  margin-top: 1px;
+  color: var(--danger);
+}
+
+.toast-acceptance-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.toast-acceptance-copy strong {
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.toast-acceptance-copy span {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toast-acceptance-copy small {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.toast-acceptance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-left: 25px;
+}
+
+.toast-acceptance-actions .button-primary,
+.toast-acceptance-actions .button-secondary {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
 .command-dialog {
   width: min(calc(100vw - 40px), 520px);
   border: 0;

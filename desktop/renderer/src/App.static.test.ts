@@ -13,6 +13,8 @@ const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sideba
 const acceptanceCheckSource = readFileSync(path.join(rendererRoot, "components", "AcceptanceCheckDialog.tsx"), "utf8");
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
 const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
+const acceptanceFailureToastSource = readFileSync(path.join(rendererRoot, "components", "AcceptanceFailureToast.tsx"), "utf8");
+const deliveryCheckSource = readFileSync(path.join(rendererRoot, "delivery-check.ts"), "utf8");
 const sideChatDrawerSource = readFileSync(path.join(rendererRoot, "components", "SideChatDrawer.tsx"), "utf8");
 const sideChatStateSource = readFileSync(path.join(rendererRoot, "side-chat-state.ts"), "utf8");
 const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
@@ -406,7 +408,7 @@ test("new tasks can start while another Agent Run is still active", () => {
 test("delivery acceptance keeps other task composers and controls available", () => {
   assert.match(appSource, /const \[taskBusyActions, setTaskBusyActions\]/);
   assert.match(appSource, /const selectedTaskBusyAction = taskBusyAction\(taskBusyActions, selectedTask\?\.id \?\? null\)/);
-  assert.match(appSource, /const taskId = selectedTask\.id;\s*beginTaskAction\(taskId, "finish-task"\)/);
+  assert.match(appSource, /const taskId = selectedTask\.id;\s*const taskTitle = selectedTask\.title;\s*beginTaskAction\(taskId, "finish-task"\)/);
   assert.match(appSource, /busy=\{selectedTaskBusy\}/);
   assert.match(appSource, /liveDeliveryChecks\[selectedTask\.id\]/);
   assert.match(appSource, /\[event\.taskId\]: \{ taskId: event\.taskId, command: event\.command/);
@@ -426,6 +428,24 @@ test("switching back to an accepting task keeps its in-progress state visible", 
   assert.match(workflowRailSource, /CI acceptance/);
   assert.match(appStyles, /\.delivery-check-elapsed/);
   assert.match(appStyles, /\.delivery-check-progress/);
+});
+
+test("acceptance failure on another task names the task and offers open or send-to-agent actions", () => {
+  assert.match(appSource, /const \[acceptanceFailure, setAcceptanceFailure\]/);
+  assert.match(appSource, /selectedTaskIdRef\.current === taskId/);
+  assert.match(appSource, /setAcceptanceFailure\(acceptanceFailureNotice\(/);
+  assert.match(appSource, /openAgentPanelAfterSelectRef\.current = task\.id/);
+  assert.match(appSource, /sendDeliveryFeedback\(failed\.taskId, failed\.feedback, failed\.taskTitle\)/);
+  assert.match(appSource, /onSendDeliveryFeedback=\{\(message\) => void sendDeliveryFeedback\(selectedTask\.id, message\)\}/);
+  assert.match(appSource, /<AcceptanceFailureToast/);
+  assert.match(acceptanceFailureToastSource, /Open task/);
+  assert.match(acceptanceFailureToastSource, /Send to Agent/);
+  assert.match(acceptanceFailureToastSource, /props\.notice\.taskTitle/);
+  assert.match(deliveryCheckSource, /Acceptance check failed/);
+  assert.match(sidebarSource, /Acceptance check failed/);
+  assert.match(appStyles, /\.toast-acceptance \{/);
+  assert.match(workflowRailSource, /deliveryCheckFeedback/);
+  assert.doesNotMatch(workflowRailSource, /function deliveryCheckFeedback/);
 });
 
 test("sidebar keeps the full task title available when the preview is truncated", () => {

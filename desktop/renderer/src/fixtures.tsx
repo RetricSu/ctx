@@ -22,6 +22,7 @@ import type {
   TaskRunEvent,
   TaskStatus,
 } from "../../shared/ipc.js";
+import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { QueuedFollowupPreview } from "./components/Composer.js";
@@ -759,7 +760,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
-  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast";
   render(): ReactElement;
 }
 
@@ -838,6 +839,77 @@ const catalog: FixtureSection[] = [
         ),
       },
       { id: "check-failed-narrow", title: "Check failed · narrow", note: "340px", width: 340, render: () => <DeliveryPanel status="delivery_review" review={failedReview} /> },
+    ],
+  },
+  {
+    id: "acceptance-toast",
+    title: "Acceptance failure toast",
+    component: "AcceptanceFailureToast",
+    files: ["AcceptanceFailureToast.tsx"],
+    fixtures: [
+      {
+        id: "check-failed",
+        title: "Check failed",
+        note: "other task",
+        frame: "toast",
+        render: () => (
+          <AcceptanceFailureToast
+            notice={{
+              taskId: "task-fixture",
+              taskTitle: "Improve acceptance-fail notifications with task + actions",
+              headline: "Acceptance check failed",
+              detail: "Check command exited 1.",
+              feedback: "The delivery acceptance check failed.",
+            }}
+            busy={false}
+            onOpen={noop}
+            onSend={noop}
+            onDismiss={noop}
+          />
+        ),
+      },
+      {
+        id: "blocker",
+        title: "Delivery blocked",
+        note: "fingerprint",
+        frame: "toast",
+        render: () => (
+          <AcceptanceFailureToast
+            notice={{
+              taskId: "task-fixture",
+              taskTitle: "Ship context review",
+              headline: "Delivery wasn't accepted",
+              detail: "Worktree changed after the last delivery review. Run delivery review again.",
+              feedback: "Delivery could not be accepted.",
+            }}
+            busy={false}
+            onOpen={noop}
+            onSend={noop}
+            onDismiss={noop}
+          />
+        ),
+      },
+      {
+        id: "sending",
+        title: "Sending",
+        note: "Send to Agent in flight",
+        frame: "toast",
+        render: () => (
+          <AcceptanceFailureToast
+            notice={{
+              taskId: "task-fixture",
+              taskTitle: "Improve acceptance-fail notifications with task + actions",
+              headline: "Acceptance check failed",
+              detail: "Check command exited 1.",
+              feedback: "The delivery acceptance check failed.",
+            }}
+            busy
+            onOpen={noop}
+            onSend={noop}
+            onDismiss={noop}
+          />
+        ),
+      },
     ],
   },
   {
