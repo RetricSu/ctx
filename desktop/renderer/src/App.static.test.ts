@@ -657,6 +657,15 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   assert.doesNotMatch(generalistBlock, /outputContract: ""/);
   assert.match(fixturesSource, /id: "long-roster"/);
   assert.match(fixturesSource, /agents=\{composerRosterAgents\}/);
+  assert.match(fixturesSource, /id: "squad-editor"/);
+  assert.match(agentManagerSource, /availableSquadAgents/);
+  assert.match(agentManagerSource, /aria-label="Add agent"/);
+  assert.match(agentManagerSource, /squad-member-chips/);
+  assert.match(agentManagerSource, /squad-member-chip/);
+  assert.doesNotMatch(agentManagerSource, /type="checkbox"/);
+  assert.doesNotMatch(agentManagerSource, /squad-member-option|squad-member-list|squad-member-row/);
+  assert.doesNotMatch(agentManagerSource, /Pick at least two active Agents/);
+  assert.match(appStyles, /\.squad-member-chips \{[^}]*flex-wrap: wrap;/);
   const managerCssSearch = managerCss.slice(managerCss.indexOf(".agent-roster-search"));
   assert.match(managerCssSearch, /\.agent-roster-search input \{[^}]*border: 0;/);
   assert.match(managerCssSearch, /\.agent-roster-search input \{[^}]*background: transparent;/);
