@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
-import { Archive, Check, Plus, Trash2, X } from "lucide-react";
+import { Archive, Check, Plus, Search, Trash2, X } from "lucide-react";
 import type {
   AgentContinuityEntry,
   AgentDefinition,
@@ -66,16 +66,19 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
   const [squadDraft, setSquadDraft] = useState<SquadEditableFields>(EMPTY_SQUAD);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [continuity, setContinuity] = useState<AgentContinuityEntry[]>([]);
   const squads = props.squads ?? [];
   const selected = selectedKind === "agent" ? props.agents.find((agent) => agent.id === selectedId) ?? null : null;
   const selectedSquad = selectedKind === "squad" ? squads.find((squad) => squad.id === selectedId) ?? null : null;
   const defaultOwner = props.defaultOwner ?? (props.defaultAgentId ? { type: "agent" as const, id: props.defaultAgentId } : null);
-  const rosterAgents = sortArchivedLast(props.agents);
-  const rosterSquads = sortArchivedLast(squads);
-  const showSquads = Boolean(props.onCreateSquad) || rosterSquads.length > 0;
+  const rosterAgents = sortArchivedLast(props.agents).filter((agent) => matchesRosterQuery(query, agent.name, agent.role, agent.description));
+  const rosterSquads = sortArchivedLast(squads).filter((squad) => matchesRosterQuery(query, squad.name, squad.description));
+  const showSquads = Boolean(props.onCreateSquad) || squads.length > 0;
   const creatingAgent = selectedKind === "agent" && selectedId === null;
   const creatingSquad = selectedKind === "squad" && selectedId === null;
+  const filtering = query.trim().length > 0;
+  const noMatches = filtering && rosterAgents.length === 0 && (!showSquads || rosterSquads.length === 0);
 
   useEffect(() => {
     if (!props.open) return;
@@ -85,6 +88,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
     setDraft(next ? editable(next) : EMPTY_AGENT);
     setSquadDraft(EMPTY_SQUAD);
     setIssue(null);
+    setQuery("");
   }, [props.open]);
 
   useEffect(() => {
@@ -139,12 +143,17 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
         </header>
         <div className="agent-manager-body">
           <aside className="agent-roster-list">
+            <label className="agent-roster-search">
+              <Search size={15} />
+              <input type="search" value={query} placeholder="Search" aria-label="Search" onChange={(event) => setQuery(event.target.value)} />
+            </label>
+            <div className="agent-roster-groups">
             <section className="agent-roster-section">
               <header className="agent-roster-heading">
                 <span>Agents</span>
                 <button className={`icon-button compact${creatingAgent ? " is-selected" : ""}`} type="button" aria-label="New Agent" onClick={() => choose(null)}><Plus size={14} /></button>
               </header>
-              {rosterAgents.length === 0 ? <p className="agent-roster-empty">No agents yet</p> : null}
+              {!filtering && rosterAgents.length === 0 ? <p className="agent-roster-empty">No agents yet</p> : null}
               {rosterAgents.map((agent) => (
                 <RosterItem
                   key={agent.id}
@@ -176,6 +185,8 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
                 ))}
               </section>
             ) : null}
+            {noMatches ? <p className="agent-roster-empty">No matches</p> : null}
+            </div>
           </aside>
 
           <form className="agent-editor" onSubmit={(event) => {
@@ -372,6 +383,12 @@ function fallbackRuntimeTarget(inventory: RuntimeInventory | null): RuntimeTarge
 
 function sortArchivedLast<T extends { status: string }>(items: T[]): T[] {
   return [...items.filter((item) => item.status !== "archived"), ...items.filter((item) => item.status === "archived")];
+}
+
+function matchesRosterQuery(query: string, ...fields: string[]): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return fields.some((field) => field.toLowerCase().includes(needle));
 }
 
 function formatRole(role: string): string {

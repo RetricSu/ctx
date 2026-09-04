@@ -1550,6 +1550,14 @@ const catalog: FixtureSection[] = [
         frame: "agent-manager",
         render: () => <AgentManagerPanel agents={[]} />,
       },
+      {
+        id: "long-roster",
+        title: "Long roster",
+        note: "quiet type-to-filter over a longer team",
+        width: 900,
+        frame: "agent-manager",
+        render: () => <AgentManagerPanel agents={composerRosterAgents} squads={[deliverySquad]} />,
+      },
     ],
   },
 ];

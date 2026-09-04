@@ -6069,7 +6069,10 @@ button.composer-diff {
 .agent-manager > header small { color: var(--text-muted); font-size: 10px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
 .agent-manager > header h2 { margin: 1px 0 0; font-size: 16px; font-weight: 600; }
 .agent-manager-body { display: grid; min-height: 0; flex: 1; grid-template-columns: 220px minmax(0,1fr); }
-.agent-roster-list { min-height: 0; overflow: auto; border-right: 1px solid var(--border-subtle); padding: 8px 8px 16px; background: var(--surface-sidebar); }
+.agent-roster-list { display: flex; min-height: 0; flex-direction: column; overflow: hidden; border-right: 1px solid var(--border-subtle); padding: 4px 0 0; background: var(--surface-sidebar); }
+.agent-roster-search { display: flex; width: auto; min-width: 0; flex: none; align-items: center; gap: 7px; padding: 4px 14px 8px; color: var(--text-muted); }
+.agent-roster-search input { width: 100%; min-width: 0; border: 0; padding: 6px 0; outline: 0; background: transparent; appearance: none; }
+.agent-roster-groups { min-height: 0; flex: 1; overflow: auto; padding: 0 8px 16px; }
 .agent-roster-section + .agent-roster-section { margin-top: 8px; }
 .agent-roster-heading { display: flex; min-height: 28px; align-items: center; justify-content: space-between; padding: 4px 6px 2px; color: var(--text-muted); font-size: 11px; font-weight: 560; }
 .agent-roster-heading .icon-button { width: 22px; height: 22px; color: var(--text-faint); }

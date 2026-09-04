@@ -592,7 +592,15 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   assert.doesNotMatch(agentManagerSource, /agentGlyph|agentTileStyle|agent-large-avatar/);
   assert.doesNotMatch(agentManagerSource, /type="color"/);
   assert.doesNotMatch(agentManagerSource, /agent-add-button/);
-  assert.doesNotMatch(agentManagerSource, /type="search"/);
+  assert.match(agentManagerSource, /type="search"/);
+  assert.match(agentManagerSource, /className="agent-roster-search"/);
+  assert.match(agentManagerSource, /<Search size=\{15\} \/>/);
+  assert.match(agentManagerSource, /placeholder="Search"/);
+  assert.match(agentManagerSource, /matchesRosterQuery\(query, agent\.name, agent\.role, agent\.description\)/);
+  assert.match(agentManagerSource, /matchesRosterQuery\(query, squad\.name, squad\.description\)/);
+  assert.match(agentManagerSource, /setQuery\(""\)/);
+  assert.match(agentManagerSource, /No matches/);
+  assert.doesNotMatch(agentManagerSource, /filter-chip|role-filter/);
   assert.match(agentManagerSource, /aria-label="New Agent"/);
   assert.match(agentManagerSource, /aria-label="New Squad"/);
   assert.match(agentManagerSource, />Agents</);
@@ -639,6 +647,11 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   const generalistBlock = fixturesSource.slice(fixturesSource.indexOf("const generalist"), fixturesSource.indexOf("const reviewer"));
   assert.doesNotMatch(generalistBlock, /instructions: ""/);
   assert.doesNotMatch(generalistBlock, /outputContract: ""/);
+  assert.match(fixturesSource, /id: "long-roster"/);
+  assert.match(fixturesSource, /agents=\{composerRosterAgents\}/);
+  const managerCssSearch = managerCss.slice(managerCss.indexOf(".agent-roster-search"));
+  assert.match(managerCssSearch, /\.agent-roster-search input \{[^}]*border: 0;/);
+  assert.match(managerCssSearch, /\.agent-roster-search input \{[^}]*background: transparent;/);
 });
 
 test("unsent composer drafts and attachments are restored when returning to a project or chat", () => {
