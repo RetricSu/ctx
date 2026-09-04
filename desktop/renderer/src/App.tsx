@@ -94,6 +94,7 @@ import {
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
+import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
@@ -111,6 +112,7 @@ import {
   stripContinuityCandidates,
   type TaskTimelineItem,
 } from "./task-timeline.js";
+import { acceptanceFailureNotice, type AcceptanceFailureNotice } from "./delivery-check.js";
 import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
   composerDraftKey,
@@ -270,6 +272,7 @@ export function App(): ReactElement {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [taskBusyActions, setTaskBusyActions] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  const [acceptanceFailure, setAcceptanceFailure] = useState<AcceptanceFailureNotice | null>(null);
   const [verifyBlocker, setVerifyBlocker] = useState<{ dependencyId: string; claimId: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -292,6 +295,8 @@ export function App(): ReactElement {
   const hiddenSideChatLaunchTaskRef = useRef<string | null>(null);
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
+  const selectedTaskIdRef = useRef<string | null>(null);
+  const openAgentPanelAfterSelectRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
   const composerValueRef = useRef("");
   const composerImageAttachmentsRef = useRef<ComposerImageAttachment[]>([]);
@@ -564,6 +569,7 @@ export function App(): ReactElement {
   ), [selectedTimeline, memberTimeline]);
 
   activeRepoRef.current = activeRepoId;
+  selectedTaskIdRef.current = selectedTaskId;
   composerValueRef.current = composerValue;
   composerImageAttachmentsRef.current = composerImageAttachments;
   composerFileAttachmentsRef.current = composerFileAttachments;
@@ -1295,22 +1301,21 @@ export function App(): ReactElement {
     }
   }, [canSendFollowup, composerFileAttachments, composerImageAttachments, composerValue, refreshWorkspace, selectedTask]);
 
-  const sendDeliveryFeedback = useCallback(async (message: string) => {
+  const sendDeliveryFeedback = useCallback(async (taskId: string, message: string, taskTitle?: string) => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || !message.trim() || !canSendFollowup) return;
-    const taskId = selectedTask.id;
+    if (!api || !message.trim()) return;
     beginTaskAction(taskId, "delivery-feedback");
     setNotice(null);
     try {
       await api.sendTaskFollowup({ taskId, message });
       await refreshWorkspace();
-      setNotice("Failure feedback sent to the main Agent.");
+      setNotice(taskTitle ? `Failure feedback sent to ${taskTitle}.` : "Failure feedback sent to the main Agent.");
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
       endTaskAction(taskId, "delivery-feedback");
     }
-  }, [beginTaskAction, canSendFollowup, endTaskAction, refreshWorkspace, selectedTask]);
+  }, [beginTaskAction, endTaskAction, refreshWorkspace]);
 
   const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
     const owner = selectedTask ? taskRosterOwner(selectedTask) : draftOwner;
@@ -1738,15 +1743,27 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
     const taskId = selectedTask.id;
+    const taskTitle = selectedTask.title;
     beginTaskAction(taskId, "finish-task");
     try {
       await api.acceptDelivery(taskId);
       await refreshWorkspace();
     } catch (error) {
-      setNotice(errorMessage(error));
+      const detail = errorMessage(error);
       const stored = await api.getLatestDeliveryReview(taskId).catch(() => null);
       if (stored) setDeliveryReview(stored);
       await refreshWorkspace();
+      if (selectedTaskIdRef.current === taskId) {
+        setNotice(detail);
+      } else {
+        setNotice(null);
+        setAcceptanceFailure(acceptanceFailureNotice({
+          taskId,
+          taskTitle,
+          errorText: detail,
+          review: stored,
+        }));
+      }
     } finally {
       setLiveDeliveryChecks((current) => {
         if (!current[taskId]) return current;
@@ -1757,6 +1774,31 @@ export function App(): ReactElement {
       endTaskAction(taskId, "finish-task");
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
+
+  const openAcceptanceFailureTask = useCallback(() => {
+    const failed = acceptanceFailure;
+    if (!failed) return;
+    const task = tasks.find((candidate) => candidate.id === failed.taskId);
+    setAcceptanceFailure(null);
+    if (!task) {
+      setNotice("That task is no longer available.");
+      return;
+    }
+    if (selectedTaskId === task.id) {
+      setAgentPanelOpen(true);
+      return;
+    }
+    openAgentPanelAfterSelectRef.current = task.id;
+    selectTask(task);
+  }, [acceptanceFailure, selectedTaskId, selectTask, tasks]);
+
+  const sendAcceptanceFailureFeedback = useCallback(() => {
+    const failed = acceptanceFailure;
+    if (!failed) return;
+    void sendDeliveryFeedback(failed.taskId, failed.feedback, failed.taskTitle).finally(() => {
+      setAcceptanceFailure((current) => current?.taskId === failed.taskId ? null : current);
+    });
+  }, [acceptanceFailure, sendDeliveryFeedback]);
 
   const rerunDeliveryReview = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1888,7 +1930,9 @@ export function App(): ReactElement {
     setAssignments([]);
     setSideTimeline([]);
     setMemberTimeline([]);
-    setAgentPanelOpen(false);
+    const openAgentPanel = Boolean(selectedTaskId && openAgentPanelAfterSelectRef.current === selectedTaskId);
+    openAgentPanelAfterSelectRef.current = null;
+    setAgentPanelOpen(openAgentPanel);
     setFocusedAgentRunId(null);
     setContextPanelOpen(false);
     setWorktreePanelOpen(false);
@@ -2350,7 +2394,7 @@ export function App(): ReactElement {
                 onVerifyImpact={(claimId) => void verifyImpact(claimId)}
                 onFinish={() => void finishTask()}
                 onRerunReview={() => void rerunDeliveryReview()}
-                onSendDeliveryFeedback={(message) => void sendDeliveryFeedback(message)}
+                onSendDeliveryFeedback={(message) => void sendDeliveryFeedback(selectedTask.id, message)}
               />
             ) : null}
             {activeProject ? (
@@ -2505,7 +2549,15 @@ export function App(): ReactElement {
           )}
         </div>
 
-        {notice ? (
+        {acceptanceFailure ? (
+          <AcceptanceFailureToast
+            notice={acceptanceFailure}
+            busy={taskBusyAction(taskBusyActions, acceptanceFailure.taskId) === "delivery-feedback"}
+            onOpen={openAcceptanceFailureTask}
+            onSend={sendAcceptanceFailureFeedback}
+            onDismiss={() => setAcceptanceFailure(null)}
+          />
+        ) : notice ? (
           <div className="toast" role="status">
             <span>{notice}</span>
             <button className="icon-button compact" type="button" onClick={() => setNotice(null)} aria-label="Dismiss">

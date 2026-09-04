@@ -285,6 +285,20 @@ body {
   height: 640px;
 }
 
+.fixture-frame-toast {
+  position: relative;
+  width: 560px;
+  min-height: 180px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  background: var(--surface-subtle);
+}
+
+.fixture-frame-toast .toast {
+  top: 16px;
+}
+
 /* The panel is an absolutely-positioned popover in the real titlebar;
    in fixtures it renders in flow so states can sit side by side. */
 .fixture-frame .agent-control-panel {

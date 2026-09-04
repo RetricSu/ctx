@@ -37,6 +37,7 @@ import type {
   TaskRecord,
 } from "../../../shared/ipc.js";
 import { hasLiveRun, hasLiveSideSession, isAgentRunInProgress } from "../../../shared/ipc.js";
+import { deliveryCheckFeedback } from "../delivery-check.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js";
 import { ImpactCard, isTransportFailure, type HandoffProgressState } from "./Conversation.js";
@@ -589,23 +590,6 @@ function DeliveryCheckBlock(props: {
       ) : null}
     </div>
   );
-}
-
-function deliveryCheckFeedback(check: CheckResult, blockers: string[]): string {
-  const status = check.timedOut ? `timed out after ${Math.round(check.durationMs / 1_000)}s` : `exited with code ${check.exitCode}`;
-  const output = [check.stdout, check.stderr].filter(Boolean).join("\n").trim() || "(no output)";
-  return [
-    "The delivery acceptance check failed. Please inspect the task worktree, fix the issue, commit the changes, and ask me to retry the check.",
-    "",
-    `Command: ${check.command}`,
-    `Result: ${status}`,
-    blockers.length > 0 ? `Blockers: ${blockers.join(" ")}` : "",
-    "",
-    "Check output:",
-    "```text",
-    output,
-    "```",
-  ].filter(Boolean).join("\n");
 }
 
 function LiveCheckOutput(props: { output: string }): ReactElement {
