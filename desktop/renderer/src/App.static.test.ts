@@ -427,8 +427,13 @@ test("switching back to an accepting task keeps its in-progress state visible", 
   assert.match(workflowRailSource, /Running for/);
   assert.match(workflowRailSource, /formatElapsedDuration/);
   assert.match(workflowRailSource, /CI acceptance/);
+  assert.match(workflowRailSource, /Stop acceptance check/);
+  assert.match(workflowRailSource, /onStopDeliveryCheck/);
+  assert.match(appSource, /api\.stopDeliveryCheck\(selectedTask\.id\)/);
   assert.match(appStyles, /\.delivery-check-elapsed/);
   assert.match(appStyles, /\.delivery-check-progress/);
+  assert.match(appStyles, /\.delivery-check-stop/);
+  assert.match(appStyles, /\.delivery-check-ci-meta/);
 });
 
 test("acceptance failure on another task names the task and offers open or send-to-agent actions", () => {

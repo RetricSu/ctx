@@ -25,11 +25,13 @@ test("deliveryCheckFailed ignores checks that have not run yet", () => {
   assert.equal(deliveryCheckFailed({ ...failedCheck, ran: false, exitCode: 0 }), false);
   assert.equal(deliveryCheckFailed(failedCheck), true);
   assert.equal(deliveryCheckFailed({ ...failedCheck, exitCode: 0, timedOut: true }), true);
+  assert.equal(deliveryCheckFailed({ ...failedCheck, stopped: true }), true);
 });
 
 test("isAcceptanceCheckIssue matches stored check blockers", () => {
   assert.equal(isAcceptanceCheckIssue("Check command exited 1."), true);
   assert.equal(isAcceptanceCheckIssue("Check command timed out."), true);
+  assert.equal(isAcceptanceCheckIssue("Check command was stopped."), true);
   assert.equal(isAcceptanceCheckIssue("1 blocking ctx impact(s) unresolved."), false);
   assert.equal(isAcceptanceCheckIssue(null), false);
 });
@@ -56,6 +58,12 @@ test("deliveryCheckFeedback sends a tail and points at read_check_log when outpu
   assert.match(feedback, /read_check_log/);
   assert.match(feedback, /2001 lines, 80000 bytes/);
   assert.ok(feedback.length < CHECK_FEEDBACK_LOG_CHARS + 1_200);
+});
+
+test("deliveryCheckFeedback names a user-stopped check", () => {
+  const feedback = deliveryCheckFeedback({ ...failedCheck, stopped: true }, ["Check command was stopped."]);
+  assert.match(feedback, /was stopped by the user/);
+  assert.match(feedback, /Check command was stopped/);
 });
 
 test("acceptanceFailureNotice names the task and strips the delivery prefix", () => {

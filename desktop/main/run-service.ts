@@ -127,6 +127,7 @@ export interface TaskRunServiceOptions {
 export class TaskRunService {
   /** Process-local sessions. Persisted AgentRun.status can remain `idle` after this map is empty. */
   private readonly activeRuns = new Map<string, ActiveRun>();
+  private readonly deliveryCheckAbort = new Map<string, AbortController>();
   private readonly listeners = new Set<(event: TaskRunEvent) => void>();
   private readonly liveListeners = new Set<(snapshot: LiveSessionSnapshot) => void>();
   private liveRevision = 0;
@@ -859,9 +860,23 @@ export class TaskRunService {
     if (this.live(taskId, "side")) throw new Error("Finish or stop the side chat before accepting delivery.");
     if (this.live(taskId, "member")) throw new Error("Wait for the assigned squad member to finish before accepting delivery.");
     this.assertDeliveryInspectionAllowed(taskId);
-    const receipt = await this.projectService.acceptDelivery(taskId, options);
-    if (this.activeRun(taskId)) await this.completeAndReleaseActive(this.requireActive(taskId), [receipt.id]);
-    return receipt;
+    if (this.deliveryCheckAbort.has(taskId)) throw new Error("Acceptance check is already running for this task.");
+    const abort = new AbortController();
+    this.deliveryCheckAbort.set(taskId, abort);
+    try {
+      const receipt = await this.projectService.acceptDelivery(taskId, {
+        ...options,
+        signal: abort.signal,
+      });
+      if (this.activeRun(taskId)) await this.completeAndReleaseActive(this.requireActive(taskId), [receipt.id]);
+      return receipt;
+    } finally {
+      this.deliveryCheckAbort.delete(taskId);
+    }
+  }
+
+  async stopDeliveryCheck(taskId: string): Promise<void> {
+    this.deliveryCheckAbort.get(taskId)?.abort();
   }
 
   async abandonTask(taskId: string): Promise<TaskRecord> {

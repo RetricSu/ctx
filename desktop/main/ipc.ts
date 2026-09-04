@@ -578,6 +578,12 @@ export function registerDesktopIpc(
     });
   });
 
+  ipcMain.handle(DESKTOP_IPC.stopDeliveryCheck, async (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    assertString(taskId, "taskId");
+    return runService.stopDeliveryCheck(taskId);
+  });
+
   ipcMain.handle(DESKTOP_IPC.getProjectContext, async (event, repoId: unknown) => {
     assertTrustedSender(event);
     assertString(repoId, "repoId");
