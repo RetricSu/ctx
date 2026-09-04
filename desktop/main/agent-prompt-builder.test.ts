@@ -56,7 +56,7 @@ test("AgentPromptBuilder deterministically separates Agent identity from reposit
   assert.doesNotMatch(side.prompt, /rename_task/);
 });
 
-test("AgentPromptBuilder only asks rename_task while the title is still the first message", () => {
+test("AgentPromptBuilder keeps rename_task available and asks later turns to name the whole conversation", () => {
   const builder = new AgentPromptBuilder();
   const briefing: TaskBriefing = {
     taskId: "task_prompt",
@@ -86,15 +86,20 @@ test("AgentPromptBuilder only asks rename_task while the title is still the firs
   });
   assert.match(unnamed.prompt, /rename_task/);
   assert.match(unnamed.prompt, /truncated first user message/);
+  assert.match(unnamed.prompt, /whole conversation/);
+  assert.match(unnamed.prompt, /not just the latest follow-up/);
 
   const named = builder.build({
     task: { ...fakeTask(), title: "Fix sidebar", initialMessage: "Long first message" },
     briefing,
     agent,
   });
-  assert.doesNotMatch(named.prompt, /rename_task/);
-  assert.match(named.prompt, /task's identity/);
-  assert.match(named.prompt, /Do not rename it based on this turn's follow-up/);
+  assert.match(named.prompt, /rename_task/);
+  assert.match(named.prompt, /already a short name/);
+  assert.match(named.prompt, /overall work has genuinely shifted/);
+  assert.match(named.prompt, /not just this follow-up/);
+  assert.doesNotMatch(named.prompt, /Do not rename it based on this turn/);
+  assert.doesNotMatch(named.prompt, /Call the rename_task tool once/);
 
   const legacy = builder.build({ task: fakeTask(), briefing, agent });
   assert.match(legacy.prompt, /rename_task/);

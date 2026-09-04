@@ -294,7 +294,7 @@ test("TaskRunService starts implementation mode, handles permissions, follow-up,
   assert.deepEqual(events, []);
 });
 
-test("a named task does not receive rename_task on later Agent runs", async () => {
+test("a named task can still be renamed on later Agent runs", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-named-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -310,17 +310,19 @@ test("a named task does not receive rename_task on later Agent runs", async () =
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
 
   await runService.runTask(task.id);
-  assert.doesNotMatch(fake.prompts[0]?.prompt ?? "", /rename_task/);
-  assert.match(fake.prompts[0]?.prompt ?? "", /task's identity/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /rename_task/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /already a short name/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /not just this follow-up/);
   assert.equal(typeof fake.starts[0]?.toolSession?.invoke, "function");
-  await assert.rejects(
-    fake.starts[0]!.toolSession!.invoke("rename_task", { title: "Resolve merge conflict" }),
-    /Unknown tool: rename_task/,
+  assert.equal(
+    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Resolve merge conflict" }),
+    "Renamed to Resolve merge conflict",
   );
+  assert.equal((await projectService.getTask(task.id)).title, "Resolve merge conflict");
   await runService.stopTask(task.id);
 });
 
-test("rename_task refuses once the title is no longer the first message", async () => {
+test("rename_task can rename again after the first title", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-renamed-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -336,14 +338,16 @@ test("rename_task refuses once the title is no longer the first message", async 
 
   await runService.runTask(task.id);
   assert.match(fake.prompts[0]?.prompt ?? "", /rename_task/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /whole conversation/);
   assert.equal(
     await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Fix sidebar stickiness" }),
     "Renamed to Fix sidebar stickiness",
   );
-  await assert.rejects(
-    fake.starts[0]!.toolSession!.invoke("rename_task", { title: "Resolve merge conflict" }),
-    /already has a name/,
+  assert.equal(
+    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Resolve merge conflict" }),
+    "Renamed to Resolve merge conflict",
   );
+  assert.equal((await projectService.getTask(task.id)).title, "Resolve merge conflict");
   await runService.stopTask(task.id);
 });
 

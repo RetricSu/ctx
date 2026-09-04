@@ -18,7 +18,7 @@ import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../share
 import type { ToolContext, ToolDefinition, ToolInputProperty } from "./agent-tools.js";
 
 export const RENAME_TASK_NAME = "rename_task";
-export const RENAME_TASK_DESCRIPTION = "Rename this ctx task. Call once after you understand the request so the Projects sidebar shows a short name instead of the first message.";
+export const RENAME_TASK_DESCRIPTION = "Rename this ctx task so the Projects sidebar shows a short name. After the first title, only rename if the overall conversation has shifted — consider every turn, not just the latest follow-up.";
 
 /** True while the sidebar title is still the original first user message. */
 export function taskTitleNeedsRename(task: { title: string; initialMessage?: string }): boolean {
@@ -121,7 +121,7 @@ export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status"
  * Application commands that Agent tools may call.
  *
  * Registered now:
- * - RenameTask — low risk, main lane, auto-approved, only while the title is still the first message
+ * - RenameTask — low risk, main lane, auto-approved
  * - ShowImage — low risk, main lane, auto-approved, worktree images only
  * - ReadCheckLog — low risk, main lane, auto-approved, this task's check log only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
@@ -155,7 +155,7 @@ export function renameTaskTool(
       label: "Rename task",
       promptSnippet: "Rename the ctx task sidebar title",
       promptGuidelines: [
-        "Use rename_task once after you understand the user request. Keep the title under 80 characters and name the work, do not paste the first message.",
+        "Use rename_task after you understand the user request. Keep the title under 80 characters and name the work, do not paste the first message. If the task already has a short name, only rename when the overall conversation has shifted — original request plus later turns, not just this follow-up.",
       ],
     },
   };
