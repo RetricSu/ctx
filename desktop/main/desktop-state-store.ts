@@ -164,11 +164,13 @@ export class DesktopStateStore {
     try {
       const raw = JSON.parse(await readFile(this.statePath, "utf8")) as unknown;
       if (isRecord(raw) && raw.schemaVersion === DESKTOP_STATE_SCHEMA_VERSION) {
+        const stripped = stripLegacyAgentRoles(raw);
         assertDesktopStateV4(raw);
         this.cached = raw;
-        return { state: raw, needsWrite: needsExternalization(raw) };
+        return { state: raw, needsWrite: stripped || needsExternalization(raw) };
       }
       const migrated = migrateDesktopState(raw, this.now().toISOString());
+      stripLegacyAgentRoles(migrated as unknown as Record<string, unknown>);
       assertDesktopStateV4(migrated);
       this.cached = migrated;
       return { state: migrated, needsWrite: true };
@@ -183,6 +185,7 @@ export class DesktopStateStore {
 
   private async write(state: DesktopStateV4): Promise<void> {
     await mkdir(this.stateRoot, { recursive: true });
+    stripLegacyAgentRoles(state as unknown as Record<string, unknown>);
     const sorted = sortDesktopState(state);
     assertDesktopStateV4(sorted);
     const persisted = await this.persistExternal(sorted);
@@ -278,7 +281,6 @@ export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
       id: GENERALIST_AGENT_ID,
       name: "Generalist",
       description: "A flexible collaborator for planning, implementation, and everyday repository work.",
-      role: "generalist",
       instructions: "Work as a pragmatic generalist. Inspect current evidence, keep changes scoped, and surface uncertainty clearly.",
       outputContract: "Return a concise summary of the work, changed files, checks run, and any unresolved risks.",
       icon: "sparkles",
@@ -294,7 +296,6 @@ export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
       id: "agent_builder",
       name: "Builder",
       description: "Implementation-focused teammate for making bounded, verified code changes.",
-      role: "builder",
       instructions: "Implement the requested outcome against current repository evidence. Prefer focused changes and verify them proportionally.",
       outputContract: "Return the implementation result, exact changed files, checks run, and remaining delivery risks.",
       icon: "hammer",
@@ -310,7 +311,6 @@ export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
       id: "agent_reviewer",
       name: "Reviewer",
       description: "Independent reviewer focused on correctness, regressions, and Context alignment.",
-      role: "reviewer",
       instructions: "Review independently from exact repository evidence. Do not modify the worktree or make delivery decisions.",
       outputContract: "Return prioritized findings with concrete evidence, followed by checks and residual risks.",
       icon: "search",
@@ -326,7 +326,6 @@ export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
       id: "agent_qa",
       name: "QA",
       description: "Verification-focused teammate for interpreting trusted checks and testing evidence.",
-      role: "qa",
       instructions: "Evaluate behavior and stored check evidence. Stay read-only and distinguish observed results from assumptions.",
       outputContract: "Return tested scenarios, observed results, failures, and gaps that still need human attention.",
       icon: "check",
@@ -628,7 +627,6 @@ function isAgentDefinition(value: unknown): value is AgentDefinition {
   return typeof value.id === "string"
     && typeof value.name === "string"
     && typeof value.description === "string"
-    && ["generalist", "builder", "reviewer", "qa", "custom"].includes(String(value.role))
     && typeof value.instructions === "string"
     && typeof value.outputContract === "string"
     && typeof value.icon === "string"
@@ -757,7 +755,7 @@ function isSquadSnapshot(value: unknown): value is SquadSnapshot {
     && value.members.every((member) => isRecord(member)
       && typeof member.agentId === "string"
       && typeof member.name === "string"
-      && typeof member.role === "string");
+      && (member.workspaceMode === "read_only" || member.workspaceMode === "read_write"));
 }
 
 function isSquadAssignment(value: unknown): value is SquadAssignment {
@@ -792,6 +790,49 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function assertSafeId(id: string, label: string): void {
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error(`${label} has an invalid format.`);
+}
+
+function stripLegacyAgentRoles(state: Record<string, unknown>): boolean {
+  let changed = false;
+  const agents = isRecord(state.agents) ? state.agents : {};
+  const stripRole = (record: Record<string, unknown>): void => {
+    if (!("role" in record)) return;
+    delete record.role;
+    changed = true;
+  };
+  const workspaceModeOf = (agentId: unknown, current: unknown): "read_only" | "read_write" => {
+    if (current === "read_only" || current === "read_write") return current;
+    const agent = typeof agentId === "string" ? agents[agentId] : undefined;
+    if (isRecord(agent) && (agent.workspaceMode === "read_only" || agent.workspaceMode === "read_write")) {
+      return agent.workspaceMode;
+    }
+    return "read_write";
+  };
+  for (const agent of Object.values(agents)) {
+    if (isRecord(agent)) stripRole(agent);
+  }
+  if (isRecord(state.tasks)) {
+    for (const task of Object.values(state.tasks)) {
+      if (!isRecord(task)) continue;
+      if (isRecord(task.agentSnapshot)) stripRole(task.agentSnapshot);
+      if (!isRecord(task.squadSnapshot) || !Array.isArray(task.squadSnapshot.members)) continue;
+      for (const member of task.squadSnapshot.members) {
+        if (!isRecord(member)) continue;
+        stripRole(member);
+        const mode = workspaceModeOf(member.agentId, member.workspaceMode);
+        if (member.workspaceMode !== mode) {
+          member.workspaceMode = mode;
+          changed = true;
+        }
+      }
+    }
+  }
+  if (isRecord(state.agentRuns)) {
+    for (const run of Object.values(state.agentRuns)) {
+      if (isRecord(run) && isRecord(run.agent)) stripRole(run.agent);
+    }
+  }
+  return changed;
 }
 
 function needsExternalization(state: DesktopStateV4): boolean {

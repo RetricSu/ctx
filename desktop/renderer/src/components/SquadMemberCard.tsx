@@ -32,7 +32,7 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
         <span className={`run-status-icon is-${tone}`}><StatusIcon size={13} className={live ? "run-status-spin" : undefined} /></span>
         <span className="squad-member-card-copy">
           <strong>{props.run.agent.name}</strong>
-          <small className="squad-member-card-meta">{props.run.agent.role} · {label}</small>
+          <small className="squad-member-card-meta">{label}</small>
           {props.goal && !open ? <span className="squad-member-card-goal" title={props.goal}>{oneLineGoal(props.goal)}</span> : null}
         </span>
         <ChevronDown size={15} />

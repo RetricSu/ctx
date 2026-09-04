@@ -241,6 +241,99 @@ test("DesktopStateStore externalizes diffs, archives cold reviews, and lazy-load
   assert.match(hydrated.exactDiff, /foo\.ts/);
 });
 
+test("DesktopStateStore loads leftover agent role and omits it on write", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-role-"));
+  const statePath = path.join(stateRoot, "desktop-state.json");
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const seeded = await store.read();
+  const withRole = structuredClone(seeded) as unknown as {
+    agents: Record<string, Record<string, unknown>>;
+    tasks: Record<string, Record<string, unknown>>;
+    agentRuns: Record<string, Record<string, unknown>>;
+  };
+  for (const agent of Object.values(withRole.agents)) {
+    agent.role = "generalist";
+  }
+  withRole.tasks.task_legacy = {
+    ...sampleTask("task_legacy", "delivery_review"),
+    agentSnapshot: {
+      agentId: GENERALIST_AGENT_ID,
+      name: "Generalist",
+      role: "generalist",
+      instructions: "Work carefully.",
+      outputContract: "Return results.",
+      workspaceMode: "read_write",
+      accessCeiling: "full",
+      continuity: [],
+      capturedAt: NOW,
+    },
+    squadSnapshot: {
+      squadId: "squad_legacy",
+      name: "Legacy",
+      leaderAgentId: GENERALIST_AGENT_ID,
+      protocol: "leader_dispatch",
+      capturedAt: NOW,
+      members: [
+        { agentId: GENERALIST_AGENT_ID, name: "Generalist", role: "generalist" },
+        { agentId: "agent_reviewer", name: "Reviewer", role: "reviewer" },
+      ],
+    },
+  };
+  withRole.agentRuns.run_legacy = {
+    id: "run_legacy",
+    taskId: "task_legacy",
+    attempt: 1,
+    purpose: "implement",
+    lane: "main",
+    agent: {
+      agentId: GENERALIST_AGENT_ID,
+      name: "Generalist",
+      role: "generalist",
+      instructions: "Work carefully.",
+      outputContract: "Return results.",
+      workspaceMode: "read_write",
+      accessCeiling: "full",
+      continuity: [],
+      capturedAt: NOW,
+    },
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null },
+    effectiveAccessMode: "ask",
+    status: "completed",
+    sessionId: null,
+    baseHead: "abc",
+    inputFingerprint: "in",
+    outputFingerprint: "out",
+    inputArtifactIds: [],
+    outputArtifactIds: [],
+    startedAt: NOW,
+    updatedAt: NOW,
+    completedAt: NOW,
+    issue: null,
+  };
+  writeFileSync(statePath, `${JSON.stringify(withRole)}\n`);
+
+  const next = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const loaded = await next.read();
+  assert.equal("role" in (loaded.agents[GENERALIST_AGENT_ID] ?? {}), false);
+  assert.equal("role" in (loaded.tasks.task_legacy?.agentSnapshot ?? {}), false);
+  assert.deepEqual(loaded.tasks.task_legacy?.squadSnapshot?.members, [
+    { agentId: GENERALIST_AGENT_ID, name: "Generalist", workspaceMode: "read_write" },
+    { agentId: "agent_reviewer", name: "Reviewer", workspaceMode: "read_only" },
+  ]);
+  assert.equal("role" in (loaded.agentRuns.run_legacy?.agent ?? {}), false);
+
+  const persisted = JSON.parse(readFileSync(statePath, "utf8")) as {
+    agents: Record<string, Record<string, unknown>>;
+    tasks: Record<string, { agentSnapshot?: Record<string, unknown>; squadSnapshot?: { members: Array<Record<string, unknown>> } }>;
+    agentRuns: Record<string, { agent: Record<string, unknown> }>;
+  };
+  assert.equal("role" in (persisted.agents[GENERALIST_AGENT_ID] ?? {}), false);
+  assert.equal("role" in (persisted.tasks.task_legacy?.agentSnapshot ?? {}), false);
+  assert.equal("role" in (persisted.tasks.task_legacy?.squadSnapshot?.members[0] ?? {}), false);
+  assert.equal("role" in (persisted.agentRuns.run_legacy?.agent ?? {}), false);
+  assert.equal(persisted.tasks.task_legacy?.squadSnapshot?.members[1]?.workspaceMode, "read_only");
+});
+
 function sampleTask(id: string, status: "delivery_review" | "accepted") {
   return {
     id,

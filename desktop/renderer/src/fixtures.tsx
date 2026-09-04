@@ -61,7 +61,6 @@ const generalist: AgentDefinition = {
   id: "agent-generalist",
   name: "Generalist",
   description: "Pragmatic generalist Agent.",
-  role: "generalist",
   instructions: "Work as a pragmatic generalist. Inspect current evidence, keep changes scoped, and surface uncertainty clearly.",
   outputContract: "Return a concise summary of the work, changed files, checks run, and any unresolved risks.",
   icon: "bot",
@@ -78,14 +77,12 @@ const reviewer: AgentDefinition = {
   ...generalist,
   id: "agent-reviewer",
   name: "Reviewer",
-  role: "reviewer",
   color: "#26835d",
 };
 
 const agentSnapshot: AgentSnapshot = {
   agentId: generalist.id,
   name: generalist.name,
-  role: generalist.role,
   instructions: "",
   outputContract: "",
   workspaceMode: "read_write",
@@ -181,7 +178,7 @@ function SquadMemberCardPanel(props: {
     id: "run-member-forge",
     lane: "member",
     purpose: "implement",
-    agent: { ...agentSnapshot, agentId: "agent-forge", name: "Forge", role: "builder" },
+    agent: { ...agentSnapshot, agentId: "agent-forge", name: "Forge" },
   });
   const timeline: TaskTimelineItem[] = [
     {
@@ -439,7 +436,6 @@ const reviewerSnapshot: AgentSnapshot = {
   ...agentSnapshot,
   agentId: reviewer.id,
   name: reviewer.name,
-  role: reviewer.role,
 };
 
 /** Run history with a completed main run plus side chats in several states. */
@@ -666,7 +662,6 @@ const builder: AgentDefinition = {
   ...generalist,
   id: "agent-builder",
   name: "Builder",
-  role: "builder",
   color: "#b4690e",
   icon: "hammer",
 };
@@ -675,7 +670,6 @@ const qa: AgentDefinition = {
   ...generalist,
   id: "agent-qa",
   name: "QA",
-  role: "qa",
   color: "#7a5af8",
   icon: "check",
 };
