@@ -1252,6 +1252,18 @@ test("the desk scroller, not main-scroll, follows new Manager messages", () => {
   assert.doesNotMatch(appSource.slice(mainFollowStart, mainFollowEnd), /floorDeskTimeline/);
 });
 
+test("switching projects while the floor is open re-pins the desk and remounts the thread", () => {
+  // The pin effect re-runs when the project desk changes, not only on floor open.
+  const pinStart = appSource.indexOf("deskStickToBottomRef.current = true;\n");
+  const pinEnd = appSource.indexOf("\n  }, [floorOpen, deskId]);", pinStart);
+  assert.ok(pinStart >= 0 && pinEnd > pinStart);
+  const pinEffect = appSource.slice(pinStart, pinEnd);
+  assert.match(pinEffect, /scroller\.scrollTo\(\{ top: scroller\.scrollHeight \}\)/);
+  assert.doesNotMatch(pinEffect, /floorDeskTimeline/);
+  // A fresh key per desk keeps the previous desk's scroll offset from leaking.
+  assert.match(appSource, /<DeskConversation\s+key=\{deskId\}\s+threadRef=\{deskThreadRef\}/);
+});
+
 test("floor fixtures mirror the real split and prove bricks survive a long desk thread", () => {
   assert.match(fixturesSource, /const split = props\.messages\.length > 0 \|\| Boolean\(props\.running\);/);
   assert.match(fixturesSource, /className=\{split \? "floor-workspace is-split" : "floor-workspace"\}/);

@@ -2106,12 +2106,12 @@ export function App(): ReactElement {
 
   useEffect(() => {
     if (!floorOpen) return;
-    // The desk scroller mounts alongside the floor; keep it pinned to the
-    // bottom when the floor opens instead of leaving it scrolled up.
+    // The desk scroller mounts alongside the floor; pin it to the bottom
+    // when the floor opens or the project desk changes (no stale offset).
     deskStickToBottomRef.current = true;
     const scroller = deskThreadRef.current;
     if (scroller) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
-  }, [floorOpen]);
+  }, [floorOpen, deskId]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -2766,6 +2766,7 @@ export function App(): ReactElement {
               />
               {floorHasDesk ? (
                 <DeskConversation
+                  key={deskId}
                   threadRef={deskThreadRef}
                   timeline={deskTimeline}
                   runs={deskRuns}
