@@ -2006,7 +2006,12 @@ export function App(): ReactElement {
         if (!cancelled) setDeliveryReview(review);
       });
     }).catch((error) => {
-      if (!cancelled) setNotice(errorMessage(error));
+      if (cancelled) return;
+      const message = errorMessage(error);
+      // Squad work can look like delivery_review while the leader is parked.
+      // Don't toast a gate the user did not ask to cross.
+      if (/not idle|assigned squad member|delivery inspection is not available/i.test(message)) return;
+      setNotice(message);
     });
     return () => { cancelled = true; };
   }, [deliveryReview?.taskId, memberLive, selectedTask?.id, selectedTask?.status]);

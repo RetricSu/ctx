@@ -147,6 +147,20 @@ test("member results never become delivery until the leader transitions", () => 
     aggregateTaskStatus(runningTask, [{ lane: "main", status: "idle", updatedAt: "2026-08-26T08:00:02.000Z" } as never, returnedMember]).status,
     "delivery_review",
   );
+  assert.equal(
+    aggregateTaskStatus(runningTask, [
+      { lane: "main", status: "idle", updatedAt: "2026-08-26T08:00:02.000Z" } as never,
+      { lane: "member", status: "running", updatedAt: "2026-08-26T08:00:01.000Z" } as never,
+    ]).status,
+    "running",
+  );
+  assert.equal(
+    aggregateTaskStatus(runningTask, [
+      { lane: "main", status: "idle", updatedAt: "2026-08-26T08:00:02.000Z" } as never,
+      { lane: "member", status: "needs_permission", updatedAt: "2026-08-26T08:00:01.000Z" } as never,
+    ]).status,
+    "needs_permission",
+  );
 });
 
 test("a leader that speaks, parks, or completes while members run never triggers delivery", () => {

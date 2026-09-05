@@ -427,6 +427,7 @@ test("delivery controls stay quiet while a squad member is live", () => {
   assert.match(appSource, /const memberLive = Boolean\(selectedTask && liveSessions\.some\(\(session\) => session\.taskId === selectedTask\.id && session\.lane === "member"\)\)/);
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive && !memberLive/);
   assert.match(appSource, /deliveryReview\?\.taskId === selectedTask\.id \|\| memberLive/);
+  assert.match(appSource, /not idle\|assigned squad member\|delivery inspection is not available/);
   assert.match(workflowRailSource, /const memberLive = props\.liveSessions\.some\(\(session\) => session\.taskId === props\.task\.id && session\.lane === "member"\)/);
   assert.match(workflowRailSource, /!memberLive && \(props\.deliveryReview \|\| props\.deliveryAccepting/);
 });
