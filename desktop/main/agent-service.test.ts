@@ -19,6 +19,28 @@ const OPENCODE_INVENTORY: RuntimeInventory = { runtimes: [{
   issue: null,
   profiles: [{ id: "", label: "Default", isDefault: true }],
 }] };
+const DSH_TARGET = {
+  runtimeId: "dsh" as const,
+  profileId: "web",
+  model: null,
+  reasoningEffort: null,
+};
+const DSH_INVENTORY: RuntimeInventory = {
+  runtimes: [
+    ...OPENCODE_INVENTORY.runtimes,
+    {
+      id: "dsh",
+      label: "DeepSeek Harness",
+      installed: true,
+      compatible: true,
+      expectedVersion: "0.1.1-rc.2",
+      binaryPath: "/fake/dsh",
+      version: "0.1.1-rc.2",
+      issue: null,
+      profiles: [{ id: "web", label: "Web", isDefault: true }],
+    },
+  ],
+};
 
 test("AgentService creates, edits, archives, and replaces an archived default atomically", async () => {
   const store = makeStore();
@@ -95,6 +117,38 @@ test("inherited runtime resolution prefers the stored task target over a later A
     agent,
     workspaceDefault: { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null },
   }, OPENCODE_INVENTORY), task.runtimeTarget);
+});
+
+test("squad members inherit their own runtime default instead of the leader task target", async () => {
+  const store = makeStore();
+  const service = new AgentService(store, { now: () => new Date(NOW) });
+  const task = {
+    ...fakeTask(),
+    owner: { type: "squad" as const, id: "squad_iron" },
+    squadSnapshot: {
+      squadId: "squad_iron",
+      name: "Iron Triangle",
+      leaderAgentId: GENERALIST_AGENT_ID,
+      members: [
+        { agentId: GENERALIST_AGENT_ID, name: "Generalist", workspaceMode: "read_write" as const },
+        { agentId: "agent_builder", name: "Forge", workspaceMode: "read_write" as const },
+      ],
+      protocol: "leader_dispatch" as const,
+      capturedAt: NOW,
+    },
+  };
+  await store.update((state) => { state.tasks[task.id] = task; });
+  const builder = (await service.listAgents()).find((agent) => agent.id === "agent_builder");
+  assert.ok(builder);
+  await service.updateAgent({ ...builder, runtimeDefaults: DSH_TARGET });
+
+  const prepared = await service.prepareAgentRun({
+    taskId: task.id,
+    agentId: "agent_builder",
+    inventory: DSH_INVENTORY,
+  });
+
+  assert.deepEqual(prepared.runtimeTarget, DSH_TARGET);
 });
 
 test("Agent continuity stays candidate-only until retained and is bounded in future snapshots", async () => {
