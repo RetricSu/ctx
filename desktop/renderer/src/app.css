@@ -7339,28 +7339,28 @@ button.composer-diff {
   padding: 0;
   border: 0;
   border-radius: 1px;
-  background: color-mix(in srgb, var(--text-muted) 32%, var(--surface-subtle));
+  background: color-mix(in srgb, var(--text-muted) 22%, var(--surface-subtle));
   cursor: pointer;
 }
 
 .floor-brick.is-success {
-  background: color-mix(in srgb, var(--success) 48%, var(--surface-subtle));
+  background: color-mix(in srgb, var(--success) 26%, var(--surface-subtle));
 }
 
 .floor-brick.is-warning {
-  background: color-mix(in srgb, var(--warning) 42%, var(--surface-subtle));
+  background: color-mix(in srgb, var(--warning) 22%, var(--surface-subtle));
 }
 
 .floor-brick.is-muted {
-  background: color-mix(in srgb, var(--text-muted) 32%, var(--surface-subtle));
+  background: color-mix(in srgb, var(--text-muted) 22%, var(--surface-subtle));
 }
 
 .floor-brick.is-border {
-  background: var(--border-strong);
+  background: color-mix(in srgb, var(--text-muted) 14%, var(--surface-subtle));
 }
 
 .floor-brick:hover {
-  background: color-mix(in srgb, var(--floor-owner, var(--focus)) 48%, var(--surface-main));
+  background: color-mix(in srgb, var(--floor-owner, var(--focus)) 26%, var(--surface-main));
 }
 
 .floor-brick:focus-visible {
@@ -7368,12 +7368,8 @@ button.composer-diff {
   outline-offset: 1px;
 }
 
-.floor-brick.is-current {
-  box-shadow: 0 0 0 1px var(--focus);
-}
-
 .floor-brick.is-live {
-  background: color-mix(in srgb, var(--success) 68%, var(--surface-subtle));
+  background: color-mix(in srgb, var(--success) 36%, var(--surface-subtle));
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1158,6 +1158,7 @@ test("the floor keeps a new-task composer and duration-packed bricks", () => {
   assert.match(appStyles, /\.floor-section \{[^}]*min-width: 0/);
   assert.doesNotMatch(appStyles, /\.floor-section \{[^}]*border:/);
   assert.doesNotMatch(appStyles, /floor-section-empty/);
+  assert.doesNotMatch(appStyles, /\.floor-brick\.is-current \{[^}]*box-shadow/);
   assert.doesNotMatch(appStyles, /#d46a24|#2a8f6f|#e0943f|#c45c38/);
   assert.doesNotMatch(appStyles, /floor-band-delivery/);
   assert.match(appStyles, /var\(--success\)/);
