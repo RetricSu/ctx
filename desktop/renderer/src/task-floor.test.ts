@@ -163,7 +163,7 @@ test("hour-scale main runs keep lengthening until a far cap", () => {
   assert.ok(floorBrickWidthPx(20 * 60_000) < FLOOR_BRICK_MAX_WIDTH_PX);
 });
 
-test("floor groups into delivery, running, and completed lanes sorted by createdAt", () => {
+test("floor groups into delivery, running, and completed lanes sorted by createdAt newest first", () => {
   const bricks = buildTaskFloor([
     task("done-short", "accepted", { createdAt: "2026-09-04T10:00:00.000Z" }),
     task("run-long", "running", { createdAt: "2026-09-04T11:30:00.000Z" }),
@@ -182,12 +182,12 @@ test("floor groups into delivery, running, and completed lanes sorted by created
   assert.deepEqual(sections.map((section) => section.id), ["delivery", "running", "completed"]);
   assert.deepEqual(sections.map((section) => section.bricks.map((brick) => brick.task.id)), [
     ["delivery"],
-    ["run-short", "run-long"],
-    ["done-short", "done-long"],
+    ["run-long", "run-short"],
+    ["done-long", "done-short"],
   ]);
 });
 
-test("floor lanes keep createdAt order when durations match", () => {
+test("floor lanes order newest first and tie-break equal createdAt by id", () => {
   const sameDuration = 5 * 60_000;
   const bricks = buildTaskFloor([
     task("newer", "running", { createdAt: "2026-09-04T11:30:00.000Z" }),
@@ -206,8 +206,45 @@ test("floor lanes keep createdAt order when durations match", () => {
   const completed = sections.find((section) => section.id === "completed");
   assert.equal(running?.bricks[0]?.durationMs, sameDuration);
   assert.equal(running?.bricks[1]?.durationMs, sameDuration);
-  assert.deepEqual(running?.bricks.map((brick) => brick.task.id), ["older", "newer"]);
+  assert.deepEqual(running?.bricks.map((brick) => brick.task.id), ["newer", "older"]);
   assert.deepEqual(completed?.bricks.map((brick) => brick.task.id), ["twin-a", "twin-b"]);
+});
+
+test("newest createdAt wins inside a lane and same createdAt stays stable by id", () => {
+  const bricks = buildTaskFloor([
+    task("mid", "running", { createdAt: "2026-09-04T11:00:00.000Z" }),
+    task("newest", "running", { createdAt: "2026-09-04T12:00:00.000Z" }),
+    task("oldest", "running", { createdAt: "2026-09-04T10:00:00.000Z" }),
+    task("twin-b", "running", { createdAt: "2026-09-04T11:30:00.000Z" }),
+    task("twin-a", "running", { createdAt: "2026-09-04T11:30:00.000Z" }),
+  ], [], new Set(), NOW_MS);
+
+  const sections = buildTaskFloorSections(bricks);
+  assert.deepEqual(sections.find((section) => section.id === "running")?.bricks.map((brick) => brick.task.id), [
+    "newest",
+    "twin-a",
+    "twin-b",
+    "mid",
+    "oldest",
+  ]);
+});
+
+test("floor lane order does not depend on brick input order", () => {
+  const makeBricks = () => buildTaskFloor([
+    task("a", "running", { createdAt: "2026-09-04T10:00:00.000Z" }),
+    task("b", "running", { createdAt: "2026-09-04T12:00:00.000Z" }),
+    task("c", "delivery_review", { createdAt: "2026-09-04T09:00:00.000Z" }),
+    task("d", "accepted", { createdAt: "2026-09-04T11:00:00.000Z" }),
+  ], [], new Set(), NOW_MS);
+
+  const idsOf = (sections: ReturnType<typeof buildTaskFloorSections>) =>
+    sections.map((section) => section.bricks.map((brick) => brick.task.id));
+  const expected = idsOf(buildTaskFloorSections(makeBricks()));
+  assert.deepEqual(idsOf(buildTaskFloorSections([...makeBricks()].reverse())), expected);
+  const rotated = [...makeBricks()];
+  rotated.push(rotated.shift()!);
+  assert.deepEqual(idsOf(buildTaskFloorSections(rotated)), expected);
+  assert.equal(idsOf(buildTaskFloorSections(makeBricks()))[0]?.[0], "c");
 });
 
 test("list snapshots upsert by id and do not clobber a newer live run", () => {
