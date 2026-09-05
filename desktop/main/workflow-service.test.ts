@@ -149,6 +149,20 @@ test("member results never become delivery until the leader transitions", () => 
   );
 });
 
+test("a leader that speaks, parks, or completes while members run never triggers delivery", () => {
+  const runningTask = { ...fakeTask(), status: "running" as const };
+  const runningMember = { lane: "member", status: "running", updatedAt: "2026-08-26T08:00:01.000Z" } as never;
+  const pendingMember = { lane: "member", status: "pending", updatedAt: "2026-08-26T08:00:01.000Z" } as never;
+  const returnedMember = { lane: "member", status: "completed", updatedAt: "2026-08-26T08:00:01.000Z" } as never;
+  const idleLeader = { lane: "main", status: "idle", updatedAt: "2026-08-26T08:00:02.000Z" } as never;
+  const completedLeader = { lane: "main", status: "completed", updatedAt: "2026-08-26T08:00:03.000Z" } as never;
+  const laterIdleLeader = { lane: "main", status: "idle", updatedAt: "2026-08-26T08:00:04.000Z" } as never;
+
+  assert.equal(aggregateTaskStatus(runningTask, [idleLeader, runningMember]).status, "running");
+  assert.equal(aggregateTaskStatus(runningTask, [completedLeader, pendingMember]).status, "running");
+  assert.equal(aggregateTaskStatus(runningTask, [laterIdleLeader, returnedMember]).status, "delivery_review");
+});
+
 async function setup() {
   const store = new DesktopStateStore({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-workflow-")), now: () => new Date(NOW) });
   const workflows = new WorkflowService(store, { now: () => new Date(NOW), idGenerator: (() => { let index = 0; return () => String(++index); })() });

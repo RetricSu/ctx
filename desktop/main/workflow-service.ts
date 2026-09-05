@@ -324,7 +324,14 @@ export function aggregateTaskStatus(
   if (latest?.status === "needs_attention" || latest?.status === "failed" || latest?.status === "stopped") {
     return { status: "needs_attention", issue: latest.issue ?? "Agent Run needs attention." };
   }
-  if (latest?.status === "completed" || latest?.status === "idle" || latest?.status === "stale") return { status: "delivery_review", issue: latest.issue };
+  if (latest?.status === "completed" || latest?.status === "idle" || latest?.status === "stale") {
+    // Squad delivery: an idle/completed/stale leader cannot claim delivery
+    // while any member run is still active; member work must end first.
+    if (runs.some((run) => run.lane === "member" && MEMBER_ACTIVE_RUN_STATUSES.includes(run.status))) {
+      return { status: "running", issue: null };
+    }
+    return { status: "delivery_review", issue: latest.issue };
+  }
   return { status: task.status, issue: task.issue };
 }
 
