@@ -1212,6 +1212,76 @@ button.project-row {
   line-height: 1.35;
 }
 
+.usage-profiles {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.usage-profiles-heading {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.usage-profile {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.usage-profile-header {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.usage-profile-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.usage-profile-copy strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-profile-copy small {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-profile.is-unavailable .usage-profile-copy strong {
+  color: var(--text-secondary);
+}
+
+.usage-profile-message {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.usage-profile-provider {
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
 .usage-connect {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

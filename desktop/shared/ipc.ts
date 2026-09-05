@@ -200,6 +200,19 @@ export type UsageProviderStatus =
 
 export type UsageSource = "app-server" | "official-api" | "private-api" | "local";
 
+export type UsageProfileScope = "chatgpt" | "api";
+
+/** Codex-only per-profile classification; never carries keys, urls, or tokens. */
+export interface UsageProfileSnapshot {
+  id: string;
+  label: string;
+  scope: UsageProfileScope;
+  status: UsageProviderStatus;
+  message: string;
+  /** Display name of the configured custom provider; null for ChatGPT profiles. */
+  providerName: string | null;
+}
+
 export interface UsageWindow {
   id: string;
   label: string;
@@ -235,6 +248,8 @@ export interface UsageProviderSnapshot {
   fetchedAt: string | null;
   message: string;
   experimental: boolean;
+  /** Codex only: per-profile classification of $CODEX_HOME configs. */
+  profiles?: UsageProfileSnapshot[];
 }
 
 export interface UsageSnapshot {
