@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type {
+  AgentAvatarRef,
   AgentContinuityEntry,
   AgentDefinition,
   AgentRun,
@@ -664,8 +665,15 @@ function isAgentDefinition(value: unknown): value is AgentDefinition {
     && (value.workspaceMode === "read_only" || value.workspaceMode === "read_write")
     && isTaskAccessMode(value.accessCeiling)
     && (value.runtimeDefaults === null || isRuntimeTarget(value.runtimeDefaults))
+    && (value.avatar === undefined || value.avatar === null || isAgentAvatarRef(value.avatar))
     && typeof value.createdAt === "string"
     && typeof value.updatedAt === "string";
+}
+
+function isAgentAvatarRef(value: unknown): value is AgentAvatarRef {
+  return isRecord(value)
+    && /^[0-9a-f]{64}$/.test(String(value.storageId))
+    && ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(String(value.mimeType));
 }
 
 function isRuntimeSelection(value: unknown): boolean {

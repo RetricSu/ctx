@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 
 const ipcSource = readFileSync(path.join(process.cwd(), "desktop", "main", "ipc.ts"), "utf8");
+const preloadSource = readFileSync(path.join(process.cwd(), "desktop", "preload", "index.ts"), "utf8");
 
 test("candidate generation IPC requires a preview inventory hash", () => {
   assert.match(ipcSource, /const parsed = assertGenerateCandidatesInput\(input\);/);
@@ -136,6 +137,28 @@ test("Agent roster writes use explicit validated IPC without renderer authority 
   assert.match(ipcSource, /Unknown Agent field/);
   assert.match(ipcSource, /workspaceMode !== "read_only"/);
   assert.doesNotMatch(ipcSource, /input\.(repoRoot|serverUrl|command)/);
+});
+
+test("Agent avatars travel only through dedicated avatar IPC channels, not agent create/update", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.setAgentAvatar/);
+  assert.match(ipcSource, /return agentService\.setAgentAvatar\(assertSetAgentAvatarInput\(input\)\)/);
+  assert.match(ipcSource, /DESKTOP_IPC\.clearAgentAvatar/);
+  assert.match(ipcSource, /return agentService\.clearAgentAvatar\(agentId\)/);
+  assert.match(ipcSource, /DESKTOP_IPC\.readAgentAvatar/);
+  assert.match(ipcSource, /return agentService\.readAgentAvatar\(storageId\)/);
+  assert.match(ipcSource, /MAX_AGENT_AVATAR_BYTES/);
+  assert.match(ipcSource, /function assertSetAgentAvatarInput/);
+  assert.match(ipcSource, /Agent avatar mime type is not supported/);
+  const agentFieldsStart = ipcSource.indexOf("function assertAgentFields");
+  const agentFieldsEnd = ipcSource.indexOf("function assertUpdateAgentContinuityInput", agentFieldsStart);
+  assert.ok(agentFieldsStart >= 0 && agentFieldsEnd > agentFieldsStart);
+  assert.doesNotMatch(ipcSource.slice(agentFieldsStart, agentFieldsEnd), /avatar/i);
+});
+
+test("preload exposes the Agent avatar channels with the same typed surface", () => {
+  assert.match(preloadSource, /setAgentAvatar: \(input: SetAgentAvatarInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.setAgentAvatar, input\)/);
+  assert.match(preloadSource, /clearAgentAvatar: \(agentId: string\) => ipcRenderer\.invoke\(DESKTOP_IPC\.clearAgentAvatar, agentId\)/);
+  assert.match(preloadSource, /readAgentAvatar: \(storageId: string\) => ipcRenderer\.invoke\(DESKTOP_IPC\.readAgentAvatar, storageId\)/);
 });
 
 test("Agent continuity stays explicit, bounded, and behind main-process validation", () => {

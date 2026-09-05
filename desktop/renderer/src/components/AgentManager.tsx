@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import { Archive, Check, Plus, Search, Trash2, X } from "lucide-react";
 import type {
@@ -7,6 +7,7 @@ import type {
   AgentEditableFields,
   AgentSquad,
   CreateSquadInput,
+  ImageAttachmentMimeType,
   RosterOwner,
   RuntimeInventory,
   RuntimeTarget,
@@ -14,8 +15,10 @@ import type {
   TaskAccessMode,
   UpdateSquadInput,
 } from "../../../shared/ipc.js";
-import { rosterOwnersEqual } from "../../../shared/ipc.js";
+import { MAX_AGENT_AVATAR_BYTES, rosterOwnersEqual } from "../../../shared/ipc.js";
 import { RuntimeTargetFields, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
+import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
+import { imageMimeTypeForFile } from "../composer-files.js";
 
 interface AgentManagerProps {
   open: boolean;
@@ -28,6 +31,8 @@ interface AgentManagerProps {
   onUpdate(input: AgentDefinition): Promise<void>;
   onArchive(agentId: string): Promise<void>;
   onSetDefault(agentId: string): Promise<void>;
+  onSetAvatar?(agentId: string, input: { mimeType: ImageAttachmentMimeType; data: Uint8Array }): Promise<void>;
+  onClearAvatar?(agentId: string): Promise<void>;
   squads?: AgentSquad[];
   defaultOwner?: RosterOwner | null;
   onCreateSquad?(input: CreateSquadInput): Promise<void>;
@@ -67,6 +72,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
   const [issue, setIssue] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [continuity, setContinuity] = useState<AgentContinuityEntry[]>([]);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const squads = props.squads ?? [];
   const selected = selectedKind === "agent" ? props.agents.find((agent) => agent.id === selectedId) ?? null : null;
   const selectedSquad = selectedKind === "squad" ? squads.find((squad) => squad.id === selectedId) ?? null : null;
@@ -165,6 +171,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
               {rosterAgents.map((agent) => (
                 <RosterItem
                   key={agent.id}
+                  agent={agent}
                   name={agent.name}
                   meta={agent.status === "archived" ? "Archived" : formatWorkspaceMode(agent.workspaceMode)}
                   selected={selectedKind === "agent" && agent.id === selectedId}
@@ -256,6 +263,44 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
             ) : (
             <div className="agent-field-grid">
               <label className="span-two"><span>Name</span><input value={draft.name} maxLength={80} required onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+              <div className="agent-avatar-field span-two">
+                <span>Avatar</span>
+                <div className="agent-avatar-controls">
+                  <AgentAvatarMark agent={selected ?? draft} glyphSize={15} />
+                  <input
+                    ref={avatarInputRef}
+                    className="sr-only"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!file || !selected) return;
+                      void act(async () => {
+                        if (!props.onSetAvatar) return;
+                        const mimeType = imageMimeTypeForFile(file);
+                        if (!mimeType) throw new Error("Avatar must be a PNG, JPEG, WebP, or GIF image.");
+                        if (file.size === 0) throw new Error("Avatar must contain image data.");
+                        if (file.size > MAX_AGENT_AVATAR_BYTES) throw new Error("Avatar must be 1 MiB or smaller.");
+                        await props.onSetAvatar(selected.id, { mimeType, data: new Uint8Array(await file.arrayBuffer()) });
+                      });
+                    }}
+                  />
+                  {selected ? (
+                    <button className="button-secondary" type="button" disabled={busy} onClick={() => avatarInputRef.current?.click()}>
+                      {selected.avatar ? "Change" : "Set"}
+                    </button>
+                  ) : null}
+                  {selected?.avatar ? (
+                    <button className="button-quiet" type="button" disabled={busy} onClick={() => void act(async () => { await props.onClearAvatar?.(selected.id); })}>
+                      Clear
+                    </button>
+                  ) : null}
+                  <small>PNG, JPEG, WebP, or GIF · up to 1 MiB · shown where this Agent speaks</small>
+                </div>
+              </div>
               <label className="span-two agent-field-hero"><span>Instructions</span><textarea rows={5} value={draft.instructions} maxLength={12000} required onChange={(event) => setDraft({ ...draft, instructions: event.target.value })} /></label>
               <label className="span-two"><span>Output contract</span><textarea rows={3} value={draft.outputContract} maxLength={4000} required onChange={(event) => setDraft({ ...draft, outputContract: event.target.value })} /></label>
               <label className="span-two"><span>Description <small>optional</small></span><input value={draft.description} maxLength={600} placeholder="Shown in the team" onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
@@ -328,6 +373,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
 }
 
 function RosterItem(props: {
+  agent?: AgentMarkSource;
   name: string;
   meta: string;
   selected: boolean;
@@ -338,9 +384,10 @@ function RosterItem(props: {
   return (
     <button
       type="button"
-      className={`agent-roster-item${props.selected ? " is-selected" : ""}${props.archived ? " is-archived" : ""}`}
+      className={`agent-roster-item${props.agent ? " has-mark" : ""}${props.selected ? " is-selected" : ""}${props.archived ? " is-archived" : ""}`}
       onClick={props.onClick}
     >
+      {props.agent ? <AgentAvatarMark agent={props.agent} glyphSize={12} /> : null}
       <span><strong>{props.name}</strong><small>{props.meta}</small></span>
       {props.isDefault ? <em>Default</em> : null}
     </button>

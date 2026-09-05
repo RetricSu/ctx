@@ -15,7 +15,7 @@ import type {
 import { rosterOwnersEqual } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { useWorktreeDiffSummary } from "../hooks/useWorktreeDiffSummary.js";
-import { agentGlyph, agentTileStyle } from "./agent-glyphs.js";
+import { AgentAvatarMark, agentGlyph, agentTileStyle } from "./agent-glyphs.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
 import type { ComposerFileAttachment } from "../composer-files.js";
 import { ImagePreview } from "./ImagePreview.js";
@@ -378,7 +378,6 @@ export function Composer(props: ComposerProps): ReactElement {
                 <div className="agent-picker-menu-scroller" role="menu" aria-label="Choose the Agent or squad for this new task">
                 {visibleAgents.length > 0 ? <div className="access-menu-heading">Responsible Agent</div> : null}
                 {visibleAgents.map((agent) => {
-                  const AgentGlyph = agentGlyph(agent.icon);
                   const selected = rosterOwnersEqual(selectedOwner, { type: "agent", id: agent.id });
                   return (
                   <button
@@ -389,7 +388,7 @@ export function Composer(props: ComposerProps): ReactElement {
                     aria-checked={selected}
                     onClick={() => chooseOwner({ type: "agent", id: agent.id })}
                   >
-                    <i style={agentTileStyle(agent.color)}><AgentGlyph size={14} /></i>
+                    <AgentAvatarMark agent={agent} glyphSize={14} />
                     <span><strong>{agent.name}</strong><small>{agent.description || (agent.workspaceMode === "read_only" ? "Read only" : "Read and write")}</small></span>
                     {selected ? <Check size={17} /> : null}
                   </button>

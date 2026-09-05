@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { MANAGER_AGENT_ID, type AgentEditableFields, type RuntimeInventory, type TaskRecord } from "../shared/ipc.js";
-import { AgentService, resolveRuntimeTarget } from "./agent-service.js";
+import { MANAGER_AGENT_ID, type AgentEditableFields, type ImageAttachmentMimeType, type RuntimeInventory, type TaskRecord } from "../shared/ipc.js";
+import { AgentService, agentAvatarPath, avatarMagicMatches, resolveRuntimeTarget } from "./agent-service.js";
 import { DesktopStateStore, GENERALIST_AGENT_ID } from "./desktop-state-store.js";
 
 const NOW = "2026-08-26T08:00:00.000Z";
@@ -286,11 +287,106 @@ test("AgentService treats squads as first-class roster entries with a leader", a
   assert.equal((await service.getPreferences()).defaultOwner.type, "agent");
 });
 
+const PNG_BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
+const JPEG_BYTES = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x00]);
+const WEBP_BYTES = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+const GIF_BYTES = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x00, 0x00]);
+
+test("avatarMagicMatches verifies container magic bytes per declared type", () => {
+  assert.equal(avatarMagicMatches(PNG_BYTES, "image/png"), true);
+  assert.equal(avatarMagicMatches(JPEG_BYTES, "image/jpeg"), true);
+  assert.equal(avatarMagicMatches(WEBP_BYTES, "image/webp"), true);
+  assert.equal(avatarMagicMatches(GIF_BYTES, "image/gif"), true);
+  assert.equal(avatarMagicMatches(PNG_BYTES, "image/jpeg"), false);
+  assert.equal(avatarMagicMatches(new Uint8Array([0x89, 0x50]), "image/png"), false);
+  assert.equal(avatarMagicMatches(new Uint8Array([]), "image/png"), false);
+});
+
+test("AgentService stores avatars by sha256 outside the state file and replaces or clears them", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-agent-avatar-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const service = new AgentService(store, { now: () => new Date(NOW) });
+
+  const set = await service.setAgentAvatar({
+    agentId: GENERALIST_AGENT_ID,
+    mimeType: "image/png",
+    data: PNG_BYTES,
+  });
+  const pngId = sha256(PNG_BYTES);
+  assert.deepEqual(set.avatar, { storageId: pngId, mimeType: "image/png" });
+  assert.deepEqual(await service.readAgentAvatar(pngId), PNG_BYTES);
+  assert.equal(existsSync(agentAvatarPath(stateRoot, pngId)), true);
+
+  const persisted = JSON.parse(readFileSync(path.join(stateRoot, "desktop-state.json"), "utf8")) as {
+    agents: Record<string, { avatar: { storageId: string; mimeType: string } | null }>;
+  };
+  assert.deepEqual(persisted.agents[GENERALIST_AGENT_ID]?.avatar, { storageId: pngId, mimeType: "image/png" });
+  const avatarEntry = persisted.agents[GENERALIST_AGENT_ID]?.avatar as Record<string, unknown> | null;
+  assert.equal(avatarEntry === null ? false : "data" in avatarEntry, false);
+
+  // updateAgent never touches the avatar, even after name changes.
+  const renamed = await service.updateAgent({
+    ...agentFields("Renamed"),
+    id: GENERALIST_AGENT_ID,
+  });
+  assert.deepEqual(renamed.avatar, { storageId: pngId, mimeType: "image/png" });
+
+  // Replacing stores a second content-addressed file and keeps the first.
+  const replaced = await service.setAgentAvatar({
+    agentId: GENERALIST_AGENT_ID,
+    mimeType: "image/gif",
+    data: GIF_BYTES,
+  });
+  const gifId = sha256(GIF_BYTES);
+  assert.deepEqual(replaced.avatar, { storageId: gifId, mimeType: "image/gif" });
+  assert.equal(existsSync(agentAvatarPath(stateRoot, pngId)), true);
+
+  const cleared = await service.clearAgentAvatar(GENERALIST_AGENT_ID);
+  assert.equal(cleared.avatar, null);
+  assert.equal((await service.listAgents()).find((agent) => agent.id === GENERALIST_AGENT_ID)?.avatar, null);
+});
+
+test("AgentService createAgent starts with a null avatar and rejects invalid avatar writes", async () => {
+  const store = makeStore();
+  const service = new AgentService(store, { now: () => new Date(NOW), idGenerator: () => "fresh" });
+  const created = await service.createAgent(agentFields("Fresh"));
+  assert.equal(created.avatar, null);
+
+  await assert.rejects(
+    () => service.setAgentAvatar({ agentId: "agent_missing", mimeType: "image/png", data: PNG_BYTES }),
+    /Unknown Agent/,
+  );
+  await assert.rejects(
+    () => service.setAgentAvatar({ agentId: created.id, mimeType: "image/png", data: new Uint8Array([]) }),
+    /bytes are required/,
+  );
+  await assert.rejects(
+    () => service.setAgentAvatar({ agentId: created.id, mimeType: "image/png", data: new Uint8Array(1024 * 1024 + 1) }),
+    /1 MiB or smaller/,
+  );
+  await assert.rejects(
+    () => service.setAgentAvatar({ agentId: created.id, mimeType: "image/tiff" as unknown as ImageAttachmentMimeType, data: PNG_BYTES }),
+    /not supported/,
+  );
+  await assert.rejects(
+    () => service.setAgentAvatar({ agentId: created.id, mimeType: "image/png", data: GIF_BYTES }),
+    /do not match/,
+  );
+
+  // Missing or unreadable avatar files read as null instead of crashing.
+  assert.equal(await service.readAgentAvatar("a".repeat(64)), null);
+  await assert.rejects(() => service.readAgentAvatar("not-a-hash"), /invalid format/);
+});
+
 function makeStore(): DesktopStateStore {
   return new DesktopStateStore({
     stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-agent-service-")),
     now: () => new Date(NOW),
   });
+}
+
+function sha256(data: Uint8Array): string {
+  return createHash("sha256").update(data).digest("hex");
 }
 
 function agentFields(name: string): AgentEditableFields {

@@ -775,6 +775,39 @@ const qa: AgentDefinition = {
 const teamAgents = [builder, generalist, qa, reviewer];
 const ignoreAgentWrite = async (): Promise<void> => undefined;
 
+/** Fixture-only: a preview URL lets the shared mark show a custom avatar without the avatar IPC. */
+type FixtureAgent = AgentDefinition & { previewUrl?: string | null };
+
+const avatarDataUrl = (initial: string, fill: string): string =>
+  `data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'><rect width='64' height='64' rx='14' fill='${fill}'/><text x='32' y='43' text-anchor='middle' font-size='28' font-family='sans-serif' fill='%23fff'>${initial}</text></svg>`;
+
+const forge: FixtureAgent = {
+  ...builder,
+  id: "agent-forge",
+  name: "Forge",
+  description: "Turns the leader's split work into code.",
+  avatar: { storageId: "a".repeat(64), mimeType: "image/png" },
+  previewUrl: avatarDataUrl("F", "%23b4690e"),
+};
+
+const maestro: FixtureAgent = {
+  ...generalist,
+  id: "agent-maestro",
+  name: "Maestro",
+  description: "Squad leader: planner for the product and the code.",
+  icon: "sparkles",
+  avatar: { storageId: "b".repeat(64), mimeType: "image/webp" },
+  previewUrl: avatarDataUrl("M", "%237a5af8"),
+};
+
+const clearedAvatarAgent: FixtureAgent = {
+  ...builder,
+  id: "agent-avatar-cleared",
+  name: "Cleared",
+  description: "Had a custom avatar, cleared back to the glyph mark.",
+  avatar: null,
+};
+
 const deliverySquad: AgentSquad = {
   id: "squad-delivery",
   name: "Delivery",
@@ -789,7 +822,7 @@ const deliverySquad: AgentSquad = {
   updatedAt: now,
 };
 
-const composerRosterAgents: AgentDefinition[] = [
+const composerRosterAgents: FixtureAgent[] = [
   generalist,
   qa,
   reviewer,
@@ -797,8 +830,8 @@ const composerRosterAgents: AgentDefinition[] = [
   { ...generalist, id: "agent-wolong", name: "Wolong", description: "Squad leader: product and technical command.", icon: "sparkles", color: "#7aa87a" },
   { ...builder, id: "agent-zilong", name: "Zilong", description: "Executor with a high ceiling for follow-through.", color: "#8bb8e8" },
   { ...reviewer, id: "agent-simayi", name: "Sima Yi", description: "Independent reviewer of the terminal plan.", icon: "search", color: "#e8a0a0" },
-  { ...generalist, id: "agent-maestro", name: "Maestro", description: "Squad leader: planner for the product and the code.", icon: "sparkles" },
-  { ...builder, id: "agent-forge", name: "Forge", description: "Turns the leader's split work into code." },
+  maestro,
+  forge,
   { ...reviewer, id: "agent-sentinel", name: "Sentinel", description: "Reviews correctness, quality, and maintainability." },
 ];
 
@@ -2029,6 +2062,23 @@ const catalog: FixtureSection[] = [
           </div>
         ),
       },
+      {
+        id: "owner-menu-avatars",
+        title: "Owner avatars",
+        note: "custom images and glyph marks share one roster",
+        width: 560,
+        frame: "composer",
+        render: () => (
+          <div className="composer-owner-menu-fixture">
+            <ComposerPanel
+              agentMenuOpen
+              agents={composerRosterAgents}
+              owner={{ type: "agent", id: forge.id }}
+              squads={[deliverySquad]}
+            />
+          </div>
+        ),
+      },
     ],
   },
   {
@@ -2176,6 +2226,30 @@ const catalog: FixtureSection[] = [
         width: 900,
         frame: "agent-manager",
         render: () => <AgentManagerPanel agents={composerRosterAgents} squads={[deliverySquad]} />,
+      },
+      {
+        id: "avatar-default",
+        title: "Avatar: default",
+        note: "no custom image, glyph tile and Set",
+        width: 900,
+        frame: "agent-manager",
+        render: () => <AgentManagerPanel agents={[generalist, forge, qa]} squads={[deliverySquad]} />,
+      },
+      {
+        id: "avatar-custom",
+        title: "Avatar: custom",
+        note: "custom image with Change and Clear",
+        width: 900,
+        frame: "agent-manager",
+        render: () => <AgentManagerPanel agents={[forge, generalist, qa]} squads={[deliverySquad]} />,
+      },
+      {
+        id: "avatar-clear",
+        title: "Avatar: cleared",
+        note: "after Clear the glyph mark returns",
+        width: 900,
+        frame: "agent-manager",
+        render: () => <AgentManagerPanel agents={[clearedAvatarAgent, forge, generalist]} squads={[deliverySquad]} />,
       },
     ],
   },

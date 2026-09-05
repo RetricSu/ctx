@@ -1,4 +1,6 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type {
   AgentContinuityEntry,
   AgentContinuityKind,
@@ -9,9 +11,11 @@ import type {
   AgentSquad,
   CreateAgentInput,
   CreateSquadInput,
+  ImageAttachmentMimeType,
   RosterOwner,
   RuntimeInventory,
   RuntimeTarget,
+  SetAgentAvatarInput,
   SquadEditableFields,
   SquadSnapshot,
   TaskAccessMode,
@@ -20,7 +24,7 @@ import type {
   UpdateAgentContinuityInput,
   UpdateSquadInput,
 } from "../shared/ipc.js";
-import { MANAGER_AGENT_ID } from "../shared/ipc.js";
+import { AGENT_AVATAR_MIME_TYPES, MAX_AGENT_AVATAR_BYTES, MANAGER_AGENT_ID } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
 
@@ -165,6 +169,7 @@ export class AgentService {
       const agent: AgentDefinition = {
         id,
         ...fields,
+        avatar: null,
         status: "active",
         createdAt: now,
         updatedAt: now,
@@ -393,6 +398,64 @@ export class AgentService {
     };
   }
 
+  async setAgentAvatar(input: SetAgentAvatarInput): Promise<AgentDefinition> {
+    const { agentId, mimeType, data } = input;
+    const normalizedMime = validateAvatarMimeType(mimeType);
+    if (!(data instanceof Uint8Array) || data.byteLength === 0) {
+      throw new Error("Agent avatar bytes are required.");
+    }
+    if (data.byteLength > MAX_AGENT_AVATAR_BYTES) {
+      throw new Error(`Agent avatar must be ${Math.floor(MAX_AGENT_AVATAR_BYTES / (1024 * 1024))} MiB or smaller.`);
+    }
+    if (!avatarMagicMatches(data, normalizedMime)) {
+      throw new Error("Agent avatar bytes do not match the declared image type.");
+    }
+    const storageId = createHash("sha256").update(data).digest("hex");
+    const filePath = agentAvatarPath(this.store.stateRoot, storageId);
+    return this.store.update(async (state) => {
+      const agent = state.agents[agentId];
+      if (!agent) throw new Error(`Unknown Agent: ${agentId}`);
+      await mkdir(path.dirname(filePath), { recursive: true });
+      try {
+        await writeFile(filePath, data, { flag: "wx" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      const updated: AgentDefinition = {
+        ...agent,
+        avatar: { storageId, mimeType: normalizedMime },
+        updatedAt: this.isoNow(),
+      };
+      state.agents[agentId] = updated;
+      return structuredClone(updated);
+    });
+  }
+
+  async clearAgentAvatar(agentId: string): Promise<AgentDefinition> {
+    return this.store.update((state) => {
+      const agent = state.agents[agentId];
+      if (!agent) throw new Error(`Unknown Agent: ${agentId}`);
+      const updated: AgentDefinition = { ...agent, avatar: null, updatedAt: this.isoNow() };
+      state.agents[agentId] = updated;
+      return structuredClone(updated);
+    });
+  }
+
+  /** Reads stored avatar bytes; missing or unreadable files read as null so the UI falls back to the glyph mark. */
+  async readAgentAvatar(storageId: string): Promise<Uint8Array | null> {
+    if (!/^[0-9a-f]{64}$/.test(storageId)) {
+      throw new Error("Agent avatar storage id has an invalid format.");
+    }
+    const filePath = agentAvatarPath(this.store.stateRoot, storageId);
+    try {
+      const info = await stat(filePath);
+      if (!info.isFile() || info.size === 0 || info.size > MAX_AGENT_AVATAR_BYTES) return null;
+      return new Uint8Array(await readFile(filePath));
+    } catch {
+      return null;
+    }
+  }
+
   private isoNow(): string {
     return this.now().toISOString();
   }
@@ -515,6 +578,40 @@ export function boundedRetainedContinuity(
 export function intersectAccessModes(taskMode: TaskAccessMode, ceiling: TaskAccessMode): TaskAccessMode {
   const order: TaskAccessMode[] = ["ask", "auto", "full"];
   return order[Math.min(order.indexOf(taskMode), order.indexOf(ceiling))] ?? "ask";
+}
+
+function validateAvatarMimeType(value: ImageAttachmentMimeType): ImageAttachmentMimeType {
+  if (!AGENT_AVATAR_MIME_TYPES.includes(value)) {
+    throw new Error("Agent avatar mime type is not supported.");
+  }
+  return value;
+}
+
+/** Matches the declared type against the container magic bytes of the stored avatar. */
+export function avatarMagicMatches(data: Uint8Array, mimeType: ImageAttachmentMimeType): boolean {
+  const beginsWith = (bytes: number[]): boolean => bytes.every((byte, index) => data[index] === byte);
+  switch (mimeType) {
+    case "image/png":
+      return data.length >= 8 && beginsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    case "image/jpeg":
+      return data.length >= 3 && beginsWith([0xff, 0xd8, 0xff]);
+    case "image/webp":
+      return data.length >= 12
+        && beginsWith([0x52, 0x49, 0x46, 0x46])
+        && data[8] === 0x57 && data[9] === 0x45 && data[10] === 0x42 && data[11] === 0x50;
+    case "image/gif":
+      return data.length >= 6
+        && beginsWith([0x47, 0x49, 0x46, 0x38])
+        && (data[4] === 0x37 || data[4] === 0x39)
+        && data[5] === 0x61;
+  }
+}
+
+export function agentAvatarPath(stateRoot: string, storageId: string): string {
+  if (!/^[0-9a-f]{64}$/.test(storageId)) {
+    throw new Error("Agent avatar storage id has an invalid format.");
+  }
+  return path.join(stateRoot, "agent-avatars", storageId);
 }
 
 function validateAgentFields(input: AgentEditableFields): AgentEditableFields {

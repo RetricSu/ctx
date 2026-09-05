@@ -185,6 +185,21 @@ test("menu-like details dismiss on outside interaction and Escape", () => {
   assert.match(dismissibleDetailsSource, /details\.open = false/);
 });
 
+test("custom Agent avatars render through one shared mark with glyph fallback", () => {
+  const glyphSource = readFileSync(path.join(rendererRoot, "components", "agent-glyphs.tsx"), "utf8");
+  assert.match(glyphSource, /readAgentAvatar/);
+  assert.match(glyphSource, /onError/);
+  assert.match(glyphSource, /agentGlyph\(props\.agent\.icon\)/);
+  assert.match(composerSource, /<AgentAvatarMark agent=\{agent\}/);
+  assert.doesNotMatch(composerSource, /<AgentAvatarMark agent=\{squad\}/);
+  assert.match(conversationSource, /<AgentAvatarMark agent=\{props\.agent\}/);
+  assert.match(conversationSource, /agent\?: AgentMarkSource \| null/);
+  assert.match(agentManagerSource, /<AgentAvatarMark/);
+  assert.doesNotMatch(appSource, /agent-large-avatar|agent-dock-avatar/);
+  assert.doesNotMatch(sidebarSource, /agent-large-avatar|agent-dock-avatar/);
+  assert.match(appStyles, /\.message-avatar img\.agent-avatar-img/);
+});
+
 test("Agent continuity requires an explicit retain or dismiss decision", () => {
   assert.match(agentManagerSource, /Agent continuity/);
   assert.match(agentManagerSource, /ctxDesktop[?!]\.listAgentContinuity/);
@@ -643,7 +658,13 @@ test("Agent runtime default uses the same picker as Composer and can be cleared"
 });
 
 test("Agent manager is typographic, grouped, and keeps identity data off-canvas", () => {
-  assert.doesNotMatch(agentManagerSource, /agentGlyph|agentTileStyle|agent-large-avatar/);
+  assert.doesNotMatch(agentManagerSource, /agent-large-avatar/);
+  assert.match(agentManagerSource, /<AgentAvatarMark agent=\{selected \?\? draft\}/);
+  assert.match(agentManagerSource, /type="file"/);
+  assert.match(agentManagerSource, /accept="image\/png,image\/jpeg,image\/webp,image\/gif"/);
+  assert.match(agentManagerSource, /onSetAvatar/);
+  assert.match(agentManagerSource, /onClearAvatar/);
+  assert.match(agentManagerSource, /MAX_AGENT_AVATAR_BYTES/);
   assert.doesNotMatch(agentManagerSource, /type="color"/);
   assert.doesNotMatch(agentManagerSource, /agent-add-button/);
   assert.match(agentManagerSource, /type="search"/);
@@ -715,6 +736,16 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   const managerCssSearch = managerCss.slice(managerCss.indexOf(".agent-roster-search"));
   assert.match(managerCssSearch, /\.agent-roster-search input \{[^}]*border: 0;/);
   assert.match(managerCssSearch, /\.agent-roster-search input \{[^}]*background: transparent;/);
+});
+
+test("Agent roster rows keep the name+badge two-column layout unless a mark is present", () => {
+  const agentRosterBlock = agentManagerSource.slice(agentManagerSource.indexOf("rosterAgents.map"), agentManagerSource.indexOf("rosterSquads.map"));
+  assert.match(agentRosterBlock, /agent=\{agent\}/);
+  const squadRosterBlock = agentManagerSource.slice(agentManagerSource.indexOf("rosterSquads.map"), agentManagerSource.indexOf("noMatches ?"));
+  assert.doesNotMatch(squadRosterBlock, /agent=\{/);
+  const rosterCss = appStyles.slice(appStyles.indexOf(".agent-roster-item"), appStyles.indexOf(".agent-roster-item span"));
+  assert.match(rosterCss, /\.agent-roster-item \{[^}]*grid-template-columns: minmax\(0,1fr\) auto;/);
+  assert.match(rosterCss, /\.agent-roster-item\.has-mark \{[^}]*grid-template-columns: auto minmax\(0,1fr\) auto;/);
 });
 
 test("unsent composer drafts and attachments are restored when returning to a project or chat", () => {
