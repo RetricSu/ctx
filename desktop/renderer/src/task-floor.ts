@@ -1,7 +1,9 @@
 import {
+  isAgentRunBusy,
   isAgentRunInProgress,
   taskFloorBand,
-  type AgentRun,
+  toFloorRun,
+  type FloorRun,
   type TaskRecord,
   type TaskStatus,
 } from "../../shared/ipc.js";
@@ -34,9 +36,17 @@ export function taskStatusChangedAt(task: Pick<TaskRecord, "statusChangedAt" | "
 }
 
 export function agentRunDurationMs(
-  run: Pick<AgentRun, "startedAt" | "completedAt" | "updatedAt" | "status">,
+  run: Pick<FloorRun, "startedAt" | "completedAt" | "updatedAt" | "status" | "activeMs" | "busyStartedAt">,
   nowMs: number,
 ): number {
+  if (run.activeMs !== undefined || run.busyStartedAt !== undefined) {
+    let total = run.activeMs ?? 0;
+    if (run.busyStartedAt && isAgentRunBusy(run.status)) {
+      const start = Date.parse(run.busyStartedAt);
+      if (Number.isFinite(start)) total += Math.max(0, nowMs - start);
+    }
+    return total;
+  }
   if (!run.startedAt) return 0;
   const start = Date.parse(run.startedAt);
   if (!Number.isFinite(start)) return 0;
@@ -49,7 +59,7 @@ export function agentRunDurationMs(
   return Math.max(0, end - start);
 }
 
-export function mainLaneDurationMs(runs: readonly AgentRun[], taskId: string, nowMs: number): number {
+export function mainLaneDurationMs(runs: readonly FloorRun[], taskId: string, nowMs: number): number {
   let total = 0;
   for (const run of runs) {
     if (run.taskId !== taskId || run.lane !== "main") continue;
@@ -67,24 +77,34 @@ export function floorBrickWidthPx(durationMs: number): number {
 }
 
 export function mergeFloorAgentRuns(
-  current: readonly AgentRun[],
-  listed: readonly AgentRun[],
-): AgentRun[] {
-  const next = [...current];
+  current: readonly FloorRun[],
+  listed: readonly FloorRun[],
+): FloorRun[] {
+  const next = current.map(toFloorRun);
   const indexById = new Map(next.map((run, index) => [run.id, index]));
   for (const run of listed) {
     if (run.lane !== "main") continue;
-    const index = indexById.get(run.id);
+    const slim = toFloorRun(run);
+    const index = indexById.get(slim.id);
     if (index === undefined) {
-      indexById.set(run.id, next.length);
-      next.push(run);
+      indexById.set(slim.id, next.length);
+      next.push(slim);
       continue;
     }
     const existing = next[index];
-    if (existing && existing.updatedAt >= run.updatedAt) continue;
-    next[index] = run;
+    if (existing && existing.updatedAt >= slim.updatedAt) continue;
+    next[index] = slim;
   }
   return next;
+}
+
+export function upsertFloorRun(current: readonly FloorRun[], incoming: FloorRun): FloorRun[] {
+  if (incoming.lane !== "main") return [...current];
+  const slim = toFloorRun(incoming);
+  const index = current.findIndex((run) => run.id === slim.id);
+  if (index < 0) return [...current, slim];
+  if (current[index]?.updatedAt === slim.updatedAt) return [...current];
+  return current.map((run, runIndex) => (runIndex === index ? slim : run));
 }
 
 export function floorBrickTone(status: TaskStatus): FloorBrickTone {
@@ -108,7 +128,7 @@ export function floorBrickTone(status: TaskStatus): FloorBrickTone {
 
 export function buildTaskFloor(
   tasks: readonly TaskRecord[],
-  runs: readonly AgentRun[],
+  runs: readonly FloorRun[],
   liveTaskIds: ReadonlySet<string>,
   nowMs: number,
 ): FloorBrick[] {

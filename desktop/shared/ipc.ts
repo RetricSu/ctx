@@ -340,7 +340,7 @@ export interface DesktopApi {
   dismissAgentContinuity(id: string): Promise<AgentContinuityEntry>;
   updateAgentContinuity(input: UpdateAgentContinuityInput): Promise<AgentContinuityEntry>;
   listTaskAgentRuns(taskId: string): Promise<AgentRun[]>;
-  listTaskFloorRuns(repoId: string): Promise<AgentRun[]>;
+  listTaskFloorRuns(repoId: string): Promise<FloorRun[]>;
   getTaskHandoff(taskId: string): Promise<HandoffArtifact | null>;
   listRunEvents(runId: string): Promise<RunEventRecord[]>;
   inspectAgentRunConversation(runId: string): Promise<AgentRunConversationInsight>;
@@ -796,6 +796,11 @@ export function isAgentRunInProgress(status: AgentRunStatus): boolean {
   return ["pending", "starting", "running", "needs_permission", "needs_input", "checking"].includes(status);
 }
 
+/** Agent is executing. Permission, input, and idle delivery waits are not busy. */
+export function isAgentRunBusy(status: AgentRunStatus): boolean {
+  return status === "starting" || status === "running" || status === "checking";
+}
+
 export type AgentRunLane = "main" | "side" | "member";
 
 export interface AgentRun {
@@ -817,6 +822,38 @@ export interface AgentRun {
   updatedAt: string;
   completedAt: string | null;
   issue: string | null;
+  /** Accumulated busy execution time. Missing on legacy records. */
+  activeMs?: number;
+  /** Start of the current busy segment; null when not busy. Missing on legacy records. */
+  busyStartedAt?: string | null;
+}
+
+/** Slim duration projection for the task floor. No AgentSnapshot or prompt payload. */
+export interface FloorRun {
+  id: string;
+  taskId: string;
+  lane: AgentRunLane;
+  status: AgentRunStatus;
+  startedAt: string | null;
+  updatedAt: string;
+  completedAt: string | null;
+  activeMs?: number;
+  busyStartedAt?: string | null;
+}
+
+export function toFloorRun(run: FloorRun): FloorRun {
+  const floor: FloorRun = {
+    id: run.id,
+    taskId: run.taskId,
+    lane: run.lane,
+    status: run.status,
+    startedAt: run.startedAt,
+    updatedAt: run.updatedAt,
+    completedAt: run.completedAt,
+  };
+  if (run.activeMs !== undefined) floor.activeMs = run.activeMs;
+  if (run.busyStartedAt !== undefined) floor.busyStartedAt = run.busyStartedAt;
+  return floor;
 }
 
 /** Read-only projection of a run's session occupancy and on-disk conversation file. */

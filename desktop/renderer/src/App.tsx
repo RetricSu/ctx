@@ -28,6 +28,7 @@ import type {
   AgentDefinition,
   AgentRun,
   AgentEditableFields,
+  FloorRun,
   AgentPreferences,
   AgentSquad,
   CreateSquadInput,
@@ -119,7 +120,7 @@ import {
 } from "./task-timeline.js";
 import { acceptanceFailureNotice, type AcceptanceFailureNotice } from "./delivery-check.js";
 import { mergeSidebarProjects } from "./project-list.js";
-import { countFloorTasks, formatFloorHeadline, mergeFloorAgentRuns } from "./task-floor.js";
+import { countFloorTasks, formatFloorHeadline, mergeFloorAgentRuns, upsertFloorRun } from "./task-floor.js";
 import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
   composerDraftKey,
@@ -254,7 +255,7 @@ export function App(): ReactElement {
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
-  const [floorRuns, setFloorRuns] = useState<AgentRun[]>([]);
+  const [floorRuns, setFloorRuns] = useState<FloorRun[]>([]);
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
@@ -2167,7 +2168,7 @@ export function App(): ReactElement {
           }
         }
         if (floorOpenRef.current && event.agentRun.lane === "main") {
-          setFloorRuns((current) => upsertAgentRun(current, event.agentRun));
+          setFloorRuns((current) => upsertFloorRun(current, event.agentRun));
         }
         // Side runs never own task status. Updating their local run record is
         // sufficient and avoids reloading every project, task, Agent, and flow.

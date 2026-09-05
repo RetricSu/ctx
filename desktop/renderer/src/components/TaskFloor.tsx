@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { CSSProperties, ReactElement } from "react";
-import type { AgentDefinition, AgentRun, AgentSquad, LiveAgentSession, TaskRecord } from "../../../shared/ipc.js";
+import type { AgentDefinition, AgentSquad, FloorRun, LiveAgentSession, TaskRecord } from "../../../shared/ipc.js";
 import {
   brickAriaDetail,
   buildTaskFloor,
@@ -9,7 +9,7 @@ import {
 
 interface TaskFloorProps {
   tasks: readonly TaskRecord[];
-  runs: readonly AgentRun[];
+  runs: readonly FloorRun[];
   agents: readonly AgentDefinition[];
   squads?: readonly AgentSquad[];
   liveSessions: readonly LiveAgentSession[];

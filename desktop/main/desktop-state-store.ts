@@ -712,7 +712,9 @@ function isAgentRun(value: unknown): value is AgentRun {
     && (value.startedAt === null || typeof value.startedAt === "string")
     && typeof value.updatedAt === "string"
     && (value.completedAt === null || typeof value.completedAt === "string")
-    && (value.issue === null || typeof value.issue === "string");
+    && (value.issue === null || typeof value.issue === "string")
+    && (value.activeMs === undefined || (typeof value.activeMs === "number" && Number.isFinite(value.activeMs) && value.activeMs >= 0))
+    && (value.busyStartedAt === undefined || value.busyStartedAt === null || typeof value.busyStartedAt === "string");
 }
 
 function isHandoffArtifact(value: unknown): value is HandoffArtifact {

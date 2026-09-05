@@ -124,9 +124,155 @@ test("task floor runs are filtered by project and main lane in one snapshot", as
   const otherPrepared = await agents.prepareAgentRun({ taskId: "task_other", agentId: "agent_reviewer", inventory: INVENTORY });
   const other = await workflows.createAgentRun({ taskId: "task_other", prepared: otherPrepared, inputFingerprint: "sha256:other" });
 
-  assert.deepEqual((await workflows.listTaskFloorRuns("repo_flow")).map((run) => run.id), [main.id]);
+  const listed = await workflows.listTaskFloorRuns("repo_flow");
+  assert.deepEqual(listed.map((run) => run.id), [main.id]);
   assert.equal(side.lane, "side");
   assert.equal(other.taskId, "task_other");
+  assert.equal("agent" in listed[0]!, false);
+  assert.equal("runtimeTarget" in listed[0]!, false);
+  assert.equal("instructions" in listed[0]!, false);
+  assert.equal("inputFingerprint" in listed[0]!, false);
+  assert.equal(listed[0]?.taskId, "task_flow");
+  assert.equal(listed[0]?.lane, "main");
+  assert.equal(listed[0]?.activeMs, 0);
+  assert.equal(listed[0]?.busyStartedAt, null);
+});
+
+test("idle then accept does not add waiting time to activeMs", async () => {
+  let nowMs = Date.parse(NOW);
+  const { workflows, agents } = await setup({ now: () => new Date(nowMs) });
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
+  const run = await workflows.createAgentRun({ taskId: "task_flow", prepared, inputFingerprint: "sha256:one" });
+  await workflows.updateAgentRun(run.id, { status: "running", sessionId: "session", startedAt: new Date(nowMs).toISOString() });
+
+  nowMs += 10 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "idle" });
+  let stored = await workflows.getAgentRun(run.id);
+  assert.equal(stored.activeMs, 10 * 60_000);
+  assert.equal(stored.busyStartedAt, null);
+
+  nowMs += 2 * 60 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "completed", completedAt: new Date(nowMs).toISOString() });
+  stored = await workflows.getAgentRun(run.id);
+  assert.equal(stored.status, "completed");
+  assert.equal(stored.activeMs, 10 * 60_000);
+  assert.equal(stored.busyStartedAt, null);
+});
+
+test("follow-up only opens a new busy segment", async () => {
+  let nowMs = Date.parse(NOW);
+  const { workflows, agents } = await setup({ now: () => new Date(nowMs) });
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
+  const run = await workflows.createAgentRun({ taskId: "task_flow", prepared, inputFingerprint: "sha256:one" });
+  await workflows.updateAgentRun(run.id, { status: "starting", startedAt: new Date(nowMs).toISOString() });
+  nowMs += 60_000;
+  await workflows.updateAgentRun(run.id, { status: "running", sessionId: "session" });
+  nowMs += 9 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "idle" });
+  assert.equal((await workflows.getAgentRun(run.id)).activeMs, 10 * 60_000);
+
+  nowMs += 2 * 60 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "running", completedAt: null });
+  let stored = await workflows.getAgentRun(run.id);
+  assert.equal(stored.activeMs, 10 * 60_000);
+  assert.equal(stored.busyStartedAt, new Date(nowMs).toISOString());
+
+  nowMs += 5 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "idle" });
+  stored = await workflows.getAgentRun(run.id);
+  assert.equal(stored.activeMs, 15 * 60_000);
+  assert.equal(stored.busyStartedAt, null);
+});
+
+test("needs_permission settles immediately and waiting is not counted", async () => {
+  let nowMs = Date.parse(NOW);
+  const { workflows, agents } = await setup({ now: () => new Date(nowMs) });
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
+  const run = await workflows.createAgentRun({ taskId: "task_flow", prepared, inputFingerprint: "sha256:one" });
+  await workflows.updateAgentRun(run.id, { status: "running", startedAt: new Date(nowMs).toISOString() });
+  nowMs += 8 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "needs_permission" });
+  assert.equal((await workflows.getAgentRun(run.id)).activeMs, 8 * 60_000);
+
+  nowMs += 60 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "running", issue: null });
+  nowMs += 2 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "idle" });
+  assert.equal((await workflows.getAgentRun(run.id)).activeMs, 10 * 60_000);
+});
+
+test("recovering a busy run settles the open segment", async () => {
+  let nowMs = Date.parse(NOW);
+  const { workflows, agents } = await setup({ now: () => new Date(nowMs) });
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
+  const run = await workflows.createAgentRun({ taskId: "task_flow", prepared, inputFingerprint: "sha256:one" });
+  await workflows.updateAgentRun(run.id, { status: "running", startedAt: new Date(nowMs).toISOString() });
+  nowMs += 7 * 60_000;
+  const recovered = await workflows.recoverInterruptedRuns();
+  const stored = recovered.agentRuns.find((item) => item.id === run.id);
+  assert.equal(stored?.status, "needs_attention");
+  assert.equal(stored?.activeMs, 7 * 60_000);
+  assert.equal(stored?.busyStartedAt, null);
+});
+
+test("legacy idle then complete freezes at idle updatedAt, not waiting", async () => {
+  let nowMs = Date.parse(NOW);
+  const { store, workflows, agents } = await setup({ now: () => new Date(nowMs) });
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
+  const run = await workflows.createAgentRun({ taskId: "task_flow", prepared, inputFingerprint: "sha256:one" });
+  await workflows.updateAgentRun(run.id, { status: "running", startedAt: new Date(nowMs).toISOString() });
+  nowMs += 10 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "idle" });
+  const idle = await workflows.getAgentRun(run.id);
+  assert.equal(typeof idle.startedAt, "string");
+  const frozenMs = Date.parse(idle.updatedAt) - Date.parse(idle.startedAt ?? "");
+  assert.equal(frozenMs, 10 * 60_000);
+
+  await store.update((state) => {
+    const stored = state.agentRuns[run.id];
+    if (!stored) return;
+    delete stored.activeMs;
+    delete stored.busyStartedAt;
+  });
+
+  nowMs += 2 * 60 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "completed", completedAt: new Date(nowMs).toISOString() });
+  const stored = await workflows.getAgentRun(run.id);
+  assert.equal(stored.activeMs, frozenMs);
+  assert.equal(stored.busyStartedAt, null);
+});
+
+test("legacy idle follow-up seeds activeMs from idle duration", async () => {
+  let nowMs = Date.parse(NOW);
+  const { store, workflows, agents } = await setup({ now: () => new Date(nowMs) });
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
+  const run = await workflows.createAgentRun({ taskId: "task_flow", prepared, inputFingerprint: "sha256:one" });
+  await workflows.updateAgentRun(run.id, { status: "running", startedAt: new Date(nowMs).toISOString() });
+  nowMs += 10 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "idle" });
+  const idle = await workflows.getAgentRun(run.id);
+  assert.equal(typeof idle.startedAt, "string");
+  const frozenMs = Date.parse(idle.updatedAt) - Date.parse(idle.startedAt ?? "");
+  assert.equal(frozenMs, 10 * 60_000);
+
+  await store.update((state) => {
+    const stored = state.agentRuns[run.id];
+    if (!stored) return;
+    delete stored.activeMs;
+    delete stored.busyStartedAt;
+  });
+
+  nowMs += 2 * 60 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "running", completedAt: null });
+  let stored = await workflows.getAgentRun(run.id);
+  assert.equal(stored.activeMs, frozenMs);
+  assert.equal(stored.busyStartedAt, new Date(nowMs).toISOString());
+
+  nowMs += 5 * 60_000;
+  await workflows.updateAgentRun(run.id, { status: "idle" });
+  stored = await workflows.getAgentRun(run.id);
+  assert.equal(stored.activeMs, frozenMs + 5 * 60_000);
+  assert.equal(stored.busyStartedAt, null);
 });
 
 test("task aggregation keeps permission, input, and acceptance distinct", () => {
@@ -149,10 +295,11 @@ test("member results never become delivery until the leader transitions", () => 
   );
 });
 
-async function setup() {
-  const store = new DesktopStateStore({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-workflow-")), now: () => new Date(NOW) });
-  const workflows = new WorkflowService(store, { now: () => new Date(NOW), idGenerator: (() => { let index = 0; return () => String(++index); })() });
-  const agents = new AgentService(store, { now: () => new Date(NOW) });
+async function setup(options: { now?: () => Date } = {}) {
+  const now = options.now ?? (() => new Date(NOW));
+  const store = new DesktopStateStore({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-workflow-")), now });
+  const workflows = new WorkflowService(store, { now, idGenerator: (() => { let index = 0; return () => String(++index); })() });
+  const agents = new AgentService(store, { now });
   await store.update((state) => { state.tasks.task_flow = fakeTask(); });
   return { store, workflows, agents };
 }
