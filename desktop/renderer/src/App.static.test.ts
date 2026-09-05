@@ -626,7 +626,7 @@ test("new-task composer remembers runtime and access preferences per project", (
   assert.match(appSource, /setNewTaskRuntimeOverride\(prefs\.runtimeOverride\)/);
   assert.match(appSource, /setSelectedAccessMode\(prefs\.accessMode\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeProject\.repoId/);
-  assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ accessMode \}\)/);
   assert.doesNotMatch(appSource, /ctx-desktop:last-runtime-target/);
 });
@@ -1159,6 +1159,8 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /agentDisabled=\{floorOpen \|\| Boolean\(composerTask\)/);
   assert.match(appSource, /Talk to the project Manager/);
   assert.match(appSource, /<DeskConversation/);
+  assert.match(appSource, /floorOpen \? deskTimeline.length : 0/);
+  assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
   assert.match(appSource, /className="floor-workspace"/);
   assert.doesNotMatch(appSource, /\{!floorOpen \? \(\s*<div className="composer-dock"/);
   assert.match(appSource, /canStop=\{floorOpen \? canStopDesk : canStopTask\}/);

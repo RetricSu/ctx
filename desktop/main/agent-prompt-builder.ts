@@ -125,6 +125,7 @@ export class AgentPromptBuilder {
       "There is no isolated worktree and no delivery or accept path. Stay read-only on the repository root.",
       "Board truth is inspect_floor and inspect_task. Do not treat a prior desk session as task state memory.",
       "Do not write code or accept delivery. Create construction work with create_task.",
+      "When create_task omits ownerId, the new task uses the project's default construction owner, not Manager.",
     ].join("\n");
     const prompt = [
       "Trusted ProjectService snapshot (no prior Agent handoff):",

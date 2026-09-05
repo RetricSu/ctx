@@ -118,11 +118,25 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   assert.equal(tasks.length, 1);
   assert.equal(tasks[0]?.title, "Docs pass");
   assert.notEqual(tasks[0]?.id, deskId);
+  assert.notEqual(tasks[0]?.ownerAgentId, MANAGER_AGENT_ID);
   assert.ok(tasks[0]?.worktreePath);
   assert.notEqual(tasks[0]?.worktreePath, preflight.repoRoot);
+  const constructionRuns = await runService.listTaskAgentRuns(tasks[0]!.id);
+  assert.notEqual(constructionRuns.at(-1)?.agent.agentId, MANAGER_AGENT_ID);
+  assert.notEqual(constructionRuns.at(-1)?.agent.workspaceMode, "read_only");
   const floor = await runService.listTaskFloorRuns(preflight.repoId);
   assert.equal(floor.some((run) => run.taskId === tasks[0]?.id), true);
   assert.equal(floor.some((run) => run.taskId === deskId), false);
+
+  const redirected = await fake.starts[1]?.toolSession?.invoke("create_task", {
+    title: "Manager owned",
+    ownerId: MANAGER_AGENT_ID,
+  });
+  assert.match(redirected ?? "", /Manager cannot own construction work/);
+  assert.match(redirected ?? "", /project default owner/);
+  const redirectedTask = (await projectService.listTasks()).find((task) => task.title === "Manager owned");
+  assert.ok(redirectedTask);
+  assert.notEqual(redirectedTask.ownerAgentId, MANAGER_AGENT_ID);
 
   const inspect = fake.starts[1]?.toolSession?.invoke("inspect_task", { taskId: deskId });
   assert.ok(inspect);

@@ -575,6 +575,8 @@ export function App(): ReactElement {
   const deskTimeline = useMemo(() => deskId
     ? taskTimeline.filter((item) => item.taskId === deskId)
     : [], [deskId, taskTimeline]);
+  const floorDeskTimelineLength = floorOpen ? deskTimeline.length : 0;
+  const floorDeskTimelineTail = floorOpen ? deskTimeline.at(-1) ?? null : null;
   const latestDeskRun = deskRuns.at(-1) ?? null;
   const canStopDesk = Boolean(deskId
     && latestDeskRun
@@ -1424,7 +1426,7 @@ export function App(): ReactElement {
     if (!composerTask) {
       setSelectedRuntimeTarget(target);
       setNewTaskRuntimeOverride(true);
-      persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
+      if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
       return;
     }
     const api = window.ctxDesktop;
@@ -1441,12 +1443,12 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, "update-runtime-target");
     }
-  }, [activeRepoId, beginTaskAction, composerTask, draftOwner, endTaskAction]);
+  }, [activeRepoId, beginTaskAction, composerTask, draftOwner, endTaskAction, floorOpen]);
 
   const useInheritedRuntime = useCallback(async () => {
     if (!composerTask) {
       setNewTaskRuntimeOverride(false);
-      persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+      if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
       return;
     }
     const api = window.ctxDesktop;
@@ -1466,7 +1468,7 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, "inherit-runtime");
     }
-  }, [activeRepoId, beginTaskAction, composerTask, endTaskAction, selectedRuntimeTarget]);
+  }, [activeRepoId, beginTaskAction, composerTask, endTaskAction, floorOpen, selectedRuntimeTarget]);
 
   const changeAccessMode = useCallback(async (accessMode: TaskAccessMode) => {
     if (!composerTask) {
@@ -2407,7 +2409,7 @@ export function App(): ReactElement {
     }
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     if (distanceFromBottom < 180) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }));
-  }, [selectedTimeline.length, selectedTimelineTail, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview, sideChatTransfer?.phase, handoffTransfer?.phase]);
+  }, [selectedTimeline.length, selectedTimelineTail, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview, sideChatTransfer?.phase, handoffTransfer?.phase, floorDeskTimelineLength, floorDeskTimelineTail]);
 
   useEffect(() => {
     const dialog = dialogRef.current;

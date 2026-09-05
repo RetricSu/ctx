@@ -22,6 +22,7 @@ import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
   hasLiveMainSession,
   isDeskTaskId,
+  MANAGER_AGENT_ID,
   MAX_IMAGE_ATTACHMENT_BYTES,
   deskTaskId,
   repoIdFromDeskTaskId,
@@ -2613,7 +2614,17 @@ ${message}`;
   private async executeCreateTask(context: ToolContext, input: CreateTaskToolInput): Promise<string> {
     const active = this.activeForTool(context);
     const repoId = await this.repoIdForRun(context.taskId);
-    const owner = input.owner ?? { type: "agent" as const, id: context.agentId };
+    let owner = input.owner ?? { type: "agent" as const, id: context.agentId };
+    let ownerNote = "";
+    if (isDeskTaskId(active.taskId)) {
+      const preferences = await this.agentService.getPreferences();
+      if (!input.owner) {
+        owner = preferences.defaultOwner;
+      } else if (owner.type === "agent" && owner.id === MANAGER_AGENT_ID) {
+        owner = preferences.defaultOwner;
+        ownerNote = ` Manager cannot own construction work; assigned to the project default owner ${owner.type}:${owner.id} instead.`;
+      }
+    }
     const created = await this.projectService.createTask({
       repoId,
       title: input.title,
@@ -2630,7 +2641,7 @@ ${message}`;
       status: "running",
       message: `Created and started task ${created.title}.`,
     });
-    return `Created task ${created.title} (${created.id}) and started its first run. It does not change this task.`;
+    return `Created task ${created.title} (${created.id}) and started its first run. It does not change this task.${ownerNote}`;
   }
 
   private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {

@@ -200,6 +200,7 @@ test("desk prompt keeps Manager identity and forbids delivery without a task bri
   assert.match(prompt.system, /project Manager desk/);
   assert.match(prompt.system, /inspect_floor/);
   assert.match(prompt.system, /Do not write code or accept delivery/);
+  assert.match(prompt.system, /default construction owner/);
   assert.match(prompt.system, /Ask before splitting large work/);
   assert.doesNotMatch(prompt.system, /squad member assignment/);
   assert.match(prompt.prompt, /What's stuck\?/);
