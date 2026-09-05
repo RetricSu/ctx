@@ -180,6 +180,35 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   assert.match(side.system, /advisory side chat/i);
 });
 
+test("desk prompt keeps Manager identity and forbids delivery without a task briefing", () => {
+  const builder = new AgentPromptBuilder();
+  const prompt = builder.buildDesk({
+    agent: {
+      agentId: "agent_manager",
+      name: "Manager",
+      instructions: "Watch the board. Split work, assign it, and throw stuck tasks to the user. Do not write code or accept delivery.",
+      outputContract: "Return the board summary, what was assigned, and what needs the human.",
+      workspaceMode: "read_only",
+      accessCeiling: "auto",
+      continuity: [{ id: "c1", kind: "working_pattern", text: "Ask before splitting large work." }],
+      capturedAt: "2026-08-26T08:00:00.000Z",
+    },
+    stageInstructions: "What's stuck?",
+  });
+  assert.match(prompt.system, /Name: Manager/);
+  assert.match(prompt.system, /Workspace mode: read_only/);
+  assert.match(prompt.system, /project Manager desk/);
+  assert.match(prompt.system, /inspect_floor/);
+  assert.match(prompt.system, /Do not write code or accept delivery/);
+  assert.match(prompt.system, /default construction owner/);
+  assert.match(prompt.system, /Ask before splitting large work/);
+  assert.doesNotMatch(prompt.system, /squad member assignment/);
+  assert.match(prompt.prompt, /What's stuck\?/);
+  assert.match(prompt.prompt, /Inspect the floor before acting/);
+  assert.doesNotMatch(prompt.prompt, /rename_task/);
+  assert.doesNotMatch(prompt.prompt, /Accepted ctx claims/);
+});
+
 function fakeTask(): TaskRecord {
   return {
     id: "task_prompt",

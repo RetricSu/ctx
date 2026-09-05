@@ -346,6 +346,12 @@ body {
   flex: 1;
 }
 
+.floor-dispatch .floor-workspace {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
 .floor-dispatch .composer-dock {
   padding-inline: 16px;
 }

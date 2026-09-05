@@ -4,6 +4,22 @@ export const MAX_IMAGE_ATTACHMENTS = 4;
 export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES = 20 * 1024 * 1024;
 
+export const MANAGER_AGENT_ID = "agent_manager";
+export const DESK_TASK_PREFIX = "desk:";
+
+export function deskTaskId(repoId: string): string {
+  return `${DESK_TASK_PREFIX}${repoId}`;
+}
+
+export function isDeskTaskId(taskId: string): boolean {
+  return taskId.startsWith(DESK_TASK_PREFIX) && taskId.length > DESK_TASK_PREFIX.length;
+}
+
+export function repoIdFromDeskTaskId(taskId: string): string | null {
+  if (!isDeskTaskId(taskId)) return null;
+  return taskId.slice(DESK_TASK_PREFIX.length);
+}
+
 export type ImageAttachmentMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 
 export interface ImageAttachmentInput {
@@ -94,6 +110,8 @@ export const DESKTOP_IPC = {
   ignoreCandidate: "ctx-desktop:candidate:ignore",
   runTask: "ctx-desktop:task:run",
   sendTaskFollowup: "ctx-desktop:task:follow-up",
+  sendManagerDesk: "ctx-desktop:desk:send",
+  stopManagerDesk: "ctx-desktop:desk:stop",
   stopTask: "ctx-desktop:task:stop",
   abandonTask: "ctx-desktop:task:abandon",
   respondTaskPermission: "ctx-desktop:task:respond-permission",
@@ -371,6 +389,8 @@ export interface DesktopApi {
   ignoreCandidate(candidateId: string): Promise<CandidateRecord>;
   runTask(input: TaskRunInput): Promise<TaskRunResult>;
   sendTaskFollowup(input: TaskFollowupInput): Promise<void>;
+  sendManagerDesk(input: ManagerDeskSendInput): Promise<AgentRun>;
+  stopManagerDesk(repoId: string): Promise<AgentRun | null>;
   stopTask(taskId: string): Promise<TaskRecord>;
   abandonTask(taskId: string): Promise<TaskRecord>;
   respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
@@ -1246,6 +1266,18 @@ export interface TaskFollowupInput {
   messageId?: string;
   interrupt?: boolean;
   /** Remove an already queued follow-up without ever sending it. */
+  discard?: boolean;
+}
+
+export interface ManagerDeskSendInput {
+  repoId: string;
+  message: string;
+  attachments?: ImageAttachmentInput[];
+  runtimeTarget?: RuntimeTarget;
+  /** Send an already queued desk follow-up as an interruption of the active turn. */
+  messageId?: string;
+  interrupt?: boolean;
+  /** Remove an already queued desk follow-up without ever sending it. */
   discard?: boolean;
 }
 

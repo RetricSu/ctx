@@ -28,6 +28,7 @@ import {
   type SpeechStreamChunkInput,
   type SynthesizeSpeechInput,
   type TaskFollowupInput,
+  type ManagerDeskSendInput,
   type TaskPermissionResponseInput,
   type TaskQuestionResponseInput,
   type TaskRunInput,
@@ -533,6 +534,17 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.sendTaskFollowup, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.sendFollowup(assertTaskFollowupInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.sendManagerDesk, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.sendManagerDesk(assertManagerDeskSendInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.stopManagerDesk, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    return runService.stopManagerDesk(repoId);
   });
 
   ipcMain.handle(DESKTOP_IPC.stopTask, async (event, taskId: unknown) => {
@@ -1043,6 +1055,34 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
     taskId: input.taskId,
     message: input.message,
     ...(attachments.length ? { attachments } : {}),
+    ...(messageId ? { messageId } : {}),
+    ...(interrupt ? { interrupt: true } : {}),
+    ...(discard ? { discard: true } : {}),
+  };
+}
+
+function assertManagerDeskSendInput(value: unknown): ManagerDeskSendInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Desk input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  if (typeof input.message !== "string") throw new Error("message must be text.");
+  const attachments = assertImageAttachments(input.attachments);
+  const messageId = input.messageId === undefined ? null : (assertString(input.messageId, "messageId"), input.messageId);
+  const interrupt = input.interrupt === true;
+  if (input.interrupt !== undefined && typeof input.interrupt !== "boolean") throw new Error("interrupt must be a boolean.");
+  const discard = input.discard === true;
+  if (input.discard !== undefined && typeof input.discard !== "boolean") throw new Error("discard must be a boolean.");
+  if (interrupt && discard) throw new Error("A follow-up cannot be both interrupted and discarded.");
+  if (!input.message.trim() && attachments.length === 0 && !((interrupt || discard) && messageId)) {
+    throw new Error("A follow-up message or image attachment is required.");
+  }
+  return {
+    repoId: input.repoId,
+    message: input.message,
+    ...(attachments.length ? { attachments } : {}),
+    ...(input.runtimeTarget !== undefined ? { runtimeTarget: assertRuntimeTarget(input.runtimeTarget) } : {}),
     ...(messageId ? { messageId } : {}),
     ...(interrupt ? { interrupt: true } : {}),
     ...(discard ? { discard: true } : {}),

@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { RuntimeTarget, TaskRecord } from "../shared/ipc.js";
+import { deskTaskId, MANAGER_AGENT_ID, type RuntimeTarget, type TaskRecord } from "../shared/ipc.js";
 import { AgentService } from "./agent-service.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
 import {
@@ -111,6 +111,37 @@ test("task Agent Runs keep start order when an older run is updated later", asyn
   });
 
   assert.deepEqual((await workflows.listTaskAgentRuns("task_flow")).map((run) => run.id), [first.id, second.id]);
+});
+
+test("desk AgentRuns persist without a TaskRecord and stay off the floor", async () => {
+  const { store, workflows } = await setup();
+  const deskId = deskTaskId("repo_flow");
+  const now = NOW;
+  const run = await workflows.createAgentRun({
+    taskId: deskId,
+    prepared: {
+      snapshot: {
+        agentId: MANAGER_AGENT_ID,
+        name: "Manager",
+        instructions: "Watch the board.",
+        outputContract: "Return the board summary.",
+        workspaceMode: "read_only",
+        accessCeiling: "auto",
+        continuity: [],
+        capturedAt: now,
+      },
+      runtimeTarget: TARGET,
+      effectiveAccessMode: "auto",
+    },
+    inputFingerprint: "desk:repo_flow",
+    baseHead: "abc",
+  });
+  assert.equal(run.taskId, deskId);
+  assert.equal(run.agent.agentId, MANAGER_AGENT_ID);
+  assert.equal(run.effectiveAccessMode, "auto");
+  assert.equal((await store.read()).tasks[deskId], undefined);
+  assert.deepEqual((await workflows.listTaskAgentRuns(deskId)).map((item) => item.id), [run.id]);
+  assert.deepEqual((await workflows.listTaskFloorRuns("repo_flow")).map((item) => item.id), []);
 });
 
 test("task floor runs are filtered by project and main lane in one snapshot", async () => {

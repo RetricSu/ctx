@@ -32,7 +32,7 @@ export function stripContinuityCandidates(text: string): string {
   return stripped === text ? text : stripped;
 }
 
-const WORKING_BUSY_ACTIONS = new Set(["create-task", "run-task"]);
+const WORKING_BUSY_ACTIONS = new Set(["create-task", "run-task", "desk-send"]);
 const WORKING_TASK_STATUSES = new Set<TaskStatus>(["running", "checking"]);
 const WORKING_RUN_STATUSES = new Set(["pending", "starting", "running"]);
 
@@ -71,7 +71,7 @@ export function shouldShowAgentWorkingHint(input: {
 export function buildMessageTimings(
   timeline: TaskTimelineItem[],
   runs: AgentRun[],
-  task: TaskRecord,
+  task: Pick<TaskRecord, "status" | "updatedAt">,
 ): Map<string, MessageTiming> {
   const timings = new Map<string, MessageTiming>();
   const runById = new Map(runs.map((run) => [run.id, run]));

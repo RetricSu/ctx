@@ -23,6 +23,14 @@ test("project memory interview keeps preview and answer validation in main", () 
   assert.match(ipcSource, /input\.answer\.length > 4_000/);
 });
 
+test("Manager desk send and stop stay behind validated IPC", () => {
+  assert.match(ipcSource, /return runService\.sendManagerDesk\(assertManagerDeskSendInput\(input\)\)/);
+  assert.match(ipcSource, /return runService\.stopManagerDesk\(repoId\)/);
+  assert.match(ipcSource, /function assertManagerDeskSendInput/);
+  assert.match(ipcSource, /assertString\(input\.repoId, "repoId"\)/);
+  assert.doesNotMatch(ipcSource, /runService\.sendFollowup\(assertManagerDeskSendInput/);
+});
+
 test("task result IPC transitions are owned by TaskRunService", () => {
   assert.match(ipcSource, /return runService\.runDeliveryReview\(taskId\);/);
   assert.match(ipcSource, /return runService\.verifyImpactedClaim\(parsed\.taskId, parsed\.claimId\);/);
