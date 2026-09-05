@@ -74,7 +74,10 @@
     "files": [
       "out/**/*",
       "desktop/resources/**/*",
-      "package.json"
+      "package.json",
+      "!**/node_modules/onnxruntime-web{,/**/*}",
+      "!**/node_modules/onnxruntime-node{,/**/*}",
+      "!**/*.map"
     ],
     "mac": {
       "target": "dir",
