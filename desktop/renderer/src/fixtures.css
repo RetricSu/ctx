@@ -333,7 +333,8 @@ body {
 
 .floor-dispatch {
   display: flex;
-  min-height: 420px;
+  height: 520px;
+  min-height: 0;
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
@@ -341,15 +342,11 @@ body {
   background: var(--surface-main);
 }
 
-.floor-dispatch .task-floor {
-  min-height: 0;
-  flex: 1;
-}
-
+/* The fixture frame mirrors the real workspace-main column: the floor
+   wrapper is the scroll-splitting region and the dock stays pinned. */
 .floor-dispatch .floor-workspace {
   min-height: 0;
   flex: 1;
-  overflow: auto;
 }
 
 .floor-dispatch .composer-dock {
