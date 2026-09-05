@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
-import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, INSPECT_FLOOR_NAME, inspectTaskTool, INSPECT_TASK_NAME, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseShowTextInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, showTextTool, SHOW_TEXT_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
+import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, INSPECT_FLOOR_NAME, inspectTaskTool, INSPECT_TASK_NAME, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseShowTextInput, parseStartTaskInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, showTextTool, SHOW_TEXT_NAME, startTaskTool, START_TASK_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
 import type { UsageProviderSnapshot, UsageSnapshot } from "../shared/ipc.js";
 
 const context: ToolContext = {
@@ -87,6 +87,16 @@ test("selectTools hides create_task from side chats and members", () => {
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_TASK_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+});
+
+test("selectTools hides start_task from side chats and members", () => {
+  const tool = startTaskTool(async (input) => input.taskId);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), START_TASK_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
 test("no agent tool writes the current task accessMode", () => {
@@ -475,6 +485,7 @@ test("parseCreateTaskInput matches the human New Task composer fields", () => {
     owner: null,
     placement: "isolated",
     runtimeTarget: null,
+    autostart: true,
   });
   assert.deepEqual(parseCreateTaskInput({
     title: "Fix sidebar",
@@ -498,6 +509,7 @@ test("parseCreateTaskInput matches the human New Task composer fields", () => {
       model: { providerId: "xai", modelId: "grok-4.6" },
       reasoningEffort: "xhigh",
     },
+    autostart: true,
   });
   assert.deepEqual(parseCreateTaskInput({
     title: "Review the diff",
@@ -519,6 +531,7 @@ test("parseCreateTaskInput matches the human New Task composer fields", () => {
     owner: { type: "squad", id: "squad_delivery" },
     placement: "isolated",
     runtimeTarget: null,
+    autostart: true,
   });
   assert.equal(createTaskTool(async (input) => input.title).inputSchema.required.join(), "title");
   assert.throws(() => parseCreateTaskInput({}), /title required/);
@@ -538,6 +551,23 @@ test("parseCreateTaskInput matches the human New Task composer fields", () => {
     runtimeId: "pi",
     modelId: "grok-4.6",
   }), /OpenCode and Pi models require providerId/);
+});
+
+test("parseCreateTaskInput autostart defaults true and accepts explicit booleans", () => {
+  assert.equal(parseCreateTaskInput({ title: "Queued", autostart: false }).autostart, false);
+  assert.equal(parseCreateTaskInput({ title: "Queued", autostart: true }).autostart, true);
+  assert.equal(parseCreateTaskInput({ title: "Queued", autostart: "false" }).autostart, false);
+  assert.equal(parseCreateTaskInput({ title: "Queued", autostart: "" }).autostart, true);
+  assert.equal(parseCreateTaskInput({ title: "Queued", autostart: null }).autostart, true);
+  assert.throws(() => parseCreateTaskInput({ title: "Queued", autostart: "maybe" }), /autostart must be true or false/);
+});
+
+test("parseStartTaskInput requires a task id", () => {
+  assert.deepEqual(parseStartTaskInput({ taskId: "  task_1  " }), { taskId: "task_1" });
+  assert.throws(() => parseStartTaskInput({}), /taskId required/);
+  assert.throws(() => parseStartTaskInput(null), /taskId required/);
+  assert.throws(() => parseStartTaskInput({ taskId: "   " }), /taskId required/);
+  assert.throws(() => parseStartTaskInput({ taskId: 12 }), /taskId required/);
 });
 
 test("parseListAgentsInput defaults to a short active list", () => {
@@ -1107,6 +1137,24 @@ test("adapters render boolean and enum parameters", async () => {
   } finally {
     await session.close();
   }
+});
+
+test("run-service registers start_task on main-lane sessions only", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /startTaskTool\(/);
+  assert.match(source, /executeStartTask/);
+  assert.match(source, /Task must be ready_to_run or needs_attention before starting/);
+  assert.doesNotMatch(source, /executeStartTask\(.*\)\s*\{[^}]*desk/);
+});
+
+test("task status machine stays closed: todo is ready_to_run, no new status or floor band", () => {
+  const ipcSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "ipc.ts"), "utf8");
+  const statusType = ipcSource.slice(ipcSource.indexOf("export type TaskStatus"), ipcSource.indexOf("export type TaskFloorBand"));
+  assert.doesNotMatch(statusType, /todo/);
+  assert.match(statusType, /"ready_to_run"/);
+  const floorBands = ipcSource.slice(ipcSource.indexOf("export type TaskFloorBand"), ipcSource.indexOf("export function taskFloorBand"));
+  assert.match(floorBands, /"queued"/);
+  assert.doesNotMatch(floorBands, /todo/);
 });
 
 test("Pi create_task schema keeps runtime fields optional", async () => {

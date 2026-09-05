@@ -696,6 +696,7 @@ function ComposerPanel(props: {
   agentDisabled?: boolean;
   accessMode?: "ask" | "auto" | "full";
   accessDisabled?: boolean;
+  startNow?: boolean;
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
   agentMenuOpen?: boolean;
@@ -742,6 +743,7 @@ function ComposerPanel(props: {
         onRemoveFileAttachment={noop}
         onSubmit={noop}
         onStop={noop}
+        {...(props.startNow !== undefined ? { startNow: props.startNow, onStartNowChange: noop } : {})}
         onAccessModeChange={noop}
         onAgentChange={noop}
         onRuntimeTargetChange={noop}
@@ -2197,6 +2199,14 @@ const catalog: FixtureSection[] = [
             value={"composer组件打字多行的话好像有点难受\n你看看\n是不是这么个事"}
           />
         ),
+      },
+      {
+        id: "todo",
+        title: "Queued as Todo",
+        note: "Start now / Todo picker keeps the task on the board",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel startNow={false} />,
       },
       {
         id: "multiline-image",

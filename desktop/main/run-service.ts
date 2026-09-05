@@ -17,7 +17,7 @@ import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
+import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, startTaskTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type StartTaskToolInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
   hasLiveMainSession,
@@ -2479,6 +2479,7 @@ ${message}`;
         renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
         readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
         assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
+        startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
       ]),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       showTextTool((input, ctx) => this.executeShowText(ctx, input)),
@@ -2634,6 +2635,15 @@ ${message}`;
       ...(owner.type === "agent" ? { ownerAgentId: owner.id } : {}),
       placement: input.placement,
     });
+    if (!input.autostart) {
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "status",
+        status: "running",
+        message: `Created task ${created.title}; it stays queued on the board.`,
+      });
+      return `Created task ${created.title} (${created.id}) without starting it. It stays queued until start_task or a human starts it. It does not change this task.${ownerNote}`;
+    }
     await this.runTask(created.id);
     await this.recordAndEmit(active, {
       taskId: active.taskId,
@@ -2642,6 +2652,26 @@ ${message}`;
       message: `Created and started task ${created.title}.`,
     });
     return `Created task ${created.title} (${created.id}) and started its first run. It does not change this task.${ownerNote}`;
+  }
+
+  private async executeStartTask(context: ToolContext, input: StartTaskToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (isDeskTaskId(active.taskId)) throw new Error("Desk cannot start construction tasks.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    const task = await this.projectService.getTask(input.taskId);
+    if (isDeskTaskId(task.id)) throw new Error("Desk is not a construction task.");
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+    if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
+      throw new Error(`Task must be ready_to_run or needs_attention before starting; found ${task.status}.`);
+    }
+    await this.runTask(task.id);
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Started task ${task.title}.`,
+    });
+    return `Started task ${task.title} (${task.id}). It does not change this task.`;
   }
 
   private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {

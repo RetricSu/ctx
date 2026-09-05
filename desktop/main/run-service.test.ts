@@ -814,6 +814,37 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
   assert.equal(squadTask.status, "running");
   assert.equal(fake.starts.length, 4);
 
+  const queued = await toolSession.invoke("create_task", { title: "Queue docs pass", autostart: false });
+  assert.match(queued, /Created task Queue docs pass \(task_/);
+  assert.match(queued, /without starting it/);
+  const queuedTask = (await projectService.listTasks()).find((item) => item.title === "Queue docs pass");
+  assert.ok(queuedTask);
+  assert.equal(queuedTask.status, "ready_to_run");
+  assert.equal(fake.starts.length, 4);
+
+  const started = await toolSession.invoke("start_task", { taskId: queuedTask.id });
+  assert.match(started, /Started task Queue docs pass \(task_/);
+  assert.equal((await projectService.getTask(queuedTask.id)).status, "running");
+  assert.equal(fake.starts.length, 5);
+  assert.equal(fake.starts[4]?.cwd, queuedTask.worktreePath);
+  // start_task does not switch the caller's task.
+  assert.equal((await projectService.getTask(task.id)).title, "Create task tool");
+
+  await assert.rejects(toolSession.invoke("start_task", { taskId: queuedTask.id }), /must be ready_to_run or needs_attention/);
+  await assert.rejects(toolSession.invoke("start_task", {}), /taskId required/);
+  await assert.rejects(toolSession.invoke("start_task", { taskId: "task_missing" }), /Unknown task/);
+
+  const otherRepo = makeRepo();
+  const otherPreflight = await projectService.selectRepository(otherRepo);
+  const otherTask = await projectService.createTask({
+    repoId: otherPreflight.repoId,
+    title: "Other project",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  await assert.rejects(toolSession.invoke("start_task", { taskId: otherTask.id }), /Task is not in this project/);
+  assert.equal((await projectService.getTask(otherTask.id)).status, "ready_to_run");
+
   await assert.rejects(toolSession.invoke("create_task", {}), /title required/);
   await assert.rejects(toolSession.invoke("create_task", {
     title: "Nope",
@@ -824,7 +855,7 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
     modelId: "gpt-5",
   }), /Squad owners cannot override runtime/);
 
-  for (const taskId of [task.id, created.id, sibling.id, squadTask.id]) {
+  for (const taskId of [task.id, created.id, sibling.id, squadTask.id, queuedTask.id, otherTask.id]) {
     await runService.stopTask(taskId).catch(() => undefined);
   }
 });

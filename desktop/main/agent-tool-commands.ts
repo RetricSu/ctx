@@ -58,7 +58,10 @@ export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this sa
 export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
 
 export const CREATE_TASK_NAME = "create_task";
-export const CREATE_TASK_DESCRIPTION = "Create a ctx task and start its first run. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar and starts the task; does not change this task.";
+export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; starts the first run unless autostart is false, in which case it stays queued. Does not change this task.";
+
+export const START_TASK_NAME = "start_task";
+export const START_TASK_DESCRIPTION = "Start a queued ctx task in this project from the board. Use it for tasks created with autostart false, or any ready_to_run task that never started. taskId comes from list_tasks or inspect_floor. Does not change this task.";
 
 export const LIST_AGENTS_NAME = "list_agents";
 export const LIST_AGENTS_DESCRIPTION = "List personal Agents as compact id/name/access rows. Active only by default; omits instructions and contracts. Use before update_agent if you need an id.";
@@ -98,6 +101,12 @@ export interface CreateTaskToolInput {
   owner: RosterOwner | null;
   placement: TaskPlacement;
   runtimeTarget: RuntimeTarget | null;
+  /** True starts the first run immediately; false leaves the task queued on the board. */
+  autostart: boolean;
+}
+
+export interface StartTaskToolInput {
+  taskId: string;
 }
 
 const WORKSPACE_MODES: AgentWorkspaceMode[] = ["read_only", "read_write"];
@@ -675,6 +684,7 @@ export function createTaskTool(
         ownerType: { type: "string", enum: OWNER_TYPES, description: "agent or squad. Defaults to agent." },
         ownerId: { type: "string", description: "Owner Agent or Squad id. Omit to keep the current Agent." },
         placement: { type: "string", enum: PLACEMENTS, description: "isolated or primary. Defaults to isolated." },
+        autostart: { type: "boolean", description: "Start the first run immediately. Default true; false keeps the task queued on the board." },
         runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, or dsh. Omit to use the owner's default. Squad owners cannot override." },
         profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
         providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode and Pi models." },
@@ -694,7 +704,7 @@ export function createTaskTool(
       label: "Create task",
       promptSnippet: "Create a task with the human New Task composer fields",
       promptGuidelines: [
-        "Use create_task to add a task in this project, same as the human New Task composer. title is the first user message. ownerType is agent or squad; omit ownerId to keep the current Agent. accessMode is ask, auto, or full. placement is isolated or primary. Omit runtime fields to use the owner's default. Squad owners cannot set a runtime override. It starts the new task's first run, but does not switch the current task.",
+        "Use create_task to add a task in this project, same as the human New Task composer. title is the first user message. ownerType is agent or squad; omit ownerId to keep the current Agent. accessMode is ask, auto, or full. placement is isolated or primary. autostart defaults true and starts the first run; set autostart false to queue the task for later, then use start_task. Omit runtime fields to use the owner's default. Squad owners cannot set a runtime override. It does not switch the current task.",
       ],
     },
   };
@@ -720,7 +730,58 @@ export function parseCreateTaskInput(input: unknown): CreateTaskToolInput {
     owner: ownerId ? { type: ownerType, id: ownerId } : null,
     placement,
     runtimeTarget,
+    autostart: parseOptionalAutostart(record.autostart),
   };
+}
+
+export function startTaskTool(
+  execute: (input: StartTaskToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: START_TASK_NAME,
+    description: START_TASK_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks. Must be in this project and queued (ready_to_run)." },
+      },
+      required: ["taskId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseStartTaskInput,
+    execute: (input, context) => execute(input as StartTaskToolInput, context),
+    pi: {
+      label: "Start task",
+      promptSnippet: "Start a queued task in this project",
+      promptGuidelines: [
+        "Use start_task to launch a queued task on this project's board, for example one created with autostart false. taskId comes from list_tasks. The task must be ready_to_run or needs_attention. It does not change the current task.",
+      ],
+    },
+  };
+}
+
+export function parseStartTaskInput(input: unknown): StartTaskToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string") throw new Error("taskId required");
+  const taskId = record.taskId.trim();
+  if (!taskId) throw new Error("taskId required");
+  return { taskId };
+}
+
+/** Omitted or empty means true (the create_task default), unlike optionalBoolean which defaults false. */
+function parseOptionalAutostart(value: unknown): boolean {
+  if (value === undefined || value === null || value === "") return true;
+  if (typeof value === "boolean") return value;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw new Error("autostart must be true or false");
 }
 
 export function listAgentsTool(

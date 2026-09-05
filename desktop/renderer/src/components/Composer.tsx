@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Hand, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Hand, Image as ImageIcon, Laptop, ListTodo, LoaderCircle, Mic, Pencil, Play, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
   AgentSquad,
@@ -70,6 +70,10 @@ interface ComposerProps {
   onRemoveFileAttachment(id: string): void;
   onSubmit(): void;
   onStop(): void;
+  /** New-task mode only: undefined hides the picker; true starts the run now, false queues a todo. */
+  startNow?: boolean;
+  onStartNowChange?(value: boolean): void;
+  startNowDisabled?: boolean;
   onAccessModeChange(value: TaskAccessMode): void;
   onAgentChange(agentId: string): void;
   onRuntimeTargetChange(value: RuntimeTarget): void;
@@ -99,6 +103,7 @@ function syncComposerTextareaHeight(node: HTMLTextAreaElement): void {
 
 export function Composer(props: ComposerProps): ReactElement {
   const accessMenuRef = useRef<HTMLDetailsElement>(null);
+  const startNowMenuRef = useRef<HTMLDetailsElement>(null);
   const agentMenuRef = useRef<HTMLDetailsElement>(null);
   const ownerSearchRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -116,7 +121,7 @@ export function Composer(props: ComposerProps): ReactElement {
     }
     syncComposerTextareaHeight(node);
   }, [props.value, props.imageAttachments.length, props.fileAttachments.length, props.runtimeHandoffNotice]);
-  useDismissibleDetails(accessMenuRef, agentMenuRef);
+  useDismissibleDetails(accessMenuRef, startNowMenuRef, agentMenuRef);
   const liveDiffSummary = useWorktreeDiffSummary(
     props.diffSummary !== undefined ? null : props.repoId,
     props.taskId,
@@ -344,6 +349,52 @@ export function Composer(props: ComposerProps): ReactElement {
                 ))}
               </div>
             </details>
+            {props.startNow !== undefined ? (
+              <details
+                className={`start-now-picker${props.startNow ? " is-start-now" : " is-todo"}${props.startNowDisabled ? " is-disabled" : ""}`}
+                ref={startNowMenuRef}
+              >
+                <summary
+                  aria-label="Start this new task now or queue it"
+                  onClick={(event) => { if (props.startNowDisabled) event.preventDefault(); }}
+                >
+                  {props.startNow ? <Play size={14} /> : <ListTodo size={14} />}
+                  <span>{props.startNow ? "Start now" : "Todo"}</span>
+                  <ChevronDown size={14} />
+                </summary>
+                <div className="start-now-menu" role="menu" aria-label="When should this new task start?">
+                  <div className="access-menu-heading">When should this new task start?</div>
+                  <button
+                    className={props.startNow ? "is-selected" : ""}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={props.startNow}
+                    onClick={() => {
+                      props.onStartNowChange?.(true);
+                      startNowMenuRef.current?.removeAttribute("open");
+                    }}
+                  >
+                    <Play size={15} />
+                    <span><strong>Start now</strong><small>Run the agent immediately</small></span>
+                    {props.startNow ? <Check size={17} /> : null}
+                  </button>
+                  <button
+                    className={!props.startNow ? "is-selected" : ""}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={!props.startNow}
+                    onClick={() => {
+                      props.onStartNowChange?.(false);
+                      startNowMenuRef.current?.removeAttribute("open");
+                    }}
+                  >
+                    <ListTodo size={15} />
+                    <span><strong>Todo</strong><small>Queue it on the board to start later</small></span>
+                    {!props.startNow ? <Check size={17} /> : null}
+                  </button>
+                </div>
+              </details>
+            ) : null}
             <details
               className={`agent-picker${props.agentDisabled ? " is-disabled" : ""}`}
               ref={agentMenuRef}
