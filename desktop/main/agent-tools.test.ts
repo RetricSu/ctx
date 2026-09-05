@@ -659,6 +659,33 @@ test("formatUsageSnapshot prints one compact line per provider without secrets",
   const apiText = formatUsageSnapshot({ fetchedAt: snapshot.fetchedAt, providers: [apiDefault] });
   assert.equal(apiText, "codex  Codex  unsupported  Default Codex profile uses an API provider; no remaining-quota API is available.  profiles Default=api:unsupported(OpenAI)");
   assert.doesNotMatch(apiText, /sk-live-secret-value/);
+
+  const failedCodex = usageProvider({
+    id: "codex",
+    label: "Codex",
+    status: "network-error",
+    message: "Could not refresh this provider.",
+    profiles: [
+      {
+        id: "",
+        label: "Default",
+        scope: "chatgpt",
+        status: "network-error",
+        message: "ChatGPT account limits are currently unavailable.",
+        providerName: null,
+      },
+      {
+        id: "relay",
+        label: "relay",
+        scope: "api",
+        status: "unsupported",
+        message: "No remaining-quota API for API-key models; per-profile limits are unavailable.",
+        providerName: "Token API",
+      },
+    ],
+  });
+  const failedText = formatUsageSnapshot({ fetchedAt: snapshot.fetchedAt, providers: [failedCodex] });
+  assert.equal(failedText, "codex  Codex  network-error  Could not refresh this provider.  profiles Default=chatgpt:network-error  relay=api:unsupported(Token API)");
   assert.equal(formatUsageSnapshot(snapshot, "claude"), "claude  Claude  unsupported  Experimental source is off. Enable it to read this provider.  experimental");
   assert.equal(formatUsageSnapshot(snapshot, "kimi"), "No matching provider: kimi.");
   assert.equal(formatUsageSnapshot({ fetchedAt: snapshot.fetchedAt, providers: [] }), "No usage providers.");

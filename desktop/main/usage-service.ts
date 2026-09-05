@@ -35,6 +35,7 @@ const GROK_TOKEN_KEYS = ["key", "access_token", "accessToken", "token"];
 // - any model_provider set        -> API/custom key, no remaining-quota endpoint
 const CODEX_CHATGPT_DEFAULT_MESSAGE = "ChatGPT account limits are shown above.";
 const CODEX_CHATGPT_SHARED_MESSAGE = "Shares the default ChatGPT account limits.";
+const CODEX_CHATGPT_UNAVAILABLE_MESSAGE = "ChatGPT account limits are currently unavailable.";
 const CODEX_API_PROFILE_MESSAGE = "No remaining-quota API for API-key models; per-profile limits are unavailable.";
 const CODEX_API_DEFAULT_MESSAGE = "Default Codex profile uses an API provider; no remaining-quota API is available.";
 const CODEX_PROFILE_UNREADABLE_MESSAGE = "Profile config could not be read; per-profile limits are unavailable.";
@@ -197,14 +198,27 @@ export class UsageService {
     const classification = await classifyCodexProfiles(this.codexHome);
     if (!classification.defaultIsChatGPT) {
       // The default profile itself uses an API/custom provider, so the
-      // ChatGPT account card does not represent this profile's quota.
+      // ChatGPT account card does not represent this profile's quota. When
+      // config.toml exists but cannot be parsed, do not claim an API provider.
       return this.ready(PROVIDERS.codex, {
         status: "unsupported",
-        message: CODEX_API_DEFAULT_MESSAGE,
+        message: classification.defaultUnreadable ? CODEX_PROFILE_UNREADABLE_MESSAGE : CODEX_API_DEFAULT_MESSAGE,
         profiles: classification.profiles,
       });
     }
     const base = await this.readCodexAccount(includeExperimental);
+    if (base.status !== "ready") {
+      // The ChatGPT account card failed; do not leave ChatGPT profiles
+      // claiming their limits are shown above.
+      return {
+        ...base,
+        profiles: classification.profiles.map((profile) =>
+          profile.scope === "chatgpt"
+            ? { ...profile, status: base.status, message: CODEX_CHATGPT_UNAVAILABLE_MESSAGE }
+            : profile,
+        ),
+      };
+    }
     return { ...base, profiles: classification.profiles };
   }
 
@@ -715,6 +729,8 @@ export function normalizeCodexUsage(
 export interface CodexProfileClassification {
   /** True when config.toml is missing or has no model_provider (ChatGPT account). */
   defaultIsChatGPT: boolean;
+  /** True when config.toml exists but could not be parsed (fail-closed, not API). */
+  defaultUnreadable: boolean;
   profiles: UsageProfileSnapshot[];
 }
 
@@ -746,7 +762,8 @@ export async function classifyCodexProfiles(codexHome: string): Promise<CodexPro
     const read = await readCodexProfileToml(path.join(codexHome, `${id}.config.toml`));
     profiles.push(classifyCodexProfile(id, id, read, false));
   }
-  return { defaultIsChatGPT, profiles };
+  const defaultUnreadable = !defaultRead.ok && !defaultRead.missing;
+  return { defaultIsChatGPT, defaultUnreadable, profiles };
 }
 
 function classifyCodexProfile(

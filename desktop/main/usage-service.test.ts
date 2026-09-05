@@ -212,9 +212,53 @@ test("keeps profile classification when the ChatGPT app-server is unavailable", 
 
   assert.equal(codex?.status, "unsupported");
   assert.deepEqual(codex?.profiles?.map((profile) => ({ scope: profile.scope, status: profile.status })), [
-    { scope: "chatgpt", status: "ready" },
+    { scope: "chatgpt", status: "unsupported" },
     { scope: "api", status: "unsupported" },
   ]);
+  const chatgpt = codex?.profiles?.find((profile) => profile.scope === "chatgpt");
+  assert.equal(chatgpt?.message, "ChatGPT account limits are currently unavailable.");
+  assert.doesNotMatch(chatgpt?.message ?? "", /shown above/);
+});
+
+test("does not claim an API provider when the default config.toml is unreadable", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-default-broken-"));
+  const codexHome = path.join(root, ".codex");
+  await mkdir(codexHome, { recursive: true });
+  await writeFile(path.join(codexHome, "config.toml"), "model_provider = [unclosed\n");
+  await writeFile(path.join(codexHome, "relay.config.toml"), 'model_provider = "tokenapi"\n');
+  const binaryPath = path.join(root, "fake-codex");
+  const spawnLog = path.join(root, "spawns.log");
+  await writeFile(binaryPath, fakeCodexAppServerBinary(spawnLog));
+  await chmod(binaryPath, 0o755);
+  let fetchCalls = 0;
+  const service = new UsageService({
+    homeDir: root,
+    codexHome,
+    codexBinaryPath: binaryPath,
+    deepSeekApiKey: "",
+    kimiApiKey: "",
+    grokApiKey: "",
+    openCodeApiKey: "",
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      throw new Error("unexpected usage request");
+    },
+  });
+
+  const snapshot = await service.read();
+  const codex = snapshot.providers.find((provider) => provider.id === "codex");
+  const defaultProfile = codex?.profiles?.find((profile) => profile.id === "");
+
+  assert.equal(codex?.status, "unsupported");
+  assert.match(codex?.message ?? "", /could not be read/i);
+  assert.doesNotMatch(codex?.message ?? "", /API provider/);
+  assert.equal(defaultProfile?.scope, "api");
+  assert.equal(defaultProfile?.status, "unsupported");
+  assert.match(defaultProfile?.message ?? "", /could not be read/i);
+  assert.doesNotMatch(defaultProfile?.message ?? "", /API provider/);
+  assert.equal(codex?.windows.length, 0);
+  assert.equal(fetchCalls, 0);
+  assert.equal(existsSync(spawnLog), false);
 });
 
 function fakeCodexAppServerBinary(spawnLog: string): string {

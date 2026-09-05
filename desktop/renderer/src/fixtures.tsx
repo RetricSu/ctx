@@ -1084,6 +1084,47 @@ const usageSnapshotApiDefault: UsageSnapshot = {
   ],
 };
 
+const usageSnapshotCodexFailed: UsageSnapshot = {
+  fetchedAt: "2026-09-02T09:30:00.000Z",
+  providers: [
+    makeUsageProvider({
+      id: "codex",
+      label: "Codex",
+      status: "network-error",
+      message: "Could not refresh this provider.",
+      source: null,
+      confidence: "unavailable",
+      fetchedAt: null,
+      profiles: [
+        {
+          id: "",
+          label: "Default",
+          scope: "chatgpt",
+          status: "network-error",
+          message: "ChatGPT account limits are currently unavailable.",
+          providerName: null,
+        },
+        {
+          id: "work",
+          label: "work",
+          scope: "chatgpt",
+          status: "network-error",
+          message: "ChatGPT account limits are currently unavailable.",
+          providerName: null,
+        },
+        {
+          id: "relay",
+          label: "relay",
+          scope: "api",
+          status: "unsupported",
+          message: "No remaining-quota API for API-key models; per-profile limits are unavailable.",
+          providerName: "Token API",
+        },
+      ],
+    }),
+  ],
+};
+
 function makeFilePreview(overrides: Partial<ProjectFilePreview> = {}): ProjectFilePreview {
   return {
     repoId: "repo-fixture",
@@ -1176,6 +1217,13 @@ const catalog: FixtureSection[] = [
         note: "Codex default is API; no ChatGPT windows",
         frame: "sidebar",
         render: () => <AgentDockFixture usage={usageSnapshotApiDefault} openUsage />,
+      },
+      {
+        id: "usage-parent-failed",
+        title: "Usage · parent failed",
+        note: "Codex card offline; ChatGPT profiles downgraded",
+        frame: "sidebar",
+        render: () => <AgentDockFixture usage={usageSnapshotCodexFailed} openUsage />,
       },
       {
         id: "handoff-badges",
