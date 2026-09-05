@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
-import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatSquadList, formatTaskList, formatUsageSnapshot, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseShowTextInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, showTextTool, SHOW_TEXT_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
+import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, INSPECT_FLOOR_NAME, inspectTaskTool, INSPECT_TASK_NAME, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseShowTextInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, showTextTool, SHOW_TEXT_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
 import type { UsageProviderSnapshot, UsageSnapshot } from "../shared/ipc.js";
 
 const context: ToolContext = {
@@ -118,6 +118,20 @@ test("selectTools hides inspect_usage from side chats and members", () => {
   assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
+test("selectTools hides inspect_floor and inspect_task from side chats and members", () => {
+  const tools = [
+    inspectFloorTool(async () => "floor"),
+    inspectTaskTool(async (input) => input.taskId),
+  ];
+  assert.deepEqual(selectTools(tools, context).map((item) => item.name), [INSPECT_FLOOR_NAME, INSPECT_TASK_NAME]);
+  assert.deepEqual(selectTools(tools, { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools(tools, { ...context, lane: "member" }), []);
+  assert.equal(tools[0]?.policy.approval, "auto");
+  assert.equal(tools[1]?.policy.approval, "auto");
+  assert.deepEqual(tools[0]?.policy.lanes, ["main"]);
+  assert.deepEqual(tools[1]?.policy.lanes, ["main"]);
+});
+
 test("parseReadCheckLogInput defaults and rejects unsafe windows", () => {
   assert.deepEqual(parseReadCheckLogInput({}), { startLine: 1, lineCount: CHECK_LOG_READ_DEFAULT_LINES });
   assert.deepEqual(parseReadCheckLogInput({ startLine: 40, lineCount: 20 }), { startLine: 40, lineCount: 20 });
@@ -142,6 +156,16 @@ test("run-service registers inspect_usage on main-lane sessions from the UsageSe
   assert.doesNotMatch(runSource, /new UsageService/);
   assert.match(indexSource, /new UsageService/);
   assert.match(indexSource, /new TaskRunService\([\s\S]*usageService: usage/);
+});
+
+test("run-service registers inspect_floor and inspect_task on main-lane sessions", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /inspectFloorTool/);
+  assert.match(source, /executeInspectFloor/);
+  assert.match(source, /inspectTaskTool/);
+  assert.match(source, /executeInspectTask/);
+  assert.match(source, /hasLiveMainSession/);
+  assert.doesNotMatch(source, /countFloorTasks/);
 });
 
 test("parseShowImageInput requires a path and normalizes the caption", () => {
@@ -744,6 +768,71 @@ test("formatSquadList and formatTaskList omit bulky fields and stay in-project",
   assert.doesNotMatch(tasks, /task_done/);
   assert.doesNotMatch(tasks, /task_other/);
   assert.doesNotMatch(tasks, /\/secret\/worktree/);
+});
+
+test("formatInspectFloor counts taskFloorBand buckets and ignores other projects", () => {
+  const tasks = [
+    { repoId: "repo_a", status: "delivery_review" as const, worktreePath: "/secret/worktree", title: "SECRET_TITLE" },
+    { repoId: "repo_a", status: "needs_permission" as const },
+    { repoId: "repo_a", status: "needs_input" as const },
+    { repoId: "repo_a", status: "needs_attention" as const },
+    { repoId: "repo_a", status: "context_review" as const },
+    { repoId: "repo_a", status: "running" as const },
+    { repoId: "repo_a", status: "checking" as const },
+    { repoId: "repo_a", status: "ready_to_run" as const },
+    { repoId: "repo_a", status: "accepted" as const },
+    { repoId: "repo_a", status: "abandoned" as const },
+    { repoId: "repo_b", status: "running" as const },
+  ];
+  const floor = formatInspectFloor({ tasks, currentRepoId: "repo_a" });
+  assert.equal(floor, [
+    "Floor 8 open in this project",
+    "delivery 1  unblock 2  repair 2  running 2  queued 1",
+  ].join("\n"));
+  assert.doesNotMatch(floor, /\/secret\/worktree/);
+  assert.doesNotMatch(floor, /SECRET_TITLE/);
+  assert.equal(formatInspectFloor({ tasks: [{ repoId: "repo_a", status: "accepted" }], currentRepoId: "repo_a" }), "No open tasks in this project.");
+});
+
+test("formatInspectTask stays compact and omits bulky fields", () => {
+  const task = {
+    id: "task_open",
+    repoId: "repo_a",
+    title: "Fix the filter stickiness in the sidebar search field",
+    status: "running" as const,
+    ownerAgentId: "agent_generalist",
+    owner: { type: "agent" as const, id: "agent_generalist" },
+    createdAt: "2026-09-04T08:00:00.000Z",
+    worktreePath: "/secret/worktree",
+    prompt: "SECRET_PROMPT",
+    conversation: { messages: [{ role: "assistant", content: "SECRET_TRANSCRIPT" }] },
+  };
+  const text = formatInspectTask({
+    task,
+    live: true,
+    latestMainRun: { status: "idle", issue: "Need a permission for the long failing check output" },
+    now: "2026-09-04T10:00:00.000Z",
+  });
+  assert.match(text, /^task_open  running  agent:agent_generalist  Fix the filter stickiness in the sidebar search field  band=running  live  age=2h  main=idle  issue=/);
+  assert.doesNotMatch(text, /\/secret\/worktree/);
+  assert.doesNotMatch(text, /SECRET_PROMPT/);
+  assert.doesNotMatch(text, /SECRET_TRANSCRIPT/);
+  const closed = formatInspectTask({
+    task: { ...task, status: "accepted", createdAt: "2026-09-01T10:00:00.000Z" },
+    live: false,
+    latestMainRun: null,
+    now: "2026-09-04T10:00:00.000Z",
+  });
+  assert.match(closed, /band=-  not-live  age=3d  main=-/);
+  assert.doesNotMatch(closed, /issue=/);
+});
+
+test("parseInspectTaskInput requires a taskId", () => {
+  assert.deepEqual(parseInspectTaskInput({ taskId: " task_open " }), { taskId: "task_open" });
+  assert.throws(() => parseInspectTaskInput({}), /taskId required/);
+  assert.throws(() => parseInspectTaskInput(null), /taskId required/);
+  assert.throws(() => parseInspectTaskInput({ taskId: "   " }), /taskId required/);
+  assert.throws(() => parseInspectTaskInput({ taskId: 12 }), /taskId required/);
 });
 
 test("parseRenameTaskInput requires a string title", () => {

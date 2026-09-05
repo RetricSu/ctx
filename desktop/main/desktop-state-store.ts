@@ -27,6 +27,7 @@ import { defaultRuntimeTarget } from "./agent-runtime.js";
 
 export const DESKTOP_STATE_SCHEMA_VERSION = 7;
 export const GENERALIST_AGENT_ID = "agent_generalist";
+export const MANAGER_AGENT_ID = "agent_manager";
 const COLD_TASK_STATUSES = new Set(["accepted", "abandoned"]);
 
 export interface ProjectRecord {
@@ -166,12 +167,15 @@ export class DesktopStateStore {
       const raw = JSON.parse(await readFile(this.statePath, "utf8")) as unknown;
       if (isRecord(raw) && raw.schemaVersion === DESKTOP_STATE_SCHEMA_VERSION) {
         const stripped = stripLegacyAgentFields(raw);
+        const seeded = ensureSeededManager(raw, this.now().toISOString());
         assertDesktopStateV4(raw);
         this.cached = raw;
-        return { state: raw, needsWrite: stripped || needsExternalization(raw) };
+        return { state: raw, needsWrite: stripped || seeded || needsExternalization(raw) };
       }
-      const migrated = migrateDesktopState(raw, this.now().toISOString());
+      const now = this.now().toISOString();
+      const migrated = migrateDesktopState(raw, now);
       stripLegacyAgentFields(migrated as unknown as Record<string, unknown>);
+      ensureSeededManager(migrated as unknown as Record<string, unknown>, now);
       assertDesktopStateV4(migrated);
       this.cached = migrated;
       return { state: migrated, needsWrite: true };
@@ -334,6 +338,21 @@ export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
       status: "active",
       workspaceMode: "read_only",
       accessCeiling: "ask",
+      runtimeDefaults: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: MANAGER_AGENT_ID,
+      name: "Manager",
+      description: "Board-watching teammate for splitting work, assigning it, and escalating blockers to the human.",
+      instructions: "Watch the board. Split work, assign it, and throw stuck tasks to the user. Do not write code or accept delivery.",
+      outputContract: "Return the board summary, what was assigned, and what needs the human.",
+      icon: "sparkles",
+      color: "#3d6b8a",
+      status: "active",
+      workspaceMode: "read_only",
+      accessCeiling: "auto",
       runtimeDefaults: null,
       createdAt: now,
       updatedAt: now,
@@ -802,6 +821,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function assertSafeId(id: string, label: string): void {
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error(`${label} has an invalid format.`);
+}
+
+function ensureSeededManager(state: Record<string, unknown>, now: string): boolean {
+  if (!isRecord(state.agents) || state.agents[MANAGER_AGENT_ID]) return false;
+  const manager = seedAgentRoster(now)[MANAGER_AGENT_ID];
+  if (!manager) return false;
+  state.agents[MANAGER_AGENT_ID] = manager;
+  return true;
 }
 
 function stripLegacyAgentFields(state: Record<string, unknown>): boolean {
