@@ -587,8 +587,9 @@ test("TaskRunService list tools return compact roster and project rows", async (
   assert.ok(toolSession);
 
   const agents = await toolSession.invoke("list_agents", {});
-  assert.match(agents, /Agents 4 · default agent:agent_generalist/);
+  assert.match(agents, /Agents 5 · default agent:agent_generalist/);
   assert.match(agents, /agent_generalist  Generalist  rw\/full  default  current/);
+  assert.match(agents, /agent_manager  Manager  ro\/auto/);
   assert.doesNotMatch(agents, /pragmatic generalist/i);
   assert.doesNotMatch(agents, /Return a concise summary/);
 

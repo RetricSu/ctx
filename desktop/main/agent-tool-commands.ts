@@ -1,7 +1,9 @@
 import {
+  taskFloorBand,
   taskRosterOwner,
   type AgentDefinition,
   type AgentEditableFields,
+  type AgentRunStatus,
   type AgentSquad,
   type AgentWorkspaceMode,
   type RosterOwner,
@@ -9,6 +11,7 @@ import {
   type RuntimeTarget,
   type SquadEditableFields,
   type TaskAccessMode,
+  type TaskFloorBand,
   type TaskPlacement,
   type TaskRecord,
   type UpdateAgentInput,
@@ -67,6 +70,12 @@ export const LIST_TASKS_DESCRIPTION = "List tasks in this project as compact id/
 
 export const INSPECT_USAGE_NAME = "inspect_usage";
 export const INSPECT_USAGE_DESCRIPTION = "Read the current Usage panel snapshot as compact provider rows. Same data as inspectUsage. Experimental sources off by default. Never returns credentials.";
+
+export const INSPECT_FLOOR_NAME = "inspect_floor";
+export const INSPECT_FLOOR_DESCRIPTION = "Count open tasks in this project by board band: delivery, unblock, repair, running, queued. Same bands as taskFloorBand. Use list_tasks to find ids.";
+
+export const INSPECT_TASK_NAME = "inspect_task";
+export const INSPECT_TASK_DESCRIPTION = "Inspect one task in this project as a compact id/status/owner/title/band/live/age/main-run row. Omits transcripts, worktrees, and prompts.";
 
 export const LIST_TOOL_LIMIT_DEFAULT = 20;
 export const LIST_TOOL_LIMIT_MAX = 40;
@@ -129,6 +138,10 @@ export interface InspectUsageToolInput {
   providerId: UsageProviderId | null;
 }
 
+export interface InspectTaskToolInput {
+  taskId: string;
+}
+
 export type ListableAgent = Pick<AgentDefinition, "id" | "name" | "description" | "status" | "workspaceMode" | "accessCeiling" | "runtimeDefaults">;
 export type ListableSquad = Pick<AgentSquad, "id" | "name" | "description" | "status" | "leaderAgentId" | "memberAgentIds">;
 export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status" | "ownerAgentId" | "owner" | "createdAt">;
@@ -144,6 +157,8 @@ export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status"
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - UpdateAgent — same as human Save Agent; patches roster fields; does not rewrite this task's snapshot
  * - ListAgents / ListSquads / ListTasks — compact read-only rows, capped, current project for tasks
+ * - InspectFloor — open-task counts by taskFloorBand, current project
+ * - InspectTask — one current-project task row; no transcripts, worktrees, or prompts
  * - InspectUsage — compact Usage panel snapshot, main lane, no credentials
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
@@ -816,6 +831,76 @@ export function parseInspectUsageInput(input: unknown): InspectUsageToolInput {
   };
 }
 
+export function inspectFloorTool(
+  execute: (context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: INSPECT_FLOOR_NAME,
+    description: INSPECT_FLOOR_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+      required: [],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: () => ({}),
+    execute: (_input, context) => execute(context),
+    pi: {
+      label: "Inspect floor",
+      promptSnippet: "Count this project's open tasks by board band",
+      promptGuidelines: [
+        "Use inspect_floor to see this project's open-task counts by board band: delivery, unblock, repair, running, queued. It is a dashboard, not a task list. Use list_tasks to find ids.",
+      ],
+    },
+  };
+}
+
+export function inspectTaskTool(
+  execute: (input: InspectTaskToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: INSPECT_TASK_NAME,
+    description: INSPECT_TASK_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id in this project." },
+      },
+      required: ["taskId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseInspectTaskInput,
+    execute: (input, context) => execute(input as InspectTaskToolInput, context),
+    pi: {
+      label: "Inspect task",
+      promptSnippet: "Inspect one task in this project as a compact row",
+      promptGuidelines: [
+        "Use inspect_task to inspect one task in this project. Pass taskId. Returns id, title, status, owner, band, live, age, and the latest main run status and issue. Omits transcripts, worktrees, and prompts.",
+      ],
+    },
+  };
+}
+
+export function parseInspectTaskInput(input: unknown): InspectTaskToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string") throw new Error("taskId required");
+  const taskId = record.taskId.trim();
+  if (!taskId) throw new Error("taskId required");
+  return { taskId };
+}
+
 export function formatAgentList(options: {
   agents: ListableAgent[];
   defaultOwner: RosterOwner;
@@ -929,6 +1014,55 @@ export function formatTaskList(options: {
     ].join("  ");
   });
   return [header, ...rows].join("\n");
+}
+
+export function formatInspectFloor(options: {
+  tasks: Array<Pick<TaskRecord, "repoId" | "status">>;
+  currentRepoId: string;
+}): string {
+  const counts: Record<TaskFloorBand, number> = {
+    delivery: 0,
+    unblock: 0,
+    repair: 0,
+    running: 0,
+    queued: 0,
+  };
+  let open = 0;
+  for (const task of options.tasks) {
+    if (task.repoId !== options.currentRepoId) continue;
+    const band = taskFloorBand(task.status);
+    if (!band) continue;
+    counts[band] += 1;
+    open += 1;
+  }
+  if (open === 0) return "No open tasks in this project.";
+  return [
+    `Floor ${open} open in this project`,
+    `delivery ${counts.delivery}  unblock ${counts.unblock}  repair ${counts.repair}  running ${counts.running}  queued ${counts.queued}`,
+  ].join("\n");
+}
+
+export function formatInspectTask(options: {
+  task: ListableTask;
+  live: boolean;
+  latestMainRun: { status: AgentRunStatus; issue: string | null } | null;
+  now: string;
+}): string {
+  const owner = taskRosterOwner(options.task);
+  const band = taskFloorBand(options.task.status);
+  const rawIssue = options.latestMainRun?.issue?.trim() ?? "";
+  const issue = rawIssue ? compactText(rawIssue, LIST_TOOL_TITLE_MAX) : null;
+  return [
+    options.task.id,
+    options.task.status,
+    `${owner.type}:${owner.id}`,
+    compactText(options.task.title, LIST_TOOL_TITLE_MAX),
+    `band=${band ?? "-"}`,
+    options.live ? "live" : "not-live",
+    `age=${compactAge(options.task.createdAt, options.now)}`,
+    `main=${options.latestMainRun?.status ?? "-"}`,
+    ...(issue ? [`issue=${issue}`] : []),
+  ].join("  ");
 }
 
 export function formatUsageSnapshot(snapshot: UsageSnapshot, providerId: UsageProviderId | null = null): string {
@@ -1091,6 +1225,19 @@ function compactText(value: string, max: number): string {
   const text = value.replace(/\s+/g, " ").trim();
   if (text.length <= max) return text;
   return `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
+}
+
+function compactAge(createdAt: string, now: string): string {
+  const start = Date.parse(createdAt);
+  const end = Date.parse(now);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return "0s";
+  const seconds = Math.max(0, Math.floor((end - start) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
 }
 
 function compactRuntime(target: RuntimeTarget | null): string | null {

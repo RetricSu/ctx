@@ -17,9 +17,9 @@ import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatSquadList, formatTaskList, formatUsageSnapshot, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
+import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
-import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
+import { hasLiveMainSession, MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
   conversationRevealPath,
   inspectRunConversation,
@@ -2301,6 +2301,8 @@ ${message}`;
       listAgentsTool((input, ctx) => this.executeListAgents(ctx, input)),
       listSquadsTool((input, ctx) => this.executeListSquads(ctx, input)),
       listTasksTool((input, ctx) => this.executeListTasks(ctx, input)),
+      inspectFloorTool((ctx) => this.executeInspectFloor(ctx)),
+      inspectTaskTool((input, ctx) => this.executeInspectTask(ctx, input)),
       inspectUsageTool((input, ctx) => this.executeInspectUsage(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
@@ -2382,6 +2384,31 @@ ${message}`;
       query: input.query,
       includeFinished: input.includeHidden,
       limit: input.limit,
+    });
+  }
+
+  private async executeInspectFloor(context: ToolContext): Promise<string> {
+    const active = this.activeForTool(context);
+    const source = await this.projectService.getTask(active.taskId);
+    return formatInspectFloor({
+      tasks: await this.projectService.listTasks(),
+      currentRepoId: source.repoId,
+    });
+  }
+
+  private async executeInspectTask(context: ToolContext, input: InspectTaskToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    const source = await this.projectService.getTask(active.taskId);
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== source.repoId) throw new Error("Task is not in this project.");
+    const latestMainRun = (await this.workflowService.listTaskAgentRuns(task.id))
+      .filter((run) => run.lane === "main")
+      .at(-1) ?? null;
+    return formatInspectTask({
+      task,
+      live: hasLiveMainSession(this.listLiveSessions().sessions, task.id),
+      latestMainRun: latestMainRun ? { status: latestMainRun.status, issue: latestMainRun.issue } : null,
+      now: new Date().toISOString(),
     });
   }
 

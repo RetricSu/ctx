@@ -7,6 +7,7 @@ import { rename } from "node:fs/promises";
 import {
   DesktopStateStore,
   GENERALIST_AGENT_ID,
+  MANAGER_AGENT_ID,
   handoffDiffPath,
   reviewArchivePath,
   reviewCheckLogPath,
@@ -73,7 +74,11 @@ test("DesktopStateStore migrates schema v1 to v7 once without losing records", a
   });
   assert.equal((first.tasks.task_one as unknown as { custom: string }).custom, "preserved");
   assert.equal((first.repos.repo_one as unknown as { custom: string }).custom, "preserved");
-  assert.equal(Object.keys(first.agents).length, 4);
+  assert.equal(Object.keys(first.agents).length, 5);
+  assert.equal(first.agents[MANAGER_AGENT_ID]?.name, "Manager");
+  assert.equal(first.agents[MANAGER_AGENT_ID]?.workspaceMode, "read_only");
+  assert.equal(first.agents[MANAGER_AGENT_ID]?.accessCeiling, "auto");
+  assert.equal(first.preferences.defaultAgentId, GENERALIST_AGENT_ID);
   assert.deepEqual(second.agents, first.agents);
   assert.equal(persisted.schemaVersion, 7);
   assert.equal("workflows" in persisted, false);
@@ -120,6 +125,37 @@ test("DesktopStateStore migrates schema v4 by adding empty squads and defaultOwn
   assert.equal(Object.keys(migrated.squadAssignments).length, 0);
 });
 
+test("DesktopStateStore adds a missing Manager without overwriting a custom one or changing defaults", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-manager-"));
+  const statePath = path.join(stateRoot, "desktop-state.json");
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const seeded = await store.read();
+  assert.equal(seeded.agents[MANAGER_AGENT_ID]?.name, "Manager");
+  assert.equal(seeded.preferences.defaultAgentId, GENERALIST_AGENT_ID);
+
+  const missing = structuredClone(seeded) as { agents: Record<string, unknown>; preferences: { defaultAgentId: string } };
+  delete missing.agents[MANAGER_AGENT_ID];
+  writeFileSync(statePath, `${JSON.stringify(missing)}\n`);
+  const restored = await new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read();
+  assert.equal(restored.agents[MANAGER_AGENT_ID]?.name, "Manager");
+  assert.equal(restored.agents[MANAGER_AGENT_ID]?.workspaceMode, "read_only");
+  assert.equal(restored.agents[MANAGER_AGENT_ID]?.accessCeiling, "auto");
+  assert.equal(restored.preferences.defaultAgentId, GENERALIST_AGENT_ID);
+  assert.deepEqual(restored.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
+
+  const customized = structuredClone(restored);
+  customized.agents[MANAGER_AGENT_ID] = {
+    ...customized.agents[MANAGER_AGENT_ID]!,
+    name: "Custom Manager",
+    instructions: "Stay custom.",
+  };
+  writeFileSync(statePath, `${JSON.stringify(customized)}\n`);
+  const kept = await new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read();
+  assert.equal(kept.agents[MANAGER_AGENT_ID]?.name, "Custom Manager");
+  assert.equal(kept.agents[MANAGER_AGENT_ID]?.instructions, "Stay custom.");
+  assert.equal(kept.preferences.defaultAgentId, GENERALIST_AGENT_ID);
+});
+
 test("DesktopStateStore serializes updates and merges commits from concurrent snapshots", async () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-concurrent-"));
   const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
@@ -136,7 +172,7 @@ test("DesktopStateStore serializes updates and merges commits from concurrent sn
   await Promise.all([store.commit(left), store.commit(right)]);
 
   const current = await store.read();
-  assert.equal(Object.keys(current.agents).length, 24);
+  assert.equal(Object.keys(current.agents).length, 25);
   assert.equal(current.agents.agent_builder?.description, "left");
   assert.equal(current.agents.agent_reviewer?.description, "right");
 });
