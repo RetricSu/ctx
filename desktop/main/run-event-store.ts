@@ -296,6 +296,7 @@ const CONVERSATION_EVENT_KINDS = new Set<RunEventRecord["kind"]>([
   "followup",
   "text",
   "image",
+  "text-preview",
   "side-chat-summary",
   "side-review-report",
   "error",
@@ -388,7 +389,7 @@ function isRunEventRecord(value: unknown): value is RunEventRecord {
     && (record.sequence === undefined || (typeof record.sequence === "number" && Number.isSafeInteger(record.sequence) && record.sequence >= 0))
     && typeof record.runId === "string"
     && typeof record.taskId === "string"
-    && ["status", "task-renamed", "text", "tool", "image", "followup", "permission", "permission-replied", "question", "question-replied", "side-chat-summary", "side-review-report", "error", "terminal"].includes(String(record.kind))
+    && ["status", "task-renamed", "text", "tool", "image", "text-preview", "followup", "permission", "permission-replied", "question", "question-replied", "side-chat-summary", "side-review-report", "error", "terminal"].includes(String(record.kind))
     && typeof record.payload === "object"
     && record.payload !== null
     && !Array.isArray(record.payload)

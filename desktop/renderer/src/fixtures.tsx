@@ -33,7 +33,7 @@ import { deliveryCheckFeedback } from "./delivery-check.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
-import { FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
+import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { FilePreview } from "./components/FilePreview.js";
@@ -1603,6 +1603,42 @@ const catalog: FixtureSection[] = [
               occurredAt={now}
               runId="run-1"
             />
+          </section>
+        ),
+      },
+      {
+        id: "agent-text",
+        title: "Agent text preview",
+        note: "filename, caption, monospace body",
+        width: 420,
+        render: () => (
+          <section className="thread" aria-label="Agent text preview">
+            <ThreadMessage role="assistant">
+              <AgentSharedText
+                name="notes.md"
+                content={"# Hello\n\nUse show_text for worktree files the human should see."}
+                caption="README excerpt"
+                truncated={false}
+              />
+            </ThreadMessage>
+          </section>
+        ),
+      },
+      {
+        id: "agent-text-truncated",
+        title: "Agent text preview, truncated",
+        note: "long file marks truncated",
+        width: 420,
+        render: () => (
+          <section className="thread" aria-label="Agent text preview truncated">
+            <ThreadMessage role="assistant">
+              <AgentSharedText
+                name="accept-check.log"
+                content={`${"passing test output line\n".repeat(24)}FAIL desktop/renderer/src/App.static.test.ts`}
+                caption={null}
+                truncated
+              />
+            </ThreadMessage>
           </section>
         ),
       },

@@ -4679,6 +4679,67 @@ button.composer-diff {
   font-size: 12px;
 }
 
+.agent-text {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-top: 4px;
+}
+
+.agent-text-frame {
+  margin: 0;
+  width: min(420px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.agent-text-header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 0;
+  color: var(--text-muted);
+}
+
+.agent-text-name {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-text-truncated {
+  flex: 0 0 auto;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: lowercase;
+}
+
+.agent-text-preview {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px 10px 10px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-text-caption {
+  margin: 0;
+  max-width: var(--conversation-copy-measure);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 
 .message-avatar {
   display: inline-grid;

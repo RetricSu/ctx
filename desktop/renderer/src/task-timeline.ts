@@ -273,6 +273,21 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
       caption: typeof payload.caption === "string" && payload.caption.trim() ? payload.caption : null,
     };
   }
+  if (
+    record.kind === "text-preview"
+    && typeof payload.name === "string"
+    && typeof payload.content === "string"
+    && typeof payload.truncated === "boolean"
+  ) {
+    return {
+      ...base,
+      kind: "text-preview",
+      name: payload.name,
+      content: payload.content,
+      caption: typeof payload.caption === "string" && payload.caption.trim() ? payload.caption : null,
+      truncated: payload.truncated,
+    };
+  }
   if (record.kind === "text" && typeof payload.sessionId === "string" && typeof payload.text === "string") {
     return { ...base, kind: "text", sessionId: payload.sessionId, text: payload.text };
   }

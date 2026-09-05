@@ -27,6 +27,9 @@ export function taskTitleNeedsRename(task: { title: string; initialMessage?: str
 export const SHOW_IMAGE_NAME = "show_image";
 export const SHOW_IMAGE_DESCRIPTION = "Show an image file inline in this ctx task conversation. Use it for screenshots, diagrams, or generated visuals the human should see — image file paths pasted into chat text are not rendered.";
 
+export const SHOW_TEXT_NAME = "show_text";
+export const SHOW_TEXT_DESCRIPTION = "Show a text file inline in this ctx task conversation. Use it for notes, logs, configs, or other worktree text the human should see — file paths pasted into chat text are not rendered.";
+
 export const READ_CHECK_LOG_NAME = "read_check_log";
 export const READ_CHECK_LOG_DESCRIPTION = "Read the latest acceptance-check log for this task by line number. Use it when check output in chat was truncated. Lines are 1-based.";
 
@@ -120,6 +123,7 @@ export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status"
  * Registered now:
  * - RenameTask — low risk, main lane, auto-approved
  * - ShowImage — low risk, main lane, auto-approved, worktree images only
+ * - ShowText — low risk, main lane, auto-approved, worktree text files only
  * - ReadCheckLog — low risk, main lane, auto-approved, this task's check log only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - UpdateAgent — same as human Save Agent; patches roster fields; does not rewrite this task's snapshot
@@ -208,6 +212,57 @@ export function showImageTool(
 }
 
 export function parseShowImageInput(input: unknown): ShowImageInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { path?: unknown; caption?: unknown }
+    : {};
+  if (typeof record.path !== "string" || !record.path.trim()) throw new Error("path required");
+  if (record.caption !== undefined && record.caption !== null && typeof record.caption !== "string") {
+    throw new Error("caption must be text");
+  }
+  const caption = typeof record.caption === "string" && record.caption.trim()
+    ? record.caption.trim().slice(0, 200)
+    : null;
+  return { path: record.path, caption };
+}
+
+export interface ShowTextInput {
+  path: string;
+  caption: string | null;
+}
+
+export function showTextTool(
+  execute: (input: ShowTextInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: SHOW_TEXT_NAME,
+    description: SHOW_TEXT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        path: { type: "string", description: "Absolute path to a text file inside the task worktree." },
+        caption: { type: "string", description: "Optional short caption shown under the preview." },
+      },
+      required: ["path"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseShowTextInput,
+    execute: (input, context) => execute(input as ShowTextInput, context),
+    pi: {
+      label: "Show text",
+      promptSnippet: "Show a text file inline in the task conversation",
+      promptGuidelines: [
+        "Use show_text when the human should see a worktree text file: notes, logs, configs, diffs, or generated output. Call it with the file's absolute path. Pasting the path into chat text does not render the file.",
+      ],
+    },
+  };
+}
+
+export function parseShowTextInput(input: unknown): ShowTextInput {
   const record = input && typeof input === "object" && !Array.isArray(input)
     ? input as { path?: unknown; caption?: unknown }
     : {};
