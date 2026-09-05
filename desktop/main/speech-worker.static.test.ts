@@ -50,6 +50,7 @@ test("sherpa model archives download over the guarded tar.bz2 path", () => {
   assert.match(modelsSource, /sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20-mobile\.tar\.bz2/);
   assert.match(modelsSource, /sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17\.tar\.bz2/);
   assert.match(modelsSource, /encoder-epoch-99-avg-1\.int8\.onnx/);
+  assert.match(modelsSource, /unusedFiles: \["encoder-epoch-99-avg-1\.onnx"\]/);
   assert.match(modelsSource, /model\.int8\.onnx", "tokens\.txt/);
   assert.match(modelsSource, /maxArchiveBytes/);
   assert.match(modelsSource, /execFileAsync\("tar", \["-xjf"/);
