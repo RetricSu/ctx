@@ -63,6 +63,7 @@ export const DESKTOP_IPC = {
   dismissAgentContinuity: "ctx-desktop:agent:dismiss-continuity",
   updateAgentContinuity: "ctx-desktop:agent:update-continuity",
   listTaskAgentRuns: "ctx-desktop:workflow:list-task-runs",
+  listTaskFloorRuns: "ctx-desktop:workflow:list-floor-runs",
   getTaskHandoff: "ctx-desktop:workflow:get-task-handoff",
   listRunEvents: "ctx-desktop:workflow:list-run-events",
   inspectAgentRunConversation: "ctx-desktop:run:inspect-conversation",
@@ -339,6 +340,7 @@ export interface DesktopApi {
   dismissAgentContinuity(id: string): Promise<AgentContinuityEntry>;
   updateAgentContinuity(input: UpdateAgentContinuityInput): Promise<AgentContinuityEntry>;
   listTaskAgentRuns(taskId: string): Promise<AgentRun[]>;
+  listTaskFloorRuns(repoId: string): Promise<AgentRun[]>;
   getTaskHandoff(taskId: string): Promise<HandoffArtifact | null>;
   listRunEvents(runId: string): Promise<RunEventRecord[]>;
   inspectAgentRunConversation(runId: string): Promise<AgentRunConversationInsight>;

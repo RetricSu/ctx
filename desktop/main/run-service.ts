@@ -204,6 +204,10 @@ export class TaskRunService {
     return this.workflowService.listTaskAgentRuns(taskId);
   }
 
+  listTaskFloorRuns(repoId: string): Promise<AgentRun[]> {
+    return this.workflowService.listTaskFloorRuns(repoId);
+  }
+
   getTaskHandoff(taskId: string): Promise<HandoffArtifact | null> {
     return this.workflowService.latestHandoff(taskId);
   }

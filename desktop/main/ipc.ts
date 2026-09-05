@@ -311,6 +311,12 @@ export function registerDesktopIpc(
     return runService.listTaskAgentRuns(taskId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.listTaskFloorRuns, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    return runService.listTaskFloorRuns(repoId);
+  });
+
   ipcMain.handle(DESKTOP_IPC.getTaskHandoff, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");

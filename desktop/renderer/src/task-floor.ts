@@ -6,9 +6,9 @@ import {
   type TaskStatus,
 } from "../../shared/ipc.js";
 
-export const FLOOR_BRICK_MIN_WIDTH_PX = 32;
-export const FLOOR_BRICK_PX_PER_MINUTE = 8;
-export const FLOOR_BRICK_MAX_WIDTH_PX = 256;
+export const FLOOR_BRICK_MIN_WIDTH_PX = 24;
+export const FLOOR_BRICK_PX_PER_MINUTE = 4;
+export const FLOOR_BRICK_MAX_WIDTH_PX = 192;
 
 export type FloorBrickTone = "success" | "warning" | "muted" | "border";
 
@@ -18,6 +18,15 @@ export interface FloorBrick {
   widthPx: number;
   live: boolean;
   tone: FloorBrickTone;
+}
+
+export type FloorSectionId = "delivery" | "running" | "completed";
+
+export interface FloorSection {
+  id: FloorSectionId;
+  title: string;
+  hint: string;
+  bricks: FloorBrick[];
 }
 
 export function taskStatusChangedAt(task: Pick<TaskRecord, "statusChangedAt" | "updatedAt">): string {
@@ -118,6 +127,28 @@ export function buildTaskFloor(
       tone: floorBrickTone(task.status),
     };
   });
+}
+
+export function floorSectionId(status: TaskStatus): FloorSectionId {
+  if (status === "delivery_review") return "delivery";
+  if (status === "accepted" || status === "abandoned") return "completed";
+  return "running";
+}
+
+export function buildTaskFloorSections(bricks: readonly FloorBrick[]): FloorSection[] {
+  const sections: Record<FloorSectionId, FloorSection> = {
+    delivery: { id: "delivery", title: "Delivery", hint: "Ready for review", bricks: [] },
+    running: { id: "running", title: "Running", hint: "In progress or waiting", bricks: [] },
+    completed: { id: "completed", title: "Completed", hint: "Finished tasks", bricks: [] },
+  };
+  for (const brick of bricks) sections[floorSectionId(brick.task.status)].bricks.push(brick);
+  for (const section of Object.values(sections)) {
+    section.bricks.sort((left, right) =>
+      right.durationMs - left.durationMs
+      || taskStatusChangedAt(right.task).localeCompare(taskStatusChangedAt(left.task))
+      || left.task.id.localeCompare(right.task.id));
+  }
+  return [sections.delivery, sections.running, sections.completed];
 }
 
 export function countFloorTasks(tasks: readonly TaskRecord[]): { waiting: number; running: number; active: number } {

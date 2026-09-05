@@ -113,6 +113,22 @@ test("task Agent Runs keep start order when an older run is updated later", asyn
   assert.deepEqual((await workflows.listTaskAgentRuns("task_flow")).map((run) => run.id), [first.id, second.id]);
 });
 
+test("task floor runs are filtered by project and main lane in one snapshot", async () => {
+  const { store, workflows, agents } = await setup();
+  await store.update((state) => {
+    state.tasks.task_other = { ...fakeTask(), id: "task_other", repoId: "repo_other" };
+  });
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_reviewer", inventory: INVENTORY });
+  const main = await workflows.createAgentRun({ taskId: "task_flow", prepared, inputFingerprint: "sha256:main" });
+  const side = await workflows.createAgentRun({ taskId: "task_flow", lane: "side", prepared, inputFingerprint: "sha256:side" });
+  const otherPrepared = await agents.prepareAgentRun({ taskId: "task_other", agentId: "agent_reviewer", inventory: INVENTORY });
+  const other = await workflows.createAgentRun({ taskId: "task_other", prepared: otherPrepared, inputFingerprint: "sha256:other" });
+
+  assert.deepEqual((await workflows.listTaskFloorRuns("repo_flow")).map((run) => run.id), [main.id]);
+  assert.equal(side.lane, "side");
+  assert.equal(other.taskId, "task_other");
+});
+
 test("task aggregation keeps permission, input, and acceptance distinct", () => {
   const task = fakeTask();
   assert.equal(aggregateTaskStatus(task, [{ status: "needs_permission", updatedAt: NOW } as never]).status, "needs_permission");

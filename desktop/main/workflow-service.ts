@@ -57,6 +57,22 @@ export class WorkflowService {
       .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
   }
 
+  /** Read the persisted main-lane history for a project in one state-store pass.
+   * The floor is a read-only overview, so it deliberately skips per-task
+   * worktree fingerprint refreshes performed by listTaskAgentRuns().
+   */
+  async listTaskFloorRuns(repoId: string): Promise<AgentRun[]> {
+    const state = await this.store.read();
+    const taskIds = new Set(
+      Object.values(state.tasks)
+        .filter((task) => task.repoId === repoId)
+        .map((task) => task.id),
+    );
+    return Object.values(state.agentRuns)
+      .filter((run) => run.lane === "main" && taskIds.has(run.taskId))
+      .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
+  }
+
   async getAgentRun(id: string): Promise<AgentRun> {
     const run = (await this.store.read()).agentRuns[id];
     if (!run) throw new Error(`Unknown Agent Run: ${id}`);
