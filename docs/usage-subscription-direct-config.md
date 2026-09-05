@@ -114,7 +114,9 @@ Usage 面板的 Codex 卡片按 `$CODEX_HOME` 里的 profile 配置分类，只�
 | 命名 profile 无 `model_provider` | chatgpt | ready | 提示“Shares the default ChatGPT account limits.”，**不二次拉取**、不额外起 app-server |
 | 任何 profile 设了 `model_provider`（API/自定义） | api | unsupported | “No remaining-quota API for API-key models; per-profile limits are unavailable.” |
 | `config.toml` 本身设了 `model_provider` | api（默认） | unsupported | 整卡不显示 ChatGPT 窗口（该默认 profile 的额度不是 ChatGPT 账号） |
-| 单个 profile 配置无法解析 | api | unsupported | “Profile config could not be read…”（fail-closed，不冒充 ChatGPT 分享） |
+| `config.toml` 存在但无法解析 | api（unknown，fail-closed） | unsupported | 卡片与 Default 均用 “Profile config could not be read…”；**不**声称 uses an API provider |
+| 单个 named profile 配置无法解析 | api | unsupported | “Profile config could not be read…”（fail-closed，不冒充 ChatGPT 分享） |
+| ChatGPT 账号拉取失败（无凭据/离线/schema） | chatgpt | 跟随父卡 | ChatGPT profile 降为父卡 status，文案 “ChatGPT account limits are currently unavailable.”；API profile 仍 unsupported |
 
 实现要点（[usage-service.ts](../desktop/main/usage-service.ts)）：
 
