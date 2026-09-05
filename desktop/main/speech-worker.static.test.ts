@@ -43,6 +43,19 @@ test("streaming STT runs sherpa zipformer partials with a SenseVoice final pass"
   assert.match(workerSource, /audioHasSpeech\(samples\)/);
   // Offline final-pass failure must keep the streaming transcript.
   assert.match(workerSource, /catch \{\n\s+\/\/ The streaming transcript below remains the final result\./);
+  // SenseVoice stays out of prepare/start so zipformer partials do not pay the 200 MB+ load.
+  assert.doesNotMatch(workerSource, /void requireOfflineRecognizer/);
+  const startStream = workerSource.match(/async function startStream[\s\S]*?\n\}\n\nfunction pushStreamChunk/)?.[0];
+  assert.ok(startStream);
+  assert.match(startStream, /requireOnlineRecognizer/);
+  assert.doesNotMatch(startStream, /requireOfflineRecognizer/);
+  const prepareHandler = workerSource.match(/request\.type === "stream-prepare"[\s\S]*?request\.type === "stream-start"/)?.[0];
+  assert.ok(prepareHandler);
+  assert.match(prepareHandler, /requireOnlineRecognizer/);
+  assert.doesNotMatch(prepareHandler, /requireOfflineRecognizer/);
+  const endStream = workerSource.match(/async function endStream[\s\S]*?\n\}\n\nfunction cancelStream/)?.[0];
+  assert.ok(endStream);
+  assert.match(endStream, /requireOfflineRecognizer/);
 });
 
 test("sherpa model archives download over the guarded tar.bz2 path", () => {

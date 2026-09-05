@@ -180,12 +180,7 @@ parentPort.on("message", (request: SpeechWorkerRequest) => {
         ? synthesize(request).then((audio) => ({ id: request.id, audio: audio.buffer as ArrayBuffer, mimeType: "audio/wav" as const }))
         : request.type === "stream-prepare"
           ? requireOnlineRecognizer(request.cacheDir)
-            .then(() => {
-              // Best-effort warm of the offline final-pass model; failures here
-              // must not block streaming readiness.
-              void requireOfflineRecognizer(request.cacheDir).catch(() => undefined);
-              return { id: request.id, prepared: true } satisfies SpeechWorkerResponse;
-            })
+            .then(() => ({ id: request.id, prepared: true } satisfies SpeechWorkerResponse))
           : request.type === "stream-start"
             ? startStream(request.cacheDir).then(() => ({ id: request.id, prepared: true } satisfies SpeechWorkerResponse))
           : request.type === "stream-chunk"
@@ -206,9 +201,6 @@ parentPort.on("message", (request: SpeechWorkerRequest) => {
 async function startStream(cacheDir: string): Promise<void> {
   const recognizer = await requireOnlineRecognizer(cacheDir);
   activeStream = { stream: recognizer.createStream(), committedText: "", chunks: [], sampleCount: 0 };
-  // Warm the offline final-pass model in the background; streaming still works
-  // without it, so a download failure here must not fail the stream.
-  void requireOfflineRecognizer(cacheDir).catch(() => undefined);
 }
 
 function pushStreamChunk(request: StreamChunkWorkerRequest): SpeechWorkerResponse {

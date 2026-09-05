@@ -148,15 +148,16 @@ interface FakeStreamRequest {
   samples?: ArrayBuffer;
 }
 
-function createFakeStreamingWorker(options: { finalText?: string; startError?: string } = {}) {
+function createFakeStreamingWorker(options: { finalText?: string; startError?: string; endDelayMs?: number } = {}) {
   const posted: FakeStreamRequest[] = [];
   const listeners: Partial<Record<"message" | "error" | "exit", (value: unknown) => void>> = {};
   const worker = {
     posted,
+    terminateCount: 0,
     postMessage(request: FakeStreamRequest): void {
       posted.push(request);
       const chunkIndex = posted.filter((entry) => entry.type === "stream-chunk").length;
-      queueMicrotask(() => {
+      const reply = (): void => {
         if (request.type === "stream-start" && options.startError) {
           listeners.message?.({ id: request.id, error: options.startError });
           return;
@@ -168,15 +169,30 @@ function createFakeStreamingWorker(options: { finalText?: string; startError?: s
         } else if (request.type === "stream-end") {
           listeners.message?.({ id: request.id, text: options.finalText ?? "  最終確認產品目標。  " });
         }
-      });
+      };
+      if (request.type === "stream-end" && options.endDelayMs) {
+        setTimeout(reply, options.endDelayMs).unref?.();
+        return;
+      }
+      queueMicrotask(reply);
     },
     on(event: "message" | "error" | "exit", listener: (value: unknown) => void) {
       listeners[event] = listener;
       return worker;
     },
-    async terminate(): Promise<number> { return 0; },
+    async terminate(): Promise<number> {
+      worker.terminateCount += 1;
+      return 0;
+    },
   };
   return worker;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
 }
 
 function minimalWav(seconds = 0.5): Uint8Array {
@@ -296,5 +312,127 @@ test("sherpa streaming provider stops accepting chunks beyond the duration cap",
 
   const chunks = fakeWorker.posted.filter((request) => request.type === "stream-chunk");
   assert.equal(chunks.length, 120);
+  await provider.stop();
+});
+
+function createSherpaProvider(options: {
+  idleUnloadMs?: number;
+  workerOptions?: { finalText?: string; startError?: string; endDelayMs?: number };
+} = {}) {
+  const workers: Array<ReturnType<typeof createFakeStreamingWorker>> = [];
+  const provider = new SherpaStreamingSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/app/speech-models",
+    ...(options.idleUnloadMs === undefined ? {} : { idleUnloadMs: options.idleUnloadMs }),
+    createWorker: () => {
+      const worker = createFakeStreamingWorker(options.workerOptions);
+      workers.push(worker);
+      return worker as never;
+    },
+  });
+  return { provider, workers };
+}
+
+test("sherpa inspect/prepare unloads the worker after idle and reloads on the next start", async () => {
+  const { provider, workers } = createSherpaProvider({ idleUnloadMs: 25 });
+
+  const inspection = await provider.inspect();
+  assert.equal(inspection.ready, true);
+  assert.equal(workers.length, 1);
+  await wait(80);
+  assert.equal(workers[0]?.terminateCount, 1);
+
+  const again = await provider.inspect();
+  assert.equal(again.ready, true);
+  assert.equal(workers.length, 2);
+
+  await provider.startStream();
+  assert.equal(workers.length, 2);
+  await provider.cancelStream();
+  await wait(80);
+  assert.equal(workers[1]?.terminateCount, 1);
+  await provider.stop();
+});
+
+test("sherpa does not unload while a stream or pending endStream is in flight", async () => {
+  const { provider, workers } = createSherpaProvider({
+    idleUnloadMs: 25,
+    workerOptions: { endDelayMs: 80, finalText: "在途结果" },
+  });
+
+  await provider.startStream();
+  await wait(80);
+  assert.equal(workers[0]?.terminateCount, 0);
+
+  const ended = provider.endStream();
+  await wait(40);
+  assert.equal(workers[0]?.terminateCount, 0);
+  const result = await ended;
+  assert.equal(result.text, "在途结果");
+  assert.equal(workers[0]?.terminateCount, 0);
+  await wait(80);
+  assert.equal(workers[0]?.terminateCount, 1);
+  await provider.stop();
+});
+
+test("Kokoro inspectSynthesis is a filesystem check and does not spawn a worker", async () => {
+  let created = 0;
+  const workerProvider = new TransformersJsSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/tmp/ctx-speech-inspect-synthesis-missing",
+    createWorker: () => {
+      created += 1;
+      throw new Error("inspectSynthesis must not spawn a worker");
+    },
+  });
+  const inspection = await new KokoroSpeechProvider(workerProvider).inspect();
+
+  assert.equal(created, 0);
+  assert.equal(inspection.ready, true);
+  assert.equal(inspection.provider, "sherpa-onnx");
+  assert.equal(inspection.model, LOCAL_KOKORO_MODEL);
+});
+
+test("Kokoro synthesize unloads the worker after idle and reloads on the next call", async () => {
+  const workers: Array<{ terminateCount: number }> = [];
+  const workerProvider = new TransformersJsSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/app/speech-models",
+    idleUnloadMs: 25,
+    createWorker: () => {
+      const posted: Array<{ id: number; type: string }> = [];
+      const listeners: Partial<Record<"message" | "error" | "exit", (value: unknown) => void>> = {};
+      const worker = {
+        posted,
+        terminateCount: 0,
+        postMessage(request: { id: number; type: string }): void {
+          posted.push(request);
+          const wav = new TextEncoder().encode("RIFFlocal-wave").buffer;
+          queueMicrotask(() => listeners.message?.({ id: request.id, audio: wav, mimeType: "audio/wav" }));
+        },
+        on(event: "message" | "error" | "exit", listener: (value: unknown) => void) {
+          listeners[event] = listener;
+          return worker;
+        },
+        async terminate(): Promise<number> {
+          worker.terminateCount += 1;
+          return 0;
+        },
+      };
+      workers.push(worker);
+      return worker as never;
+    },
+  });
+  const provider = new KokoroSpeechProvider(workerProvider);
+
+  await provider.synthesize("先确认项目目标。", "zh-CN");
+  assert.equal(workers.length, 1);
+  await wait(80);
+  assert.equal(workers[0]?.terminateCount, 1);
+
+  await provider.synthesize("再读一句。", "zh-CN");
+  assert.equal(workers.length, 2);
+  await wait(80);
+  assert.equal(workers[1]?.terminateCount, 1);
   await provider.stop();
 });

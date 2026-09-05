@@ -17,6 +17,7 @@ const DEFAULT_WHISPER_ENDPOINT = "http://127.0.0.1:8080/inference";
 const INSPECTION_TIMEOUT_MS = 1_200;
 const TRANSCRIPTION_TIMEOUT_MS = 120_000;
 const SYNTHESIS_TIMEOUT_MS = 300_000;
+const DEFAULT_SPEECH_IDLE_UNLOAD_MS = 60_000;
 const LOCAL_WHISPER_MODEL = "onnx-community/whisper-small";
 export const LOCAL_KOKORO_MODEL = "sherpa-onnx/kokoro-int8-multi-lang-v1_1";
 const LOCAL_KOKORO_DIRECTORY = "kokoro-int8-multi-lang-v1_1";
@@ -161,6 +162,43 @@ interface WorkerPort {
   terminate(): Promise<number>;
 }
 
+/** Terminates an idle speech worker so ONNX models are actually released. */
+class SpeechIdleUnloader {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private disposed = false;
+
+  constructor(
+    private readonly idleUnloadMs: number,
+    private readonly isBusy: () => boolean,
+    private readonly unload: () => void,
+  ) {}
+
+  hold(): void {
+    this.clearTimer();
+  }
+
+  release(): void {
+    this.clearTimer();
+    if (this.disposed || this.isBusy()) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (!this.disposed && !this.isBusy()) this.unload();
+    }, this.idleUnloadMs);
+    this.timer.unref?.();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.clearTimer();
+  }
+
+  private clearTimer(): void {
+    if (!this.timer) return;
+    clearTimeout(this.timer);
+    this.timer = null;
+  }
+}
+
 export class TransformersJsSpeechProvider implements SpeechToTextProvider {
   private worker: WorkerPort | null = null;
   private nextRequestId = 1;
@@ -179,12 +217,20 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     reject(error: Error): void;
     timer: ReturnType<typeof setTimeout>;
   }>();
+  private readonly idle: SpeechIdleUnloader;
 
   constructor(private readonly options: {
     workerPath: string;
     cacheDir: string;
     createWorker?: (workerPath: string) => WorkerPort;
-  }) {}
+    idleUnloadMs?: number;
+  }) {
+    this.idle = new SpeechIdleUnloader(
+      options.idleUnloadMs ?? DEFAULT_SPEECH_IDLE_UNLOAD_MS,
+      () => this.pending.size > 0 || this.pendingSynthesis.size > 0 || this.pendingPrepare.size > 0,
+      () => this.unloadIdleWorker(),
+    );
+  }
 
   async inspect(): Promise<SpeechCapability> {
     try {
@@ -206,6 +252,7 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
   }
 
   prepare(): Promise<void> {
+    this.idle.hold();
     const worker = this.requireWorker();
     const id = this.nextRequestId++;
     return new Promise<void>((resolve, reject) => {
@@ -220,10 +267,11 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
         type: "prepare",
         cacheDir: this.options.cacheDir,
       });
-    });
+    }).finally(() => this.idle.release());
   }
 
   transcribe(input: TranscribeSpeechInput): Promise<SpeechTranscription> {
+    this.idle.hold();
     const worker = this.requireWorker();
     const id = this.nextRequestId++;
     const audio = Uint8Array.from(input.audio);
@@ -241,7 +289,7 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
         cacheDir: this.options.cacheDir,
         language: input.language?.trim() || "auto",
       }, [audio.buffer]);
-    });
+    }).finally(() => this.idle.release());
   }
 
   async inspectSynthesis(): Promise<SpeechCapability> {
@@ -258,6 +306,7 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
   }
 
   synthesize(text: string, language = "auto"): Promise<SpeechSynthesis> {
+    this.idle.hold();
     const worker = this.requireWorker();
     const id = this.nextRequestId++;
     return new Promise<SpeechSynthesis>((resolve, reject) => {
@@ -274,10 +323,11 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
         cacheDir: this.options.cacheDir,
         language: language.trim() || "auto",
       });
-    });
+    }).finally(() => this.idle.release());
   }
 
   async stop(): Promise<void> {
+    this.idle.dispose();
     const worker = this.worker;
     this.worker = null;
     this.rejectPending(new Error("Local speech worker stopped."));
@@ -324,15 +374,24 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
       else pending.reject(new Error("Local speech recognition returned no text."));
     });
     worker.on("error", (error) => {
-      if (this.worker === worker) this.worker = null;
+      if (this.worker !== worker) return;
+      this.worker = null;
       this.rejectPending(error);
     });
     worker.on("exit", (code) => {
-      if (this.worker === worker) this.worker = null;
+      if (this.worker !== worker) return;
+      this.worker = null;
       if (code !== 0) this.rejectPending(new Error(`Local speech worker exited with code ${code}.`));
     });
     this.worker = worker;
     return worker;
+  }
+
+  private unloadIdleWorker(): void {
+    const worker = this.worker;
+    if (!worker) return;
+    this.worker = null;
+    void worker.terminate().catch(() => undefined);
   }
 
   private rejectPending(error: Error): void {
@@ -432,12 +491,20 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
     timer: ReturnType<typeof setTimeout>;
   }>();
   private readonly partialListeners = new Set<(text: string) => void>();
+  private readonly idle: SpeechIdleUnloader;
 
   constructor(private readonly options: {
     workerPath: string;
     cacheDir: string;
     createWorker?: (workerPath: string) => StreamingWorkerPort;
-  }) {}
+    idleUnloadMs?: number;
+  }) {
+    this.idle = new SpeechIdleUnloader(
+      options.idleUnloadMs ?? DEFAULT_SPEECH_IDLE_UNLOAD_MS,
+      () => this.streaming || this.pendingPrepare.size > 0 || this.pendingEnd.size > 0,
+      () => this.unloadIdleWorker(),
+    );
+  }
 
   async inspect(): Promise<SpeechCapability> {
     try {
@@ -459,6 +526,7 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
   }
 
   prepare(): Promise<void> {
+    this.idle.hold();
     const worker = this.requireWorker();
     const id = this.nextRequestId++;
     return new Promise<void>((resolve, reject) => {
@@ -469,11 +537,12 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
       timer.unref?.();
       this.pendingPrepare.set(id, { resolve, reject, timer });
       worker.postMessage({ id, type: "stream-prepare", cacheDir: this.options.cacheDir });
-    });
+    }).finally(() => this.idle.release());
   }
 
   async startStream(): Promise<void> {
     if (this.streaming) throw new Error("A speech stream is already active.");
+    this.idle.hold();
     const worker = this.requireWorker();
     const id = this.nextRequestId++;
     return new Promise<void>((resolve, reject) => {
@@ -492,7 +561,7 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
         timer,
       });
       worker.postMessage({ id, type: "stream-start", cacheDir: this.options.cacheDir });
-    });
+    }).finally(() => this.idle.release());
   }
 
   pushStreamChunk(samples: Uint8Array): void {
@@ -506,6 +575,7 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
 
   async endStream(): Promise<SpeechTranscription> {
     if (!this.streaming) throw new Error("No active speech stream to finish.");
+    this.idle.hold();
     this.streaming = false;
     const worker = this.requireWorker();
     const id = this.nextRequestId++;
@@ -517,13 +587,14 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
       timer.unref?.();
       this.pendingEnd.set(id, { resolve, reject, timer });
       worker.postMessage({ id, type: "stream-end", cacheDir: this.options.cacheDir });
-    });
+    }).finally(() => this.idle.release());
   }
 
   async cancelStream(): Promise<void> {
     if (!this.streaming) return;
     this.streaming = false;
     this.worker?.postMessage({ id: this.nextRequestId++, type: "stream-cancel" });
+    this.idle.release();
   }
 
   onStreamPartial(listener: (text: string) => void): () => void {
@@ -549,6 +620,7 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
   }
 
   async stop(): Promise<void> {
+    this.idle.dispose();
     const worker = this.worker;
     this.worker = null;
     this.streaming = false;
@@ -587,17 +659,26 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
       else pending.reject(new Error("Local speech recognition returned no text."));
     });
     worker.on("error", (error) => {
-      if (this.worker === worker) this.worker = null;
+      if (this.worker !== worker) return;
+      this.worker = null;
       this.streaming = false;
       this.rejectPending(error);
     });
     worker.on("exit", (code) => {
-      if (this.worker === worker) this.worker = null;
+      if (this.worker !== worker) return;
+      this.worker = null;
       this.streaming = false;
       if (code !== 0) this.rejectPending(new Error(`Local speech worker exited with code ${code}.`));
     });
     this.worker = worker;
     return worker;
+  }
+
+  private unloadIdleWorker(): void {
+    const worker = this.worker;
+    if (!worker) return;
+    this.worker = null;
+    void worker.terminate().catch(() => undefined);
   }
 
   private rejectPending(error: Error): void {
