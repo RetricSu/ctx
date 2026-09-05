@@ -29,6 +29,7 @@ import type {
   AgentEditableFields,
   AgentRun,
   AgentRunConversationInsight,
+  FloorRun,
   CreateHandoffTaskInput,
   DeliveryReceipt,
   DeliveryReview,
@@ -210,7 +211,7 @@ export class TaskRunService {
     return this.workflowService.listTaskAgentRuns(taskId);
   }
 
-  listTaskFloorRuns(repoId: string): Promise<AgentRun[]> {
+  listTaskFloorRuns(repoId: string): Promise<FloorRun[]> {
     return this.workflowService.listTaskFloorRuns(repoId);
   }
 

@@ -1,7 +1,11 @@
 import { randomBytes } from "node:crypto";
 import {
   applyTaskStatus,
+  isAgentRunBusy,
+  toFloorRun,
   type AgentRun,
+  type AgentRunStatus,
+  type FloorRun,
   type HandoffArtifact,
   type HandoffProgressPhase,
   type SquadAssignment,
@@ -57,11 +61,11 @@ export class WorkflowService {
       .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
   }
 
-  /** Read the persisted main-lane history for a project in one state-store pass.
+  /** Read the persisted main-lane duration fields for a project in one state-store pass.
    * The floor is a read-only overview, so it deliberately skips per-task
    * worktree fingerprint refreshes performed by listTaskAgentRuns().
    */
-  async listTaskFloorRuns(repoId: string): Promise<AgentRun[]> {
+  async listTaskFloorRuns(repoId: string): Promise<FloorRun[]> {
     const state = await this.store.read();
     const taskIds = new Set(
       Object.values(state.tasks)
@@ -70,6 +74,7 @@ export class WorkflowService {
     );
     return Object.values(state.agentRuns)
       .filter((run) => run.lane === "main" && taskIds.has(run.taskId))
+      .map(toFloorRun)
       .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
   }
 
@@ -154,6 +159,8 @@ export class WorkflowService {
         updatedAt: now,
         completedAt: null,
         issue: null,
+        activeMs: 0,
+        busyStartedAt: null,
       };
       state.agentRuns[agentRun.id] = agentRun;
       state.tasks[task.id] = aggregateTaskRecord(task, [
@@ -193,7 +200,8 @@ export class WorkflowService {
       const current = state.agentRuns[id];
       if (!current) throw new Error(`Unknown Agent Run: ${id}`);
       const now = this.isoNow();
-      const updated: AgentRun = { ...current, ...structuredClone(patch), updatedAt: now };
+      const timing = applyAgentRunBusyTiming(current, patch.status, now);
+      const updated: AgentRun = { ...current, ...structuredClone(patch), ...timing, updatedAt: now };
       state.agentRuns[id] = updated;
       const task = state.tasks[current.taskId];
       if (task) {
@@ -212,7 +220,8 @@ export class WorkflowService {
       for (const run of Object.values(state.agentRuns)) {
         if (run.taskId !== taskId || run.inputFingerprint === currentFingerprint) continue;
         if (!shouldMarkRunStale(run)) continue;
-        const updated: AgentRun = { ...run, status: "stale", issue: "Worktree changed after this run inspected its input.", updatedAt: now };
+        const timing = applyAgentRunBusyTiming(run, "stale", now);
+        const updated: AgentRun = { ...run, ...timing, status: "stale", issue: "Worktree changed after this run inspected its input.", updatedAt: now };
         state.agentRuns[run.id] = updated;
         stale.push(structuredClone(updated));
       }
@@ -235,8 +244,10 @@ export class WorkflowService {
       const agentRuns: AgentRun[] = [];
       for (const run of Object.values(state.agentRuns)) {
         if (!["starting", "running", "needs_permission", "needs_input", "checking"].includes(run.status)) continue;
+        const timing = applyAgentRunBusyTiming(run, "needs_attention", now);
         const updated: AgentRun = {
           ...run,
+          ...timing,
           status: "needs_attention",
           issue: "App restarted while this Agent Run was active. Inspect evidence and retry as a new attempt.",
           completedAt: now,
@@ -297,6 +308,41 @@ export class WorkflowService {
   private emit(event: WorkflowEvent): void {
     for (const listener of this.listeners) listener(event);
   }
+}
+
+export function applyAgentRunBusyTiming(
+  current: AgentRun,
+  nextStatus: AgentRunStatus | undefined,
+  now: string,
+): Partial<Pick<AgentRun, "activeMs" | "busyStartedAt">> {
+  const next = nextStatus ?? current.status;
+  const wasBusy = isAgentRunBusy(current.status);
+  const willBeBusy = isAgentRunBusy(next);
+  // Legacy runs have no accumulator. Freeze the old startedAt→updatedAt width
+  // (never now, never the completedAt about to be written). Busy settle still
+  // uses elapsed(startedAt, now) below.
+  const settledMs = current.activeMs ?? (wasBusy ? 0 : elapsedMs(current.startedAt, current.completedAt ?? current.updatedAt));
+  if (wasBusy && !willBeBusy) {
+    return {
+      activeMs: settledMs + elapsedMs(current.busyStartedAt ?? current.startedAt, now),
+      busyStartedAt: null,
+    };
+  }
+  if (willBeBusy) {
+    return {
+      activeMs: settledMs,
+      busyStartedAt: wasBusy ? (current.busyStartedAt ?? current.startedAt ?? now) : now,
+    };
+  }
+  return { activeMs: settledMs, busyStartedAt: null };
+}
+
+function elapsedMs(from: string | null | undefined, to: string): number {
+  if (!from) return 0;
+  const start = Date.parse(from);
+  const end = Date.parse(to);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
+  return Math.max(0, end - start);
 }
 
 export function aggregateTaskStatus(

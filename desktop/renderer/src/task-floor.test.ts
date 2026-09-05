@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { applyTaskStatus, type AgentRun, type TaskRecord, type TaskStatus } from "../../shared/ipc.js";
 import {
+  agentRunDurationMs,
   brickAriaDetail,
   buildTaskFloor,
   buildTaskFloorSections,
@@ -15,6 +16,7 @@ import {
   mainLaneDurationMs,
   mergeFloorAgentRuns,
   taskStatusChangedAt,
+  upsertFloorRun,
 } from "./task-floor.js";
 
 const NOW = "2026-09-04T12:00:00.000Z";
@@ -76,6 +78,8 @@ function run(extra: Partial<AgentRun> & Pick<AgentRun, "taskId">): AgentRun {
     updatedAt: extra.updatedAt ?? NOW,
     completedAt: extra.completedAt === undefined ? NOW : extra.completedAt,
     issue: extra.issue ?? null,
+    ...(extra.activeMs !== undefined ? { activeMs: extra.activeMs } : {}),
+    ...(extra.busyStartedAt !== undefined ? { busyStartedAt: extra.busyStartedAt } : {}),
   };
 }
 
@@ -328,4 +332,139 @@ test("aria copy names status and duration without a brick title", () => {
   assert.equal(brickAriaDetail(live), "Running, 1 minute");
   assert.equal(brickAriaDetail(idle), "Queued, no run");
   assert.equal(formatFloorDuration(0), "no run");
+});
+
+test("idle two hours then accept does not widen the brick", () => {
+  const busyMs = 12 * 60_000;
+  const started = new Date(NOW_MS - 2 * 60 * 60_000 - busyMs).toISOString();
+  const idleAt = new Date(NOW_MS - 2 * 60 * 60_000).toISOString();
+  const idle = run({
+    taskId: "ship",
+    status: "idle",
+    startedAt: started,
+    updatedAt: idleAt,
+    completedAt: null,
+    activeMs: busyMs,
+    busyStartedAt: null,
+  });
+  const accepted = run({
+    taskId: "ship",
+    status: "completed",
+    startedAt: started,
+    updatedAt: NOW,
+    completedAt: NOW,
+    activeMs: busyMs,
+    busyStartedAt: null,
+  });
+  assert.equal(agentRunDurationMs(idle, NOW_MS), busyMs);
+  assert.equal(agentRunDurationMs(accepted, NOW_MS), busyMs);
+  assert.equal(mainLaneDurationMs([accepted], "ship", NOW_MS + 60_000), busyMs);
+  const bricks = buildTaskFloor([task("ship", "accepted")], [accepted], new Set(), NOW_MS);
+  assert.equal(bricks[0]?.durationMs, busyMs);
+});
+
+test("follow-up only adds the new busy segment", () => {
+  const firstBusy = 10 * 60_000;
+  const secondBusy = 5 * 60_000;
+  const followup = run({
+    taskId: "work",
+    status: "running",
+    startedAt: new Date(NOW_MS - firstBusy - 2 * 60 * 60_000).toISOString(),
+    updatedAt: NOW,
+    completedAt: null,
+    activeMs: firstBusy,
+    busyStartedAt: NOW,
+  });
+  assert.equal(agentRunDurationMs(followup, NOW_MS), firstBusy);
+  assert.equal(agentRunDurationMs(followup, NOW_MS + secondBusy), firstBusy + secondBusy);
+  const settled = run({
+    ...followup,
+    status: "idle",
+    activeMs: firstBusy + secondBusy,
+    busyStartedAt: null,
+    updatedAt: new Date(NOW_MS + secondBusy).toISOString(),
+  });
+  assert.equal(agentRunDurationMs(settled, NOW_MS + secondBusy + 2 * 60 * 60_000), firstBusy + secondBusy);
+});
+
+test("in-progress busy grows with nowMs and idle freezes", () => {
+  const settled = 8 * 60_000;
+  const live = run({
+    taskId: "live",
+    status: "running",
+    startedAt: new Date(NOW_MS - settled).toISOString(),
+    completedAt: null,
+    activeMs: settled,
+    busyStartedAt: NOW,
+  });
+  const idle = run({
+    taskId: "idle",
+    status: "idle",
+    startedAt: new Date(NOW_MS - settled).toISOString(),
+    updatedAt: NOW,
+    completedAt: null,
+    activeMs: settled,
+    busyStartedAt: null,
+  });
+  const waiting = run({
+    taskId: "ask",
+    status: "needs_permission",
+    startedAt: new Date(NOW_MS - settled).toISOString(),
+    updatedAt: NOW,
+    completedAt: null,
+    activeMs: settled,
+    busyStartedAt: null,
+  });
+  assert.equal(agentRunDurationMs(live, NOW_MS), settled);
+  assert.equal(agentRunDurationMs(live, NOW_MS + 3 * 60_000), settled + 3 * 60_000);
+  assert.equal(agentRunDurationMs(idle, NOW_MS), settled);
+  assert.equal(agentRunDurationMs(idle, NOW_MS + 2 * 60 * 60_000), settled);
+  assert.equal(agentRunDurationMs(waiting, NOW_MS + 60 * 60_000), settled);
+});
+
+test("side and member activeMs still do not widen the brick", () => {
+  const bricks = buildTaskFloor([task("work", "delivery_review")], [
+    run({
+      id: "main-1",
+      taskId: "work",
+      activeMs: 20 * 60_000,
+      busyStartedAt: null,
+    }),
+    run({
+      id: "side",
+      taskId: "work",
+      lane: "side",
+      activeMs: 90 * 60_000,
+      busyStartedAt: null,
+    }),
+    run({
+      id: "member",
+      taskId: "work",
+      lane: "member",
+      activeMs: 90 * 60_000,
+      busyStartedAt: null,
+    }),
+  ], new Set(), NOW_MS);
+  assert.equal(bricks[0]?.durationMs, 20 * 60_000);
+});
+
+test("floor merge and upsert keep only slim duration fields", () => {
+  const fat = run({
+    id: "r1",
+    taskId: "keep",
+    status: "running",
+    completedAt: null,
+    activeMs: 4_000,
+    busyStartedAt: NOW,
+  });
+  const merged = mergeFloorAgentRuns([], [fat]);
+  assert.equal(merged.length, 1);
+  assert.equal("agent" in merged[0]!, false);
+  assert.equal("runtimeTarget" in merged[0]!, false);
+  assert.equal("instructions" in merged[0]!, false);
+  assert.equal(merged[0]?.activeMs, 4_000);
+  const upserted = upsertFloorRun([], fat);
+  assert.equal("agent" in upserted[0]!, false);
+  assert.equal(upserted[0]?.id, "r1");
+  assert.equal(upsertFloorRun(upserted, { ...fat, lane: "side" }).length, 1);
 });
