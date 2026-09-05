@@ -1144,11 +1144,11 @@ test("the floor keeps a new-task composer and duration-packed bricks", () => {
   assert.match(appSource, /busy=\{floorOpen \? busyAction === "create-task" : selectedTaskBusy\}/);
   assert.match(appSource, /canStop=\{!floorOpen && canStopTask\}/);
   assert.match(appSource, /runs=\{floorRuns\}/);
-  assert.match(appSource, /Promise\.allSettled/);
+  assert.match(appSource, /api\.listTaskFloorRuns\(activeRepoId\)/);
   assert.match(appSource, /mergeFloorAgentRuns\(current, listed\)/);
   assert.match(appSource, /setFloorRuns\(\(current\) => upsertAgentRun\(current, event\.agentRun\)\)/);
+  assert.doesNotMatch(appSource, /Promise\.allSettled\(taskIds\.map/);
   assert.match(appSource, /api\.listTaskAgentRuns\(taskId\)/);
-  assert.doesNotMatch(appSource, /setFloorRuns\(lists\.flat/);
   assert.doesNotMatch(appStyles, /--floor-heat/);
   assert.doesNotMatch(appStyles, /flex: var\(--floor-heat\) 1 40px/);
   assert.match(appStyles, /width: var\(--floor-width\)/);

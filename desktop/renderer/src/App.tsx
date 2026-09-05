@@ -482,8 +482,10 @@ export function App(): ReactElement {
   const runtimeHandoffNotice = conversationRuntimeId && conversationRuntimeId !== effectiveRuntimeTarget.runtimeId
     ? `${runtimeDisplayName(conversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
     : null;
-  const projectTasks = activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [];
-  const floorTaskIdKey = projectTasks.map((task) => task.id).join("\0");
+  const projectTasks = useMemo(
+    () => activeProject ? tasks.filter((task) => task.repoId === activeProject.repoId) : [],
+    [activeProject?.repoId, tasks],
+  );
   const floorHeadline = formatFloorHeadline(countFloorTasks(projectTasks));
   const hasActiveRun = tasks.some((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
   const primaryCheckoutReady = Boolean(activeProject && canComposePrimaryTask(activeProject, tasks));
@@ -2212,29 +2214,16 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     let cancelled = false;
-    const taskIds = floorTaskIdKey === "" ? [] : floorTaskIdKey.split("\0");
-    void Promise.allSettled(taskIds.map((taskId) => api.listTaskAgentRuns(taskId))).then((results) => {
+    void api.listTaskFloorRuns(activeRepoId).then((listed) => {
       if (cancelled) return;
-      const listed: AgentRun[] = [];
-      let firstError: unknown;
-      let fulfilled = 0;
-      for (const result of results) {
-        if (result.status === "fulfilled") {
-          fulfilled += 1;
-          for (const run of result.value) {
-            if (run.lane === "main") listed.push(run);
-          }
-          continue;
-        }
-        if (firstError === undefined) firstError = result.reason;
-      }
       setFloorRuns((current) => mergeFloorAgentRuns(current, listed));
-      if (fulfilled === 0 && firstError !== undefined) setNotice(errorMessage(firstError));
+    }).catch((error) => {
+      if (!cancelled) setNotice(errorMessage(error));
     });
     return () => {
       cancelled = true;
     };
-  }, [activeRepoId, floorOpen, floorTaskIdKey]);
+  }, [activeRepoId, floorOpen]);
 
   useEffect(() => {
     const question = currentMemoryQuestion(memoryInterview);

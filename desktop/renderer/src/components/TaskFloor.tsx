@@ -4,6 +4,7 @@ import type { AgentDefinition, AgentRun, AgentSquad, LiveAgentSession, TaskRecor
 import {
   brickAriaDetail,
   buildTaskFloor,
+  buildTaskFloorSections,
 } from "../task-floor.js";
 
 interface TaskFloorProps {
@@ -52,6 +53,7 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
     () => buildTaskFloor(props.tasks, props.runs, liveTaskIds, props.nowMs),
     [liveTaskIds, props.nowMs, props.runs, props.tasks],
   );
+  const sections = useMemo(() => buildTaskFloorSections(bricks), [bricks]);
 
   if (props.tasks.length === 0) {
     return (
@@ -63,25 +65,42 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
 
   return (
     <div className="task-floor">
-      {bricks.map((brick) => {
-        const owner = brickOwnerName(brick.task, props.agents, squads);
-        const detail = brickAriaDetail(brick);
-        const label = `${brick.task.title}, ${owner}, ${detail}`;
-        return (
-          <button
-            key={brick.task.id}
-            type="button"
-            className={`floor-brick is-${brick.tone}${props.selectedTaskId === brick.task.id ? " is-current" : ""}`}
-            style={{
-              "--floor-width": `${brick.widthPx}px`,
-              "--floor-owner": brickOwnerColor(brick.task, props.agents, squads),
-            } as CSSProperties}
-            title={label}
-            aria-label={label}
-            onClick={() => props.onSelectTask(brick.task)}
-          />
-        );
-      })}
+      {sections.map((section) => (
+        <section key={section.id} className={`floor-section is-${section.id}`} aria-labelledby={`floor-section-${section.id}`}>
+          <header className="floor-section-heading">
+            <div className="floor-section-label">
+              <span className="floor-section-title" id={`floor-section-${section.id}`}>{section.title}</span>
+              <span className="floor-section-hint">{section.hint}</span>
+            </div>
+            <span className="floor-section-count">{section.bricks.length}</span>
+          </header>
+          {section.bricks.length > 0 ? (
+            <div className="floor-bricks">
+              {section.bricks.map((brick) => {
+                const owner = brickOwnerName(brick.task, props.agents, squads);
+                const detail = brickAriaDetail(brick);
+                const label = `${brick.task.title}, ${owner}, ${detail}`;
+                return (
+                  <button
+                    key={brick.task.id}
+                    type="button"
+                    className={`floor-brick is-${brick.tone}${brick.live ? " is-live" : ""}${props.selectedTaskId === brick.task.id ? " is-current" : ""}`}
+                    style={{
+                      "--floor-width": `${brick.widthPx}px`,
+                      "--floor-owner": brickOwnerColor(brick.task, props.agents, squads),
+                    } as CSSProperties}
+                    title={label}
+                    aria-label={label}
+                    onClick={() => props.onSelectTask(brick.task)}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <p className="floor-section-empty">No tasks</p>
+          )}
+        </section>
+      ))}
     </div>
   );
 }

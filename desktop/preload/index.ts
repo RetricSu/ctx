@@ -103,6 +103,7 @@ const api: DesktopApi = Object.freeze({
   dismissAgentContinuity: (id: string) => ipcRenderer.invoke(DESKTOP_IPC.dismissAgentContinuity, id),
   updateAgentContinuity: (input: UpdateAgentContinuityInput) => ipcRenderer.invoke(DESKTOP_IPC.updateAgentContinuity, input),
   listTaskAgentRuns: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.listTaskAgentRuns, taskId),
+  listTaskFloorRuns: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.listTaskFloorRuns, repoId),
   getTaskHandoff: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.getTaskHandoff, taskId),
   listRunEvents: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.listRunEvents, runId),
   inspectAgentRunConversation: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.inspectAgentRunConversation, runId),

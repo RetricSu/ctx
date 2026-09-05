@@ -4,6 +4,7 @@ import { applyTaskStatus, type AgentRun, type TaskRecord, type TaskStatus } from
 import {
   brickAriaDetail,
   buildTaskFloor,
+  buildTaskFloorSections,
   countFloorTasks,
   FLOOR_BRICK_MAX_WIDTH_PX,
   FLOOR_BRICK_MIN_WIDTH_PX,
@@ -46,7 +47,6 @@ function run(extra: Partial<AgentRun> & Pick<AgentRun, "taskId">): AgentRun {
     id: extra.id ?? `run-${extra.taskId}`,
     taskId: extra.taskId,
     attempt: extra.attempt ?? 1,
-    purpose: extra.purpose ?? "implement",
     lane: extra.lane ?? "main",
     agent: extra.agent ?? {
       agentId: "agent_generalist",
@@ -134,7 +134,7 @@ test("brick width follows main-lane run duration, not waiting heat", () => {
 
 test("extra-long main runs cap brick width so the floor can pack", () => {
   const day = 24 * 60 * 60_000;
-  assert.ok(FLOOR_BRICK_MAX_WIDTH_PX >= 240 && FLOOR_BRICK_MAX_WIDTH_PX <= 280);
+  assert.ok(FLOOR_BRICK_MAX_WIDTH_PX >= 160 && FLOOR_BRICK_MAX_WIDTH_PX <= 220);
   assert.ok(
     FLOOR_BRICK_MIN_WIDTH_PX + 60 * FLOOR_BRICK_PX_PER_MINUTE > FLOOR_BRICK_MAX_WIDTH_PX,
   );
@@ -153,6 +153,30 @@ test("extra-long main runs cap brick width so the floor can pack", () => {
   assert.equal(bricks[0]?.widthPx, FLOOR_BRICK_MAX_WIDTH_PX);
   assert.ok(floorBrickWidthPx(5 * 60_000) < floorBrickWidthPx(20 * 60_000));
   assert.ok(floorBrickWidthPx(20 * 60_000) < FLOOR_BRICK_MAX_WIDTH_PX);
+});
+
+test("floor groups into delivery, running, and completed lanes sorted by duration", () => {
+  const bricks = buildTaskFloor([
+    task("done-short", "accepted"),
+    task("run-long", "running"),
+    task("delivery", "delivery_review"),
+    task("done-long", "abandoned"),
+    task("run-short", "ready_to_run"),
+  ], [
+    run({ taskId: "done-short", startedAt: new Date(NOW_MS - 2 * 60_000).toISOString(), completedAt: NOW }),
+    run({ taskId: "run-long", startedAt: new Date(NOW_MS - 10 * 60_000).toISOString(), completedAt: NOW }),
+    run({ taskId: "delivery", startedAt: new Date(NOW_MS - 5 * 60_000).toISOString(), completedAt: NOW }),
+    run({ taskId: "done-long", startedAt: new Date(NOW_MS - 8 * 60_000).toISOString(), completedAt: NOW }),
+    run({ taskId: "run-short", startedAt: new Date(NOW_MS - 1 * 60_000).toISOString(), completedAt: NOW }),
+  ], new Set(), NOW_MS);
+
+  const sections = buildTaskFloorSections(bricks);
+  assert.deepEqual(sections.map((section) => section.id), ["delivery", "running", "completed"]);
+  assert.deepEqual(sections.map((section) => section.bricks.map((brick) => brick.task.id)), [
+    ["delivery"],
+    ["run-long", "run-short"],
+    ["done-long", "done-short"],
+  ]);
 });
 
 test("list snapshots upsert by id and do not clobber a newer live run", () => {
