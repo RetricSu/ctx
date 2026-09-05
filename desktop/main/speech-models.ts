@@ -19,10 +19,12 @@ export interface ModelArchiveSpec {
   maxArchiveBytes: number;
   /** Files that must exist (relative to the model root) for the model to be usable. */
   requiredFiles: string[];
+  /** Extra archive files the runtime never reads; deleted after extract and on later startups. */
+  unusedFiles?: string[];
 }
 
 /** Streaming bilingual Chinese-English zipformer for live partial transcripts.
- * The `-mobile` archive ships the int8 weights only, halving the download. */
+ * The `-mobile` archive still ships a 241 MB fp32 encoder beside the int8 weights. */
 export const STREAMING_ZIPFORMER_MODEL: ModelArchiveSpec = {
   modelId: "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20",
   directory: "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20-mobile",
@@ -36,6 +38,7 @@ export const STREAMING_ZIPFORMER_MODEL: ModelArchiveSpec = {
     "joiner-epoch-99-avg-1.int8.onnx",
     "tokens.txt",
   ],
+  unusedFiles: ["encoder-epoch-99-avg-1.onnx"],
 };
 
 /** SenseVoice small for the high-quality final pass after streaming stops. */
@@ -62,7 +65,10 @@ export async function modelIsReady(modelRoot: string, requiredFiles: string[]): 
  */
 export async function ensureModelArchive(cacheDir: string, spec: ModelArchiveSpec): Promise<string> {
   const modelRoot = path.join(cacheDir, spec.directory);
-  if (await modelIsReady(modelRoot, spec.requiredFiles)) return modelRoot;
+  if (await modelIsReady(modelRoot, spec.requiredFiles)) {
+    await pruneUnusedModelFiles(modelRoot, spec.unusedFiles);
+    return modelRoot;
+  }
   await mkdir(cacheDir, { recursive: true });
   const staging = await mkdtemp(path.join(cacheDir, `.${spec.directory}-download-`));
   const archivePath = path.join(staging, "model.tar.bz2");
@@ -79,12 +85,22 @@ export async function ensureModelArchive(cacheDir: string, spec: ModelArchiveSpe
     if (!(await modelIsReady(extracted, spec.requiredFiles))) {
       throw new Error(`Downloaded speech model ${spec.modelId} is incomplete.`);
     }
+    await pruneUnusedModelFiles(extracted, spec.unusedFiles);
     await rm(modelRoot, { recursive: true, force: true });
     await rename(extracted, modelRoot);
     return modelRoot;
   } finally {
     await rm(staging, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+export async function pruneUnusedModelFiles(modelRoot: string, unusedFiles: string[] = []): Promise<void> {
+  await Promise.all(unusedFiles.map((entry) => {
+    if (path.isAbsolute(entry) || entry.split(/[/\\]/).includes("..")) {
+      throw new Error(`Invalid unused model file path: ${entry}`);
+    }
+    return rm(path.join(modelRoot, entry), { force: true });
+  }));
 }
 
 async function downloadModelArchive(destination: string, spec: ModelArchiveSpec): Promise<void> {

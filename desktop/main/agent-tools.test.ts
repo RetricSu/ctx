@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
-import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatSquadList, formatTaskList, formatUsageSnapshot, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
+import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatSquadList, formatTaskList, formatUsageSnapshot, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseShowTextInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, showTextTool, SHOW_TEXT_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
 import type { UsageProviderSnapshot, UsageSnapshot } from "../shared/ipc.js";
 
 const context: ToolContext = {
@@ -47,6 +47,13 @@ test("selectTools hides show_image from side chats", () => {
   const tool = showImageTool(async () => "ok");
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), SHOW_IMAGE_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+});
+
+test("selectTools hides show_text from side chats and members", () => {
+  const tool = showTextTool(async () => "ok");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), SHOW_TEXT_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
 });
 
 test("selectTools hides read_check_log from side chats and members", () => {
@@ -148,6 +155,23 @@ test("parseShowImageInput requires a path and normalizes the caption", () => {
   assert.throws(() => parseShowImageInput({ path: "/repo/shot.png", caption: 3 }), /caption must be text/);
 });
 
+test("parseShowTextInput requires a path and normalizes the caption", () => {
+  assert.deepEqual(parseShowTextInput({ path: "/repo/notes.md" }), { path: "/repo/notes.md", caption: null });
+  assert.deepEqual(parseShowTextInput({ path: "/repo/notes.md", caption: "  README  " }), { path: "/repo/notes.md", caption: "README" });
+  assert.deepEqual(parseShowTextInput({ path: "/repo/notes.md", caption: null }), { path: "/repo/notes.md", caption: null });
+  assert.throws(() => parseShowTextInput({}), /path required/);
+  assert.throws(() => parseShowTextInput(null), /path required/);
+  assert.throws(() => parseShowTextInput({ path: "   " }), /path required/);
+  assert.throws(() => parseShowTextInput({ path: 12 }), /path required/);
+  assert.throws(() => parseShowTextInput({ path: "/repo/notes.md", caption: 3 }), /caption must be text/);
+});
+
+test("run-service registers show_text on main-lane sessions", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /showTextTool/);
+  assert.match(source, /executeShowText/);
+});
+
 test("ToolHost invokes show_image over HTTP", async () => {
   const session = await openAgentToolSession({
     context,
@@ -165,6 +189,31 @@ test("ToolHost invokes show_image over HTTP", async () => {
       method: "POST",
       headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
       body: JSON.stringify({ name: "show_image", arguments: {} }),
+    });
+    assert.equal(missing.status, 400);
+    assert.match(await missing.text(), /path required/);
+  } finally {
+    await session.close();
+  }
+});
+
+test("ToolHost invokes show_text over HTTP", async () => {
+  const session = await openAgentToolSession({
+    context,
+    tools: [showTextTool(async (input) => `Shown ${input.path}${input.caption ? ` (${input.caption})` : ""}`)],
+  });
+  try {
+    const response = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "show_text", arguments: { path: "/repo/notes.md", caption: " README " } }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "Shown /repo/notes.md (README)");
+    const missing = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "show_text", arguments: {} }),
     });
     assert.equal(missing.status, 400);
     assert.match(await missing.text(), /path required/);

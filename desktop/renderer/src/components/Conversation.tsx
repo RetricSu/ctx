@@ -97,6 +97,30 @@ export function FollowupDelivered(): ReactElement {
   );
 }
 
+/** Text file shared by the Agent via the show_text tool, rendered inline on the assistant side. */
+export function AgentSharedText(props: {
+  name: string;
+  content: string;
+  caption: string | null;
+  truncated: boolean;
+}): ReactElement {
+  return (
+    <div className="agent-text">
+      <figure className="agent-text-frame" title={props.name}>
+        <figcaption className="agent-text-header">
+          <FileCode2 size={12} />
+          <span className="agent-text-name">{props.name}</span>
+          {props.truncated ? <small className="agent-text-truncated">truncated</small> : null}
+        </figcaption>
+        <pre className="agent-text-preview" aria-label={`${props.name} preview`}>
+          {props.content}
+        </pre>
+      </figure>
+      {props.caption ? <p className="agent-text-caption">{props.caption}</p> : null}
+    </div>
+  );
+}
+
 /**
  * Runtime analysis instructions are useful as a progress signal, but the raw
  * prompt is much harder to scan than the actual work plan. Keep the details
@@ -525,12 +549,15 @@ function HandoffFileRow(props: { file: ChangedFileSummary }): ReactElement {
   );
 }
 
+export type MarkdownTableAlign = "left" | "center" | "right";
+
 export type MarkdownBlock =
   | { type: "heading"; level: number; text: string }
   | { type: "paragraph"; text: string }
   | { type: "list"; ordered: boolean; items: string[] }
   | { type: "code"; language: string; value: string }
-  | { type: "quote"; text: string };
+  | { type: "quote"; text: string }
+  | { type: "table"; align: Array<MarkdownTableAlign | null>; header: string[]; rows: string[][] };
 
 export type MarkdownInline =
   | { type: "text"; value: string }
@@ -614,7 +641,38 @@ function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
   if (block.type === "quote") {
     return <blockquote>{renderInline(block.text)}</blockquote>;
   }
+  if (block.type === "table") {
+    return (
+      <div className="markdown-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              {block.header.map((cell, index) => (
+                <th key={index} {...tableAlignProps(block.align[index])}>{renderInline(cell)}</th>
+              ))}
+            </tr>
+          </thead>
+          {block.rows.length > 0 ? (
+            <tbody>
+              {block.rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {row.map((cell, index) => (
+                    <td key={index} {...tableAlignProps(block.align[index])}>{renderInline(cell)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          ) : null}
+        </table>
+      </div>
+    );
+  }
   return <p>{renderInline(block.text)}</p>;
+}
+
+function tableAlignProps(align: MarkdownTableAlign | null | undefined): { "data-align": MarkdownTableAlign } | Record<string, never> {
+  if (align === "left" || align === "center" || align === "right") return { "data-align": align };
+  return {};
 }
 
 function renderInline(text: string): ReactNode {
@@ -694,12 +752,20 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
       continue;
     }
 
+    const table = takeTable(lines, index);
+    if (table) {
+      blocks.push(table.block);
+      index = table.nextIndex;
+      continue;
+    }
+
     const para = [line];
     index += 1;
     while (index < lines.length) {
       const next = lines[index];
       if (next === undefined || next.trim() === "") break;
       if (/^#{1,6}\s+/.test(next) || /^```/.test(next) || /^[-*+]\s+/.test(next) || /^\d+[.)]\s+/.test(next) || /^>\s?/.test(next)) break;
+      if (isTableStart(lines, index)) break;
       para.push(next);
       index += 1;
     }
@@ -736,6 +802,84 @@ function takeListItems(
     break;
   }
   return { items, nextIndex: index };
+}
+
+function takeTable(
+  lines: string[],
+  start: number,
+): { block: Extract<MarkdownBlock, { type: "table" }>; nextIndex: number } | null {
+  if (!isTableStart(lines, start)) return null;
+  const headerCells = splitTableRow(lines[start] ?? "");
+  const align = parseTableAlign(lines[start + 1] ?? "");
+  if (!headerCells || !align) return null;
+  const columnCount = align.length;
+  const header = normalizeTableRow(headerCells, columnCount);
+  const rows: string[][] = [];
+  let index = start + 2;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (line === undefined || line.trim() === "") break;
+    if (/^#{1,6}\s+/.test(line) || /^```/.test(line) || /^[-*+]\s+/.test(line) || /^\d+[.)]\s+/.test(line) || /^>\s?/.test(line)) break;
+    if (!line.includes("|")) break;
+    const cells = splitTableRow(line);
+    if (!cells) break;
+    rows.push(normalizeTableRow(cells, columnCount));
+    index += 1;
+  }
+  return { block: { type: "table", align, header, rows }, nextIndex: index };
+}
+
+function isTableStart(lines: string[], index: number): boolean {
+  const header = splitTableRow(lines[index] ?? "");
+  const align = parseTableAlign(lines[index + 1] ?? "");
+  return Boolean(header && align && header.length === align.length && align.length > 0);
+}
+
+function parseTableAlign(line: string): Array<MarkdownTableAlign | null> | null {
+  const cells = splitTableRow(line);
+  if (!cells || cells.length === 0) return null;
+  const align: Array<MarkdownTableAlign | null> = [];
+  for (const cell of cells) {
+    const token = cell.replace(/\s+/g, "");
+    if (!/^:?-{3,}:?$/.test(token)) return null;
+    const left = token.startsWith(":");
+    const right = token.endsWith(":");
+    align.push(left && right ? "center" : right ? "right" : left ? "left" : null);
+  }
+  return align;
+}
+
+function splitTableRow(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return null;
+  let start = 0;
+  let end = trimmed.length;
+  if (trimmed.startsWith("|")) start = 1;
+  if (end > start && trimmed.endsWith("|") && trimmed[end - 2] !== "\\") end -= 1;
+  const cells: string[] = [];
+  let current = "";
+  for (let i = start; i < end; i += 1) {
+    const char = trimmed[i];
+    if (char === "\\" && trimmed[i + 1] === "|") {
+      current += "|";
+      i += 1;
+      continue;
+    }
+    if (char === "|") {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += char ?? "";
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function normalizeTableRow(cells: string[], columnCount: number): string[] {
+  const row = cells.slice(0, columnCount);
+  while (row.length < columnCount) row.push("");
+  return row;
 }
 
 export function parseMarkdownInline(text: string): MarkdownInline[] {

@@ -33,7 +33,7 @@ import { deliveryCheckFeedback } from "./delivery-check.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
-import { FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
+import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { FilePreview } from "./components/FilePreview.js";
@@ -241,6 +241,15 @@ function SquadMemberCardPanel(props: {
     />
   );
 }
+
+const markdownTableCopy = [
+  "### 3. Created",
+  "",
+  "| title | owner | access | placement |",
+  "|---|---|---|---|",
+  "| inspect_usage 只读工具 | squad / `squad_fda5b4d120` | auto | isolated |",
+  "| show_text 对话内预览文本 | squad / `squad_fda5b4d120` | auto | isolated |",
+].join("\n");
 
 const squadAssignmentResultMessage = [
   "Squad assignment result from Forge:",
@@ -1537,6 +1546,24 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "markdown-table",
+        title: "Markdown table",
+        note: "GFM pipe tables render as a real table, not raw pipes",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Markdown table">
+            <div className="user-message-group">
+              <ThreadMessage role="user">
+                <MarkdownMessage text={"Need a compact grid.\n\n| check | result |\n|:--- | ---:|\n| typecheck | pass |\n| fixtures | **yes** |"} />
+              </ThreadMessage>
+            </div>
+            <ThreadMessage role="assistant" copyText={markdownTableCopy}>
+              <MarkdownMessage text={markdownTableCopy} />
+            </ThreadMessage>
+          </section>
+        ),
+      },
+      {
         id: "side-source",
         title: "Forwarded side chat",
         note: "compact source chip under the user bubble",
@@ -1576,6 +1603,42 @@ const catalog: FixtureSection[] = [
               occurredAt={now}
               runId="run-1"
             />
+          </section>
+        ),
+      },
+      {
+        id: "agent-text",
+        title: "Agent text preview",
+        note: "filename, caption, monospace body",
+        width: 420,
+        render: () => (
+          <section className="thread" aria-label="Agent text preview">
+            <ThreadMessage role="assistant">
+              <AgentSharedText
+                name="notes.md"
+                content={"# Hello\n\nUse show_text for worktree files the human should see."}
+                caption="README excerpt"
+                truncated={false}
+              />
+            </ThreadMessage>
+          </section>
+        ),
+      },
+      {
+        id: "agent-text-truncated",
+        title: "Agent text preview, truncated",
+        note: "long file marks truncated",
+        width: 420,
+        render: () => (
+          <section className="thread" aria-label="Agent text preview truncated">
+            <ThreadMessage role="assistant">
+              <AgentSharedText
+                name="accept-check.log"
+                content={`${"passing test output line\n".repeat(24)}FAIL desktop/renderer/src/App.static.test.ts`}
+                caption={null}
+                truncated
+              />
+            </ThreadMessage>
           </section>
         ),
       },

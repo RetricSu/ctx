@@ -225,6 +225,59 @@ test("task timeline hydrates agent-shared image events and splits assistant text
   assert.equal(splitsAssistantText("image"), true);
 });
 
+test("task timeline hydrates agent-shared text previews and splits assistant text", () => {
+  const timeline = appendRunEventRecords([], [
+    persistedText("event-1", "run-1", "task-1", "Here is the file."),
+    {
+      id: "event-text-preview",
+      runId: "run-1",
+      taskId: "task-1",
+      kind: "text-preview",
+      payload: {
+        name: "notes.md",
+        content: "# Hello\nworld\n",
+        caption: "README",
+        truncated: false,
+      },
+      createdAt: "2026-08-28T00:00:01.000Z",
+    },
+    {
+      id: "event-text-preview-truncated",
+      runId: "run-1",
+      taskId: "task-1",
+      kind: "text-preview",
+      payload: {
+        name: "long.log",
+        content: "aaaa",
+        caption: null,
+        truncated: true,
+      },
+      createdAt: "2026-08-28T00:00:02.000Z",
+    },
+    {
+      id: "event-text-preview-bad",
+      runId: "run-1",
+      taskId: "task-1",
+      kind: "text-preview",
+      payload: { name: "broken" },
+      createdAt: "2026-08-28T00:00:03.000Z",
+    },
+  ]);
+
+  assert.equal(timeline.length, 3);
+  const previewItem = timeline[1];
+  assert.equal(previewItem?.kind, "run");
+  if (previewItem?.kind !== "run" || previewItem.event.kind !== "text-preview") assert.fail("text-preview event missing");
+  assert.equal(previewItem.event.name, "notes.md");
+  assert.equal(previewItem.event.content, "# Hello\nworld\n");
+  assert.equal(previewItem.event.caption, "README");
+  assert.equal(previewItem.event.truncated, false);
+  const truncatedItem = timeline[2];
+  if (truncatedItem?.kind !== "run" || truncatedItem.event.kind !== "text-preview") assert.fail("truncated text-preview missing");
+  assert.equal(truncatedItem.event.truncated, true);
+  assert.equal(splitsAssistantText("text-preview"), true);
+});
+
 test("task timeline hydrates side chat summaries and legacy side review reports", () => {
   const timeline = appendRunEventRecords([], [{
     id: "event-summary",
@@ -402,6 +455,7 @@ test("idle and status events do not split a streaming assistant message", () => 
   assert.equal(splitsAssistantText("tool"), true);
   assert.equal(splitsAssistantText("followup"), true);
   assert.equal(splitsAssistantText("error"), true);
+  assert.equal(splitsAssistantText("text-preview"), true);
 });
 
 test("hydrated delivery-review turns look completed instead of stopped", () => {

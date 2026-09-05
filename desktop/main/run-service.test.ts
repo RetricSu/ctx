@@ -407,6 +407,69 @@ test("TaskRunService show_image stores a worktree image and emits a persisted im
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService show_text emits a persisted text-preview event", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Show text task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const result = await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  const notePath = path.join(task.worktreePath, "notes", "readme.md");
+  fs.mkdirSync(path.dirname(notePath), { recursive: true });
+  fs.writeFileSync(notePath, "# Hello\nworld\n");
+
+  const text = await toolSession.invoke("show_text", { path: notePath, caption: "  README  " });
+  assert.equal(text, "Shown in the conversation: readme.md");
+
+  const previewEvent = runEvents.find((event) => event.kind === "text-preview");
+  if (previewEvent?.kind !== "text-preview") assert.fail("text-preview event missing");
+  assert.equal(previewEvent.name, "readme.md");
+  assert.equal(previewEvent.content, "# Hello\nworld\n");
+  assert.equal(previewEvent.caption, "README");
+  assert.equal(previewEvent.truncated, false);
+
+  const records = await runService.listRunEvents(result.runId ?? "");
+  const record = records.find((entry) => entry.kind === "text-preview");
+  assert.ok(record);
+  assert.equal(record.payload.name, "readme.md");
+  assert.equal(record.payload.content, "# Hello\nworld\n");
+  assert.equal(record.payload.caption, "README");
+  assert.equal(record.payload.truncated, false);
+
+  const longPath = path.join(task.worktreePath, "long.txt");
+  fs.writeFileSync(longPath, `${"a".repeat(64 * 1024)}TAIL`);
+  const truncated = await toolSession.invoke("show_text", { path: longPath });
+  assert.match(truncated, /truncated/);
+  const truncatedEvent = runEvents.filter((event) => event.kind === "text-preview").at(-1);
+  if (truncatedEvent?.kind !== "text-preview") assert.fail("truncated text-preview missing");
+  assert.equal(truncatedEvent.truncated, true);
+  assert.equal(truncatedEvent.content.includes("TAIL"), false);
+
+  const outside = path.join(repo, "outside.txt");
+  fs.writeFileSync(outside, "secret");
+  await assert.rejects(toolSession.invoke("show_text", { path: outside }), /inside the task worktree/);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const imagePath = path.join(task.worktreePath, "shot.png");
+  fs.writeFileSync(imagePath, png);
+  await assert.rejects(toolSession.invoke("show_text", { path: imagePath }), /images or binary/);
+  await assert.rejects(toolSession.invoke("show_text", { path: "relative.md" }), /absolute/);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService create_agent adds a teammate without changing the default", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

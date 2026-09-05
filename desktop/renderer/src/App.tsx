@@ -95,6 +95,7 @@ import {
   FollowupDelivered,
   ThreadMessage,
   ToolEvent,
+  AgentSharedText,
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
@@ -3483,6 +3484,13 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       rendered.push(
         <ThreadMessage role="assistant" runId={event.runId ?? null} key={item.id}>
           <AgentSharedImage attachment={event.attachment} caption={event.caption} />
+        </ThreadMessage>,
+      );
+    }
+    if (event.kind === "text-preview") {
+      rendered.push(
+        <ThreadMessage role="assistant" runId={event.runId ?? null} key={item.id}>
+          <AgentSharedText name={event.name} content={event.content} caption={event.caption} truncated={event.truncated} />
         </ThreadMessage>,
       );
     }

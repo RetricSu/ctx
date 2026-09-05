@@ -582,6 +582,17 @@ test("agent-shared images render inline in the task thread with a caption", () =
   assert.match(appStyles, /\.agent-image-caption/);
 });
 
+test("agent-shared text previews render inline in the task thread with a caption", () => {
+  assert.match(appSource, /event\.kind === "text-preview"/);
+  assert.match(appSource, /<AgentSharedText name=\{event\.name\} content=\{event\.content\} caption=\{event\.caption\} truncated=\{event\.truncated\} \/>/);
+  assert.match(conversationSource, /export function AgentSharedText/);
+  assert.match(conversationSource, /truncated/);
+  assert.match(appStyles, /\.agent-text-frame/);
+  assert.match(appStyles, /\.agent-text-preview \{[^}]*font-family: var\(--font-mono\)/);
+  assert.match(appStyles, /\.agent-text-caption/);
+  assert.match(appStyles, /\.agent-text-truncated/);
+});
+
 test("task title is read-only in the titlebar and can be renamed from its Codex-style menu", () => {
   assert.match(appSource, /<TaskTitleMenu/);
   assert.match(appSource, /<Ellipsis size=\{16\}/);
@@ -998,8 +1009,10 @@ test("assistant copy renders markdown, runtime errors are parsed, and tool chain
   assert.match(appSource, /<MarkdownMessage text=\{copyText\}/);
   assert.match(appSource, /friendlyErrorMessage\(event\.message\)/);
   assert.match(appSource, /className="tool-event-stack"/);
+  assert.match(conversationSource, /type: "table"/);
   assert.match(appStyles, /\.tool-event-stack \{[^}]*gap: 2px;/);
   assert.match(appStyles, /\.markdown-body/);
+  assert.match(appStyles, /\.markdown-table-wrap/);
 });
 
 test("voice input records locally, normalizes audio, and uses the speech IPC boundary", () => {
