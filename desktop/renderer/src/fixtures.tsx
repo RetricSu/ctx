@@ -242,6 +242,15 @@ function SquadMemberCardPanel(props: {
   );
 }
 
+const markdownTableCopy = [
+  "### 3. Created",
+  "",
+  "| title | owner | access | placement |",
+  "|---|---|---|---|",
+  "| inspect_usage 只读工具 | squad / `squad_fda5b4d120` | auto | isolated |",
+  "| show_text 对话内预览文本 | squad / `squad_fda5b4d120` | auto | isolated |",
+].join("\n");
+
 const squadAssignmentResultMessage = [
   "Squad assignment result from Forge:",
   "Goal: Fix Sentinel's three nits on the vowel-nucleus reuse badge work. No new product behavior beyond these.",
@@ -1533,6 +1542,24 @@ const catalog: FixtureSection[] = [
               </ThreadMessage>
               <FollowupDelivered />
             </div>
+          </section>
+        ),
+      },
+      {
+        id: "markdown-table",
+        title: "Markdown table",
+        note: "GFM pipe tables render as a real table, not raw pipes",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Markdown table">
+            <div className="user-message-group">
+              <ThreadMessage role="user">
+                <MarkdownMessage text={"Need a compact grid.\n\n| check | result |\n|:--- | ---:|\n| typecheck | pass |\n| fixtures | **yes** |"} />
+              </ThreadMessage>
+            </div>
+            <ThreadMessage role="assistant" copyText={markdownTableCopy}>
+              <MarkdownMessage text={markdownTableCopy} />
+            </ThreadMessage>
           </section>
         ),
       },
