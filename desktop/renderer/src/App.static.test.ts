@@ -998,8 +998,10 @@ test("assistant copy renders markdown, runtime errors are parsed, and tool chain
   assert.match(appSource, /<MarkdownMessage text=\{copyText\}/);
   assert.match(appSource, /friendlyErrorMessage\(event\.message\)/);
   assert.match(appSource, /className="tool-event-stack"/);
+  assert.match(conversationSource, /type: "table"/);
   assert.match(appStyles, /\.tool-event-stack \{[^}]*gap: 2px;/);
   assert.match(appStyles, /\.markdown-body/);
+  assert.match(appStyles, /\.markdown-table-wrap/);
 });
 
 test("voice input records locally, normalizes audio, and uses the speech IPC boundary", () => {

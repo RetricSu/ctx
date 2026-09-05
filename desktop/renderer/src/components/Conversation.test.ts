@@ -144,6 +144,49 @@ test("markdown parsing turns headings, emphasis, lists, and nested code into str
   );
 });
 
+test("markdown parsing turns GFM pipe tables into structured rows", () => {
+  const blocks = parseMarkdownBlocks([
+    "3. Created",
+    "| title | owner | access | placement |",
+    "|---|---|---|---|",
+    "| inspect_usage 只读工具 | squad / `squad_fda5b4d120` | auto | isolated |",
+    "| show_text 对话内预览文本 | squad / `squad_fda5b4d120` | auto | isolated |",
+    "",
+    "See this table:",
+    "left | center | right",
+    ":--- | :---: | ---:",
+    "a \\| b | mid | extra | ignored",
+    "| only |",
+    "",
+    "not a table | because the next line is prose",
+  ].join("\n"));
+
+  assert.deepEqual(blocks.map((block) => block.type), ["list", "table", "paragraph", "table", "paragraph"]);
+
+  const created = blocks[1];
+  assert.equal(created?.type, "table");
+  if (created?.type !== "table") throw new Error("expected created table");
+  assert.deepEqual(created.header, ["title", "owner", "access", "placement"]);
+  assert.deepEqual(created.align, [null, null, null, null]);
+  assert.equal(created.rows.length, 2);
+  assert.equal(created.rows[0]?.[0], "inspect_usage 只读工具");
+  assert.equal(created.rows[0]?.[1], "squad / `squad_fda5b4d120`");
+  assert.equal(created.rows[1]?.[0], "show_text 对话内预览文本");
+
+  const aligned = blocks[3];
+  assert.equal(aligned?.type, "table");
+  if (aligned?.type !== "table") throw new Error("expected aligned table");
+  assert.deepEqual(aligned.header, ["left", "center", "right"]);
+  assert.deepEqual(aligned.align, ["left", "center", "right"]);
+  assert.deepEqual(aligned.rows, [["a | b", "mid", "extra"], ["only", "", ""]]);
+
+  assert.equal(blocks[2]?.type === "paragraph" ? blocks[2].text : null, "See this table:");
+  assert.equal(
+    blocks[4]?.type === "paragraph" ? blocks[4].text : null,
+    "not a table | because the next line is prose",
+  );
+});
+
 test("squad assignment results strip the leader prompt and keep the member summary", () => {
   const parsed = parseSquadAssignmentResult([
     "Squad assignment result from Forge:",
