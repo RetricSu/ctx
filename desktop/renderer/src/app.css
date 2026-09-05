@@ -7243,9 +7243,9 @@ button.composer-diff {
 .task-floor {
   display: grid;
   align-content: start;
-  gap: 14px;
+  gap: 18px;
   min-height: 100%;
-  padding: 16px 20px 28px;
+  padding: 14px 18px 24px;
   background: var(--surface-main);
 }
 
@@ -7262,27 +7262,15 @@ button.composer-diff {
 
 .floor-section {
   min-width: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: 9px 11px 11px;
-  background: color-mix(in srgb, var(--surface-subtle) 62%, var(--surface-main));
-}
-
-.floor-section.is-delivery {
-  background: color-mix(in srgb, var(--warning-soft) 42%, var(--surface-main));
-}
-
-.floor-section.is-completed {
-  background: color-mix(in srgb, var(--surface-subtle) 78%, var(--surface-main));
 }
 
 .floor-section-heading {
   display: flex;
-  min-height: 22px;
+  min-height: 18px;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .floor-section-label {
@@ -7327,78 +7315,65 @@ button.composer-diff {
 }
 
 .floor-section-count {
-  min-width: 18px;
-  border-radius: 999px;
-  padding: 1px 6px;
-  background: var(--surface-selected);
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 10px;
   line-height: 16px;
-  text-align: center;
 }
 
 .floor-bricks {
   display: flex;
   min-width: 0;
-  min-height: 16px;
+  min-height: 6px;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
-}
-
-.floor-section-empty {
-  margin: 0;
-  color: var(--text-faint);
-  font-size: 11px;
+  gap: 2px;
 }
 
 .floor-brick {
   flex: 0 0 auto;
   width: var(--floor-width);
-  min-width: 24px;
+  min-width: 6px;
   max-width: 100%;
-  height: 16px;
+  height: 6px;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--floor-owner, var(--border-strong)) 58%, var(--border-subtle));
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--text-muted) 20%, var(--surface-subtle));
-  box-shadow: inset 0 0 0 1px rgba(32, 33, 36, 0.035);
+  border: 0;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--text-muted) 32%, var(--surface-subtle));
   cursor: pointer;
 }
 
 .floor-brick.is-success {
-  background: color-mix(in srgb, var(--success) 22%, var(--surface-subtle));
+  background: color-mix(in srgb, var(--success) 48%, var(--surface-subtle));
 }
 
 .floor-brick.is-warning {
-  background: color-mix(in srgb, var(--warning) 18%, var(--surface-subtle));
+  background: color-mix(in srgb, var(--warning) 42%, var(--surface-subtle));
 }
 
 .floor-brick.is-muted {
-  background: color-mix(in srgb, var(--text-muted) 20%, var(--surface-subtle));
+  background: color-mix(in srgb, var(--text-muted) 32%, var(--surface-subtle));
 }
 
 .floor-brick.is-border {
-  background: var(--border-subtle);
+  background: var(--border-strong);
 }
 
 .floor-brick:hover {
-  background: color-mix(in srgb, var(--floor-owner, var(--focus)) 18%, var(--surface-main));
-  box-shadow: inset 0 0 0 1px rgba(32, 33, 36, 0.12);
+  background: color-mix(in srgb, var(--floor-owner, var(--focus)) 48%, var(--surface-main));
 }
 
 .floor-brick:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
 .floor-brick.is-current {
-  box-shadow: inset 0 0 0 1px var(--focus), 0 0 0 1px var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
 }
 
 .floor-brick.is-live {
-  border-color: color-mix(in srgb, var(--success) 68%, var(--border-subtle));
+  background: color-mix(in srgb, var(--success) 68%, var(--surface-subtle));
 }
 
 @media (prefers-reduced-motion: reduce) {

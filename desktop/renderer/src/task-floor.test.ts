@@ -132,12 +132,16 @@ test("brick width follows main-lane run duration, not waiting heat", () => {
   assert.ok(floorBrickWidthPx(fiveMin) < FLOOR_BRICK_MAX_WIDTH_PX);
 });
 
-test("extra-long main runs cap brick width so the floor can pack", () => {
-  const day = 24 * 60 * 60_000;
-  assert.ok(FLOOR_BRICK_MAX_WIDTH_PX >= 160 && FLOOR_BRICK_MAX_WIDTH_PX <= 220);
-  assert.ok(
-    FLOOR_BRICK_MIN_WIDTH_PX + 60 * FLOOR_BRICK_PX_PER_MINUTE > FLOOR_BRICK_MAX_WIDTH_PX,
-  );
+test("hour-scale main runs keep lengthening until a far cap", () => {
+  const hour = 60 * 60_000;
+  const threeHours = 3 * hour;
+  const day = 24 * hour;
+  assert.ok(FLOOR_BRICK_MIN_WIDTH_PX <= 8);
+  assert.ok(FLOOR_BRICK_PX_PER_MINUTE <= 2);
+  assert.ok(floorBrickWidthPx(hour) < FLOOR_BRICK_MAX_WIDTH_PX);
+  assert.ok(floorBrickWidthPx(hour) < floorBrickWidthPx(threeHours));
+  assert.ok(floorBrickWidthPx(threeHours) < FLOOR_BRICK_MAX_WIDTH_PX);
+  assert.ok(floorBrickWidthPx(threeHours) < floorBrickWidthPx(8 * hour));
   assert.equal(floorBrickWidthPx(day), FLOOR_BRICK_MAX_WIDTH_PX);
   const bricks = buildTaskFloor([
     task("marathon", "running"),

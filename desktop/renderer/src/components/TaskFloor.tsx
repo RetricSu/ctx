@@ -96,9 +96,7 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
                 );
               })}
             </div>
-          ) : (
-            <p className="floor-section-empty">No tasks</p>
-          )}
+          ) : null}
         </section>
       ))}
     </div>
