@@ -423,7 +423,7 @@ function DeliveryControl(props: {
   return (
     <section className={`agent-control-section delivery-control${props.acceptingDelivery ? " is-running" : ""}`}>
       <DeliveryControlHeader heading={heading} detail={detail} running={props.acceptingDelivery} />
-      <DeliveryCheckBlock check={props.review.check} blockers={props.review.acceptBlockers} live={props.liveDeliveryCheck} busy={props.busy} acceptingDelivery={props.acceptingDelivery} skipping={props.skipping} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} onStop={props.onStop} />
+      <DeliveryCheckBlock check={props.review.check} live={props.liveDeliveryCheck} busy={props.busy} acceptingDelivery={props.acceptingDelivery} skipping={props.skipping} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} onStop={props.onStop} />
       {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
       ) : null}
@@ -565,7 +565,6 @@ function DeliveryCheckStopButton(props: { onStop(): void }): ReactElement {
 
 function DeliveryCheckBlock(props: {
   check: CheckResult;
-  blockers: string[];
   live: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
   busy: boolean;
   acceptingDelivery: boolean;
@@ -581,7 +580,7 @@ function DeliveryCheckBlock(props: {
   const command = props.live?.command ?? check.command;
   const running = props.live !== null;
   const failed = Boolean(check.stopped) || check.timedOut || check.exitCode !== 0;
-  const feedback = deliveryCheckFeedback(check, props.blockers);
+  const feedback = deliveryCheckFeedback(check);
   const checkKey = `${check.completedAt}:${check.exitCode}:${check.timedOut}:${check.stderr.length}:${check.stdout.length}`;
   useEffect(() => {
     if (!failed || !autoRelay || props.live || relayedCheckRef.current === checkKey) return;

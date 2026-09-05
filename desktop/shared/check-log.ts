@@ -1,5 +1,5 @@
 /** Max characters of check output inlined into the Agent follow-up. */
-export const CHECK_FEEDBACK_LOG_CHARS = 2_000;
+export const CHECK_FEEDBACK_LOG_CHARS = 800;
 /** Max characters of stdout/stderr kept on the stored CheckResult (each stream). */
 export const CHECK_RESULT_STREAM_CHARS = 40_000;
 export const CHECK_LOG_READ_DEFAULT_LINES = 40;
