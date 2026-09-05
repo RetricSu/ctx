@@ -164,8 +164,7 @@ export function buildTaskFloorSections(bricks: readonly FloorBrick[]): FloorSect
   for (const brick of bricks) sections[floorSectionId(brick.task.status)].bricks.push(brick);
   for (const section of Object.values(sections)) {
     section.bricks.sort((left, right) =>
-      right.durationMs - left.durationMs
-      || taskStatusChangedAt(right.task).localeCompare(taskStatusChangedAt(left.task))
+      left.task.createdAt.localeCompare(right.task.createdAt)
       || left.task.id.localeCompare(right.task.id));
   }
   return [sections.delivery, sections.running, sections.completed];

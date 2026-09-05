@@ -163,13 +163,13 @@ test("hour-scale main runs keep lengthening until a far cap", () => {
   assert.ok(floorBrickWidthPx(20 * 60_000) < FLOOR_BRICK_MAX_WIDTH_PX);
 });
 
-test("floor groups into delivery, running, and completed lanes sorted by duration", () => {
+test("floor groups into delivery, running, and completed lanes sorted by createdAt", () => {
   const bricks = buildTaskFloor([
-    task("done-short", "accepted"),
-    task("run-long", "running"),
-    task("delivery", "delivery_review"),
-    task("done-long", "abandoned"),
-    task("run-short", "ready_to_run"),
+    task("done-short", "accepted", { createdAt: "2026-09-04T10:00:00.000Z" }),
+    task("run-long", "running", { createdAt: "2026-09-04T11:30:00.000Z" }),
+    task("delivery", "delivery_review", { createdAt: "2026-09-04T09:00:00.000Z" }),
+    task("done-long", "abandoned", { createdAt: "2026-09-04T11:00:00.000Z" }),
+    task("run-short", "ready_to_run", { createdAt: "2026-09-04T10:30:00.000Z" }),
   ], [
     run({ taskId: "done-short", startedAt: new Date(NOW_MS - 2 * 60_000).toISOString(), completedAt: NOW }),
     run({ taskId: "run-long", startedAt: new Date(NOW_MS - 10 * 60_000).toISOString(), completedAt: NOW }),
@@ -182,9 +182,32 @@ test("floor groups into delivery, running, and completed lanes sorted by duratio
   assert.deepEqual(sections.map((section) => section.id), ["delivery", "running", "completed"]);
   assert.deepEqual(sections.map((section) => section.bricks.map((brick) => brick.task.id)), [
     ["delivery"],
-    ["run-long", "run-short"],
-    ["done-long", "done-short"],
+    ["run-short", "run-long"],
+    ["done-short", "done-long"],
   ]);
+});
+
+test("floor lanes keep createdAt order when durations match", () => {
+  const sameDuration = 5 * 60_000;
+  const bricks = buildTaskFloor([
+    task("newer", "running", { createdAt: "2026-09-04T11:30:00.000Z" }),
+    task("older", "running", { createdAt: "2026-09-04T11:00:00.000Z" }),
+    task("twin-b", "accepted", { createdAt: "2026-09-04T10:00:00.000Z" }),
+    task("twin-a", "abandoned", { createdAt: "2026-09-04T10:00:00.000Z" }),
+  ], [
+    run({ taskId: "newer", startedAt: new Date(NOW_MS - sameDuration).toISOString(), completedAt: NOW }),
+    run({ taskId: "older", startedAt: new Date(NOW_MS - sameDuration).toISOString(), completedAt: NOW }),
+    run({ taskId: "twin-b", startedAt: new Date(NOW_MS - sameDuration).toISOString(), completedAt: NOW }),
+    run({ taskId: "twin-a", startedAt: new Date(NOW_MS - sameDuration).toISOString(), completedAt: NOW }),
+  ], new Set(), NOW_MS);
+
+  const sections = buildTaskFloorSections(bricks);
+  const running = sections.find((section) => section.id === "running");
+  const completed = sections.find((section) => section.id === "completed");
+  assert.equal(running?.bricks[0]?.durationMs, sameDuration);
+  assert.equal(running?.bricks[1]?.durationMs, sameDuration);
+  assert.deepEqual(running?.bricks.map((brick) => brick.task.id), ["older", "newer"]);
+  assert.deepEqual(completed?.bricks.map((brick) => brick.task.id), ["twin-a", "twin-b"]);
 });
 
 test("list snapshots upsert by id and do not clobber a newer live run", () => {
