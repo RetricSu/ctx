@@ -16,7 +16,8 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatSquadList, formatTaskList, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
+import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatSquadList, formatTaskList, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
+import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -2280,6 +2281,7 @@ ${message}`;
     const tools = selectTools([
       renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
+      showTextTool((input, ctx) => this.executeShowText(ctx, input)),
       readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
       updateAgentTool((input, ctx) => this.executeUpdateAgent(ctx, input)),
@@ -2595,6 +2597,23 @@ ${message}`;
     return `Shown in the conversation: ${attachment.name} (${Math.ceil(attachment.size / 1024)} KB)`;
   }
 
+  private async executeShowText(context: ToolContext, input: ShowTextInput): Promise<string> {
+    const active = this.activeForTool(context);
+    const task = await this.projectService.getTask(active.taskId);
+    const preview = await readWorktreeTextPreview(task.worktreePath, input.path);
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "text-preview",
+      name: preview.name,
+      content: preview.content,
+      caption: input.caption,
+      truncated: preview.truncated,
+    });
+    return preview.truncated
+      ? `Shown in the conversation: ${preview.name} (truncated)`
+      : `Shown in the conversation: ${preview.name}`;
+  }
+
   private async executeReadCheckLog(context: ToolContext, input: ReadCheckLogInput): Promise<string> {
     this.activeForTool(context);
     return this.projectService.readCheckLog(context.taskId, input);
@@ -2781,6 +2800,9 @@ function eventPayload(event: TaskRunEvent): Record<string, unknown> {
   if (event.kind === "status") return { status: event.status, message: event.message };
   if (event.kind === "task-renamed") return { title: event.title };
   if (event.kind === "image") return { attachment: event.attachment, caption: event.caption };
+  if (event.kind === "text-preview") {
+    return { name: event.name, content: event.content, caption: event.caption, truncated: event.truncated };
+  }
   if (event.kind === "text") return { sessionId: event.sessionId, text: event.text };
   if (event.kind === "tool") return {
     sessionId: event.sessionId,

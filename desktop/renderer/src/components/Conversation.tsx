@@ -97,6 +97,30 @@ export function FollowupDelivered(): ReactElement {
   );
 }
 
+/** Text file shared by the Agent via the show_text tool, rendered inline on the assistant side. */
+export function AgentSharedText(props: {
+  name: string;
+  content: string;
+  caption: string | null;
+  truncated: boolean;
+}): ReactElement {
+  return (
+    <div className="agent-text">
+      <figure className="agent-text-frame" title={props.name}>
+        <figcaption className="agent-text-header">
+          <FileCode2 size={12} />
+          <span className="agent-text-name">{props.name}</span>
+          {props.truncated ? <small className="agent-text-truncated">truncated</small> : null}
+        </figcaption>
+        <pre className="agent-text-preview" aria-label={`${props.name} preview`}>
+          {props.content}
+        </pre>
+      </figure>
+      {props.caption ? <p className="agent-text-caption">{props.caption}</p> : null}
+    </div>
+  );
+}
+
 /**
  * Runtime analysis instructions are useful as a progress signal, but the raw
  * prompt is much harder to scan than the actual work plan. Keep the details
