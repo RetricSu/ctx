@@ -2,13 +2,17 @@ import { randomBytes } from "node:crypto";
 import {
   applyTaskStatus,
   isAgentRunBusy,
+  isDeskTaskId,
   toFloorRun,
   type AgentRun,
   type AgentRunStatus,
+  type AgentSnapshot,
   type FloorRun,
   type HandoffArtifact,
   type HandoffProgressPhase,
+  type RuntimeTarget,
   type SquadAssignment,
+  type TaskAccessMode,
   type TaskRecord,
   type WorkflowEvent,
 } from "../shared/ipc.js";
@@ -32,10 +36,15 @@ export interface WorkflowServiceOptions {
 export interface CreateAgentRunInput {
   taskId: string;
   lane?: AgentRun["lane"];
-  prepared: PreparedAgentRun;
+  prepared: Pick<PreparedAgentRun, "snapshot" | "runtimeTarget" | "effectiveAccessMode"> | {
+    snapshot: AgentSnapshot;
+    runtimeTarget: RuntimeTarget;
+    effectiveAccessMode: TaskAccessMode;
+  };
   inputFingerprint: string;
   inputArtifactIds?: string[];
   attempt?: number;
+  baseHead?: string;
 }
 
 export class WorkflowService {
@@ -55,7 +64,7 @@ export class WorkflowService {
 
   async listTaskAgentRuns(taskId: string): Promise<AgentRun[]> {
     const state = await this.store.read();
-    if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
+    if (!isDeskTaskId(taskId) && !state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
     return Object.values(state.agentRuns)
       .filter((run) => run.taskId === taskId)
       .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
@@ -132,8 +141,9 @@ export class WorkflowService {
 
   async createAgentRun(input: CreateAgentRunInput): Promise<AgentRun> {
     const run = await this.store.update((state) => {
+      const desk = isDeskTaskId(input.taskId);
       const task = state.tasks[input.taskId];
-      if (!task) throw new Error(`Unknown task: ${input.taskId}`);
+      if (!desk && !task) throw new Error(`Unknown task: ${input.taskId}`);
       const lane = input.lane ?? "main";
       const existingAttempts = Object.values(state.agentRuns).filter((candidate) =>
         candidate.taskId === input.taskId
@@ -150,7 +160,7 @@ export class WorkflowService {
         effectiveAccessMode: input.prepared.effectiveAccessMode,
         status: "pending",
         sessionId: null,
-        baseHead: task.baseHead,
+        baseHead: desk ? (input.baseHead ?? "") : task!.baseHead,
         inputFingerprint: input.inputFingerprint,
         outputFingerprint: null,
         inputArtifactIds: [...(input.inputArtifactIds ?? [])],
@@ -163,10 +173,12 @@ export class WorkflowService {
         busyStartedAt: null,
       };
       state.agentRuns[agentRun.id] = agentRun;
-      state.tasks[task.id] = aggregateTaskRecord(task, [
-        ...Object.values(state.agentRuns).filter((candidate) => candidate.taskId === task.id && candidate.id !== agentRun.id),
-        agentRun,
-      ], now);
+      if (task) {
+        state.tasks[task.id] = aggregateTaskRecord(task, [
+          ...Object.values(state.agentRuns).filter((candidate) => candidate.taskId === task.id && candidate.id !== agentRun.id),
+          agentRun,
+        ], now);
+      }
       return structuredClone(agentRun);
     });
     this.emit({ kind: "agent-run", taskId: run.taskId, agentRun: run });

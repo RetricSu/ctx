@@ -59,14 +59,17 @@ import type {
   TaskRunEvent,
 } from "../../shared/ipc.js";
 import {
+  MANAGER_AGENT_ID,
   MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
   canChangeTaskAccessMode,
+  deskTaskId,
   hasLiveMainSession,
   hasLiveRun,
   hasLiveSideSession,
   isAgentRunInProgress,
+  isDeskTaskId,
   isInboxProject,
   taskOccupiesPrimaryCheckout,
   taskRosterOwner,
@@ -257,6 +260,7 @@ export function App(): ReactElement {
   const [floorOpen, setFloorOpen] = useState(false);
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
   const [floorRuns, setFloorRuns] = useState<FloorRun[]>([]);
+  const [deskRuns, setDeskRuns] = useState<AgentRun[]>([]);
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
@@ -460,6 +464,7 @@ export function App(): ReactElement {
   const inboxProject = projects.find((project) => isInboxProject(project)) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
   const composerTask = floorOpen ? null : selectedTask;
+  const managerAgent = agents.find((agent) => agent.id === MANAGER_AGENT_ID && agent.status === "active") ?? null;
   const draftOwner = selectedOwner
     ?? agentPreferences?.defaultOwner
     ?? (selectedAgentId ? { type: "agent" as const, id: selectedAgentId } : null)
@@ -474,10 +479,12 @@ export function App(): ReactElement {
       ?? agents.find((agent) => agent.id === agentPreferences?.defaultAgentId && agent.status === "active")
       ?? agents.find((agent) => agent.status === "active")
       ?? null;
-  const composerOwner = composerTask ? taskRosterOwner(composerTask) : draftOwner;
+  const composerOwner = floorOpen
+    ? { type: "agent" as const, id: MANAGER_AGENT_ID }
+    : composerTask ? taskRosterOwner(composerTask) : draftOwner;
   const taskAgent = selectedTask ? agents.find((agent) => agent.id === selectedTask.ownerAgentId) ?? null : null;
-  const currentAgent = taskAgent ?? selectedDraftAgent;
-  const inheritedRuntimeTarget = selectedDraftAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
+  const currentAgent = floorOpen ? managerAgent : (taskAgent ?? selectedDraftAgent);
+  const inheritedRuntimeTarget = (floorOpen ? managerAgent : selectedDraftAgent)?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
   const effectiveRuntimeTarget = taskRuntimeTarget(composerTask)
     ?? (newTaskRuntimeOverride && composerOwner?.type !== "squad" ? selectedRuntimeTarget : inheritedRuntimeTarget);
   const conversationRuntimeId = composerTask?.conversation?.runtimeId;
@@ -564,6 +571,20 @@ export function App(): ReactElement {
   )), [selectedTimeline]);
   const selectedRunIds = useMemo(() => agentRuns.map((run) => run.id).join("\0"), [agentRuns]);
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
+  const deskId = activeRepoId ? deskTaskId(activeRepoId) : null;
+  const deskTimeline = useMemo(() => deskId
+    ? taskTimeline.filter((item) => item.taskId === deskId)
+    : [], [deskId, taskTimeline]);
+  const latestDeskRun = deskRuns.at(-1) ?? null;
+  const canStopDesk = Boolean(deskId
+    && latestDeskRun
+    && isAgentRunInProgress(latestDeskRun.status)
+    && hasLiveMainSession(liveSessions, deskId));
+  const deskQueuedFollowups = useMemo(() => deskTimeline.flatMap((item) => (
+    item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
+      ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
+      : []
+  )), [deskTimeline]);
   const canStopTask = Boolean(selectedTask
     && latestMainRun
     && isAgentRunInProgress(latestMainRun.status)
@@ -1263,7 +1284,7 @@ export function App(): ReactElement {
         placement: pendingPrimaryTask ? "primary" : "isolated",
       });
       setPendingPrimaryTask(false);
-      composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, floorOpen ? null : task.id);
+      composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, task.id);
       retainComposerPreviews(pendingAttachments);
       setSelectedTaskId(task.id);
       setTasks((current) => [task, ...current]);
@@ -1289,7 +1310,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, floorOpen, newTaskRuntimeOverride, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1324,6 +1345,62 @@ export function App(): ReactElement {
       setComposerFileAttachments((current) => [...pendingFiles, ...current].slice(0, MAX_FILE_ATTACHMENTS));
     }
   }, [canSendFollowup, composerFileAttachments, composerImageAttachments, composerValue, refreshWorkspace, selectedTask]);
+
+  const sendDeskMessage = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api || !activeRepoId || (!composerValue.trim() && composerImageAttachments.length === 0 && composerFileAttachments.length === 0)) return;
+    const pendingAttachments = composerImageAttachments;
+    const pendingFiles = composerFileAttachments;
+    const text = formatFileAttachmentsForMessage(composerValue, pendingFiles);
+    const attachments = imageAttachmentInputs(pendingAttachments);
+    const pendingMetadata = imageAttachmentMetadata(pendingAttachments);
+    const localId = `local-${++timelineIdRef.current}`;
+    const taskId = deskTaskId(activeRepoId);
+    setNotice(null);
+    setComposerValue("");
+    setComposerImageAttachments([]);
+    setComposerFileAttachments([]);
+    retainComposerPreviews(pendingAttachments);
+    setTaskTimeline((current) => appendLocalMessage(current, taskId, text, localId, {
+      ...(pendingMetadata.length ? { attachments: pendingMetadata } : {}),
+    }));
+    beginTaskAction(taskId, "desk-send");
+    try {
+      if (attachments.length > 0) await yieldForPaint();
+      const run = await api.sendManagerDesk({
+        repoId: activeRepoId,
+        message: text,
+        ...(attachments.length ? { attachments } : {}),
+        ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
+      });
+      setDeskRuns((current) => upsertAgentRun(current, run));
+      for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
+    } catch (error) {
+      releaseRetainedPreviews(pendingAttachments);
+      setTaskTimeline((current) => current.filter((item) => item.id !== localId));
+      setNotice(errorMessage(error));
+      setComposerValue((current) => current.trim() ? current : composerValue);
+      setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
+      setComposerFileAttachments((current) => [...pendingFiles, ...current].slice(0, MAX_FILE_ATTACHMENTS));
+    } finally {
+      endTaskAction(taskId, "desk-send");
+    }
+  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, endTaskAction, newTaskRuntimeOverride, selectedRuntimeTarget]);
+
+  const stopDesk = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api || !activeRepoId) return;
+    const taskId = deskTaskId(activeRepoId);
+    beginTaskAction(taskId, "desk-stop");
+    try {
+      const run = await api.stopManagerDesk(activeRepoId);
+      if (run) setDeskRuns((current) => upsertAgentRun(current, run));
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      endTaskAction(taskId, "desk-stop");
+    }
+  }, [activeRepoId, beginTaskAction, endTaskAction]);
 
   const sendDeliveryFeedback = useCallback(async (taskId: string, message: string, taskTitle?: string) => {
     const api = window.ctxDesktop;
@@ -1447,8 +1524,8 @@ export function App(): ReactElement {
     reject = false,
   ) => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || !event.runId) return;
-    const taskId = selectedTask.id;
+    if (!api || !event.runId) return;
+    const taskId = event.taskId;
     const action = event.request.requestId;
     beginTaskAction(taskId, action);
     setNotice(null);
@@ -1467,11 +1544,27 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, action);
     }
-  }, [beginTaskAction, endTaskAction, selectedTask]);
+  }, [beginTaskAction, endTaskAction]);
 
   const interruptQueuedFollowup = useCallback(async (messageId: string) => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask) return;
+    if (!api) return;
+    if (floorOpen) {
+      if (!activeRepoId) return;
+      const taskId = deskTaskId(activeRepoId);
+      const action = `interrupt-${messageId}`;
+      beginTaskAction(taskId, action);
+      setNotice(null);
+      try {
+        await api.sendManagerDesk({ repoId: activeRepoId, message: "", messageId, interrupt: true });
+      } catch (error) {
+        setNotice(errorMessage(error));
+      } finally {
+        endTaskAction(taskId, action);
+      }
+      return;
+    }
+    if (!selectedTask) return;
     const taskId = selectedTask.id;
     const action = `interrupt-${messageId}`;
     beginTaskAction(taskId, action);
@@ -1483,11 +1576,27 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, action);
     }
-  }, [beginTaskAction, endTaskAction, selectedTask]);
+  }, [activeRepoId, beginTaskAction, endTaskAction, floorOpen, selectedTask]);
 
   const discardQueuedFollowup = useCallback(async (messageId: string): Promise<boolean> => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask) return false;
+    if (!api) return false;
+    if (floorOpen) {
+      if (!activeRepoId) return false;
+      const taskId = deskTaskId(activeRepoId);
+      beginTaskAction(taskId, `discard-${messageId}`);
+      setNotice(null);
+      try {
+        await api.sendManagerDesk({ repoId: activeRepoId, message: "", messageId, discard: true });
+        return true;
+      } catch (error) {
+        setNotice(errorMessage(error));
+        return false;
+      } finally {
+        endTaskAction(taskId, `discard-${messageId}`);
+      }
+    }
+    if (!selectedTask) return false;
     setBusyAction(`discard-${messageId}`);
     setNotice(null);
     try {
@@ -1499,15 +1608,15 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [selectedTask]);
+  }, [activeRepoId, beginTaskAction, endTaskAction, floorOpen, selectedTask]);
 
   const editQueuedFollowup = useCallback(async (messageId: string) => {
-    const queued = queuedFollowups.find((item) => item.messageId === messageId);
+    const queued = (floorOpen ? deskQueuedFollowups : queuedFollowups).find((item) => item.messageId === messageId);
     if (!queued) return;
     if (await discardQueuedFollowup(messageId)) {
       setComposerValue((current) => current.trim() ? `${current.trimEnd()}\n\n${queued.message}` : queued.message);
     }
-  }, [discardQueuedFollowup, queuedFollowups]);
+  }, [deskQueuedFollowups, discardQueuedFollowup, floorOpen, queuedFollowups]);
 
   const startSideChat = useCallback(async (agentId: string, message: string, runtimeTarget: RuntimeTarget) => {
     const api = window.ctxDesktop;
@@ -1889,7 +1998,7 @@ export function App(): ReactElement {
   }, []);
 
   useLayoutEffect(() => {
-    const nextKey = composerDraftKey(activeRepoId, composerTask?.id ?? null);
+    const nextKey = composerDraftKey(activeRepoId, floorOpen && activeRepoId ? deskTaskId(activeRepoId) : composerTask?.id ?? null);
     const previousKey = composerSessionKeyRef.current;
     if (previousKey === nextKey) return;
     const restored = switchComposerDraft({
@@ -1907,7 +2016,7 @@ export function App(): ReactElement {
     setComposerImageAttachments(restored.imageAttachments);
     setComposerFileAttachments(restored.fileAttachments);
     composerSessionKeyRef.current = nextKey;
-  }, [activeRepoId, composerTask?.id]);
+  }, [activeRepoId, composerTask?.id, floorOpen]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -2140,7 +2249,7 @@ export function App(): ReactElement {
           updatedAt: event.review.updatedAt,
         } : task));
       }
-      if (isLeaderEvent && ["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
+      if (isLeaderEvent && !isDeskTaskId(event.taskId) && ["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
       }
     });
@@ -2172,6 +2281,10 @@ export function App(): ReactElement {
             && hiddenSideChatLaunchTaskRef.current !== event.taskId) {
             setSideChatByTask((current) => ({ ...current, [event.taskId]: event.agentRun.id }));
           }
+        }
+        if (isDeskTaskId(event.taskId)) {
+          setDeskRuns((current) => upsertAgentRun(current, event.agentRun));
+          return;
         }
         if (floorOpenRef.current && event.agentRun.lane === "main") {
           setFloorRuns((current) => upsertFloorRun(current, event.agentRun));
@@ -2231,6 +2344,41 @@ export function App(): ReactElement {
       cancelled = true;
     };
   }, [activeRepoId, floorOpen]);
+
+  useEffect(() => {
+    if (!floorOpen || !activeRepoId) {
+      setDeskRuns([]);
+      return;
+    }
+    const api = window.ctxDesktop;
+    if (!api) return;
+    const expectedDeskId = deskTaskId(activeRepoId);
+    setDeskRuns((current) => current.filter((run) => run.taskId === expectedDeskId));
+    let cancelled = false;
+    void api.listTaskAgentRuns(expectedDeskId).then((listed) => {
+      if (!cancelled) setDeskRuns((current) => listed.reduce((runs, run) => upsertAgentRun(runs, run), current.filter((run) => run.taskId === expectedDeskId)));
+    }).catch((error) => {
+      if (!cancelled) setNotice(errorMessage(error));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRepoId, floorOpen]);
+
+  const deskRunIds = deskRuns.map((run) => run.id).join("\0");
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api || !floorOpen || !deskId || deskRuns.length === 0) return;
+    let cancelled = false;
+    void Promise.all(deskRuns.map(async (run) => api.listRunEvents(run.id))).then((events) => {
+      if (!cancelled) setTaskTimeline((current) => appendRunEventRecords(current, events.flat()));
+    }).catch((error) => {
+      if (!cancelled) setNotice(errorMessage(error));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [deskId, deskRunIds, floorOpen]);
 
   useEffect(() => {
     const question = currentMemoryQuestion(memoryInterview);
@@ -2336,10 +2484,11 @@ export function App(): ReactElement {
   ], [activeProject, beginMemoryLearning, chooseProject, hasActiveRun, inboxProject, inspectRuntime, openContext, runtime.message, startInboxTask]);
 
   const filteredCommands = commands.filter((command) => `${command.label} ${command.detail}`.toLowerCase().includes(commandQuery.toLowerCase()));
-  const composerMode = getComposerMode(activeProject, composerTask, memoryStage);
+  const composerMode = getComposerMode(activeProject, composerTask, memoryStage, floorOpen);
   const currentQuestion = currentMemoryQuestion(memoryInterview);
 
   const submitComposer = () => {
+    if (composerMode === "desk") void sendDeskMessage();
     if (composerMode === "new-task") void createTask();
     if (composerMode === "memory-answer") void submitMemoryAnswer(composerValue);
     if (composerMode === "follow-up" || composerMode === "restart") void sendFollowup();
@@ -2357,7 +2506,7 @@ export function App(): ReactElement {
   const composerDisabled = composerMode === "disabled"
     || !effectiveRuntimeReady
     || (!floorOpen && sideChatActive)
-    || Boolean(activeProject && !composerTask && !(pendingPrimaryTask ? primaryCheckoutReady : activeProject.canCreateTask));
+    || Boolean(activeProject && !floorOpen && !composerTask && !(pendingPrimaryTask ? primaryCheckoutReady : activeProject.canCreateTask));
 
   return (
     <div className={`desktop-shell${sidebarCollapsed ? " sidebar-hidden" : ""}`}>
@@ -2575,16 +2724,33 @@ export function App(): ReactElement {
           {!activeProject ? (
             <EmptyProject onOpen={() => void chooseProject()} busy={busyAction === "choose-project"} />
           ) : floorOpen ? (
-            <TaskFloor
-              tasks={projectTasks}
-              runs={floorRuns}
-              agents={agents}
-              squads={squads}
-              liveSessions={liveSessions}
-              selectedTaskId={selectedTaskId}
-              nowMs={floorNowMs}
-              onSelectTask={selectTask}
-            />
+            <div className="floor-workspace">
+              <TaskFloor
+                tasks={projectTasks}
+                runs={floorRuns}
+                agents={agents}
+                squads={squads}
+                liveSessions={liveSessions}
+                selectedTaskId={selectedTaskId}
+                nowMs={floorNowMs}
+                onSelectTask={selectTask}
+              />
+              {deskTimeline.length > 0 || canStopDesk ? (
+                <DeskConversation
+                  timeline={deskTimeline}
+                  runs={deskRuns}
+                  agentName={managerAgent?.name ?? "Manager"}
+                  agentColor={managerAgent?.color ?? null}
+                  busyAction={deskId ? taskBusyAction(taskBusyActions, deskId) : null}
+                  repliedPermissionIds={new Set(deskTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []))}
+                  repliedQuestionIds={new Set(deskTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []))}
+                  onPermission={respondPermission}
+                  onQuestion={respondQuestion}
+                  onQuoteMessage={quoteMessage}
+                  onOpenAgentDetails={openAgentDetails}
+                />
+              ) : null}
+            </div>
           ) : selectedTask ? (
             <TaskThread
               task={selectedTask}
@@ -2757,15 +2923,16 @@ export function App(): ReactElement {
               ? "Finish or send the side chat before continuing with the main Agent"
               : composerPlaceholder(composerMode, currentQuestion, modelCatalogState, composerTask, runtime.inspection, latestMainRun)}
             disabled={composerDisabled || (!floorOpen && deliveryAccepting)}
-            busy={floorOpen ? busyAction === "create-task" : selectedTaskBusy}
-            canStop={!floorOpen && canStopTask}
-            accessMode={composerTask?.accessMode ?? selectedAccessMode}
-            accessDisabled={(!floorOpen && selectedTaskBusy)
+            busy={floorOpen ? Boolean(deskId && taskBusyAction(taskBusyActions, deskId)) : selectedTaskBusy}
+            canStop={floorOpen ? canStopDesk : canStopTask}
+            accessMode={floorOpen ? (managerAgent?.accessCeiling ?? "auto") : (composerTask?.accessMode ?? selectedAccessMode)}
+            accessDisabled={floorOpen
+              || (!floorOpen && selectedTaskBusy)
               || memoryStage !== "idle"
               || Boolean(composerTask && !canChangeTaskAccessMode(composerTask.status))}
             agents={agents}
-            agentId={(composerTask ? currentAgent : selectedDraftAgent)?.id ?? null}
-            agentDisabled={Boolean(composerTask) || (!floorOpen && selectedTaskBusy) || memoryStage !== "idle"}
+            agentId={(floorOpen ? managerAgent : (composerTask ? currentAgent : selectedDraftAgent))?.id ?? null}
+            agentDisabled={floorOpen || Boolean(composerTask) || (!floorOpen && selectedTaskBusy) || memoryStage !== "idle"}
             squads={squads}
             owner={composerOwner}
             onOwnerChange={(owner) => {
@@ -2785,6 +2952,7 @@ export function App(): ReactElement {
             runtimeInherited={composerTask ? composerTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
             modelCatalog={modelCatalog}
             runtimeDisabled={modelCatalogState !== "ready"
+              || canStopDesk
               || (!floorOpen && selectedTaskBusy)
               || Boolean(composerTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(composerTask.status))}
             runtimeSwitchHint={floorOpen
@@ -2801,7 +2969,7 @@ export function App(): ReactElement {
             imageAttachments={composerImageAttachments}
             fileAttachments={composerFileAttachments}
             attachmentsDisabled={composerMode === "memory-answer" || composerDisabled || (!floorOpen && deliveryAccepting)}
-            queuedFollowups={composerMode === "follow-up" && !sideChatActive ? queuedFollowups : []}
+            queuedFollowups={floorOpen ? deskQueuedFollowups : composerMode === "follow-up" && !sideChatActive ? queuedFollowups : []}
             onSteerQueuedFollowup={(messageId) => void interruptQueuedFollowup(messageId)}
             onDiscardQueuedFollowup={(messageId) => void discardQueuedFollowup(messageId)}
             onEditQueuedFollowup={(messageId) => void editQueuedFollowup(messageId)}
@@ -2810,7 +2978,7 @@ export function App(): ReactElement {
             onRemoveImageAttachment={removeComposerImageAttachment}
             onRemoveFileAttachment={removeComposerFileAttachment}
             onSubmit={submitComposer}
-            onStop={() => void stopTask()}
+            onStop={() => { if (floorOpen) void stopDesk(); else void stopTask(); }}
             onAccessModeChange={(mode) => void changeAccessMode(mode)}
             onAgentChange={setSelectedAgentId}
             onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
@@ -3023,6 +3191,188 @@ function ProjectHome(props: {
         )
       ) : props.runtime.status === "blocked" ? (
         <div className="home-warning"><TriangleAlert size={18} /><span>{props.runtime.message}</span></div>
+      ) : null}
+    </section>
+  );
+}
+
+function DeskConversation(props: {
+  timeline: TaskTimelineItem[];
+  runs: AgentRun[];
+  agentName: string;
+  agentColor: string | null;
+  busyAction: string | null;
+  repliedPermissionIds: Set<string>;
+  repliedQuestionIds: Set<string>;
+  onPermission(event: Extract<TaskRunEvent, { kind: "permission" }>, reply: "once" | "reject"): void;
+  onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
+  onQuoteMessage(text: string): void;
+  onOpenAgentDetails(runId?: string | null): void;
+}): ReactElement {
+  const timings = buildMessageTimings(props.timeline, props.runs, {
+    status: props.runs.some((run) => isAgentRunInProgress(run.status)) ? "running" : "ready_to_run",
+    updatedAt: props.runs.at(-1)?.updatedAt ?? new Date().toISOString(),
+  });
+  const rendered: ReactElement[] = [];
+  let textBuffer = "";
+  let textKey = "";
+  let textTimingKey = "";
+  let textRunId: string | null = null;
+  let toolBuffer: ReactElement[] = [];
+  let toolStackKey = "";
+  let toolStackRunId: string | null = null;
+  const flushText = () => {
+    if (!textKey) return;
+    const copyText = stripContinuityCandidates(textBuffer);
+    const runId = textRunId;
+    rendered.push(
+      <ThreadMessage
+        role="assistant"
+        key={`text-${textKey}`}
+        copyText={copyText}
+        timing={timings.get(textTimingKey) ?? null}
+        runId={runId}
+        onQuote={props.onQuoteMessage}
+        onOpenDetails={() => props.onOpenAgentDetails(runId)}
+      >
+        {isAnalysisMessage(copyText)
+          ? <AnalysisMessage text={copyText} />
+          : <MarkdownMessage text={copyText} />}
+      </ThreadMessage>,
+    );
+    textBuffer = "";
+    textKey = "";
+    textTimingKey = "";
+    textRunId = null;
+  };
+  const flushTools = () => {
+    if (toolBuffer.length === 0) return;
+    rendered.push(<div className="tool-event-stack" data-run-id={toolStackRunId || undefined} key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
+    toolBuffer = [];
+    toolStackKey = "";
+    toolStackRunId = null;
+  };
+  for (const item of props.timeline) {
+    if (item.kind === "local") {
+      flushText();
+      flushTools();
+      rendered.push(
+        <div className="user-message-group" key={item.id}>
+          {item.attachments?.length ? <MessageAttachmentList attachments={item.attachments} /> : null}
+          {item.text ? (
+            <ThreadMessage role="user">
+              <MarkdownMessage text={item.text} />
+            </ThreadMessage>
+          ) : null}
+        </div>,
+      );
+      continue;
+    }
+    const event = item.event;
+    if (event.kind === "text") {
+      const eventRunId = event.runId ?? null;
+      if (textKey && textRunId !== eventRunId) flushText();
+      if (!textKey) {
+        flushTools();
+        textKey = item.id;
+        textRunId = eventRunId;
+      }
+      textTimingKey = item.id;
+      textBuffer += event.text;
+      continue;
+    }
+    if (!splitsAssistantText(event.kind)) continue;
+    flushText();
+    if (event.kind === "tool") {
+      const eventRunId = event.runId ?? null;
+      if (toolStackKey && toolStackRunId !== eventRunId) flushTools();
+      if (!toolStackKey) {
+        toolStackKey = item.id;
+        toolStackRunId = eventRunId;
+      }
+      toolBuffer.push(
+        <ToolEvent
+          key={item.id}
+          tool={event.tool}
+          title={event.title}
+          detail={event.detail ?? null}
+          status={event.status}
+        />,
+      );
+      continue;
+    }
+    flushTools();
+    if (event.kind === "followup") {
+      if (event.source === "initial" || event.status !== "sent") continue;
+      rendered.push(
+        <div className="user-message-group" data-run-id={event.runId || undefined} key={item.id}>
+          {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
+          <ThreadMessage role="user">
+            {event.message ? <MarkdownMessage text={event.message} /> : null}
+          </ThreadMessage>
+          <FollowupDelivered />
+        </div>,
+      );
+    }
+    if (event.kind === "image") {
+      rendered.push(
+        <ThreadMessage role="assistant" runId={event.runId ?? null} key={item.id}>
+          <AgentSharedImage attachment={event.attachment} caption={event.caption} />
+        </ThreadMessage>,
+      );
+    }
+    if (event.kind === "text-preview") {
+      rendered.push(
+        <ThreadMessage role="assistant" runId={event.runId ?? null} key={item.id}>
+          <AgentSharedText name={event.name} content={event.content} caption={event.caption} truncated={event.truncated} />
+        </ThreadMessage>,
+      );
+    }
+    if (event.kind === "permission" && !props.repliedPermissionIds.has(event.request.requestId)) {
+      rendered.push(
+        <ThreadMessage role="system" icon="warning" runId={event.runId ?? null} key={`permission-${event.request.requestId}`}>
+          <PermissionPrompt
+            request={event.request}
+            busy={props.busyAction === event.request.requestId}
+            onAllow={() => props.onPermission(event, "once")}
+            onReject={() => props.onPermission(event, "reject")}
+          />
+        </ThreadMessage>,
+      );
+    }
+    if (event.kind === "question" && !props.repliedQuestionIds.has(event.request.requestId)) {
+      rendered.push(
+        <ThreadMessage role="system" runId={event.runId ?? null} key={`question-${event.request.requestId}`}>
+          <QuestionPrompt
+            request={event.request}
+            busy={props.busyAction === event.request.requestId}
+            onSubmit={(answers, reject) => props.onQuestion(event, answers, reject)}
+          />
+        </ThreadMessage>,
+      );
+    }
+    if (event.kind === "error") {
+      rendered.push(<ThreadMessage role="system" icon="warning" runId={event.runId ?? null} key={item.id}><p>{friendlyErrorMessage(event.message)}</p></ThreadMessage>);
+    }
+  }
+  flushText();
+  flushTools();
+  return (
+    <section
+      className={props.agentColor ? "thread floor-desk-thread has-leader-accent" : "thread floor-desk-thread"}
+      style={props.agentColor ? { "--thread-leader-accent": props.agentColor } as CSSProperties : undefined}
+      aria-label="Manager desk"
+    >
+      {rendered}
+      {shouldShowAgentWorkingHint({
+        timeline: props.timeline,
+        taskStatus: props.runs.some((run) => isAgentRunInProgress(run.status)) ? "running" : "ready_to_run",
+        busyAction: props.busyAction,
+        runStatuses: props.runs.map((run) => run.status),
+      }) ? (
+        <ThreadMessage role="assistant">
+          <p className="thinking-line">{props.agentName} is working…</p>
+        </ThreadMessage>
       ) : null}
     </section>
   );
@@ -3554,9 +3904,10 @@ function projectHomeClaimLabel(project: SavedProject, context: ProjectContextSna
   return `${context.counts.total} claims · ${needsReview} need review`;
 }
 
-function getComposerMode(project: SavedProject | null, task: TaskRecord | null, memoryStage: MemoryStage): "new-task" | "memory-answer" | "follow-up" | "restart" | "disabled" {
+function getComposerMode(project: SavedProject | null, task: TaskRecord | null, memoryStage: MemoryStage, floorOpen = false): "desk" | "new-task" | "memory-answer" | "follow-up" | "restart" | "disabled" {
   if (!project) return "disabled";
   if (memoryStage === "asking") return "memory-answer";
+  if (floorOpen) return memoryStage === "idle" ? "desk" : "disabled";
   if (!task) return memoryStage === "idle" ? "new-task" : "disabled";
   if (["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)) return "follow-up";
   if (["ready_to_run", "needs_attention"].includes(task.status)) return "restart";
@@ -3571,6 +3922,7 @@ function composerPlaceholder(
   runtimeInventory: RuntimeInventory | null,
   latestRun: AgentRun | null = null,
 ): string {
+  if (mode === "desk") return modelState === "loading" ? "Loading models…" : "Talk to the project Manager";
   if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
   if (mode === "follow-up") {

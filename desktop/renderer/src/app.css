@@ -7369,6 +7369,22 @@ button.composer-diff {
   }
 }
 
+.floor-workspace {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+}
+
+.floor-workspace .task-floor {
+  min-height: 0;
+  flex: 1 0 auto;
+}
+
+.floor-desk-thread {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .task-floor {
   display: grid;
   align-content: start;

@@ -22,12 +22,12 @@ import type {
   TaskDiffLedger,
   TaskRecord,
 } from "../shared/ipc.js";
-import { isRosterOwner } from "../shared/ipc.js";
+import { isDeskTaskId, isRosterOwner, MANAGER_AGENT_ID } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 
 export const DESKTOP_STATE_SCHEMA_VERSION = 7;
 export const GENERALIST_AGENT_ID = "agent_generalist";
-export const MANAGER_AGENT_ID = "agent_manager";
+export { MANAGER_AGENT_ID };
 const COLD_TASK_STATUSES = new Set(["accepted", "abandoned"]);
 
 export interface ProjectRecord {
@@ -605,7 +605,7 @@ export function assertDesktopStateV4(value: unknown): asserts value is DesktopSt
     }
   }
   for (const [id, run] of Object.entries(value.agentRuns as Record<string, unknown>)) {
-    if (!isAgentRun(run) || run.id !== id || !(value.tasks as Record<string, unknown>)[run.taskId]) {
+    if (!isAgentRun(run) || run.id !== id || (!(value.tasks as Record<string, unknown>)[run.taskId] && !isDeskTaskId(run.taskId))) {
       throw new Error(`Invalid Agent run: ${id}`);
     }
   }

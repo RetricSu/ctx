@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { AgentEditableFields, RuntimeInventory, TaskRecord } from "../shared/ipc.js";
+import { MANAGER_AGENT_ID, type AgentEditableFields, type RuntimeInventory, type TaskRecord } from "../shared/ipc.js";
 import { AgentService, resolveRuntimeTarget } from "./agent-service.js";
 import { DesktopStateStore, GENERALIST_AGENT_ID } from "./desktop-state-store.js";
 
@@ -59,6 +59,45 @@ test("AgentService snapshots identity, intersects access, and rejects incompatib
     };
   });
   await assert.rejects(() => service.prepareTaskRun(task.id, OPENCODE_INVENTORY), /Runtime codex is not available/);
+});
+
+test("prepareDeskRun always uses Manager on the repo root without a TaskRecord", async () => {
+  const store = makeStore();
+  const service = new AgentService(store, { now: () => new Date(NOW) });
+  await store.update((state) => {
+    state.repos.repo_desk = {
+      id: "repo_desk",
+      repoRoot: "/tmp/repo-desk",
+      name: "desk",
+      kind: "repo",
+      createdAt: NOW,
+      updatedAt: NOW,
+      lastPreflight: {
+        repoId: "repo_desk",
+        repoRoot: "/tmp/repo-desk",
+        name: "desk",
+        kind: "repo",
+        branch: "main",
+        head: "abc",
+        hasCommit: true,
+        dirty: false,
+        dirtySummary: [],
+        ctxStatus: "clean",
+        ctxSummary: "clean",
+        canCreateTask: true,
+        issue: null,
+        checkedAt: NOW,
+      },
+    };
+  });
+  const prepared = await service.prepareDeskRun({ repoId: "repo_desk", inventory: OPENCODE_INVENTORY });
+  assert.equal(prepared.agent.id, MANAGER_AGENT_ID);
+  assert.equal(prepared.snapshot.agentId, MANAGER_AGENT_ID);
+  assert.equal(prepared.cwd, "/tmp/repo-desk");
+  assert.equal(prepared.baseHead, "abc");
+  assert.equal(prepared.effectiveAccessMode, "auto");
+  assert.equal(prepared.snapshot.workspaceMode, "read_only");
+  assert.equal((await store.read()).tasks["desk:repo_desk"], undefined);
 });
 
 test("changing Agent runtime defaults does not retarget existing inherited tasks", async () => {

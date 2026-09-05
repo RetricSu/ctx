@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { initializeProject } from "../../src/core.js";
+import { deskTaskId, MANAGER_AGENT_ID, type OpenCodeModelRef, type RuntimeTarget } from "../shared/ipc.js";
+import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
+import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
+import { ProjectService } from "./project-service.js";
+import { TaskRunService } from "./run-service.js";
+
+class FakeOpenCodeRun {
+  starts: StartOptions[] = [];
+  prompts: Array<{ sessionId: string; prompt: string; system?: string }> = [];
+  sessions: string[] = [];
+  private listeners = new Set<(event: OpenCodeServiceEvent) => void>();
+  private sessionCount = 0;
+
+  subscribe(listener: (event: OpenCodeServiceEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  async start(options: StartOptions): Promise<void> {
+    this.starts.push(options);
+  }
+
+  async createSession(): Promise<string> {
+    this.sessionCount += 1;
+    const sessionId = `session-desk-${this.sessionCount}`;
+    this.sessions.push(sessionId);
+    return sessionId;
+  }
+
+  async prompt(sessionId: string, prompt: string, system?: string, _model?: OpenCodeModelRef): Promise<void> {
+    this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}) });
+  }
+
+  async abort(): Promise<boolean> {
+    return true;
+  }
+
+  async stop(): Promise<void> {}
+
+  emit(event: OpenCodeServiceEvent): void {
+    for (const listener of this.listeners) listener(event);
+  }
+}
+
+const DEFAULT_TARGET: RuntimeTarget = {
+  runtimeId: "opencode",
+  profileId: null,
+  model: null,
+  reasoningEffort: null,
+};
+
+test("floor desk talks to Manager without creating a brick or worktree", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  const first = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "What's stuck on the floor?",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+
+  const deskId = deskTaskId(preflight.repoId);
+  assert.equal(first.taskId, deskId);
+  assert.equal(first.agent.agentId, MANAGER_AGENT_ID);
+  assert.equal(first.agent.workspaceMode, "read_only");
+  assert.equal(fake.starts.length, 1);
+  assert.equal(fake.starts[0]?.cwd, preflight.repoRoot);
+  assert.equal(fake.starts[0]?.workspaceMode, "read_only");
+  assert.equal(fake.starts[0]?.cwd === (await projectService.listTasks())[0]?.worktreePath, false);
+  assert.equal((await projectService.listTasks()).length, 0);
+  assert.deepEqual((await runService.listTaskFloorRuns(preflight.repoId)).map((run) => run.id), []);
+  assert.match(fake.prompts[0]?.system ?? "", /project Manager desk/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /What's stuck on the floor\?/);
+  assert.doesNotMatch(fake.prompts[0]?.prompt ?? "", /rename_task/);
+  assert.equal(await fake.starts[0]?.toolSession?.invoke("inspect_floor", {}), "No open tasks in this project.");
+
+  const follow = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Keep watching.",
+  });
+  assert.equal(follow.id, first.id);
+  assert.equal(fake.sessions.length, 1);
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+
+  fake.emit({ kind: "idle", sessionId: fake.sessions[0]! });
+  await waitFor(() => fake.prompts.length >= 2);
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+  assert.equal((await runService.listTaskAgentRuns(deskId)).at(-1)?.id, first.id);
+
+  fake.emit({ kind: "idle", sessionId: fake.sessions[0]! });
+  await waitFor(() => runService.listLiveSessions().sessions.length === 0);
+  assert.equal((await runService.listTaskAgentRuns(deskId)).at(-1)?.status, "idle");
+
+  const second = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Anything new?",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  assert.notEqual(second.id, first.id);
+  assert.equal(fake.sessions.length, 2);
+  assert.equal(fake.starts[1]?.cwd, preflight.repoRoot);
+  assert.equal((await projectService.listTasks()).length, 0);
+
+  const created = await fake.starts[1]?.toolSession?.invoke("create_task", { title: "Docs pass" });
+  assert.match(created ?? "", /Created task Docs pass/);
+  const tasks = await projectService.listTasks();
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0]?.title, "Docs pass");
+  assert.notEqual(tasks[0]?.id, deskId);
+  assert.ok(tasks[0]?.worktreePath);
+  assert.notEqual(tasks[0]?.worktreePath, preflight.repoRoot);
+  const floor = await runService.listTaskFloorRuns(preflight.repoId);
+  assert.equal(floor.some((run) => run.taskId === tasks[0]?.id), true);
+  assert.equal(floor.some((run) => run.taskId === deskId), false);
+
+  const inspect = fake.starts[1]?.toolSession?.invoke("inspect_task", { taskId: deskId });
+  assert.ok(inspect);
+  await assert.rejects(inspect, /Desk is not a construction task/);
+});
+
+function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
+  return {
+    inspectAll: async () => ({ runtimes: [{
+      id: "opencode",
+      label: "OpenCode",
+      installed: true,
+      compatible: true,
+      expectedVersion: "1.17.15",
+      binaryPath: "/fake/opencode",
+      version: "1.17.15",
+      issue: null,
+      profiles: [{ id: "", label: "Default", isDefault: true }],
+    }] }),
+    createService: () => create() as unknown as AgentRuntimeService,
+  };
+}
+
+function makeRepo(): string {
+  const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-repo-"));
+  git(repo, "init");
+  writeFileSync(path.join(repo, "README.md"), "# desk\n");
+  initializeProject(repo);
+  git(repo, "add", "README.md", ".ctx");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "init");
+  return repo;
+}
+
+function git(repo: string, ...args: string[]): string {
+  return execFileSync("git", args, {
+    cwd: repo,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+function deterministicIds(): () => string {
+  let index = 0;
+  return () => {
+    index += 1;
+    return `desk${index}`;
+  };
+}
+
+async function waitFor(predicate: () => boolean | Promise<boolean>): Promise<void> {
+  for (let attempt = 0; attempt < 800; attempt += 1) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("condition was not met");
+}

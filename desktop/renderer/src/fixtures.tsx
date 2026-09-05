@@ -82,6 +82,19 @@ const reviewer: AgentDefinition = {
   color: "#26835d",
 };
 
+const manager: AgentDefinition = {
+  ...generalist,
+  id: "agent_manager",
+  name: "Manager",
+  description: "Board-watching teammate for splitting work, assigning it, and escalating blockers to the human.",
+  instructions: "Watch the board. Split work, assign it, and throw stuck tasks to the user. Do not write code or accept delivery.",
+  outputContract: "Return the board summary, what was assigned, and what needs the human.",
+  icon: "sparkles",
+  color: "#3d6b8a",
+  workspaceMode: "read_only",
+  accessCeiling: "auto",
+};
+
 const agentSnapshot: AgentSnapshot = {
   agentId: generalist.id,
   name: generalist.name,
@@ -140,6 +153,45 @@ function FloorPanel(props: {
       nowMs={props.nowMs ?? Date.parse(now)}
       onSelectTask={() => undefined}
     />
+  );
+}
+
+function FloorDeskPanel(props: {
+  tasks: TaskRecord[];
+  runs?: AgentRun[];
+  live?: LiveAgentSession[];
+  messages: Array<{ role: "user" | "assistant"; text: string }>;
+  running?: boolean;
+}): ReactElement {
+  return (
+    <div className="floor-dispatch">
+      <div className="floor-workspace">
+        <FloorPanel tasks={props.tasks} {...(props.runs ? { runs: props.runs } : {})} {...(props.live ? { live: props.live } : {})} />
+        {props.messages.length > 0 || props.running ? (
+          <section className="thread floor-desk-thread" aria-label="Manager desk">
+            {props.messages.map((message, index) => (
+              <ThreadMessage key={`${message.role}-${index}`} role={message.role}>
+                <MarkdownMessage text={message.text} />
+              </ThreadMessage>
+            ))}
+            {props.running ? (
+              <ThreadMessage role="assistant">
+                <p className="thinking-line">Manager is working…</p>
+              </ThreadMessage>
+            ) : null}
+          </section>
+        ) : null}
+      </div>
+      <ComposerPanel
+        placeholder={props.running ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager"}
+        canStop={props.running ?? false}
+        agents={[manager]}
+        owner={{ type: "agent", id: manager.id }}
+        agentDisabled
+        accessMode="auto"
+        accessDisabled
+      />
+    </div>
   );
 }
 
@@ -640,6 +692,9 @@ function ComposerPanel(props: {
   placeholder?: string;
   canStop?: boolean;
   agents?: AgentDefinition[];
+  agentDisabled?: boolean;
+  accessMode?: "ask" | "auto" | "full";
+  accessDisabled?: boolean;
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
   agentMenuOpen?: boolean;
@@ -662,9 +717,11 @@ function ComposerPanel(props: {
         placeholder={props.placeholder ?? "Ask for a change or send a follow-up"}
         busy={false}
         canStop={props.canStop ?? true}
-        accessMode="full"
+        accessMode={props.accessMode ?? "full"}
+        {...(props.accessDisabled !== undefined ? { accessDisabled: props.accessDisabled } : {})}
         agents={props.agents ?? [generalist]}
         agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
+        {...(props.agentDisabled !== undefined ? { agentDisabled: props.agentDisabled } : {})}
         squads={props.squads ?? []}
         owner={props.owner ?? null}
         runtimeInventory={null}
@@ -1220,26 +1277,68 @@ const catalog: FixtureSection[] = [
       {
         id: "dispatch",
         title: "Dispatch",
-        note: "new-task composer at the bottom",
+        note: "Manager desk composer at the bottom",
         width: 720,
         render: () => (
-          <div className="floor-dispatch">
-            <FloorPanel
-              tasks={[
-                makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
-                makeFloorTask("run-1", "running", "Wire the composer queue"),
-                makeFloorTask("run-2", "running", "Fix worktree recovery"),
-                makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
-              ]}
-              runs={[
-                makeFloorRun("d1", 42 * 60_000),
-                makeFloorRun("run-1", 19 * 60_000, "running"),
-                makeFloorRun("run-2", 8 * 60_000, "running"),
-              ]}
-              live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
-            />
-            <ComposerPanel placeholder="Do anything" canStop={false} />
-          </div>
+          <FloorDeskPanel
+            tasks={[
+              makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+              makeFloorTask("run-2", "running", "Fix worktree recovery"),
+              makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+            ]}
+            runs={[
+              makeFloorRun("d1", 42 * 60_000),
+              makeFloorRun("run-1", 19 * 60_000, "running"),
+              makeFloorRun("run-2", 8 * 60_000, "running"),
+            ]}
+            live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
+            messages={[]}
+          />
+        ),
+      },
+      {
+        id: "desk",
+        title: "Manager desk",
+        note: "scrollable desk chat with bricks still on the floor",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            tasks={[
+              makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+              makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+            ]}
+            runs={[
+              makeFloorRun("d1", 42 * 60_000),
+              makeFloorRun("run-1", 19 * 60_000, "running"),
+            ]}
+            live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
+            messages={[
+              { role: "user", text: "What's stuck on the floor?" },
+              { role: "assistant", text: "Two open items: **Accept the sidebar rename** is waiting on delivery, and **Wire the composer queue** is still running. I can split the queued docs pass if you want." },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "desk-running",
+        title: "Manager desk running",
+        note: "follow-up while the desk turn is live",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+              makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+            ]}
+            runs={[makeFloorRun("run-1", 19 * 60_000, "running")]}
+            live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
+            running
+            messages={[
+              { role: "user", text: "Create a task for the docs pass." },
+            ]}
+          />
         ),
       },
     ],

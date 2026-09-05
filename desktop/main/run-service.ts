@@ -11,7 +11,7 @@ import {
   type AgentRuntimeService,
 } from "./agent-runtime.js";
 import { ProjectService, type CapturedDeliverySnapshot } from "./project-service.js";
-import { AgentService, intersectAccessModes, type PreparedAgentRun } from "./agent-service.js";
+import { AgentService, intersectAccessModes, type PreparedAgentRun, type PreparedDeskRun } from "./agent-service.js";
 import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-builder.js";
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
@@ -19,7 +19,13 @@ import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
 import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
-import { hasLiveMainSession, MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
+import {
+  hasLiveMainSession,
+  isDeskTaskId,
+  MAX_IMAGE_ATTACHMENT_BYTES,
+  deskTaskId,
+  repoIdFromDeskTaskId,
+} from "../shared/ipc.js";
 import {
   conversationRevealPath,
   inspectRunConversation,
@@ -39,6 +45,7 @@ import type {
   ImageAttachmentInput,
   ImageAttachmentMetadata,
   ImageAttachmentMimeType,
+  ManagerDeskSendInput,
   LiveAgentSession,
   LiveSessionSnapshot,
   ProvisionalDecision,
@@ -199,6 +206,7 @@ export class TaskRunService {
   }
 
   async listTaskAgentRuns(taskId: string): Promise<AgentRun[]> {
+    if (isDeskTaskId(taskId)) return this.workflowService.listTaskAgentRuns(taskId);
     try {
       const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
       await this.workflowService.refreshStaleness(taskId, fingerprint);
@@ -794,6 +802,77 @@ export class TaskRunService {
     if (active.sessionIdle && !active.idleHandling) await this.dispatchNextFollowup(active);
   }
 
+  async sendManagerDesk(input: ManagerDeskSendInput): Promise<AgentRun> {
+    const repoId = input.repoId.trim();
+    if (!repoId) throw new Error("repoId required");
+    const deskId = deskTaskId(repoId);
+    const message = input.message.trim();
+    const attachments = input.attachments ?? [];
+    if (input.interrupt) {
+      const active = this.requireActive(deskId);
+      if (!input.messageId) throw new Error("An interrupting follow-up must identify a queued message.");
+      if (message || attachments.length) throw new Error("An interrupting follow-up cannot replace the queued message content.");
+      const sent = await this.interruptPendingFollowup(active, input.messageId);
+      if (!sent) throw new Error("The queued follow-up could not be sent as an interruption.");
+      return this.workflowService.getAgentRun(active.runId);
+    }
+    if (input.discard) {
+      if (!input.messageId) throw new Error("A discarded follow-up must identify a queued message.");
+      if (message || attachments.length) throw new Error("A discarded follow-up cannot replace the queued message content.");
+      const active = this.activeRun(deskId);
+      if (active && await this.discardPendingFollowup(active, input.messageId)) {
+        return this.workflowService.getAgentRun(active.runId);
+      }
+      throw new Error("The queued follow-up could not be discarded.");
+    }
+    if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
+    const live = this.liveMain(deskId);
+    if (live) {
+      if (!live.sessionId) throw new Error("Agent session is not ready.");
+      const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
+      live.pendingFollowups.push(followup);
+      await this.recordAndEmit(live, {
+        taskId: deskId,
+        kind: "followup",
+        messageId: followup.id,
+        message,
+        attachments: await this.attachmentMetadata(attachments),
+        status: "queued",
+        source: "followup",
+      });
+      if (live.sessionIdle && !live.idleHandling) await this.dispatchNextFollowup(live);
+      return this.workflowService.getAgentRun(live.runId);
+    }
+    const inventory = await this.runtimeFactory.inspectAll();
+    const prepared = await this.agentService.prepareDeskRun({
+      repoId,
+      inventory,
+      runtimeOverride: input.runtimeTarget ?? null,
+    });
+    const run = await this.workflowService.createAgentRun({
+      taskId: deskId,
+      prepared,
+      inputFingerprint: `desk:${repoId}:${prepared.baseHead}`,
+      baseHead: prepared.baseHead,
+    });
+    const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
+    await this.executeDeskRun(run, prepared, message, followup, attachments);
+    return this.workflowService.getAgentRun(run.id);
+  }
+
+  async stopManagerDesk(repoId: string): Promise<AgentRun | null> {
+    const deskId = deskTaskId(repoId);
+    const actives = this.livesForTask(deskId);
+    if (actives.length === 0) {
+      const runs = await this.workflowService.listTaskAgentRuns(deskId);
+      return runs.at(-1) ?? null;
+    }
+    for (const active of actives) {
+      await this.haltActive(active, "Manager desk was stopped by the user.");
+    }
+    return this.workflowService.getAgentRun(actives[0]!.runId);
+  }
+
   async updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord> {
     const task = await this.projectService.getTask(input.taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and its conversation model can no longer be changed.`);
@@ -993,7 +1072,9 @@ export class TaskRunService {
       // Closing the app should keep Accept delivery / follow-up, not look like a stop.
       if (park) return;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_attention", completedAt: new Date().toISOString(), issue: "App shut down while this Agent Run was active. Inspect evidence before retrying." }).catch(() => undefined);
-      await this.projectService.setTaskStatus(active.taskId, "needs_attention", "App shut down while the Agent session was active. Re-run or inspect before continuing.").catch(() => undefined);
+      if (!isDeskTaskId(active.taskId)) {
+        await this.projectService.setTaskStatus(active.taskId, "needs_attention", "App shut down while the Agent session was active. Re-run or inspect before continuing.").catch(() => undefined);
+      }
     }));
   }
 
@@ -1119,6 +1200,78 @@ export class TaskRunService {
     }
   }
 
+  private async executeDeskRun(
+    run: AgentRun,
+    prepared: PreparedDeskRun,
+    stageInstructions: string,
+    visibleFollowup: QueuedFollowup,
+    attachments: ImageAttachmentInput[],
+  ): Promise<void> {
+    this.assertLaneFree(run.taskId, run.lane);
+    const prompt = this.promptBuilder.buildDesk({
+      agent: prepared.snapshot,
+      stageInstructions,
+    });
+    const service = this.runtimeFactory.createService(run.runtimeTarget);
+    const active: ActiveRun = {
+      taskId: run.taskId,
+      runId: run.id,
+      agentId: run.agent.agentId,
+      lane: run.lane,
+      sessionId: null,
+      service,
+      unsubscribe: () => undefined,
+      checkAbort: null,
+      sessionIdle: false,
+      stopping: false,
+      target: run.runtimeTarget,
+      accessMode: run.effectiveAccessMode,
+      outputText: "",
+      pendingFollowups: [],
+      idleHandling: false,
+      sendingFollowup: false,
+      handoffSummary: null,
+      suppressTextCapture: false,
+      toolSession: null,
+      workspaceMode: "read_only",
+      pendingSquadAssignmentIds: [],
+      reconnect: null,
+      lastReconnectKey: null,
+    };
+    this.listenToService(active);
+    this.setActive(active);
+    try {
+      await this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null });
+      await this.attachToolSession(active);
+      await service.start({
+        cwd: prepared.cwd,
+        accessMode: run.effectiveAccessMode,
+        workspaceMode: "read_only",
+        target: run.runtimeTarget,
+        ...(active.toolSession ? { toolSession: active.toolSession } : {}),
+      });
+      const sessionId = await service.createSession(stageInstructions.split(/\r?\n/, 1)[0]?.slice(0, 120) || "Manager desk");
+      active.sessionId = sessionId;
+      await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
+      await this.recordAndEmit(active, { taskId: run.taskId, kind: "status", status: "running", message: `${run.agent.name} started with ${runtimeLabel(run.runtimeTarget)}.` });
+      await this.recordAndEmit(active, {
+        taskId: run.taskId,
+        kind: "followup",
+        messageId: visibleFollowup.id,
+        message: visibleFollowup.message,
+        attachments: await this.attachmentMetadata(visibleFollowup.attachments),
+        status: "sent",
+        source: "followup",
+      });
+      this.recordTurnPrompt(active, prompt.prompt, prompt.system, active.target.model ?? undefined, attachments.length > 0);
+      await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined, attachments);
+    } catch (error) {
+      if (active.reconnect?.turnPrompt && await this.retryOrFailActiveRun(active, errorMessage(error))) return;
+      await this.failActiveRun(active, error);
+      throw error;
+    }
+  }
+
   private listenToService(active: ActiveRun): void {
     let chain = Promise.resolve();
     active.unsubscribe = active.service.subscribe((event) => {
@@ -1170,7 +1323,7 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
       const record = await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "permission", payload: { request: event.request } });
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
-      if (active.lane !== "side") await this.projectService.setTaskStatus(active.taskId, "needs_permission");
+      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_permission");
       this.emit({ ...identity, kind: "permission", request: event.request, recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt });
       if (active.lane === "main" && this.writableMemberLive(active.taskId) && isMutatingPermissionAction(event.request.action)) {
         await this.respondPermission({
@@ -1200,7 +1353,7 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_input" });
-      if (active.lane !== "side") await this.projectService.setTaskStatus(active.taskId, "needs_input");
+      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_input");
       await this.recordAndEmit(active, { ...identity, kind: "question", request: event.request });
       return;
     }
@@ -1208,7 +1361,7 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null });
-      if (active.lane !== "side") await this.projectService.setTaskStatus(active.taskId, "running");
+      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "running");
       await this.recordAndEmit(active, {
         ...identity,
         kind: "question-replied",
@@ -1263,6 +1416,10 @@ export class TaskRunService {
       try {
         await this.recordAndEmit(active, { ...identity, kind: "idle", sessionId: event.sessionId });
         if (await this.dispatchNextFollowup(active)) return;
+        if (isDeskTaskId(active.taskId)) {
+          await this.completeDeskIdle(active);
+          return;
+        }
         if (active.lane === "side") {
           await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
           return;
@@ -1402,6 +1559,18 @@ export class TaskRunService {
         return;
       }
     }
+  }
+
+  private async completeDeskIdle(active: ActiveRun): Promise<void> {
+    if (!this.isCurrentActive(active) || active.stopping) return;
+    if (await this.dispatchNextFollowup(active)) return;
+    await this.workflowService.updateAgentRun(active.runId, {
+      status: "idle",
+      issue: null,
+      completedAt: new Date().toISOString(),
+    });
+    if (await this.dispatchNextFollowup(active)) return;
+    await this.releaseActive(active);
   }
 
   private async completeLegacyImplementationIdle(active: ActiveRun): Promise<void> {
@@ -1871,6 +2040,18 @@ ${message}`;
     return active;
   }
 
+  private async repoIdForRun(taskId: string): Promise<string> {
+    const deskRepoId = repoIdFromDeskTaskId(taskId);
+    if (deskRepoId) return deskRepoId;
+    return (await this.projectService.getTask(taskId)).repoId;
+  }
+
+  private async workspaceRootFor(taskId: string): Promise<string> {
+    const deskRepoId = repoIdFromDeskTaskId(taskId);
+    if (deskRepoId) return this.projectService.getRepositoryRoot(deskRepoId);
+    return (await this.projectService.getTask(taskId)).worktreePath;
+  }
+
   private assertNoOtherActive(taskId: string): void {
     this.assertLaneFree(taskId, "main");
   }
@@ -1891,7 +2072,7 @@ ${message}`;
   }
 
   private async persistTaskConversation(run: AgentRun, sessionId: string): Promise<void> {
-    if (run.lane !== "main") return;
+    if (run.lane !== "main" || isDeskTaskId(run.taskId)) return;
     const task = await this.projectService.getTask(run.taskId);
     await this.projectService.setTaskConversation(run.taskId, {
       sessionId,
@@ -2247,7 +2428,7 @@ ${message}`;
     await this.releaseActive(active);
     if (await this.taskIsTerminal(active.taskId)) return;
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
-    if (active.lane === "side") return;
+    if (isDeskTaskId(active.taskId) || active.lane === "side") return;
     if (active.lane === "member") {
       await this.closeMemberAssignment(active.taskId, active.runId, "failed", message);
       await this.resumeLeaderAfterAssignment(active.taskId, `Squad assignment failed: ${message}\n\nContinue as squad leader.`);
@@ -2291,11 +2472,15 @@ ${message}`;
       agentId: active.agentId,
       lane: active.lane,
     };
+    const desk = isDeskTaskId(active.taskId);
     const tools = selectTools([
-      renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
+      ...(desk ? [] : [
+        renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
+        readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
+        assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
+      ]),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       showTextTool((input, ctx) => this.executeShowText(ctx, input)),
-      readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
       updateAgentTool((input, ctx) => this.executeUpdateAgent(ctx, input)),
       listAgentsTool((input, ctx) => this.executeListAgents(ctx, input)),
@@ -2306,7 +2491,6 @@ ${message}`;
       inspectUsageTool((input, ctx) => this.executeInspectUsage(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
-      assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
     ], context);
     if (tools.length === 0) return;
     active.toolSession = await openAgentToolSession({ context, tools });
@@ -2376,11 +2560,11 @@ ${message}`;
 
   private async executeListTasks(context: ToolContext, input: ListFilterInput): Promise<string> {
     const active = this.activeForTool(context);
-    const source = await this.projectService.getTask(active.taskId);
+    const currentRepoId = await this.repoIdForRun(active.taskId);
     return formatTaskList({
       tasks: await this.projectService.listTasks(),
-      currentTaskId: source.id,
-      currentRepoId: source.repoId,
+      currentTaskId: isDeskTaskId(active.taskId) ? "" : active.taskId,
+      currentRepoId,
       query: input.query,
       includeFinished: input.includeHidden,
       limit: input.limit,
@@ -2389,18 +2573,18 @@ ${message}`;
 
   private async executeInspectFloor(context: ToolContext): Promise<string> {
     const active = this.activeForTool(context);
-    const source = await this.projectService.getTask(active.taskId);
     return formatInspectFloor({
       tasks: await this.projectService.listTasks(),
-      currentRepoId: source.repoId,
+      currentRepoId: await this.repoIdForRun(active.taskId),
     });
   }
 
   private async executeInspectTask(context: ToolContext, input: InspectTaskToolInput): Promise<string> {
     const active = this.activeForTool(context);
-    const source = await this.projectService.getTask(active.taskId);
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
     const task = await this.projectService.getTask(input.taskId);
-    if (task.repoId !== source.repoId) throw new Error("Task is not in this project.");
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
     const latestMainRun = (await this.workflowService.listTaskAgentRuns(task.id))
       .filter((run) => run.lane === "main")
       .at(-1) ?? null;
@@ -2428,10 +2612,10 @@ ${message}`;
 
   private async executeCreateTask(context: ToolContext, input: CreateTaskToolInput): Promise<string> {
     const active = this.activeForTool(context);
-    const source = await this.projectService.getTask(context.taskId);
+    const repoId = await this.repoIdForRun(context.taskId);
     const owner = input.owner ?? { type: "agent" as const, id: context.agentId };
     const created = await this.projectService.createTask({
-      repoId: source.repoId,
+      repoId,
       title: input.title,
       accessMode: input.accessMode,
       ...(input.runtimeTarget && owner.type !== "squad" ? { runtimeTarget: input.runtimeTarget } : {}),
@@ -2640,16 +2824,14 @@ ${message}`;
 
   private async executeShowImage(context: ToolContext, input: ShowImageInput): Promise<string> {
     const active = this.activeForTool(context);
-    const task = await this.projectService.getTask(active.taskId);
-    const attachment = await this.storeWorktreeImage(task.worktreePath, input.path);
+    const attachment = await this.storeWorktreeImage(await this.workspaceRootFor(active.taskId), input.path);
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "image", attachment, caption: input.caption });
     return `Shown in the conversation: ${attachment.name} (${Math.ceil(attachment.size / 1024)} KB)`;
   }
 
   private async executeShowText(context: ToolContext, input: ShowTextInput): Promise<string> {
     const active = this.activeForTool(context);
-    const task = await this.projectService.getTask(active.taskId);
-    const preview = await readWorktreeTextPreview(task.worktreePath, input.path);
+    const preview = await readWorktreeTextPreview(await this.workspaceRootFor(active.taskId), input.path);
     await this.recordAndEmit(active, {
       taskId: active.taskId,
       kind: "text-preview",
@@ -2731,6 +2913,20 @@ ${message}`;
       textOnly.push(followup);
     }
     if (textOnly.length === 0) return;
+    if (isDeskTaskId(active.taskId)) {
+      for (const followup of textOnly) {
+        await this.recordAndEmit(active, {
+          taskId: active.taskId,
+          kind: "followup",
+          messageId: followup.id,
+          message: followup.message,
+          attachments: [],
+          status: "cancelled",
+          source: "followup",
+        });
+      }
+      return;
+    }
     const task = await this.projectService.getTask(active.taskId);
     const existing = task.conversationOutbox ?? [];
     const seen = new Set(existing.map((entry) => entry.id));

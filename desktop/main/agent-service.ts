@@ -20,6 +20,7 @@ import type {
   UpdateAgentContinuityInput,
   UpdateSquadInput,
 } from "../shared/ipc.js";
+import { MANAGER_AGENT_ID } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
 
@@ -40,6 +41,22 @@ export interface PreparedAgentRun {
 export interface PrepareAgentRunInput {
   taskId: string;
   agentId: string;
+  inventory: RuntimeInventory;
+  runtimeOverride?: RuntimeTarget | null;
+}
+
+export interface PreparedDeskRun {
+  repoId: string;
+  cwd: string;
+  baseHead: string;
+  agent: AgentDefinition;
+  snapshot: AgentSnapshot;
+  runtimeTarget: RuntimeTarget;
+  effectiveAccessMode: TaskAccessMode;
+}
+
+export interface PrepareDeskRunInput {
+  repoId: string;
   inventory: RuntimeInventory;
   runtimeOverride?: RuntimeTarget | null;
 }
@@ -353,6 +370,29 @@ export class AgentService {
     });
   }
 
+  async prepareDeskRun(input: PrepareDeskRunInput): Promise<PreparedDeskRun> {
+    const state = await this.store.read();
+    const repo = state.repos[input.repoId];
+    if (!repo) throw new Error(`Unknown repository: ${input.repoId}`);
+    const agent = state.agents[MANAGER_AGENT_ID];
+    if (!agent || agent.status !== "active") throw new Error("Manager must be active.");
+    const runtimeTarget = resolveInventoryRuntimeTarget(
+      input.runtimeOverride ?? agent.runtimeDefaults ?? defaultRuntimeTarget(),
+      input.inventory,
+    );
+    const continuity = boundedRetainedContinuity(Object.values(state.agentContinuity), agent.id);
+    const snapshot = snapshotAgent(agent, this.isoNow(), continuity);
+    return {
+      repoId: input.repoId,
+      cwd: repo.repoRoot,
+      baseHead: repo.lastPreflight.head ?? "",
+      agent: structuredClone(agent),
+      snapshot,
+      runtimeTarget,
+      effectiveAccessMode: intersectAccessModes("auto", snapshot.accessCeiling),
+    };
+  }
+
   private isoNow(): string {
     return this.now().toISOString();
   }
@@ -431,6 +471,10 @@ export function resolveRuntimeTarget(
       ? input.task.runtimeSelection.target
       : input.task.runtimeTarget ?? input.agent.runtimeDefaults ?? input.workspaceDefault);
   if (!target) throw new Error("Task runtime override is missing a target.");
+  return resolveInventoryRuntimeTarget(target, inventory);
+}
+
+export function resolveInventoryRuntimeTarget(target: RuntimeTarget, inventory: RuntimeInventory): RuntimeTarget {
   const runtime = inventory.runtimes.find((candidate) => candidate.id === target.runtimeId);
   if (!runtime) throw new Error(`Runtime ${target.runtimeId} is not available in the current inventory.`);
   if (!runtime.compatible) {

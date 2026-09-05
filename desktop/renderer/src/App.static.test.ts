@@ -222,7 +222,7 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "status"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "permission"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "delivery-review"\)/);
-  assert.match(appSource, /if \(isLeaderEvent && \["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
+  assert.match(appSource, /if \(isLeaderEvent && !isDeskTaskId\(event\.taskId\) && \["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive/);
   assert.match(appSource, /hasLiveSideSession\(liveSessions, selectedTask\.id\)/);
   assert.match(appSource, /Finish or send the side chat before continuing with the main Agent/);
@@ -617,7 +617,7 @@ test("composer access control is persisted per task and maps to three permission
   assert.match(appSource, /accessMode: selectedAccessMode/);
   assert.match(appSource, /api\.updateTaskAccessMode/);
   assert.match(appSource, /canChangeTaskAccessMode\(composerTask\.status\)/);
-  assert.match(appSource, /agentDisabled=\{Boolean\(composerTask\) \|\| \(!floorOpen && selectedTaskBusy\) \|\| memoryStage !== "idle"\}/);
+  assert.match(appSource, /agentDisabled=\{floorOpen \|\| Boolean\(composerTask\) \|\| \(!floorOpen && selectedTaskBusy\) \|\| memoryStage !== "idle"\}/);
 });
 
 test("new-task composer remembers runtime and access preferences per project", () => {
@@ -718,7 +718,7 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
 });
 
 test("unsent composer drafts and attachments are restored when returning to a project or chat", () => {
-  assert.match(appSource, /composerDraftKey\(activeRepoId, composerTask\?\.id \?\? null\)/);
+  assert.match(appSource, /composerDraftKey\(activeRepoId, floorOpen && activeRepoId \? deskTaskId\(activeRepoId\) : composerTask\?\.id \?\? null\)/);
   assert.match(appSource, /switchComposerDraft/);
   assert.match(appSource, /useLayoutEffect/);
   assert.match(appSource, /fromKey: previousKey/);
@@ -768,7 +768,7 @@ test("question cards, queued follow-up strip, and first-message attachments are 
 
 test("queued follow-ups swap the composer context bar for a Codex-style strip with steer, discard, and edit", () => {
   assert.match(appSource, /event\.status === "queued"[\s\S]{0,120}messageId: item\.event\.messageId/);
-  assert.match(appSource, /queuedFollowups=\{composerMode === "follow-up"/);
+  assert.match(appSource, /queuedFollowups=\{floorOpen \? deskQueuedFollowups : composerMode === "follow-up"/);
   assert.match(appSource, /message: "", messageId, interrupt: true/);
   assert.match(appSource, /message: "", messageId, discard: true/);
   assert.match(appSource, /setComposerValue\(\(current\) => current\.trim\(\) \? `\$\{current\.trimEnd\(\)\}\\n\\n\$\{queued\.message\}` : queued\.message\)/);
@@ -1149,20 +1149,27 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(appStyles, /\.workspace-tool/);
 });
 
-test("the floor keeps a new-task composer and duration-packed bricks", () => {
+test("the floor keeps a Manager desk composer and duration-packed bricks", () => {
   assert.match(appSource, /const composerTask = floorOpen \? null : selectedTask/);
-  assert.match(appSource, /getComposerMode\(activeProject, composerTask, memoryStage\)/);
-  assert.match(appSource, /composerDraftKey\(activeRepoId, composerTask\?\.id \?\? null\)/);
-  assert.match(appSource, /composerDraftKey\(activeProject\.repoId, floorOpen \? null : task\.id\)/);
+  assert.match(appSource, /getComposerMode\(activeProject, composerTask, memoryStage, floorOpen\)/);
+  assert.match(appSource, /composerMode === "desk"/);
+  assert.match(appSource, /api\.sendManagerDesk/);
+  assert.match(appSource, /if \(composerMode === "desk"\) void sendDeskMessage\(\);\s*if \(composerMode === "new-task"\) void createTask\(\);/);
+  assert.match(appSource, /deskTaskId\(activeRepoId\)/);
+  assert.match(appSource, /agentDisabled=\{floorOpen \|\| Boolean\(composerTask\)/);
+  assert.match(appSource, /Talk to the project Manager/);
+  assert.match(appSource, /<DeskConversation/);
+  assert.match(appSource, /className="floor-workspace"/);
   assert.doesNotMatch(appSource, /\{!floorOpen \? \(\s*<div className="composer-dock"/);
-  assert.match(appSource, /busy=\{floorOpen \? busyAction === "create-task" : selectedTaskBusy\}/);
-  assert.match(appSource, /canStop=\{!floorOpen && canStopTask\}/);
+  assert.match(appSource, /canStop=\{floorOpen \? canStopDesk : canStopTask\}/);
   assert.match(appSource, /runs=\{floorRuns\}/);
   assert.match(appSource, /api\.listTaskFloorRuns\(activeRepoId\)/);
   assert.match(appSource, /mergeFloorAgentRuns\(current, listed\)/);
   assert.match(appSource, /setFloorRuns\(\(current\) => upsertFloorRun\(current, event\.agentRun\)\)/);
+  assert.match(appSource, /isDeskTaskId\(event\.taskId\)/);
   assert.doesNotMatch(appSource, /Promise\.allSettled\(taskIds\.map/);
   assert.match(appSource, /api\.listTaskAgentRuns\(taskId\)/);
+  assert.match(appSource, /api\.listTaskAgentRuns\(expectedDeskId\)/);
   assert.doesNotMatch(appStyles, /--floor-heat/);
   assert.doesNotMatch(appStyles, /flex: var\(--floor-heat\) 1 40px/);
   assert.match(appStyles, /width: var\(--floor-width\)/);
@@ -1170,6 +1177,8 @@ test("the floor keeps a new-task composer and duration-packed bricks", () => {
   assert.match(appStyles, /\.floor-brick\s*\{[^}]*height: 6px/);
   assert.match(appStyles, /\.floor-brick\s*\{[^}]*min-width: 6px/);
   assert.match(appStyles, /\.floor-section \{[^}]*min-width: 0/);
+  assert.match(appStyles, /\.floor-workspace/);
+  assert.match(appStyles, /\.floor-desk-thread/);
   assert.doesNotMatch(appStyles, /\.floor-section \{[^}]*border:/);
   assert.doesNotMatch(appStyles, /floor-section-empty/);
   assert.doesNotMatch(appStyles, /\.floor-brick\.is-current \{[^}]*box-shadow/);
@@ -1180,6 +1189,9 @@ test("the floor keeps a new-task composer and duration-packed bricks", () => {
   assert.match(fixturesSource, /id: "dispatch"/);
   assert.match(fixturesSource, /含已完成 \+ 不同时长/);
   assert.match(fixturesSource, /<FloorPanel tasks=\{\[\]\} \/>/);
+  assert.match(fixturesSource, /id: "desk"/);
+  assert.match(fixturesSource, /Talk to the project Manager/);
+  assert.match(sidebarSource, /New task/);
 });
 
 test("project acceptance check opens in a standalone modal and is surfaced in the delivery panel", () => {
