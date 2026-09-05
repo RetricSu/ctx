@@ -1,5 +1,5 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, ReactElement } from "react";
+import type { CSSProperties, ReactElement, Ref } from "react";
 import {
   ArrowRight,
   Bookmark,
@@ -307,6 +307,8 @@ export function App(): ReactElement {
   const taskOrchestrationRequestRef = useRef(0);
   const timelineIdRef = useRef(0);
   const stickToBottomRef = useRef(false);
+  const deskThreadRef = useRef<HTMLElement>(null);
+  const deskStickToBottomRef = useRef(false);
   const sideRunIdsRef = useRef(new Set<string>());
   const memberRunIdsRef = useRef(new Set<string>());
   const hiddenSideChatLaunchTaskRef = useRef<string | null>(null);
@@ -582,6 +584,9 @@ export function App(): ReactElement {
     && latestDeskRun
     && isAgentRunInProgress(latestDeskRun.status)
     && hasLiveMainSession(liveSessions, deskId));
+  // Split the floor from the desk only when there is a desk thread to show;
+  // with no desk content the floor alone fills the workspace.
+  const floorHasDesk = floorOpen && (deskTimeline.length > 0 || canStopDesk);
   const deskQueuedFollowups = useMemo(() => deskTimeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
       ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
@@ -2100,6 +2105,15 @@ export function App(): ReactElement {
   }, [activeRepoId, selectedTaskId]);
 
   useEffect(() => {
+    if (!floorOpen) return;
+    // The desk scroller mounts alongside the floor; keep it pinned to the
+    // bottom when the floor opens instead of leaving it scrolled up.
+    deskStickToBottomRef.current = true;
+    const scroller = deskThreadRef.current;
+    if (scroller) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
+  }, [floorOpen]);
+
+  useEffect(() => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || deliveryReview?.taskId === selectedTask.id || memberLive) return;
     const status = selectedTask.status;
@@ -2409,7 +2423,19 @@ export function App(): ReactElement {
     }
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     if (distanceFromBottom < 180) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }));
-  }, [selectedTimeline.length, selectedTimelineTail, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview, sideChatTransfer?.phase, handoffTransfer?.phase, floorDeskTimelineLength, floorDeskTimelineTail]);
+  }, [selectedTimeline.length, selectedTimelineTail, memoryStage, memoryInterview?.turns.length, candidates, deliveryReview, sideChatTransfer?.phase, handoffTransfer?.phase]);
+
+  useEffect(() => {
+    const scroller = deskThreadRef.current;
+    if (!scroller) return;
+    if (deskStickToBottomRef.current) {
+      deskStickToBottomRef.current = false;
+      requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
+      return;
+    }
+    const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    if (distanceFromBottom < 180) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }));
+  }, [floorDeskTimelineLength, floorDeskTimelineTail]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -2722,11 +2748,12 @@ export function App(): ReactElement {
 
         <div className="workspace-body">
         <div className="workspace-main">
-        <div className="main-scroll" ref={scrollRef}>
-          {!activeProject ? (
+        {!activeProject ? (
+          <div className="main-scroll" ref={scrollRef}>
             <EmptyProject onOpen={() => void chooseProject()} busy={busyAction === "choose-project"} />
-          ) : floorOpen ? (
-            <div className="floor-workspace">
+          </div>
+        ) : floorOpen ? (
+          <div className={floorHasDesk ? "floor-workspace is-split" : "floor-workspace"}>
               <TaskFloor
                 tasks={projectTasks}
                 runs={floorRuns}
@@ -2737,8 +2764,9 @@ export function App(): ReactElement {
                 nowMs={floorNowMs}
                 onSelectTask={selectTask}
               />
-              {deskTimeline.length > 0 || canStopDesk ? (
+              {floorHasDesk ? (
                 <DeskConversation
+                  threadRef={deskThreadRef}
                   timeline={deskTimeline}
                   runs={deskRuns}
                   agentName={managerAgent?.name ?? "Manager"}
@@ -2752,8 +2780,10 @@ export function App(): ReactElement {
                   onOpenAgentDetails={openAgentDetails}
                 />
               ) : null}
-            </div>
-          ) : selectedTask ? (
+          </div>
+        ) : (
+          <div className="main-scroll" ref={scrollRef}>
+          {selectedTask ? (
             <TaskThread
               task={selectedTask}
               projectKickoff={false}
@@ -2840,7 +2870,8 @@ export function App(): ReactElement {
               onOpenContext={openContext}
             />
           )}
-        </div>
+          </div>
+        )}
 
         {acceptanceFailure ? (
           <AcceptanceFailureToast
@@ -3199,6 +3230,7 @@ function ProjectHome(props: {
 }
 
 function DeskConversation(props: {
+  threadRef?: Ref<HTMLElement>;
   timeline: TaskTimelineItem[];
   runs: AgentRun[];
   agentName: string;
@@ -3361,6 +3393,7 @@ function DeskConversation(props: {
   flushTools();
   return (
     <section
+      ref={props.threadRef}
       className={props.agentColor ? "thread floor-desk-thread has-leader-accent" : "thread floor-desk-thread"}
       style={props.agentColor ? { "--thread-leader-accent": props.agentColor } as CSSProperties : undefined}
       aria-label="Manager desk"

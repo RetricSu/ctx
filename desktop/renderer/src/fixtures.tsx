@@ -163,9 +163,10 @@ function FloorDeskPanel(props: {
   messages: Array<{ role: "user" | "assistant"; text: string }>;
   running?: boolean;
 }): ReactElement {
+  const split = props.messages.length > 0 || Boolean(props.running);
   return (
     <div className="floor-dispatch">
-      <div className="floor-workspace">
+      <div className={split ? "floor-workspace is-split" : "floor-workspace"}>
         <FloorPanel tasks={props.tasks} {...(props.runs ? { runs: props.runs } : {})} {...(props.live ? { live: props.live } : {})} />
         {props.messages.length > 0 || props.running ? (
           <section className="thread floor-desk-thread" aria-label="Manager desk">
@@ -1294,6 +1295,29 @@ const catalog: FixtureSection[] = [
             ]}
             live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
             messages={[]}
+          />
+        ),
+      },
+      {
+        id: "desk-long",
+        title: "Long desk thread",
+        note: "chat grows but the bricks stay pinned at the top",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            tasks={[
+              makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+              makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+            ]}
+            runs={[
+              makeFloorRun("d1", 42 * 60_000),
+              makeFloorRun("run-1", 19 * 60_000, "running"),
+            ]}
+            live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
+            messages={Array.from({ length: 36 }, (_, index) => index % 2 === 0
+              ? { role: "user" as const, text: `Step ${Math.floor(index / 2) + 1}: what about the queued docs pass?` }
+              : { role: "assistant" as const, text: `Step ${Math.floor(index / 2) + 1} answered: the docs pass is still queued; **Wire the composer queue** keeps running and the bricks stay on the floor above.` })}
           />
         ),
       },
