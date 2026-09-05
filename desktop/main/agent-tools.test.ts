@@ -4,7 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
-import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatSquadList, formatTaskList, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
+import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatSquadList, formatTaskList, formatUsageSnapshot, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseUpdateAgentInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME } from "./agent-tool-commands.js";
+import type { UsageProviderSnapshot, UsageSnapshot } from "../shared/ipc.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -100,6 +101,16 @@ test("selectTools hides list tools from side chats and members", () => {
   assert.deepEqual(selectTools(tools, { ...context, lane: "member" }), []);
 });
 
+test("selectTools hides inspect_usage from side chats and members", () => {
+  const tool = inspectUsageTool(async () => "usage");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), INSPECT_USAGE_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
 test("parseReadCheckLogInput defaults and rejects unsafe windows", () => {
   assert.deepEqual(parseReadCheckLogInput({}), { startLine: 1, lineCount: CHECK_LOG_READ_DEFAULT_LINES });
   assert.deepEqual(parseReadCheckLogInput({ startLine: 40, lineCount: 20 }), { startLine: 40, lineCount: 20 });
@@ -113,6 +124,17 @@ test("run-service registers read_check_log on main-lane sessions", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
   assert.match(source, /readCheckLogTool/);
   assert.match(source, /executeReadCheckLog/);
+});
+
+test("run-service registers inspect_usage on main-lane sessions from the UsageService singleton", () => {
+  const runSource = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  const indexSource = readFileSync(path.join(process.cwd(), "desktop", "main", "index.ts"), "utf8");
+  assert.match(runSource, /inspectUsageTool/);
+  assert.match(runSource, /executeInspectUsage/);
+  assert.match(runSource, /usageService\.read\(\{\s*includeExperimental: input\.includeExperimental\s*\}\)/);
+  assert.doesNotMatch(runSource, /new UsageService/);
+  assert.match(indexSource, /new UsageService/);
+  assert.match(indexSource, /new TaskRunService\([\s\S]*usageService: usage/);
 });
 
 test("parseShowImageInput requires a path and normalizes the caption", () => {
@@ -460,6 +482,92 @@ test("parseListAgentsInput defaults to a short active list", () => {
   assert.throws(() => parseListAgentsInput({ limit: 0 }), /limit must be a positive integer/);
   assert.throws(() => parseListAgentsInput({ includeArchived: "yes" }), /includeArchived must be true or false/);
 });
+
+test("parseInspectUsageInput defaults experimental off and accepts a provider filter", () => {
+  assert.deepEqual(parseInspectUsageInput({}), { includeExperimental: false, providerId: null });
+  assert.deepEqual(parseInspectUsageInput({ includeExperimental: true, providerId: "grok" }), {
+    includeExperimental: true,
+    providerId: "grok",
+  });
+  assert.equal(parseInspectUsageInput({ includeExperimental: "true" }).includeExperimental, true);
+  assert.throws(() => parseInspectUsageInput({ includeExperimental: "yes" }), /includeExperimental must be true or false/);
+  assert.throws(() => parseInspectUsageInput({ providerId: "openai" }), /providerId must be/);
+  const tool = inspectUsageTool(async () => "usage");
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["includeExperimental", "providerId"]);
+});
+
+test("formatUsageSnapshot prints one compact line per provider without secrets", () => {
+  const ready = usageProvider({
+    id: "codex",
+    label: "Codex",
+    status: "ready",
+    plan: "plus",
+    windows: [
+      { id: "primary", label: "5-hour window", usedPercent: 24.4, resetsAt: 1_800_000_000, windowDurationMinutes: 300 },
+      { id: "weekly", label: "Weekly window", usedPercent: 41, resetsAt: null, windowDurationMinutes: 10_080 },
+    ],
+    consumption: {
+      periodLabel: "Last 7 days",
+      totalTokens: 1750,
+      estimatedCost: 1.2,
+      currency: "USD",
+      source: "account",
+    },
+    balance: { amount: 12.3, currency: "USD" },
+  });
+  const failed = usageProvider({
+    id: "grok",
+    label: "Grok",
+    status: "no-credentials",
+    message: "Paste a Grok token, or sign in with Grok CLI.",
+  });
+  const experimental = usageProvider({
+    id: "claude",
+    label: "Claude",
+    status: "unsupported",
+    message: "Experimental source is off. Enable it to read this provider.",
+    experimental: true,
+  });
+  const sneaky = {
+    ...ready,
+    secret: "sk-live-secret-value",
+    token: "tok-123",
+    apiKey: "key-456",
+  };
+  const snapshot: UsageSnapshot = {
+    fetchedAt: "2026-08-31T00:00:00.000Z",
+    providers: [sneaky, failed, experimental],
+  };
+  const text = formatUsageSnapshot(snapshot);
+  assert.equal(text, [
+    "codex  Codex  ready  plus  5-hour=24% Weekly=41%  bal=12.3 USD  1.8Ktok/Last 7 days",
+    "grok  Grok  no-credentials  Paste a Grok token, or sign in with Grok CLI.",
+    "claude  Claude  unsupported  Experimental source is off. Enable it to read this provider.  experimental",
+  ].join("\n"));
+  assert.doesNotMatch(text, /sk-live-secret-value/);
+  assert.doesNotMatch(text, /tok-123/);
+  assert.doesNotMatch(text, /key-456/);
+  assert.doesNotMatch(text, /2026-08-31T00:00:00.000Z/);
+  assert.equal(formatUsageSnapshot(snapshot, "claude"), "claude  Claude  unsupported  Experimental source is off. Enable it to read this provider.  experimental");
+  assert.equal(formatUsageSnapshot(snapshot, "kimi"), "No matching provider: kimi.");
+  assert.equal(formatUsageSnapshot({ fetchedAt: snapshot.fetchedAt, providers: [] }), "No usage providers.");
+});
+
+function usageProvider(overrides: Partial<UsageProviderSnapshot> & Pick<UsageProviderSnapshot, "id" | "label" | "status">): UsageProviderSnapshot {
+  return {
+    mark: overrides.id.slice(0, 2).toUpperCase(),
+    plan: null,
+    windows: [],
+    consumption: null,
+    balance: null,
+    source: null,
+    confidence: "unavailable",
+    fetchedAt: null,
+    message: "",
+    experimental: false,
+    ...overrides,
+  };
+}
 
 test("formatAgentList stays compact and hides archived Agents by default", () => {
   const generalist = {

@@ -101,7 +101,15 @@ app.whenReady().then(async () => {
   });
   await projectService.recoverTransientTasksAfterRestart();
   await projectService.ensureInboxProject();
-  runService = new TaskRunService(projectService, runtimeRegistry, agentService);
+  const usageCredentialsPath = path.join(app.getPath("userData"), "usage-credentials.json");
+  const usage = new UsageService({
+    credentialsPath: usageCredentialsPath,
+    configuredSecrets: await loadConfiguredUsageSecrets(usageCredentialsPath),
+  });
+  usageService = usage;
+  runService = new TaskRunService(projectService, runtimeRegistry, agentService, undefined, undefined, {
+    usageService: usage,
+  });
   await runService.recoverAfterRestart();
   const workerSpeechProvider = new TransformersJsSpeechProvider({
     workerPath: path.join(import.meta.dirname, "speech-worker.js"),
@@ -130,12 +138,7 @@ app.whenReady().then(async () => {
       }
     }
   });
-  const usageCredentialsPath = path.join(app.getPath("userData"), "usage-credentials.json");
-  usageService = new UsageService({
-    credentialsPath: usageCredentialsPath,
-    configuredSecrets: await loadConfiguredUsageSecrets(usageCredentialsPath),
-  });
-  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usageService);
+  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usage);
   await createWindow();
 
   app.on("activate", () => {

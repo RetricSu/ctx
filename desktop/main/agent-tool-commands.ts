@@ -12,6 +12,12 @@ import {
   type TaskPlacement,
   type TaskRecord,
   type UpdateAgentInput,
+  type UsageBalance,
+  type UsageConsumption,
+  type UsageProviderId,
+  type UsageProviderSnapshot,
+  type UsageSnapshot,
+  type UsageWindow,
 } from "../shared/ipc.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
 import type { ToolContext, ToolDefinition, ToolInputProperty } from "./agent-tools.js";
@@ -56,6 +62,9 @@ export const LIST_SQUADS_DESCRIPTION = "List personal squads as compact id/name/
 export const LIST_TASKS_NAME = "list_tasks";
 export const LIST_TASKS_DESCRIPTION = "List tasks in this project as compact id/status/owner/title rows. Open tasks only by default; omits worktrees, snapshots, and transcripts.";
 
+export const INSPECT_USAGE_NAME = "inspect_usage";
+export const INSPECT_USAGE_DESCRIPTION = "Read the current Usage panel snapshot as compact provider rows. Same data as inspectUsage. Experimental sources off by default. Never returns credentials.";
+
 export const LIST_TOOL_LIMIT_DEFAULT = 20;
 export const LIST_TOOL_LIMIT_MAX = 40;
 export const LIST_TOOL_QUERY_MAX = 80;
@@ -80,6 +89,8 @@ export interface CreateTaskToolInput {
 
 const WORKSPACE_MODES: AgentWorkspaceMode[] = ["read_only", "read_write"];
 const ACCESS_CEILINGS: TaskAccessMode[] = ["ask", "auto", "full"];
+const USAGE_PROVIDER_IDS: UsageProviderId[] = ["codex", "claude", "grok", "kimi", "deepseek", "opencode"];
+const USAGE_TOOL_MESSAGE_MAX = 80;
 const OWNER_TYPES: RosterOwner["type"][] = ["agent", "squad"];
 const PLACEMENTS: TaskPlacement[] = ["isolated", "primary"];
 const AGENT_ICONS = ["sparkles", "hammer", "search", "check"];
@@ -110,6 +121,11 @@ export interface ListFilterInput {
   limit: number;
 }
 
+export interface InspectUsageToolInput {
+  includeExperimental: boolean;
+  providerId: UsageProviderId | null;
+}
+
 export type ListableAgent = Pick<AgentDefinition, "id" | "name" | "description" | "status" | "workspaceMode" | "accessCeiling" | "runtimeDefaults">;
 export type ListableSquad = Pick<AgentSquad, "id" | "name" | "description" | "status" | "leaderAgentId" | "memberAgentIds">;
 export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status" | "ownerAgentId" | "owner" | "createdAt">;
@@ -124,6 +140,7 @@ export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status"
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - UpdateAgent — same as human Save Agent; patches roster fields; does not rewrite this task's snapshot
  * - ListAgents / ListSquads / ListTasks — compact read-only rows, capped, current project for tasks
+ * - InspectUsage — compact Usage panel snapshot, main lane, no credentials
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
  * - CreateTask — same fields as human New Task; current repo; create only
@@ -698,6 +715,52 @@ export function parseListTasksInput(input: unknown): ListFilterInput {
   return parseListFilterInput(input, "includeFinished");
 }
 
+export function inspectUsageTool(
+  execute: (input: InspectUsageToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: INSPECT_USAGE_NAME,
+    description: INSPECT_USAGE_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        includeExperimental: { type: "boolean", description: "Include experimental sources such as Claude. Default false." },
+        providerId: {
+          type: "string",
+          enum: USAGE_PROVIDER_IDS,
+          description: "Optional provider id. One of codex, claude, grok, kimi, deepseek, opencode.",
+        },
+      },
+      required: [],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseInspectUsageInput,
+    execute: (input, context) => execute(input as InspectUsageToolInput, context),
+    pi: {
+      label: "Inspect usage",
+      promptSnippet: "Read compact account usage rows",
+      promptGuidelines: [
+        "Use inspect_usage to check account limits, remaining windows, balances, and consumption. Experimental sources stay off unless includeExperimental is true. Pass providerId to inspect one provider. Rows never include credentials. Credential setup stays in the Usage panel, not this tool.",
+      ],
+    },
+  };
+}
+
+export function parseInspectUsageInput(input: unknown): InspectUsageToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  return {
+    includeExperimental: optionalBoolean(record.includeExperimental, "includeExperimental"),
+    providerId: optionalEnum(record.providerId, USAGE_PROVIDER_IDS, "providerId"),
+  };
+}
+
 export function formatAgentList(options: {
   agents: ListableAgent[];
   defaultOwner: RosterOwner;
@@ -811,6 +874,75 @@ export function formatTaskList(options: {
     ].join("  ");
   });
   return [header, ...rows].join("\n");
+}
+
+export function formatUsageSnapshot(snapshot: UsageSnapshot, providerId: UsageProviderId | null = null): string {
+  const providers = providerId
+    ? snapshot.providers.filter((provider) => provider.id === providerId)
+    : snapshot.providers;
+  if (providers.length === 0) {
+    return providerId ? `No matching provider: ${providerId}.` : "No usage providers.";
+  }
+  return providers.map(formatUsageProviderLine).join("\n");
+}
+
+function formatUsageProviderLine(provider: UsageProviderSnapshot): string {
+  const parts = [
+    provider.id,
+    compactText(provider.label, LIST_TOOL_NAME_MAX),
+    provider.status,
+  ];
+  if (provider.status !== "ready") {
+    const message = compactText(provider.message, USAGE_TOOL_MESSAGE_MAX);
+    if (message) parts.push(message);
+    if (provider.experimental) parts.push("experimental");
+    return parts.join("  ");
+  }
+  if (provider.plan) parts.push(compactText(provider.plan, 24));
+  const windows = provider.windows.map(compactUsageWindow).filter((item): item is string => item !== null);
+  if (windows.length > 0) parts.push(windows.join(" "));
+  const balance = compactUsageBalance(provider.balance);
+  if (balance) parts.push(balance);
+  const consumption = compactUsageConsumption(provider.consumption);
+  if (consumption) parts.push(consumption);
+  if (provider.experimental) parts.push("experimental");
+  return parts.join("  ");
+}
+
+function compactUsageWindow(window: UsageWindow): string | null {
+  if (window.usedPercent === null) return null;
+  const label = window.label.replace(/\s+window$/i, "").replace(/\s+/g, " ").trim() || window.id;
+  return `${label}=${Math.round(window.usedPercent)}%`;
+}
+
+function compactUsageBalance(balance: UsageBalance | null): string | null {
+  if (!balance) return null;
+  return `bal=${formatUsageAmount(balance.amount)} ${balance.currency}`;
+}
+
+function compactUsageConsumption(consumption: UsageConsumption | null): string | null {
+  if (!consumption) return null;
+  const amount = consumption.totalTokens !== null
+    ? `${formatUsageTokenCount(consumption.totalTokens)}tok`
+    : consumption.estimatedCost !== null
+      ? `${formatUsageAmount(consumption.estimatedCost)}${consumption.currency ? ` ${consumption.currency}` : ""}`
+      : null;
+  if (!amount) return null;
+  const period = consumption.periodLabel.replace(/\s+/g, " ").trim();
+  return period ? `${amount}/${compactText(period, 24)}` : amount;
+}
+
+function formatUsageAmount(value: number): string {
+  if (!Number.isFinite(value)) return "n/a";
+  if (Number.isInteger(value)) return String(value);
+  return value.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+function formatUsageTokenCount(value: number): string {
+  if (!Number.isFinite(value)) return "n/a";
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
+  return String(Math.round(value));
 }
 
 function listFilterTool(options: {
