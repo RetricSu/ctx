@@ -877,6 +877,20 @@ export function App(): ReactElement {
     await refreshWorkspace();
   }, [refreshWorkspace]);
 
+  const setAgentAvatar = useCallback(async (agentId: string, input: { mimeType: ImageAttachmentMimeType; data: Uint8Array }) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    await api.setAgentAvatar({ agentId, mimeType: input.mimeType, data: input.data });
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const clearAgentAvatar = useCallback(async (agentId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    await api.clearAgentAvatar(agentId);
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
   const setDefaultOwner = useCallback(async (owner: RosterOwner) => {
     const api = window.ctxDesktop;
     if (!api) return;
@@ -2741,6 +2755,7 @@ export function App(): ReactElement {
                 <DeskConversation
                   timeline={deskTimeline}
                   runs={deskRuns}
+                  agent={managerAgent}
                   agentName={managerAgent?.name ?? "Manager"}
                   agentColor={managerAgent?.color ?? null}
                   busyAction={deskId ? taskBusyAction(taskBusyActions, deskId) : null}
@@ -2773,6 +2788,8 @@ export function App(): ReactElement {
               busyAction={mainThreadBusyAction}
               canStartTask={canStartTask}
               agentName={currentAgent?.name ?? "Agent"}
+              agent={currentAgent}
+              agents={agents}
               agentColor={selectedTask.squadSnapshot && currentAgent?.color ? currentAgent.color : null}
               agentRuns={mainRuns}
               memberRuns={memberRuns}
@@ -2812,6 +2829,8 @@ export function App(): ReactElement {
               busyAction={busyAction}
               canStartTask={false}
               agentName={selectedDraftAgent?.name ?? "Agent"}
+              agent={selectedDraftAgent ?? null}
+              agents={agents}
               agentRuns={[]}
               onStartInterview={() => void startMemoryInterview()}
               onSkipQuestion={() => void submitMemoryAnswer("")}
@@ -3052,6 +3071,8 @@ export function App(): ReactElement {
         onUpdate={updateAgent}
         onArchive={archiveAgent}
         onSetDefault={setDefaultAgent}
+        onSetAvatar={setAgentAvatar}
+        onClearAvatar={clearAgentAvatar}
         onCreateSquad={createSquad}
         onUpdateSquad={updateSquad}
         onArchiveSquad={archiveSquad}
@@ -3201,6 +3222,7 @@ function ProjectHome(props: {
 function DeskConversation(props: {
   timeline: TaskTimelineItem[];
   runs: AgentRun[];
+  agent?: AgentDefinition | null;
   agentName: string;
   agentColor: string | null;
   busyAction: string | null;
@@ -3234,6 +3256,7 @@ function DeskConversation(props: {
         copyText={copyText}
         timing={timings.get(textTimingKey) ?? null}
         runId={runId}
+        agent={props.agent ?? null}
         onQuote={props.onQuoteMessage}
         onOpenDetails={() => props.onOpenAgentDetails(runId)}
       >
@@ -3318,14 +3341,14 @@ function DeskConversation(props: {
     }
     if (event.kind === "image") {
       rendered.push(
-        <ThreadMessage role="assistant" runId={event.runId ?? null} key={item.id}>
+        <ThreadMessage role="assistant" runId={event.runId ?? null} agent={props.agent ?? null} key={item.id}>
           <AgentSharedImage attachment={event.attachment} caption={event.caption} />
         </ThreadMessage>,
       );
     }
     if (event.kind === "text-preview") {
       rendered.push(
-        <ThreadMessage role="assistant" runId={event.runId ?? null} key={item.id}>
+        <ThreadMessage role="assistant" runId={event.runId ?? null} agent={props.agent ?? null} key={item.id}>
           <AgentSharedText name={event.name} content={event.content} caption={event.caption} truncated={event.truncated} />
         </ThreadMessage>,
       );
@@ -3372,7 +3395,7 @@ function DeskConversation(props: {
         busyAction: props.busyAction,
         runStatuses: props.runs.map((run) => run.status),
       }) ? (
-        <ThreadMessage role="assistant">
+        <ThreadMessage role="assistant" agent={props.agent ?? null}>
           <p className="thinking-line">{props.agentName} is working…</p>
         </ThreadMessage>
       ) : null}
@@ -3399,6 +3422,8 @@ const TaskThread = memo(function TaskThread(props: {
   busyAction: string | null;
   canStartTask: boolean;
   agentName: string;
+  agent?: AgentDefinition | null;
+  agents: AgentDefinition[];
   agentColor?: string | null;
   agentRuns: AgentRun[];
   memberRuns?: AgentRun[];
@@ -3607,7 +3632,7 @@ const TaskThread = memo(function TaskThread(props: {
         projectKickoff: props.projectKickoff,
         memoryStage: props.memoryStage,
       }) ? (
-        <ThreadMessage role="assistant"><p className="thinking-line">{props.agentName} is working</p></ThreadMessage>
+        <ThreadMessage role="assistant" agent={props.agent ?? null}><p className="thinking-line">{props.agentName} is working</p></ThreadMessage>
       ) : null}
     </section>
   );
@@ -3675,6 +3700,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         copyText={copyText}
         timing={timings.get(textTimingKey) ?? null}
         runId={runId}
+        agent={speakingAgent(props.agentRuns, props.agents, runId) ?? props.agent ?? null}
         onQuote={props.onQuoteMessage}
         onOpenDetails={() => props.onOpenAgentDetails(runId)}
       >
@@ -3840,14 +3866,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     }
     if (event.kind === "image") {
       rendered.push(
-        <ThreadMessage role="assistant" runId={event.runId ?? null} key={item.id}>
+        <ThreadMessage role="assistant" runId={event.runId ?? null} agent={speakingAgent(props.agentRuns, props.agents, event.runId ?? null) ?? props.agent ?? null} key={item.id}>
           <AgentSharedImage attachment={event.attachment} caption={event.caption} />
         </ThreadMessage>,
       );
     }
     if (event.kind === "text-preview") {
       rendered.push(
-        <ThreadMessage role="assistant" runId={event.runId ?? null} key={item.id}>
+        <ThreadMessage role="assistant" runId={event.runId ?? null} agent={speakingAgent(props.agentRuns, props.agents, event.runId ?? null) ?? props.agent ?? null} key={item.id}>
           <AgentSharedText name={event.name} content={event.content} caption={event.caption} truncated={event.truncated} />
         </ThreadMessage>,
       );
@@ -3888,6 +3914,18 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
 function currentMemoryQuestion(interview: MemoryInterview | null): MemoryInterview["turns"][number] | null {
   const current = interview?.turns.at(-1);
   return current?.answer === null ? current : null;
+}
+
+/** Resolves the speaking Agent of a run event so its avatar mark can be shown; null when unknown. */
+function speakingAgent(
+  runs: readonly AgentRun[],
+  agents: readonly AgentDefinition[],
+  runId: string | null,
+): AgentDefinition | null {
+  if (!runId) return null;
+  const run = runs.find((candidate) => candidate.id === runId);
+  if (!run) return null;
+  return agents.find((agent) => agent.id === run.agent.agentId) ?? null;
 }
 
 function canComposePrimaryTask(project: SavedProject, tasks: TaskRecord[]): boolean {

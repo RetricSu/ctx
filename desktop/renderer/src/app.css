@@ -3967,6 +3967,7 @@ button.composer-diff {
 .agent-picker-menu button:hover,
 .agent-picker-menu button.is-selected { background: var(--surface-hover); }
 .agent-picker-menu button i { display: grid; width: 27px; height: 27px; place-items: center; border-radius: 8px; background: var(--surface-subtle); color: var(--text-secondary); font-style: normal; }
+.agent-picker-menu button img.agent-avatar-img { width: 27px; height: 27px; border-radius: 8px; object-fit: cover; }
 .agent-picker-menu button span { display: grid; min-width: 0; }
 .agent-picker-menu button strong { font-size: 13px; font-weight: 560; }
 .agent-picker-menu button small { overflow: hidden; color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
@@ -4751,6 +4752,22 @@ button.composer-diff {
   border-radius: 50%;
   background: var(--surface-main);
   color: #5d5f62;
+}
+
+.message-avatar img.agent-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.message-avatar .agent-avatar-tile {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  border-radius: 50%;
+  font-style: normal;
 }
 
 .thread.has-leader-accent .thread-message.role-assistant .message-avatar.avatar-ctx {
@@ -6335,7 +6352,7 @@ button.composer-diff {
 .agent-roster-heading .icon-button:hover:not(:disabled) { color: var(--text-primary); }
 .agent-roster-heading .icon-button.is-selected { background: var(--surface-selected); color: var(--text-primary); }
 .agent-roster-empty { margin: 0; padding: 6px 8px 4px; color: var(--text-faint); font-size: 12px; }
-.agent-roster-item { display: grid; width: 100%; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; border: 0; border-radius: 8px; padding: 7px 8px; background: transparent; color: var(--text-primary); text-align: left; cursor: pointer; }
+.agent-roster-item { display: grid; width: 100%; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 8px; border: 0; border-radius: 8px; padding: 7px 8px; background: transparent; color: var(--text-primary); text-align: left; cursor: pointer; }
 .agent-roster-item:hover { background: var(--surface-hover); }
 .agent-roster-item.is-selected { background: var(--surface-selected); }
 .agent-roster-item.is-archived { opacity: .55; }
@@ -6343,6 +6360,9 @@ button.composer-diff {
 .agent-roster-item strong { overflow: hidden; font-size: 13px; font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
 .agent-roster-item small { color: var(--text-muted); font-size: 10px; }
 .agent-roster-item em { color: var(--text-muted); font-size: 10px; font-style: normal; font-weight: 500; }
+.agent-roster-item .agent-avatar-img,
+.agent-roster-item .agent-avatar-tile { display: grid; width: 24px; height: 24px; place-items: center; border-radius: 7px; font-style: normal; }
+.agent-roster-item .agent-avatar-img { object-fit: cover; }
 .agent-editor { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; padding: 20px 22px 16px; }
 .agent-editor-fields { min-height: 0; flex: 1; overflow: auto; padding-bottom: 12px; }
 .agent-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 13px; }
@@ -6358,6 +6378,12 @@ button.composer-diff {
 .agent-field-grid select:focus,
 .agent-field-grid textarea:focus { border-color: var(--focus); }
 .agent-field-hero textarea { min-height: 100px; font-size: 13px; line-height: 1.5; }
+.agent-avatar-field { display: grid; gap: 5px; color: var(--text-muted); font-size: 11px; }
+.agent-avatar-controls { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.agent-avatar-controls .agent-avatar-img,
+.agent-avatar-controls .agent-avatar-tile { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border: 1px solid var(--border-subtle); border-radius: 9px; font-style: normal; }
+.agent-avatar-controls .agent-avatar-img { object-fit: cover; }
+.agent-avatar-controls small { overflow: hidden; color: var(--text-faint); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .squad-member-picker { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 12px 14px; display: grid; gap: 8px; }
 .squad-member-picker legend { padding: 0 4px; color: var(--text-muted); font-size: 11px; }
 .squad-member-picker p { margin: 0; color: var(--text-secondary); font-size: 12px; }

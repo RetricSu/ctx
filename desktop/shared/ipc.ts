@@ -4,6 +4,15 @@ export const MAX_IMAGE_ATTACHMENTS = 4;
 export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES = 20 * 1024 * 1024;
 
+export const MAX_AGENT_AVATAR_BYTES = 1 * 1024 * 1024;
+
+export const AGENT_AVATAR_MIME_TYPES: readonly ImageAttachmentMimeType[] = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+];
+
 export const MANAGER_AGENT_ID = "agent_manager";
 export const DESK_TASK_PREFIX = "desk:";
 
@@ -21,6 +30,13 @@ export function repoIdFromDeskTaskId(taskId: string): string | null {
 }
 
 export type ImageAttachmentMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+
+/** Content-addressed reference to an Agent avatar stored outside desktop-state.json. */
+export interface AgentAvatarRef {
+  /** sha256 hex digest of the stored bytes. */
+  storageId: string;
+  mimeType: ImageAttachmentMimeType;
+}
 
 export interface ImageAttachmentInput {
   name: string;
@@ -68,6 +84,9 @@ export const DESKTOP_IPC = {
   updateAgent: "ctx-desktop:agent:update",
   archiveAgent: "ctx-desktop:agent:archive",
   setDefaultAgent: "ctx-desktop:agent:set-default",
+  setAgentAvatar: "ctx-desktop:agent:set-avatar",
+  clearAgentAvatar: "ctx-desktop:agent:clear-avatar",
+  readAgentAvatar: "ctx-desktop:agent:read-avatar",
   listSquads: "ctx-desktop:squad:list",
   createSquad: "ctx-desktop:squad:create",
   updateSquad: "ctx-desktop:squad:update",
@@ -347,6 +366,9 @@ export interface DesktopApi {
   updateAgent(input: UpdateAgentInput): Promise<AgentDefinition>;
   archiveAgent(agentId: string): Promise<AgentDefinition>;
   setDefaultAgent(agentId: string): Promise<AgentPreferences>;
+  setAgentAvatar(input: SetAgentAvatarInput): Promise<AgentDefinition>;
+  clearAgentAvatar(agentId: string): Promise<AgentDefinition>;
+  readAgentAvatar(storageId: string): Promise<Uint8Array | null>;
   listSquads(): Promise<AgentSquad[]>;
   createSquad(input: CreateSquadInput): Promise<AgentSquad>;
   updateSquad(input: UpdateSquadInput): Promise<AgentSquad>;
@@ -498,6 +520,8 @@ export interface AgentDefinition {
   workspaceMode: AgentWorkspaceMode;
   accessCeiling: TaskAccessMode;
   runtimeDefaults: RuntimeTarget | null;
+  /** Custom avatar; missing or null keeps the glyph+color default. Never contains image bytes. */
+  avatar?: AgentAvatarRef | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -640,6 +664,12 @@ export type CreateAgentInput = AgentEditableFields;
 
 export interface UpdateAgentInput extends AgentEditableFields {
   id: string;
+}
+
+export interface SetAgentAvatarInput {
+  agentId: string;
+  mimeType: ImageAttachmentMimeType;
+  data: Uint8Array;
 }
 
 export interface RuntimeSelection {

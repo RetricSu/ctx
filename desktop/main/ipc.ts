@@ -4,12 +4,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import {
   DESKTOP_IPC,
+  AGENT_AVATAR_MIME_TYPES,
+  MAX_AGENT_AVATAR_BYTES,
   type AnswerProjectMemoryInterviewInput,
   type AnswerMemoryInterviewInput,
   type AgentEditableFields,
   type CreateAgentInput,
   type CreateTaskInput,
   type SetTaskTitleInput,
+  type SetAgentAvatarInput,
   type CompleteMemoryInterviewInput,
   type CompleteProjectMemoryInterviewInput,
   type GenerateCandidatesInput,
@@ -17,6 +20,7 @@ import {
   type StartSideChatInput,
   type ResumeSideChatInput,
   type ImageAttachmentInput,
+  type ImageAttachmentMimeType,
   type InspectUsageInput,
   type SetUsageCredentialInput,
   type ListRuntimeModelsInput,
@@ -249,6 +253,23 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     assertString(agentId, "agentId");
     return agentService.setDefaultAgent(agentId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.setAgentAvatar, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return agentService.setAgentAvatar(assertSetAgentAvatarInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.clearAgentAvatar, async (event, agentId: unknown) => {
+    assertTrustedSender(event);
+    assertString(agentId, "agentId");
+    return agentService.clearAgentAvatar(agentId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.readAgentAvatar, async (event, storageId: unknown) => {
+    assertTrustedSender(event);
+    assertString(storageId, "storageId");
+    return agentService.readAgentAvatar(storageId);
   });
 
   ipcMain.handle(DESKTOP_IPC.listSquads, async (event) => {
@@ -839,6 +860,25 @@ function assertSquadFields(value: unknown, updating: boolean): CreateSquadInput 
 
 function assertCreateAgentInput(value: unknown): CreateAgentInput {
   return assertAgentFields(value, false) as CreateAgentInput;
+}
+
+function assertSetAgentAvatarInput(value: unknown): SetAgentAvatarInput {
+  const input = assertObject(value, "Agent avatar input", ["agentId", "mimeType", "data"]);
+  assertString(input.agentId, "agentId");
+  if (!AGENT_AVATAR_MIME_TYPES.includes(input.mimeType as ImageAttachmentMimeType)) {
+    throw new Error("Agent avatar mime type is not supported.");
+  }
+  if (!(input.data instanceof Uint8Array) || input.data.byteLength === 0) {
+    throw new Error("Agent avatar bytes are required.");
+  }
+  if (input.data.byteLength > MAX_AGENT_AVATAR_BYTES) {
+    throw new Error("Agent avatar must be 1 MiB or smaller.");
+  }
+  return {
+    agentId: input.agentId,
+    mimeType: input.mimeType as ImageAttachmentMimeType,
+    data: new Uint8Array(input.data),
+  };
 }
 
 function assertUpdateAgentInput(value: unknown): UpdateAgentInput {

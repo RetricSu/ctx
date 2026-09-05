@@ -25,6 +25,7 @@ import {
 import type { CandidateRecord, ChangedFileSummary, DeliveryImpactCard, HandoffArtifact, HandoffProgressPhase, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
 import { isTransportFailure as isTransportFailureShared } from "../../../shared/transport.js";
 import type { MessageTiming } from "../task-timeline.js";
+import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 
 export type { MessageTiming };
 
@@ -32,6 +33,8 @@ export function ThreadMessage(props: {
   role?: "user" | "assistant" | "system";
   icon?: "ctx" | "success" | "warning";
   runId?: string | null;
+  /** Speaking Agent when known; its custom avatar or glyph+color default replaces the generic bot mark. */
+  agent?: AgentMarkSource | null;
   children: ReactNode;
   copyText?: string;
   timing?: MessageTiming | null;
@@ -61,7 +64,9 @@ export function ThreadMessage(props: {
     <article className={`thread-message role-${role}`} data-run-id={props.runId || undefined}>
       {role !== "user" ? (
         <div className={`message-avatar avatar-${props.icon ?? "ctx"}`}>
-          {props.icon === "success" ? <Check size={15} /> : props.icon === "warning" ? <TriangleAlert size={15} /> : <Bot size={15} />}
+          {props.agent
+            ? <AgentAvatarMark agent={props.agent} glyphSize={15} />
+            : props.icon === "success" ? <Check size={15} /> : props.icon === "warning" ? <TriangleAlert size={15} /> : <Bot size={15} />}
         </div>
       ) : null}
       <div className="message-body">

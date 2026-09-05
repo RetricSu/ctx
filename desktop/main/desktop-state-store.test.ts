@@ -375,6 +375,34 @@ test("DesktopStateStore loads legacy Agent fields and omits them on write", asyn
   assert.equal(persisted.tasks.task_legacy?.squadSnapshot?.members[1]?.workspaceMode, "read_only");
 });
 
+test("DesktopStateStore accepts missing or null Agent avatars and rejects garbage refs", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-avatar-"));
+  const statePath = path.join(stateRoot, "desktop-state.json");
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const seeded = await store.read();
+  // Seeded Agents have no avatar field, which reads as null.
+  assert.equal(seeded.agents[GENERALIST_AGENT_ID]?.avatar ?? null, null);
+
+  await store.update((state) => {
+    state.agents[GENERALIST_AGENT_ID]!.avatar = null;
+  });
+  const withNull = JSON.parse(readFileSync(statePath, "utf8")) as { agents: Record<string, { avatar: unknown }> };
+  assert.equal(withNull.agents[GENERALIST_AGENT_ID]?.avatar, null);
+
+  const moveAvatar = (agentId: string, avatar: unknown): Record<string, unknown> => ({ ...seeded, agents: { ...seeded.agents, [agentId]: { ...seeded.agents[agentId], avatar } } });
+  for (const bad of ["avatar.png", { storageId: "nope", mimeType: "image/png" }, { storageId: "a".repeat(64), mimeType: "image/tiff" }, { storageId: "a".repeat(64) }]) {
+    writeFileSync(statePath, `${JSON.stringify(moveAvatar("agent_builder", bad))}\n`);
+    await assert.rejects(
+      () => new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read(),
+      /Invalid Agent definition/,
+    );
+  }
+
+  writeFileSync(statePath, `${JSON.stringify(moveAvatar(GENERALIST_AGENT_ID, { storageId: "a".repeat(64), mimeType: "image/png" }))}\n`);
+  const valid = await new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read();
+  assert.deepEqual(valid.agents[GENERALIST_AGENT_ID]?.avatar, { storageId: "a".repeat(64), mimeType: "image/png" });
+});
+
 function sampleTask(id: string, status: "delivery_review" | "accepted") {
   return {
     id,
