@@ -196,6 +196,7 @@ function piParametersSource(schema: ToolInputSchema): string {
     const type = piTypeSource(property);
     return `${name}: ${required.has(name) ? type : `Type.Optional(${type})`}`;
   });
+  if (fields.length === 0) return "Type.Object({})";
   return `Type.Object({\n      ${fields.join(",\n      ")},\n    })`;
 }
 
