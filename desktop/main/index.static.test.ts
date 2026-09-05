@@ -24,6 +24,12 @@ test("local speech inference is isolated in a worker and stops with the app", ()
   assert.match(mainSource, /speechService\?\.stop\(\)/);
 });
 
+test("startup does not prepare or inspect STT/TTS workers", () => {
+  assert.doesNotMatch(mainSource, /sherpaSpeechProvider\.(inspect|prepare|startStream|transcribe)\(/);
+  assert.doesNotMatch(mainSource, /workerSpeechProvider\.(inspect|prepare|inspectSynthesis|transcribe|synthesize)\(/);
+  assert.doesNotMatch(mainSource, /speechService\.(inspect|prepare|transcribe|synthesize|startStream)\(/);
+});
+
 test("the ctx brand mark is used for native window and macOS Dock icons", () => {
   assert.match(mainSource, /ctx-logo\.png/);
   assert.match(mainSource, /icon: appIconPath/);
