@@ -954,6 +954,21 @@ test("adapters split Codex MCP servers by approval and keep import out of templa
   }
 });
 
+test("Pi adapters emit valid parameters for tools with no inputs", async () => {
+  const session = await openAgentToolSession({
+    context,
+    tools: [inspectFloorTool(async () => "floor")],
+  });
+  try {
+    const pi = readFileSync(session.adapters.piExtensionPath, "utf8");
+    assert.match(pi, /name: "inspect_floor"/);
+    assert.match(pi, /parameters: Type\.Object\(\{\}\)/);
+    assert.doesNotMatch(pi, /parameters: Type\.Object\(\{\s*,/);
+  } finally {
+    await session.close();
+  }
+});
+
 test("human-approval tools fail closed unless approve returns true", async () => {
   let executed = 0;
   const requests: string[] = [];
