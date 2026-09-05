@@ -6352,7 +6352,8 @@ button.composer-diff {
 .agent-roster-heading .icon-button:hover:not(:disabled) { color: var(--text-primary); }
 .agent-roster-heading .icon-button.is-selected { background: var(--surface-selected); color: var(--text-primary); }
 .agent-roster-empty { margin: 0; padding: 6px 8px 4px; color: var(--text-faint); font-size: 12px; }
-.agent-roster-item { display: grid; width: 100%; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 8px; border: 0; border-radius: 8px; padding: 7px 8px; background: transparent; color: var(--text-primary); text-align: left; cursor: pointer; }
+.agent-roster-item { display: grid; width: 100%; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; border: 0; border-radius: 8px; padding: 7px 8px; background: transparent; color: var(--text-primary); text-align: left; cursor: pointer; }
+.agent-roster-item.has-mark { grid-template-columns: auto minmax(0,1fr) auto; }
 .agent-roster-item:hover { background: var(--surface-hover); }
 .agent-roster-item.is-selected { background: var(--surface-selected); }
 .agent-roster-item.is-archived { opacity: .55; }

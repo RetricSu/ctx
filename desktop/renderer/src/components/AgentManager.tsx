@@ -384,7 +384,7 @@ function RosterItem(props: {
   return (
     <button
       type="button"
-      className={`agent-roster-item${props.selected ? " is-selected" : ""}${props.archived ? " is-archived" : ""}`}
+      className={`agent-roster-item${props.agent ? " has-mark" : ""}${props.selected ? " is-selected" : ""}${props.archived ? " is-archived" : ""}`}
       onClick={props.onClick}
     >
       {props.agent ? <AgentAvatarMark agent={props.agent} glyphSize={12} /> : null}

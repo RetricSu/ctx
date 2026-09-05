@@ -738,6 +738,16 @@ test("Agent manager is typographic, grouped, and keeps identity data off-canvas"
   assert.match(managerCssSearch, /\.agent-roster-search input \{[^}]*background: transparent;/);
 });
 
+test("Agent roster rows keep the name+badge two-column layout unless a mark is present", () => {
+  const agentRosterBlock = agentManagerSource.slice(agentManagerSource.indexOf("rosterAgents.map"), agentManagerSource.indexOf("rosterSquads.map"));
+  assert.match(agentRosterBlock, /agent=\{agent\}/);
+  const squadRosterBlock = agentManagerSource.slice(agentManagerSource.indexOf("rosterSquads.map"), agentManagerSource.indexOf("noMatches ?"));
+  assert.doesNotMatch(squadRosterBlock, /agent=\{/);
+  const rosterCss = appStyles.slice(appStyles.indexOf(".agent-roster-item"), appStyles.indexOf(".agent-roster-item span"));
+  assert.match(rosterCss, /\.agent-roster-item \{[^}]*grid-template-columns: minmax\(0,1fr\) auto;/);
+  assert.match(rosterCss, /\.agent-roster-item\.has-mark \{[^}]*grid-template-columns: auto minmax\(0,1fr\) auto;/);
+});
+
 test("unsent composer drafts and attachments are restored when returning to a project or chat", () => {
   assert.match(appSource, /composerDraftKey\(activeRepoId, floorOpen && activeRepoId \? deskTaskId\(activeRepoId\) : composerTask\?\.id \?\? null\)/);
   assert.match(appSource, /switchComposerDraft/);
