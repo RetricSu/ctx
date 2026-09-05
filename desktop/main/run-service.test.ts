@@ -2630,6 +2630,51 @@ test("squad member permission is answered on the member run while the leader sta
   assert.equal(member.replies[0]?.requestId, "permission-member");
 });
 
+test("parked squad leader does not enter delivery review while a member is running", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-idle-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Squad park",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review the diff" });
+  let idleSeen = false;
+  runService.subscribe((event) => {
+    if (event.kind === "idle" && event.taskId === task.id) idleSeen = true;
+  });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => idleSeen);
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const status = (await projectService.getTask(task.id)).status;
+    assert.notEqual(status, "delivery_review");
+    assert.notEqual(status, "checking");
+    await pause();
+  }
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+  assert.equal(await projectService.getLatestDeliveryReview(task.id), null);
+  await assert.rejects(() => runService.runDeliveryReview(task.id), /assigned squad member/i);
+});
+
 test("side chat on a squad task does not receive the leader contract", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-side-"));
@@ -2690,6 +2735,7 @@ test("writable squad members stay serial and lock leader follow-ups", async () =
   assert.equal((await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member"), false);
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+  assert.equal((await projectService.getTask(task.id)).status, "running");
   const promptsBefore = leader.prompts.length;
   await runService.sendFollowup({ taskId: task.id, message: "Keep going on the plan." });
   assert.equal(leader.prompts.length, promptsBefore);

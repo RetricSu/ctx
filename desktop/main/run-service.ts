@@ -845,10 +845,10 @@ export class TaskRunService {
   }
 
   async runDeliveryReview(taskId: string): Promise<DeliveryReview> {
-    if (this.liveMembers(taskId).length > 0) {
+    const active = this.activeRun(taskId);
+    if (this.hasOutstandingSquadWork(taskId, active)) {
       throw new Error("Wait for the assigned squad member to finish before delivery inspection.");
     }
-    const active = this.activeRun(taskId);
     if (active && active.lane !== "side") {
       if (!active.sessionIdle) throw new Error("Agent session is not idle; wait for idle or stop before reviewing delivery.");
       return this.reviewActiveRun(active);
@@ -1273,7 +1273,7 @@ export class TaskRunService {
         if (active.lane === "main") {
           await this.startQueuedSquadAssignments(active);
         }
-        if (this.liveMembers(active.taskId).length > 0) {
+        if (this.hasOutstandingSquadWork(active.taskId, active)) {
           await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
           return;
         }
@@ -2216,10 +2216,17 @@ ${message}`;
   }
 
   private assertDeliveryInspectionAllowed(taskId: string): void {
-    if (this.live(taskId, "member")) throw new Error("Wait for the assigned squad member to finish before delivery inspection.");
     const active = this.liveMain(taskId) ?? this.activeRun(taskId);
+    if (this.hasOutstandingSquadWork(taskId, active)) {
+      throw new Error("Wait for the assigned squad member to finish before delivery inspection.");
+    }
     if (!active || active.lane === "side") return;
     if (!active.sessionIdle) throw new Error("Agent session is not idle; delivery inspection is not available yet.");
+  }
+
+  private hasOutstandingSquadWork(taskId: string, active: ActiveRun | null = this.liveMain(taskId)): boolean {
+    if (this.liveMembers(taskId).length > 0) return true;
+    return Boolean(active && active.lane !== "side" && active.pendingSquadAssignmentIds.length > 0);
   }
 
   private isActiveSessionEvent(active: ActiveRun, sessionId: string): boolean {

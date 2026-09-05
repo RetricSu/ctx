@@ -314,8 +314,16 @@ export function aggregateTaskStatus(
   if (observed?.lane === "member" && !MEMBER_ACTIVE_RUN_STATUSES.includes(observed.status)) {
     return { status: task.status, issue: task.issue };
   }
+  const memberActive = runs.some((run) => run.lane === "member" && MEMBER_ACTIVE_RUN_STATUSES.includes(run.status));
   const latest = [...runs]
-    .filter((run) => run.lane !== "side" && (run.lane !== "member" || MEMBER_ACTIVE_RUN_STATUSES.includes(run.status)))
+    .filter((run) => {
+      if (run.lane === "side") return false;
+      if (run.lane === "member") return MEMBER_ACTIVE_RUN_STATUSES.includes(run.status);
+      // A parked idle leader is still waiting on the member. That must not look
+      // like delivery_review, or the UI will try to inspect delivery mid-squad.
+      if (memberActive && (run.status === "idle" || run.status === "completed" || run.status === "stale")) return false;
+      return true;
+    })
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
   if (latest?.status === "needs_permission") return { status: "needs_permission", issue: latest.issue };
   if (latest?.status === "needs_input") return { status: "needs_input", issue: latest.issue };
