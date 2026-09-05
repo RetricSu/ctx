@@ -15,8 +15,9 @@ import { AgentService, intersectAccessModes, type PreparedAgentRun } from "./age
 import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-builder.js";
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
+import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatSquadList, formatTaskList, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
+import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatSquadList, formatTaskList, formatUsageSnapshot, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import { MAX_IMAGE_ATTACHMENT_BYTES } from "../shared/ipc.js";
 import {
@@ -124,6 +125,8 @@ export interface TaskRunServiceOptions {
   /** Bounded auto-reconnect for retryable provider/server failures. */
   reconnectAttempts?: number;
   reconnectDelayMs?: number;
+  /** Shared UsageService singleton from desktop startup. Do not construct another. */
+  usageService?: Pick<UsageService, "read">;
 }
 
 export class TaskRunService {
@@ -141,6 +144,7 @@ export class TaskRunService {
   private readonly handoffSummaryTimeoutMs: number;
   private readonly reconnectAttempts: number;
   private readonly reconnectDelayMs: number;
+  private readonly usageService: Pick<UsageService, "read"> | null;
 
   constructor(
     private readonly projectService: ProjectService,
@@ -157,6 +161,7 @@ export class TaskRunService {
     this.handoffSummaryTimeoutMs = options.handoffSummaryTimeoutMs ?? HANDOFF_SUMMARY_TIMEOUT_MS;
     this.reconnectAttempts = options.reconnectAttempts ?? DEFAULT_RECONNECT_ATTEMPTS;
     this.reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
+    this.usageService = options.usageService ?? null;
   }
 
   subscribe(listener: (event: TaskRunEvent) => void): () => void {
@@ -2288,6 +2293,7 @@ ${message}`;
       listAgentsTool((input, ctx) => this.executeListAgents(ctx, input)),
       listSquadsTool((input, ctx) => this.executeListSquads(ctx, input)),
       listTasksTool((input, ctx) => this.executeListTasks(ctx, input)),
+      inspectUsageTool((input, ctx) => this.executeInspectUsage(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
       assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
@@ -2369,6 +2375,14 @@ ${message}`;
       includeFinished: input.includeHidden,
       limit: input.limit,
     });
+  }
+
+  private async executeInspectUsage(context: ToolContext, input: InspectUsageToolInput): Promise<string> {
+    this.activeForTool(context);
+    const usageService = this.usageService;
+    if (!usageService) throw new Error("Usage is unavailable.");
+    const snapshot = await usageService.read({ includeExperimental: input.includeExperimental });
+    return formatUsageSnapshot(snapshot, input.providerId);
   }
 
   private async executeCreateSquad(context: ToolContext, input: SquadEditableFields): Promise<string> {

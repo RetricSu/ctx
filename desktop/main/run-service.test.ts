@@ -607,6 +607,80 @@ test("TaskRunService list tools return compact roster and project rows", async (
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService inspect_usage returns compact provider rows from UsageService.read", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Inspect usage task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const reads: Array<{ includeExperimental?: boolean }> = [];
+  const usageService = {
+    async read(options: { includeExperimental?: boolean } = {}) {
+      reads.push(options);
+      return {
+        fetchedAt: "2026-08-31T00:00:00.000Z",
+        providers: [
+          {
+            id: "codex" as const,
+            label: "Codex",
+            mark: "C",
+            status: "ready" as const,
+            plan: "plus",
+            windows: [{ id: "primary", label: "5-hour window", usedPercent: 24, resetsAt: null, windowDurationMinutes: 300 }],
+            consumption: { periodLabel: "Last 7 days", totalTokens: 175, estimatedCost: null, currency: null, source: "account" as const },
+            balance: null,
+            source: "app-server" as const,
+            confidence: "reported" as const,
+            fetchedAt: "2026-08-31T00:00:00.000Z",
+            message: "Live account limits",
+            experimental: false,
+          },
+          {
+            id: "grok" as const,
+            label: "Grok",
+            mark: "G",
+            status: "no-credentials" as const,
+            plan: null,
+            windows: [],
+            consumption: null,
+            balance: null,
+            source: null,
+            confidence: "unavailable" as const,
+            fetchedAt: null,
+            message: "Paste a Grok token, or sign in with Grok CLI.",
+            experimental: false,
+            secret: "sk-live-secret-value",
+          },
+        ],
+      };
+    },
+  };
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake), undefined, undefined, undefined, { usageService });
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  const text = await toolSession.invoke("inspect_usage", {});
+  assert.deepEqual(reads, [{ includeExperimental: false }]);
+  assert.match(text, /^codex  Codex  ready  plus  5-hour=24%  175tok\/Last 7 days$/m);
+  assert.match(text, /^grok  Grok  no-credentials  Paste a Grok token, or sign in with Grok CLI\.$/m);
+  assert.doesNotMatch(text, /sk-live-secret-value/);
+  assert.doesNotMatch(text, /Live account limits/);
+
+  const filtered = await toolSession.invoke("inspect_usage", { providerId: "grok", includeExperimental: true });
+  assert.deepEqual(reads[1], { includeExperimental: true });
+  assert.equal(filtered, "grok  Grok  no-credentials  Paste a Grok token, or sign in with Grok CLI.");
+  assert.doesNotMatch(filtered, /codex/);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService create_squad adds a squad without changing the default", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
