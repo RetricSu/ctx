@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { parse } from "smol-toml";
 import type {
   UsageBalance,
   UsageConsumption,
+  UsageProfileSnapshot,
   UsageProviderId,
   UsageProviderSnapshot,
   UsageProviderStatus,
@@ -27,6 +29,15 @@ const KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages";
 const OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/zen/go/v1/usage";
 const CONFIGURABLE_USAGE_PROVIDERS = new Set<UsageProviderId>(["grok", "kimi", "deepseek", "opencode"]);
 const GROK_TOKEN_KEYS = ["key", "access_token", "accessToken", "token"];
+
+// Codex profile support matrix:
+// - missing/empty model_provider  -> ChatGPT account, one shared app-server card
+// - any model_provider set        -> API/custom key, no remaining-quota endpoint
+const CODEX_CHATGPT_DEFAULT_MESSAGE = "ChatGPT account limits are shown above.";
+const CODEX_CHATGPT_SHARED_MESSAGE = "Shares the default ChatGPT account limits.";
+const CODEX_API_PROFILE_MESSAGE = "No remaining-quota API for API-key models; per-profile limits are unavailable.";
+const CODEX_API_DEFAULT_MESSAGE = "Default Codex profile uses an API provider; no remaining-quota API is available.";
+const CODEX_PROFILE_UNREADABLE_MESSAGE = "Profile config could not be read; per-profile limits are unavailable.";
 
 interface UsageServiceOptions {
   homeDir?: string;
@@ -183,6 +194,21 @@ export class UsageService {
   }
 
   private async readCodex(includeExperimental: boolean): Promise<UsageProviderSnapshot> {
+    const classification = await classifyCodexProfiles(this.codexHome);
+    if (!classification.defaultIsChatGPT) {
+      // The default profile itself uses an API/custom provider, so the
+      // ChatGPT account card does not represent this profile's quota.
+      return this.ready(PROVIDERS.codex, {
+        status: "unsupported",
+        message: CODEX_API_DEFAULT_MESSAGE,
+        profiles: classification.profiles,
+      });
+    }
+    const base = await this.readCodexAccount(includeExperimental);
+    return { ...base, profiles: classification.profiles };
+  }
+
+  private async readCodexAccount(includeExperimental: boolean): Promise<UsageProviderSnapshot> {
     let appServerError: unknown = null;
     try {
       const resolved = await resolveRuntimeBinary(this.codexBinaryPath, { homeDir: this.homeDir });
@@ -684,6 +710,123 @@ export function normalizeCodexUsage(
     message: windows.length > 0 ? "Live account limits" : "Codex usage response changed.",
     experimental,
   };
+}
+
+export interface CodexProfileClassification {
+  /** True when config.toml is missing or has no model_provider (ChatGPT account). */
+  defaultIsChatGPT: boolean;
+  profiles: UsageProfileSnapshot[];
+}
+
+/**
+ * Classifies every $CODEX_HOME profile by its model_provider. Only the
+ * provider id and its display name are extracted; api_key/env_key/base_url
+ * values from the profile toml never leave this function.
+ */
+export async function classifyCodexProfiles(codexHome: string): Promise<CodexProfileClassification> {
+  const entries = await readdir(codexHome, { withFileTypes: true }).catch(() => []);
+  const profileIds = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".config.toml") && entry.name !== "config.toml")
+    .map((entry) => entry.name.slice(0, -".config.toml".length))
+    .filter((name) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name))
+    .sort((left, right) => left.localeCompare(right));
+
+  const defaultRead = await readCodexProfileToml(path.join(codexHome, "config.toml"));
+  const defaultProvider = defaultRead.ok ? codexModelProvider(defaultRead.config) : null;
+  const defaultIsChatGPT = defaultRead.ok
+    ? defaultProvider === null
+    // An unreadable config.toml must not be shown with ChatGPT windows;
+    // treat it as an API/unknown profile and fail closed.
+    : defaultRead.missing;
+
+  const profiles: UsageProfileSnapshot[] = [
+    classifyCodexProfile("", "Default", defaultRead, true),
+  ];
+  for (const id of profileIds) {
+    const read = await readCodexProfileToml(path.join(codexHome, `${id}.config.toml`));
+    profiles.push(classifyCodexProfile(id, id, read, false));
+  }
+  return { defaultIsChatGPT, profiles };
+}
+
+function classifyCodexProfile(
+  id: string,
+  label: string,
+  read: CodexProfileTomlRead,
+  isDefault: boolean,
+): UsageProfileSnapshot {
+  if (!read.ok) {
+    // A missing config.toml is the default ChatGPT account; only an existing
+    // but unreadable config fails closed as API/unknown.
+    if (read.missing && isDefault) {
+      return {
+        id,
+        label,
+        scope: "chatgpt",
+        status: "ready",
+        message: CODEX_CHATGPT_DEFAULT_MESSAGE,
+        providerName: null,
+      };
+    }
+    return {
+      id,
+      label,
+      scope: "api",
+      status: "unsupported",
+      message: CODEX_PROFILE_UNREADABLE_MESSAGE,
+      providerName: null,
+    };
+  }
+  const provider = codexModelProvider(read.config);
+  if (provider === null) {
+    return {
+      id,
+      label,
+      scope: "chatgpt",
+      status: "ready",
+      message: isDefault ? CODEX_CHATGPT_DEFAULT_MESSAGE : CODEX_CHATGPT_SHARED_MESSAGE,
+      providerName: null,
+    };
+  }
+  return {
+    id,
+    label,
+    scope: "api",
+    status: "unsupported",
+    message: isDefault ? CODEX_API_DEFAULT_MESSAGE : CODEX_API_PROFILE_MESSAGE,
+    providerName: codexProviderName(read.config, provider),
+  };
+}
+
+type CodexProfileTomlRead =
+  | { ok: true; config: Record<string, unknown> }
+  | { ok: false; missing: boolean };
+
+async function readCodexProfileToml(filePath: string): Promise<CodexProfileTomlRead> {
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch {
+    return { ok: false, missing: true };
+  }
+  try {
+    const parsed = parse(raw) as unknown;
+    return { ok: true, config: isRecord(parsed) ? parsed : {} };
+  } catch {
+    return { ok: false, missing: false };
+  }
+}
+
+function codexModelProvider(config: Record<string, unknown>): string | null {
+  const value = config.model_provider;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function codexProviderName(config: Record<string, unknown>, providerId: string): string | null {
+  const providers = isRecord(config.model_providers) ? config.model_providers : null;
+  const provider = providers ? providers[providerId] : null;
+  const name = isRecord(provider) ? provider.name : null;
+  return typeof name === "string" && name.trim() ? name.trim() : null;
 }
 
 export function normalizeClaudeUsage(value: unknown, fetchedAt: string): UsageProviderSnapshot {

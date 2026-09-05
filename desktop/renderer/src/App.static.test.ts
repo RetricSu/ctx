@@ -165,11 +165,18 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.match(usagePanelSource, /aria-pressed=\{props\.experimentalEnabled\}/);
   assert.match(usagePanelSource, /partitionUsageProviders/);
   assert.match(usagePanelSource, /schema-changed/);
+  assert.match(usagePanelSource, /Codex profiles/);
+  assert.match(usagePanelSource, /profile\.message/);
+  assert.match(usagePanelSource, /ChatGPT account/);
+  assert.match(usagePanelSource, /API key/);
+  assert.doesNotMatch(usagePanelSource, /api_key/);
   assert.doesNotMatch(usagePanelSource, /usage-provider-mark/);
   assert.doesNotMatch(usagePanelSource, /Read-only compatibility source/);
   assert.match(appStyles, /\.usage-provider \{/);
   assert.match(appStyles, /\.usage-experimental-toggle \{/);
   assert.match(appStyles, /\.usage-progress \{/);
+  assert.match(appStyles, /\.usage-profiles \{/);
+  assert.match(appStyles, /\.usage-profile-message \{/);
   assert.match(appStyles, /\.usage-provider-list \{[^}]*max-height: none;[^}]*overflow: visible;/);
   assert.doesNotMatch(appStyles, /\.usage-provider-mark/);
 });

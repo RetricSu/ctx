@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactElement } from "react";
 import { ChevronLeft, RefreshCw } from "lucide-react";
-import type { UsageProviderId, UsageProviderSnapshot, UsageSnapshot, UsageWindow } from "../../../shared/ipc.js";
+import type { UsageProfileSnapshot, UsageProviderId, UsageProviderSnapshot, UsageSnapshot, UsageWindow } from "../../../shared/ipc.js";
 
 interface UsagePanelProps {
   snapshot: UsageSnapshot | null;
@@ -136,6 +136,10 @@ function UsageProviderRow(props: {
         </div>
       ) : null}
 
+      {provider.profiles && provider.profiles.length > 0 ? (
+        <UsageProfileList profiles={provider.profiles} />
+      ) : null}
+
       {!found && provider.status !== "no-credentials" ? (
         <p className="usage-provider-message">{usageProviderMessage(provider)}</p>
       ) : null}
@@ -152,6 +156,37 @@ function usageProviderMessage(provider: UsageProviderSnapshot): string {
     return "Grok login tokens expire after about 7 days. Sign in with Grok CLI to refresh automatically, or paste a fresh token.";
   }
   return provider.message;
+}
+
+function UsageProfileList(props: { profiles: UsageProfileSnapshot[] }): ReactElement {
+  return (
+    <div className="usage-profiles">
+      <div className="usage-profiles-heading">
+        <span>Codex profiles</span>
+      </div>
+      {props.profiles.map((profile) => (
+        <div
+          className={"usage-profile" + (profile.status !== "ready" ? " is-unavailable" : "")}
+          data-profile={profile.id || "default"}
+          key={profile.id || "default"}
+        >
+          <header className="usage-profile-header">
+            <span className="usage-profile-copy">
+              <strong>{profile.label || "Default"}</strong>
+              <small>{profile.scope === "chatgpt" ? "ChatGPT account" : "API key"}</small>
+            </span>
+            {profile.status !== "ready" ? (
+              <span className={"usage-provider-status" + (profile.status === "schema-changed" || profile.status === "auth-expired" ? " is-attention" : "")}>
+                {statusLabel(profile.status)}
+              </span>
+            ) : null}
+          </header>
+          <p className="usage-profile-message">{profile.message}</p>
+          {profile.providerName ? <small className="usage-profile-provider">Provider · {profile.providerName}</small> : null}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function UsageWindowRow(props: { window: UsageWindow }): ReactElement {

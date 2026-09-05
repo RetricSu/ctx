@@ -1008,10 +1008,37 @@ const usageSnapshot: UsageSnapshot = {
     makeUsageProvider({
       id: "codex",
       label: "Codex",
-      plan: "experimental",
-      status: "network-error",
-      message: "Could not refresh this provider.",
-      experimental: true,
+      plan: "plus",
+      windows: [
+        makeUsageWindow("codex-5h", "5-hour window", 24, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") }),
+        makeUsageWindow("codex-week", "Weekly window", 41, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") }),
+      ],
+      profiles: [
+        {
+          id: "",
+          label: "Default",
+          scope: "chatgpt",
+          status: "ready",
+          message: "ChatGPT account limits are shown above.",
+          providerName: null,
+        },
+        {
+          id: "work",
+          label: "work",
+          scope: "chatgpt",
+          status: "ready",
+          message: "Shares the default ChatGPT account limits.",
+          providerName: null,
+        },
+        {
+          id: "relay",
+          label: "relay",
+          scope: "api",
+          status: "unsupported",
+          message: "No remaining-quota API for API-key models; per-profile limits are unavailable.",
+          providerName: "Token API",
+        },
+      ],
     }),
     makeUsageProvider({
       id: "claude",
@@ -1019,6 +1046,39 @@ const usageSnapshot: UsageSnapshot = {
       windows: [
         makeUsageWindow("claude-5h", "5-hour window", 12, { resetsAt: Date.parse("2026-09-02T13:30:00.000Z") }),
         makeUsageWindow("claude-week", "Weekly window", 34, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") }),
+      ],
+    }),
+  ],
+};
+
+const usageSnapshotApiDefault: UsageSnapshot = {
+  fetchedAt: "2026-09-02T09:30:00.000Z",
+  providers: [
+    makeUsageProvider({
+      id: "codex",
+      label: "Codex",
+      status: "unsupported",
+      message: "Default Codex profile uses an API provider; no remaining-quota API is available.",
+      source: null,
+      confidence: "unavailable",
+      fetchedAt: null,
+      profiles: [
+        {
+          id: "",
+          label: "Default",
+          scope: "api",
+          status: "unsupported",
+          message: "Default Codex profile uses an API provider; no remaining-quota API is available.",
+          providerName: "OpenAI",
+        },
+        {
+          id: "relay",
+          label: "relay",
+          scope: "api",
+          status: "unsupported",
+          message: "No remaining-quota API for API-key models; per-profile limits are unavailable.",
+          providerName: "Token API",
+        },
       ],
     }),
   ],
@@ -1110,6 +1170,13 @@ const catalog: FixtureSection[] = [
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
       { id: "usage", title: "Usage pane", note: "scrollable provider list", frame: "sidebar", render: () => <AgentDockFixture usage={usageSnapshot} openUsage /> },
+      {
+        id: "usage-api-default",
+        title: "Usage · API default",
+        note: "Codex default is API; no ChatGPT windows",
+        frame: "sidebar",
+        render: () => <AgentDockFixture usage={usageSnapshotApiDefault} openUsage />,
+      },
       {
         id: "handoff-badges",
         title: "Handoff badges",

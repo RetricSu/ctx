@@ -104,6 +104,27 @@ Codex 是例外：app-server 账户方法是公开协议能力，而且 Codex CL
 3. **私有端点边界**：Grok / Kimi 订阅配额这类逆向接口，接受在 experimental 标签下接入吗？（调研文档的建议是可以，但必须显式 opt-in + 可降级为 schema-changed。）
 4. **配置的 key 的用途边界**：本轮只服务 Usage 面板？还是将来也想喂给 runtime（dsh / opencode 的 provider key）？建议本轮只做 Usage，避免一次扩大认证面。
 
+## 附录：Codex profile 支持矩阵（已实现，2026-09）
+
+Usage 面板的 Codex 卡片按 `$CODEX_HOME` 里的 profile 配置分类，只展示**当前 ChatGPT 账号窗口**，不做 per-profile 额度拉取：
+
+| 配置（config.toml / `<name>.config.toml`） | 分类 scope | 状态 | 文案 / 行为 |
+| --- | --- | --- | --- |
+| `config.toml` 不存在或 `model_provider` 为空 | chatgpt | ready | 走既有 app-server 路径（`account/rateLimits/read`），展示 ChatGPT 账号窗口 |
+| 命名 profile 无 `model_provider` | chatgpt | ready | 提示“Shares the default ChatGPT account limits.”，**不二次拉取**、不额外起 app-server |
+| 任何 profile 设了 `model_provider`（API/自定义） | api | unsupported | “No remaining-quota API for API-key models; per-profile limits are unavailable.” |
+| `config.toml` 本身设了 `model_provider` | api（默认） | unsupported | 整卡不显示 ChatGPT 窗口（该默认 profile 的额度不是 ChatGPT 账号） |
+| 单个 profile 配置无法解析 | api | unsupported | “Profile config could not be read…”（fail-closed，不冒充 ChatGPT 分享） |
+
+实现要点（[usage-service.ts](../desktop/main/usage-service.ts)）：
+
+- 新增 `UsageProfileSnapshot[]`（id / label / scope / status / message / providerName），挂在 Codex provider 快照上；`classifyCodexProfiles()` 只从 TOML 提取 `model_provider` 与 `model_providers.<id>.name`。
+- **绝不读取 `api_key` / `env_key` / token**，也不把 `base_url` 等其余字段带进 IPC / 工具输出 / 日志；快照序列化后不含任何凭据。
+- **不做新 HTTP、不起新进程**：不调 OpenAI org billing、不做 wham-per-profile、不接非官方 billing adapter；默认/ChatGPT 仍走既有 app-server，API profile 直接返回不可用。
+- UI（UsagePanel）对命名 profile 显示分类（ChatGPT account / API key）+ 不可用文案；`inspect_usage` 工具输出同样带 `profiles` 行。
+
+边界与后续：如果未来 OpenAI 提供 per-profile 余额/额度的官方接口（非 org billing、非逆向），可把 api 分类从 unsupported 升级为真实读取，前提是仍遵守上面的密钥与端点约束。
+
 ## 参考资料
 
 - [agent-runtime-usage-research.md](agent-runtime-usage-research.md) — 三类数据边界、安全清单、CodexBar/ManaBar 的 provider 策略模式。

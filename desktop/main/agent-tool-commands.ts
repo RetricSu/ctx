@@ -17,6 +17,7 @@ import {
   type UpdateAgentInput,
   type UsageBalance,
   type UsageConsumption,
+  type UsageProfileSnapshot,
   type UsageProviderId,
   type UsageProviderSnapshot,
   type UsageSnapshot,
@@ -1084,6 +1085,8 @@ function formatUsageProviderLine(provider: UsageProviderSnapshot): string {
   if (provider.status !== "ready") {
     const message = compactText(provider.message, USAGE_TOOL_MESSAGE_MAX);
     if (message) parts.push(message);
+    const profiles = compactUsageProfiles(provider.profiles);
+    if (profiles) parts.push(profiles);
     if (provider.experimental) parts.push("experimental");
     return parts.join("  ");
   }
@@ -1094,6 +1097,8 @@ function formatUsageProviderLine(provider: UsageProviderSnapshot): string {
   if (balance) parts.push(balance);
   const consumption = compactUsageConsumption(provider.consumption);
   if (consumption) parts.push(consumption);
+  const profiles = compactUsageProfiles(provider.profiles);
+  if (profiles) parts.push(profiles);
   if (provider.experimental) parts.push("experimental");
   return parts.join("  ");
 }
@@ -1102,6 +1107,18 @@ function compactUsageWindow(window: UsageWindow): string | null {
   if (window.usedPercent === null) return null;
   const label = window.label.replace(/\s+window$/i, "").replace(/\s+/g, " ").trim() || window.id;
   return `${label}=${Math.round(window.usedPercent)}%`;
+}
+
+function compactUsageProfiles(profiles: UsageProfileSnapshot[] | undefined): string | null {
+  if (!profiles || profiles.length === 0) return null;
+  const entries = profiles.map((profile) => {
+    const label = profile.label || "Default";
+    const scope = profile.scope === "chatgpt" ? "chatgpt" : "api";
+    const suffix = profile.status === "ready" ? "" : `:${profile.status}`;
+    const provider = profile.providerName ? `(${compactText(profile.providerName, 24)})` : "";
+    return `${label}=${scope}${suffix}${provider}`;
+  });
+  return `profiles ${entries.join("  ")}`;
 }
 
 function compactUsageBalance(balance: UsageBalance | null): string | null {

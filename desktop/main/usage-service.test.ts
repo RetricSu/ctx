@@ -1,9 +1,238 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { normalizeClaudeUsage, normalizeCodexUsage, normalizeGrokUsage, normalizeKimiUsage, normalizeOpenCodeGoUsage, UsageService } from "./usage-service.js";
+import { classifyCodexProfiles, normalizeClaudeUsage, normalizeCodexUsage, normalizeGrokUsage, normalizeKimiUsage, normalizeOpenCodeGoUsage, UsageService } from "./usage-service.js";
+
+test("classifies Codex profiles: missing model_provider shares the ChatGPT account", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-share-"));
+  const codexHome = path.join(root, ".codex");
+  await mkdir(codexHome, { recursive: true });
+  await writeFile(path.join(codexHome, "work.config.toml"), 'model = "gpt-5.5"\n');
+
+  const classification = await classifyCodexProfiles(codexHome);
+
+  assert.equal(classification.defaultIsChatGPT, true);
+  assert.deepEqual(classification.profiles, [
+    {
+      id: "",
+      label: "Default",
+      scope: "chatgpt",
+      status: "ready",
+      message: "ChatGPT account limits are shown above.",
+      providerName: null,
+    },
+    {
+      id: "work",
+      label: "work",
+      scope: "chatgpt",
+      status: "ready",
+      message: "Shares the default ChatGPT account limits.",
+      providerName: null,
+    },
+  ]);
+});
+
+test("classifies a model_provider profile as API unsupported without leaking secrets", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-api-"));
+  const codexHome = path.join(root, ".codex");
+  await mkdir(codexHome, { recursive: true });
+  await writeFile(path.join(codexHome, "relay.config.toml"), [
+    'model = "gpt-5.5"',
+    'model_provider = "tokenapi"',
+    "[model_providers.tokenapi]",
+    'name = "Token API"',
+    'base_url = "https://api.example.invalid/v1"',
+    'api_key = "sk-live-secret-value"',
+    'env_key = "OPENAI_API_KEY"',
+  ].join("\n"));
+
+  const classification = await classifyCodexProfiles(codexHome);
+  const relay = classification.profiles.find((profile) => profile.id === "relay");
+
+  assert.equal(classification.defaultIsChatGPT, true);
+  assert.equal(relay?.scope, "api");
+  assert.equal(relay?.status, "unsupported");
+  assert.equal(relay?.providerName, "Token API");
+  assert.match(relay?.message ?? "", /no remaining-quota API/i);
+  const serialized = JSON.stringify(classification);
+  assert.doesNotMatch(serialized, /sk-live-secret-value/);
+  assert.doesNotMatch(serialized, /api\.example\.invalid/);
+  assert.doesNotMatch(serialized, /OPENAI_API_KEY/);
+  assert.doesNotMatch(serialized, /api_key/);
+});
+
+test("treats a default config.toml with model_provider as API, not ChatGPT", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-default-api-"));
+  const codexHome = path.join(root, ".codex");
+  await mkdir(codexHome, { recursive: true });
+  await writeFile(path.join(codexHome, "config.toml"), [
+    'model_provider = "openai"',
+    "[model_providers.openai]",
+    'name = "OpenAI"',
+    'api_key = "sk-default-secret"',
+  ].join("\n"));
+
+  const classification = await classifyCodexProfiles(codexHome);
+  const profile = classification.profiles[0];
+
+  assert.equal(classification.defaultIsChatGPT, false);
+  assert.equal(profile?.scope, "api");
+  assert.equal(profile?.status, "unsupported");
+  assert.match(profile?.message ?? "", /no remaining-quota API/i);
+  assert.equal(profile?.providerName, "OpenAI");
+  assert.doesNotMatch(JSON.stringify(classification), /sk-default-secret/);
+});
+
+test("treats an unreadable profile config as unsupported", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-broken-"));
+  const codexHome = path.join(root, ".codex");
+  await mkdir(codexHome, { recursive: true });
+  await writeFile(path.join(codexHome, "broken.config.toml"), "model_provider = [unclosed\n");
+
+  const classification = await classifyCodexProfiles(codexHome);
+  const broken = classification.profiles.find((profile) => profile.id === "broken");
+
+  assert.equal(broken?.status, "unsupported");
+  assert.match(broken?.message ?? "", /could not be read/i);
+});
+
+test("reads Codex ChatGPT windows through one app-server and never per profile", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-read-"));
+  const codexHome = path.join(root, ".codex");
+  await mkdir(codexHome, { recursive: true });
+  await writeFile(path.join(codexHome, "work.config.toml"), 'model = "gpt-5.5"\n');
+  await writeFile(path.join(codexHome, "relay.config.toml"), [
+    'model_provider = "tokenapi"',
+    "[model_providers.tokenapi]",
+    'name = "Token API"',
+    'api_key = "sk-relay-secret"',
+  ].join("\n"));
+  const binaryPath = path.join(root, "fake-codex");
+  const spawnLog = path.join(root, "spawns.log");
+  await writeFile(binaryPath, fakeCodexAppServerBinary(spawnLog));
+  await chmod(binaryPath, 0o755);
+  let fetchCalls = 0;
+  const service = new UsageService({
+    homeDir: root,
+    codexHome,
+    codexBinaryPath: binaryPath,
+    deepSeekApiKey: "",
+    kimiApiKey: "",
+    grokApiKey: "",
+    openCodeApiKey: "",
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      throw new Error("unexpected usage request");
+    },
+  });
+
+  const snapshot = await service.read();
+  const codex = snapshot.providers.find((provider) => provider.id === "codex");
+
+  assert.equal(codex?.status, "ready");
+  assert.equal(codex?.windows[0]?.usedPercent, 24);
+  assert.equal(fetchCalls, 0);
+  const spawns = (await readFile(spawnLog, "utf8")).trim().split("\n").filter(Boolean);
+  assert.equal(spawns.length, 1);
+  assert.deepEqual(codex?.profiles?.map((profile) => ({
+    id: profile.id,
+    scope: profile.scope,
+    status: profile.status,
+  })), [
+    { id: "", scope: "chatgpt", status: "ready" },
+    { id: "relay", scope: "api", status: "unsupported" },
+    { id: "work", scope: "chatgpt", status: "ready" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(snapshot), /sk-relay-secret/);
+});
+
+test("skips ChatGPT windows and app-server when the default config uses an API provider", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-default-api-read-"));
+  const codexHome = path.join(root, ".codex");
+  await mkdir(codexHome, { recursive: true });
+  await writeFile(path.join(codexHome, "config.toml"), [
+    'model_provider = "openai"',
+    "[model_providers.openai]",
+    'name = "OpenAI"',
+    'api_key = "sk-default-secret"',
+  ].join("\n"));
+  const binaryPath = path.join(root, "fake-codex");
+  const spawnLog = path.join(root, "spawns.log");
+  await writeFile(binaryPath, fakeCodexAppServerBinary(spawnLog));
+  await chmod(binaryPath, 0o755);
+  let fetchCalls = 0;
+  const service = new UsageService({
+    homeDir: root,
+    codexHome,
+    codexBinaryPath: binaryPath,
+    deepSeekApiKey: "",
+    kimiApiKey: "",
+    grokApiKey: "",
+    openCodeApiKey: "",
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      throw new Error("unexpected usage request");
+    },
+  });
+
+  const snapshot = await service.read();
+  const codex = snapshot.providers.find((provider) => provider.id === "codex");
+
+  assert.equal(codex?.status, "unsupported");
+  assert.match(codex?.message ?? "", /no remaining-quota API/i);
+  assert.equal(codex?.windows.length, 0);
+  assert.equal(fetchCalls, 0);
+  assert.equal(existsSync(spawnLog), false);
+  assert.doesNotMatch(JSON.stringify(snapshot), /sk-default-secret/);
+});
+
+test("keeps profile classification when the ChatGPT app-server is unavailable", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-offline-"));
+  const codexHome = path.join(root, ".codex");
+  await mkdir(codexHome, { recursive: true });
+  await writeFile(path.join(codexHome, "relay.config.toml"), 'model_provider = "tokenapi"\n');
+  const service = new UsageService({
+    homeDir: root,
+    codexHome,
+    codexBinaryPath: path.join(root, "missing-codex"),
+    deepSeekApiKey: "",
+    kimiApiKey: "",
+    grokApiKey: "",
+    openCodeApiKey: "",
+    fetchImpl: async () => {
+      throw new Error("unexpected usage request");
+    },
+  });
+
+  const snapshot = await service.read();
+  const codex = snapshot.providers.find((provider) => provider.id === "codex");
+
+  assert.equal(codex?.status, "unsupported");
+  assert.deepEqual(codex?.profiles?.map((profile) => ({ scope: profile.scope, status: profile.status })), [
+    { scope: "chatgpt", status: "ready" },
+    { scope: "api", status: "unsupported" },
+  ]);
+});
+
+function fakeCodexAppServerBinary(spawnLog: string): string {
+  return `#!/usr/bin/env node
+const fs = require("node:fs");
+const readline = require("node:readline");
+fs.appendFileSync(${JSON.stringify(spawnLog)}, "spawn\\n");
+const reply = (id, result) => process.stdout.write(JSON.stringify({ id, result }) + "\\n");
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.method === "initialize") return reply(message.id, { capabilities: {} });
+  if (message.method === "account/rateLimits/read") {
+    return reply(message.id, { rateLimits: { primary: { usedPercent: 24, windowDurationMins: 300, resetsAt: 1_800_000_000 } } });
+  }
+  if (message.id !== undefined) reply(message.id, {});
+});
+`;
+}
 
 test("does not read experimental credentials or call private sources by default", async () => {
   let fetchCalls = 0;
