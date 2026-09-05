@@ -1501,7 +1501,7 @@ const catalog: FixtureSection[] = [
                   completedAt: "2026-09-04T09:06:52.000Z",
                   timedOut: false,
                   ran: true,
-                }, ["Check command exited 1."])} />
+                })} />
               </ThreadMessage>
               <FollowupDelivered />
             </div>
@@ -1529,7 +1529,7 @@ const catalog: FixtureSection[] = [
                   ran: true,
                   logBytes: 80_000,
                   logLines: 1_961,
-                }, ["Check command exited 1."])} />
+                })} />
               </ThreadMessage>
               <FollowupDelivered />
             </div>

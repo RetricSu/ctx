@@ -36,14 +36,15 @@ test("isAcceptanceCheckIssue matches stored check blockers", () => {
   assert.equal(isAcceptanceCheckIssue(null), false);
 });
 
-test("deliveryCheckFeedback names the command and asks the agent to retry", () => {
-  const feedback = deliveryCheckFeedback(failedCheck, ["Check command exited 1."]);
+test("deliveryCheckFeedback reports exit code without the command", () => {
+  const feedback = deliveryCheckFeedback(failedCheck);
   assert.match(feedback, /The delivery acceptance check failed/);
-  assert.match(feedback, /\*\*Command:\*\* `pnpm test`/);
-  assert.match(feedback, /\*\*Result:\*\* exited with code 1/);
-  assert.match(feedback, /\*\*Blockers:\*\* Check command exited 1\./);
+  assert.match(feedback, /^exit 1$/m);
   assert.match(feedback, /boom/);
   assert.match(feedback, /ask me to retry the check/);
+  assert.doesNotMatch(feedback, /Command/);
+  assert.doesNotMatch(feedback, /pnpm test/);
+  assert.doesNotMatch(feedback, /Blockers/);
   assert.doesNotMatch(feedback, /read_check_log/);
 });
 
@@ -54,17 +55,18 @@ test("deliveryCheckFeedback sends a tail and points at read_check_log when outpu
     stderr: "",
     logBytes: 80_000,
     logLines: 2_001,
-  }, ["Check command exited 1."]);
+  });
   assert.match(feedback, /FAIL_AT_END/);
   assert.match(feedback, /read_check_log/);
-  assert.match(feedback, /2001 lines, 80000 bytes/);
-  assert.ok(feedback.length < CHECK_FEEDBACK_LOG_CHARS + 1_200);
+  assert.match(feedback, /2001 lines/);
+  assert.doesNotMatch(feedback, /80000 bytes/);
+  assert.ok(feedback.length < CHECK_FEEDBACK_LOG_CHARS + 400);
 });
 
 test("deliveryCheckFeedback names a user-stopped check", () => {
-  const feedback = deliveryCheckFeedback({ ...failedCheck, stopped: true }, ["Check command was stopped."]);
-  assert.match(feedback, /was stopped by the user/);
-  assert.match(feedback, /Check command was stopped/);
+  const feedback = deliveryCheckFeedback({ ...failedCheck, stopped: true });
+  assert.match(feedback, /^stopped$/m);
+  assert.doesNotMatch(feedback, /Check command was stopped/);
 });
 
 test("acceptanceFailureNotice names the task and strips the delivery prefix", () => {
@@ -82,7 +84,8 @@ test("acceptanceFailureNotice names the task and strips the delivery prefix", ()
   assert.equal(notice.taskTitle, "Fix the sidebar");
   assert.equal(notice.headline, "Acceptance check failed");
   assert.equal(notice.detail, "Check command exited 1.");
-  assert.match(notice.feedback, /\*\*Command:\*\* `pnpm test`/);
+  assert.match(notice.feedback, /^exit 1$/m);
+  assert.doesNotMatch(notice.feedback, /pnpm test/);
 });
 
 test("acceptanceFailureNotice keeps non-check blockers as delivery failures", () => {

@@ -18,40 +18,29 @@ export function isAcceptanceCheckIssue(issue: string | null | undefined): boolea
   return Boolean(issue && /Check command (exited|timed out|was stopped)/i.test(issue));
 }
 
-export function deliveryCheckFeedback(check: CheckResult, blockers: string[]): string {
+export function deliveryCheckFeedback(check: CheckResult): string {
   const status = check.stopped
-    ? "was stopped by the user"
+    ? "stopped"
     : check.timedOut
       ? `timed out after ${Math.round(check.durationMs / 1_000)}s`
-      : `exited with code ${check.exitCode}`;
+      : `exit ${check.exitCode}`;
   const combined = [check.stdout, check.stderr].filter(Boolean).join("\n").trim() || "(no output)";
   const { text, truncated } = truncateTail(combined, CHECK_FEEDBACK_LOG_CHARS);
   const originalChars = check.logBytes ?? combined.length;
   const clipped = truncated || originalChars > text.length;
-  const summary = [
+  const lines = [
     "## Delivery acceptance check failed",
     "",
     "The delivery acceptance check failed. Please inspect the task worktree, fix the issue, commit the changes, and ask me to retry the check.",
     "",
-    `- **Command:** \`${check.command}\``,
-    `- **Result:** ${status}`,
-    blockers.length > 0 ? `- **Blockers:** ${blockers.join(" ")}` : "",
-  ].filter(Boolean);
-  const outputHeader = clipped
-    ? [
-      "",
-      "### Check output (tail)",
-      "",
-      `Only the last ${text.length} characters are shown. The full log has ${check.logLines != null ? `${check.logLines} lines, ` : ""}${originalChars} bytes. Use \`read_check_log\` to read the original log by line number (1-based).`,
-    ]
-    : ["", "### Check output", ""];
-  return [
-    ...summary,
-    ...outputHeader,
-    "```text",
-    text,
-    "```",
-  ].join("\n");
+    status,
+  ];
+  if (clipped) {
+    const size = check.logLines != null ? `${check.logLines} lines` : `${originalChars} bytes`;
+    lines.push(`${size} · \`read_check_log\``);
+  }
+  lines.push("", "```text", text, "```");
+  return lines.join("\n");
 }
 
 export function acceptanceFailureNotice(input: {
@@ -67,7 +56,7 @@ export function acceptanceFailureNotice(input: {
     headline: checkFailed ? "Acceptance check failed" : "Delivery wasn't accepted",
     detail: input.errorText.replace(/^Delivery cannot be accepted:\s*/i, ""),
     feedback: checkFailed && input.review
-      ? deliveryCheckFeedback(input.review.check, input.review.acceptBlockers)
+      ? deliveryCheckFeedback(input.review.check)
       : [
         "## Delivery could not be accepted",
         "",
