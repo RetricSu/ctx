@@ -1190,6 +1190,25 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "dense",
+        title: "Dense completed",
+        note: "k-line pack of mixed hour-scale durations",
+        width: 720,
+        render: () => (
+          <FloorPanel
+            tasks={Array.from({ length: 80 }, (_, index) => makeFloorTask(
+              `done-${index}`,
+              index % 19 === 0 ? "abandoned" : "accepted",
+              `Finished ${index + 1}`,
+            ))}
+            runs={Array.from({ length: 80 }, (_, index) => makeFloorRun(
+              `done-${index}`,
+              ([2, 5, 9, 14, 22, 31, 45, 60, 78, 95, 120, 150, 180, 240, 320, 400][index % 16] ?? 2) * 60_000,
+            ))}
+          />
+        ),
+      },
+      {
         id: "dispatch",
         title: "Dispatch",
         note: "new-task composer at the bottom",

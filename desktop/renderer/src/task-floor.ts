@@ -6,9 +6,9 @@ import {
   type TaskStatus,
 } from "../../shared/ipc.js";
 
-export const FLOOR_BRICK_MIN_WIDTH_PX = 24;
-export const FLOOR_BRICK_PX_PER_MINUTE = 4;
-export const FLOOR_BRICK_MAX_WIDTH_PX = 192;
+export const FLOOR_BRICK_MIN_WIDTH_PX = 6;
+export const FLOOR_BRICK_PX_PER_MINUTE = 1;
+export const FLOOR_BRICK_MAX_WIDTH_PX = 420;
 
 export type FloorBrickTone = "success" | "warning" | "muted" | "border";
 
