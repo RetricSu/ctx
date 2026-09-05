@@ -1325,7 +1325,7 @@ test("project acceptance check opens in a standalone modal and is surfaced in th
   assert.match(acceptanceCheckSource, /aria-modal="true"/);
   assert.match(acceptanceCheckSource, /event\.key === "Escape"/);
   assert.match(acceptanceCheckSource, /Leave the command empty to disable/);
-  assert.match(appStyles, /\.accept-check-modal-backdrop \{[^}]*position: fixed;[^}]*z-index: 120;[^}]*inset: 0;/);
+  assert.match(appStyles, /\.accept-check-modal-backdrop \{[^}]*position: fixed;[^}]*z-index: var\(--z-modal\);[^}]*inset: 0;/);
   assert.match(appStyles, /\.accept-check-modal \{[^}]*width: min\(500px, calc\(100vw - 48px\)\);[^}]*max-height: min\(640px, calc\(100vh - 48px\)\);/);
   assert.match(appStyles, /\.accept-check-modal-form \{[^}]*gap: 18px;[^}]*padding: 21px 22px 22px;/);
   assert.match(appSource, /api\.updateProjectAcceptCheck\(\{ repoId, acceptCheck, acceptCheckTimeoutMs \}\)/);

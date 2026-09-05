@@ -41,6 +41,7 @@ field or press `/`.
 - Typing in the filter shows matching states immediately — component name,
   file (`WorkflowRail.tsx`), or state (`failed`).
 
+Design-language specimens live at `#design-language/tokens` and `#design-language/parts`.
 Agents should open the hash for the component they touched, not the index.
 Each fixture node has `data-fixture="section/id"` (for example
 `data-fixture="delivery/check-failed"`). The catalog is also on

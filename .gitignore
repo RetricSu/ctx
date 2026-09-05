@@ -5,3 +5,4 @@ out/
 release/
 .ctx/cache/
 *.log
+desktop/renderer/.fixture-shots/
