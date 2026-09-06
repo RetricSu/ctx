@@ -137,7 +137,7 @@ function UsageProviderRow(props: {
       ) : null}
 
       {provider.profiles && provider.profiles.length > 0 ? (
-        <UsageProfileList profiles={provider.profiles} />
+        <UsageProfileStrip profiles={provider.profiles} />
       ) : null}
 
       {!found && provider.status !== "no-credentials" ? (
@@ -158,33 +158,21 @@ function usageProviderMessage(provider: UsageProviderSnapshot): string {
   return provider.message;
 }
 
-function UsageProfileList(props: { profiles: UsageProfileSnapshot[] }): ReactElement {
+function UsageProfileStrip(props: { profiles: UsageProfileSnapshot[] }): ReactElement | null {
+  // Only named API-key profiles need a row. A ready ChatGPT account is already
+  // implied by the bars above, and a failed ChatGPT account is carried by the
+  // card's own status (all ChatGPT profiles share the parent status), so both
+  // would be noise. The default profile is covered by the card's message when
+  // no ChatGPT windows are present.
+  const notable = props.profiles.filter((profile) => profile.id !== "" && profile.scope === "api");
+  if (notable.length === 0) return null;
+
+  const labels = notable.map((profile) => profile.label).join(", ");
   return (
-    <div className="usage-profiles">
-      <div className="usage-profiles-heading">
-        <span>Codex profiles</span>
-      </div>
-      {props.profiles.map((profile) => (
-        <div
-          className={"usage-profile" + (profile.status !== "ready" ? " is-unavailable" : "")}
-          data-profile={profile.id || "default"}
-          key={profile.id || "default"}
-        >
-          <header className="usage-profile-header">
-            <span className="usage-profile-copy">
-              <strong>{profile.label || "Default"}</strong>
-              <small>{profile.scope === "chatgpt" ? "ChatGPT account" : "API key"}</small>
-            </span>
-            {profile.status !== "ready" ? (
-              <span className={"usage-provider-status" + (profile.status === "schema-changed" || profile.status === "auth-expired" ? " is-attention" : "")}>
-                {statusLabel(profile.status)}
-              </span>
-            ) : null}
-          </header>
-          <p className="usage-profile-message">{profile.message}</p>
-          {profile.providerName ? <small className="usage-profile-provider">Provider · {profile.providerName}</small> : null}
-        </div>
-      ))}
+    <div className="usage-profile-strip" aria-label="Codex profiles">
+      <span className="status-dot is-idle" aria-hidden="true" />
+      <span className="usage-profile-strip-label">{labels}</span>
+      <span className="usage-profile-strip-reason">API key · limits unavailable</span>
     </div>
   );
 }

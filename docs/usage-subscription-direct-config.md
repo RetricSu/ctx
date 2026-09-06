@@ -123,7 +123,7 @@ Usage 面板的 Codex 卡片按 `$CODEX_HOME` 里的 profile 配置分类，只�
 - 新增 `UsageProfileSnapshot[]`（id / label / scope / status / message / providerName），挂在 Codex provider 快照上；`classifyCodexProfiles()` 只从 TOML 提取 `model_provider` 与 `model_providers.<id>.name`。
 - **绝不读取 `api_key` / `env_key` / token**，也不把 `base_url` 等其余字段带进 IPC / 工具输出 / 日志；快照序列化后不含任何凭据。
 - **不做新 HTTP、不起新进程**：不调 OpenAI org billing、不做 wham-per-profile、不接非官方 billing adapter；默认/ChatGPT 仍走既有 app-server，API profile 直接返回不可用。
-- UI（UsagePanel）对命名 profile 显示分类（ChatGPT account / API key）+ 不可用文案；`inspect_usage` 工具输出同样带 `profiles` 行。
+- UI（UsagePanel）按「最小噪音」原则只渲染一条紧凑行：仅在存在命名的 API-key profile 时显示「`标签 · API key · limits unavailable`」；ChatGPT account（ready）由顶部窗口隐含、失败时由卡片状态承载，均不额外占行；`inspect_usage` 工具输出同样带 `profiles` 行。
 
 边界与后续：如果未来 OpenAI 提供 per-profile 余额/额度的官方接口（非 org billing、非逆向），可把 api 分类从 unsupported 升级为真实读取，前提是仍遵守上面的密钥与端点约束。
 
