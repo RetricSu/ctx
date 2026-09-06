@@ -65,7 +65,7 @@ export function ThreadMessage(props: {
       {role !== "user" ? (
         <div className={`message-avatar avatar-${props.icon ?? "ctx"}`}>
           {props.agent
-            ? <AgentAvatarMark agent={props.agent} glyphSize={15} />
+            ? <AgentAvatarMark agent={props.agent} glyphSize={18} />
             : props.icon === "success" ? <Check size={15} /> : props.icon === "warning" ? <TriangleAlert size={15} /> : <Bot size={15} />}
         </div>
       ) : null}
