@@ -1425,6 +1425,7 @@ const catalog: FixtureSection[] = [
     files: ["Sidebar.tsx"],
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
+      { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
       { id: "usage", title: "Usage pane", note: "scrollable provider list", frame: "sidebar", render: () => <AgentDockFixture usage={usageSnapshot} openUsage /> },

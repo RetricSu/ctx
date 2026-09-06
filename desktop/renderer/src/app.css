@@ -809,6 +809,25 @@ button.project-row {
   list-style: none;
 }
 
+.agent-dock > summary.has-mark {
+  grid-template-columns: auto minmax(0, 1fr) 16px;
+}
+
+.agent-dock > summary .agent-avatar-img,
+.agent-dock > summary .agent-avatar-tile {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 7px;
+  font-style: normal;
+}
+
+.agent-dock > summary .agent-avatar-img {
+  object-fit: cover;
+}
+
 .agent-dock > summary::-webkit-details-marker { display: none; }
 .agent-dock > summary:hover,
 .agent-dock[open] > summary { background: var(--surface-hover); }

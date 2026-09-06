@@ -18,6 +18,7 @@ import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { isAcceptanceCheckIssue } from "../delivery-check.js";
 import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
+import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 import { UsagePanel } from "./UsagePanel.js";
 
 interface SidebarProps {
@@ -154,6 +155,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
     ? activeAgents.find((agent) => agent.id === defaultSquad.leaderAgentId) ?? activeAgents[0] ?? null
     : activeAgents.find((agent) => agent.id === (defaultOwner?.id ?? props.defaultAgentId)) ?? activeAgents[0] ?? null;
   const defaultLabel = defaultSquad?.name ?? defaultAgent?.name ?? "Agent team";
+  const defaultMark: AgentMarkSource | null = defaultSquad ?? defaultAgent ?? null;
   const activeRuns = props.tasks.filter((task) => ["running", "needs_permission", "needs_input", "checking"].includes(task.status)).length;
   const waitingRuns = props.tasks.filter((task) => task.status === "delivery_review").length;
   const reminders = buildReminders(props);
@@ -358,7 +360,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
 
         <div className="sidebar-footer">
           <details className={`agent-dock runtime-${props.runtime.status}`} ref={agentDockRef}>
-            <summary>
+            <summary className={defaultMark ? "has-mark" : undefined}>
+              {defaultMark ? <AgentAvatarMark agent={defaultMark} glyphSize={16} /> : null}
               <span className="runtime-copy">
                 <strong>{defaultLabel}</strong>
                 <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>
