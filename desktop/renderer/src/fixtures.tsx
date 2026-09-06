@@ -44,10 +44,7 @@ import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
-import { DeskConversation } from "./components/DeskConversation.js";
-import { DeskPanel } from "./components/DeskPanel.js";
-import { DeskSessions } from "./components/DeskSessions.js";
-import { DeskStrip } from "./components/DeskStrip.js";
+import { DeskComposer } from "./components/DeskComposer.js";
 import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
 
@@ -169,13 +166,18 @@ function FloorDeskPanel(props: {
   sessions: Array<{
     id: string;
     status?: AgentRunStatus;
+    issue?: string | null;
     messages: Array<{ role: "user" | "assistant"; text: string }>
   }>;
   deskOpen?: boolean;
-  /** Preset the selected conversation; omitted defaults to the latest run. */
-  selectedRunId?: string;
+  /** Preset the selected conversation key; omitted defaults to the latest run. */
+  selectedKey?: string;
   /** Preset the new-conversation state: no run selected, next send starts fresh. */
   newConversation?: boolean;
+  /** Show the panel even when there is no history yet (loading/no-conversation states). */
+  forcePanel?: boolean;
+  /** Runs are still being fetched — show the loading line instead of empty copy. */
+  loading?: boolean;
 }): ReactElement {
   const deskTask = "desk:repo-fixture";
   let minute = 0;
@@ -208,79 +210,66 @@ function FloorDeskPanel(props: {
       taskId: deskTask,
       startedAt: new Date(start).toISOString(),
       completedAt: done ? new Date(end).toISOString() : null,
+      issue: session.issue ?? null,
     });
   });
   const deskRunning = deskRuns.some((run) => isAgentRunInProgress(run.status));
-  const hasContent = timeline.length > 0;
+  const hasContent = timeline.length > 0 || deskRunning;
   const exchange = latestDeskExchange(timeline, deskRuns);
   const deskSessions = groupDeskSessions(timeline, deskRuns);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(() => props.newConversation ? null : (props.selectedRunId ?? deskRuns.at(-1)?.id ?? null));
-  const selectedKey = selectedRunId ?? DESK_LOCAL_SESSION_KEY;
+  const [selectedKey, setSelectedKey] = useState<string>(() => props.selectedKey
+    ?? (props.newConversation ? DESK_LOCAL_SESSION_KEY : (deskRuns.at(-1)?.id ?? DESK_LOCAL_SESSION_KEY)));
   return (
     <div className="floor-dispatch">
       <div className="floor-workspace">
         <FloorPanel tasks={props.tasks} {...(props.runs ? { runs: props.runs } : {})} {...(props.live ? { live: props.live } : {})} />
       </div>
-      <ComposerPanel
-        placeholder={selectedRunId ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager"}
-        showContext={false}
+      <DeskComposer
+        hasContent={hasContent || props.forcePanel === true}
+        open={props.deskOpen ?? false}
+        onToggleOpen={noop}
+        loading={props.loading === true}
+        sessions={deskSessions}
+        selectedKey={selectedKey}
+        onSelectSession={(key) => setSelectedKey(key)}
+        onNewConversation={() => setSelectedKey(DESK_LOCAL_SESSION_KEY)}
+        timeline={timeline}
+        runs={deskRuns}
+        agent={manager}
+        agentName={manager.name}
+        agentColor={manager.color || null}
+        busyAction={null}
+        repliedPermissionIds={new Set()}
+        repliedQuestionIds={new Set()}
+        onPermission={noop}
+        onQuestion={noop}
+        onQuoteMessage={noop}
+        onOpenAgentDetails={noop}
+        exchange={exchange}
+        working={deskRunning}
+        value=""
+        placeholder={selectedKey === DESK_LOCAL_SESSION_KEY ? "Talk to the project Manager" : "Ask the Manager for a change or send a follow-up"}
         canStop={deskRunning}
-        {...(deskSessions.some((session) => session.key !== DESK_LOCAL_SESSION_KEY)
-          ? { onNewConversation: () => setSelectedRunId(null) }
-          : {})}
-        agents={[manager]}
-        owner={{ type: "agent", id: manager.id }}
-        agentDisabled
-        accessMode="auto"
-        accessDisabled
-        beforeComposer={hasContent ? (
-          <div className="desk-anchor">
-            {props.deskOpen ? (
-              <DeskPanel>
-                <div className="desk-card-head">
-                  <span className="desk-card-title">Manager</span>
-                  <button
-                    className="desk-card-close"
-                    type="button"
-                    aria-label="Hide Manager conversation"
-                    title="Hide Manager conversation"
-                    onClick={noop}
-                  >
-                    <X size={15} />
-                  </button>
-                </div>
-                <DeskSessions
-                  sessions={deskSessions}
-                  selectedKey={selectedKey}
-                  onSelect={(key) => { if (key !== DESK_LOCAL_SESSION_KEY) setSelectedRunId(key); }}
-                />
-                <DeskConversation
-                  timeline={timeline}
-                  runs={deskRuns}
-                  sessionKey={selectedKey}
-                  agent={manager}
-                  agentName={manager.name}
-                  agentColor={manager.color || null}
-                  busyAction={null}
-                  repliedPermissionIds={new Set()}
-                  repliedQuestionIds={new Set()}
-                  onPermission={noop}
-                  onQuestion={noop}
-                  onQuoteMessage={noop}
-                  onOpenAgentDetails={noop}
-                />
-              </DeskPanel>
-            ) : (
-              <DeskStrip
-                working={deskRunning}
-                failed={exchange?.failed ?? false}
-                text={exchange?.text ?? ""}
-                at={exchange?.at ?? ""}
-                onToggle={noop}
-              />
-            )}
-          </div>
-        ) : null}
+        voiceStatus="idle"
+        voiceElapsedSeconds={0}
+        imageAttachments={[]}
+        fileAttachments={[]}
+        queuedFollowups={[]}
+        onSteerQueuedFollowup={noop}
+        onDiscardQueuedFollowup={noop}
+        onEditQueuedFollowup={noop}
+        onChange={noop}
+        onAddFiles={noop}
+        onRemoveImageAttachment={noop}
+        onRemoveFileAttachment={noop}
+        onSubmit={noop}
+        onStop={noop}
+        runtimeInventory={null}
+        runtimeTarget={runtimeTarget}
+        modelCatalog={null}
+        onRuntimeTargetChange={noop}
+        onUseInheritedRuntime={noop}
+        onVoiceClick={noop}
       />
     </div>
   );
@@ -1672,7 +1661,7 @@ const catalog: FixtureSection[] = [
       {
         id: "desk-long",
         title: "Long desk history",
-        note: "open panel: session chips above the card; selecting one shows only that thread",
+        note: "open panel: session ledger above the thread; selecting one shows only that conversation",
         width: 720,
         render: () => (
           <FloorDeskPanel
@@ -1730,7 +1719,7 @@ const catalog: FixtureSection[] = [
       {
         id: "desk-open",
         title: "Manager desk open",
-        note: "the card sits on the composer with its own close control and session chips",
+        note: "panel and composer are one fused card: state up top, ledger, thread, then input",
         width: 720,
         render: () => (
           <FloorDeskPanel
@@ -1765,7 +1754,7 @@ const catalog: FixtureSection[] = [
         render: () => (
           <FloorDeskPanel
             deskOpen
-            selectedRunId="desk-run-1"
+            selectedKey="desk-run-1"
             tasks={[
               makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
               makeFloorTask("run-1", "running", "Wire the composer queue"),
@@ -1791,6 +1780,96 @@ const catalog: FixtureSection[] = [
                 ],
               },
             ]}
+          />
+        ),
+      },
+      {
+        id: "desk-stopped",
+        title: "Manager desk · stopped",
+        note: "a stopped run stays selected: sending continues the same conversation",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+            ]}
+            runs={[makeFloorRun("run-1", 19 * 60_000, "running")]}
+            live={[]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                status: "stopped",
+                messages: [
+                  { role: "user", text: "Why is the queue still growing?" },
+                  { role: "assistant", text: "Because the two running slices keep re-queuing themselves; I stopped to let you decide." },
+                ],
+              },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "desk-failed",
+        title: "Manager desk · failed",
+        note: "the run failed with an issue; a follow-up retries the same conversation",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+            ]}
+            runs={[makeFloorRun("run-1", 19 * 60_000, "running")]}
+            live={[]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                status: "failed",
+                issue: "Provider request failed: rate limited. Retry after a moment.",
+                messages: [
+                  { role: "user", text: "Add a retry button to the delivery check." },
+                  { role: "assistant", text: "The delivery check already has a retry path — but the provider is rate limiting me, so this turn could not finish." },
+                ],
+              },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "desk-empty",
+        title: "Manager desk · empty",
+        note: "no conversations yet: quiet empty state, the first message starts one",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            forcePanel
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+            ]}
+            runs={[makeFloorRun("run-1", 19 * 60_000, "running")]}
+            live={[]}
+            sessions={[]}
+          />
+        ),
+      },
+      {
+        id: "desk-loading",
+        title: "Manager desk · loading",
+        note: "runs are still being fetched: one loading line, never the empty copy",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            forcePanel
+            loading
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+            ]}
+            runs={[makeFloorRun("run-1", 19 * 60_000, "running")]}
+            live={[]}
+            sessions={[]}
           />
         ),
       },

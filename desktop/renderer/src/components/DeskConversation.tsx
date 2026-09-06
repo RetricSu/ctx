@@ -22,19 +22,25 @@ import {
   stripContinuityCandidates,
   type TaskTimelineItem,
 } from "../task-timeline.js";
-import { DESK_LOCAL_SESSION_KEY, groupDeskSessions } from "../desk-sessions.js";
+import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, type DeskSession } from "../desk-sessions.js";
 
 // The Manager desk keeps one pseudo-task per project; each run is one
 // conversation. The panel renders only the selected session's thread — past
-// sessions are listed as chips above, not stacked inside the thread.
+// sessions are listed above as rows, not stacked inside the thread. Messages
+// scroll; the current state is a pinned footer below them, so running,
+// stopped, failed, and completed conversations always read at a glance
+// instead of hiding below the fold of a busy thread.
 
 interface DeskConversationProps {
-  threadRef?: Ref<HTMLElement>;
+  /** Scroll container for the messages; the state footer stays pinned below it. */
+  threadRef?: Ref<HTMLDivElement> | undefined;
   timeline: TaskTimelineItem[];
   runs: AgentRun[];
   /** Run id of the session to render; DESK_LOCAL_SESSION_KEY for the optimistic tail. */
   sessionKey: string;
-  agent?: AgentDefinition | null;
+  /** Runs are still being fetched — show a loading line instead of a blank card. */
+  loading?: boolean;
+  agent?: AgentDefinition | null | undefined;
   agentName: string;
   agentColor: string | null;
   busyAction: string | null;
@@ -46,10 +52,34 @@ interface DeskConversationProps {
   onOpenAgentDetails(runId?: string | null): void;
 }
 
+/** One quiet end-of-thread state line: what this conversation is doing now. */
+function deskSessionStateNotice(session: DeskSession | null): { tone: "live" | "warning" | "muted"; label: string; detail: string } | null {
+  const run = session?.run ?? null;
+  if (!run) return null;
+  const status = run.status;
+  if (isAgentRunInProgress(status)) {
+    if (status === "needs_permission" || status === "needs_input") {
+      return { tone: "live", label: "Waiting", detail: "The Manager is waiting for your response." };
+    }
+    return { tone: "live", label: "Running", detail: "The Manager is working on this conversation." };
+  }
+  if (status === "idle") {
+    return { tone: "muted", label: "Idle", detail: "Waiting for your next message — it continues this conversation." };
+  }
+  if (status === "stopped") {
+    return { tone: "warning", label: "Stopped", detail: "You stopped the Manager. Your next message continues this conversation." };
+  }
+  if (status === "failed" || status === "stale" || status === "needs_attention") {
+    return { tone: "warning", label: "Failed", detail: run.issue ? friendlyErrorMessage(run.issue) : "This conversation could not finish. Send a follow-up to retry." };
+  }
+  return { tone: "muted", label: "Completed", detail: "This conversation is finished. Your next message continues it here." };
+}
+
 export function DeskConversation(props: DeskConversationProps): ReactElement {
   const sessions = useMemo(() => groupDeskSessions(props.timeline, props.runs), [props.timeline, props.runs]);
   const session = sessions.find((candidate) => candidate.key === props.sessionKey) ?? null;
   const items = session?.items ?? [];
+  const hasPastSessions = sessions.some((candidate) => candidate.key !== DESK_LOCAL_SESSION_KEY);
   const timings = buildMessageTimings(items, props.runs, {
     status: session?.run && isAgentRunInProgress(session.run.status) ? "running" : "ready_to_run",
     updatedAt: session?.run?.updatedAt ?? new Date().toISOString(),
@@ -204,25 +234,51 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
     return rendered;
   };
 
+  const stateNotice = deskSessionStateNotice(session);
+
   return (
     <section
-      ref={props.threadRef}
       className={props.agentColor ? "thread floor-desk-thread has-leader-accent" : "thread floor-desk-thread"}
       style={props.agentColor ? { "--thread-leader-accent": props.agentColor } as CSSProperties : undefined}
       aria-label="Manager desk"
     >
-      {items.length > 0 ? renderItems(items) : props.sessionKey === DESK_LOCAL_SESSION_KEY ? (
-        <p className="desk-empty-state">The next message starts a new conversation.</p>
-      ) : null}
-      {shouldShowAgentWorkingHint({
-        timeline: items,
-        taskStatus: session?.run && isAgentRunInProgress(session.run.status) ? "running" : "ready_to_run",
-        busyAction: props.busyAction,
-        runStatuses: session?.run ? [session.run.status] : [],
-      }) ? (
-        <ThreadMessage role="assistant" agent={props.agent ?? null}>
-          <p className="thinking-line">{props.agentName} is working…</p>
-        </ThreadMessage>
+      <div className="floor-desk-scroll" ref={props.threadRef}>
+        {props.loading && items.length === 0 ? (
+          <p className="desk-loading-line" role="status">Loading the Manager conversations…</p>
+        ) : items.length > 0 ? renderItems(items) : props.sessionKey === DESK_LOCAL_SESSION_KEY ? (
+          <div className="desk-empty-state">
+            {hasPastSessions ? (
+              <>
+                <strong>New conversation</strong>
+                <span>The next message starts a fresh conversation with the Manager.</span>
+              </>
+            ) : (
+              <>
+                <strong>No conversations yet</strong>
+                <span>Say hello to start the first conversation with the Manager.</span>
+              </>
+            )}
+          </div>
+        ) : null}
+        {shouldShowAgentWorkingHint({
+          timeline: items,
+          taskStatus: session?.run && isAgentRunInProgress(session.run.status) ? "running" : "ready_to_run",
+          busyAction: props.busyAction,
+          runStatuses: session?.run ? [session.run.status] : [],
+        }) ? (
+          <ThreadMessage role="assistant" agent={props.agent ?? null}>
+            <p className="thinking-line">{props.agentName} is working…</p>
+          </ThreadMessage>
+        ) : null}
+      </div>
+      {/* The state line is a pinned footer, not part of the scrolling history:
+          it stays visible above the composer even when the thread runs long. */}
+      {stateNotice ? (
+        <div className={`desk-run-state state-${stateNotice.tone}`} role="status">
+          <span className="desk-run-state-dot" aria-hidden="true" />
+          <span className="desk-run-state-label">{stateNotice.label}</span>
+          <span className="desk-run-state-detail">{stateNotice.detail}</span>
+        </div>
       ) : null}
     </section>
   );
