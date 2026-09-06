@@ -3959,6 +3959,8 @@ button.composer-diff {
   background: var(--surface-hover);
 }
 
+/* Floor/desk mode: start a fresh Manager conversation, parking the live one.
+   An icon button like the attachment control, so the toolbar never wraps. */
 .access-picker {
   position: relative;
   color: var(--text-secondary);
@@ -7577,8 +7579,9 @@ button.composer-diff {
   overflow-y: auto;
 }
 
-/* The strip is the hinge: the open desk grows straight up from its top edge,
-   same width, no gap, floating over the bricks. The anchor is also the
+/* The open desk is a card that sits directly on the composer: its top edge is
+   the drag handle, the head row holds the close control, then one compact
+   session row, then the selected conversation. The anchor is also the
    containing block, so the panel never depends on the dock's own height. */
 .desk-anchor {
   position: relative;
@@ -7609,6 +7612,15 @@ button.composer-diff {
 .desk-panel .floor-desk-thread {
   flex: 1 1 auto;
   padding: 14px 12px 10px;
+}
+
+/* Armed New conversation: one quiet line instead of a blank card. */
+.desk-empty-state {
+  margin: 0;
+  padding: 2px 2px 8px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.45;
 }
 
 /* The top edge is the drag handle: a quiet 6px strip (same as the terminal
@@ -7670,14 +7682,7 @@ button.composer-diff {
   text-align: left;
 }
 
-/* Open: the strip is the middle piece of the panel + strip + composer column —
-   no radius and no top border, so the panel grows straight out of it. */
-.desk-strip.is-open {
-  border-top: 0;
-  border-radius: 0;
-}
-
-/* A queued follow-up row between the desk strip and the composer card is the
+/* A queued follow-up row between the desk panel and the composer card is the
    middle piece too, not another rounded top. */
 .desk-anchor + .composer-wrap .composer-queued {
   border-top: 0;
@@ -7731,30 +7736,84 @@ button.composer-diff {
   color: var(--text-faint);
 }
 
-/* Past Manager sessions collapse into quiet cards; only the latest stays open. */
-.desk-session {
-  min-width: 0;
+/* Open panel chrome: the top bar owns the close control (the resize handle is
+   the invisible 6px edge above it), then one compact session row, then the
+   conversation thread. The panel sits directly on the composer card. */
+.desk-card-head {
+  display: flex;
+  flex: 0 0 auto;
+  min-height: 38px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px 2px;
 }
 
-.desk-session-card {
-  display: flex;
-  width: 100%;
-  min-width: 0;
+.desk-card-title {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 620;
+  letter-spacing: 0.01em;
+}
+
+.desk-card-close {
+  display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
   border: 0;
   border-radius: var(--radius-row);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  font-size: var(--text-sm);
-  line-height: 1.45;
+}
+
+.desk-card-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* One compact row of conversation chips above the thread; the selected chip is
+   the send target. Newest first, horizontally scrollable when it overflows. */
+.desk-session-list {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 0;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 0 14px 6px;
+  scrollbar-width: thin;
+}
+
+.desk-session-chip {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 260px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-row);
+  padding: 4px 9px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.4;
   text-align: left;
 }
 
-.desk-session-card:hover {
+.desk-session-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.desk-session-chip.is-selected {
+  border-color: var(--border-strong);
   background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .desk-session-dot {
@@ -7765,34 +7824,23 @@ button.composer-diff {
   background: var(--text-faint);
 }
 
-.desk-session-dot.is-failed {
+.desk-session-chip.is-failed .desk-session-dot {
   background: var(--warning);
 }
 
-.desk-session-title {
+.desk-session-chip-title {
   overflow: hidden;
-  flex: 1 1 auto;
   min-width: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.desk-session-meta {
+.desk-session-chip-time {
   flex: 0 0 auto;
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: 10px;
   white-space: nowrap;
-}
-
-.desk-session-chevron {
-  flex: 0 0 auto;
-  color: var(--text-faint);
-  transition: transform 120ms var(--ease-out);
-}
-
-.desk-session.is-expanded .desk-session-chevron {
-  transform: rotate(90deg);
 }
 
 .task-floor {

@@ -574,6 +574,12 @@ export function registerDesktopIpc(
     return runService.stopManagerDesk(repoId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.releaseManagerDesk, async (event, repoId: unknown) => {
+    assertTrustedSender(event);
+    assertString(repoId, "repoId");
+    return runService.releaseManagerDesk(repoId);
+  });
+
   ipcMain.handle(DESKTOP_IPC.stopTask, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
@@ -1120,6 +1126,7 @@ function assertManagerDeskSendInput(value: unknown): ManagerDeskSendInput {
   if (input.interrupt !== undefined && typeof input.interrupt !== "boolean") throw new Error("interrupt must be a boolean.");
   const discard = input.discard === true;
   if (input.discard !== undefined && typeof input.discard !== "boolean") throw new Error("discard must be a boolean.");
+  const runId = input.runId === undefined ? null : (assertString(input.runId, "runId"), input.runId);
   if (interrupt && discard) throw new Error("A follow-up cannot be both interrupted and discarded.");
   if (!input.message.trim() && attachments.length === 0 && !((interrupt || discard) && messageId)) {
     throw new Error("A follow-up message or image attachment is required.");
@@ -1129,6 +1136,7 @@ function assertManagerDeskSendInput(value: unknown): ManagerDeskSendInput {
     message: input.message,
     ...(attachments.length ? { attachments } : {}),
     ...(input.runtimeTarget !== undefined ? { runtimeTarget: assertRuntimeTarget(input.runtimeTarget) } : {}),
+    ...(runId ? { runId } : {}),
     ...(messageId ? { messageId } : {}),
     ...(interrupt ? { interrupt: true } : {}),
     ...(discard ? { discard: true } : {}),
