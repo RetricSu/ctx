@@ -1,4 +1,4 @@
-import { app, BrowserWindow, session } from "electron";
+import { app, BrowserWindow, Menu, nativeImage, session, Tray } from "electron";
 import path from "node:path";
 import { rendererContentSecurityPolicy } from "./content-security-policy.js";
 import { DESKTOP_IPC } from "../shared/ipc.js";
@@ -21,7 +21,9 @@ import { loadConfiguredUsageSecrets, UsageService } from "./usage-service.js";
 
 let mainWindow: BrowserWindow | null = null;
 let unregisterIpc: (() => void) | null = null;
+let quitting = false;
 let quittingAfterCleanup = false;
+let tray: Tray | null = null;
 const runtimeRegistry = new RuntimeRegistry();
 let projectService: ProjectService | null = null;
 let agentService: AgentService | null = null;
@@ -52,6 +54,11 @@ async function createWindow(): Promise<void> {
 
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.webContents.on("will-navigate", (event) => event.preventDefault());
+  mainWindow.on("close", (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    mainWindow?.hide();
+  });
   mainWindow.once("ready-to-show", () => mainWindow?.show());
 
   const developmentUrl = process.env.ELECTRON_RENDERER_URL;
@@ -59,6 +66,16 @@ async function createWindow(): Promise<void> {
     await mainWindow.loadURL(developmentUrl);
   } else {
     await mainWindow.loadFile(path.join(import.meta.dirname, "../renderer/index.html"));
+  }
+}
+
+function showMainWindow(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  } else {
+    void createWindow();
   }
 }
 
@@ -141,25 +158,30 @@ app.whenReady().then(async () => {
   unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usage);
   await createWindow();
 
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
-  });
+  const trayImage = nativeImage.createFromPath(appIconPath).resize({ width: 18, height: 18 });
+  tray = new Tray(trayImage);
+  tray.setToolTip("Ctx");
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Show Ctx", click: () => showMainWindow() },
+    { type: "separator" },
+    { label: "Quit Ctx", click: () => {
+      quitting = true;
+      app.quit();
+    } },
+  ]));
+  tray.on("click", () => showMainWindow());
+
+  app.on("activate", () => showMainWindow());
 });
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") {
-    app.quit();
-    return;
-  }
-  void Promise.allSettled([
-    runService?.shutdown() ?? Promise.resolve(),
-    runtimeRegistry.stopAll(),
-    speechService?.stop() ?? Promise.resolve(),
-    terminalService?.stopAll() ?? Promise.resolve(),
-  ]);
+  // Close-to-tray: the window may be hidden or destroyed, but the process and its
+  // background services (run/runtime/speech/terminal) stay alive on every platform.
+  // Only explicit quit paths (tray Quit, Cmd+Q, Dock Quit) exit the app.
 });
 
 app.on("before-quit", (event) => {
+  quitting = true;
   if (quittingAfterCleanup) return;
   event.preventDefault();
   quittingAfterCleanup = true;
