@@ -332,6 +332,8 @@ body {
 }
 
 .floor-dispatch {
+  container: workspace / size;
+  --main-content-gutter: 16px;
   display: flex;
   height: 520px;
   min-height: 0;
@@ -343,14 +345,14 @@ body {
 }
 
 /* The fixture frame mirrors the real workspace-main column: the floor
-   wrapper is the scroll-splitting region and the dock stays pinned. */
+   wrapper keeps the whole region and the desk panel hinges on the strip. */
 .floor-dispatch .floor-workspace {
   min-height: 0;
   flex: 1;
 }
 
 .floor-dispatch .composer-dock {
-  padding-inline: 16px;
+  padding-inline: var(--main-content-gutter);
 }
 
 .composer-owner-menu-fixture {

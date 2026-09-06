@@ -1321,27 +1321,48 @@ test("the floor and the Manager desk are mutually exclusive regions inside works
   );
   assert.match(workspaceMain, /<div className="main-scroll" ref=\{scrollRef\}>[\s\S]*?<TaskThread/);
   assert.match(workspaceMain, /floorOpen \? [\s\S]*?<TaskFloor/);
-  assert.match(workspaceMain, /\{deskPanelOpen && deskHasContent \? \(\s*<DeskConversation/);
+  // The floor owns the whole region: the desk panel lives in the composer dock, not here.
+  assert.doesNotMatch(workspaceMain, /desk-panel|DeskConversation/);
+  // The dock mounts the strip as the hinge and the open panel right above it.
+  const composerDock = appSource.slice(
+    appSource.indexOf('<div className="composer-dock">'),
+    appSource.indexOf('<Composer', appSource.indexOf('<div className="composer-dock">')),
+  );
+  assert.match(composerDock, /<div className="desk-anchor">\s*<DeskStrip/);
+  assert.match(composerDock, /\{deskPanelOpen \? \(\s*<div className="desk-panel">\s*<DeskConversation/);
   // No desk content: the floor fills the workspace with no empty chat box.
   assert.match(appSource, /const deskHasContent = floorOpen && \(deskTimeline\.length > 0 \|\| canStopDesk\);/);
 });
 
-test("the floor keeps the workspace and the desk stays a subordinate strip and panel", () => {
+test("the floor keeps the workspace and the desk hinges on the strip", () => {
   const floorCss = appStyles.slice(appStyles.indexOf(".floor-workspace {"));
   assert.match(floorCss, /\.floor-workspace \{\s*display: flex;\s*min-width: 0;\s*min-height: 0;\s*flex: 1;\s*flex-direction: column;/);
   // The floor always fills the column; there is no split mode that can shrink it away.
   assert.match(floorCss, /\.floor-workspace \.task-floor \{\s*min-height: 0;\s*flex: 1 1 auto;\s*overflow-y: auto;/);
   assert.doesNotMatch(floorCss, /floor-workspace\.is-split/);
-  // The open desk panel caps under half the column with its own scrollbar.
-  assert.match(floorCss, /\.floor-workspace > \.floor-desk-thread \{\s*flex: 0 0 auto;\s*max-height: 45%;\s*border-top: 1px solid var\(--border-subtle\);/);
+  // The strip is the hinge: the panel grows straight up from its top edge, same
+  // width, sized by the named workspace container — never the dock's own 45%.
+  assert.match(floorCss, /\.desk-anchor \{\s*position: relative;\s*display: flex;\s*flex-direction: column;/);
+  assert.match(floorCss, /\.desk-panel \{\s*position: absolute;\s*z-index: 2;\s*inset-inline: 0;\s*bottom: 100%;\s*display: flex;\s*height: 45cqh;/);
+  assert.match(floorCss, /\.desk-panel \{[^}]*border-radius: var\(--radius-lg\) var\(--radius-lg\) 0 0;/);
+  assert.match(floorCss, /\.desk-panel \{[^}]*box-shadow: var\(--shadow-composer\);/);
+  assert.match(floorCss, /\.desk-panel \{[^}]*overflow: hidden;/);
+  assert.doesNotMatch(floorCss, /desk-panel[^}]*backdrop-filter/);
+  assert.doesNotMatch(floorCss, /\.desk-panel \{[^}]*height: 45%;/);
+  // The workspace region is the size container the panel measures against.
+  assert.match(appStyles, /\.workspace-main \{\s*container: workspace \/ size;/);
   assert.match(floorCss, /\.floor-desk-thread \{\s*min-height: 0;\s*flex: 1 1 auto;\s*overflow-y: auto;/);
-  assert.match(floorCss, /@media \(max-height: 640px\) \{\s*\.floor-workspace > \.floor-desk-thread \{\s*max-height: 38%;/);
+  // Inside the panel the conversation drops the full-page gutter and 54px tail.
+  assert.match(floorCss, /\.desk-panel \.floor-desk-thread \{\s*flex: 1 1 auto;\s*padding: 14px 12px 10px;/);
+  assert.match(floorCss, /@media \(max-height: 640px\) \{\s*\.desk-panel \{\s*height: 38cqh;/);
+  // The panel fades in place: no big slide, no backdrop.
+  assert.match(floorCss, /@keyframes desk-panel-in \{\s*from \{\s*opacity: 0;\s*\}\s*to \{\s*opacity: 1;\s*\}\s*\}/);
+  assert.doesNotMatch(floorCss, /translateY\(10px\)/);
   // Collapsed, the desk is one quiet strip fused above the composer.
   assert.match(appStyles, /\.desk-strip \{/);
   assert.match(appStyles, /\.desk-strip:hover \{\s*border-color: var\(--border-strong\);/);
   assert.match(appStyles, /\.desk-strip-dot\.is-live \{\s*background: var\(--accent\);/);
   // The floor stays above the desk; there is no swap and no new palette.
-  assert.ok(floorCss.indexOf(".floor-desk-thread {") > floorCss.indexOf(".floor-workspace {"));
   assert.doesNotMatch(floorCss, /color-mix[^;]*desk/);
   assert.doesNotMatch(floorCss, /--desk|floor-desk-heading|desk-shell|desk-card/);
 });
@@ -1398,17 +1419,17 @@ test("switching projects while the floor is open re-pins the desk and remounts t
   assert.match(appSource, /<DeskConversation\s+key=\{deskId\}\s+threadRef=\{deskThreadRef\}/);
 });
 
-test("floor fixtures mirror the strip-plus-panel desk layout and prove bricks keep the floor", () => {
+test("floor fixtures mirror the hinged desk panel and prove bricks keep the floor", () => {
   assert.match(fixturesSource, /const hasContent = timeline\.length > 0;/);
-  assert.match(fixturesSource, /props\.deskOpen && hasContent/);
-  assert.match(fixturesSource, /<DeskConversation/);
+  assert.match(fixturesSource, /beforeComposer=\{hasContent \? \(\s*<div className="desk-anchor">\s*<DeskStrip/);
+  assert.match(fixturesSource, /\{props\.deskOpen \? \(\s*<div className="desk-panel">\s*<DeskConversation/);
   assert.match(fixturesSource, /<DeskStrip/);
   assert.match(fixturesSource, /id: "desk-long"/);
   assert.match(fixturesSource, /id: "desk-open"/);
-  assert.match(fixturesSource, /open panel: past exchanges collapse into session cards under the floor/);
-  assert.match(fixturesSource, /the bricks stay on the floor above/);
-  // The fixture frame is the same column as workspace-main: pinned dock, full-height floor.
-  assert.match(fixturesStyles, /\.floor-dispatch \{\s*display: flex;\s*height: 520px;/);
+  assert.match(fixturesSource, /open panel: past exchanges collapse into session cards floating over the floor/);
+  assert.match(fixturesSource, /the panel floats over the bricks without shrinking the floor/);
+  // The fixture frame is the same column as workspace-main: named container, pinned dock, full-height floor.
+  assert.match(fixturesStyles, /\.floor-dispatch \{\s*container: workspace \/ size;\s*--main-content-gutter: 16px;\s*display: flex;\s*height: 520px;/);
   assert.match(fixturesStyles, /\.floor-dispatch \.floor-workspace \{\s*min-height: 0;\s*flex: 1;/);
   assert.doesNotMatch(fixturesStyles, /\.floor-dispatch \.floor-workspace \{[^}]*overflow: auto;/);
 });

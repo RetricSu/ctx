@@ -211,22 +211,6 @@ function FloorDeskPanel(props: {
     <div className="floor-dispatch">
       <div className="floor-workspace">
         <FloorPanel tasks={props.tasks} {...(props.runs ? { runs: props.runs } : {})} {...(props.live ? { live: props.live } : {})} />
-        {props.deskOpen && hasContent ? (
-          <DeskConversation
-            timeline={timeline}
-            runs={deskRuns}
-            agent={manager}
-            agentName={manager.name}
-            agentColor={manager.color || null}
-            busyAction={null}
-            repliedPermissionIds={new Set()}
-            repliedQuestionIds={new Set()}
-            onPermission={noop}
-            onQuestion={noop}
-            onQuoteMessage={noop}
-            onOpenAgentDetails={noop}
-          />
-        ) : null}
       </div>
       <ComposerPanel
         placeholder={deskRunning ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager"}
@@ -237,14 +221,34 @@ function FloorDeskPanel(props: {
         accessMode="auto"
         accessDisabled
         beforeComposer={hasContent ? (
-          <DeskStrip
-            open={props.deskOpen ?? false}
-            working={deskRunning}
-            failed={exchange?.failed ?? false}
-            text={exchange?.text ?? ""}
-            at={exchange?.at ?? ""}
-            onToggle={noop}
-          />
+          <div className="desk-anchor">
+            <DeskStrip
+              open={props.deskOpen ?? false}
+              working={deskRunning}
+              failed={exchange?.failed ?? false}
+              text={exchange?.text ?? ""}
+              at={exchange?.at ?? ""}
+              onToggle={noop}
+            />
+            {props.deskOpen ? (
+              <div className="desk-panel">
+                <DeskConversation
+                  timeline={timeline}
+                  runs={deskRuns}
+                  agent={manager}
+                  agentName={manager.name}
+                  agentColor={manager.color || null}
+                  busyAction={null}
+                  repliedPermissionIds={new Set()}
+                  repliedQuestionIds={new Set()}
+                  onPermission={noop}
+                  onQuestion={noop}
+                  onQuoteMessage={noop}
+                  onOpenAgentDetails={noop}
+                />
+              </div>
+            ) : null}
+          </div>
         ) : null}
       />
     </div>
@@ -1633,7 +1637,7 @@ const catalog: FixtureSection[] = [
       {
         id: "desk-long",
         title: "Long desk history",
-        note: "open panel: past exchanges collapse into session cards under the floor",
+        note: "open panel: past exchanges collapse into session cards floating over the floor",
         width: 720,
         render: () => (
           <FloorDeskPanel
@@ -1691,7 +1695,7 @@ const catalog: FixtureSection[] = [
       {
         id: "desk-open",
         title: "Manager desk open",
-        note: "strip toggles the conversation panel; the floor keeps the top",
+        note: "strip toggles the conversation panel; the panel floats over the bricks without shrinking the floor",
         width: 720,
         render: () => (
           <FloorDeskPanel
