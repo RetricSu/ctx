@@ -109,6 +109,7 @@ import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
 import { DeskConversation } from "./components/DeskConversation.js";
+import { DeskPanel } from "./components/DeskPanel.js";
 import { DeskStrip } from "./components/DeskStrip.js";
 import {
   AgentSharedImage,
@@ -2964,7 +2965,7 @@ export function App(): ReactElement {
                 onToggle={() => setDeskPanelOpen((open) => !open)}
               />
               {deskPanelOpen ? (
-                <div className="desk-panel">
+                <DeskPanel>
                   <DeskConversation
                     key={deskId}
                     threadRef={deskThreadRef}
@@ -2981,7 +2982,7 @@ export function App(): ReactElement {
                     onQuoteMessage={quoteMessage}
                     onOpenAgentDetails={openAgentDetails}
                   />
-                </div>
+                </DeskPanel>
               ) : null}
             </div>
           ) : null}

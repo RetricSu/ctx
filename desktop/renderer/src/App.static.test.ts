@@ -24,6 +24,7 @@ const contextSource = readFileSync(path.join(rendererRoot, "components", "Contex
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const threadAttachmentsSource = readFileSync(path.join(rendererRoot, "components", "thread-attachments.tsx"), "utf8");
 const deskConversationSource = readFileSync(path.join(rendererRoot, "components", "DeskConversation.tsx"), "utf8");
+const deskPanelSource = readFileSync(path.join(rendererRoot, "components", "DeskPanel.tsx"), "utf8");
 const taskFloorComponentSource = readFileSync(path.join(rendererRoot, "components", "TaskFloor.tsx"), "utf8");
 const taskFloorSource = readFileSync(path.join(rendererRoot, "task-floor.ts"), "utf8");
 const squadMemberCardSource = readFileSync(path.join(rendererRoot, "components", "SquadMemberCard.tsx"), "utf8");
@@ -1329,7 +1330,7 @@ test("the floor and the Manager desk are mutually exclusive regions inside works
     appSource.indexOf('<Composer', appSource.indexOf('<div className="composer-dock">')),
   );
   assert.match(composerDock, /<div className="desk-anchor">\s*<DeskStrip/);
-  assert.match(composerDock, /\{deskPanelOpen \? \(\s*<div className="desk-panel">\s*<DeskConversation/);
+  assert.match(composerDock, /\{deskPanelOpen \? \(\s*<DeskPanel>\s*<DeskConversation/);
   // No desk content: the floor fills the workspace with no empty chat box.
   assert.match(appSource, /const deskHasContent = floorOpen && \(deskTimeline\.length > 0 \|\| canStopDesk\);/);
 });
@@ -1365,6 +1366,36 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   // The floor stays above the desk; there is no swap and no new palette.
   assert.doesNotMatch(floorCss, /color-mix[^;]*desk/);
   assert.doesNotMatch(floorCss, /--desk|floor-desk-heading|desk-shell|desk-card/);
+});
+
+test("the desk panel top edge drags to resize and remembers the height globally", () => {
+  // The drag lives in a thin wrapper, not in App.tsx.
+  assert.match(deskPanelSource, /const DESK_PANEL_HEIGHT_KEY = "ctx-desktop:desk-panel-height-pct";/);
+  assert.match(deskPanelSource, /handle\.setPointerCapture\(event\.pointerId\)/);
+  assert.match(deskPanelSource, /addEventListener\("pointermove", onMove\)/);
+  assert.match(deskPanelSource, /addEventListener\("pointerup", onUp\)/);
+  assert.match(deskPanelSource, /addEventListener\("pointercancel", onUp\)/);
+  // Live preview uses cqh inline; the untouched default stays CSS 45cqh / 38cqh.
+  assert.match(deskPanelSource, /height: `\$\{heightPct\}cqh`/);
+  assert.match(deskPanelSource, /const MIN_PCT = 24;/);
+  assert.match(deskPanelSource, /const MAX_PCT = 70;/);
+  // The upper bound is dynamic: the panel may rise to the anchor but keeps a floor margin visible.
+  assert.match(deskPanelSource, /const FLOOR_MARGIN_PCT = 12;/);
+  assert.match(deskPanelSource, /const maxPct = Math\.max\(MIN_PCT \+ 1, Math\.min\(MAX_PCT, \(anchorTop - containerRect\.top\) \/ containerHeight \* 100 - FLOOR_MARGIN_PCT\)\);/);
+  assert.match(deskPanelSource, /clampPct\(startPct \+ \(startY - move\.clientY\) \/ containerHeight \* 100, maxPct\)/);
+  // The height is committed only when the drag ends, never on mousemove.
+  assert.match(deskPanelSource, /localStorage\.setItem\(DESK_PANEL_HEIGHT_KEY, String\(final\)\)/);
+  assert.equal((deskPanelSource.match(/localStorage\.setItem/g) ?? []).length, 1);
+  assert.match(deskPanelSource, /const onUp = \(\) => \{[^}]*localStorage\.setItem/);
+  assert.match(deskPanelSource, /role="separator"/);
+  assert.match(deskPanelSource, /aria-orientation="horizontal"/);
+  // The handle is a quiet 6px strip, not a grab bar; token tint only.
+  assert.match(appStyles, /\.desk-panel-resize \{\s*position: absolute;\s*top: 0;\s*right: 0;\s*left: 0;\s*z-index: 2;\s*height: 6px;\s*cursor: ns-resize;\s*touch-action: none;/);
+  assert.match(appStyles, /\.desk-panel-resize:hover,\s*\.desk-panel\.is-resizing \.desk-panel-resize \{\s*background: var\(--accent-soft\);/);
+  assert.doesNotMatch(appStyles, /\.desk-panel-resize \{[^}]*#[0-9a-fA-F]{3,6}/);
+  assert.doesNotMatch(appStyles, /\.desk-panel-resize \{[^}]*border-radius/);
+  // The mount point and hinge are untouched: panel still sits on the anchor.
+  assert.match(appStyles, /\.desk-panel \{\s*position: absolute;\s*z-index: 2;\s*inset-inline: 0;\s*bottom: 100%;/);
 });
 
 test("past Manager desk sessions collapse into cards behind the latest session", () => {
@@ -1422,7 +1453,7 @@ test("switching projects while the floor is open re-pins the desk and remounts t
 test("floor fixtures mirror the hinged desk panel and prove bricks keep the floor", () => {
   assert.match(fixturesSource, /const hasContent = timeline\.length > 0;/);
   assert.match(fixturesSource, /beforeComposer=\{hasContent \? \(\s*<div className="desk-anchor">\s*<DeskStrip/);
-  assert.match(fixturesSource, /\{props\.deskOpen \? \(\s*<div className="desk-panel">\s*<DeskConversation/);
+  assert.match(fixturesSource, /\{props\.deskOpen \? \(\s*<DeskPanel>\s*<DeskConversation/);
   assert.match(fixturesSource, /<DeskStrip/);
   assert.match(fixturesSource, /id: "desk-long"/);
   assert.match(fixturesSource, /id: "desk-open"/);

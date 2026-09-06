@@ -45,6 +45,7 @@ import { QuestionPrompt } from "./components/Conversation.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
 import { DeskConversation } from "./components/DeskConversation.js";
+import { DeskPanel } from "./components/DeskPanel.js";
 import { DeskStrip } from "./components/DeskStrip.js";
 import { latestDeskExchange } from "./desk-sessions.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
@@ -231,7 +232,7 @@ function FloorDeskPanel(props: {
               onToggle={noop}
             />
             {props.deskOpen ? (
-              <div className="desk-panel">
+              <DeskPanel>
                 <DeskConversation
                   timeline={timeline}
                   runs={deskRuns}
@@ -246,7 +247,7 @@ function FloorDeskPanel(props: {
                   onQuoteMessage={noop}
                   onOpenAgentDetails={noop}
                 />
-              </div>
+              </DeskPanel>
             ) : null}
           </div>
         ) : null}

@@ -7611,6 +7611,30 @@ button.composer-diff {
   padding: 14px 12px 10px;
 }
 
+/* The top edge is the drag handle: a quiet 6px strip (same as the terminal
+   resize) that tints on hover, so the panel can be pulled taller or shorter
+   without a visible grab bar. */
+.desk-panel-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  height: 6px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.desk-panel-resize:hover,
+.desk-panel.is-resizing .desk-panel-resize {
+  background: var(--accent-soft);
+}
+
+.desk-panel.is-resizing {
+  cursor: ns-resize;
+  user-select: none;
+}
+
 @keyframes desk-panel-in {
   from {
     opacity: 0;
