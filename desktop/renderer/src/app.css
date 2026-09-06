@@ -7566,7 +7566,9 @@ button.composer-diff {
 }
 
 /* The floor and the Manager desk split the workspace: the bricks stay pinned
-   on top (own scroll when they overflow) and the desk thread scrolls below. */
+   on top (own scroll when they overflow) and the desk thread scrolls below.
+   The floor must not shrink away (flex: 0 0 auto) — a long desk thread
+   otherwise collapses it to its min-height and hides whole sections. */
 .floor-workspace {
   display: flex;
   min-width: 0;
@@ -7583,7 +7585,7 @@ button.composer-diff {
 
 .floor-workspace.is-split .task-floor {
   min-height: 44px;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   max-height: 42%;
 }
 
@@ -7608,6 +7610,70 @@ button.composer-diff {
   .floor-workspace.is-split .task-floor {
     max-height: 34%;
   }
+}
+
+/* Past Manager sessions collapse into quiet cards; only the latest stays open. */
+.desk-session {
+  min-width: 0;
+}
+
+.desk-session-card {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  text-align: left;
+}
+
+.desk-session-card:hover {
+  background: var(--surface-hover);
+}
+
+.desk-session-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  background: var(--text-faint);
+}
+
+.desk-session-dot.is-failed {
+  background: var(--warning);
+}
+
+.desk-session-title {
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desk-session-meta {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.desk-session-chevron {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  transition: transform 120ms var(--ease-out);
+}
+
+.desk-session.is-expanded .desk-session-chevron {
+  transform: rotate(90deg);
 }
 
 .task-floor {
@@ -7689,6 +7755,38 @@ button.composer-diff {
   font-family: var(--font-mono);
   font-size: 10px;
   line-height: 16px;
+}
+
+/* Sections with no bricks collapse into quiet chips instead of empty rows. */
+.floor-empty-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.floor-empty-chip {
+  cursor: default;
+}
+
+.floor-empty-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  background: var(--success);
+}
+
+.floor-empty-chip.is-delivery .floor-empty-dot {
+  background: var(--warning);
+}
+
+.floor-empty-chip.is-completed .floor-empty-dot {
+  background: var(--text-faint);
+}
+
+.floor-empty-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
 }
 
 .floor-bricks {

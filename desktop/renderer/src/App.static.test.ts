@@ -22,6 +22,10 @@ const sideChatStateSource = readFileSync(path.join(rendererRoot, "side-chat-stat
 const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
 const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
+const threadAttachmentsSource = readFileSync(path.join(rendererRoot, "components", "thread-attachments.tsx"), "utf8");
+const deskConversationSource = readFileSync(path.join(rendererRoot, "components", "DeskConversation.tsx"), "utf8");
+const taskFloorComponentSource = readFileSync(path.join(rendererRoot, "components", "TaskFloor.tsx"), "utf8");
+const taskFloorSource = readFileSync(path.join(rendererRoot, "task-floor.ts"), "utf8");
 const squadMemberCardSource = readFileSync(path.join(rendererRoot, "components", "SquadMemberCard.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
@@ -583,7 +587,7 @@ test("composer plus attaches files and the card accepts file drops", () => {
 test("message and composer image thumbnails open the shared accessible preview", () => {
   assert.match(appSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>[\s\S]{0,80}<MarkdownMessage text=\{initialMessage\} \/>/);
   assert.match(appSource, /<MessageAttachmentList attachments=\{event\.attachments\} \/>[\s\S]{0,80}\{event\.message \? <MarkdownMessage/);
-  assert.match(appSource, /api\.readImageAttachment|window\.ctxDesktop\.readImageAttachment/);
+  assert.match(threadAttachmentsSource, /window\.ctxDesktop\.readImageAttachment/);
   assert.match(composerSource, /className="composer-attachment-preview"/);
   assert.match(imagePreviewSource, /dialogRef\.current/);
   assert.match(imagePreviewSource, /showModal\(\)/);
@@ -592,7 +596,7 @@ test("message and composer image thumbnails open the shared accessible preview",
   assert.match(appStyles, /\.message-attachment-preview \{[^}]*width: 48px;[^}]*height: 32px;/);
   assert.match(appSource, /appendLocalMessage/);
   assert.match(appSource, /rememberAttachmentPreview/);
-  assert.match(appSource, /peekAttachmentPreview/);
+  assert.match(threadAttachmentsSource, /peekAttachmentPreview/);
   assert.match(appSource, /await yieldForPaint\(\)/);
   assert.match(appSource, /optimisticInitialAttachments/);
 });
@@ -600,8 +604,8 @@ test("message and composer image thumbnails open the shared accessible preview",
 test("agent-shared images render inline in the task thread with a caption", () => {
   assert.match(appSource, /event\.kind === "image"/);
   assert.match(appSource, /<AgentSharedImage attachment=\{event\.attachment\} caption=\{event\.caption\} \/>/);
-  assert.match(appSource, /function AgentSharedImage/);
-  assert.match(appSource, /function useImageAttachmentUrl/);
+  assert.match(threadAttachmentsSource, /function AgentSharedImage/);
+  assert.match(threadAttachmentsSource, /function useImageAttachmentUrl/);
   assert.match(appStyles, /\.agent-image-frame/);
   assert.match(appStyles, /\.agent-image-caption/);
 });
@@ -1295,7 +1299,8 @@ test("the split floor pins the bricks and hands the desk its own scrollbar", () 
   const floorCss = appStyles.slice(appStyles.indexOf(".floor-workspace {"));
   assert.match(floorCss, /\.floor-workspace \{\s*display: flex;\s*min-width: 0;\s*min-height: 0;\s*flex: 1;\s*flex-direction: column;/);
   assert.match(floorCss, /\.floor-workspace \.task-floor \{\s*min-height: 0;\s*flex: 1 1 auto;\s*overflow-y: auto;/);
-  assert.match(floorCss, /\.floor-workspace\.is-split \.task-floor \{\s*min-height: 44px;\s*flex: 0 1 auto;\s*max-height: 42%;/);
+  // flex: 0 0 auto is the pin: a long desk thread must not shrink the floor away.
+  assert.match(floorCss, /\.floor-workspace\.is-split \.task-floor \{\s*min-height: 44px;\s*flex: 0 0 auto;\s*max-height: 42%;/);
   assert.match(floorCss, /\.floor-workspace\.is-split \.floor-desk-thread \{\s*border-top: 1px solid var\(--border-subtle\);/);
   assert.match(floorCss, /\.floor-desk-thread \{\s*min-height: 0;\s*flex: 1 1 auto;\s*overflow-y: auto;/);
   // Narrow or short windows cap the floor lower so the desk keeps room.
@@ -1305,6 +1310,25 @@ test("the split floor pins the bricks and hands the desk its own scrollbar", () 
   assert.ok(floorCss.indexOf(".floor-desk-thread {") > floorCss.indexOf(".floor-workspace {"));
   assert.doesNotMatch(floorCss, /color-mix[^;]*desk/);
   assert.doesNotMatch(floorCss, /--desk|floor-desk-heading|desk-shell|desk-card/);
+});
+
+test("past Manager desk sessions collapse into cards behind the latest session", () => {
+  assert.match(deskConversationSource, /groupDeskSessions\(props\.timeline, props\.runs\)/);
+  assert.match(deskConversationSource, /index === sessions\.length - 1/);
+  assert.match(deskConversationSource, /className="desk-session-card"/);
+  assert.match(deskConversationSource, /aria-expanded=\{expanded\}/);
+  assert.match(deskConversationSource, /formatDeskSessionMeta\(session, Date\.now\(\)\)/);
+  assert.match(appStyles, /\.desk-session-card \{/);
+  assert.match(appStyles, /\.desk-session\.is-expanded \.desk-session-chevron/);
+});
+
+test("empty floor sections collapse into chips and the headline reports completed tasks", () => {
+  assert.match(taskFloorComponentSource, /emptySections\.length > 0/);
+  assert.match(taskFloorComponentSource, /chip floor-empty-chip is-\$\{section\.id\}/);
+  assert.match(appStyles, /\.floor-empty-sections \{/);
+  assert.match(appStyles, /\.floor-empty-chip\.is-delivery \.floor-empty-dot/);
+  assert.match(taskFloorSource, /completed \+= 1/);
+  assert.match(taskFloorSource, /`\$\{base\} · \$\{counts\.completed\} completed`/);
 });
 
 test("the desk scroller, not main-scroll, follows new Manager messages", () => {
@@ -1340,11 +1364,12 @@ test("switching projects while the floor is open re-pins the desk and remounts t
   assert.match(appSource, /<DeskConversation\s+key=\{deskId\}\s+threadRef=\{deskThreadRef\}/);
 });
 
-test("floor fixtures mirror the real split and prove bricks survive a long desk thread", () => {
-  assert.match(fixturesSource, /const split = props\.messages\.length > 0 \|\| Boolean\(props\.running\);/);
+test("floor fixtures mirror the real split and prove bricks survive a long desk history", () => {
+  assert.match(fixturesSource, /const split = timeline\.length > 0;/);
   assert.match(fixturesSource, /className=\{split \? "floor-workspace is-split" : "floor-workspace"\}/);
   assert.match(fixturesSource, /id: "desk-long"/);
-  assert.match(fixturesSource, /chat grows but the bricks stay pinned at the top/);
+  assert.match(fixturesSource, /past exchanges collapse into session cards; bricks stay pinned at the top/);
+  assert.match(fixturesSource, /<DeskConversation/);
   assert.match(fixturesSource, /the bricks stay on the floor above/);
   // The fixture frame is the same column as workspace-main: pinned dock, split wrapper.
   assert.match(fixturesStyles, /\.floor-dispatch \{\s*display: flex;\s*height: 520px;/);
