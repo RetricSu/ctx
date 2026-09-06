@@ -3515,6 +3515,14 @@ const TaskThread = memo(function TaskThread(props: {
   const initialAttachments = persistedInitialAttachments.length > 0
     ? persistedInitialAttachments
     : (props.task.pendingInitialAttachments ?? props.optimisticInitialAttachments ?? []);
+  const showAgentWorkingHint = shouldShowAgentWorkingHint({
+    timeline: props.timeline,
+    taskStatus: props.task.status,
+    busyAction: props.busyAction,
+    runStatuses: props.agentRuns.map((run) => run.status),
+    projectKickoff: props.projectKickoff,
+    memoryStage: props.memoryStage,
+  });
 
   return (
     <section
@@ -3663,7 +3671,7 @@ const TaskThread = memo(function TaskThread(props: {
             ? <div className="message-actions"><button className="button-secondary" type="button" onClick={props.onStartTask}>Back to project</button></div>
             : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
         </ThreadMessage>
-      ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 ? (
+      ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 && !showAgentWorkingHint ? (
         <ThreadMessage role="system">
           <p>No agent is running on this task yet. Start it when you're ready.</p>
           <div className="message-actions">
@@ -3687,14 +3695,7 @@ const TaskThread = memo(function TaskThread(props: {
         />
       ) : null}
 
-      {shouldShowAgentWorkingHint({
-        timeline: props.timeline,
-        taskStatus: props.task.status,
-        busyAction: props.busyAction,
-        runStatuses: props.agentRuns.map((run) => run.status),
-        projectKickoff: props.projectKickoff,
-        memoryStage: props.memoryStage,
-      }) ? (
+      {showAgentWorkingHint ? (
         <ThreadMessage role="assistant" agent={props.agent ?? null}><p className="thinking-line">{props.agentName} is working</p></ThreadMessage>
       ) : null}
     </section>
