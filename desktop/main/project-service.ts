@@ -46,6 +46,7 @@ import {
   type TaskConversationOutboxMessage,
   type TaskConversationState,
   type TaskDiffLedger,
+  type ImageAttachmentMetadata,
   type TaskPlacement,
   type TaskRecord,
   type TaskStatus,
@@ -368,6 +369,19 @@ export class ProjectService {
       conversationOutbox: outbox,
       updatedAt: this.isoNow(),
     };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
+  /** Parks (or clears) the image attachments a queued todo sends with its first run. */
+  async setTaskPendingInitialAttachments(taskId: string, metadata: ImageAttachmentMetadata[]): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    const updated: TaskRecord = { ...task, updatedAt: this.isoNow() };
+    if (metadata.length) updated.pendingInitialAttachments = metadata;
+    else delete updated.pendingInitialAttachments;
     state.tasks[taskId] = updated;
     await this.saveState(state);
     return updated;

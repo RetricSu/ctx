@@ -599,6 +599,9 @@ export function assertDesktopStateV4(value: unknown): asserts value is DesktopSt
     if (rawTask.diffLedger != null && !isTaskDiffLedger(rawTask.diffLedger)) {
       throw new Error(`Task ${id} has an invalid diff ledger.`);
     }
+    if (rawTask.pendingInitialAttachments !== undefined && !isImageAttachmentMetadataList(rawTask.pendingInitialAttachments)) {
+      throw new Error(`Task ${id} has invalid pending initial attachments.`);
+    }
   }
   for (const [id, entry] of Object.entries(value.agentContinuity as Record<string, unknown>)) {
     if (!isAgentContinuityEntry(entry) || entry.id !== id || !agents[entry.agentId]) {
@@ -683,6 +686,19 @@ function isRuntimeSelection(value: unknown): boolean {
 
 function isNonNegativeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isImageAttachmentMetadataList(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  return value.every((entry) => isRecord(entry)
+    && typeof entry.name === "string"
+    && entry.name.length > 0
+    && entry.name.length <= 160
+    && ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(String(entry.mimeType))
+    && typeof entry.size === "number"
+    && Number.isFinite(entry.size)
+    && entry.size >= 0
+    && (entry.storageId === undefined || /^[0-9a-f]{64}$/.test(String(entry.storageId))));
 }
 
 function isTaskDiffLedger(value: unknown): value is TaskDiffLedger {

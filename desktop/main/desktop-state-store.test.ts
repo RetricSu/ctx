@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { rename } from "node:fs/promises";
+import type { TaskRecord } from "../shared/ipc.js";
 import {
   DesktopStateStore,
   GENERALIST_AGENT_ID,
@@ -401,6 +402,33 @@ test("DesktopStateStore accepts missing or null Agent avatars and rejects garbag
   writeFileSync(statePath, `${JSON.stringify(moveAvatar(GENERALIST_AGENT_ID, { storageId: "a".repeat(64), mimeType: "image/png" }))}\n`);
   const valid = await new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read();
   assert.deepEqual(valid.agents[GENERALIST_AGENT_ID]?.avatar, { storageId: "a".repeat(64), mimeType: "image/png" });
+});
+
+test("DesktopStateStore accepts optional pending initial attachments and rejects garbage refs", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-pending-"));
+  const statePath = path.join(stateRoot, "desktop-state.json");
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const seeded = await store.read();
+  await store.update((state) => {
+    state.tasks.task_legacy = {
+      ...sampleTask("task_legacy", "delivery_review"),
+      pendingInitialAttachments: [{ name: "shot.png", mimeType: "image/png", size: 3, storageId: "a".repeat(64) }],
+    } as unknown as TaskRecord;
+  });
+  const valid = await new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read();
+  assert.deepEqual(valid.tasks.task_legacy?.pendingInitialAttachments, [{ name: "shot.png", mimeType: "image/png", size: 3, storageId: "a".repeat(64) }]);
+
+  const movePending = (value: unknown): Record<string, unknown> => ({
+    ...seeded,
+    tasks: { ...seeded.tasks, task_legacy: { ...sampleTask("task_legacy", "delivery_review"), pendingInitialAttachments: value } },
+  });
+  for (const bad of ["shot.png", ["nope"], [{ name: "", mimeType: "image/png", size: 1 }], [{ name: "shot.png", mimeType: "image/tiff", size: 1 }], [{ name: "shot.png", mimeType: "image/png", size: -1 }], [{ name: "shot.png", mimeType: "image/png", size: 1, storageId: "nope" }]]) {
+    writeFileSync(statePath, `${JSON.stringify(movePending(bad))}\n`);
+    await assert.rejects(
+      () => new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read(),
+      /invalid pending initial attachments/,
+    );
+  }
 });
 
 function sampleTask(id: string, status: "delivery_review" | "accepted") {

@@ -17,7 +17,7 @@ import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
+import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, startTaskTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type StartTaskToolInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
   hasLiveMainSession,
@@ -55,6 +55,7 @@ import type {
   RuntimeModelRef,
   RuntimeTarget,
   ResumeSideChatInput,
+  SetTaskPendingInitialAttachmentsInput,
   SquadEditableFields,
   StartSideChatInput,
   TaskConversationOutboxMessage,
@@ -641,6 +642,16 @@ export class TaskRunService {
     return run;
   }
 
+  /** Parks the image attachments a queued todo sends with its first run; bytes are content-addressed on disk. */
+  async setTaskPendingInitialAttachments(input: SetTaskPendingInitialAttachmentsInput): Promise<TaskRecord> {
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
+      throw new Error(`Task is ${task.status} and cannot queue image attachments for its first run.`);
+    }
+    const metadata = await this.eventStore.saveImageAttachments(input.attachments);
+    return this.projectService.setTaskPendingInitialAttachments(input.taskId, metadata);
+  }
+
   async runTask(taskId: string, attachments: ImageAttachmentInput[] = []): Promise<TaskRunResult> {
     const existing = this.liveMain(taskId);
     const task = await this.projectService.getTask(taskId);
@@ -657,6 +668,7 @@ export class TaskRunService {
       : await this.agentService.prepareAgentRun({ taskId, agentId: task.ownerAgentId, inventory });
     const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
     const run = await this.workflowService.createAgentRun({ taskId, prepared, inputFingerprint: fingerprint });
+    const pendingInitial = await this.readPendingInitialAttachments(taskId);
     const result = await this.executeAgentRun(
       run,
       prepared,
@@ -664,10 +676,26 @@ export class TaskRunService {
       null,
       null,
       null,
-      attachments,
+      [...pendingInitial, ...attachments],
     );
+    await this.projectService.setTaskPendingInitialAttachments(taskId, []);
     await this.persistTaskConversation(run, result.sessionId);
     return result;
+  }
+
+  /** Rehydrates parked todo attachments into model inputs; the task record keeps them until the run succeeds. */
+  private async readPendingInitialAttachments(taskId: string): Promise<ImageAttachmentInput[]> {
+    const task = await this.projectService.getTask(taskId);
+    const metadata = task.pendingInitialAttachments ?? [];
+    if (metadata.length === 0) return [];
+    return Promise.all(metadata.map(async (attachment) => {
+      if (!attachment.storageId) throw new Error("A queued task image attachment has no storage id.");
+      return {
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        data: await this.eventStore.readImageAttachment(attachment.storageId),
+      };
+    }));
   }
 
   async sendFollowup(input: TaskFollowupInput): Promise<void> {
@@ -757,6 +785,7 @@ export class TaskRunService {
         : "";
       const stageInstructions = [outboxText, message].filter(Boolean).join("\n\n")
         || "Review the attached image and continue the task.";
+      const pendingInitial = await this.readPendingInitialAttachments(input.taskId);
       const result = await this.executeAgentRun(
         run,
         prepared,
@@ -764,8 +793,9 @@ export class TaskRunService {
         handoff,
         null,
         followup,
-        attachments,
+        [...pendingInitial, ...attachments],
       );
+      await this.projectService.setTaskPendingInitialAttachments(input.taskId, []);
       await this.persistTaskConversation(run, result.sessionId);
       const freshActive = this.activeRun(run.taskId);
       if (continuity.mode === "fresh" && (task.conversationOutbox?.length ?? 0) > 0) {
@@ -2492,6 +2522,7 @@ ${message}`;
       inspectUsageTool((input, ctx) => this.executeInspectUsage(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
+      startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
     ], context);
     if (tools.length === 0) return;
     active.toolSession = await openAgentToolSession({ context, tools });
@@ -2634,6 +2665,15 @@ ${message}`;
       ...(owner.type === "agent" ? { ownerAgentId: owner.id } : {}),
       placement: input.placement,
     });
+    if (!input.autostart) {
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "status",
+        status: "running",
+        message: `Created task ${created.title}; it stays queued on the board.`,
+      });
+      return `Created task ${created.title} (${created.id}) without starting it. It stays queued until start_task or a human starts it. It does not change this task.${ownerNote}`;
+    }
     await this.runTask(created.id);
     await this.recordAndEmit(active, {
       taskId: active.taskId,
@@ -2642,6 +2682,25 @@ ${message}`;
       message: `Created and started task ${created.title}.`,
     });
     return `Created task ${created.title} (${created.id}) and started its first run. It does not change this task.${ownerNote}`;
+  }
+
+  private async executeStartTask(context: ToolContext, input: StartTaskToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+    if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
+      throw new Error(`Task must be ready_to_run or needs_attention before starting; found ${task.status}.`);
+    }
+    await this.runTask(task.id);
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Started task ${task.title}.`,
+    });
+    return `Started task ${task.title} (${task.id}). It does not change this task.`;
   }
 
   private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {

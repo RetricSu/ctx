@@ -4116,6 +4116,104 @@ button.composer-diff {
   color: var(--access-full);
 }
 
+.start-now-picker {
+  position: relative;
+  color: var(--text-secondary);
+}
+
+.start-now-picker > summary {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  border: 0;
+  border-radius: 9px;
+  padding: 0 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.start-now-picker > summary::-webkit-details-marker {
+  display: none;
+}
+
+.start-now-picker > summary:hover,
+.start-now-picker[open] > summary {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.start-now-picker.is-disabled {
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+.start-now-picker.is-todo {
+  color: var(--text-muted);
+}
+
+.start-now-menu {
+  position: absolute;
+  z-index: var(--z-titlebar);
+  bottom: calc(100% + 10px);
+  left: -42px;
+  display: grid;
+  width: min(360px, calc(100vw - 64px));
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 10px;
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
+}
+
+.start-now-menu button {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 18px;
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  border-radius: 12px;
+  padding: 10px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.start-now-menu button:hover,
+.start-now-menu button.is-selected {
+  background: var(--surface-hover);
+}
+
+.start-now-menu button > svg:first-child {
+  margin-top: 2px;
+}
+
+.start-now-menu button > svg:last-child {
+  align-self: center;
+}
+
+.start-now-menu button span {
+  display: grid;
+  gap: 2px;
+}
+
+.start-now-menu button strong {
+  font-size: 14px;
+  font-weight: 540;
+}
+
+.start-now-menu button small {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
 .model-picker {
   position: relative;
   display: flex;

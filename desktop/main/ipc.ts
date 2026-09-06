@@ -36,6 +36,7 @@ import {
   type TaskPermissionResponseInput,
   type TaskQuestionResponseInput,
   type TaskRunInput,
+  type SetTaskPendingInitialAttachmentsInput,
   type TranscribeSpeechInput,
   type UpdateTaskRuntimeTargetInput,
   type UpdateTaskRuntimeSelectionInput,
@@ -555,6 +556,11 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.sendTaskFollowup, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.sendFollowup(assertTaskFollowupInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.setTaskPendingInitialAttachments, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.setTaskPendingInitialAttachments(assertSetTaskPendingInitialAttachmentsInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.sendManagerDesk, async (event, input: unknown) => {
@@ -1137,6 +1143,17 @@ function assertTaskRunInput(value: unknown): TaskRunInput {
   assertString(input.taskId, "taskId");
   const attachments = assertImageAttachments(input.attachments);
   return { taskId: input.taskId, ...(attachments.length ? { attachments } : {}) };
+}
+
+function assertSetTaskPendingInitialAttachmentsInput(value: unknown): SetTaskPendingInitialAttachmentsInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task pending attachments input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  const attachments = assertImageAttachments(input.attachments);
+  if (attachments.length === 0) throw new Error("At least one image attachment is required.");
+  return { taskId: input.taskId, attachments };
 }
 
 function assertImageAttachments(value: unknown): ImageAttachmentInput[] {

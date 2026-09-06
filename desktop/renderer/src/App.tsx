@@ -267,6 +267,8 @@ export function App(): ReactElement {
   const [composerImageAttachments, setComposerImageAttachments] = useState<ComposerImageAttachment[]>([]);
   const [composerFileAttachments, setComposerFileAttachments] = useState<ComposerFileAttachment[]>([]);
   const [optimisticInitial, setOptimisticInitial] = useState<{ taskId: string; attachments: ImageAttachmentMetadata[] } | null>(null);
+  // New-task composer only: true starts the run immediately, false queues a todo. Never persisted.
+  const [newTaskStartNow, setNewTaskStartNow] = useState(true);
   const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>(() => lastProjectComposerPrefs().accessMode);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
@@ -1309,17 +1311,32 @@ export function App(): ReactElement {
       retainComposerPreviews(pendingAttachments);
       setSelectedTaskId(task.id);
       setTasks((current) => [task, ...current]);
+      // The Start now / Todo choice is one-shot: it resets after every submit.
+      setNewTaskStartNow(true);
       if (pendingMetadata.length > 0) setOptimisticInitial({ taskId: task.id, attachments: pendingMetadata });
-      if (attachments.length > 0) await yieldForPaint();
-      const started = await startTask(task, "", attachments, true);
-      if (started) {
-        for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
-      } else {
+      if (newTaskStartNow) {
+        if (attachments.length > 0) await yieldForPaint();
+        const started = await startTask(task, "", attachments, true);
+        if (started) {
+          for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
+        } else {
+          releaseRetainedPreviews(pendingAttachments);
+          setOptimisticInitial((current) => current?.taskId === task.id ? null : current);
+          setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
+          setComposerFileAttachments((current) => [...pendingFiles, ...current].slice(0, MAX_FILE_ATTACHMENTS));
+          setComposerValue((current) => current.trim() ? current : prompt);
+        }
+      } else if (attachments.length > 0) {
+        // Queued todo: park the images in main so they survive a reload and reach the first Start.
+        const parked = await api.setTaskPendingInitialAttachments({ taskId: task.id, attachments });
+        // The thread now renders the parked images from their storageId; drop the composer blobs.
         releaseRetainedPreviews(pendingAttachments);
+        for (const attachment of pendingAttachments) {
+          forgetAttachmentPreview({ name: attachment.name, mimeType: attachment.mimeType, size: attachment.data.byteLength });
+          releasePreviewUrl(attachment.previewUrl);
+        }
+        setTasks((current) => current.map((entry) => entry.id === parked.id ? parked : entry));
         setOptimisticInitial((current) => current?.taskId === task.id ? null : current);
-        setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
-        setComposerFileAttachments((current) => [...pendingFiles, ...current].slice(0, MAX_FILE_ATTACHMENTS));
-        setComposerValue((current) => current.trim() ? current : prompt);
       }
     } catch (error) {
       releaseRetainedPreviews(pendingAttachments);
@@ -1331,7 +1348,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, newTaskStartNow, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -2538,7 +2555,9 @@ export function App(): ReactElement {
 
   const skipMemoryQuestion = useCallback(() => { void submitMemoryAnswer(""); }, [submitMemoryAnswer]);
   const startSelectedTask = useCallback(() => {
-    if (selectedTask) void startTask(selectedTask);
+    if (!selectedTask) return;
+    // Parked todo attachments live on the task record in main; runTask delivers them as source initial.
+    void startTask(selectedTask);
   }, [selectedTask, startTask]);
   const openAgentDetails = useCallback((runId?: string | null) => {
     setFocusedAgentRunId(runId ?? null);
@@ -3032,6 +3051,7 @@ export function App(): ReactElement {
             onRemoveFileAttachment={removeComposerFileAttachment}
             onSubmit={submitComposer}
             onStop={() => { if (floorOpen) void stopDesk(); else void stopTask(); }}
+            {...(composerMode === "new-task" ? { startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow, startNowDisabled: composerDisabled } : {})}
             onAccessModeChange={(mode) => void changeAccessMode(mode)}
             onAgentChange={setSelectedAgentId}
             onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
@@ -3494,7 +3514,7 @@ const TaskThread = memo(function TaskThread(props: {
   const persistedInitialAttachments = initialEvents.flatMap((event) => event.attachments ?? []);
   const initialAttachments = persistedInitialAttachments.length > 0
     ? persistedInitialAttachments
-    : (props.optimisticInitialAttachments ?? []);
+    : (props.task.pendingInitialAttachments ?? props.optimisticInitialAttachments ?? []);
 
   return (
     <section
@@ -3642,6 +3662,15 @@ const TaskThread = memo(function TaskThread(props: {
           {props.projectKickoff
             ? <div className="message-actions"><button className="button-secondary" type="button" onClick={props.onStartTask}>Back to project</button></div>
             : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
+        </ThreadMessage>
+      ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 ? (
+        <ThreadMessage role="system">
+          <p>No agent is running on this task yet. Start it when you're ready.</p>
+          <div className="message-actions">
+            <button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>
+              {props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}
+            </button>
+          </div>
         </ThreadMessage>
       ) : null}
 
@@ -4375,6 +4404,10 @@ function attachmentCacheKey(attachment: { name: string; mimeType: string; size: 
 
 function rememberAttachmentPreview(attachment: { name: string; mimeType: string; size: number }, previewUrl: string): void {
   attachmentPreviewCache.set(attachmentCacheKey(attachment), previewUrl);
+}
+
+function forgetAttachmentPreview(attachment: { name: string; mimeType: string; size: number }): void {
+  attachmentPreviewCache.delete(attachmentCacheKey(attachment));
 }
 
 function peekAttachmentPreview(attachment: { name: string; mimeType: string; size: number }): string | undefined {

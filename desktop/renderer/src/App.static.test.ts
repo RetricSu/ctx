@@ -183,7 +183,7 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
 });
 
 test("menu-like details dismiss on outside interaction and Escape", () => {
-  assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, agentMenuRef\)/);
+  assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, startNowMenuRef, agentMenuRef\)/);
   assert.match(runtimePickerSource, /useDismissibleDetails\(menuRef\)/);
   assert.match(sidebarSource, /useDismissibleDetails\(agentDockRef, remindersRef, projectMenuRef\)/);
   assert.match(contextSource, /useDismissibleDetails\(panelRef\)/);
@@ -652,6 +652,44 @@ test("new-task composer remembers runtime and access preferences per project", (
   assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ accessMode \}\)/);
   assert.doesNotMatch(appSource, /ctx-desktop:last-runtime-target/);
+});
+
+test("new-task composer offers Start now / Todo without a new task status", () => {
+  assert.match(composerSource, /Start now/);
+  assert.match(composerSource, /props\.startNow \? "Start now" : "Todo"/);
+  assert.match(composerSource, /start-now-picker/);
+  assert.match(composerSource, /props\.startNow !== undefined/);
+  assert.match(composerSource, /onStartNowChange\?\.\(true\)/);
+  assert.match(composerSource, /onStartNowChange\?\.\(false\)/);
+  assert.match(appSource, /newTaskStartNow/);
+  assert.match(appSource, /composerMode === "new-task" \? \{ startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow, startNowDisabled: composerDisabled \} : \{\}/);
+  // The choice is one-shot: it resets after every submit and is never persisted.
+  assert.match(appSource, /The Start now \/ Todo choice is one-shot/);
+  assert.match(appSource, /setNewTaskStartNow\(true\)/);
+  assert.doesNotMatch(appSource, /project-composer-prefs[^\n]*startNow/);
+  assert.doesNotMatch(appSource, /taskStatus.*"todo"/);
+  assert.match(appStyles, /\.start-now-picker/);
+  assert.match(appStyles, /\.start-now-menu/);
+});
+
+test("queued tasks get a human Start even without kickoff candidates", () => {
+  // The never-started Start card is reserved for ready_to_run; needs_attention with history must not get it.
+  assert.match(appSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0/);
+  assert.doesNotMatch(appSource, /\) : props\.canStartTask && props\.memoryStage/);
+  assert.match(appSource, /No agent is running on this task yet\. Start it when you're ready\./);
+  assert.match(appSource, /`Start \$\{runtimeName\}`/);
+  // Todo image attachments park in main so they survive a reload and reach the first Start.
+  assert.match(appSource, /api\.setTaskPendingInitialAttachments/);
+  assert.match(appSource, /park the images in main so they survive a reload/);
+  assert.match(appSource, /task\.pendingInitialAttachments \?\? props\.optimisticInitialAttachments/);
+  assert.doesNotMatch(appSource, /todoInitials/);
+});
+
+test("composer fixtures include the queued Todo state", () => {
+  assert.match(fixturesSource, /id: "todo"/);
+  assert.match(fixturesSource, /Queued as Todo/);
+  assert.match(fixturesSource, /<ComposerPanel startNow=\{false\} \/>/);
+  assert.match(fixturesSource, /startNow: props\.startNow/);
 });
 
 test("Agent runtime default uses the same picker as Composer and can be cleared", () => {
