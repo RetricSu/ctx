@@ -43,6 +43,7 @@ import {
   type UpdateAgentInput,
   type UpdateAgentContinuityInput,
   type UpdateTaskAccessModeInput,
+  type UpdateTaskOwnerInput,
   type CreateSquadInput,
   type UpdateSquadInput,
   type RosterOwner,
@@ -222,6 +223,12 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertSetTaskTitleInput(input);
     return projectService.setTaskTitle(parsed.taskId, parsed.title);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateTaskOwner, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertUpdateTaskOwnerInput(input);
+    return projectService.setTaskOwner(parsed.taskId, parsed.owner);
   });
 
   ipcMain.handle(DESKTOP_IPC.listAgents, async (event) => {
@@ -1234,6 +1241,15 @@ function assertSetTaskTitleInput(value: unknown): SetTaskTitleInput {
   assertString(input.taskId, "taskId");
   assertString(input.title, "title");
   return { taskId: input.taskId, title: input.title };
+}
+
+function assertUpdateTaskOwnerInput(value: unknown): UpdateTaskOwnerInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task owner input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  return { taskId: input.taskId, owner: assertRosterOwner(input.owner) };
 }
 
 function assertUpdateTaskAccessModeInput(value: unknown): UpdateTaskAccessModeInput {

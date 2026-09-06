@@ -63,6 +63,7 @@ import {
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
   canChangeTaskAccessMode,
+  canChangeTaskOwner,
   deskTaskId,
   hasLiveMainSession,
   hasLiveRun,
@@ -1540,6 +1541,22 @@ export function App(): ReactElement {
       endTaskAction(taskId, "update-runtime-target");
     }
   }, [activeRepoId, beginTaskAction, composerTask, draftOwner, endTaskAction, floorOpen]);
+
+  const changeTaskOwner = useCallback(async (owner: RosterOwner) => {
+    const api = window.ctxDesktop;
+    if (!api || !composerTask || !canChangeTaskOwner(composerTask.status)) return;
+    const taskId = composerTask.id;
+    beginTaskAction(taskId, "update-owner");
+    setNotice(null);
+    try {
+      const updated = await api.updateTaskOwner({ taskId, owner });
+      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      endTaskAction(taskId, "update-owner");
+    }
+  }, [beginTaskAction, composerTask, endTaskAction]);
 
   const useInheritedRuntime = useCallback(async () => {
     if (!composerTask) {
@@ -3116,10 +3133,14 @@ export function App(): ReactElement {
               || Boolean(composerTask && !canChangeTaskAccessMode(composerTask.status))}
             agents={agents}
             agentId={(floorOpen ? managerAgent : (composerTask ? currentAgent : selectedDraftAgent))?.id ?? null}
-            agentDisabled={floorOpen || Boolean(composerTask) || (!floorOpen && selectedTaskBusy) || memoryStage !== "idle"}
+            agentDisabled={floorOpen || Boolean(composerTask && !canChangeTaskOwner(composerTask.status)) || (!floorOpen && selectedTaskBusy) || memoryStage !== "idle"}
             squads={squads}
             owner={composerOwner}
             onOwnerChange={(owner) => {
+              if (composerTask) {
+                void changeTaskOwner(owner);
+                return;
+              }
               setSelectedOwner(owner);
               if (owner.type === "agent") setSelectedAgentId(owner.id);
               else {

@@ -661,7 +661,15 @@ test("composer access control is persisted per task and maps to three permission
   assert.match(appSource, /accessMode: selectedAccessMode/);
   assert.match(appSource, /api\.updateTaskAccessMode/);
   assert.match(appSource, /canChangeTaskAccessMode\(composerTask\.status\)/);
-  assert.match(appSource, /agentDisabled=\{floorOpen \|\| Boolean\(composerTask\) \|\| \(!floorOpen && selectedTaskBusy\) \|\| memoryStage !== "idle"\}/);
+  assert.match(appSource, /api\.updateTaskOwner/);
+  assert.match(appSource, /canChangeTaskOwner\(composerTask\.status\)/);
+  assert.match(appSource, /agentDisabled=\{floorOpen \|\| Boolean\(composerTask && !canChangeTaskOwner\(composerTask\.status\)\) \|\| \(!floorOpen && selectedTaskBusy\) \|\| memoryStage !== "idle"\}/);
+});
+
+test("queued tasks can update their responsible Agent without changing the new-task default", () => {
+  assert.match(appSource, /const changeTaskOwner = useCallback/);
+  assert.match(appSource, /api\.updateTaskOwner\(\{ taskId, owner \}\)/);
+  assert.match(appSource, /if \(composerTask\) \{\s*void changeTaskOwner\(owner\);\s*return;/);
 });
 
 test("new-task composer remembers runtime and access preferences per project", () => {
@@ -1269,7 +1277,7 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /api\.sendManagerDesk/);
   assert.match(appSource, /if \(composerMode === "desk"\) void sendDeskMessage\(\);\s*if \(composerMode === "new-task"\) void createTask\(\);/);
   assert.match(appSource, /deskTaskId\(activeRepoId\)/);
-  assert.match(appSource, /agentDisabled=\{floorOpen \|\| Boolean\(composerTask\)/);
+  assert.match(appSource, /agentDisabled=\{floorOpen \|\| Boolean\(composerTask && !canChangeTaskOwner\(composerTask\.status\)\)/);
   assert.match(appSource, /Talk to the project Manager/);
   assert.match(appSource, /Ask the Manager for a change or send a follow-up/);
   assert.match(appSource, /showContext=\{!floorOpen\}/);
