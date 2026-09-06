@@ -338,6 +338,7 @@ function SquadMemberCardPanel(props: {
     <SquadMemberCard
       run={run}
       goal={props.goal ?? longSquadGoal}
+      memberMark={forge}
       liveSessions={props.live ? [{ taskId: run.taskId, runId: run.id, lane: "member" }] : []}
       timeline={timeline}
       busyAction={null}
@@ -393,7 +394,7 @@ function SquadThreadFixture(): ReactElement {
         status="completed"
         goal="Fix Sentinel's three nits on the vowel-nucleus reuse badge work. No new product behavior beyond these."
       />
-      <SquadAssignmentResult message={squadAssignmentResultMessage} />
+      <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} />
     </section>
   );
 }
@@ -2208,14 +2209,14 @@ const catalog: FixtureSection[] = [
       {
         id: "assignment-result",
         title: "Assignment result",
-        note: "markdown delivery card, not a raw system dump",
+        note: "markdown delivery card with the member's own mark",
         width: 720,
-        render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} />,
+        render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} />,
       },
       {
         id: "leader-and-result",
         title: "Leader and result",
-        note: "colored leader bot vs uncolored member result",
+        note: "colored leader bot vs the member's own mark",
         width: 720,
         render: () => <SquadThreadFixture />,
       },

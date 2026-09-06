@@ -99,6 +99,7 @@ import {
   ThreadMessage,
   ToolEvent,
   AgentSharedText,
+  parseSquadAssignmentResult,
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AgentManager } from "./components/AgentManager.js";
@@ -3555,6 +3556,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           key={run.id}
           run={run}
           goal={(props.assignments ?? []).find((item) => item.memberRunId === run.id)?.goal ?? null}
+          memberMark={props.agents.find((agent) => agent.id === run.agent.agentId) ?? null}
           liveSessions={props.liveSessions ?? []}
           timeline={(props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id)}
           busyAction={props.busyAction}
@@ -3752,7 +3754,13 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       // sent; discarded ones leave no trace in the thread at all.
       if (event.source === "squad-assignment") {
         if (event.status !== "sent") continue;
-        rendered.push(<SquadAssignmentResult key={item.id} message={event.message} />);
+        rendered.push(
+          <SquadAssignmentResult
+            key={item.id}
+            message={event.message}
+            member={squadAssignmentMember(props.assignments, props.agents, event.message)}
+          />,
+        );
         continue;
       }
       if (event.source === "initial" || event.status !== "sent") continue;
@@ -3829,6 +3837,27 @@ function speakingAgent(
   const run = runs.find((candidate) => candidate.id === runId);
   if (!run) return null;
   return agents.find((agent) => agent.id === run.agent.agentId) ?? null;
+}
+
+/**
+ * Resolves the member Agent behind a squad assignment result so its own mark
+ * (photo or glyph) can be shown. The followup message only carries the member
+ * name, so it is cross-checked against the assignment's toAgentId, then falls
+ * back to the live Agent list by name; AgentSnapshot never carries an avatar.
+ */
+function squadAssignmentMember(
+  assignments: readonly SquadAssignment[] | undefined,
+  agents: readonly AgentDefinition[],
+  message: string,
+): AgentDefinition | null {
+  const memberName = parseSquadAssignmentResult(message)?.memberName;
+  if (!memberName) return null;
+  const assignment = assignments?.find((item) => (
+    agents.some((agent) => agent.id === item.toAgentId && agent.name === memberName)
+  ));
+  return assignment
+    ? agents.find((agent) => agent.id === assignment.toAgentId) ?? null
+    : agents.find((agent) => agent.name === memberName) ?? null;
 }
 
 function canComposePrimaryTask(project: SavedProject, tasks: TaskRecord[]): boolean {

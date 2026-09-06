@@ -266,7 +266,7 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
               <div className="agent-avatar-field span-two">
                 <span>Avatar</span>
                 <div className="agent-avatar-controls">
-                  <AgentAvatarMark agent={selected ?? draft} glyphSize={15} />
+                  <AgentAvatarMark agent={selected ?? draft} glyphSize={20} />
                   <input
                     ref={avatarInputRef}
                     className="sr-only"
@@ -387,7 +387,7 @@ function RosterItem(props: {
       className={`agent-roster-item${props.agent ? " has-mark" : ""}${props.selected ? " is-selected" : ""}${props.archived ? " is-archived" : ""}`}
       onClick={props.onClick}
     >
-      {props.agent ? <AgentAvatarMark agent={props.agent} glyphSize={16} /> : null}
+      {props.agent ? <AgentAvatarMark agent={props.agent} glyphSize={20} /> : null}
       <span><strong>{props.name}</strong><small>{props.meta}</small></span>
       {props.isDefault ? <em>Default</em> : null}
     </button>
