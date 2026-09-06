@@ -99,20 +99,23 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   assert.equal((await runService.listTaskAgentRuns(deskId)).at(-1)?.id, first.id);
 
   fake.emit({ kind: "idle", sessionId: fake.sessions[0]! });
-  await waitFor(() => runService.listLiveSessions().sessions.length === 0);
-  assert.equal((await runService.listTaskAgentRuns(deskId)).at(-1)?.status, "idle");
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  // The desk keeps its live session after an idle reply: the next message
+  // continues the same conversation instead of starting a fresh session.
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
 
   const second = await runService.sendManagerDesk({
     repoId: preflight.repoId,
     message: "Anything new?",
     runtimeTarget: DEFAULT_TARGET,
   });
-  assert.notEqual(second.id, first.id);
-  assert.equal(fake.sessions.length, 2);
-  assert.equal(fake.starts[1]?.cwd, preflight.repoRoot);
+  assert.equal(second.id, first.id);
+  assert.equal(fake.sessions.length, 1);
+  assert.equal(fake.starts.length, 1);
+  assert.equal(fake.starts[0]?.cwd, preflight.repoRoot);
   assert.equal((await projectService.listTasks()).length, 0);
 
-  const created = await fake.starts[1]?.toolSession?.invoke("create_task", { title: "Docs pass" });
+  const created = await fake.starts[0]?.toolSession?.invoke("create_task", { title: "Docs pass" });
   assert.match(created ?? "", /Created task Docs pass/);
   const tasks = await projectService.listTasks();
   assert.equal(tasks.length, 1);
@@ -128,7 +131,7 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   assert.equal(floor.some((run) => run.taskId === tasks[0]?.id), true);
   assert.equal(floor.some((run) => run.taskId === deskId), false);
 
-  const redirected = await fake.starts[1]?.toolSession?.invoke("create_task", {
+  const redirected = await fake.starts[0]?.toolSession?.invoke("create_task", {
     title: "Manager owned",
     ownerId: MANAGER_AGENT_ID,
   });
@@ -138,23 +141,199 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   assert.ok(redirectedTask);
   assert.notEqual(redirectedTask.ownerAgentId, MANAGER_AGENT_ID);
 
-  const inspect = fake.starts[1]?.toolSession?.invoke("inspect_task", { taskId: deskId });
+  const inspect = fake.starts[0]?.toolSession?.invoke("inspect_task", { taskId: deskId });
   assert.ok(inspect);
   await assert.rejects(inspect, /Desk is not a construction task/);
 
   // A desk session can queue a Todo and start it later, like create_task.
-  const queued = await fake.starts[1]?.toolSession?.invoke("create_task", { title: "Queued docs pass", autostart: false });
+  const queued = await fake.starts[0]?.toolSession?.invoke("create_task", { title: "Queued docs pass", autostart: false });
   assert.match(queued ?? "", /without starting it/);
   const queuedTask = (await projectService.listTasks()).find((task) => task.title === "Queued docs pass");
   assert.ok(queuedTask);
   assert.equal(queuedTask.status, "ready_to_run");
-  const started = await fake.starts[1]?.toolSession?.invoke("start_task", { taskId: queuedTask.id });
+  const started = await fake.starts[0]?.toolSession?.invoke("start_task", { taskId: queuedTask.id });
   assert.match(started ?? "", /Started task Queued docs pass/);
   assert.equal((await projectService.getTask(queuedTask.id)).status, "running");
   // Desk targets are still rejected.
-  const deskSession = fake.starts[1]?.toolSession;
+  const deskSession = fake.starts[0]?.toolSession;
   assert.ok(deskSession);
   await assert.rejects(deskSession.invoke("start_task", { taskId: deskId }), /Desk is not a construction task/);
+});
+
+test("an idle desk run survives shutdown and the next message starts fresh", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const first = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Hello", runtimeTarget: DEFAULT_TARGET });
+  fake.emit({ kind: "idle", sessionId: fake.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+
+  // Shutting down while idle is not a stop: the idle run is left alone (no
+  // needs_attention marker) but the live session is released.
+  await runService.shutdown();
+  assert.equal(runService.listLiveSessions().sessions.length, 0);
+  const idleRun = (await runService.listTaskAgentRuns(deskId)).at(-1);
+  assert.equal(idleRun?.id, first.id);
+  assert.equal(idleRun?.status, "idle");
+
+  // After restart the live session is gone, so the next message is fresh.
+  const afterRestart = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Again", runtimeTarget: DEFAULT_TARGET });
+  assert.notEqual(afterRestart.id, first.id);
+  assert.equal(fake.sessions.length, 2);
+  assert.equal(fake.starts.length, 2);
+});
+
+test("a stopped or crashed desk session starts fresh on the next message", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+
+  // Stop while idle: the live session is discarded and the next message starts fresh.
+  const stoppedFake = new FakeOpenCodeRun();
+  const stoppedService = new TaskRunService(projectService, fakeRuntimeFactory(() => stoppedFake));
+  const first = await stoppedService.sendManagerDesk({ repoId: preflight.repoId, message: "Hello", runtimeTarget: DEFAULT_TARGET });
+  stoppedFake.emit({ kind: "idle", sessionId: stoppedFake.sessions[0]! });
+  await waitFor(async () => (await stoppedService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  assert.equal(stoppedService.listLiveSessions().sessions.length, 1);
+  const stopped = await stoppedService.stopManagerDesk(preflight.repoId);
+  assert.equal(stopped?.id, first.id);
+  assert.equal(stoppedService.listLiveSessions().sessions.length, 0);
+  const afterStop = await stoppedService.sendManagerDesk({ repoId: preflight.repoId, message: "Again", runtimeTarget: DEFAULT_TARGET });
+  assert.notEqual(afterStop.id, first.id);
+  assert.equal(stoppedFake.sessions.length, 2);
+  assert.equal(stoppedFake.starts.length, 2);
+
+  // Crash: the runtime dies and the failed run is released, so the next message starts fresh.
+  const crashedFake = new FakeOpenCodeRun();
+  const crashedService = new TaskRunService(projectService, fakeRuntimeFactory(() => crashedFake));
+  const crashed = await crashedService.sendManagerDesk({ repoId: preflight.repoId, message: "Hello", runtimeTarget: DEFAULT_TARGET });
+  crashedFake.emit({ kind: "error", sessionId: crashedFake.sessions[0]!, message: "runtime process crashed" });
+  await waitFor(() => crashedService.listLiveSessions().sessions.length === 0);
+  assert.equal((await crashedService.listTaskAgentRuns(deskId)).at(-1)?.status, "failed");
+  const afterCrash = await crashedService.sendManagerDesk({ repoId: preflight.repoId, message: "Again", runtimeTarget: DEFAULT_TARGET });
+  assert.notEqual(afterCrash.id, crashed.id);
+  assert.equal(crashedFake.sessions.length, 2);
+  assert.equal(crashedFake.starts.length, 2);
+});
+
+test("New conversation parks the live desk and the next message starts fresh", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const first = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Hello", runtimeTarget: DEFAULT_TARGET });
+  fake.emit({ kind: "idle", sessionId: fake.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+
+  // Release parks the live run (idle status is kept) and frees the single slot.
+  const parked = await runService.releaseManagerDesk(preflight.repoId);
+  assert.equal(parked?.id, first.id);
+  assert.equal(runService.listLiveSessions().sessions.length, 0);
+  assert.equal((await runService.listTaskAgentRuns(deskId)).at(-1)?.status, "idle");
+
+  // The next send without a run target creates a fresh conversation.
+  const second = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Fresh start", runtimeTarget: DEFAULT_TARGET });
+  assert.notEqual(second.id, first.id);
+  assert.equal(fake.sessions.length, 2);
+  assert.equal(fake.starts.length, 2);
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+  assert.equal(runService.listLiveSessions().sessions[0]?.runId, second.id);
+});
+
+test("a parked desk run resumes in the same run with its recorded transcript", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const first = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "What is stuck?", runtimeTarget: DEFAULT_TARGET });
+  fake.emit({ kind: "idle", sessionId: fake.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  await runService.releaseManagerDesk(preflight.repoId);
+  assert.equal(runService.listLiveSessions().sessions.length, 0);
+
+  // Sending to the parked run keeps the run id and re-seeds the new session
+  // with the recorded transcript (the fake runtime has no resumeSession).
+  const resumed = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Anything new?", runId: first.id, runtimeTarget: DEFAULT_TARGET });
+  assert.equal(resumed.id, first.id);
+  assert.equal(fake.sessions.length, 2);
+  assert.equal(fake.starts.length, 2);
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+  assert.equal(runService.listLiveSessions().sessions[0]?.runId, first.id);
+  assert.match(fake.prompts.at(-1)?.prompt ?? "", /What is stuck\?/);
+  assert.match(fake.prompts.at(-1)?.prompt ?? "", /Anything new\?/);
+  assert.match(fake.prompts.at(-1)?.prompt ?? "", /recorded transcript/);
+});
+
+test("sending to another session releases the live one first and only one stays live", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const first = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "A", runtimeTarget: DEFAULT_TARGET });
+  fake.emit({ kind: "idle", sessionId: fake.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  await runService.releaseManagerDesk(preflight.repoId);
+
+  const second = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "B", runtimeTarget: DEFAULT_TARGET });
+  fake.emit({ kind: "idle", sessionId: fake.sessions[1]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+
+  // Back to the first conversation: the second live run is parked, then the
+  // first run resumes — still exactly one live desk session.
+  const back = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Back to A", runId: first.id, runtimeTarget: DEFAULT_TARGET });
+  assert.equal(back.id, first.id);
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+  assert.equal(runService.listLiveSessions().sessions[0]?.runId, first.id);
+  assert.equal((await runService.listTaskAgentRuns(deskId)).find((run) => run.id === second.id)?.status, "idle");
+  assert.equal(fake.starts.length, 3);
+});
+
+test("a mid-turn live desk is stopped when another conversation takes over", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const first = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "A", runtimeTarget: DEFAULT_TARGET });
+  fake.emit({ kind: "idle", sessionId: fake.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  await runService.releaseManagerDesk(preflight.repoId);
+
+  const working = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "B", runtimeTarget: DEFAULT_TARGET });
+  assert.equal(working.status, "running");
+
+  // The live mid-turn run cannot be parked: it is stopped, and the selected
+  // run takes the single live slot.
+  const back = await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Back to A", runId: first.id, runtimeTarget: DEFAULT_TARGET });
+  assert.equal(back.id, first.id);
+  assert.equal((await runService.listTaskAgentRuns(deskId)).find((run) => run.id === working.id)?.status, "stopped");
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+  assert.equal(runService.listLiveSessions().sessions[0]?.runId, first.id);
 });
 
 function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {

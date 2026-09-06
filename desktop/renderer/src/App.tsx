@@ -110,6 +110,7 @@ import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDr
 import { TaskFloor } from "./components/TaskFloor.js";
 import { DeskConversation } from "./components/DeskConversation.js";
 import { DeskPanel } from "./components/DeskPanel.js";
+import { DeskSessions } from "./components/DeskSessions.js";
 import { DeskStrip } from "./components/DeskStrip.js";
 import {
   AgentSharedImage,
@@ -137,7 +138,7 @@ import {
 import { acceptanceFailureNotice, type AcceptanceFailureNotice } from "./delivery-check.js";
 import { mergeSidebarProjects } from "./project-list.js";
 import { countFloorTasks, formatFloorHeadline, mergeFloorAgentRuns, upsertFloorRun } from "./task-floor.js";
-import { latestDeskExchange } from "./desk-sessions.js";
+import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
 import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
   composerDraftKey,
@@ -272,6 +273,10 @@ export function App(): ReactElement {
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
   const [deskPanelOpen, setDeskPanelOpen] = useState(false);
+  // The selected Manager conversation: a run id, or null for a new one. Only
+  // one desk conversation is live at a time; the rest are parked and resumable.
+  const [deskSelectedRunId, setDeskSelectedRunId] = useState<string | null>(null);
+  const [deskNewConversation, setDeskNewConversation] = useState(false);
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
   const [floorRuns, setFloorRuns] = useState<FloorRun[]>([]);
   const [deskRuns, setDeskRuns] = useState<AgentRun[]>([]);
@@ -595,16 +600,29 @@ export function App(): ReactElement {
     : [], [deskId, taskTimeline]);
   const floorDeskTimelineLength = floorOpen ? deskTimeline.length : 0;
   const floorDeskTimelineTail = floorOpen ? deskTimeline.at(-1) ?? null : null;
-  const latestDeskRun = deskRuns.at(-1) ?? null;
-  const canStopDesk = Boolean(deskId
-    && latestDeskRun
-    && isAgentRunInProgress(latestDeskRun.status)
-    && hasLiveMainSession(liveSessions, deskId));
+  const deskSessions = useMemo(() => groupDeskSessions(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
+  // The send target: the explicitly selected run, else the latest run, else a
+  // brand-new conversation. The panel and composer always speak to this one.
+  const deskTargetRunId = deskNewConversation ? null : (deskSelectedRunId ?? deskRuns.at(-1)?.id ?? null);
+  const deskTargetSessionKey = deskTargetRunId ?? DESK_LOCAL_SESSION_KEY;
+  // A live desk session — running or idle — still owns the conversation: the
+  // runtime cannot be switched and the composer can stop it until it is gone
+  // (stop, crash, release, or restart).
+  const deskLive = Boolean(deskId && hasLiveMainSession(liveSessions, deskId));
+  const deskLiveRun = useMemo(() => {
+    if (!deskId) return null;
+    const live = liveSessions.find((session) => session.taskId === deskId && session.lane === "main");
+    return live ? deskRuns.find((run) => run.id === live.runId) ?? null : null;
+  }, [deskId, deskRuns, liveSessions]);
+  const canStopDesk = deskLive;
   // Split the floor from the desk only when there is a desk thread to show;
   // collapsed by default — the desk is a strip above the composer until opened.
   const deskHasContent = floorOpen && (deskTimeline.length > 0 || canStopDesk);
   const deskExchange = useMemo(() => latestDeskExchange(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
-  const deskWorking = Boolean(deskId && (canStopDesk || taskBusyAction(taskBusyActions, deskId) === "desk-send"));
+  // "Manager is working" only while a turn is in flight or a desk message is
+  // being sent — an idle live desk is waiting for the next message, not working.
+  const deskWorking = Boolean(deskLiveRun && isAgentRunInProgress(deskLiveRun.status))
+    || taskBusyAction(taskBusyActions, deskId) === "desk-send";
   const deskQueuedFollowups = useMemo(() => deskTimeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
       ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
@@ -1425,10 +1443,16 @@ export function App(): ReactElement {
       const run = await api.sendManagerDesk({
         repoId: activeRepoId,
         message: text,
+        ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
         ...(attachments.length ? { attachments } : {}),
         ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
       });
       setDeskRuns((current) => upsertAgentRun(current, run));
+      // A fresh conversation just became a real run: follow it from now on.
+      if (!deskTargetRunId) {
+        setDeskSelectedRunId(run.id);
+        setDeskNewConversation(false);
+      }
       for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
     } catch (error) {
       releaseRetainedPreviews(pendingAttachments);
@@ -1440,7 +1464,26 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, "desk-send");
     }
-  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, endTaskAction, newTaskRuntimeOverride, selectedRuntimeTarget]);
+  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskTargetRunId, endTaskAction, newTaskRuntimeOverride, selectedRuntimeTarget]);
+
+  const newDeskConversation = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api || !activeRepoId) return;
+    const taskId = deskTaskId(activeRepoId);
+    beginTaskAction(taskId, "desk-release");
+    setNotice(null);
+    try {
+      // Park the live conversation immediately; the next send creates a fresh run.
+      const run = await api.releaseManagerDesk(activeRepoId);
+      if (run) setDeskRuns((current) => upsertAgentRun(current, run));
+      setDeskSelectedRunId(null);
+      setDeskNewConversation(true);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      endTaskAction(taskId, "desk-release");
+    }
+  }, [activeRepoId, beginTaskAction, endTaskAction]);
 
   const stopDesk = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -2155,11 +2198,12 @@ export function App(): ReactElement {
   useEffect(() => {
     if (!floorOpen || !deskPanelOpen) return;
     // The desk scroller mounts alongside the floor; pin it to the bottom
-    // when the floor opens, the panel opens, or the project desk changes.
+    // when the floor opens, the panel opens, the project desk changes, or
+    // the user switches to another conversation.
     deskStickToBottomRef.current = true;
     const scroller = deskThreadRef.current;
     if (scroller) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
-  }, [floorOpen, deskId, deskPanelOpen]);
+  }, [floorOpen, deskId, deskPanelOpen, deskTargetSessionKey]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -2443,6 +2487,21 @@ export function App(): ReactElement {
       cancelled = true;
     };
   }, [deskId, deskRunIds, floorOpen]);
+
+  // The desk selection belongs to the open floor: switching projects or
+  // closing the floor falls back to the default (latest run).
+  useEffect(() => {
+    setDeskSelectedRunId(null);
+    setDeskNewConversation(false);
+  }, [activeRepoId, floorOpen]);
+  // A selected run that disappeared (never started, or removed) falls back to
+  // the latest run instead of pointing the composer at a dead conversation.
+  useEffect(() => {
+    if (deskNewConversation) return;
+    if (deskSelectedRunId !== null && !deskRuns.some((run) => run.id === deskSelectedRunId)) {
+      setDeskSelectedRunId(null);
+    }
+  }, [deskNewConversation, deskRuns, deskSelectedRunId]);
 
   useEffect(() => {
     const question = currentMemoryQuestion(memoryInterview);
@@ -2956,21 +3015,35 @@ export function App(): ReactElement {
         <div className="composer-dock">
           {floorOpen && deskHasContent ? (
             <div className="desk-anchor">
-              <DeskStrip
-                open={deskPanelOpen}
-                working={deskWorking}
-                failed={deskExchange?.failed ?? false}
-                text={deskExchange?.text ?? ""}
-                at={deskExchange?.at ?? ""}
-                onToggle={() => setDeskPanelOpen((open) => !open)}
-              />
               {deskPanelOpen ? (
                 <DeskPanel>
+                  <div className="desk-card-head">
+                    <span className="desk-card-title">Manager</span>
+                    <button
+                      className="desk-card-close"
+                      type="button"
+                      aria-label="Hide Manager conversation"
+                      title="Hide Manager conversation"
+                      onClick={() => setDeskPanelOpen(false)}
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                  <DeskSessions
+                    sessions={deskSessions}
+                    selectedKey={deskTargetSessionKey}
+                    onSelect={(key) => {
+                      if (key === DESK_LOCAL_SESSION_KEY) return;
+                      setDeskNewConversation(false);
+                      setDeskSelectedRunId(key);
+                    }}
+                  />
                   <DeskConversation
                     key={deskId}
                     threadRef={deskThreadRef}
                     timeline={deskTimeline}
                     runs={deskRuns}
+                    sessionKey={deskTargetSessionKey}
                     agent={managerAgent}
                     agentName={managerAgent?.name ?? "Manager"}
                     agentColor={managerAgent?.color ?? null}
@@ -2983,7 +3056,15 @@ export function App(): ReactElement {
                     onOpenAgentDetails={openAgentDetails}
                   />
                 </DeskPanel>
-              ) : null}
+              ) : (
+                <DeskStrip
+                  working={deskWorking}
+                  failed={deskExchange?.failed ?? false}
+                  text={deskExchange?.text ?? ""}
+                  at={deskExchange?.at ?? ""}
+                  onToggle={() => setDeskPanelOpen(true)}
+                />
+              )}
             </div>
           ) : null}
           {!floorOpen && hiddenLiveSideRun && hiddenSideUi ? (
@@ -3024,7 +3105,7 @@ export function App(): ReactElement {
               ? "Accepting delivery… You can chat again when it finishes"
               : !floorOpen && sideChatActive
               ? "Finish or send the side chat before continuing with the main Agent"
-              : composerPlaceholder(composerMode, currentQuestion, modelCatalogState, composerTask, runtime.inspection, latestMainRun)}
+              : composerPlaceholder(composerMode, currentQuestion, modelCatalogState, composerTask, runtime.inspection, latestMainRun, Boolean(floorOpen && deskTargetRunId !== null))}
             disabled={composerDisabled || (!floorOpen && deliveryAccepting)}
             busy={floorOpen ? Boolean(deskId && taskBusyAction(taskBusyActions, deskId)) : selectedTaskBusy}
             canStop={floorOpen ? canStopDesk : canStopTask}
@@ -3055,7 +3136,7 @@ export function App(): ReactElement {
             runtimeInherited={composerTask ? composerTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
             modelCatalog={modelCatalog}
             runtimeDisabled={modelCatalogState !== "ready"
-              || canStopDesk
+              || deskLive
               || (!floorOpen && selectedTaskBusy)
               || Boolean(composerTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(composerTask.status))}
             runtimeSwitchHint={floorOpen
@@ -3088,6 +3169,10 @@ export function App(): ReactElement {
             onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
             onUseInheritedRuntime={() => void useInheritedRuntime()}
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
+            showContext={!floorOpen}
+            {...(floorOpen && deskSessions.some((session) => session.key !== DESK_LOCAL_SESSION_KEY)
+              ? { onNewConversation: () => void newDeskConversation() }
+              : {})}
           />
         </div>
         {activeProject ? (
@@ -3898,8 +3983,13 @@ function composerPlaceholder(
   task: TaskRecord | null,
   runtimeInventory: RuntimeInventory | null,
   latestRun: AgentRun | null = null,
+  deskThread = false,
 ): string {
-  if (mode === "desk") return modelState === "loading" ? "Loading models…" : "Talk to the project Manager";
+  if (mode === "desk") {
+    if (modelState === "loading") return "Loading models…";
+    // With a desk thread the message continues the same conversation.
+    return deskThread ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager";
+  }
   if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
   if (mode === "follow-up") {

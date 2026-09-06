@@ -25,6 +25,8 @@ const conversationSource = readFileSync(path.join(rendererRoot, "components", "C
 const threadAttachmentsSource = readFileSync(path.join(rendererRoot, "components", "thread-attachments.tsx"), "utf8");
 const deskConversationSource = readFileSync(path.join(rendererRoot, "components", "DeskConversation.tsx"), "utf8");
 const deskPanelSource = readFileSync(path.join(rendererRoot, "components", "DeskPanel.tsx"), "utf8");
+const deskSessionsSource = readFileSync(path.join(rendererRoot, "components", "DeskSessions.tsx"), "utf8");
+const deskStripSource = readFileSync(path.join(rendererRoot, "components", "DeskStrip.tsx"), "utf8");
 const taskFloorComponentSource = readFileSync(path.join(rendererRoot, "components", "TaskFloor.tsx"), "utf8");
 const taskFloorSource = readFileSync(path.join(rendererRoot, "task-floor.ts"), "utf8");
 const squadMemberCardSource = readFileSync(path.join(rendererRoot, "components", "SquadMemberCard.tsx"), "utf8");
@@ -1269,13 +1271,30 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /deskTaskId\(activeRepoId\)/);
   assert.match(appSource, /agentDisabled=\{floorOpen \|\| Boolean\(composerTask\)/);
   assert.match(appSource, /Talk to the project Manager/);
+  assert.match(appSource, /Ask the Manager for a change or send a follow-up/);
+  assert.match(appSource, /showContext=\{!floorOpen\}/);
+  // A live desk session (running or idle) locks the runtime picker until it is gone.
+  assert.match(appSource, /const deskLive = Boolean\(deskId && hasLiveMainSession\(liveSessions, deskId\)\)/);
+  assert.match(appSource, /runtimeDisabled=\{modelCatalogState !== "ready"\s*\|\| deskLive/);
+  // An idle live desk is still stoppable from the composer, and the strip only
+  // claims the Manager is working while a turn is in flight or a message is sending.
+  assert.match(appSource, /const canStopDesk = deskLive;/);
+  assert.match(appSource, /const deskLiveRun = useMemo\(\(\) => \{[\s\S]*?liveSessions\.find\(\([\s\S]*?deskRuns\.find\(\([\s\S]*?\}, \[deskId, deskRuns, liveSessions\]\);/);
+  assert.match(appSource, /const deskWorking = Boolean\(deskLiveRun && isAgentRunInProgress\(deskLiveRun\.status\)\)\s*\|\| taskBusyAction\(taskBusyActions, deskId\) === "desk-send"/);
+  assert.match(appSource, /const deskTargetRunId = deskNewConversation \? null : \(deskSelectedRunId \?\? deskRuns\.at\(-1\)\?\.id \?\? null\)/);
+  assert.match(appSource, /const deskTargetSessionKey = deskTargetRunId \?\? DESK_LOCAL_SESSION_KEY/);
+  assert.match(appSource, /api\.releaseManagerDesk\(activeRepoId\)/);
+  assert.match(appSource, /setDeskNewConversation\(true\)/);
   assert.match(appSource, /<DeskConversation/);
+  assert.match(appSource, /<DeskSessions/);
+  assert.match(appSource, /sessionKey=\{deskTargetSessionKey\}/);
   assert.match(appSource, /floorOpen \? deskTimeline.length : 0/);
   assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
   // The floor is a workspace-main sibling of main-scroll, never its child.
   assert.match(appSource, /<div className="floor-workspace">/);
   assert.match(appSource, /<DeskStrip/);
-  assert.match(appSource, /onToggle=\{\(\) => setDeskPanelOpen\(\(open\) => !open\)\}/);
+  assert.match(appSource, /onToggle=\{\(\) => setDeskPanelOpen\(true\)\}/);
+  assert.match(appSource, /onNewConversation: \(\) => void newDeskConversation\(\)/);
   assert.doesNotMatch(appSource, /\{!floorOpen \? \(\s*<div className="composer-dock"/);
   assert.match(appSource, /canStop=\{floorOpen \? canStopDesk : canStopTask\}/);
   assert.match(appSource, /runs=\{floorRuns\}/);
@@ -1324,13 +1343,15 @@ test("the floor and the Manager desk are mutually exclusive regions inside works
   assert.match(workspaceMain, /floorOpen \? [\s\S]*?<TaskFloor/);
   // The floor owns the whole region: the desk panel lives in the composer dock, not here.
   assert.doesNotMatch(workspaceMain, /desk-panel|DeskConversation/);
-  // The dock mounts the strip as the hinge and the open panel right above it.
+  // The dock mounts the strip as the collapsed hinge and the open panel right above it.
   const composerDock = appSource.slice(
     appSource.indexOf('<div className="composer-dock">'),
     appSource.indexOf('<Composer', appSource.indexOf('<div className="composer-dock">')),
   );
-  assert.match(composerDock, /<div className="desk-anchor">\s*<DeskStrip/);
-  assert.match(composerDock, /\{deskPanelOpen \? \(\s*<DeskPanel>\s*<DeskConversation/);
+  assert.match(composerDock, /<div className="desk-anchor">\s*\{deskPanelOpen \? \(\s*<DeskPanel>/);
+  assert.match(composerDock, /<DeskSessions/);
+  assert.match(composerDock, /\{deskPanelOpen \? [\s\S]*?<DeskConversation/);
+  assert.match(composerDock, /\) : \(\s*<DeskStrip/);
   // No desk content: the floor fills the workspace with no empty chat box.
   assert.match(appSource, /const deskHasContent = floorOpen && \(deskTimeline\.length > 0 \|\| canStopDesk\);/);
 });
@@ -1341,11 +1362,12 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   // The floor always fills the column; there is no split mode that can shrink it away.
   assert.match(floorCss, /\.floor-workspace \.task-floor \{\s*min-height: 0;\s*flex: 1 1 auto;\s*overflow-y: auto;/);
   assert.doesNotMatch(floorCss, /floor-workspace\.is-split/);
-  // The strip is the hinge: the panel grows straight up from its top edge, same
-  // width, sized by the named workspace container — never the dock's own 45%.
+  // The strip is the collapsed hinge: the open panel grows straight up from the
+  // anchor's top edge, same width, sized by the named workspace container —
+  // never the dock's own 45%.
   assert.match(floorCss, /\.desk-anchor \{\s*position: relative;\s*display: flex;\s*flex-direction: column;/);
   assert.match(floorCss, /\.desk-panel \{\s*position: absolute;\s*z-index: 2;\s*inset-inline: 0;\s*bottom: 100%;\s*display: flex;\s*height: 45cqh;/);
-  assert.match(floorCss, /\.desk-panel \{[^}]*border-radius: var\(--radius-lg\) var\(--radius-lg\) 0 0;/);
+  assert.match(floorCss, /\.desk-panel \{[^}]*border-radius: var\(--radius-xl\) var\(--radius-xl\) 0 0;/);
   assert.match(floorCss, /\.desk-panel \{[^}]*box-shadow: var\(--shadow-composer\);/);
   assert.match(floorCss, /\.desk-panel \{[^}]*overflow: hidden;/);
   assert.doesNotMatch(floorCss, /desk-panel[^}]*backdrop-filter/);
@@ -1359,13 +1381,25 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   // The panel fades in place: no big slide, no backdrop.
   assert.match(floorCss, /@keyframes desk-panel-in \{\s*from \{\s*opacity: 0;\s*\}\s*to \{\s*opacity: 1;\s*\}\s*\}/);
   assert.doesNotMatch(floorCss, /translateY\(10px\)/);
-  // Collapsed, the desk is one quiet strip fused above the composer.
+  // Collapsed, the desk is one quiet strip fused as the top of the composer card.
   assert.match(appStyles, /\.desk-strip \{/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*border-bottom: 0;/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*border-radius: var\(--radius-xl\) var\(--radius-xl\) 0 0;/);
+  assert.doesNotMatch(appStyles, /\.desk-strip \{[^}]*margin: 0 auto 8px;/);
+  assert.doesNotMatch(appStyles, /\.desk-strip\.is-open/);
   assert.match(appStyles, /\.desk-strip:hover \{\s*border-color: var\(--border-strong\);/);
   assert.match(appStyles, /\.desk-strip-dot\.is-live \{\s*background: var\(--accent\);/);
+  // Open: the panel owns the chrome — top bar with the close control, one
+  // compact session row, then the thread. Queued follow-up rows fuse below.
+  assert.match(appStyles, /\.desk-card-head \{/);
+  assert.match(appStyles, /\.desk-card-close \{/);
+  assert.match(appStyles, /\.desk-session-list \{/);
+  assert.match(appStyles, /\.desk-session-chip\.is-selected \{/);
+  assert.match(appStyles, /\.desk-session-chip\.is-failed \.desk-session-dot \{\s*background: var\(--warning\);/);
+  assert.match(appStyles, /\.desk-anchor \+ \.composer-wrap \.composer-queued \{[^}]*border-top: 0;[^}]*border-radius: 0;/);
   // The floor stays above the desk; there is no swap and no new palette.
   assert.doesNotMatch(floorCss, /color-mix[^;]*desk/);
-  assert.doesNotMatch(floorCss, /--desk|floor-desk-heading|desk-shell|desk-card/);
+  assert.doesNotMatch(floorCss, /--desk|floor-desk-heading|desk-shell/);
 });
 
 test("the desk panel top edge drags to resize and remembers the height globally", () => {
@@ -1398,14 +1432,40 @@ test("the desk panel top edge drags to resize and remembers the height globally"
   assert.match(appStyles, /\.desk-panel \{\s*position: absolute;\s*z-index: 2;\s*inset-inline: 0;\s*bottom: 100%;/);
 });
 
-test("past Manager desk sessions collapse into cards behind the latest session", () => {
+test("the open desk lists conversations as chips and renders only the selected thread", () => {
   assert.match(deskConversationSource, /groupDeskSessions\(props\.timeline, props\.runs\)/);
-  assert.match(deskConversationSource, /index === sessions\.length - 1/);
-  assert.match(deskConversationSource, /className="desk-session-card"/);
-  assert.match(deskConversationSource, /aria-expanded=\{expanded\}/);
-  assert.match(deskConversationSource, /formatDeskSessionMeta\(session, Date\.now\(\)\)/);
-  assert.match(appStyles, /\.desk-session-card \{/);
-  assert.match(appStyles, /\.desk-session\.is-expanded \.desk-session-chevron/);
+  assert.match(deskConversationSource, /sessions\.find\(\(candidate\) => candidate\.key === props\.sessionKey\)/);
+  assert.match(deskConversationSource, /const items = session\?\.items \?\? \[\]/);
+  assert.doesNotMatch(deskConversationSource, /desk-session-card/);
+  // Armed New conversation: one quiet line in the card, not a blank thread.
+  assert.match(deskConversationSource, /DESK_LOCAL_SESSION_KEY/);
+  assert.match(deskConversationSource, /desk-empty-state/);
+  assert.match(deskConversationSource, /The next message starts a new conversation/);
+  assert.match(appStyles, /\.desk-empty-state \{/);
+  assert.doesNotMatch(deskConversationSource, /expandedSessions/);
+  assert.doesNotMatch(deskConversationSource, /formatDeskSessionMeta/);
+  // The chip list lives in its own compact component above the thread.
+  assert.match(deskSessionsSource, /desk-session-chip/);
+  assert.match(deskSessionsSource, /session\.firstUserMessage/);
+  assert.match(deskSessionsSource, /DESK_LOCAL_SESSION_KEY/);
+  assert.match(deskSessionsSource, /\.\.\.props\.sessions\]\.reverse\(\)/);
+  assert.match(appStyles, /\.desk-session-chip \{/);
+  assert.match(appStyles, /\.desk-session-chip\.is-selected \{/);
+  // The strip is the collapsed affordance only; it no longer carries an open state.
+  assert.match(deskStripSource, /aria-expanded=\{false\}/);
+  assert.doesNotMatch(deskStripSource, /ChevronDown/);
+  assert.doesNotMatch(appStyles, /\.desk-session-card/);
+  assert.doesNotMatch(appStyles, /\.desk-session\.is-expanded/);
+});
+
+test("the desk New conversation control is an icon button that never wraps the toolbar", () => {
+  assert.match(composerSource, /\{props\.onNewConversation \? \(\s*<button[\s\S]{0,140}className="composer-icon-button"/);
+  assert.match(composerSource, /aria-label="New conversation with the Manager"/);
+  assert.match(composerSource, /title="Start a new conversation with the Manager"/);
+  assert.match(composerSource, /<MessageSquarePlus size=\{20\} \/>/);
+  assert.doesNotMatch(composerSource, /composer-new-conversation/);
+  assert.doesNotMatch(composerSource, /<span>New conversation<\/span>/);
+  assert.doesNotMatch(appStyles, /\.composer-new-conversation/);
 });
 
 test("empty floor sections collapse into chips and the headline reports completed tasks", () => {
@@ -1419,7 +1479,7 @@ test("empty floor sections collapse into chips and the headline reports complete
 
 test("the desk scroller, not main-scroll, follows new Manager messages", () => {
   assert.match(appSource, /const deskStickToBottomRef = useRef\(false\);/);
-  assert.match(appSource, /if \(!floorOpen \|\| !deskPanelOpen\) return;[\s\S]{0,200}deskStickToBottomRef\.current = true;/);
+  assert.match(appSource, /if \(!floorOpen \|\| !deskPanelOpen\) return;[\s\S]{0,320}deskStickToBottomRef\.current = true;/);
   const deskScrollEffects = appSource.slice(
     appSource.indexOf("const scroller = deskThreadRef.current;"),
     appSource.indexOf("\n  }, [floorDeskTimelineLength, floorDeskTimelineTail]);"),
@@ -1441,7 +1501,7 @@ test("the desk scroller, not main-scroll, follows new Manager messages", () => {
 test("switching projects while the floor is open re-pins the desk and remounts the thread", () => {
   // The pin effect re-runs when the project desk changes, not only on floor open.
   const pinStart = appSource.indexOf("deskStickToBottomRef.current = true;\n");
-  const pinEnd = appSource.indexOf("\n  }, [floorOpen, deskId, deskPanelOpen]);", pinStart);
+  const pinEnd = appSource.indexOf("\n  }, [floorOpen, deskId, deskPanelOpen, deskTargetSessionKey]);", pinStart);
   assert.ok(pinStart >= 0 && pinEnd > pinStart);
   const pinEffect = appSource.slice(pinStart, pinEnd);
   assert.match(pinEffect, /scroller\.scrollTo\(\{ top: scroller\.scrollHeight \}\)/);
@@ -1450,15 +1510,22 @@ test("switching projects while the floor is open re-pins the desk and remounts t
   assert.match(appSource, /<DeskConversation\s+key=\{deskId\}\s+threadRef=\{deskThreadRef\}/);
 });
 
-test("floor fixtures mirror the hinged desk panel and prove bricks keep the floor", () => {
+test("floor fixtures mirror the desk card and prove bricks keep the floor", () => {
   assert.match(fixturesSource, /const hasContent = timeline\.length > 0;/);
-  assert.match(fixturesSource, /beforeComposer=\{hasContent \? \(\s*<div className="desk-anchor">\s*<DeskStrip/);
-  assert.match(fixturesSource, /\{props\.deskOpen \? \(\s*<DeskPanel>\s*<DeskConversation/);
-  assert.match(fixturesSource, /<DeskStrip/);
+  assert.match(fixturesSource, /beforeComposer=\{hasContent \? \(\s*<div className="desk-anchor">/);
+  assert.match(fixturesSource, /\{props\.deskOpen \? \(\s*<DeskPanel>/);
+  assert.match(fixturesSource, /<DeskSessions/);
+  assert.match(fixturesSource, /<DeskConversation/);
+  assert.match(fixturesSource, /sessionKey=\{selectedKey\}/);
+  assert.match(fixturesSource, /\) : \(\s*<DeskStrip/);
+  assert.match(fixturesSource, /newConversation/);
+  assert.match(fixturesSource, /id: "desk"/);
   assert.match(fixturesSource, /id: "desk-long"/);
   assert.match(fixturesSource, /id: "desk-open"/);
-  assert.match(fixturesSource, /open panel: past exchanges collapse into session cards floating over the floor/);
-  assert.match(fixturesSource, /the panel floats over the bricks without shrinking the floor/);
+  assert.match(fixturesSource, /id: "desk-switch"/);
+  assert.match(fixturesSource, /id: "desk-new"/);
+  assert.match(fixturesSource, /session chips above the card; selecting one shows only that thread/);
+  assert.match(fixturesSource, /the card sits on the composer with its own close control and session chips/);
   // The fixture frame is the same column as workspace-main: named container, pinned dock, full-height floor.
   assert.match(fixturesStyles, /\.floor-dispatch \{\s*container: workspace \/ size;\s*--main-content-gutter: 16px;\s*display: flex;\s*height: 520px;/);
   assert.match(fixturesStyles, /\.floor-dispatch \.floor-workspace \{\s*min-height: 0;\s*flex: 1;/);

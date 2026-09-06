@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
-import { MessagesSquare } from "lucide-react";
+import { MessagesSquare, X } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -46,8 +46,9 @@ import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDr
 import { TaskFloor } from "./components/TaskFloor.js";
 import { DeskConversation } from "./components/DeskConversation.js";
 import { DeskPanel } from "./components/DeskPanel.js";
+import { DeskSessions } from "./components/DeskSessions.js";
 import { DeskStrip } from "./components/DeskStrip.js";
-import { latestDeskExchange } from "./desk-sessions.js";
+import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
 
 // ---------------------------------------------------------------------------
@@ -171,6 +172,10 @@ function FloorDeskPanel(props: {
     messages: Array<{ role: "user" | "assistant"; text: string }>
   }>;
   deskOpen?: boolean;
+  /** Preset the selected conversation; omitted defaults to the latest run. */
+  selectedRunId?: string;
+  /** Preset the new-conversation state: no run selected, next send starts fresh. */
+  newConversation?: boolean;
 }): ReactElement {
   const deskTask = "desk:repo-fixture";
   let minute = 0;
@@ -208,14 +213,21 @@ function FloorDeskPanel(props: {
   const deskRunning = deskRuns.some((run) => isAgentRunInProgress(run.status));
   const hasContent = timeline.length > 0;
   const exchange = latestDeskExchange(timeline, deskRuns);
+  const deskSessions = groupDeskSessions(timeline, deskRuns);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(() => props.newConversation ? null : (props.selectedRunId ?? deskRuns.at(-1)?.id ?? null));
+  const selectedKey = selectedRunId ?? DESK_LOCAL_SESSION_KEY;
   return (
     <div className="floor-dispatch">
       <div className="floor-workspace">
         <FloorPanel tasks={props.tasks} {...(props.runs ? { runs: props.runs } : {})} {...(props.live ? { live: props.live } : {})} />
       </div>
       <ComposerPanel
-        placeholder={deskRunning ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager"}
+        placeholder={selectedRunId ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager"}
+        showContext={false}
         canStop={deskRunning}
+        {...(deskSessions.some((session) => session.key !== DESK_LOCAL_SESSION_KEY)
+          ? { onNewConversation: () => setSelectedRunId(null) }
+          : {})}
         agents={[manager]}
         owner={{ type: "agent", id: manager.id }}
         agentDisabled
@@ -223,19 +235,29 @@ function FloorDeskPanel(props: {
         accessDisabled
         beforeComposer={hasContent ? (
           <div className="desk-anchor">
-            <DeskStrip
-              open={props.deskOpen ?? false}
-              working={deskRunning}
-              failed={exchange?.failed ?? false}
-              text={exchange?.text ?? ""}
-              at={exchange?.at ?? ""}
-              onToggle={noop}
-            />
             {props.deskOpen ? (
               <DeskPanel>
+                <div className="desk-card-head">
+                  <span className="desk-card-title">Manager</span>
+                  <button
+                    className="desk-card-close"
+                    type="button"
+                    aria-label="Hide Manager conversation"
+                    title="Hide Manager conversation"
+                    onClick={noop}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+                <DeskSessions
+                  sessions={deskSessions}
+                  selectedKey={selectedKey}
+                  onSelect={(key) => { if (key !== DESK_LOCAL_SESSION_KEY) setSelectedRunId(key); }}
+                />
                 <DeskConversation
                   timeline={timeline}
                   runs={deskRuns}
+                  sessionKey={selectedKey}
                   agent={manager}
                   agentName={manager.name}
                   agentColor={manager.color || null}
@@ -248,7 +270,15 @@ function FloorDeskPanel(props: {
                   onOpenAgentDetails={noop}
                 />
               </DeskPanel>
-            ) : null}
+            ) : (
+              <DeskStrip
+                working={deskRunning}
+                failed={exchange?.failed ?? false}
+                text={exchange?.text ?? ""}
+                at={exchange?.at ?? ""}
+                onToggle={noop}
+              />
+            )}
           </div>
         ) : null}
       />
@@ -763,6 +793,8 @@ function ComposerPanel(props: {
   agentMenuOpen?: boolean;
   diffSummary?: WorktreeDiffSummary | null;
   beforeComposer?: ReactNode;
+  showContext?: boolean;
+  onNewConversation?(): void;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -780,6 +812,8 @@ function ComposerPanel(props: {
           : {})}
         value={props.value ?? ""}
         placeholder={props.placeholder ?? "Ask for a change or send a follow-up"}
+        {...(props.showContext !== undefined ? { showContext: props.showContext } : {})}
+        {...(props.onNewConversation ? { onNewConversation: props.onNewConversation } : {})}
         busy={false}
         canStop={props.canStop ?? true}
         accessMode={props.accessMode ?? "full"}
@@ -1638,7 +1672,7 @@ const catalog: FixtureSection[] = [
       {
         id: "desk-long",
         title: "Long desk history",
-        note: "open panel: past exchanges collapse into session cards floating over the floor",
+        note: "open panel: session chips above the card; selecting one shows only that thread",
         width: 720,
         render: () => (
           <FloorDeskPanel
@@ -1696,7 +1730,7 @@ const catalog: FixtureSection[] = [
       {
         id: "desk-open",
         title: "Manager desk open",
-        note: "strip toggles the conversation panel; the panel floats over the bricks without shrinking the floor",
+        note: "the card sits on the composer with its own close control and session chips",
         width: 720,
         render: () => (
           <FloorDeskPanel
@@ -1717,6 +1751,79 @@ const catalog: FixtureSection[] = [
                 messages: [
                   { role: "user", text: "What's stuck on the floor?" },
                   { role: "assistant", text: "Two open items: **Accept the sidebar rename** is waiting on delivery, and **Wire the composer queue** is still running. I can split the queued docs pass if you want." },
+                ],
+              },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "desk-switch",
+        title: "Manager desk · session switch",
+        note: "an older conversation is selected: only that thread renders and it is the send target",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            selectedRunId="desk-run-1"
+            tasks={[
+              makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+            ]}
+            runs={[
+              makeFloorRun("d1", 42 * 60_000),
+              makeFloorRun("run-1", 19 * 60_000, "running"),
+            ]}
+            live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                messages: [
+                  { role: "user", text: "What's stuck on the floor?" },
+                  { role: "assistant", text: "Two open items: **Accept the sidebar rename** is waiting on delivery, and **Wire the composer queue** is still running." },
+                ],
+              },
+              {
+                id: "desk-run-2",
+                messages: [
+                  { role: "user", text: "Split the docs pass into two bricks?" },
+                  { role: "assistant", text: "Done — I queued **Docs pass** and left the floor untouched." },
+                ],
+              },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "desk-new",
+        title: "Manager desk · new conversation",
+        note: "the live conversation is parked; the next message starts a fresh run",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            newConversation
+            tasks={[
+              makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+            ]}
+            runs={[
+              makeFloorRun("d1", 42 * 60_000),
+              makeFloorRun("run-1", 19 * 60_000, "running"),
+            ]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                messages: [
+                  { role: "user", text: "What's stuck on the floor?" },
+                  { role: "assistant", text: "Two open items: **Accept the sidebar rename** is waiting on delivery, and **Wire the composer queue** is still running." },
+                ],
+              },
+              {
+                id: "desk-run-2",
+                messages: [
+                  { role: "user", text: "Split the docs pass into two bricks?" },
+                  { role: "assistant", text: "Done — I queued **Docs pass** and left the floor untouched." },
                 ],
               },
             ]}

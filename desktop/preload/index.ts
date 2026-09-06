@@ -151,6 +151,7 @@ const api: DesktopApi = Object.freeze({
   setTaskPendingInitialAttachments: (input: SetTaskPendingInitialAttachmentsInput) => ipcRenderer.invoke(DESKTOP_IPC.setTaskPendingInitialAttachments, input),
   sendManagerDesk: (input: ManagerDeskSendInput) => ipcRenderer.invoke(DESKTOP_IPC.sendManagerDesk, input),
   stopManagerDesk: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopManagerDesk, repoId),
+  releaseManagerDesk: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.releaseManagerDesk, repoId),
   stopTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopTask, taskId),
   abandonTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.abandonTask, taskId),
   respondTaskPermission: (input: TaskPermissionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskPermission, input),

@@ -132,6 +132,7 @@ export const DESKTOP_IPC = {
   setTaskPendingInitialAttachments: "ctx-desktop:task:set-pending-initial-attachments",
   sendManagerDesk: "ctx-desktop:desk:send",
   stopManagerDesk: "ctx-desktop:desk:stop",
+  releaseManagerDesk: "ctx-desktop:desk:release",
   stopTask: "ctx-desktop:task:stop",
   abandonTask: "ctx-desktop:task:abandon",
   respondTaskPermission: "ctx-desktop:task:respond-permission",
@@ -430,6 +431,7 @@ export interface DesktopApi {
   setTaskPendingInitialAttachments(input: SetTaskPendingInitialAttachmentsInput): Promise<TaskRecord>;
   sendManagerDesk(input: ManagerDeskSendInput): Promise<AgentRun>;
   stopManagerDesk(repoId: string): Promise<AgentRun | null>;
+  releaseManagerDesk(repoId: string): Promise<AgentRun | null>;
   stopTask(taskId: string): Promise<TaskRecord>;
   abandonTask(taskId: string): Promise<TaskRecord>;
   respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
@@ -1328,6 +1330,8 @@ export interface ManagerDeskSendInput {
   message: string;
   attachments?: ImageAttachmentInput[];
   runtimeTarget?: RuntimeTarget;
+  /** Continue a specific desk conversation (run id) instead of the live one; a fresh run is created when omitted. */
+  runId?: string;
   /** Send an already queued desk follow-up as an interruption of the active turn. */
   messageId?: string;
   interrupt?: boolean;

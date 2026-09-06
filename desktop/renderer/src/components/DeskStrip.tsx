@@ -1,12 +1,13 @@
 import type { ReactElement } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronUp } from "lucide-react";
 import { formatDeskRelativeTime } from "../desk-sessions.js";
 
 // The Manager desk collapses into one quiet row fused above the composer:
-// the latest exchange at a glance, and the toggle for the full history panel.
+// the latest exchange at a glance, and the affordance that expands the
+// conversation panel. When the panel is open the strip is gone — the close
+// control lives in the panel's own top bar.
 
 interface DeskStripProps {
-  open: boolean;
   /** A desk run is mid-turn (or a send is in flight) — show the shimmer instead of stale text. */
   working: boolean;
   failed: boolean;
@@ -19,9 +20,9 @@ export function DeskStrip(props: DeskStripProps): ReactElement {
   return (
     <button
       type="button"
-      className={`desk-strip${props.open ? " is-open" : ""}`}
-      aria-expanded={props.open}
-      aria-label={props.open ? "Hide Manager conversation" : "Show Manager conversation"}
+      className="desk-strip"
+      aria-expanded={false}
+      aria-label="Show Manager conversation"
       onClick={props.onToggle}
     >
       <span className={`desk-strip-dot${props.failed ? " is-failed" : ""}${props.working ? " is-live" : ""}`} aria-hidden="true" />
@@ -34,9 +35,7 @@ export function DeskStrip(props: DeskStripProps): ReactElement {
       {!props.working && props.at ? (
         <span className="desk-strip-time">{formatDeskRelativeTime(props.at, Date.now())}</span>
       ) : null}
-      {props.open
-        ? <ChevronDown size={13} className="desk-strip-chevron" aria-hidden="true" />
-        : <ChevronUp size={13} className="desk-strip-chevron" aria-hidden="true" />}
+      <ChevronUp size={13} className="desk-strip-chevron" aria-hidden="true" />
     </button>
   );
 }

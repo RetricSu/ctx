@@ -393,7 +393,7 @@ export class TaskRunService {
       resumed.sessionId = sessionId;
       // Capture the transcript before the new user message is recorded, so the
       // re-seed prompt never echoes the message it is about to deliver.
-      const transcript = rejoined ? "" : await this.sideChatTranscript(run.id);
+      const transcript = rejoined ? "" : await this.recordedTranscript(run.id);
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
       await this.recordAndEmit(resumed, {
         taskId: run.taskId,
@@ -858,22 +858,19 @@ export class TaskRunService {
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
     const live = this.liveMain(deskId);
-    if (live) {
-      if (!live.sessionId) throw new Error("Agent session is not ready.");
-      const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
-      live.pendingFollowups.push(followup);
-      await this.recordAndEmit(live, {
-        taskId: deskId,
-        kind: "followup",
-        messageId: followup.id,
-        message,
-        attachments: await this.attachmentMetadata(attachments),
-        status: "queued",
-        source: "followup",
-      });
-      if (live.sessionIdle && !live.idleHandling) await this.dispatchNextFollowup(live);
-      return this.workflowService.getAgentRun(live.runId);
+    // A follow-up targets the selected conversation. When a different run is
+    // selected, the live one is released first — only one live desk at a time.
+    if (input.runId) {
+      if (live && live.runId !== input.runId) await this.releaseDeskLive(live);
+      if (live && live.runId === input.runId) {
+        return this.sendDeskFollowup(live, message, attachments);
+      }
+      const run = await this.workflowService.getAgentRun(input.runId);
+      if (run.taskId !== deskId) throw new Error("The selected Manager conversation does not belong to this project.");
+      if (this.liveMain(deskId)) throw new Error("This desk already has a live conversation.");
+      return this.resumeDeskRun(run, message, attachments);
     }
+    if (live) return this.sendDeskFollowup(live, message, attachments);
     const inventory = await this.runtimeFactory.inspectAll();
     const prepared = await this.agentService.prepareDeskRun({
       repoId,
@@ -889,6 +886,47 @@ export class TaskRunService {
     const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
     await this.executeDeskRun(run, prepared, message, followup, attachments);
     return this.workflowService.getAgentRun(run.id);
+  }
+
+  private async sendDeskFollowup(active: ActiveRun, message: string, attachments: ImageAttachmentInput[]): Promise<AgentRun> {
+    if (!active.sessionId) throw new Error("Agent session is not ready.");
+    const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
+    active.pendingFollowups.push(followup);
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "followup",
+      messageId: followup.id,
+      message,
+      attachments: await this.attachmentMetadata(attachments),
+      status: "queued",
+      source: "followup",
+    });
+    if (active.sessionIdle && !active.idleHandling) await this.dispatchNextFollowup(active);
+    return this.workflowService.getAgentRun(active.runId);
+  }
+
+  async releaseManagerDesk(repoId: string): Promise<AgentRun | null> {
+    const deskId = deskTaskId(repoId);
+    const actives = this.livesForTask(deskId);
+    if (actives.length === 0) {
+      const runs = await this.workflowService.listTaskAgentRuns(deskId);
+      return runs.at(-1) ?? null;
+    }
+    for (const active of actives) {
+      await this.releaseDeskLive(active);
+    }
+    return this.workflowService.getAgentRun(actives[0]!.runId);
+  }
+
+  /** Park the live desk conversation so another run can take the single slot.
+   *  An idle run keeps its "idle" status and can be resumed later; a mid-turn
+   *  run cannot be parked safely and is stopped like a user stop. */
+  private async releaseDeskLive(active: ActiveRun): Promise<void> {
+    if (active.sessionIdle) {
+      await this.releaseActive(active);
+      return;
+    }
+    await this.haltActive(active, "Manager conversation was released while the Agent was working.");
   }
 
   async stopManagerDesk(repoId: string): Promise<AgentRun | null> {
@@ -1102,6 +1140,9 @@ export class TaskRunService {
       // Idle delivery review is waiting on the human, not an in-flight Agent turn.
       // Closing the app should keep Accept delivery / follow-up, not look like a stop.
       if (park) return;
+      // An idle Manager desk was not mid-work: keep the run idle and let the
+      // next message start a fresh session after restart.
+      if (isDeskTaskId(active.taskId) && active.sessionIdle) return;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_attention", completedAt: new Date().toISOString(), issue: "App shut down while this Agent Run was active. Inspect evidence before retrying." }).catch(() => undefined);
       if (!isDeskTaskId(active.taskId)) {
         await this.projectService.setTaskStatus(active.taskId, "needs_attention", "App shut down while the Agent session was active. Re-run or inspect before continuing.").catch(() => undefined);
@@ -1301,6 +1342,109 @@ export class TaskRunService {
       await this.failActiveRun(active, error);
       throw error;
     }
+  }
+
+  /** Rejoin a parked desk run: same run, same runtime session when the
+   *  runtime supports resume; otherwise a fresh runtime session re-seeded with
+   *  the recorded transcript so the conversation can continue. */
+  private async resumeDeskRun(
+    run: AgentRun,
+    message: string,
+    attachments: ImageAttachmentInput[],
+  ): Promise<AgentRun> {
+    const deskId = run.taskId;
+    this.assertLaneFree(deskId, "main");
+    const service = this.runtimeFactory.createService(run.runtimeTarget);
+    const active: ActiveRun = {
+      taskId: deskId,
+      runId: run.id,
+      agentId: run.agent.agentId,
+      lane: run.lane,
+      sessionId: null,
+      service,
+      unsubscribe: () => undefined,
+      checkAbort: null,
+      sessionIdle: false,
+      stopping: false,
+      target: run.runtimeTarget,
+      accessMode: run.effectiveAccessMode,
+      outputText: "",
+      pendingFollowups: [],
+      idleHandling: false,
+      sendingFollowup: false,
+      handoffSummary: null,
+      suppressTextCapture: false,
+      toolSession: null,
+      workspaceMode: "read_only",
+      pendingSquadAssignmentIds: [],
+      reconnect: null,
+      lastReconnectKey: null,
+    };
+    this.listenToService(active);
+    this.setActive(active);
+    try {
+      await this.workflowService.updateAgentRun(run.id, { status: "starting", issue: null, completedAt: null });
+      await this.attachToolSession(active);
+      await service.start({
+        cwd: await this.workspaceRootFor(deskId),
+        accessMode: run.effectiveAccessMode,
+        workspaceMode: "read_only",
+        target: run.runtimeTarget,
+        ...(active.toolSession ? { toolSession: active.toolSession } : {}),
+      });
+      let rejoined = false;
+      let sessionId: string | null = null;
+      if (run.sessionId && service.resumeSession) {
+        try {
+          await service.resumeSession(run.sessionId);
+          sessionId = run.sessionId;
+          rejoined = true;
+        } catch {
+          sessionId = null;
+        }
+      }
+      if (!sessionId) sessionId = await service.createSession("Manager desk");
+      active.sessionId = sessionId;
+      await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
+      await this.recordAndEmit(active, {
+        taskId: deskId,
+        kind: "status",
+        status: "running",
+        message: rejoined
+          ? `Resumed the Manager conversation with ${runtimeLabel(run.runtimeTarget)}.`
+          : `Restarted the Manager conversation with ${runtimeLabel(run.runtimeTarget)} from the recorded transcript.`,
+      });
+      await this.recordAndEmit(active, {
+        taskId: deskId,
+        kind: "followup",
+        messageId: `followup_${randomBytes(6).toString("hex")}`,
+        message,
+        attachments: await this.attachmentMetadata(attachments),
+        status: "sent",
+        source: "followup",
+      });
+      if (rejoined) {
+        this.recordTurnPrompt(active, message, undefined, active.target.model ?? undefined, attachments.length > 0);
+        await service.prompt(sessionId, message, undefined, active.target.model ?? undefined, attachments);
+      } else {
+        const transcript = await this.recordedTranscript(run.id);
+        const stageInstructions = [
+          "This Manager conversation was restarted after its previous session ended. Continue the conversation from the recorded transcript.",
+          ...(transcript ? [`Transcript so far:\n\n${transcript}`] : []),
+          `Latest message from the user:\n\n${message}`,
+        ].join("\n\n");
+        const prompt = this.promptBuilder.buildDesk({ agent: run.agent, stageInstructions });
+        this.recordTurnPrompt(active, prompt.prompt, prompt.system, active.target.model ?? undefined, attachments.length > 0);
+        await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined, attachments);
+      }
+    } catch (error) {
+      if (active.reconnect?.turnPrompt && await this.retryOrFailActiveRun(active, errorMessage(error))) {
+        return this.workflowService.getAgentRun(run.id);
+      }
+      await this.failActiveRun(active, error);
+      throw error;
+    }
+    return this.workflowService.getAgentRun(run.id);
   }
 
   private listenToService(active: ActiveRun): void {
@@ -1601,7 +1745,9 @@ export class TaskRunService {
       completedAt: new Date().toISOString(),
     });
     if (await this.dispatchNextFollowup(active)) return;
-    await this.releaseActive(active);
+    // The desk keeps its live session between replies: the next message
+    // continues this conversation. A fresh session starts only when the live
+    // session is gone — stop, crash, or app restart.
   }
 
   private async completeLegacyImplementationIdle(active: ActiveRun): Promise<void> {
@@ -1841,8 +1987,8 @@ export class TaskRunService {
     return null;
   }
 
-  /** Rebuild a readable transcript from the recorded side chat events. */
-  private async sideChatTranscript(runId: string): Promise<string> {
+  /** Rebuild a readable transcript from the recorded events of one run (side chat or desk). */
+  private async recordedTranscript(runId: string): Promise<string> {
     const events = await this.eventStore.list(runId);
     const lines: string[] = [];
     let assistant = "";

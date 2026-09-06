@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Hand, Image as ImageIcon, Laptop, ListTodo, LoaderCircle, Mic, Pencil, Play, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Hand, Image as ImageIcon, Laptop, ListTodo, LoaderCircle, MessageSquarePlus, Mic, Pencil, Play, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
   AgentSquad,
@@ -61,6 +61,10 @@ interface ComposerProps {
   attachmentsDisabled?: boolean;
   /** Follow-ups waiting for the Agent to finish the current turn. Shown in place of the context bar. */
   queuedFollowups: QueuedFollowupPreview[];
+  /** Floor/desk mode hides the task context bar: the Manager strip is the context. */
+  showContext?: boolean;
+  /** Floor/desk mode: park the live Manager conversation and start a new one on the next send. */
+  onNewConversation?(): void;
   onSteerQueuedFollowup(messageId: string): void;
   onDiscardQueuedFollowup(messageId: string): void;
   onEditQueuedFollowup(messageId: string): void;
@@ -218,14 +222,14 @@ export function Composer(props: ComposerProps): ReactElement {
             />
           ))}
         </div>
-      ) : (
+      ) : props.showContext !== false ? (
         <div className="composer-context" aria-label="Task context">
           <span><Folder size={17} />{props.projectName ?? "No project"}</span>
           <span><Laptop size={17} />Local</span>
           <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
           <WorktreeDiffBadge summary={diffSummary} {...(props.onOpenFileTree ? { onOpen: props.onOpenFileTree } : {})} />
         </div>
-      )}
+      ) : null}
       <div className={`composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}>
         {dragDepth > 0 ? (
           <div className="composer-drop-hint" role="status">Drop files to attach</div>
@@ -319,6 +323,17 @@ export function Composer(props: ComposerProps): ReactElement {
             >
               <Plus size={20} />
             </button>
+            {props.onNewConversation ? (
+              <button
+                className="composer-icon-button"
+                type="button"
+                aria-label="New conversation with the Manager"
+                title="Start a new conversation with the Manager"
+                onClick={props.onNewConversation}
+              >
+                <MessageSquarePlus size={20} />
+              </button>
+            ) : null}
             <details className={`access-picker access-${props.accessMode}${props.accessDisabled ? " is-disabled" : ""}`} ref={accessMenuRef}>
               <summary
                 aria-label="Agent access permissions"

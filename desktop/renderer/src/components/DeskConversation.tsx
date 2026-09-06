@@ -1,6 +1,5 @@
-import { Fragment, useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { CSSProperties, ReactElement, Ref } from "react";
-import { ChevronRight } from "lucide-react";
 import type { AgentDefinition, AgentRun, TaskRunEvent } from "../../../shared/ipc.js";
 import { isAgentRunInProgress } from "../../../shared/ipc.js";
 import {
@@ -23,16 +22,18 @@ import {
   stripContinuityCandidates,
   type TaskTimelineItem,
 } from "../task-timeline.js";
-import { formatDeskSessionMeta, groupDeskSessions } from "../desk-sessions.js";
+import { DESK_LOCAL_SESSION_KEY, groupDeskSessions } from "../desk-sessions.js";
 
-// The Manager desk keeps one pseudo-task per project; every exchange is a
-// fresh runtime session by design. Past sessions render as collapsed cards so
-// the thread stays short — only the latest session is always expanded.
+// The Manager desk keeps one pseudo-task per project; each run is one
+// conversation. The panel renders only the selected session's thread — past
+// sessions are listed as chips above, not stacked inside the thread.
 
 interface DeskConversationProps {
   threadRef?: Ref<HTMLElement>;
   timeline: TaskTimelineItem[];
   runs: AgentRun[];
+  /** Run id of the session to render; DESK_LOCAL_SESSION_KEY for the optimistic tail. */
+  sessionKey: string;
   agent?: AgentDefinition | null;
   agentName: string;
   agentColor: string | null;
@@ -46,21 +47,13 @@ interface DeskConversationProps {
 }
 
 export function DeskConversation(props: DeskConversationProps): ReactElement {
-  const timings = buildMessageTimings(props.timeline, props.runs, {
-    status: props.runs.some((run) => isAgentRunInProgress(run.status)) ? "running" : "ready_to_run",
-    updatedAt: props.runs.at(-1)?.updatedAt ?? new Date().toISOString(),
-  });
   const sessions = useMemo(() => groupDeskSessions(props.timeline, props.runs), [props.timeline, props.runs]);
-  const [expandedSessions, setExpandedSessions] = useState<ReadonlySet<string>>(() => new Set());
-
-  const toggleSession = (key: string) => {
-    setExpandedSessions((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
+  const session = sessions.find((candidate) => candidate.key === props.sessionKey) ?? null;
+  const items = session?.items ?? [];
+  const timings = buildMessageTimings(items, props.runs, {
+    status: session?.run && isAgentRunInProgress(session.run.status) ? "running" : "ready_to_run",
+    updatedAt: session?.run?.updatedAt ?? new Date().toISOString(),
+  });
 
   const renderItems = (items: TaskTimelineItem[]): ReactElement[] => {
     const rendered: ReactElement[] = [];
@@ -218,32 +211,14 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
       style={props.agentColor ? { "--thread-leader-accent": props.agentColor } as CSSProperties : undefined}
       aria-label="Manager desk"
     >
-      {sessions.map((session, index) => {
-        const isCurrent = index === sessions.length - 1;
-        if (isCurrent) return <Fragment key={session.key}>{renderItems(session.items)}</Fragment>;
-        const expanded = expandedSessions.has(session.key);
-        return (
-          <div className={`desk-session${expanded ? " is-expanded" : ""}`} key={session.key}>
-            <button
-              type="button"
-              className="desk-session-card"
-              aria-expanded={expanded}
-              onClick={() => toggleSession(session.key)}
-            >
-              <span className={`desk-session-dot${session.failed ? " is-failed" : ""}`} aria-hidden="true" />
-              <span className="desk-session-title">{session.firstUserMessage ?? "No text message"}</span>
-              <span className="desk-session-meta">{formatDeskSessionMeta(session, Date.now())}</span>
-              <ChevronRight size={13} className="desk-session-chevron" aria-hidden="true" />
-            </button>
-            {expanded ? renderItems(session.items) : null}
-          </div>
-        );
-      })}
+      {items.length > 0 ? renderItems(items) : props.sessionKey === DESK_LOCAL_SESSION_KEY ? (
+        <p className="desk-empty-state">The next message starts a new conversation.</p>
+      ) : null}
       {shouldShowAgentWorkingHint({
-        timeline: props.timeline,
-        taskStatus: props.runs.some((run) => isAgentRunInProgress(run.status)) ? "running" : "ready_to_run",
+        timeline: items,
+        taskStatus: session?.run && isAgentRunInProgress(session.run.status) ? "running" : "ready_to_run",
         busyAction: props.busyAction,
-        runStatuses: props.runs.map((run) => run.status),
+        runStatuses: session?.run ? [session.run.status] : [],
       }) ? (
         <ThreadMessage role="assistant" agent={props.agent ?? null}>
           <p className="thinking-line">{props.agentName} is working…</p>
