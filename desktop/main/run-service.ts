@@ -2479,7 +2479,6 @@ ${message}`;
         renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
         readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
         assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
-        startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
       ]),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       showTextTool((input, ctx) => this.executeShowText(ctx, input)),
@@ -2493,6 +2492,7 @@ ${message}`;
       inspectUsageTool((input, ctx) => this.executeInspectUsage(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
+      startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
     ], context);
     if (tools.length === 0) return;
     active.toolSession = await openAgentToolSession({ context, tools });
@@ -2656,10 +2656,9 @@ ${message}`;
 
   private async executeStartTask(context: ToolContext, input: StartTaskToolInput): Promise<string> {
     const active = this.activeForTool(context);
-    if (isDeskTaskId(active.taskId)) throw new Error("Desk cannot start construction tasks.");
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
     const currentRepoId = await this.repoIdForRun(active.taskId);
     const task = await this.projectService.getTask(input.taskId);
-    if (isDeskTaskId(task.id)) throw new Error("Desk is not a construction task.");
     if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
     if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
       throw new Error(`Task must be ready_to_run or needs_attention before starting; found ${task.status}.`);

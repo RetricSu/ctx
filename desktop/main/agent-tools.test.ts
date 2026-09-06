@@ -1139,12 +1139,23 @@ test("adapters render boolean and enum parameters", async () => {
   }
 });
 
-test("run-service registers start_task on main-lane sessions only", () => {
+test("run-service registers start_task for desk callers too, rejecting only desk targets", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
   assert.match(source, /startTaskTool\(/);
   assert.match(source, /executeStartTask/);
   assert.match(source, /Task must be ready_to_run or needs_attention before starting/);
-  assert.doesNotMatch(source, /executeStartTask\(.*\)\s*\{[^}]*desk/);
+  // start_task sits beside create_task, outside the desk-exclusion array, so a desk session can start queued tasks.
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /startTaskTool/);
+  const toolsStart = source.indexOf("const tools = selectTools([");
+  const toolsEnd = source.indexOf("], context);", toolsStart);
+  const toolsBlock = source.slice(toolsStart, toolsEnd);
+  assert.match(toolsBlock, /createTaskTool\([^)]*\)[\s\S]*startTaskTool\(/);
+  // Only the target is rejected as a desk, never the caller.
+  assert.match(source, /Desk is not a construction task/);
+  assert.doesNotMatch(source, /Desk cannot start construction tasks/);
 });
 
 test("task status machine stays closed: todo is ready_to_run, no new status or floor band", () => {

@@ -3674,7 +3674,7 @@ const TaskThread = memo(function TaskThread(props: {
             ? <div className="message-actions"><button className="button-secondary" type="button" onClick={props.onStartTask}>Back to project</button></div>
             : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
         </ThreadMessage>
-      ) : props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 ? (
+      ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 ? (
         <ThreadMessage role="system">
           <p>No agent is running on this task yet. Start it when you're ready.</p>
           <div className="message-actions">

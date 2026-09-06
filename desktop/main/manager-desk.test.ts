@@ -141,6 +141,20 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   const inspect = fake.starts[1]?.toolSession?.invoke("inspect_task", { taskId: deskId });
   assert.ok(inspect);
   await assert.rejects(inspect, /Desk is not a construction task/);
+
+  // A desk session can queue a Todo and start it later, like create_task.
+  const queued = await fake.starts[1]?.toolSession?.invoke("create_task", { title: "Queued docs pass", autostart: false });
+  assert.match(queued ?? "", /without starting it/);
+  const queuedTask = (await projectService.listTasks()).find((task) => task.title === "Queued docs pass");
+  assert.ok(queuedTask);
+  assert.equal(queuedTask.status, "ready_to_run");
+  const started = await fake.starts[1]?.toolSession?.invoke("start_task", { taskId: queuedTask.id });
+  assert.match(started ?? "", /Started task Queued docs pass/);
+  assert.equal((await projectService.getTask(queuedTask.id)).status, "running");
+  // Desk targets are still rejected.
+  const deskSession = fake.starts[1]?.toolSession;
+  assert.ok(deskSession);
+  await assert.rejects(deskSession.invoke("start_task", { taskId: deskId }), /Desk is not a construction task/);
 });
 
 function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
