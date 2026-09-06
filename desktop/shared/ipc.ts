@@ -129,6 +129,7 @@ export const DESKTOP_IPC = {
   ignoreCandidate: "ctx-desktop:candidate:ignore",
   runTask: "ctx-desktop:task:run",
   sendTaskFollowup: "ctx-desktop:task:follow-up",
+  setTaskPendingInitialAttachments: "ctx-desktop:task:set-pending-initial-attachments",
   sendManagerDesk: "ctx-desktop:desk:send",
   stopManagerDesk: "ctx-desktop:desk:stop",
   stopTask: "ctx-desktop:task:stop",
@@ -426,6 +427,7 @@ export interface DesktopApi {
   ignoreCandidate(candidateId: string): Promise<CandidateRecord>;
   runTask(input: TaskRunInput): Promise<TaskRunResult>;
   sendTaskFollowup(input: TaskFollowupInput): Promise<void>;
+  setTaskPendingInitialAttachments(input: SetTaskPendingInitialAttachmentsInput): Promise<TaskRecord>;
   sendManagerDesk(input: ManagerDeskSendInput): Promise<AgentRun>;
   stopManagerDesk(repoId: string): Promise<AgentRun | null>;
   stopTask(taskId: string): Promise<TaskRecord>;
@@ -783,6 +785,8 @@ export interface TaskRecord {
   conversationOutbox?: TaskConversationOutboxMessage[];
   /** Last observed task-vs-baseHead diff counts; used after the worktree is gone. */
   diffLedger?: TaskDiffLedger | null;
+  /** Queued todo image attachments parked in main so the first run still sends them after a reload. */
+  pendingInitialAttachments?: ImageAttachmentMetadata[];
 }
 
 export type TaskDiffLedgerSource = "inspect" | "accept" | "abandon";
@@ -1301,6 +1305,11 @@ export interface TaskRunResult {
 export interface TaskRunInput {
   taskId: string;
   attachments?: ImageAttachmentInput[];
+}
+
+export interface SetTaskPendingInitialAttachmentsInput {
+  taskId: string;
+  attachments: ImageAttachmentInput[];
 }
 
 export interface TaskFollowupInput {

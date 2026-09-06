@@ -55,6 +55,7 @@ import type {
   RuntimeModelRef,
   RuntimeTarget,
   ResumeSideChatInput,
+  SetTaskPendingInitialAttachmentsInput,
   SquadEditableFields,
   StartSideChatInput,
   TaskConversationOutboxMessage,
@@ -641,6 +642,16 @@ export class TaskRunService {
     return run;
   }
 
+  /** Parks the image attachments a queued todo sends with its first run; bytes are content-addressed on disk. */
+  async setTaskPendingInitialAttachments(input: SetTaskPendingInitialAttachmentsInput): Promise<TaskRecord> {
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
+      throw new Error(`Task is ${task.status} and cannot queue image attachments for its first run.`);
+    }
+    const metadata = await this.eventStore.saveImageAttachments(input.attachments);
+    return this.projectService.setTaskPendingInitialAttachments(input.taskId, metadata);
+  }
+
   async runTask(taskId: string, attachments: ImageAttachmentInput[] = []): Promise<TaskRunResult> {
     const existing = this.liveMain(taskId);
     const task = await this.projectService.getTask(taskId);
@@ -657,6 +668,7 @@ export class TaskRunService {
       : await this.agentService.prepareAgentRun({ taskId, agentId: task.ownerAgentId, inventory });
     const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
     const run = await this.workflowService.createAgentRun({ taskId, prepared, inputFingerprint: fingerprint });
+    const pendingInitial = await this.readPendingInitialAttachments(taskId);
     const result = await this.executeAgentRun(
       run,
       prepared,
@@ -664,10 +676,26 @@ export class TaskRunService {
       null,
       null,
       null,
-      attachments,
+      [...pendingInitial, ...attachments],
     );
+    await this.projectService.setTaskPendingInitialAttachments(taskId, []);
     await this.persistTaskConversation(run, result.sessionId);
     return result;
+  }
+
+  /** Rehydrates parked todo attachments into model inputs; the task record keeps them until the run succeeds. */
+  private async readPendingInitialAttachments(taskId: string): Promise<ImageAttachmentInput[]> {
+    const task = await this.projectService.getTask(taskId);
+    const metadata = task.pendingInitialAttachments ?? [];
+    if (metadata.length === 0) return [];
+    return Promise.all(metadata.map(async (attachment) => {
+      if (!attachment.storageId) throw new Error("A queued task image attachment has no storage id.");
+      return {
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        data: await this.eventStore.readImageAttachment(attachment.storageId),
+      };
+    }));
   }
 
   async sendFollowup(input: TaskFollowupInput): Promise<void> {
@@ -757,6 +785,7 @@ export class TaskRunService {
         : "";
       const stageInstructions = [outboxText, message].filter(Boolean).join("\n\n")
         || "Review the attached image and continue the task.";
+      const pendingInitial = await this.readPendingInitialAttachments(input.taskId);
       const result = await this.executeAgentRun(
         run,
         prepared,
@@ -764,8 +793,9 @@ export class TaskRunService {
         handoff,
         null,
         followup,
-        attachments,
+        [...pendingInitial, ...attachments],
       );
+      await this.projectService.setTaskPendingInitialAttachments(input.taskId, []);
       await this.persistTaskConversation(run, result.sessionId);
       const freshActive = this.activeRun(run.taskId);
       if (continuity.mode === "fresh" && (task.conversationOutbox?.length ?? 0) > 0) {

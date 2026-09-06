@@ -179,12 +179,6 @@ interface StartingSideChat {
   message: string;
 }
 
-/** Image attachments held for a queued todo so the first Start sends them with the initial run. */
-interface TodoInitial {
-  imageInputs: ImageAttachmentInput[];
-  previews: ComposerImageAttachment[];
-}
-
 type SideChatTransferPhase = "summarizing" | "sending";
 
 interface SideChatTransfer {
@@ -275,8 +269,6 @@ export function App(): ReactElement {
   const [optimisticInitial, setOptimisticInitial] = useState<{ taskId: string; attachments: ImageAttachmentMetadata[] } | null>(null);
   // New-task composer only: true starts the run immediately, false queues a todo. Never persisted.
   const [newTaskStartNow, setNewTaskStartNow] = useState(true);
-  // Image attachments carried for a queued todo so the first Start sends them with the initial run.
-  const [todoInitials, setTodoInitials] = useState<Map<string, TodoInitial>>(new Map());
   const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>(() => lastProjectComposerPrefs().accessMode);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
@@ -1335,11 +1327,16 @@ export function App(): ReactElement {
           setComposerValue((current) => current.trim() ? current : prompt);
         }
       } else if (attachments.length > 0) {
-        // Queued todo: keep the images so the first Start attaches them to the initial run.
-        setTodoInitials((current) => new Map(current).set(task.id, {
-          imageInputs: attachments,
-          previews: pendingAttachments,
-        }));
+        // Queued todo: park the images in main so they survive a reload and reach the first Start.
+        const parked = await api.setTaskPendingInitialAttachments({ taskId: task.id, attachments });
+        // The thread now renders the parked images from their storageId; drop the composer blobs.
+        releaseRetainedPreviews(pendingAttachments);
+        for (const attachment of pendingAttachments) {
+          forgetAttachmentPreview({ name: attachment.name, mimeType: attachment.mimeType, size: attachment.data.byteLength });
+          releasePreviewUrl(attachment.previewUrl);
+        }
+        setTasks((current) => current.map((entry) => entry.id === parked.id ? parked : entry));
+        setOptimisticInitial((current) => current?.taskId === task.id ? null : current);
       }
     } catch (error) {
       releaseRetainedPreviews(pendingAttachments);
@@ -2559,17 +2556,9 @@ export function App(): ReactElement {
   const skipMemoryQuestion = useCallback(() => { void submitMemoryAnswer(""); }, [submitMemoryAnswer]);
   const startSelectedTask = useCallback(() => {
     if (!selectedTask) return;
-    const pending = todoInitials.get(selectedTask.id);
-    void startTask(selectedTask, "", pending?.imageInputs ?? [], true).then((started) => {
-      if (!started || !pending) return;
-      for (const attachment of pending.previews) releasePreviewUrl(attachment.previewUrl);
-      setTodoInitials((current) => {
-        const next = new Map(current);
-        next.delete(selectedTask.id);
-        return next;
-      });
-    });
-  }, [selectedTask, startTask, todoInitials]);
+    // Parked todo attachments live on the task record in main; runTask delivers them as source initial.
+    void startTask(selectedTask);
+  }, [selectedTask, startTask]);
   const openAgentDetails = useCallback((runId?: string | null) => {
     setFocusedAgentRunId(runId ?? null);
     setAgentPanelOpen(true);
@@ -3525,7 +3514,7 @@ const TaskThread = memo(function TaskThread(props: {
   const persistedInitialAttachments = initialEvents.flatMap((event) => event.attachments ?? []);
   const initialAttachments = persistedInitialAttachments.length > 0
     ? persistedInitialAttachments
-    : (props.optimisticInitialAttachments ?? []);
+    : (props.task.pendingInitialAttachments ?? props.optimisticInitialAttachments ?? []);
 
   return (
     <section
@@ -4415,6 +4404,10 @@ function attachmentCacheKey(attachment: { name: string; mimeType: string; size: 
 
 function rememberAttachmentPreview(attachment: { name: string; mimeType: string; size: number }, previewUrl: string): void {
   attachmentPreviewCache.set(attachmentCacheKey(attachment), previewUrl);
+}
+
+function forgetAttachmentPreview(attachment: { name: string; mimeType: string; size: number }): void {
+  attachmentPreviewCache.delete(attachmentCacheKey(attachment));
 }
 
 function peekAttachmentPreview(attachment: { name: string; mimeType: string; size: number }): string | undefined {

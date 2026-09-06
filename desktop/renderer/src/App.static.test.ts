@@ -678,10 +678,11 @@ test("queued tasks get a human Start even without kickoff candidates", () => {
   assert.doesNotMatch(appSource, /\) : props\.canStartTask && props\.memoryStage/);
   assert.match(appSource, /No agent is running on this task yet\. Start it when you're ready\./);
   assert.match(appSource, /`Start \$\{runtimeName\}`/);
-  // Todo image attachments survive until the first Start.
-  assert.match(appSource, /const \[todoInitials, setTodoInitials\]/);
-  assert.match(appSource, /Queued todo: keep the images so the first Start attaches them/);
-  assert.match(appSource, /pending\?\.imageInputs \?\? \[\]/);
+  // Todo image attachments park in main so they survive a reload and reach the first Start.
+  assert.match(appSource, /api\.setTaskPendingInitialAttachments/);
+  assert.match(appSource, /park the images in main so they survive a reload/);
+  assert.match(appSource, /task\.pendingInitialAttachments \?\? props\.optimisticInitialAttachments/);
+  assert.doesNotMatch(appSource, /todoInitials/);
 });
 
 test("composer fixtures include the queued Todo state", () => {

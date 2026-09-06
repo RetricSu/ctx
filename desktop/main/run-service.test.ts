@@ -1787,6 +1787,10 @@ class AbortableProjectService {
     return this.task;
   }
 
+  async setTaskPendingInitialAttachments(_taskId: string, _metadata: { name: string; mimeType: string; size: number; storageId?: string }[]): Promise<TaskRecord> {
+    return this.task;
+  }
+
   async runDeliveryReview(_taskId: string, options: { signal?: AbortSignal } = {}): Promise<DeliveryReview> {
     this.reviewStarted = true;
     return new Promise((_resolve, reject) => {
@@ -2307,6 +2311,59 @@ test("TaskRunService surfaces initial image attachments as the first user messag
   assert.equal(initial?.attachments?.[0]?.name, "shot.png");
   assert.match(initial?.attachments?.[0]?.storageId ?? "", /^[a-f0-9]{64}$/);
   assert.deepEqual(await runService.readImageAttachment(initial!.attachments![0]!.storageId!), attachments[0]!.data);
+});
+
+test("parked todo images survive a reload and reach the first Start as initial attachments", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-park-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Todo with a shot", checkCommand: "" });
+  const attachments: ImageAttachmentInput[] = [{ name: "shot.png", mimeType: "image/png", data: new Uint8Array([137, 80, 78]) }];
+  const fake = new FakeOpenCodeRun();
+  const runEvents: Array<{ kind?: string; source?: string; attachments?: Array<{ name: string; storageId?: string }> }> = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const parked = await runService.setTaskPendingInitialAttachments({ taskId: task.id, attachments });
+  assert.equal(parked.pendingInitialAttachments?.length, 1);
+  assert.match(parked.pendingInitialAttachments![0]!.storageId ?? "", /^[a-f0-9]{64}$/);
+  assert.deepEqual(await runService.readImageAttachment(parked.pendingInitialAttachments![0]!.storageId!), attachments[0]!.data);
+
+  // Reload: a fresh service over the same state root still sees the parked bytes and metadata.
+  const reloadedProject = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  assert.equal((await reloadedProject.getTask(task.id)).pendingInitialAttachments?.length, 1);
+  const reloaded = new TaskRunService(reloadedProject, fakeRuntimeFactory(() => fake));
+  reloaded.subscribe((event) => runEvents.push(event));
+  await reloaded.runTask(task.id);
+
+  const initial = runEvents.find((event) => event.kind === "followup" && event.source === "initial");
+  assert.equal(initial?.attachments?.[0]?.name, "shot.png");
+  assert.match(initial?.attachments?.[0]?.storageId ?? "", /^[a-f0-9]{64}$/);
+  const afterStart = await reloadedProject.getTask(task.id);
+  assert.equal(afterStart.pendingInitialAttachments, undefined);
+});
+
+test("a no-live-session follow-up on a parked todo sends the parked images as initial", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-park-follow-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Todo follow-up", checkCommand: "" });
+  const attachments: ImageAttachmentInput[] = [{ name: "parked.png", mimeType: "image/png", data: new Uint8Array([137, 80, 78]) }];
+  const fake = new FakeOpenCodeRun();
+  const runEvents: Array<{ kind?: string; source?: string; message?: string; status?: string; attachments?: Array<{ name: string; storageId?: string }> }> = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+  await runService.setTaskPendingInitialAttachments({ taskId: task.id, attachments });
+
+  await runService.sendFollowup({ taskId: task.id, message: "Start with this." });
+
+  const initial = runEvents.find((event) => event.kind === "followup" && event.source === "initial");
+  assert.equal(initial?.attachments?.[0]?.name, "parked.png");
+  assert.equal((await projectService.getTask(task.id)).pendingInitialAttachments, undefined);
+  const sent = runEvents.find((event) => event.kind === "followup" && event.source === "followup" && event.status === "sent");
+  assert.equal(sent?.message, "Start with this.");
 });
 
 test("TaskRunService answers agent questions and returns the task to running", async () => {

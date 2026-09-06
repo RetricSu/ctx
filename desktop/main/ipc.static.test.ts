@@ -235,3 +235,12 @@ test("project acceptance check updates stay behind validated IPC", () => {
   assert.match(ipcSource, /event\.sender\.send\(DESKTOP_IPC\.deliveryCheckEvent, payload\)/);
   assert.match(ipcSource, /return runService\.getLatestDeliveryReview\(taskId\)/);
 });
+
+test("todo image attachments park through dedicated validated IPC and clear on first run", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.setTaskPendingInitialAttachments/);
+  assert.match(ipcSource, /return runService\.setTaskPendingInitialAttachments\(assertSetTaskPendingInitialAttachmentsInput\(input\)\)/);
+  assert.match(ipcSource, /function assertSetTaskPendingInitialAttachmentsInput/);
+  assert.match(ipcSource, /At least one image attachment is required/);
+  assert.match(ipcSource, /runService\.runTask\(input\.taskId, input\.attachments\)/);
+  assert.match(preloadSource, /setTaskPendingInitialAttachments: \(input: SetTaskPendingInitialAttachmentsInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.setTaskPendingInitialAttachments, input\)/);
+});
