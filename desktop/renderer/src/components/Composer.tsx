@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Hand, Image as ImageIcon, Laptop, ListTodo, LoaderCircle, MessageSquarePlus, Mic, Pencil, Play, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Hand, Image as ImageIcon, Laptop, ListTodo, LoaderCircle, Mic, Pencil, Play, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
   AgentSquad,
@@ -20,6 +20,7 @@ import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
 import type { ComposerFileAttachment } from "../composer-files.js";
 import { ImagePreview } from "./ImagePreview.js";
 import { RuntimeTargetPicker, targetLabel } from "./RuntimeTargetPicker.js";
+import { dataTransferHasFiles, filesFromDataTransfer, syncTextareaHeight } from "./composer-input.js";
 
 export type { ComposerFileAttachment };
 
@@ -63,8 +64,6 @@ interface ComposerProps {
   queuedFollowups: QueuedFollowupPreview[];
   /** Floor/desk mode hides the task context bar: the Manager strip is the context. */
   showContext?: boolean;
-  /** Floor/desk mode: park the live Manager conversation and start a new one on the next send. */
-  onNewConversation?(): void;
   onSteerQueuedFollowup(messageId: string): void;
   onDiscardQueuedFollowup(messageId: string): void;
   onEditQueuedFollowup(messageId: string): void;
@@ -97,14 +96,6 @@ export interface QueuedFollowupPreview {
   attachments: ImageAttachmentMetadata[];
 }
 
-const COMPOSER_TEXTAREA_MIN_PX = 56;
-const COMPOSER_TEXTAREA_MAX_PX = 160;
-
-function syncComposerTextareaHeight(node: HTMLTextAreaElement): void {
-  node.style.height = "0px";
-  node.style.height = `${Math.min(Math.max(node.scrollHeight, COMPOSER_TEXTAREA_MIN_PX), COMPOSER_TEXTAREA_MAX_PX)}px`;
-}
-
 export function Composer(props: ComposerProps): ReactElement {
   const accessMenuRef = useRef<HTMLDetailsElement>(null);
   const startNowMenuRef = useRef<HTMLDetailsElement>(null);
@@ -123,7 +114,7 @@ export function Composer(props: ComposerProps): ReactElement {
       if (node.value !== props.value) node.value = props.value;
       lastEmittedValueRef.current = props.value;
     }
-    syncComposerTextareaHeight(node);
+    syncTextareaHeight(node);
   }, [props.value, props.imageAttachments.length, props.fileAttachments.length, props.runtimeHandoffNotice]);
   useDismissibleDetails(accessMenuRef, startNowMenuRef, agentMenuRef);
   const liveDiffSummary = useWorktreeDiffSummary(
@@ -278,14 +269,14 @@ export function Composer(props: ComposerProps): ReactElement {
           disabled={props.disabled}
           onChange={(event) => {
             lastEmittedValueRef.current = event.target.value;
-            syncComposerTextareaHeight(event.currentTarget);
+            syncTextareaHeight(event.currentTarget);
             props.onChange(event.target.value);
           }}
           onCompositionStart={() => { composingRef.current = true; }}
           onCompositionEnd={(event) => {
             composingRef.current = false;
             lastEmittedValueRef.current = event.currentTarget.value;
-            syncComposerTextareaHeight(event.currentTarget);
+            syncTextareaHeight(event.currentTarget);
             props.onChange(event.currentTarget.value);
           }}
           onKeyDown={onKeyDown}
@@ -323,17 +314,6 @@ export function Composer(props: ComposerProps): ReactElement {
             >
               <Plus size={20} />
             </button>
-            {props.onNewConversation ? (
-              <button
-                className="composer-icon-button"
-                type="button"
-                aria-label="New conversation with the Manager"
-                title="Start a new conversation with the Manager"
-                onClick={props.onNewConversation}
-              >
-                <MessageSquarePlus size={20} />
-              </button>
-            ) : null}
             <details className={`access-picker access-${props.accessMode}${props.accessDisabled ? " is-disabled" : ""}`} ref={accessMenuRef}>
               <summary
                 aria-label="Agent access permissions"
@@ -670,30 +650,6 @@ function AttachmentPreview(props: { attachment: ComposerImageAttachment }): Reac
       onError={() => setFailed(true)}
     />
   );
-}
-
-function dataTransferHasFiles(data: DataTransfer | null): boolean {
-  if (!data) return false;
-  return Array.from(data.types).includes("Files");
-}
-
-function filesFromDataTransfer(data: DataTransfer | null): File[] {
-  if (!data) return [];
-  if (data.items.length > 0) {
-    return Array.from(data.items).flatMap((item) => {
-      if (item.kind !== "file") return [];
-      const entry = webkitEntry(item);
-      if (entry?.isDirectory) return [];
-      const file = item.getAsFile();
-      return file ? [file] : [];
-    });
-  }
-  return Array.from(data.files);
-}
-
-function webkitEntry(item: DataTransferItem): { isDirectory: boolean } | null {
-  if (!("webkitGetAsEntry" in item) || typeof item.webkitGetAsEntry !== "function") return null;
-  return item.webkitGetAsEntry();
 }
 
 const ACCESS_OPTIONS: Array<{ value: TaskAccessMode; label: string; detail: string }> = [

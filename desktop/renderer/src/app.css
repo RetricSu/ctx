@@ -3959,8 +3959,6 @@ button.composer-diff {
   background: var(--surface-hover);
 }
 
-/* Floor/desk mode: start a fresh Manager conversation, parking the live one.
-   An icon button like the attachment control, so the toolbar never wraps. */
 .access-picker {
   position: relative;
   color: var(--text-secondary);
@@ -7573,16 +7571,29 @@ button.composer-diff {
   overflow-y: auto;
 }
 
+/* The desk thread is a flex column: the messages scroll inside their own
+   area while the state line is a pinned footer, so running / stopped /
+   failed / completed never hide below the fold of a long conversation. */
 .floor-desk-thread {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.floor-desk-scroll {
+  display: grid;
+  align-content: start;
   min-height: 0;
   flex: 1 1 auto;
   overflow-y: auto;
 }
 
-/* The open desk is a card that sits directly on the composer: its top edge is
-   the drag handle, the head row holds the close control, then one compact
-   session row, then the selected conversation. The anchor is also the
-   containing block, so the panel never depends on the dock's own height. */
+/* The open desk is one fused card: the panel (head, session ledger, thread)
+   grows straight out of the composer input's top edge — same border, same
+   radius, no seam. The anchor is also the containing block, so the panel
+   never depends on the dock's own height. */
 .desk-anchor {
   position: relative;
   display: flex;
@@ -7607,20 +7618,106 @@ button.composer-diff {
   animation: desk-panel-in var(--duration-normal) var(--ease-out);
 }
 
+/* Fused: while the panel is open the composer card drops its own top border,
+   radius, shadow, and surface so head + ledger + thread + input read as one
+   card with a single outer border. */
+.desk-anchor.is-open .desk-composer-card {
+  border-top: 0;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  background: var(--surface-main);
+  box-shadow: none;
+}
+
+/* Queued follow-ups are the middle piece of the fused card, never a rounded
+   top of their own. */
+.desk-anchor .desk-queued {
+  border-top: 0;
+  border-radius: 0;
+}
+
 /* Inside the panel the conversation keeps its own compact padding instead of
    the full-page thread gutter and the 54px composer breathing room. */
 .desk-panel .floor-desk-thread {
   flex: 1 1 auto;
-  padding: 14px 12px 10px;
+  padding: 10px 12px 12px;
+  gap: 0;
 }
 
-/* Armed New conversation: one quiet line instead of a blank card. */
+/* No conversation yet, or a freshly armed New conversation: one quiet block
+   instead of a blank card. */
 .desk-empty-state {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin: 0;
-  padding: 2px 2px 8px;
+  padding: 6px 2px 10px;
   color: var(--text-muted);
   font-size: var(--text-sm);
   line-height: 1.45;
+}
+
+.desk-empty-state strong {
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  font-weight: 620;
+}
+
+/* Desk runs are still being fetched. */
+.desk-loading-line {
+  margin: 0;
+  padding: 6px 2px 10px;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+/* End-of-thread state line: one dot, the state word, and what it means, so
+   running / stopped / failed / completed conversations read at a glance. */
+.desk-run-state {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 10px 2px 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.desk-run-state-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  background: var(--text-faint);
+}
+
+.desk-run-state-label {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  font-weight: 620;
+}
+
+.desk-run-state-detail {
+  min-width: 0;
+}
+
+.desk-run-state.state-live .desk-run-state-dot {
+  background: var(--accent);
+}
+
+.desk-run-state.state-live .desk-run-state-label {
+  color: var(--accent-text);
+}
+
+.desk-run-state.state-warning .desk-run-state-dot {
+  background: var(--warning);
+}
+
+.desk-run-state.state-warning .desk-run-state-label {
+  color: var(--warning);
 }
 
 /* The top edge is the drag handle: a quiet 6px strip (same as the terminal
@@ -7682,13 +7779,6 @@ button.composer-diff {
   text-align: left;
 }
 
-/* A queued follow-up row between the desk panel and the composer card is the
-   middle piece too, not another rounded top. */
-.desk-anchor + .composer-wrap .composer-queued {
-  border-top: 0;
-  border-radius: 0;
-}
-
 .desk-strip:hover {
   border-color: var(--border-strong);
   background: var(--surface-hover);
@@ -7724,6 +7814,13 @@ button.composer-diff {
   white-space: nowrap;
 }
 
+.desk-strip-state {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .desk-strip-time {
   flex: 0 0 auto;
   color: var(--text-faint);
@@ -7736,15 +7833,15 @@ button.composer-diff {
   color: var(--text-faint);
 }
 
-/* Open panel chrome: the top bar owns the close control (the resize handle is
-   the invisible 6px edge above it), then one compact session row, then the
-   conversation thread. The panel sits directly on the composer card. */
+/* Open panel chrome: the head row owns the conversation state and the close
+   control; New conversation lives in the always-visible composer toolbar so
+   it cannot hide behind an open panel. Then one compact session ledger, then
+   the selected conversation thread. */
 .desk-card-head {
   display: flex;
   flex: 0 0 auto;
   min-height: 38px;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
   padding: 8px 14px 2px;
 }
@@ -7754,6 +7851,67 @@ button.composer-diff {
   font-size: var(--text-sm);
   font-weight: 620;
   letter-spacing: 0.01em;
+}
+
+.desk-card-state {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.desk-card-state-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  background: var(--text-faint);
+}
+
+.desk-card-state.is-live {
+  color: var(--accent-text);
+}
+
+.desk-card-state.is-live .desk-card-state-dot {
+  background: var(--accent);
+}
+
+.desk-card-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.desk-new-conversation {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-row);
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.desk-new-conversation:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.desk-new-conversation:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .desk-card-close {
@@ -7775,44 +7933,44 @@ button.composer-diff {
   color: var(--text-primary);
 }
 
-/* One compact row of conversation chips above the thread; the selected chip is
-   the send target. Newest first, horizontally scrollable when it overflows. */
+/* One vertical ledger of past conversations above the thread; the selected
+   row is the send target. Newest first, scrolls when it overflows. */
 .desk-session-list {
   display: flex;
   flex: 0 0 auto;
   min-width: 0;
-  gap: 6px;
-  overflow-x: auto;
-  padding: 0 14px 6px;
+  max-height: 108px;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  padding: 0 10px 6px;
   scrollbar-width: thin;
 }
 
-.desk-session-chip {
-  display: inline-flex;
+.desk-session-row {
+  display: flex;
   min-width: 0;
-  max-width: 260px;
-  flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-row);
-  padding: 4px 9px;
-  background: var(--surface-subtle);
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--text-sm);
   line-height: 1.4;
   text-align: left;
 }
 
-.desk-session-chip:hover {
-  border-color: var(--border-strong);
+.desk-session-row:hover {
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
 
-.desk-session-chip.is-selected {
-  border-color: var(--border-strong);
-  background: var(--surface-hover);
+.desk-session-row.is-selected {
+  border-color: var(--border-subtle);
+  background: var(--surface-selected);
   color: var(--text-primary);
 }
 
@@ -7824,18 +7982,38 @@ button.composer-diff {
   background: var(--text-faint);
 }
 
-.desk-session-chip.is-failed .desk-session-dot {
+.desk-session-row.is-live .desk-session-dot {
+  background: var(--accent);
+}
+
+.desk-session-row.is-failed .desk-session-dot {
   background: var(--warning);
 }
 
-.desk-session-chip-title {
+.desk-session-row-title {
   overflow: hidden;
   min-width: 0;
+  flex: 1 1 auto;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.desk-session-chip-time {
+.desk-session-state {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.desk-session-row.is-live .desk-session-state {
+  color: var(--accent-text);
+}
+
+.desk-session-row.is-failed .desk-session-state {
+  color: var(--warning);
+}
+
+.desk-session-time {
   flex: 0 0 auto;
   color: var(--text-faint);
   font-family: var(--font-mono);
