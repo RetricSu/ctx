@@ -28,6 +28,7 @@ import type {
   TaskStatus,
   WorktreeDiffSummary,
 } from "../../shared/ipc.js";
+import { isAgentRunInProgress } from "../../shared/ipc.js";
 import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { deliveryCheckFeedback } from "./delivery-check.js";
 import { AgentManager } from "./components/AgentManager.js";
@@ -43,6 +44,9 @@ import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
+import { DeskConversation } from "./components/DeskConversation.js";
+import { DeskStrip } from "./components/DeskStrip.js";
+import { latestDeskExchange } from "./desk-sessions.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
 
 // ---------------------------------------------------------------------------
@@ -160,37 +164,88 @@ function FloorDeskPanel(props: {
   tasks: TaskRecord[];
   runs?: AgentRun[];
   live?: LiveAgentSession[];
-  messages: Array<{ role: "user" | "assistant"; text: string }>;
-  running?: boolean;
+  sessions: Array<{
+    id: string;
+    status?: AgentRunStatus;
+    messages: Array<{ role: "user" | "assistant"; text: string }>
+  }>;
+  deskOpen?: boolean;
 }): ReactElement {
-  const split = props.messages.length > 0 || Boolean(props.running);
+  const deskTask = "desk:repo-fixture";
+  let minute = 0;
+  const timeline: TaskTimelineItem[] = [];
+  for (const session of props.sessions) {
+    for (const message of session.messages) {
+      minute += 1;
+      const at = new Date(Date.parse("2026-09-02T08:00:00.000Z") + minute * 60_000).toISOString();
+      timeline.push({
+        id: `desk-${minute}`,
+        kind: "run",
+        taskId: deskTask,
+        event: (message.role === "user"
+          ? { taskId: deskTask, runId: session.id, kind: "followup", messageId: `desk-m-${minute}`, message: message.text, status: "sent", source: "followup" }
+          : { taskId: deskTask, runId: session.id, kind: "text", sessionId: `session-${session.id}`, text: message.text }) as TaskRunEvent,
+        sequence: minute,
+        createdAt: at,
+        updatedAt: at,
+      });
+    }
+  }
+  const deskRuns = props.sessions.map((session, index) => {
+    const status = session.status ?? "idle";
+    const done = !isAgentRunInProgress(status);
+    const sessionItems = timeline.filter((entry) => entry.kind === "run" && entry.event.runId === session.id);
+    const start = Date.parse(sessionItems[0]?.createdAt ?? "2026-09-02T08:00:00.000Z");
+    const end = Date.parse(sessionItems.at(-1)?.createdAt ?? "2026-09-02T08:00:00.000Z");
+    return makeRun(index + 1, status, {
+      id: session.id,
+      taskId: deskTask,
+      startedAt: new Date(start).toISOString(),
+      completedAt: done ? new Date(end).toISOString() : null,
+    });
+  });
+  const deskRunning = deskRuns.some((run) => isAgentRunInProgress(run.status));
+  const hasContent = timeline.length > 0;
+  const exchange = latestDeskExchange(timeline, deskRuns);
   return (
     <div className="floor-dispatch">
-      <div className={split ? "floor-workspace is-split" : "floor-workspace"}>
+      <div className="floor-workspace">
         <FloorPanel tasks={props.tasks} {...(props.runs ? { runs: props.runs } : {})} {...(props.live ? { live: props.live } : {})} />
-        {props.messages.length > 0 || props.running ? (
-          <section className="thread floor-desk-thread" aria-label="Manager desk">
-            {props.messages.map((message, index) => (
-              <ThreadMessage key={`${message.role}-${index}`} role={message.role}>
-                <MarkdownMessage text={message.text} />
-              </ThreadMessage>
-            ))}
-            {props.running ? (
-              <ThreadMessage role="assistant">
-                <p className="thinking-line">Manager is working…</p>
-              </ThreadMessage>
-            ) : null}
-          </section>
+        {props.deskOpen && hasContent ? (
+          <DeskConversation
+            timeline={timeline}
+            runs={deskRuns}
+            agent={manager}
+            agentName={manager.name}
+            agentColor={manager.color || null}
+            busyAction={null}
+            repliedPermissionIds={new Set()}
+            repliedQuestionIds={new Set()}
+            onPermission={noop}
+            onQuestion={noop}
+            onQuoteMessage={noop}
+            onOpenAgentDetails={noop}
+          />
         ) : null}
       </div>
       <ComposerPanel
-        placeholder={props.running ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager"}
-        canStop={props.running ?? false}
+        placeholder={deskRunning ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager"}
+        canStop={deskRunning}
         agents={[manager]}
         owner={{ type: "agent", id: manager.id }}
         agentDisabled
         accessMode="auto"
         accessDisabled
+        beforeComposer={hasContent ? (
+          <DeskStrip
+            open={props.deskOpen ?? false}
+            working={deskRunning}
+            failed={exchange?.failed ?? false}
+            text={exchange?.text ?? ""}
+            at={exchange?.at ?? ""}
+            onToggle={noop}
+          />
+        ) : null}
       />
     </div>
   );
@@ -701,6 +756,7 @@ function ComposerPanel(props: {
   owner?: RosterOwner | null;
   agentMenuOpen?: boolean;
   diffSummary?: WorktreeDiffSummary | null;
+  beforeComposer?: ReactNode;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -709,6 +765,7 @@ function ComposerPanel(props: {
   }, [props.agentMenuOpen]);
   return (
     <div className="composer-dock" ref={hostRef}>
+      {props.beforeComposer}
       <Composer
         projectName="ctx"
         branch="ctx/task-fixture"
@@ -1567,17 +1624,18 @@ const catalog: FixtureSection[] = [
               makeFloorRun("run-2", 8 * 60_000, "running"),
             ]}
             live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
-            messages={[]}
+            sessions={[]}
           />
         ),
       },
       {
         id: "desk-long",
-        title: "Long desk thread",
-        note: "chat grows but the bricks stay pinned at the top",
+        title: "Long desk history",
+        note: "open panel: past exchanges collapse into session cards under the floor",
         width: 720,
         render: () => (
           <FloorDeskPanel
+            deskOpen
             tasks={[
               makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
               makeFloorTask("run-1", "running", "Wire the composer queue"),
@@ -1588,16 +1646,21 @@ const catalog: FixtureSection[] = [
               makeFloorRun("run-1", 19 * 60_000, "running"),
             ]}
             live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
-            messages={Array.from({ length: 36 }, (_, index) => index % 2 === 0
-              ? { role: "user" as const, text: `Step ${Math.floor(index / 2) + 1}: what about the queued docs pass?` }
-              : { role: "assistant" as const, text: `Step ${Math.floor(index / 2) + 1} answered: the docs pass is still queued; **Wire the composer queue** keeps running and the bricks stay on the floor above.` })}
+            sessions={Array.from({ length: 4 }, (_, session) => ({
+              id: `desk-run-${session + 1}`,
+              ...(session === 1 ? { status: "failed" as AgentRunStatus } : {}),
+              messages: [
+                { role: "user" as const, text: `Round ${session + 1}: what about the queued docs pass and the two running slices that keep growing longer every time I ask about them?` },
+                { role: "assistant" as const, text: `Round ${session + 1} answered: the docs pass is still queued; **Wire the composer queue** keeps running and the bricks stay on the floor above.` },
+              ],
+            }))}
           />
         ),
       },
       {
         id: "desk",
         title: "Manager desk",
-        note: "scrollable desk chat with bricks still on the floor",
+        note: "default: desk history collapses into a strip above the composer",
         width: 720,
         render: () => (
           <FloorDeskPanel
@@ -1611,9 +1674,72 @@ const catalog: FixtureSection[] = [
               makeFloorRun("run-1", 19 * 60_000, "running"),
             ]}
             live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
-            messages={[
-              { role: "user", text: "What's stuck on the floor?" },
-              { role: "assistant", text: "Two open items: **Accept the sidebar rename** is waiting on delivery, and **Wire the composer queue** is still running. I can split the queued docs pass if you want." },
+            sessions={[
+              {
+                id: "desk-run-1",
+                messages: [
+                  { role: "user", text: "What's stuck on the floor?" },
+                  { role: "assistant", text: "Two open items: **Accept the sidebar rename** is waiting on delivery, and **Wire the composer queue** is still running. I can split the queued docs pass if you want." },
+                ],
+              },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "desk-open",
+        title: "Manager desk open",
+        note: "strip toggles the conversation panel; the floor keeps the top",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            tasks={[
+              makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+              makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+            ]}
+            runs={[
+              makeFloorRun("d1", 42 * 60_000),
+              makeFloorRun("run-1", 19 * 60_000, "running"),
+            ]}
+            live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                messages: [
+                  { role: "user", text: "What's stuck on the floor?" },
+                  { role: "assistant", text: "Two open items: **Accept the sidebar rename** is waiting on delivery, and **Wire the composer queue** is still running. I can split the queued docs pass if you want." },
+                ],
+              },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "desk-all-done",
+        title: "All tasks completed",
+        note: "no active work: completed wall, empty-lane chips, collapsed sessions",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            tasks={Array.from({ length: 6 }, (_, index) => makeFloorTask(`done-${index}`, "accepted", `Finished task ${index + 1}`))}
+            runs={Array.from({ length: 6 }, (_, index) => makeFloorRun(`done-${index}`, (index + 2) * 7 * 60_000))}
+            sessions={[
+              {
+                id: "desk-run-1",
+                messages: [
+                  { role: "user", text: "看看现在还有什么没做完的？" },
+                  { role: "assistant", text: "六个任务全部验收完成，地板上没有活跃工作。" },
+                ],
+              },
+              {
+                id: "desk-run-2",
+                messages: [
+                  { role: "user", text: "那接下来做什么最合适？" },
+                  { role: "assistant", text: "建议先处理 design tokens 的全项目对齐，我可以拆成两个小任务。" },
+                ],
+              },
             ]}
           />
         ),
@@ -1631,9 +1757,14 @@ const catalog: FixtureSection[] = [
             ]}
             runs={[makeFloorRun("run-1", 19 * 60_000, "running")]}
             live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
-            running
-            messages={[
-              { role: "user", text: "Create a task for the docs pass." },
+            sessions={[
+              {
+                id: "desk-run-1",
+                status: "running",
+                messages: [
+                  { role: "user", text: "Create a task for the docs pass." },
+                ],
+              },
             ]}
           />
         ),

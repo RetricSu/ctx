@@ -170,23 +170,27 @@ export function buildTaskFloorSections(bricks: readonly FloorBrick[]): FloorSect
   return [sections.delivery, sections.running, sections.completed];
 }
 
-export function countFloorTasks(tasks: readonly TaskRecord[]): { waiting: number; running: number; active: number } {
+export function countFloorTasks(tasks: readonly TaskRecord[]): { waiting: number; running: number; active: number; completed: number } {
   let waiting = 0;
   let running = 0;
   let active = 0;
+  let completed = 0;
   for (const task of tasks) {
     const band = taskFloorBand(task.status);
-    if (!band) continue;
+    if (!band) {
+      completed += 1;
+      continue;
+    }
     active += 1;
     if (band === "running") running += 1;
     else if (band !== "queued") waiting += 1;
   }
-  return { waiting, running, active };
+  return { waiting, running, active, completed };
 }
 
-export function formatFloorHeadline(counts: { waiting: number; running: number; active: number }): string {
-  if (counts.active === 0) return "No active tasks";
-  return `${counts.waiting} waiting · ${counts.running} running`;
+export function formatFloorHeadline(counts: { waiting: number; running: number; active: number; completed: number }): string {
+  const base = counts.active === 0 ? "No active tasks" : `${counts.waiting} waiting · ${counts.running} running`;
+  return counts.completed > 0 ? `${base} · ${counts.completed} completed` : base;
 }
 
 export function formatFloorDuration(durationMs: number): string {

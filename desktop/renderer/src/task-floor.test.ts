@@ -337,7 +337,7 @@ test("side and member lanes do not widen the brick; main runs sum", () => {
   assert.equal(bricks[0]?.widthPx, floorBrickWidthPx(20 * 60_000));
 });
 
-test("headline counts waiting versus running and ignores finished work", () => {
+test("headline counts waiting versus running and reports finished work", () => {
   const counts = countFloorTasks([
     task("a", "delivery_review"),
     task("b", "needs_permission"),
@@ -345,9 +345,10 @@ test("headline counts waiting versus running and ignores finished work", () => {
     task("d", "ready_to_run"),
     task("e", "accepted"),
   ]);
-  assert.deepEqual(counts, { waiting: 2, running: 1, active: 4 });
-  assert.equal(formatFloorHeadline(counts), "2 waiting · 1 running");
-  assert.equal(formatFloorHeadline({ waiting: 0, running: 0, active: 0 }), "No active tasks");
+  assert.deepEqual(counts, { waiting: 2, running: 1, active: 4, completed: 1 });
+  assert.equal(formatFloorHeadline(counts), "2 waiting · 1 running · 1 completed");
+  assert.equal(formatFloorHeadline({ waiting: 0, running: 0, active: 0, completed: 0 }), "No active tasks");
+  assert.equal(formatFloorHeadline({ waiting: 0, running: 0, active: 0, completed: 6 }), "No active tasks · 6 completed");
 });
 
 test("legacy tasks without statusChangedAt fall back to updatedAt", () => {

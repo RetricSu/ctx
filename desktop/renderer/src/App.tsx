@@ -7,7 +7,6 @@ import {
   Copy,
   Ellipsis,
   Folder,
-  Image as ImageIcon,
   Inbox,
   LayoutGrid,
   LoaderCircle,
@@ -108,6 +107,17 @@ import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
+import { DeskConversation } from "./components/DeskConversation.js";
+import { DeskStrip } from "./components/DeskStrip.js";
+import {
+  AgentSharedImage,
+  MessageAttachmentList,
+  forgetAttachmentPreview,
+  releasePreviewUrl,
+  releaseRetainedPreviews,
+  rememberAttachmentPreview,
+  retainComposerPreviews,
+} from "./components/thread-attachments.js";
 import { sideChatUiState } from "./side-chat-state.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
@@ -125,6 +135,7 @@ import {
 import { acceptanceFailureNotice, type AcceptanceFailureNotice } from "./delivery-check.js";
 import { mergeSidebarProjects } from "./project-list.js";
 import { countFloorTasks, formatFloorHeadline, mergeFloorAgentRuns, upsertFloorRun } from "./task-floor.js";
+import { latestDeskExchange } from "./desk-sessions.js";
 import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
   composerDraftKey,
@@ -258,6 +269,7 @@ export function App(): ReactElement {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
+  const [deskPanelOpen, setDeskPanelOpen] = useState(false);
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
   const [floorRuns, setFloorRuns] = useState<FloorRun[]>([]);
   const [deskRuns, setDeskRuns] = useState<AgentRun[]>([]);
@@ -587,8 +599,10 @@ export function App(): ReactElement {
     && isAgentRunInProgress(latestDeskRun.status)
     && hasLiveMainSession(liveSessions, deskId));
   // Split the floor from the desk only when there is a desk thread to show;
-  // with no desk content the floor alone fills the workspace.
-  const floorHasDesk = floorOpen && (deskTimeline.length > 0 || canStopDesk);
+  // collapsed by default — the desk is a strip above the composer until opened.
+  const deskHasContent = floorOpen && (deskTimeline.length > 0 || canStopDesk);
+  const deskExchange = useMemo(() => latestDeskExchange(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
+  const deskWorking = Boolean(deskId && (canStopDesk || taskBusyAction(taskBusyActions, deskId) === "desk-send"));
   const deskQueuedFollowups = useMemo(() => deskTimeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
       ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
@@ -1402,6 +1416,7 @@ export function App(): ReactElement {
     setTaskTimeline((current) => appendLocalMessage(current, taskId, text, localId, {
       ...(pendingMetadata.length ? { attachments: pendingMetadata } : {}),
     }));
+    setDeskPanelOpen(true);
     beginTaskAction(taskId, "desk-send");
     try {
       if (attachments.length > 0) await yieldForPaint();
@@ -2136,13 +2151,13 @@ export function App(): ReactElement {
   }, [activeRepoId, selectedTaskId]);
 
   useEffect(() => {
-    if (!floorOpen) return;
+    if (!floorOpen || !deskPanelOpen) return;
     // The desk scroller mounts alongside the floor; pin it to the bottom
-    // when the floor opens or the project desk changes (no stale offset).
+    // when the floor opens, the panel opens, or the project desk changes.
     deskStickToBottomRef.current = true;
     const scroller = deskThreadRef.current;
     if (scroller) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
-  }, [floorOpen, deskId]);
+  }, [floorOpen, deskId, deskPanelOpen]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -2786,7 +2801,7 @@ export function App(): ReactElement {
             <EmptyProject onOpen={() => void chooseProject()} busy={busyAction === "choose-project"} />
           </div>
         ) : floorOpen ? (
-          <div className={floorHasDesk ? "floor-workspace is-split" : "floor-workspace"}>
+          <div className="floor-workspace">
               <TaskFloor
                 tasks={projectTasks}
                 runs={floorRuns}
@@ -2797,7 +2812,7 @@ export function App(): ReactElement {
                 nowMs={floorNowMs}
                 onSelectTask={selectTask}
               />
-              {floorHasDesk ? (
+              {deskPanelOpen && deskHasContent ? (
                 <DeskConversation
                   key={deskId}
                   threadRef={deskThreadRef}
@@ -2955,6 +2970,16 @@ export function App(): ReactElement {
         ) : null}
 
         <div className="composer-dock">
+          {floorOpen && deskHasContent ? (
+            <DeskStrip
+              open={deskPanelOpen}
+              working={deskWorking}
+              failed={deskExchange?.failed ?? false}
+              text={deskExchange?.text ?? ""}
+              at={deskExchange?.at ?? ""}
+              onToggle={() => setDeskPanelOpen((open) => !open)}
+            />
+          ) : null}
           {!floorOpen && hiddenLiveSideRun && hiddenSideUi ? (
             <div className="side-chat-reopen">
               <button
@@ -3266,192 +3291,6 @@ function ProjectHome(props: {
         )
       ) : props.runtime.status === "blocked" ? (
         <div className="home-warning"><TriangleAlert size={18} /><span>{props.runtime.message}</span></div>
-      ) : null}
-    </section>
-  );
-}
-
-function DeskConversation(props: {
-  threadRef?: Ref<HTMLElement>;
-  timeline: TaskTimelineItem[];
-  runs: AgentRun[];
-  agent?: AgentDefinition | null;
-  agentName: string;
-  agentColor: string | null;
-  busyAction: string | null;
-  repliedPermissionIds: Set<string>;
-  repliedQuestionIds: Set<string>;
-  onPermission(event: Extract<TaskRunEvent, { kind: "permission" }>, reply: "once" | "reject"): void;
-  onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
-  onQuoteMessage(text: string): void;
-  onOpenAgentDetails(runId?: string | null): void;
-}): ReactElement {
-  const timings = buildMessageTimings(props.timeline, props.runs, {
-    status: props.runs.some((run) => isAgentRunInProgress(run.status)) ? "running" : "ready_to_run",
-    updatedAt: props.runs.at(-1)?.updatedAt ?? new Date().toISOString(),
-  });
-  const rendered: ReactElement[] = [];
-  let textBuffer = "";
-  let textKey = "";
-  let textTimingKey = "";
-  let textRunId: string | null = null;
-  let toolBuffer: ReactElement[] = [];
-  let toolStackKey = "";
-  let toolStackRunId: string | null = null;
-  const flushText = () => {
-    if (!textKey) return;
-    const copyText = stripContinuityCandidates(textBuffer);
-    const runId = textRunId;
-    rendered.push(
-      <ThreadMessage
-        role="assistant"
-        key={`text-${textKey}`}
-        copyText={copyText}
-        timing={timings.get(textTimingKey) ?? null}
-        runId={runId}
-        agent={props.agent ?? null}
-        onQuote={props.onQuoteMessage}
-        onOpenDetails={() => props.onOpenAgentDetails(runId)}
-      >
-        {isAnalysisMessage(copyText)
-          ? <AnalysisMessage text={copyText} />
-          : <MarkdownMessage text={copyText} />}
-      </ThreadMessage>,
-    );
-    textBuffer = "";
-    textKey = "";
-    textTimingKey = "";
-    textRunId = null;
-  };
-  const flushTools = () => {
-    if (toolBuffer.length === 0) return;
-    rendered.push(<div className="tool-event-stack" data-run-id={toolStackRunId || undefined} key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
-    toolBuffer = [];
-    toolStackKey = "";
-    toolStackRunId = null;
-  };
-  for (const item of props.timeline) {
-    if (item.kind === "local") {
-      flushText();
-      flushTools();
-      rendered.push(
-        <div className="user-message-group" key={item.id}>
-          {item.attachments?.length ? <MessageAttachmentList attachments={item.attachments} /> : null}
-          {item.text ? (
-            <ThreadMessage role="user">
-              <MarkdownMessage text={item.text} />
-            </ThreadMessage>
-          ) : null}
-        </div>,
-      );
-      continue;
-    }
-    const event = item.event;
-    if (event.kind === "text") {
-      const eventRunId = event.runId ?? null;
-      if (textKey && textRunId !== eventRunId) flushText();
-      if (!textKey) {
-        flushTools();
-        textKey = item.id;
-        textRunId = eventRunId;
-      }
-      textTimingKey = item.id;
-      textBuffer += event.text;
-      continue;
-    }
-    if (!splitsAssistantText(event.kind)) continue;
-    flushText();
-    if (event.kind === "tool") {
-      const eventRunId = event.runId ?? null;
-      if (toolStackKey && toolStackRunId !== eventRunId) flushTools();
-      if (!toolStackKey) {
-        toolStackKey = item.id;
-        toolStackRunId = eventRunId;
-      }
-      toolBuffer.push(
-        <ToolEvent
-          key={item.id}
-          tool={event.tool}
-          title={event.title}
-          detail={event.detail ?? null}
-          status={event.status}
-        />,
-      );
-      continue;
-    }
-    flushTools();
-    if (event.kind === "followup") {
-      if (event.source === "initial" || event.status !== "sent") continue;
-      rendered.push(
-        <div className="user-message-group" data-run-id={event.runId || undefined} key={item.id}>
-          {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
-          <ThreadMessage role="user">
-            {event.message ? <MarkdownMessage text={event.message} /> : null}
-          </ThreadMessage>
-          <FollowupDelivered />
-        </div>,
-      );
-    }
-    if (event.kind === "image") {
-      rendered.push(
-        <ThreadMessage role="assistant" runId={event.runId ?? null} agent={props.agent ?? null} key={item.id}>
-          <AgentSharedImage attachment={event.attachment} caption={event.caption} />
-        </ThreadMessage>,
-      );
-    }
-    if (event.kind === "text-preview") {
-      rendered.push(
-        <ThreadMessage role="assistant" runId={event.runId ?? null} agent={props.agent ?? null} key={item.id}>
-          <AgentSharedText name={event.name} content={event.content} caption={event.caption} truncated={event.truncated} />
-        </ThreadMessage>,
-      );
-    }
-    if (event.kind === "permission" && !props.repliedPermissionIds.has(event.request.requestId)) {
-      rendered.push(
-        <ThreadMessage role="system" icon="warning" runId={event.runId ?? null} key={`permission-${event.request.requestId}`}>
-          <PermissionPrompt
-            request={event.request}
-            busy={props.busyAction === event.request.requestId}
-            onAllow={() => props.onPermission(event, "once")}
-            onReject={() => props.onPermission(event, "reject")}
-          />
-        </ThreadMessage>,
-      );
-    }
-    if (event.kind === "question" && !props.repliedQuestionIds.has(event.request.requestId)) {
-      rendered.push(
-        <ThreadMessage role="system" runId={event.runId ?? null} key={`question-${event.request.requestId}`}>
-          <QuestionPrompt
-            request={event.request}
-            busy={props.busyAction === event.request.requestId}
-            onSubmit={(answers, reject) => props.onQuestion(event, answers, reject)}
-          />
-        </ThreadMessage>,
-      );
-    }
-    if (event.kind === "error") {
-      rendered.push(<ThreadMessage role="system" icon="warning" runId={event.runId ?? null} key={item.id}><p>{friendlyErrorMessage(event.message)}</p></ThreadMessage>);
-    }
-  }
-  flushText();
-  flushTools();
-  return (
-    <section
-      ref={props.threadRef}
-      className={props.agentColor ? "thread floor-desk-thread has-leader-accent" : "thread floor-desk-thread"}
-      style={props.agentColor ? { "--thread-leader-accent": props.agentColor } as CSSProperties : undefined}
-      aria-label="Manager desk"
-    >
-      {rendered}
-      {shouldShowAgentWorkingHint({
-        timeline: props.timeline,
-        taskStatus: props.runs.some((run) => isAgentRunInProgress(run.status)) ? "running" : "ready_to_run",
-        busyAction: props.busyAction,
-        runStatuses: props.runs.map((run) => run.status),
-      }) ? (
-        <ThreadMessage role="assistant" agent={props.agent ?? null}>
-          <p className="thinking-line">{props.agentName} is working…</p>
-        </ThreadMessage>
       ) : null}
     </section>
   );
@@ -4269,118 +4108,12 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
   );
 }
 
-function MessageAttachmentList(props: { attachments: ImageAttachmentMetadata[] }): ReactElement {
-  return (
-    <div className="message-attachments" aria-label="Image attachments">
-      {props.attachments.map((attachment, index) => (
-        <MessageAttachment attachment={attachment} key={`${attachment.storageId ?? attachment.name}-${index}`} />
-      ))}
-    </div>
-  );
-}
-
-function MessageAttachment(props: { attachment: ImageAttachmentMetadata }): ReactElement {
-  const { attachment } = props;
-  const { previewUrl, failed, markFailed } = useImageAttachmentUrl(attachment);
-
-  return (
-    <figure className={`message-attachment${previewUrl && !failed ? " has-preview" : ""}`} title={attachment.name}>
-      {previewUrl && !failed ? (
-        <ImagePreview
-          className="message-attachment-preview"
-          src={previewUrl}
-          name={attachment.name}
-          onError={markFailed}
-        />
-      ) : (
-        <span className="message-attachment-fallback" title={attachment.name}>
-          <ImageIcon size={11} />
-        </span>
-      )}
-    </figure>
-  );
-}
-
-/** Image shared by the Agent via the show_image tool, rendered inline on the assistant side. */
-function AgentSharedImage(props: { attachment: ImageAttachmentMetadata; caption: string | null }): ReactElement {
-  const { attachment } = props;
-  const { previewUrl, failed, markFailed } = useImageAttachmentUrl(attachment);
-
-  return (
-    <div className="agent-image">
-      <figure className={`agent-image-frame${previewUrl && !failed ? " has-preview" : ""}`} title={attachment.name}>
-        {previewUrl && !failed ? (
-          <ImagePreview
-            className="agent-image-preview"
-            src={previewUrl}
-            name={attachment.name}
-            onError={markFailed}
-          />
-        ) : (
-          <span className="agent-image-fallback" title={attachment.name}>
-            <ImageIcon size={14} />
-            <small>{attachment.name}</small>
-          </span>
-        )}
-      </figure>
-      {props.caption ? <p className="agent-image-caption">{props.caption}</p> : null}
-    </div>
-  );
-}
-
-function useImageAttachmentUrl(attachment: ImageAttachmentMetadata): { previewUrl: string | null; failed: boolean; markFailed(): void } {
-  const cached = peekAttachmentPreview(attachment);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(cached ?? null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    const remembered = peekAttachmentPreview(attachment);
-    if (remembered) {
-      setPreviewUrl(remembered);
-      setFailed(false);
-      return;
-    }
-    let disposed = false;
-    let objectUrl: string | null = null;
-    setPreviewUrl(null);
-    setFailed(false);
-    if (!attachment.storageId || !window.ctxDesktop) return;
-
-    void window.ctxDesktop.readImageAttachment(attachment.storageId).then((bytes) => {
-      if (disposed) return;
-      const copy = new Uint8Array(bytes).slice();
-      objectUrl = URL.createObjectURL(new Blob([copy], { type: attachment.mimeType }));
-      setPreviewUrl(objectUrl);
-    }).catch(() => {
-      if (!disposed) setFailed(true);
-    });
-
-    return () => {
-      disposed = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [attachment.mimeType, attachment.name, attachment.size, attachment.storageId]);
-
-  return { previewUrl, failed, markFailed: () => setFailed(true) };
-}
-
 function imageAttachmentInputs(attachments: ComposerImageAttachment[]): ImageAttachmentInput[] {
   return attachments.map(({ name, mimeType, data }) => ({ name, mimeType, data }));
 }
 
 function imageAttachmentMetadata(attachments: ComposerImageAttachment[]): ImageAttachmentMetadata[] {
   return attachments.map(({ name, mimeType, data }) => ({ name, mimeType, size: data.byteLength }));
-}
-
-function retainComposerPreviews(attachments: ComposerImageAttachment[]): void {
-  for (const attachment of attachments) {
-    rememberAttachmentPreview({ name: attachment.name, mimeType: attachment.mimeType, size: attachment.data.byteLength }, attachment.previewUrl);
-    retainAttachmentPreview(attachment.previewUrl);
-  }
-}
-
-function releaseRetainedPreviews(attachments: ComposerImageAttachment[]): void {
-  for (const attachment of attachments) releaseRetainedPreview(attachment.previewUrl);
 }
 
 function yieldForPaint(): Promise<void> {
@@ -4394,38 +4127,6 @@ function upsertAgentRun(current: AgentRun[], incoming: AgentRun): AgentRun[] {
   if (index < 0) return [...current, incoming];
   if (current[index]?.updatedAt === incoming.updatedAt) return current;
   return current.map((run, runIndex) => runIndex === index ? incoming : run);
-}
-
-const attachmentPreviewCache = new Map<string, string>();
-const retainedPreviewUrls = new Set<string>();
-
-function attachmentCacheKey(attachment: { name: string; mimeType: string; size: number }): string {
-  return `${attachment.mimeType}:${attachment.size}:${attachment.name}`;
-}
-
-function rememberAttachmentPreview(attachment: { name: string; mimeType: string; size: number }, previewUrl: string): void {
-  attachmentPreviewCache.set(attachmentCacheKey(attachment), previewUrl);
-}
-
-function forgetAttachmentPreview(attachment: { name: string; mimeType: string; size: number }): void {
-  attachmentPreviewCache.delete(attachmentCacheKey(attachment));
-}
-
-function peekAttachmentPreview(attachment: { name: string; mimeType: string; size: number }): string | undefined {
-  return attachmentPreviewCache.get(attachmentCacheKey(attachment));
-}
-
-function retainAttachmentPreview(previewUrl: string): void {
-  retainedPreviewUrls.add(previewUrl);
-}
-
-function releaseRetainedPreview(previewUrl: string): void {
-  retainedPreviewUrls.delete(previewUrl);
-}
-
-function releasePreviewUrl(value: string): void {
-  if (retainedPreviewUrls.has(value)) return;
-  if (value.startsWith("blob:")) URL.revokeObjectURL(value);
 }
 
 function projectKickoffTask(project: SavedProject, accessMode: TaskAccessMode, runtimeTarget: RuntimeTarget, ownerAgentId: string): TaskRecord {

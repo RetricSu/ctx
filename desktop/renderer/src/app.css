@@ -7565,8 +7565,9 @@ button.composer-diff {
   }
 }
 
-/* The floor and the Manager desk split the workspace: the bricks stay pinned
-   on top (own scroll when they overflow) and the desk thread scrolls below. */
+/* The floor owns the workspace. The Manager desk is subordinate: a one-line
+   strip fused above the composer, expanding on demand into a panel that stays
+   capped under half the column so the bricks keep the majority. */
 .floor-workspace {
   display: flex;
   min-width: 0;
@@ -7581,33 +7582,153 @@ button.composer-diff {
   overflow-y: auto;
 }
 
-.floor-workspace.is-split .task-floor {
-  min-height: 44px;
-  flex: 0 1 auto;
-  max-height: 42%;
-}
-
 .floor-desk-thread {
   min-height: 0;
   flex: 1 1 auto;
   overflow-y: auto;
 }
 
-.floor-workspace.is-split .floor-desk-thread {
+.floor-workspace > .floor-desk-thread {
+  flex: 0 0 auto;
+  max-height: 45%;
   border-top: 1px solid var(--border-subtle);
 }
 
-/* Narrow or short windows keep the bricks from crowding out the desk. */
-@media (max-width: 800px) {
-  .floor-workspace.is-split .task-floor {
-    max-height: 36%;
+/* Short windows keep the expanded desk from crowding out the floor. */
+@media (max-height: 640px) {
+  .floor-workspace > .floor-desk-thread {
+    max-height: 38%;
   }
 }
 
-@media (max-height: 640px) {
-  .floor-workspace.is-split .task-floor {
-    max-height: 34%;
-  }
+/* Collapsed Manager desk: one quiet row directly above the composer. */
+.desk-strip {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 6px 10px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  text-align: left;
+}
+
+.desk-strip:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.desk-strip-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  background: var(--text-faint);
+}
+
+.desk-strip-dot.is-live {
+  background: var(--accent);
+}
+
+.desk-strip-dot.is-failed {
+  background: var(--warning);
+}
+
+.desk-strip-who {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  font-weight: 620;
+}
+
+.desk-strip-latest {
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desk-strip-time {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.desk-strip-chevron {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+}
+
+/* Past Manager sessions collapse into quiet cards; only the latest stays open. */
+.desk-session {
+  min-width: 0;
+}
+
+.desk-session-card {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  text-align: left;
+}
+
+.desk-session-card:hover {
+  background: var(--surface-hover);
+}
+
+.desk-session-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  background: var(--text-faint);
+}
+
+.desk-session-dot.is-failed {
+  background: var(--warning);
+}
+
+.desk-session-title {
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desk-session-meta {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.desk-session-chevron {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  transition: transform 120ms var(--ease-out);
+}
+
+.desk-session.is-expanded .desk-session-chevron {
+  transform: rotate(90deg);
 }
 
 .task-floor {
@@ -7689,6 +7810,38 @@ button.composer-diff {
   font-family: var(--font-mono);
   font-size: 10px;
   line-height: 16px;
+}
+
+/* Sections with no bricks collapse into quiet chips instead of empty rows. */
+.floor-empty-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.floor-empty-chip {
+  cursor: default;
+}
+
+.floor-empty-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  background: var(--success);
+}
+
+.floor-empty-chip.is-delivery .floor-empty-dot {
+  background: var(--warning);
+}
+
+.floor-empty-chip.is-completed .floor-empty-dot {
+  background: var(--text-faint);
+}
+
+.floor-empty-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
 }
 
 .floor-bricks {
