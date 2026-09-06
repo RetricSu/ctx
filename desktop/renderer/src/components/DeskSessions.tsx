@@ -1,9 +1,16 @@
 import type { ReactElement } from "react";
-import { DESK_LOCAL_SESSION_KEY, formatDeskRelativeTime, type DeskSession } from "../desk-sessions.js";
+import { isAgentRunInProgress } from "../../../shared/ipc.js";
+import {
+  DESK_LOCAL_SESSION_KEY,
+  deskRunStatusLabel,
+  formatDeskRelativeTime,
+  type DeskSession,
+} from "../desk-sessions.js";
 
-// The open Manager desk shows one compact session row above the conversation:
-// each chip is a run, titled by its first user message. The selected chip is
-// the send target; a parked run is resumed when the user sends to it.
+// The open Manager desk keeps one conversation selected at a time. Past
+// sessions are listed above the thread as compact rows — newest first — with
+// a status dot and their first message, so history reads as a ledger rather
+// than a strip of chips. The selected row is the send target.
 
 interface DeskSessionsProps {
   sessions: DeskSession[];
@@ -17,18 +24,20 @@ export function DeskSessions(props: DeskSessionsProps): ReactElement {
     <div className="desk-session-list" aria-label="Manager conversations">
       {sessions.map((session) => {
         const selected = session.key === props.selectedKey;
+        const live = Boolean(session.status && isAgentRunInProgress(session.status));
         return (
           <button
             key={session.key}
             type="button"
-            className={`desk-session-chip${selected ? " is-selected" : ""}${session.failed ? " is-failed" : ""}`}
+            className={`desk-session-row${selected ? " is-selected" : ""}${session.failed ? " is-failed" : ""}${live ? " is-live" : ""}`}
             aria-pressed={selected}
             title={session.firstUserMessage ?? "Manager conversation"}
             onClick={() => props.onSelect(session.key)}
           >
             <span className="desk-session-dot" aria-hidden="true" />
-            <span className="desk-session-chip-title">{session.firstUserMessage ?? "Conversation"}</span>
-            <span className="desk-session-chip-time">{formatDeskRelativeTime(session.startedAt, Date.now())}</span>
+            <span className="desk-session-row-title">{session.firstUserMessage ?? "Conversation"}</span>
+            <span className="desk-session-state">{deskRunStatusLabel(session.status)}</span>
+            <span className="desk-session-time">{formatDeskRelativeTime(session.startedAt, Date.now())}</span>
           </button>
         );
       })}
