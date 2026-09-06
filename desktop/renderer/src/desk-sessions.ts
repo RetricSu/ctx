@@ -95,6 +95,55 @@ export function formatDeskSessionDuration(durationMs: number): string {
   return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
 }
 
+/** "now" / "5m" / "3h" / "2d", then the absolute started-at label. */
+export function formatDeskRelativeTime(iso: string, nowMs: number): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const diffMs = Math.max(0, nowMs - ms);
+  const minutes = Math.floor(diffMs / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
+  return formatDeskSessionStartedAt(iso, nowMs);
+}
+
+export interface DeskExchangeSummary {
+  /** Latest assistant text (whitespace-collapsed), falling back to the user's own message. */
+  text: string;
+  at: string;
+  failed: boolean;
+}
+
+/** The strip is a one-line plain-text excerpt; markdown markers only read as noise there. */
+function toStripExcerpt(text: string): string {
+  return text.replace(/\s+/g, " ").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").trim();
+}
+
+/** What the collapsed desk strip shows: the tail of the latest session. */
+export function latestDeskExchange(timeline: readonly TaskTimelineItem[], runs: readonly AgentRun[]): DeskExchangeSummary | null {
+  const sessions = groupDeskSessions(timeline, runs);
+  const latest = sessions.at(-1);
+  if (!latest) return null;
+  let text = "";
+  let at = "";
+  for (let index = latest.items.length - 1; index >= 0; index -= 1) {
+    const item = latest.items[index]!;
+    if (item.kind === "run" && item.event.kind === "text" && item.event.text.trim()) {
+      text = toStripExcerpt(item.event.text);
+      at = item.updatedAt;
+      break;
+    }
+  }
+  if (!text && latest.firstUserMessage) {
+    text = latest.firstUserMessage;
+    at = latest.items[0]?.createdAt ?? latest.startedAt;
+  }
+  return { text, at: at || latest.startedAt, failed: latest.failed };
+}
+
 /** Card meta line: start time plus run duration when the run has completed. */
 export function formatDeskSessionMeta(session: DeskSession, nowMs: number): string {
   const started = formatDeskSessionStartedAt(session.startedAt, nowMs);

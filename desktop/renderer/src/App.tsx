@@ -108,6 +108,7 @@ import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
 import { DeskConversation } from "./components/DeskConversation.js";
+import { DeskStrip } from "./components/DeskStrip.js";
 import {
   AgentSharedImage,
   MessageAttachmentList,
@@ -134,6 +135,7 @@ import {
 import { acceptanceFailureNotice, type AcceptanceFailureNotice } from "./delivery-check.js";
 import { mergeSidebarProjects } from "./project-list.js";
 import { countFloorTasks, formatFloorHeadline, mergeFloorAgentRuns, upsertFloorRun } from "./task-floor.js";
+import { latestDeskExchange } from "./desk-sessions.js";
 import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
   composerDraftKey,
@@ -267,6 +269,7 @@ export function App(): ReactElement {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
+  const [deskPanelOpen, setDeskPanelOpen] = useState(false);
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
   const [floorRuns, setFloorRuns] = useState<FloorRun[]>([]);
   const [deskRuns, setDeskRuns] = useState<AgentRun[]>([]);
@@ -596,8 +599,10 @@ export function App(): ReactElement {
     && isAgentRunInProgress(latestDeskRun.status)
     && hasLiveMainSession(liveSessions, deskId));
   // Split the floor from the desk only when there is a desk thread to show;
-  // with no desk content the floor alone fills the workspace.
-  const floorHasDesk = floorOpen && (deskTimeline.length > 0 || canStopDesk);
+  // collapsed by default — the desk is a strip above the composer until opened.
+  const deskHasContent = floorOpen && (deskTimeline.length > 0 || canStopDesk);
+  const deskExchange = useMemo(() => latestDeskExchange(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
+  const deskWorking = Boolean(deskId && (canStopDesk || taskBusyAction(taskBusyActions, deskId) === "desk-send"));
   const deskQueuedFollowups = useMemo(() => deskTimeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
       ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
@@ -1411,6 +1416,7 @@ export function App(): ReactElement {
     setTaskTimeline((current) => appendLocalMessage(current, taskId, text, localId, {
       ...(pendingMetadata.length ? { attachments: pendingMetadata } : {}),
     }));
+    setDeskPanelOpen(true);
     beginTaskAction(taskId, "desk-send");
     try {
       if (attachments.length > 0) await yieldForPaint();
@@ -2145,13 +2151,13 @@ export function App(): ReactElement {
   }, [activeRepoId, selectedTaskId]);
 
   useEffect(() => {
-    if (!floorOpen) return;
+    if (!floorOpen || !deskPanelOpen) return;
     // The desk scroller mounts alongside the floor; pin it to the bottom
-    // when the floor opens or the project desk changes (no stale offset).
+    // when the floor opens, the panel opens, or the project desk changes.
     deskStickToBottomRef.current = true;
     const scroller = deskThreadRef.current;
     if (scroller) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
-  }, [floorOpen, deskId]);
+  }, [floorOpen, deskId, deskPanelOpen]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -2795,7 +2801,7 @@ export function App(): ReactElement {
             <EmptyProject onOpen={() => void chooseProject()} busy={busyAction === "choose-project"} />
           </div>
         ) : floorOpen ? (
-          <div className={floorHasDesk ? "floor-workspace is-split" : "floor-workspace"}>
+          <div className="floor-workspace">
               <TaskFloor
                 tasks={projectTasks}
                 runs={floorRuns}
@@ -2806,7 +2812,7 @@ export function App(): ReactElement {
                 nowMs={floorNowMs}
                 onSelectTask={selectTask}
               />
-              {floorHasDesk ? (
+              {deskPanelOpen && deskHasContent ? (
                 <DeskConversation
                   key={deskId}
                   threadRef={deskThreadRef}
@@ -2964,6 +2970,16 @@ export function App(): ReactElement {
         ) : null}
 
         <div className="composer-dock">
+          {floorOpen && deskHasContent ? (
+            <DeskStrip
+              open={deskPanelOpen}
+              working={deskWorking}
+              failed={deskExchange?.failed ?? false}
+              text={deskExchange?.text ?? ""}
+              at={deskExchange?.at ?? ""}
+              onToggle={() => setDeskPanelOpen((open) => !open)}
+            />
+          ) : null}
           {!floorOpen && hiddenLiveSideRun && hiddenSideUi ? (
             <div className="side-chat-reopen">
               <button

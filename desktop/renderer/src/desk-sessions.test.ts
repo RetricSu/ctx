@@ -4,10 +4,12 @@ import type { AgentRun, TaskRunEvent } from "../../shared/ipc.js";
 import {
   DESK_LOCAL_SESSION_KEY,
   deskSessionDurationMs,
+  formatDeskRelativeTime,
   formatDeskSessionDuration,
   formatDeskSessionMeta,
   formatDeskSessionStartedAt,
   groupDeskSessions,
+  latestDeskExchange,
 } from "./desk-sessions.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
 
@@ -151,4 +153,34 @@ test("duration and meta formatting stay compact", () => {
   assert.match(formatDeskSessionMeta(done, NOW_MS), /· 5m$/);
   const live = groupDeskSessions([followup("run-2", "q")], [run("run-2", { completedAt: null })])[0]!;
   assert.doesNotMatch(formatDeskSessionMeta(live, NOW_MS), /· /);
+});
+
+test("relative time compacts to now/minutes/hours/days then dates", () => {
+  assert.equal(formatDeskRelativeTime("2026-09-04T11:59:40.000Z", NOW_MS), "now");
+  assert.equal(formatDeskRelativeTime("2026-09-04T11:55:00.000Z", NOW_MS), "5m");
+  assert.equal(formatDeskRelativeTime("2026-09-04T09:00:00.000Z", NOW_MS), "3h");
+  assert.equal(formatDeskRelativeTime("2026-09-02T12:00:00.000Z", NOW_MS), "2d");
+  assert.match(formatDeskRelativeTime("2026-08-20T12:00:00.000Z", NOW_MS), /^Aug 20/);
+  assert.equal(formatDeskRelativeTime("not-a-date", NOW_MS), "");
+});
+
+test("latestDeskExchange reads the newest assistant text of the latest session", () => {
+  const timeline = [
+    followup("run-1", "old question", "2026-09-04T10:00:00.000Z"),
+    text("run-1", "old answer", "2026-09-04T10:01:00.000Z"),
+    followup("run-2", "new question", "2026-09-04T11:00:00.000Z"),
+    text("run-2", "**new answer**\nwith `a` line break", "2026-09-04T11:02:00.000Z"),
+  ];
+  const summary = latestDeskExchange(timeline, [run("run-1"), run("run-2")]);
+  assert.equal(summary?.text, "new answer with a line break");
+  assert.equal(summary?.at, "2026-09-04T11:02:00.000Z");
+  assert.equal(summary?.failed, false);
+});
+
+test("latestDeskExchange falls back to the user message and flags failed runs", () => {
+  const timeline = [followup("run-1", "only a question so far")];
+  const summary = latestDeskExchange(timeline, [run("run-1", { status: "failed" })]);
+  assert.equal(summary?.text, "only a question so far");
+  assert.equal(summary?.failed, true);
+  assert.equal(latestDeskExchange([], []), null);
 });

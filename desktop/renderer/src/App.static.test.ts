@@ -1243,7 +1243,9 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /floorOpen \? deskTimeline.length : 0/);
   assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
   // The floor is a workspace-main sibling of main-scroll, never its child.
-  assert.match(appSource, /className=\{floorHasDesk \? "floor-workspace is-split" : "floor-workspace"\}/);
+  assert.match(appSource, /<div className="floor-workspace">/);
+  assert.match(appSource, /<DeskStrip/);
+  assert.match(appSource, /onToggle=\{\(\) => setDeskPanelOpen\(\(open\) => !open\)\}/);
   assert.doesNotMatch(appSource, /\{!floorOpen \? \(\s*<div className="composer-dock"/);
   assert.match(appSource, /canStop=\{floorOpen \? canStopDesk : canStopTask\}/);
   assert.match(appSource, /runs=\{floorRuns\}/);
@@ -1286,26 +1288,29 @@ test("the floor and the Manager desk are mutually exclusive regions inside works
   // floorOpen swaps main-scroll out for floor-workspace at workspace-main level.
   assert.match(
     workspaceMain,
-    /\{!activeProject \? \(\s*<div className="main-scroll" ref=\{scrollRef\}>[\s\S]*?\) : floorOpen \? \(\s*<div className=\{floorHasDesk \? "floor-workspace is-split" : "floor-workspace"\}>/,
+    /\{!activeProject \? \(\s*<div className="main-scroll" ref=\{scrollRef\}>[\s\S]*?\) : floorOpen \? \(\s*<div className="floor-workspace">/,
   );
   assert.match(workspaceMain, /<div className="main-scroll" ref=\{scrollRef\}>[\s\S]*?<TaskThread/);
   assert.match(workspaceMain, /floorOpen \? [\s\S]*?<TaskFloor/);
-  assert.match(workspaceMain, /\{floorHasDesk \? \(\s*<DeskConversation/);
+  assert.match(workspaceMain, /\{deskPanelOpen && deskHasContent \? \(\s*<DeskConversation/);
   // No desk content: the floor fills the workspace with no empty chat box.
-  assert.match(appSource, /const floorHasDesk = floorOpen && \(deskTimeline\.length > 0 \|\| canStopDesk\);/);
+  assert.match(appSource, /const deskHasContent = floorOpen && \(deskTimeline\.length > 0 \|\| canStopDesk\);/);
 });
 
-test("the split floor pins the bricks and hands the desk its own scrollbar", () => {
+test("the floor keeps the workspace and the desk stays a subordinate strip and panel", () => {
   const floorCss = appStyles.slice(appStyles.indexOf(".floor-workspace {"));
   assert.match(floorCss, /\.floor-workspace \{\s*display: flex;\s*min-width: 0;\s*min-height: 0;\s*flex: 1;\s*flex-direction: column;/);
+  // The floor always fills the column; there is no split mode that can shrink it away.
   assert.match(floorCss, /\.floor-workspace \.task-floor \{\s*min-height: 0;\s*flex: 1 1 auto;\s*overflow-y: auto;/);
-  // flex: 0 0 auto is the pin: a long desk thread must not shrink the floor away.
-  assert.match(floorCss, /\.floor-workspace\.is-split \.task-floor \{\s*min-height: 44px;\s*flex: 0 0 auto;\s*max-height: 42%;/);
-  assert.match(floorCss, /\.floor-workspace\.is-split \.floor-desk-thread \{\s*border-top: 1px solid var\(--border-subtle\);/);
+  assert.doesNotMatch(floorCss, /floor-workspace\.is-split/);
+  // The open desk panel caps under half the column with its own scrollbar.
+  assert.match(floorCss, /\.floor-workspace > \.floor-desk-thread \{\s*flex: 0 0 auto;\s*max-height: 45%;\s*border-top: 1px solid var\(--border-subtle\);/);
   assert.match(floorCss, /\.floor-desk-thread \{\s*min-height: 0;\s*flex: 1 1 auto;\s*overflow-y: auto;/);
-  // Narrow or short windows cap the floor lower so the desk keeps room.
-  assert.match(floorCss, /@media \(max-width: 800px\) \{\s*\.floor-workspace\.is-split \.task-floor \{\s*max-height: 36%;/);
-  assert.match(floorCss, /@media \(max-height: 640px\) \{\s*\.floor-workspace\.is-split \.task-floor \{\s*max-height: 34%;/);
+  assert.match(floorCss, /@media \(max-height: 640px\) \{\s*\.floor-workspace > \.floor-desk-thread \{\s*max-height: 38%;/);
+  // Collapsed, the desk is one quiet strip fused above the composer.
+  assert.match(appStyles, /\.desk-strip \{/);
+  assert.match(appStyles, /\.desk-strip:hover \{\s*border-color: var\(--border-strong\);/);
+  assert.match(appStyles, /\.desk-strip-dot\.is-live \{\s*background: var\(--accent\);/);
   // The floor stays above the desk; there is no swap and no new palette.
   assert.ok(floorCss.indexOf(".floor-desk-thread {") > floorCss.indexOf(".floor-workspace {"));
   assert.doesNotMatch(floorCss, /color-mix[^;]*desk/);
@@ -1333,7 +1338,7 @@ test("empty floor sections collapse into chips and the headline reports complete
 
 test("the desk scroller, not main-scroll, follows new Manager messages", () => {
   assert.match(appSource, /const deskStickToBottomRef = useRef\(false\);/);
-  assert.match(appSource, /if \(!floorOpen\) return;[\s\S]{0,200}deskStickToBottomRef\.current = true;/);
+  assert.match(appSource, /if \(!floorOpen \|\| !deskPanelOpen\) return;[\s\S]{0,200}deskStickToBottomRef\.current = true;/);
   const deskScrollEffects = appSource.slice(
     appSource.indexOf("const scroller = deskThreadRef.current;"),
     appSource.indexOf("\n  }, [floorDeskTimelineLength, floorDeskTimelineTail]);"),
@@ -1355,7 +1360,7 @@ test("the desk scroller, not main-scroll, follows new Manager messages", () => {
 test("switching projects while the floor is open re-pins the desk and remounts the thread", () => {
   // The pin effect re-runs when the project desk changes, not only on floor open.
   const pinStart = appSource.indexOf("deskStickToBottomRef.current = true;\n");
-  const pinEnd = appSource.indexOf("\n  }, [floorOpen, deskId]);", pinStart);
+  const pinEnd = appSource.indexOf("\n  }, [floorOpen, deskId, deskPanelOpen]);", pinStart);
   assert.ok(pinStart >= 0 && pinEnd > pinStart);
   const pinEffect = appSource.slice(pinStart, pinEnd);
   assert.match(pinEffect, /scroller\.scrollTo\(\{ top: scroller\.scrollHeight \}\)/);
@@ -1364,14 +1369,16 @@ test("switching projects while the floor is open re-pins the desk and remounts t
   assert.match(appSource, /<DeskConversation\s+key=\{deskId\}\s+threadRef=\{deskThreadRef\}/);
 });
 
-test("floor fixtures mirror the real split and prove bricks survive a long desk history", () => {
-  assert.match(fixturesSource, /const split = timeline\.length > 0;/);
-  assert.match(fixturesSource, /className=\{split \? "floor-workspace is-split" : "floor-workspace"\}/);
-  assert.match(fixturesSource, /id: "desk-long"/);
-  assert.match(fixturesSource, /past exchanges collapse into session cards; bricks stay pinned at the top/);
+test("floor fixtures mirror the strip-plus-panel desk layout and prove bricks keep the floor", () => {
+  assert.match(fixturesSource, /const hasContent = timeline\.length > 0;/);
+  assert.match(fixturesSource, /props\.deskOpen && hasContent/);
   assert.match(fixturesSource, /<DeskConversation/);
+  assert.match(fixturesSource, /<DeskStrip/);
+  assert.match(fixturesSource, /id: "desk-long"/);
+  assert.match(fixturesSource, /id: "desk-open"/);
+  assert.match(fixturesSource, /open panel: past exchanges collapse into session cards under the floor/);
   assert.match(fixturesSource, /the bricks stay on the floor above/);
-  // The fixture frame is the same column as workspace-main: pinned dock, split wrapper.
+  // The fixture frame is the same column as workspace-main: pinned dock, full-height floor.
   assert.match(fixturesStyles, /\.floor-dispatch \{\s*display: flex;\s*height: 520px;/);
   assert.match(fixturesStyles, /\.floor-dispatch \.floor-workspace \{\s*min-height: 0;\s*flex: 1;/);
   assert.doesNotMatch(fixturesStyles, /\.floor-dispatch \.floor-workspace \{[^}]*overflow: auto;/);
