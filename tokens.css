@@ -44,6 +44,28 @@
   --surface-titlebar: rgba(255, 255, 255, 0.94);
   --surface-input: var(--surface-subtle);
 
+  /* Terminal follows the paper-white workbench, with a quiet ANSI palette. */
+  --terminal-background: var(--surface-subtle);
+  --terminal-foreground: var(--text-primary);
+  --terminal-cursor: var(--text-primary);
+  --terminal-selection: var(--border-strong);
+  --terminal-black: #202124;
+  --terminal-red: #a33a35;
+  --terminal-green: #26714f;
+  --terminal-yellow: #91601b;
+  --terminal-blue: #3f5eaa;
+  --terminal-magenta: #78509a;
+  --terminal-cyan: #287583;
+  --terminal-white: #f6f6f6;
+  --terminal-bright-black: #737578;
+  --terminal-bright-red: #be3e37;
+  --terminal-bright-green: #26835d;
+  --terminal-bright-yellow: #b47722;
+  --terminal-bright-blue: #5f79df;
+  --terminal-bright-magenta: #9b6bc2;
+  --terminal-bright-cyan: #3b9aa8;
+  --terminal-bright-white: #ffffff;
+
   --text-primary: #202124;
   --text-secondary: #505154;
   --text-muted: #9a9b9d;

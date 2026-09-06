@@ -62,6 +62,8 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    const css = getComputedStyle(container);
+    const terminalColor = (name: string) => css.getPropertyValue(name).trim();
     const term = new Terminal({
       convertEol: false,
       cursorBlink: true,
@@ -71,28 +73,28 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
       lineHeight: 1.2,
       scrollback: 5_000,
       theme: {
-        background: "#18191b",
-        foreground: "#d7d8da",
-        cursor: "#ececec",
-        cursorAccent: "#18191b",
-        selectionBackground: "#3d3f44",
-        selectionForeground: "#ffffff",
-        black: "#18191b",
-        red: "#e06c75",
-        green: "#6bcb8b",
-        yellow: "#e6c07b",
-        blue: "#82aaff",
-        magenta: "#c792ea",
-        cyan: "#7dcfff",
-        white: "#d7d8da",
-        brightBlack: "#6d6e71",
-        brightRed: "#f08087",
-        brightGreen: "#8dd9a4",
-        brightYellow: "#edd49a",
-        brightBlue: "#9bb6ff",
-        brightMagenta: "#d4a6f0",
-        brightCyan: "#96dbff",
-        brightWhite: "#ffffff",
+        background: terminalColor("--terminal-background"),
+        foreground: terminalColor("--terminal-foreground"),
+        cursor: terminalColor("--terminal-cursor"),
+        cursorAccent: terminalColor("--terminal-background"),
+        selectionBackground: terminalColor("--terminal-selection"),
+        selectionForeground: terminalColor("--terminal-foreground"),
+        black: terminalColor("--terminal-black"),
+        red: terminalColor("--terminal-red"),
+        green: terminalColor("--terminal-green"),
+        yellow: terminalColor("--terminal-yellow"),
+        blue: terminalColor("--terminal-blue"),
+        magenta: terminalColor("--terminal-magenta"),
+        cyan: terminalColor("--terminal-cyan"),
+        white: terminalColor("--terminal-white"),
+        brightBlack: terminalColor("--terminal-bright-black"),
+        brightRed: terminalColor("--terminal-bright-red"),
+        brightGreen: terminalColor("--terminal-bright-green"),
+        brightYellow: terminalColor("--terminal-bright-yellow"),
+        brightBlue: terminalColor("--terminal-bright-blue"),
+        brightMagenta: terminalColor("--terminal-bright-magenta"),
+        brightCyan: terminalColor("--terminal-bright-cyan"),
+        brightWhite: terminalColor("--terminal-bright-white"),
       },
       macOptionIsMeta: true,
     });
@@ -101,6 +103,8 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     term.open(container);
     termRef.current = term;
     fitAddonRef.current = fitAddon;
+    const focusTerminal = () => term.focus();
+    container.addEventListener("pointerdown", focusTerminal);
 
     const dataDisposable = term.onData((data) => {
       if (exitedRef.current) {
@@ -174,6 +178,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
 
     return () => {
       observer.disconnect();
+      container.removeEventListener("pointerdown", focusTerminal);
       container.removeEventListener("paste", onPaste, true);
       dataDisposable.dispose();
       term.dispose();

@@ -1178,6 +1178,9 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.doesNotMatch(terminalSource, /clipboard\.readText/);
   assert.match(terminalSource, /attachCustomKeyEventHandler/);
   assert.match(terminalSource, /const pasteOnce = \(\) =>/);
+  assert.match(terminalSource, /getComputedStyle\(container\)/);
+  assert.match(terminalSource, /container\.addEventListener\("pointerdown", focusTerminal\)/);
+  assert.match(terminalSource, /container\.removeEventListener\("pointerdown", focusTerminal\)/);
   assert.match(terminalSource, /if \(pasteLocked\) return/);
   assert.match(terminalSource, /\(event\.metaKey \|\| event\.ctrlKey\) && key === "v"[\s\S]*pasteOnce\(\)/);
   assert.match(terminalSource, /stopPropagation[\s\S]*pasteOnce\(\)/);
@@ -1201,7 +1204,7 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(appStyles, /\.terminal-heading/);
   assert.match(appStyles, /\.terminal-xterm/);
   assert.match(appStyles, /\.terminal-panel \{[^}]*background: var\(--surface-main\)/);
-  assert.match(appStyles, /\.terminal-xterm \{[^}]*background: #18191b/);
+  assert.match(appStyles, /\.terminal-xterm \{[^}]*background: var\(--terminal-background\)/);
 
   const toolOrder = [
     appSource.indexOf("<AgentControlPanel"),
