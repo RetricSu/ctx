@@ -65,7 +65,7 @@ export function ThreadMessage(props: {
       {role !== "user" ? (
         <div className={`message-avatar avatar-${props.icon ?? "ctx"}`}>
           {props.agent
-            ? <AgentAvatarMark agent={props.agent} glyphSize={18} />
+            ? <AgentAvatarMark agent={props.agent} glyphSize={22} />
             : props.icon === "success" ? <Check size={15} /> : props.icon === "warning" ? <TriangleAlert size={15} /> : <Bot size={15} />}
         </div>
       ) : null}
@@ -604,14 +604,14 @@ export function parseSquadAssignmentResult(message: string): { memberName: strin
   return { memberName, goal, summary: body.trim() };
 }
 
-export function SquadAssignmentResult(props: { message: string }): ReactElement {
+export function SquadAssignmentResult(props: { message: string; member?: AgentMarkSource | null }): ReactElement {
   const parsed = parseSquadAssignmentResult(props.message);
   const memberName = parsed?.memberName ?? "member";
   const summary = parsed ? parsed.summary : props.message.trim();
   return (
     <article className="squad-assignment-result">
       <header className="squad-assignment-result-heading">
-        <span className="squad-assignment-result-icon"><Bot size={15} /></span>
+        <span className="squad-assignment-result-icon">{props.member ? <AgentAvatarMark agent={props.member} glyphSize={22} /> : <Bot size={15} />}</span>
         <span className="squad-assignment-result-title">
           <small>Returned to leader</small>
           <strong>{memberName}</strong>

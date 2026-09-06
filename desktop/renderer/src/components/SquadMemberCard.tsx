@@ -5,10 +5,13 @@ import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
 import type { TaskTimelineItem } from "../task-timeline.js";
 import { stripContinuityCandidates } from "../task-timeline.js";
 import { friendlyErrorMessage, MarkdownMessage, PermissionPrompt, QuestionPrompt, ThreadMessage, ToolEvent } from "./Conversation.js";
+import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 
 interface SquadMemberCardProps {
   run: AgentRun;
   goal?: string | null;
+  /** Live Agent definition when available; its own mark (photo or glyph) replaces the status icon. */
+  memberMark?: AgentMarkSource | null;
   liveSessions: readonly LiveAgentSession[];
   timeline: TaskTimelineItem[];
   busyAction: string | null;
@@ -29,7 +32,9 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
   return (
     <article className={`squad-member-card is-${tone}${open ? " is-open" : ""}`}>
       <button type="button" className="squad-member-card-header" onClick={() => setOpen((current) => !current)} aria-expanded={open}>
-        <span className={`run-status-icon is-${tone}`}><StatusIcon size={13} className={live ? "run-status-spin" : undefined} /></span>
+        {props.memberMark
+          ? <span className="squad-member-card-mark"><AgentAvatarMark agent={props.memberMark} glyphSize={15} /></span>
+          : <span className={`run-status-icon is-${tone}`}><StatusIcon size={13} className={live ? "run-status-spin" : undefined} /></span>}
         <span className="squad-member-card-copy">
           <strong>{props.run.agent.name}</strong>
           <small className="squad-member-card-meta">{label}</small>
