@@ -109,6 +109,7 @@ import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
 import { DeskConversation } from "./components/DeskConversation.js";
+import { DeskPanel } from "./components/DeskPanel.js";
 import { DeskStrip } from "./components/DeskStrip.js";
 import {
   AgentSharedImage,
@@ -2813,24 +2814,6 @@ export function App(): ReactElement {
                 nowMs={floorNowMs}
                 onSelectTask={selectTask}
               />
-              {deskPanelOpen && deskHasContent ? (
-                <DeskConversation
-                  key={deskId}
-                  threadRef={deskThreadRef}
-                  timeline={deskTimeline}
-                  runs={deskRuns}
-                  agent={managerAgent}
-                  agentName={managerAgent?.name ?? "Manager"}
-                  agentColor={managerAgent?.color ?? null}
-                  busyAction={deskId ? taskBusyAction(taskBusyActions, deskId) : null}
-                  repliedPermissionIds={new Set(deskTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []))}
-                  repliedQuestionIds={new Set(deskTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []))}
-                  onPermission={respondPermission}
-                  onQuestion={respondQuestion}
-                  onQuoteMessage={quoteMessage}
-                  onOpenAgentDetails={openAgentDetails}
-                />
-              ) : null}
           </div>
         ) : (
           <div className="main-scroll" ref={scrollRef}>
@@ -2972,14 +2955,36 @@ export function App(): ReactElement {
 
         <div className="composer-dock">
           {floorOpen && deskHasContent ? (
-            <DeskStrip
-              open={deskPanelOpen}
-              working={deskWorking}
-              failed={deskExchange?.failed ?? false}
-              text={deskExchange?.text ?? ""}
-              at={deskExchange?.at ?? ""}
-              onToggle={() => setDeskPanelOpen((open) => !open)}
-            />
+            <div className="desk-anchor">
+              <DeskStrip
+                open={deskPanelOpen}
+                working={deskWorking}
+                failed={deskExchange?.failed ?? false}
+                text={deskExchange?.text ?? ""}
+                at={deskExchange?.at ?? ""}
+                onToggle={() => setDeskPanelOpen((open) => !open)}
+              />
+              {deskPanelOpen ? (
+                <DeskPanel>
+                  <DeskConversation
+                    key={deskId}
+                    threadRef={deskThreadRef}
+                    timeline={deskTimeline}
+                    runs={deskRuns}
+                    agent={managerAgent}
+                    agentName={managerAgent?.name ?? "Manager"}
+                    agentColor={managerAgent?.color ?? null}
+                    busyAction={deskId ? taskBusyAction(taskBusyActions, deskId) : null}
+                    repliedPermissionIds={new Set(deskTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []))}
+                    repliedQuestionIds={new Set(deskTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []))}
+                    onPermission={respondPermission}
+                    onQuestion={respondQuestion}
+                    onQuoteMessage={quoteMessage}
+                    onOpenAgentDetails={openAgentDetails}
+                  />
+                </DeskPanel>
+              ) : null}
+            </div>
           ) : null}
           {!floorOpen && hiddenLiveSideRun && hiddenSideUi ? (
             <div className="side-chat-reopen">
