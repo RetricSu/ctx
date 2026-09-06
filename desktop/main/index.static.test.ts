@@ -39,3 +39,67 @@ test("the ctx brand mark is used for native window and macOS Dock icons", () => 
 test("startup provisions the default inbox project before the window opens", () => {
   assert.match(mainSource, /await projectService\.ensureInboxProject\(\)/);
 });
+
+test("closing the main window hides it instead of exiting unless a real quit is in progress", () => {
+  assert.match(mainSource, /mainWindow\.on\("close", \(event\) => \{/);
+  assert.match(mainSource, /if \(quitting\) return;/);
+  assert.match(mainSource, /event\.preventDefault\(\);/);
+  assert.match(mainSource, /mainWindow\?\.hide\(\);/);
+  assert.doesNotMatch(mainSource, /mainWindow\.destroy\(\)/);
+});
+
+test("a menu-bar tray is created at ready from the existing logo, with Show Ctx and Quit Ctx", () => {
+  assert.match(mainSource, /new Tray\(/);
+  assert.match(mainSource, /nativeImage\.createFromPath\(appIconPath\)/);
+  assert.match(mainSource, /\.resize\(\{ width: 18, height: 18 \}\)/);
+  assert.match(mainSource, /label: "Show Ctx"/);
+  assert.match(mainSource, /label: "Quit Ctx"/);
+});
+
+test("tray Show, tray click, and app activate restore and focus the existing window", () => {
+  assert.match(mainSource, /function showMainWindow\(\): void/);
+  assert.match(mainSource, /mainWindow\.isMinimized\(\)/);
+  assert.match(mainSource, /mainWindow\.restore\(\)/);
+  assert.match(mainSource, /mainWindow\.show\(\)/);
+  assert.match(mainSource, /mainWindow\.focus\(\)/);
+  assert.match(mainSource, /tray\.on\("click", \(\) => showMainWindow\(\)\)/);
+  assert.match(mainSource, /app\.on\("activate", \(\) => showMainWindow\(\)\)/);
+});
+
+test("tray Quit marks the real-quit flag before app.quit() so before-quit cleanup still runs", () => {
+  const quitItem = mainSource.indexOf('label: "Quit Ctx"');
+  assert.ok(quitItem >= 0);
+  const flagIndex = mainSource.indexOf("quitting = true;", quitItem);
+  const quitIndex = mainSource.indexOf("app.quit();", quitItem);
+  assert.ok(flagIndex >= 0);
+  assert.ok(quitIndex >= 0);
+  assert.ok(flagIndex < quitIndex);
+});
+
+test("window-all-closed never quits or shuts down background services on any platform", () => {
+  const start = mainSource.indexOf('app.on("window-all-closed"');
+  assert.ok(start >= 0);
+  const end = mainSource.indexOf('app.on("', start + 1);
+  const body = mainSource.slice(start, end === -1 ? mainSource.length : end);
+  assert.doesNotMatch(body, /app\.quit\(\)/);
+  assert.doesNotMatch(body, /\.shutdown\(/);
+  assert.doesNotMatch(body, /\.stop\(/);
+  assert.doesNotMatch(body, /stopAll\(/);
+});
+
+test("a real quit still runs the before-quit service cleanup before exiting", () => {
+  assert.match(mainSource, /app\.on\("before-quit", \(event\) => \{/);
+  assert.match(mainSource, /quitting = true;/);
+  assert.match(mainSource, /if \(quittingAfterCleanup\) return;/);
+  assert.match(mainSource, /runService\?\.shutdown\(\)/);
+  assert.match(mainSource, /runtimeRegistry\.shutdown\(\)/);
+  assert.match(mainSource, /speechService\?\.stop\(\)/);
+  assert.match(mainSource, /terminalService\?\.stopAll\(\)/);
+  assert.match(mainSource, /\.finally\(\(\) => app\.quit\(\)\)/);
+});
+
+test("close-to-tray stays scoped: no Dock hiding, autostart, or notifications", () => {
+  assert.doesNotMatch(mainSource, /dock\?\.hide\(\)|dock\.hide\(\)/);
+  assert.doesNotMatch(mainSource, /setLoginItemSettings/);
+  assert.doesNotMatch(mainSource, /new Notification/);
+});
