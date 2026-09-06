@@ -1102,6 +1102,9 @@ export class TaskRunService {
       // Idle delivery review is waiting on the human, not an in-flight Agent turn.
       // Closing the app should keep Accept delivery / follow-up, not look like a stop.
       if (park) return;
+      // An idle Manager desk was not mid-work: keep the run idle and let the
+      // next message start a fresh session after restart.
+      if (isDeskTaskId(active.taskId) && active.sessionIdle) return;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_attention", completedAt: new Date().toISOString(), issue: "App shut down while this Agent Run was active. Inspect evidence before retrying." }).catch(() => undefined);
       if (!isDeskTaskId(active.taskId)) {
         await this.projectService.setTaskStatus(active.taskId, "needs_attention", "App shut down while the Agent session was active. Re-run or inspect before continuing.").catch(() => undefined);
@@ -1601,7 +1604,9 @@ export class TaskRunService {
       completedAt: new Date().toISOString(),
     });
     if (await this.dispatchNextFollowup(active)) return;
-    await this.releaseActive(active);
+    // The desk keeps its live session between replies: the next message
+    // continues this conversation. A fresh session starts only when the live
+    // session is gone — stop, crash, or app restart.
   }
 
   private async completeLegacyImplementationIdle(active: ActiveRun): Promise<void> {

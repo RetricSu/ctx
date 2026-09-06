@@ -596,15 +596,19 @@ export function App(): ReactElement {
   const floorDeskTimelineLength = floorOpen ? deskTimeline.length : 0;
   const floorDeskTimelineTail = floorOpen ? deskTimeline.at(-1) ?? null : null;
   const latestDeskRun = deskRuns.at(-1) ?? null;
-  const canStopDesk = Boolean(deskId
-    && latestDeskRun
-    && isAgentRunInProgress(latestDeskRun.status)
-    && hasLiveMainSession(liveSessions, deskId));
+  // A live desk session — running or idle — still owns the conversation: the
+  // runtime cannot be switched and the composer can stop it until it is gone
+  // (stop, crash, or restart).
+  const deskLive = Boolean(deskId && hasLiveMainSession(liveSessions, deskId));
+  const canStopDesk = deskLive;
   // Split the floor from the desk only when there is a desk thread to show;
   // collapsed by default — the desk is a strip above the composer until opened.
   const deskHasContent = floorOpen && (deskTimeline.length > 0 || canStopDesk);
   const deskExchange = useMemo(() => latestDeskExchange(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
-  const deskWorking = Boolean(deskId && (canStopDesk || taskBusyAction(taskBusyActions, deskId) === "desk-send"));
+  // "Manager is working" only while a turn is in flight or a desk message is
+  // being sent — an idle live desk is waiting for the next message, not working.
+  const deskWorking = Boolean(deskId && latestDeskRun && isAgentRunInProgress(latestDeskRun.status) && deskLive)
+    || taskBusyAction(taskBusyActions, deskId) === "desk-send";
   const deskQueuedFollowups = useMemo(() => deskTimeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
       ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
@@ -3024,7 +3028,7 @@ export function App(): ReactElement {
               ? "Accepting delivery… You can chat again when it finishes"
               : !floorOpen && sideChatActive
               ? "Finish or send the side chat before continuing with the main Agent"
-              : composerPlaceholder(composerMode, currentQuestion, modelCatalogState, composerTask, runtime.inspection, latestMainRun)}
+              : composerPlaceholder(composerMode, currentQuestion, modelCatalogState, composerTask, runtime.inspection, latestMainRun, Boolean(floorOpen && deskTimeline.length > 0))}
             disabled={composerDisabled || (!floorOpen && deliveryAccepting)}
             busy={floorOpen ? Boolean(deskId && taskBusyAction(taskBusyActions, deskId)) : selectedTaskBusy}
             canStop={floorOpen ? canStopDesk : canStopTask}
@@ -3055,7 +3059,7 @@ export function App(): ReactElement {
             runtimeInherited={composerTask ? composerTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
             modelCatalog={modelCatalog}
             runtimeDisabled={modelCatalogState !== "ready"
-              || canStopDesk
+              || deskLive
               || (!floorOpen && selectedTaskBusy)
               || Boolean(composerTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(composerTask.status))}
             runtimeSwitchHint={floorOpen
@@ -3088,6 +3092,7 @@ export function App(): ReactElement {
             onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
             onUseInheritedRuntime={() => void useInheritedRuntime()}
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
+            showContext={!floorOpen}
           />
         </div>
         {activeProject ? (
@@ -3898,8 +3903,13 @@ function composerPlaceholder(
   task: TaskRecord | null,
   runtimeInventory: RuntimeInventory | null,
   latestRun: AgentRun | null = null,
+  deskThread = false,
 ): string {
-  if (mode === "desk") return modelState === "loading" ? "Loading models…" : "Talk to the project Manager";
+  if (mode === "desk") {
+    if (modelState === "loading") return "Loading models…";
+    // With a desk thread the message continues the same conversation.
+    return deskThread ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager";
+  }
   if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
   if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
   if (mode === "follow-up") {

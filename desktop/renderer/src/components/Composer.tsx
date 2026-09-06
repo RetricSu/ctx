@@ -61,6 +61,8 @@ interface ComposerProps {
   attachmentsDisabled?: boolean;
   /** Follow-ups waiting for the Agent to finish the current turn. Shown in place of the context bar. */
   queuedFollowups: QueuedFollowupPreview[];
+  /** Floor/desk mode hides the task context bar: the Manager strip is the context. */
+  showContext?: boolean;
   onSteerQueuedFollowup(messageId: string): void;
   onDiscardQueuedFollowup(messageId: string): void;
   onEditQueuedFollowup(messageId: string): void;
@@ -218,14 +220,14 @@ export function Composer(props: ComposerProps): ReactElement {
             />
           ))}
         </div>
-      ) : (
+      ) : props.showContext !== false ? (
         <div className="composer-context" aria-label="Task context">
           <span><Folder size={17} />{props.projectName ?? "No project"}</span>
           <span><Laptop size={17} />Local</span>
           <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
           <WorktreeDiffBadge summary={diffSummary} {...(props.onOpenFileTree ? { onOpen: props.onOpenFileTree } : {})} />
         </div>
-      )}
+      ) : null}
       <div className={`composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}>
         {dragDepth > 0 ? (
           <div className="composer-drop-hint" role="status">Drop files to attach</div>

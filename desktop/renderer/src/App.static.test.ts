@@ -1269,6 +1269,15 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /deskTaskId\(activeRepoId\)/);
   assert.match(appSource, /agentDisabled=\{floorOpen \|\| Boolean\(composerTask\)/);
   assert.match(appSource, /Talk to the project Manager/);
+  assert.match(appSource, /Ask the Manager for a change or send a follow-up/);
+  assert.match(appSource, /showContext=\{!floorOpen\}/);
+  // A live desk session (running or idle) locks the runtime picker until it is gone.
+  assert.match(appSource, /const deskLive = Boolean\(deskId && hasLiveMainSession\(liveSessions, deskId\)\)/);
+  assert.match(appSource, /runtimeDisabled=\{modelCatalogState !== "ready"\s*\|\| deskLive/);
+  // An idle live desk is still stoppable from the composer, and the strip only
+  // claims the Manager is working while a turn is in flight or a message is sending.
+  assert.match(appSource, /const canStopDesk = deskLive;/);
+  assert.match(appSource, /const deskWorking = Boolean\(deskId && latestDeskRun && isAgentRunInProgress\(latestDeskRun\.status\) && deskLive\)\s*\|\| taskBusyAction\(taskBusyActions, deskId\) === "desk-send"/);
   assert.match(appSource, /<DeskConversation/);
   assert.match(appSource, /floorOpen \? deskTimeline.length : 0/);
   assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
@@ -1345,7 +1354,7 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   // width, sized by the named workspace container — never the dock's own 45%.
   assert.match(floorCss, /\.desk-anchor \{\s*position: relative;\s*display: flex;\s*flex-direction: column;/);
   assert.match(floorCss, /\.desk-panel \{\s*position: absolute;\s*z-index: 2;\s*inset-inline: 0;\s*bottom: 100%;\s*display: flex;\s*height: 45cqh;/);
-  assert.match(floorCss, /\.desk-panel \{[^}]*border-radius: var\(--radius-lg\) var\(--radius-lg\) 0 0;/);
+  assert.match(floorCss, /\.desk-panel \{[^}]*border-radius: var\(--radius-xl\) var\(--radius-xl\) 0 0;/);
   assert.match(floorCss, /\.desk-panel \{[^}]*box-shadow: var\(--shadow-composer\);/);
   assert.match(floorCss, /\.desk-panel \{[^}]*overflow: hidden;/);
   assert.doesNotMatch(floorCss, /desk-panel[^}]*backdrop-filter/);
@@ -1359,10 +1368,16 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   // The panel fades in place: no big slide, no backdrop.
   assert.match(floorCss, /@keyframes desk-panel-in \{\s*from \{\s*opacity: 0;\s*\}\s*to \{\s*opacity: 1;\s*\}\s*\}/);
   assert.doesNotMatch(floorCss, /translateY\(10px\)/);
-  // Collapsed, the desk is one quiet strip fused above the composer.
+  // Collapsed, the desk is one quiet strip fused as the top of the composer card.
   assert.match(appStyles, /\.desk-strip \{/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*border-bottom: 0;/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*border-radius: var\(--radius-xl\) var\(--radius-xl\) 0 0;/);
+  assert.doesNotMatch(appStyles, /\.desk-strip \{[^}]*margin: 0 auto 8px;/);
   assert.match(appStyles, /\.desk-strip:hover \{\s*border-color: var\(--border-strong\);/);
   assert.match(appStyles, /\.desk-strip-dot\.is-live \{\s*background: var\(--accent\);/);
+  // Open: the strip becomes the middle piece; queued follow-up rows fuse too.
+  assert.match(appStyles, /\.desk-strip\.is-open \{[^}]*border-top: 0;[^}]*border-radius: 0;/);
+  assert.match(appStyles, /\.desk-anchor \+ \.composer-wrap \.composer-queued \{[^}]*border-top: 0;[^}]*border-radius: 0;/);
   // The floor stays above the desk; there is no swap and no new palette.
   assert.doesNotMatch(floorCss, /color-mix[^;]*desk/);
   assert.doesNotMatch(floorCss, /--desk|floor-desk-heading|desk-shell|desk-card/);

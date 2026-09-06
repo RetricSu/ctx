@@ -7598,7 +7598,7 @@ button.composer-diff {
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-bottom: 0;
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   background: var(--surface-main);
   box-shadow: var(--shadow-composer);
   animation: desk-panel-in var(--duration-normal) var(--ease-out);
@@ -7651,23 +7651,37 @@ button.composer-diff {
   }
 }
 
-/* Collapsed Manager desk: one quiet row directly above the composer. */
+/* Collapsed Manager desk: one quiet row fused as the top of the composer card. */
 .desk-strip {
   display: flex;
   width: 100%;
   min-width: 0;
   align-items: center;
   gap: 8px;
-  margin: 0 auto 8px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  padding: 6px 10px;
+  border-bottom: 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  padding: 7px 26px 15px;
   background: var(--surface-subtle);
   color: var(--text-muted);
   cursor: pointer;
   font-size: var(--text-sm);
   line-height: 1.45;
   text-align: left;
+}
+
+/* Open: the strip is the middle piece of the panel + strip + composer column —
+   no radius and no top border, so the panel grows straight out of it. */
+.desk-strip.is-open {
+  border-top: 0;
+  border-radius: 0;
+}
+
+/* A queued follow-up row between the desk strip and the composer card is the
+   middle piece too, not another rounded top. */
+.desk-anchor + .composer-wrap .composer-queued {
+  border-top: 0;
+  border-radius: 0;
 }
 
 .desk-strip:hover {

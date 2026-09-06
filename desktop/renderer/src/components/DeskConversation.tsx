@@ -25,9 +25,10 @@ import {
 } from "../task-timeline.js";
 import { formatDeskSessionMeta, groupDeskSessions } from "../desk-sessions.js";
 
-// The Manager desk keeps one pseudo-task per project; every exchange is a
-// fresh runtime session by design. Past sessions render as collapsed cards so
-// the thread stays short — only the latest session is always expanded.
+// The Manager desk keeps one pseudo-task per project; follow-ups continue the
+// same live run and session until it is stopped, crashed, or the app restarts.
+// Past sessions render as collapsed cards so the thread stays short — only
+// the latest session is always expanded.
 
 interface DeskConversationProps {
   threadRef?: Ref<HTMLElement>;

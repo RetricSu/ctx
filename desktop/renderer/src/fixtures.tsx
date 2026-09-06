@@ -214,7 +214,8 @@ function FloorDeskPanel(props: {
         <FloorPanel tasks={props.tasks} {...(props.runs ? { runs: props.runs } : {})} {...(props.live ? { live: props.live } : {})} />
       </div>
       <ComposerPanel
-        placeholder={deskRunning ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager"}
+        placeholder={hasContent ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager"}
+        showContext={false}
         canStop={deskRunning}
         agents={[manager]}
         owner={{ type: "agent", id: manager.id }}
@@ -763,6 +764,7 @@ function ComposerPanel(props: {
   agentMenuOpen?: boolean;
   diffSummary?: WorktreeDiffSummary | null;
   beforeComposer?: ReactNode;
+  showContext?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -780,6 +782,7 @@ function ComposerPanel(props: {
           : {})}
         value={props.value ?? ""}
         placeholder={props.placeholder ?? "Ask for a change or send a follow-up"}
+        {...(props.showContext !== undefined ? { showContext: props.showContext } : {})}
         busy={false}
         canStop={props.canStop ?? true}
         accessMode={props.accessMode ?? "full"}

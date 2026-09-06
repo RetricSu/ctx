@@ -2,10 +2,11 @@ import type { AgentRun, AgentRunStatus } from "../../shared/ipc.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
 
 // The Manager desk is one pseudo-task per project whose whole history renders
-// as a single thread. Underneath, each message exchange is its own AgentRun
-// with a fresh runtime session (the Manager is intentionally stateless across
-// sessions). This module groups the flat timeline back into per-run sessions
-// so old exchanges collapse into cards instead of one endless wall.
+// as a single thread. Underneath, follow-ups reuse the same live AgentRun and
+// runtime session; a new run starts only when the live session is gone — first
+// message, stop, crash, or app restart. This module groups the flat timeline
+// back into per-run sessions so old exchanges collapse into cards instead of
+// one endless wall.
 
 export const DESK_LOCAL_SESSION_KEY = "desk-local";
 
