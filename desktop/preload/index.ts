@@ -54,6 +54,7 @@ import {
   type StartSpeechStreamInput,
   type WriteProjectTerminalInput,
   type WorkflowEvent,
+  type TrayPreview,
 } from "../shared/ipc.js";
 
 const api: DesktopApi = Object.freeze({
@@ -77,6 +78,13 @@ const api: DesktopApi = Object.freeze({
     return () => ipcRenderer.removeListener(DESKTOP_IPC.speechStreamEvent, wrapped);
   },
   getPreferredSystemLanguages: () => ipcRenderer.invoke(DESKTOP_IPC.getPreferredSystemLanguages),
+  inspectTrayPreview: (): Promise<TrayPreview> => ipcRenderer.invoke(DESKTOP_IPC.inspectTrayPreview),
+  openTaskFromTray: (taskId?: string | null) => ipcRenderer.invoke(DESKTOP_IPC.openTaskFromTray, taskId ?? null),
+  onTrayTaskOpened: (listener: (taskId: string) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, taskId: string) => listener(taskId);
+    ipcRenderer.on(DESKTOP_IPC.trayTaskOpened, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.trayTaskOpened, wrapped);
+  },
   chooseProject: () => ipcRenderer.invoke(DESKTOP_IPC.chooseProject),
   listProjects: () => ipcRenderer.invoke(DESKTOP_IPC.listProjects),
   refreshProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.refreshProject, repoId),

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, nativeImage, session, Tray } from "electron";
+import { app, BrowserWindow, Menu, nativeImage, screen, session, Tray } from "electron";
 import path from "node:path";
 import { rendererContentSecurityPolicy } from "./content-security-policy.js";
 import { DESKTOP_IPC } from "../shared/ipc.js";
@@ -24,6 +24,9 @@ let unregisterIpc: (() => void) | null = null;
 let quitting = false;
 let quittingAfterCleanup = false;
 let tray: Tray | null = null;
+let trayWindow: BrowserWindow | null = null;
+let pendingTrayTaskId: string | null = null;
+let trayHideTimer: ReturnType<typeof setTimeout> | null = null;
 const runtimeRegistry = new RuntimeRegistry();
 let projectService: ProjectService | null = null;
 let agentService: AgentService | null = null;
@@ -43,17 +46,10 @@ async function createWindow(): Promise<void> {
     icon: appIconPath,
     backgroundColor: "#ffffff",
     titleBarStyle: "hiddenInset",
-    webPreferences: {
-      preload: path.join(import.meta.dirname, "../preload/index.cjs"),
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-      webSecurity: true,
-    },
+    webPreferences: rendererPreferences(),
   });
 
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  mainWindow.webContents.on("will-navigate", (event) => event.preventDefault());
+  lockRenderer(mainWindow);
   mainWindow.on("close", (event) => {
     if (quitting) return;
     event.preventDefault();
@@ -61,12 +57,8 @@ async function createWindow(): Promise<void> {
   });
   mainWindow.once("ready-to-show", () => mainWindow?.show());
 
-  const developmentUrl = process.env.ELECTRON_RENDERER_URL;
-  if (!app.isPackaged && developmentUrl) {
-    await mainWindow.loadURL(developmentUrl);
-  } else {
-    await mainWindow.loadFile(path.join(import.meta.dirname, "../renderer/index.html"));
-  }
+  await loadRenderer(mainWindow, "index.html");
+  flushPendingTrayTask();
 }
 
 function showMainWindow(): void {
@@ -74,9 +66,139 @@ function showMainWindow(): void {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
-  } else {
-    void createWindow();
+    return;
   }
+  void createWindow();
+}
+
+function rendererPreferences() {
+  return {
+    preload: path.join(import.meta.dirname, "../preload/index.cjs"),
+    nodeIntegration: false,
+    contextIsolation: true,
+    sandbox: true,
+    webSecurity: true,
+  };
+}
+
+function lockRenderer(window: BrowserWindow): void {
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+}
+
+async function loadRenderer(window: BrowserWindow, page: "index.html" | "tray.html"): Promise<void> {
+  const developmentUrl = process.env.ELECTRON_RENDERER_URL;
+  if (!app.isPackaged && developmentUrl) {
+    if (page === "index.html") {
+      await window.loadURL(developmentUrl);
+      return;
+    }
+    const base = developmentUrl.endsWith("/") ? developmentUrl : `${developmentUrl}/`;
+    await window.loadURL(new URL(page, base).toString());
+    return;
+  }
+  await window.loadFile(path.join(import.meta.dirname, "../renderer", page));
+}
+
+function cancelTrayHide(): void {
+  if (!trayHideTimer) return;
+  clearTimeout(trayHideTimer);
+  trayHideTimer = null;
+}
+
+function hideTrayPreview(): void {
+  cancelTrayHide();
+  if (trayWindow && !trayWindow.isDestroyed()) trayWindow.hide();
+}
+
+function positionTrayWindow(): void {
+  if (!tray || !trayWindow || trayWindow.isDestroyed()) return;
+  const trayBounds = tray.getBounds();
+  const { width, height } = trayWindow.getBounds();
+  const display = screen.getDisplayNearestPoint({
+    x: Math.round(trayBounds.x),
+    y: Math.round(trayBounds.y),
+  });
+  const work = display.workArea;
+  let x = Math.round(trayBounds.x + trayBounds.width / 2 - width / 2);
+  x = Math.min(Math.max(x, work.x + 8), work.x + work.width - width - 8);
+  const preferBelow = trayBounds.y <= work.y + 8;
+  let y = preferBelow
+    ? Math.round(trayBounds.y + trayBounds.height + 6)
+    : Math.round(trayBounds.y - height - 6);
+  y = Math.min(Math.max(y, work.y + 8), work.y + work.height - height - 8);
+  trayWindow.setPosition(x, y, false);
+}
+
+async function createTrayWindow(): Promise<BrowserWindow> {
+  const window = new BrowserWindow({
+    width: 384,
+    height: 508,
+    show: false,
+    frame: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    ...(process.platform === "darwin" ? { type: "panel" } : {}),
+    webPreferences: rendererPreferences(),
+  });
+  lockRenderer(window);
+  window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  window.on("blur", () => {
+    cancelTrayHide();
+    trayHideTimer = setTimeout(() => hideTrayPreview(), 150);
+  });
+  window.on("close", (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    hideTrayPreview();
+  });
+  await loadRenderer(window, "tray.html");
+  return window;
+}
+
+async function showTrayPreview(): Promise<void> {
+  cancelTrayHide();
+  if (!trayWindow || trayWindow.isDestroyed()) {
+    trayWindow = await createTrayWindow();
+  }
+  positionTrayWindow();
+  trayWindow.show();
+  trayWindow.focus();
+}
+
+function toggleTrayPreview(): void {
+  cancelTrayHide();
+  if (trayWindow && !trayWindow.isDestroyed() && trayWindow.isVisible()) {
+    hideTrayPreview();
+    return;
+  }
+  void showTrayPreview();
+}
+
+function flushPendingTrayTask(): void {
+  if (!pendingTrayTaskId || !mainWindow || mainWindow.isDestroyed()) return;
+  const taskId = pendingTrayTaskId;
+  pendingTrayTaskId = null;
+  mainWindow.webContents.send(DESKTOP_IPC.trayTaskOpened, taskId);
+}
+
+function focusTaskFromTray(taskId: string | null): void {
+  showMainWindow();
+  hideTrayPreview();
+  if (!taskId) return;
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.send(DESKTOP_IPC.trayTaskOpened, taskId);
+    return;
+  }
+  pendingTrayTaskId = taskId;
 }
 
 app.whenReady().then(async () => {
@@ -155,21 +277,24 @@ app.whenReady().then(async () => {
       }
     }
   });
-  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usage);
+  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usage, {
+    onOpenTaskFromTray: focusTaskFromTray,
+  });
   await createWindow();
 
   const trayImage = nativeImage.createFromPath(appIconPath).resize({ width: 18, height: 18 });
   tray = new Tray(trayImage);
   tray.setToolTip("Ctx");
-  tray.setContextMenu(Menu.buildFromTemplate([
+  const trayMenu = Menu.buildFromTemplate([
     { label: "Show Ctx", click: () => showMainWindow() },
     { type: "separator" },
     { label: "Quit Ctx", click: () => {
       quitting = true;
       app.quit();
     } },
-  ]));
-  tray.on("click", () => showMainWindow());
+  ]);
+  tray.on("right-click", () => tray?.popUpContextMenu(trayMenu));
+  tray.on("click", () => toggleTrayPreview());
 
   app.on("activate", () => showMainWindow());
 });

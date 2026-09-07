@@ -258,6 +258,16 @@ body {
   max-width: 100%;
 }
 
+.fixture-frame-tray {
+  width: 360px;
+  height: 480px;
+  background: var(--surface-sidebar);
+}
+
+.fixture-frame-tray .tray-card {
+  height: 100%;
+}
+
 .fixtures-canvas.is-isolated .fixture > figcaption {
   display: none;
 }

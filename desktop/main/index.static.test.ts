@@ -62,8 +62,19 @@ test("tray Show, tray click, and app activate restore and focus the existing win
   assert.match(mainSource, /mainWindow\.restore\(\)/);
   assert.match(mainSource, /mainWindow\.show\(\)/);
   assert.match(mainSource, /mainWindow\.focus\(\)/);
-  assert.match(mainSource, /tray\.on\("click", \(\) => showMainWindow\(\)\)/);
+  assert.match(mainSource, /tray\.on\("click", \(\) => toggleTrayPreview\(\)\)/);
   assert.match(mainSource, /app\.on\("activate", \(\) => showMainWindow\(\)\)/);
+});
+
+test("left-clicking the tray toggles a preview card instead of opening the main window", () => {
+  assert.match(mainSource, /function toggleTrayPreview\(\): void/);
+  assert.match(mainSource, /loadRenderer\(window, "tray.html"\)/);
+  assert.match(mainSource, /positionTrayWindow\(\)/);
+  assert.match(mainSource, /tray\.on\("right-click", \(\) => tray\?\.popUpContextMenu\(trayMenu\)\)/);
+  assert.doesNotMatch(mainSource, /setContextMenu/);
+  assert.doesNotMatch(mainSource, /tray\.on\("click", \(\) => showMainWindow\(\)\)/);
+  assert.match(mainSource, /onOpenTaskFromTray: focusTaskFromTray/);
+  assert.match(mainSource, /DESKTOP_IPC\.trayTaskOpened, taskId/);
 });
 
 test("tray Quit marks the real-quit flag before app.quit() so before-quit cleanup still runs", () => {

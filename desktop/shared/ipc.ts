@@ -66,6 +66,9 @@ export const DESKTOP_IPC = {
   cancelSpeechStream: "ctx-desktop:speech:stream-cancel",
   speechStreamEvent: "ctx-desktop:speech:stream-event",
   getPreferredSystemLanguages: "ctx-desktop:system:preferred-languages",
+  inspectTrayPreview: "ctx-desktop:tray:inspect-preview",
+  openTaskFromTray: "ctx-desktop:tray:open-task",
+  trayTaskOpened: "ctx-desktop:tray:task-opened",
   chooseProject: "ctx-desktop:project:choose",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
@@ -365,6 +368,9 @@ export interface DesktopApi {
   cancelSpeechStream(): Promise<void>;
   onSpeechStreamEvent(listener: (event: SpeechStreamEvent) => void): () => void;
   getPreferredSystemLanguages(): Promise<string[]>;
+  inspectTrayPreview(): Promise<TrayPreview>;
+  openTaskFromTray(taskId?: string | null): Promise<void>;
+  onTrayTaskOpened(listener: (taskId: string) => void): () => void;
   chooseProject(): Promise<ProjectSelectionResult>;
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
@@ -789,6 +795,25 @@ export interface TaskRecord {
   diffLedger?: TaskDiffLedger | null;
   /** Queued todo image attachments parked in main so the first run still sends them after a reload. */
   pendingInitialAttachments?: ImageAttachmentMetadata[];
+}
+
+export interface TrayPreviewTask {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  updatedAt: string;
+}
+
+export interface TrayPreviewMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface TrayPreview {
+  task: TrayPreviewTask | null;
+  messages: TrayPreviewMessage[];
+  live: boolean;
 }
 
 export type TaskDiffLedgerSource = "inspect" | "accept" | "abandon";
