@@ -7575,8 +7575,7 @@ button.composer-diff {
 }
 
 /* The desk thread is a flex column: the messages scroll inside their own
-   area while the state line is a pinned footer, so running / stopped /
-   failed / completed never hide below the fold of a long conversation. */
+   area while a quiet divider stays pinned below them. */
 .floor-desk-thread {
   display: flex;
   min-height: 0;
@@ -7617,7 +7616,8 @@ button.composer-diff {
   border-bottom: 0;
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   background: var(--surface-main);
-  box-shadow: var(--shadow-composer);
+  /* The open desk floats above the task floor and needs a clear, quiet edge. */
+  box-shadow: var(--shadow-popover);
   animation: desk-panel-in var(--duration-normal) var(--ease-out);
 }
 
@@ -7674,54 +7674,15 @@ button.composer-diff {
   font-size: var(--text-sm);
 }
 
-/* End-of-thread state line: one dot, the state word, and what it means, so
-   running / stopped / failed / completed conversations read at a glance. */
-.desk-run-state {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 10px 2px 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-subtle);
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  line-height: 1.45;
-}
-
-.desk-run-state-dot {
-  width: 6px;
-  height: 6px;
+/* The state copy lives in the head; this rule keeps the transcript ending
+   quiet while spanning the complete panel width. */
+.desk-run-state-divider {
+  width: calc(100% + var(--space-5) + var(--space-5));
+  height: 1px;
   flex: 0 0 auto;
-  border-radius: 2px;
-  background: var(--text-faint);
-}
-
-.desk-run-state-label {
-  flex: 0 0 auto;
-  color: var(--text-secondary);
-  font-weight: 620;
-}
-
-.desk-run-state-detail {
-  min-width: 0;
-}
-
-.desk-run-state.state-live .desk-run-state-dot {
-  background: var(--accent);
-}
-
-.desk-run-state.state-live .desk-run-state-label {
-  color: var(--accent-text);
-}
-
-.desk-run-state.state-warning .desk-run-state-dot {
-  background: var(--warning);
-}
-
-.desk-run-state.state-warning .desk-run-state-label {
-  color: var(--warning);
+  margin: var(--space-4) calc(var(--space-5) * -1) 0;
+  background: var(--border-subtle);
+  opacity: 0.72;
 }
 
 /* The top edge is the drag handle: a quiet 6px strip (same as the terminal
@@ -7851,6 +7812,7 @@ button.composer-diff {
 }
 
 .desk-card-title {
+  flex: 0 0 auto;
   color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: 620;
@@ -7859,9 +7821,11 @@ button.composer-diff {
 
 .desk-card-state {
   display: inline-flex;
-  flex: 0 0 auto;
+  min-width: 0;
+  flex: 1 1 auto;
   align-items: center;
   gap: 6px;
+  overflow: hidden;
   color: var(--text-faint);
   font-size: 11px;
   white-space: nowrap;
@@ -7881,6 +7845,26 @@ button.composer-diff {
 
 .desk-card-state.is-live .desk-card-state-dot {
   background: var(--accent);
+}
+
+.desk-card-state.is-warning {
+  color: var(--warning);
+}
+
+.desk-card-state.is-warning .desk-card-state-dot {
+  background: var(--warning);
+}
+
+.desk-card-state-label {
+  flex: 0 0 auto;
+}
+
+.desk-card-state-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .desk-card-actions {

@@ -4,7 +4,6 @@ import { ArrowUp, Ellipsis, FileText, Image as ImageIcon, LoaderCircle, MessageS
 import type {
   AgentDefinition,
   AgentRun,
-  AgentRunStatus,
   RuntimeInventory,
   RuntimeModelCatalog,
   RuntimeTarget,
@@ -16,7 +15,7 @@ import type { TaskTimelineItem } from "../task-timeline.js";
 import type { DeskExchangeSummary, DeskSession } from "../desk-sessions.js";
 import { DESK_LOCAL_SESSION_KEY, deskRunStatusLabel } from "../desk-sessions.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./Composer.js";
-import { DeskConversation } from "./DeskConversation.js";
+import { DeskConversation, deskSessionStateNotice } from "./DeskConversation.js";
 import { DeskPanel } from "./DeskPanel.js";
 import { DeskSessions } from "./DeskSessions.js";
 import { DeskStrip } from "./DeskStrip.js";
@@ -124,6 +123,10 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const selectedModel = props.modelCatalog?.models.find((model) => `${model.providerId ?? ""}/${model.modelId}` === `${props.runtimeTarget.model?.providerId ?? ""}/${props.runtimeTarget.model?.modelId}`) ?? null;
   const runtimeLabel = props.runtimeInherited ? `Agent default · ${targetLabel(selectedRuntime, props.runtimeTarget, selectedModel)}` : targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
+  const selectedSession = props.sessions.find((session) => session.key === props.selectedKey) ?? null;
+  const stateNotice = deskSessionStateNotice(selectedSession);
+  const stateTone = stateNotice?.tone ?? (props.working ? "live" : "muted");
+  const stateLabel = stateNotice?.label ?? (props.working ? "Working" : deskRunStatusLabel(selectedSession?.status ?? null));
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -345,9 +348,10 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
         <DeskPanel>
           <div className="desk-card-head">
             <span className="desk-card-title">Manager</span>
-            <span className={`desk-card-state${props.working ? " is-live" : ""}`}>
+            <span className={`desk-card-state${stateTone === "live" ? " is-live" : ""}${stateTone === "warning" ? " is-warning" : ""}`}>
               <span className="desk-card-state-dot" aria-hidden="true" />
-              {props.working ? "Working" : deskRunStatusLabel(selectedRunStatus(props.sessions, props.selectedKey))}
+              <span className="desk-card-state-label">{stateLabel}</span>
+              {stateNotice ? <span className="desk-card-state-detail">{stateNotice.detail}</span> : null}
             </span>
             <div className="desk-card-actions">
               <button
@@ -400,11 +404,6 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
       {inputCard}
     </div>
   );
-}
-
-function selectedRunStatus(sessions: DeskSession[], selectedKey: string): AgentRunStatus | null {
-  const session = sessions.find((candidate) => candidate.key === selectedKey) ?? null;
-  return session?.status ?? null;
 }
 
 function DeskAttachmentPreview(props: { attachment: ComposerImageAttachment }): ReactElement {
