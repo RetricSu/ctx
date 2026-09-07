@@ -7,12 +7,24 @@ import {
   type TaskRecord,
   type TrayPreview,
   type TrayPreviewMessage,
+  type TrayPreviewTask,
+  type TrayPreviewTier,
 } from "../shared/ipc.js";
 
 export const TRAY_PREVIEW_MESSAGE_LIMIT = 6;
 export const TRAY_PREVIEW_TEXT_LIMIT = 240;
 
-const FINISHED_TASK_STATUSES: ReadonlySet<TaskRecord["status"]> = new Set(["accepted", "abandoned"]);
+const RUNNING_TASK_STATUSES: ReadonlySet<TaskRecord["status"]> = new Set([
+  "running",
+  "checking",
+  "needs_permission",
+  "needs_input",
+  "needs_attention",
+  "context_review",
+  "delivery_review",
+]);
+const TODO_TASK_STATUSES: ReadonlySet<TaskRecord["status"]> = new Set(["ready_to_run"]);
+const DONE_TASK_STATUSES: ReadonlySet<TaskRecord["status"]> = new Set(["accepted", "abandoned"]);
 const LIVE_TASK_STATUSES: ReadonlySet<TaskRecord["status"]> = new Set(["running", "checking"]);
 const CONTINUITY_CANDIDATES_LINE = /^[ \t]*AGENT_CONTINUITY_CANDIDATES:\s*\[[^\n]*\][ \t]*$/gm;
 
@@ -23,15 +35,35 @@ export interface TrayPreviewDataSource {
   listLiveSessions(): LiveSessionSnapshot;
 }
 
-/** Pick the newest non-desk task, keeping unfinished work ahead of history. */
+/** Classify a task status into the tray selector tier it belongs to. */
+export function trayTierForStatus(status: TaskRecord["status"]): TrayPreviewTier | null {
+  if (RUNNING_TASK_STATUSES.has(status)) return "running";
+  if (TODO_TASK_STATUSES.has(status)) return "todo";
+  if (DONE_TASK_STATUSES.has(status)) return "done";
+  return null;
+}
+
+/**
+ * Pick the tray selector tier, preferring running work, then queued todo, then
+ * finished history. Returned candidates are the non-desk tasks in that tier.
+ */
+export function selectTrayCandidates<T extends Pick<TaskRecord, "id" | "status" | "updatedAt">>(
+  tasks: readonly T[],
+): { tier: TrayPreviewTier | null; candidates: T[] } {
+  const nonDesk = tasks.filter((task) => !isDeskTaskId(task.id));
+  for (const tier of ["running", "todo", "done"] as const) {
+    const candidates = nonDesk.filter((task) => trayTierForStatus(task.status) === tier);
+    if (candidates.length > 0) return { tier, candidates };
+  }
+  return { tier: null, candidates: [] };
+}
+
+/** Pick the newest task in a tier, keeping the newest across ties on updatedAt. */
 export function selectLatestTrayTask<T extends Pick<TaskRecord, "id" | "status" | "updatedAt">>(
   tasks: readonly T[],
 ): T | null {
-  const candidates = tasks.filter((task) => !isDeskTaskId(task.id));
-  if (candidates.length === 0) return null;
-  const unfinished = candidates.filter((task) => !FINISHED_TASK_STATUSES.has(task.status));
-  const pool = unfinished.length > 0 ? unfinished : candidates;
-  return [...pool].sort(compareTasksByUpdatedAt).at(-1) ?? null;
+  if (tasks.length === 0) return null;
+  return [...tasks].sort(compareTasksByUpdatedAt).at(-1) ?? null;
 }
 
 /**
@@ -67,10 +99,22 @@ export function extractTrayPreviewMessages(
   return messages.slice(-limit);
 }
 
-export async function inspectTrayPreview(sources: TrayPreviewDataSource): Promise<TrayPreview> {
+export async function inspectTrayPreview(
+  sources: TrayPreviewDataSource,
+  selectedTaskId?: string | null,
+): Promise<TrayPreview> {
   const tasks = await sources.listTasks();
-  const task = selectLatestTrayTask(tasks);
-  if (!task) return { task: null, messages: [], live: false };
+  const { tier, candidates } = selectTrayCandidates(tasks);
+  if (!tier || candidates.length === 0) {
+    return { tasks: [], task: null, tier: null, messages: [], live: false };
+  }
+
+  const displayTasks = sortTasksNewestFirst(candidates);
+  const requested = selectedTaskId == null || selectedTaskId === ""
+    ? undefined
+    : candidates.find((task) => task.id === selectedTaskId);
+  // candidates is non-empty here (guarded above), so the newest is always present.
+  const task = requested ?? selectLatestTrayTask(candidates)!;
 
   const runs = await sources.listTaskAgentRuns(task.id).catch(() => []);
   const mainRuns = runs.filter((run) => run.lane === "main");
@@ -86,15 +130,27 @@ export async function inspectTrayPreview(sources: TrayPreviewDataSource): Promis
   const live = LIVE_TASK_STATUSES.has(task.status)
     || hasLiveMainSession(liveSessions.sessions, task.id);
   return {
-    task: {
-      id: task.id,
-      title: task.title,
-      status: task.status,
-      updatedAt: task.updatedAt,
-    },
+    tasks: displayTasks.map(toTrayTask),
+    task: toTrayTask(task),
+    tier,
     messages,
     live,
   };
+}
+
+function toTrayTask(
+  task: Pick<TaskRecord, "id" | "title" | "status" | "updatedAt">,
+): TrayPreviewTask {
+  return {
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    updatedAt: task.updatedAt,
+  };
+}
+
+function sortTasksNewestFirst<T extends Pick<TaskRecord, "id" | "updatedAt">>(tasks: readonly T[]): T[] {
+  return [...tasks].sort(compareTasksByUpdatedAt).reverse();
 }
 
 function compareTasksByUpdatedAt<T extends Pick<TaskRecord, "id" | "updatedAt">>(left: T, right: T): number {

@@ -86,7 +86,11 @@ function lockRenderer(window: BrowserWindow): void {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
 }
 
-async function loadRenderer(window: BrowserWindow, page: "index.html" | "tray.html"): Promise<void> {
+async function loadRenderer(
+  window: BrowserWindow,
+  page: "index.html" | "tray.html",
+  anchor?: "below" | "above",
+): Promise<void> {
   const developmentUrl = process.env.ELECTRON_RENDERER_URL;
   if (!app.isPackaged && developmentUrl) {
     if (page === "index.html") {
@@ -94,10 +98,15 @@ async function loadRenderer(window: BrowserWindow, page: "index.html" | "tray.ht
       return;
     }
     const base = developmentUrl.endsWith("/") ? developmentUrl : `${developmentUrl}/`;
-    await window.loadURL(new URL(page, base).toString());
+    const url = new URL(page, base);
+    if (anchor) url.searchParams.set("anchor", anchor);
+    await window.loadURL(url.toString());
     return;
   }
-  await window.loadFile(path.join(import.meta.dirname, "../renderer", page));
+  await window.loadFile(
+    path.join(import.meta.dirname, "../renderer", page),
+    anchor ? { query: { anchor } } : undefined,
+  );
 }
 
 function cancelTrayHide(): void {
@@ -111,6 +120,17 @@ function hideTrayPreview(): void {
   if (trayWindow && !trayWindow.isDestroyed()) trayWindow.hide();
 }
 
+/** Which edge of the tray the preview card attaches to, so the shell can sit flush. */
+function trayAnchor(): "below" | "above" {
+  if (!tray) return "below";
+  const trayBounds = tray.getBounds();
+  const display = screen.getDisplayNearestPoint({
+    x: Math.round(trayBounds.x),
+    y: Math.round(trayBounds.y),
+  });
+  return trayBounds.y <= display.workArea.y + 8 ? "below" : "above";
+}
+
 function positionTrayWindow(): void {
   if (!tray || !trayWindow || trayWindow.isDestroyed()) return;
   const trayBounds = tray.getBounds();
@@ -122,11 +142,13 @@ function positionTrayWindow(): void {
   const work = display.workArea;
   let x = Math.round(trayBounds.x + trayBounds.width / 2 - width / 2);
   x = Math.min(Math.max(x, work.x + 8), work.x + work.width - width - 8);
-  const preferBelow = trayBounds.y <= work.y + 8;
-  let y = preferBelow
-    ? Math.round(trayBounds.y + trayBounds.height + 6)
-    : Math.round(trayBounds.y - height - 6);
-  y = Math.min(Math.max(y, work.y + 8), work.y + work.height - height - 8);
+  // Sit flush against the tray: the shell drops the attached-side padding so the
+  // card reads as a connected dropdown instead of a floating gap.
+  const anchor = trayAnchor();
+  let y = anchor === "below"
+    ? Math.round(trayBounds.y + trayBounds.height)
+    : Math.round(trayBounds.y - height);
+  y = Math.min(Math.max(y, work.y), work.y + work.height - height);
   trayWindow.setPosition(x, y, false);
 }
 
@@ -160,7 +182,7 @@ async function createTrayWindow(): Promise<BrowserWindow> {
     event.preventDefault();
     hideTrayPreview();
   });
-  await loadRenderer(window, "tray.html");
+  await loadRenderer(window, "tray.html", trayAnchor());
   return window;
 }
 

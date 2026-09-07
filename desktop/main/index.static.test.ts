@@ -66,10 +66,14 @@ test("tray Show, tray click, and app activate restore and focus the existing win
   assert.match(mainSource, /app\.on\("activate", \(\) => showMainWindow\(\)\)/);
 });
 
-test("left-clicking the tray toggles a preview card instead of opening the main window", () => {
+test("left-clicking the tray toggles a connected preview card instead of opening the main window", () => {
   assert.match(mainSource, /function toggleTrayPreview\(\): void/);
-  assert.match(mainSource, /loadRenderer\(window, "tray.html"\)/);
+  assert.match(mainSource, /loadRenderer\(window, "tray\.html", trayAnchor\(\)\)/);
+  assert.match(mainSource, /function trayAnchor\(\): "below" \| "above"/);
   assert.match(mainSource, /positionTrayWindow\(\)/);
+  // The card attaches flush to the tray: no +6/-6 offset keeps a gap.
+  assert.doesNotMatch(mainSource, /trayBounds\.y \+ trayBounds\.height \+ 6/);
+  assert.doesNotMatch(mainSource, /trayBounds\.y - height - 6/);
   assert.match(mainSource, /tray\.on\("right-click", \(\) => tray\?\.popUpContextMenu\(trayMenu\)\)/);
   assert.doesNotMatch(mainSource, /setContextMenu/);
   assert.doesNotMatch(mainSource, /tray\.on\("click", \(\) => showMainWindow\(\)\)/);
