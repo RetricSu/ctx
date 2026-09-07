@@ -976,6 +976,14 @@ const sidebarTasks: TaskRecord[] = [
   { ...makeTask("delivery_review"), id: "task-fixture-2", title: "Polish the agent dock panel" },
 ];
 
+const sidebarStatusTasks: TaskRecord[] = [
+  makeFloorTask("sidebar-todo", "ready_to_run", "Write the release notes"),
+  makeFloorTask("sidebar-running", "running", "Refine the task floor"),
+  makeFloorTask("sidebar-review", "delivery_review", "Review the delivery check"),
+  makeFloorTask("sidebar-completed", "accepted", "Ship the accepted change"),
+  makeFloorTask("sidebar-abandoned", "abandoned", "Drop the old approach"),
+];
+
 function makeRuntimeInventory(compatible: boolean): RuntimeInventory {
   const descriptor = (id: "opencode" | "codex" | "pi" | "dsh", label: string) => ({
     id,
@@ -1462,6 +1470,13 @@ const catalog: FixtureSection[] = [
             ]}
           />
         ),
+      },
+      {
+        id: "status-colors",
+        title: "Task status colors",
+        note: "Todo, waiting, completed, and abandoned dots",
+        frame: "sidebar",
+        render: () => <AgentDockFixture openDock={false} tasks={sidebarStatusTasks} />,
       },
     ],
   },

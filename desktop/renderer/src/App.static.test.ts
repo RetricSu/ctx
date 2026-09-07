@@ -1413,8 +1413,11 @@ test("empty floor sections collapse into chips and the headline reports complete
   assert.match(taskFloorComponentSource, /chip floor-empty-chip is-\$\{section\.id\}/);
   assert.match(appStyles, /\.floor-empty-sections \{/);
   assert.match(appStyles, /\.floor-empty-chip\.is-delivery \.floor-empty-dot/);
+  assert.match(appStyles, /\.floor-empty-chip\.is-todo \.floor-empty-dot/);
+  assert.match(appStyles, /\.floor-empty-chip\.is-abandoned \.floor-empty-dot/);
   assert.match(taskFloorSource, /completed \+= 1/);
-  assert.match(taskFloorSource, /`\$\{base\} · \$\{counts\.completed\} completed`/);
+  assert.match(taskFloorSource, /counts\.todo > 0 \? `\$\{counts\.todo\} todo`/);
+  assert.match(taskFloorSource, /counts\.abandoned > 0 \? `\$\{counts\.abandoned\} abandoned`/);
 });
 
 test("the desk scroller, not main-scroll, follows new Manager messages", () => {

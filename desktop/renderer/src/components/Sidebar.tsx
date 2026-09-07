@@ -17,6 +17,7 @@ import ctxLogoUrl from "../assets/ctx-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { isAcceptanceCheckIssue } from "../delivery-check.js";
 import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
+import { taskStatusLabel, taskStatusTone } from "../task-status.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 import { UsagePanel } from "./UsagePanel.js";
@@ -323,12 +324,13 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           className={`task-link${props.selectedTaskId === task.id ? " is-selected" : ""}`}
                           key={task.id}
                           type="button"
-                          aria-label={`${task.title}${taskHandoffLabel(task) ? `, ${taskHandoffLabel(task)}` : ""}`}
+                          aria-label={`${task.title}, ${taskStatusLabel(task.status)}${taskHandoffLabel(task) ? `, ${taskHandoffLabel(task)}` : ""}`}
+                          title={`${taskStatusLabel(task.status)}${taskHandoffLabel(task) ? ` · ${taskHandoffLabel(task)}` : ""}`}
                           onClick={() => props.onSelectTask(task)}
                         >
                           <span title={task.title}>{task.title}</span>
                           {taskHandoffLabel(task) ? <small className="task-link-handoff">{taskHandoffLabel(task)}</small> : null}
-                          <i className={`task-state state-${task.status}`} aria-hidden="true" />
+                          <i className={`task-state state-${taskStatusTone(task.status)}`} aria-hidden="true" />
                         </button>
                       ))}
                       {hiddenCount > 0 ? (
