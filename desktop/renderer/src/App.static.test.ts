@@ -688,17 +688,17 @@ test("composer access control is persisted per task and maps to three permission
   assert.match(appSource, /api\.updateTaskAccessMode/);
   // The "may change by task status" rule lives in the shared availability selector.
   assert.match(composerAvailabilitySource, /canChangeTaskAccessMode\(input\.taskStatus\)/);
-  assert.match(appSource, /canChangeTaskRuntime\(composerTask\.status\)/);
+  assert.match(appSource, /canChangeTaskRuntime\(task\.status\)/);
   assert.match(appSource, /api\.updateTaskOwner/);
-  assert.match(appSource, /canChangeTaskOwner\(composerTask\.status\)/);
+  assert.match(appSource, /canChangeTaskOwner\(task\.status\)/);
   // Picker lock state is now derived once from composerAvailability, not inline per picker.
   assert.match(appSource, /availability=\{composerAvailability\}/);
 });
 
 test("queued tasks can update their responsible Agent without changing the new-task default", () => {
-  assert.match(appSource, /const changeTaskOwner = useCallback/);
+  assert.match(appSource, /case "owner": \{\s*if \(!canChangeTaskOwner\(task\.status\)\) return;/);
   assert.match(appSource, /api\.updateTaskOwner\(\{ taskId, owner \}\)/);
-  assert.match(appSource, /if \(composerTask\) \{\s*void changeTaskOwner\(owner\);\s*return;/);
+  assert.match(appSource, /applyComposerPatch\(\{ kind: "owner", owner \}\)/);
 });
 
 test("new-task composer remembers runtime and access preferences per project", () => {
@@ -1106,7 +1106,8 @@ test("composer owner menu scrolls a long roster and hides runtime switching for 
   assert.match(appSource, /if \(owner\?\.type === "squad"\) return;/);
   assert.match(appSource, /newTaskRuntimeOverride && draftOwner\?\.type !== "squad"/);
   assert.match(appSource, /newTaskRuntimeOverride && composerOwner\?\.type !== "squad"/);
-  assert.match(appSource, /if \(!composerTask && newTaskRuntimeOverride\)/);
+  // Choosing a squad as the new-task owner drops any explicit runtime override.
+  assert.match(appSource, /if \(newTaskRuntimeOverride\) \{\s*setNewTaskRuntimeOverride\(false\);/);
 });
 
 test("project context opens as a titlebar card with list-first claim management", () => {
