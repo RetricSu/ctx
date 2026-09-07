@@ -193,6 +193,17 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.doesNotMatch(appStyles, /\.usage-provider-mark/);
 });
 
+test("Agent Dock keeps runtime status compact and Settings limited to About/version", () => {
+  assert.match(sidebarSource, /className="agent-dock-runtime"/);
+  assert.match(sidebarSource, /aria-label="Open settings"/);
+  assert.match(sidebarSource, /agentDockPane === "settings"/);
+  assert.match(sidebarSource, /Version \{props\.appVersion \?\? "…"\}/);
+  assert.match(sidebarSource, /title=\{`\$\{runtime\.label\}: \$\{status\}`\}/);
+  assert.doesNotMatch(sidebarSource, /className="runtime-status-line"/);
+  assert.match(appSource, /api\.getAppVersion\(\)/);
+  assert.match(fixturesSource, /id: "settings"/);
+});
+
 test("menu-like details dismiss on outside interaction and Escape", () => {
   assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, startNowMenuRef, agentMenuRef\)/);
   assert.match(runtimePickerSource, /useDismissibleDetails\(menuRef\)/);

@@ -1095,6 +1095,7 @@ function AgentDockFixture(props: {
   blocked?: boolean;
   usage?: UsageSnapshot | null;
   openUsage?: boolean;
+  openSettings?: boolean;
   tasks?: TaskRecord[];
   openDock?: boolean;
 }): ReactElement {
@@ -1105,6 +1106,9 @@ function AgentDockFixture(props: {
     }
     if (props.openUsage) {
       hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="View agent usage"]')?.click();
+    }
+    if (props.openSettings) {
+      hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Open settings"]')?.click();
     }
   }, []);
   return (
@@ -1117,6 +1121,7 @@ function AgentDockFixture(props: {
         runtime={props.blocked
           ? { status: "blocked", inspection: makeRuntimeInventory(false) }
           : { status: "ready", inspection: makeRuntimeInventory(true) }}
+        appVersion="0.1.0"
         agents={props.agents ?? teamAgents}
         defaultAgentId={props.defaultAgentId === undefined ? generalist.id : props.defaultAgentId}
         collapsed={false}
@@ -1529,6 +1534,7 @@ const catalog: FixtureSection[] = [
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
+      { id: "settings", title: "Settings · About", note: "app version only", frame: "sidebar", render: () => <AgentDockFixture openSettings /> },
       { id: "usage", title: "Usage pane", note: "scrollable provider list", frame: "sidebar", render: () => <AgentDockFixture usage={usageSnapshot} openUsage /> },
       {
         id: "usage-api-default",

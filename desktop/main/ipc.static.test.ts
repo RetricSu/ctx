@@ -68,6 +68,12 @@ test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /import \{ UsageService \} from "\.\/usage-service\.js";/);
 });
 
+test("the renderer receives the running Electron app version through read-only IPC", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.getAppVersion/);
+  assert.match(ipcSource, /return app\.getVersion\(\);/);
+  assert.match(preloadSource, /getAppVersion: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.getAppVersion\)/);
+});
+
 test("context writes validate claim shape and keep project service as the mutation boundary", () => {
   assert.match(ipcSource, /const parsed = assertSaveProjectClaimInput\(input\);/);
   assert.match(ipcSource, /return projectService\.saveProjectClaim\(/);

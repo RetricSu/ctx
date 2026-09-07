@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Activity, Bell, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Cog, Ellipsis, Folder, Gauge, Inbox, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -32,6 +32,7 @@ interface SidebarProps {
   defaultAgentId: string | null;
   squads?: AgentSquad[];
   defaultOwner?: RosterOwner | null;
+  appVersion: string | null;
   collapsed: boolean;
   onNewTask(): void;
   onOpenProject(): void;
@@ -133,7 +134,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const [visibleTaskCounts, setVisibleTaskCounts] = useState<Record<string, number>>({});
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
   const [acceptCheckProject, setAcceptCheckProject] = useState<SavedProject | null>(null);
-  const [agentDockPane, setAgentDockPane] = useState<"team" | "usage">("team");
+  const [agentDockPane, setAgentDockPane] = useState<"team" | "usage" | "settings">("team");
   const [seenReminderIds, setSeenReminderIds] = useState<string[]>(() => loadSeenReminderIds());
   const projectMenuRef = useRef<HTMLDetailsElement>(null);
   useDismissibleDetails(agentDockRef, remindersRef, projectMenuRef);
@@ -381,82 +382,124 @@ export function Sidebar(props: SidebarProps): ReactElement {
                   onToggleExperimental={props.onToggleExperimentalUsage}
                   onConnect={props.onConnectUsage}
                 />
+              ) : agentDockPane === "settings" ? (
+                <section className="agent-settings-pane" aria-label="Settings">
+                  <header className="agent-dock-subpage-heading">
+                    <button
+                      className="icon-button compact"
+                      type="button"
+                      aria-label="Back to Agent team"
+                      title="Back to Agent team"
+                      onClick={() => setAgentDockPane("team")}
+                    >
+                      <ChevronLeft size={15} />
+                    </button>
+                    <span>
+                      <strong>Settings</strong>
+                      <small>About Ctx Desktop</small>
+                    </span>
+                  </header>
+                  <div className="agent-about">
+                    <img src={ctxLogoUrl} alt="" aria-hidden="true" />
+                    <span>
+                      <strong>Ctx Desktop</strong>
+                      <small>Version {props.appVersion ?? "…"}</small>
+                    </span>
+                  </div>
+                </section>
               ) : (
-                <>
-              <div className="agent-dock-heading">
-                <strong>Agent team</strong>
-                <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
-              </div>
-              <label className="agent-default-select">
-                <span>Default for new tasks</span>
-                <span className="agent-default-select-control">
-                  <select
-                    aria-label="Default agent or squad"
-                    disabled={activeAgents.length === 0}
-                    value={defaultOwner ? `${defaultOwner.type}:${defaultOwner.id}` : defaultAgent ? `agent:${defaultAgent.id}` : ""}
-                    onChange={(event) => {
-                      const next = parseOwnerSelectValue(event.target.value);
-                      if (!next) return;
-                      if (props.onSetDefaultOwner) props.onSetDefaultOwner(next);
-                      else if (next.type === "agent") props.onSetDefaultAgent(next.id);
-                    }}
-                  >
-                    {activeAgents.length === 0 ? <option value="">No active agents</option> : (
-                      <>
-                        {activeAgents.map((agent) => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name}</option>)}
-                        {activeSquads.map((squad) => <option key={squad.id} value={`squad:${squad.id}`}>{squad.name} (squad)</option>)}
-                      </>
-                    )}
-                  </select>
-                  <ChevronDown size={14} aria-hidden="true" />
-                </span>
-              </label>
-              <div className="agent-dock-tools">
-                <button
-                  className="agent-dock-tool"
-                  type="button"
-                  aria-label="View agent usage"
-                  onClick={() => {
-                    setAgentDockPane("usage");
-                    props.onOpenUsage();
-                  }}
-                >
-                  <Gauge size={15} />
-                  <span className="agent-dock-tool-copy"><strong>Usage</strong><small>{usageSummary(props.usage)}</small></span>
-                  <ChevronRight size={15} aria-hidden="true" />
-                </button>
-                <button
-                  className="agent-dock-tool"
-                  type="button"
-                  onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}
-                  aria-label={`Check runtimes, ${runtimeSummary}`}
-                >
-                  <Activity size={15} />
-                  <span className="agent-dock-tool-copy">
-                    <strong>Runtimes</strong>
-                    <span className="runtime-status-line">
-                      <span className="runtime-status-list" aria-hidden="true">
-                        {runtimes.length > 0 ? runtimes.map((runtime) => (
-                          <span
-                            className="runtime-status-dot"
-                            key={runtime.id}
-                            title={`${runtime.label}: ${props.runtime.status === "checking" ? "Checking" : runtime.compatible ? "Ready" : runtime.issue ?? "Unavailable"}`}
-                          >
-                            <span className={`runtime-dot ${props.runtime.status === "checking" ? "checking" : runtime.compatible ? "ready" : "blocked"}`} />
-                          </span>
-                        )) : (
-                          <span className="runtime-status-dot" title={runtimeSummary}>
+                <div className="agent-dock-team">
+                  <div className="agent-dock-heading">
+                    <strong>Agent team</strong>
+                    <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
+                  </div>
+                  <label className="agent-default-select">
+                    <span>Default for new tasks</span>
+                    <span className="agent-default-select-control">
+                      <select
+                        aria-label="Default agent or squad"
+                        disabled={activeAgents.length === 0}
+                        value={defaultOwner ? `${defaultOwner.type}:${defaultOwner.id}` : defaultAgent ? `agent:${defaultAgent.id}` : ""}
+                        onChange={(event) => {
+                          const next = parseOwnerSelectValue(event.target.value);
+                          if (!next) return;
+                          if (props.onSetDefaultOwner) props.onSetDefaultOwner(next);
+                          else if (next.type === "agent") props.onSetDefaultAgent(next.id);
+                        }}
+                      >
+                        {activeAgents.length === 0 ? <option value="">No active agents</option> : (
+                          <>
+                            {activeAgents.map((agent) => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name}</option>)}
+                            {activeSquads.map((squad) => <option key={squad.id} value={`squad:${squad.id}`}>{squad.name} (squad)</option>)}
+                          </>
+                        )}
+                      </select>
+                      <ChevronDown size={14} aria-hidden="true" />
+                    </span>
+                  </label>
+                  <div className="agent-dock-tools">
+                    <button
+                      className="agent-dock-tool"
+                      type="button"
+                      aria-label="View agent usage"
+                      onClick={() => {
+                        setAgentDockPane("usage");
+                        props.onOpenUsage();
+                      }}
+                    >
+                      <Gauge size={15} />
+                      <span className="agent-dock-tool-copy"><strong>Usage</strong><small>{usageSummary(props.usage)}</small></span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                    <button
+                      className="agent-dock-tool"
+                      type="button"
+                      aria-label="Open settings"
+                      onClick={() => setAgentDockPane("settings")}
+                    >
+                      <Cog size={15} />
+                      <span className="agent-dock-tool-copy"><strong>Settings</strong></span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div className="agent-dock-footer">
+                    <button
+                      className="agent-dock-runtime"
+                      type="button"
+                      onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}
+                      aria-label={`Check runtimes, ${runtimeSummary}`}
+                    >
+                      <span className="runtime-status-list">
+                        {runtimes.length > 0 ? runtimes.map((runtime) => {
+                          const status = props.runtime.status === "checking"
+                            ? "Checking"
+                            : runtime.compatible
+                              ? "Ready"
+                              : runtime.issue ?? "Unavailable";
+                          return (
+                            <span
+                              className="runtime-status-dot"
+                              key={runtime.id}
+                              role="img"
+                              aria-label={`${runtime.label}: ${status}`}
+                              title={`${runtime.label}: ${status}`}
+                            >
+                              <span className={`runtime-dot ${props.runtime.status === "checking" ? "checking" : runtime.compatible ? "ready" : "blocked"}`} />
+                            </span>
+                          );
+                        }) : (
+                          <span className="runtime-status-dot" role="img" aria-label={runtimeSummary} title={runtimeSummary}>
                             <span className={`runtime-dot ${props.runtime.status === "checking" ? "checking" : "blocked"}`} />
                           </span>
                         )}
                       </span>
-                      <small>{runtimeSummary}</small>
+                      <span className="sr-only">Runtimes</span>
+                    </button>
+                    <span className="agent-dock-version" aria-label={`App version ${props.appVersion ?? "unavailable"}`}>
+                      v{props.appVersion ?? "…"}
                     </span>
-                  </span>
-                  <ChevronRight size={15} aria-hidden="true" />
-                </button>
-              </div>
-                </>
+                  </div>
+                </div>
               )}
             </div>
           </details>

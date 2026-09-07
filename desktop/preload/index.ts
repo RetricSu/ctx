@@ -59,6 +59,7 @@ import {
 } from "../shared/ipc.js";
 
 const api: DesktopApi = Object.freeze({
+  getAppVersion: () => ipcRenderer.invoke(DESKTOP_IPC.getAppVersion),
   inspectRuntimes: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntimes),
   listRuntimeModels: (input: ListRuntimeModelsInput) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, input),
   inspectUsage: (input: InspectUsageInput) => ipcRenderer.invoke(DESKTOP_IPC.inspectUsage, input),

@@ -102,6 +102,11 @@ export function registerDesktopIpc(
     }
   });
 
+  ipcMain.handle(DESKTOP_IPC.getAppVersion, (event) => {
+    assertTrustedSender(event);
+    return app.getVersion();
+  });
+
   ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event) => {
     assertTrustedSender(event);
     return runService.inspectRuntimes();
