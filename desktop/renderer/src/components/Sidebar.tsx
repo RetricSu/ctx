@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Cog, Ellipsis, Folder, Gauge, Inbox, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, Inbox, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -364,7 +364,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         <div className="sidebar-footer">
           <details className={`agent-dock runtime-${props.runtime.status}`} ref={agentDockRef}>
             <summary className={defaultMark ? "has-mark" : undefined}>
-              {defaultMark ? <AgentAvatarMark agent={defaultMark} glyphSize={16} /> : null}
+              {defaultMark ? <AgentAvatarMark agent={defaultMark} glyphSize={20} /> : null}
               <span className="runtime-copy">
                 <strong>{defaultLabel}</strong>
                 <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>
@@ -413,30 +413,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                     <strong>Agent team</strong>
                     <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
                   </div>
-                  <label className="agent-default-select">
-                    <span>Default for new tasks</span>
-                    <span className="agent-default-select-control">
-                      <select
-                        aria-label="Default agent or squad"
-                        disabled={activeAgents.length === 0}
-                        value={defaultOwner ? `${defaultOwner.type}:${defaultOwner.id}` : defaultAgent ? `agent:${defaultAgent.id}` : ""}
-                        onChange={(event) => {
-                          const next = parseOwnerSelectValue(event.target.value);
-                          if (!next) return;
-                          if (props.onSetDefaultOwner) props.onSetDefaultOwner(next);
-                          else if (next.type === "agent") props.onSetDefaultAgent(next.id);
-                        }}
-                      >
-                        {activeAgents.length === 0 ? <option value="">No active agents</option> : (
-                          <>
-                            {activeAgents.map((agent) => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name}</option>)}
-                            {activeSquads.map((squad) => <option key={squad.id} value={`squad:${squad.id}`}>{squad.name} (squad)</option>)}
-                          </>
-                        )}
-                      </select>
-                      <ChevronDown size={14} aria-hidden="true" />
-                    </span>
-                  </label>
                   <div className="agent-dock-tools">
                     <button
                       className="agent-dock-tool"
@@ -447,8 +423,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                         props.onOpenUsage();
                       }}
                     >
-                      <Gauge size={15} />
-                      <span className="agent-dock-tool-copy"><strong>Usage</strong><small>{usageSummary(props.usage)}</small></span>
+                      <span className="agent-dock-tool-copy"><strong>Usage</strong></span>
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
                     <button
@@ -457,7 +432,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       aria-label="Open settings"
                       onClick={() => setAgentDockPane("settings")}
                     >
-                      <Cog size={15} />
                       <span className="agent-dock-tool-copy"><strong>Settings</strong></span>
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
@@ -513,23 +487,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
       />
     </>
   );
-}
-
-function usageSummary(snapshot: UsageSnapshot | null): string {
-  if (!snapshot) return "Check subscription limits";
-  const ready = snapshot.providers.filter((provider) => provider.status === "ready").length;
-  return ready > 0
-    ? String(ready) + " provider" + (ready === 1 ? "" : "s") + " live"
-    : "No providers connected";
-}
-
-function parseOwnerSelectValue(value: string): RosterOwner | null {
-  const split = value.indexOf(":");
-  if (split <= 0) return null;
-  const type = value.slice(0, split);
-  const id = value.slice(split + 1);
-  if ((type !== "agent" && type !== "squad") || !id) return null;
-  return { type, id };
 }
 
 function PrimaryTaskMenuButton(props: {

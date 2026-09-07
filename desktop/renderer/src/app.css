@@ -819,11 +819,11 @@ button.project-row {
 .agent-dock > summary .agent-avatar-img,
 .agent-dock > summary .agent-avatar-tile {
   display: grid;
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
   flex: 0 0 auto;
   place-items: center;
-  border-radius: 7px;
+  border-radius: 9px;
   font-style: normal;
 }
 
@@ -871,65 +871,6 @@ button.project-row {
   font-weight: var(--weight-semibold);
 }
 
-.agent-default-select {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0 2px;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-}
-
-.agent-default-select > span:first-child {
-  min-width: 0;
-  padding: 0 2px;
-}
-
-.agent-default-select-control {
-  position: relative;
-  display: flex;
-  min-width: 0;
-  align-items: center;
-}
-
-.agent-default-select-control select {
-  width: 100%;
-  min-width: 0;
-  min-height: var(--control-md);
-  appearance: none;
-  border: 0;
-  border-radius: var(--radius-sm);
-  padding: 0 var(--space-8) 0 var(--space-4);
-  background: var(--surface-subtle);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.agent-default-select-control select:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.agent-default-select-control select:disabled {
-  color: var(--text-muted);
-  cursor: default;
-}
-
-.agent-default-select-control:focus-within select {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 8%, transparent);
-}
-
-.agent-default-select-control > .lucide {
-  position: absolute;
-  right: 8px;
-  color: var(--text-faint);
-  pointer-events: none;
-}
-
 .agent-dock-manage {
   min-height: var(--control-xs);
   border: 0;
@@ -958,7 +899,7 @@ button.project-row {
   display: grid;
   width: 100%;
   min-height: var(--row-height);
-  grid-template-columns: 16px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-4);
   border: 0;
@@ -973,10 +914,6 @@ button.project-row {
   background: var(--surface-hover);
 }
 
-.agent-dock-tool > .lucide:first-child {
-  color: var(--text-secondary);
-}
-
 .agent-dock-tool > .lucide:last-child {
   color: var(--text-faint);
 }
@@ -989,15 +926,6 @@ button.project-row {
 .agent-dock-tool-copy strong {
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
-}
-
-.agent-dock-tool-copy small {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .runtime-status-list {
