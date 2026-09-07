@@ -51,12 +51,6 @@ test("runtime catalog and selected target stay behind validated IPC", () => {
   assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex" && target\.runtimeId !== "pi" && target\.runtimeId !== "dsh"/);
 });
 
-test("the renderer receives the running Electron app version through read-only IPC", () => {
-  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.getAppVersion/);
-  assert.match(ipcSource, /return app\.getVersion\(\);/);
-  assert.match(preloadSource, /getAppVersion: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.getAppVersion\)/);
-});
-
 test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.inspectUsage/);
   assert.match(ipcSource, /return usageService\.read\(assertInspectUsageInput\(input\)\);/);
@@ -64,6 +58,12 @@ test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.setUsageCredential/);
   assert.match(ipcSource, /usageService\.setConfiguredSecret\(parsed\.providerId, parsed\.secret\)/);
   assert.match(ipcSource, /import \{ UsageService \} from "\.\/usage-service\.js";/);
+});
+
+test("the renderer receives the running Electron app version through read-only IPC", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.getAppVersion/);
+  assert.match(ipcSource, /return app\.getVersion\(\);/);
+  assert.match(preloadSource, /getAppVersion: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.getAppVersion\)/);
 });
 
 test("context writes validate claim shape and keep project service as the mutation boundary", () => {
