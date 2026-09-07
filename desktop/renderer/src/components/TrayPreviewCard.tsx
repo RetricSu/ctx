@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { ReactElement } from "react";
-import type { TaskStatus, TrayPreview, TrayPreviewTier } from "../../../shared/ipc.js";
+import { ExternalLink, Folder } from "lucide-react";
+import type { TaskStatus, TrayPreview } from "../../../shared/ipc.js";
+import { AgentAvatarMark } from "./agent-glyphs.js";
 
 export function TrayPreviewCard(props: {
   preview: TrayPreview;
@@ -8,7 +10,7 @@ export function TrayPreviewCard(props: {
   onOpen(): void;
 }): ReactElement {
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const { tasks, task, tier, messages, live } = props.preview;
+  const { tasks, task, tier, messages, agent } = props.preview;
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -41,44 +43,53 @@ export function TrayPreviewCard(props: {
   return (
     <article className="tray-card">
       <header className="tray-selector">
-        <span className="tray-selector-tier">{live ? "Live" : trayTierLabel(tier)}</span>
-        <div className="tray-selector-scroll" role="group" aria-label="Tasks">
-          {tasks.map((item) => {
-            const selected = item.id === task.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`tray-selector-item${selected ? " is-selected" : ""}`}
-                aria-pressed={selected}
-                title={item.title}
-                onClick={() => props.onSelect(item.id)}
-              >
-                <span className={`status-dot ${trayStatusDot(item.status)}`} aria-hidden="true" />
-                <span className="tray-selector-title">{item.title}</span>
-              </button>
-            );
-          })}
+        <div className="tray-selector-top">
+          <span className="tray-selector-project" title={task.projectName}>
+            <Folder size={12} aria-hidden="true" />
+            <span className="tray-selector-project-name">{task.projectName}</span>
+          </span>
+          <button
+            className="icon-button compact tray-open"
+            type="button"
+            onClick={props.onOpen}
+            aria-label={openLabel}
+            title={openLabel}
+          >
+            <ExternalLink size={14} />
+          </button>
         </div>
-        <button className="button-quiet tray-open" type="button" onClick={props.onOpen} aria-label={openLabel}>
-          Open in Ctx
-        </button>
+        <div className="tray-selector-row">
+          <span className={`status-dot ${trayStatusDot(task.status)}`} aria-hidden="true" />
+          <select
+            className="tray-task-select"
+            value={task.id}
+            onChange={(event) => props.onSelect(event.target.value)}
+            aria-label="Tasks"
+          >
+            {tasks.map((item) => (
+              <option key={item.id} value={item.id} title={item.title}>
+                {item.title}
+              </option>
+            ))}
+          </select>
+        </div>
       </header>
       <div className="tray-chat" ref={scrollerRef}>
         {messages.length === 0 ? (
           <p className="tray-card-placeholder">No chat yet.</p>
         ) : messages.map((message) => (
-          <p className={`tray-msg is-${message.role}`} key={message.id}>{message.text}</p>
+          <div className={`tray-msg-row is-${message.role}`} key={message.id}>
+            {message.role === "assistant" && agent ? (
+              <span className="tray-msg-avatar" aria-hidden="true">
+                <AgentAvatarMark agent={agent} glyphSize={14} />
+              </span>
+            ) : null}
+            <p className={`tray-msg is-${message.role}`}>{message.text}</p>
+          </div>
         ))}
       </div>
     </article>
   );
-}
-
-function trayTierLabel(tier: TrayPreviewTier): string {
-  if (tier === "running") return "Running";
-  if (tier === "todo") return "Queued";
-  return "Done";
 }
 
 function trayStatusDot(status: TaskStatus): string {

@@ -9,7 +9,7 @@ const anchor = new URLSearchParams(window.location.search).get("anchor");
 if (anchor === "below") document.documentElement.classList.add("tray-anchor-below");
 else if (anchor === "above") document.documentElement.classList.add("tray-anchor-above");
 
-const EMPTY_PREVIEW: TrayPreview = { tasks: [], task: null, tier: null, messages: [], live: false };
+const EMPTY_PREVIEW: TrayPreview = { tasks: [], task: null, tier: null, messages: [], live: false, agent: null };
 
 function TrayApp() {
   const [preview, setPreview] = useState<TrayPreview>(EMPTY_PREVIEW);
