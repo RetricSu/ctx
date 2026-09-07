@@ -2,16 +2,24 @@
 
 Source mark: peeking fox + thin divider + **CTX** (scheme 1), no outer border.
 
+The app-icon tiles (`icon.png`, `png/icon-*`, `linux/*`) are white-background
+squares clipped to a continuous-corner (squircle) rounded-rect shape, so the
+platform renders a rounded app icon without relying on OS masking. The mark
+itself is unchanged.
+
 ## Files
 
 | File | Use |
 |------|-----|
-| `icon.png` | 1024x1024 master (white bg). electron-builder Mac icon |
+| `icon.png` | 1024x1024 master (white bg, rounded corners). electron-builder Mac icon |
 | `icon.ico` | Windows app + installer |
 | `icon-transparent.png` | White removed (tray / overlays) |
-| `png/icon-{size}.png` | Sizes 16-1024 |
-| `tray/tray-{size}.png` (+ `@2x`) | System tray / menubar |
-| `linux/{size}x{size}.png` | Linux icon theme layout |
+| `png/icon-{size}.png` | Sizes 16-1024 (rounded) |
+| `tray/tray-{size}.png` (+ `@2x`) | System tray / menubar (transparent, subject enlarged to fill) |
+| `linux/{size}x{size}.png` | Linux icon theme layout (rounded) |
+
+`desktop/resources/tray.png` is the runtime tray source: a transparent,
+subject-enlarged crop of the mark (loaded in `desktop/main/index.ts`).
 
 ## electron-builder sketch
 
