@@ -243,6 +243,7 @@ export function App(): ReactElement {
     inspection: null,
     message: "Checking agent runtimes…",
   });
+  const [appVersion, setAppVersion] = useState<string | null>(null);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [experimentalUsageEnabled, setExperimentalUsageEnabled] = useState(loadExperimentalUsagePreference);
@@ -692,6 +693,16 @@ export function App(): ReactElement {
       return nextProjects[0]?.repoId ?? null;
     });
     setSelectedTaskId((current) => current && nextTasks.some((task) => task.id === current) ? current : null);
+  }, []);
+
+  const loadAppVersion = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      setAppVersion(await api.getAppVersion());
+    } catch {
+      setAppVersion(null);
+    }
   }, []);
 
   const inspectRuntime = useCallback(async () => {
@@ -2075,8 +2086,8 @@ export function App(): ReactElement {
   }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
   useEffect(() => {
-    void Promise.all([inspectRuntime(), refreshWorkspace()]);
-  }, [inspectRuntime, refreshWorkspace]);
+    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppVersion()]);
+  }, [inspectRuntime, loadAppVersion, refreshWorkspace]);
 
   useEffect(() => () => {
     disposeComposerDrafts(composerDraftsRef.current, releasePreviewUrl);
@@ -2662,6 +2673,7 @@ export function App(): ReactElement {
         activeRepoId={activeRepoId}
         selectedTaskId={selectedTaskId}
         runtime={runtime}
+        appVersion={appVersion}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         squads={squads}
