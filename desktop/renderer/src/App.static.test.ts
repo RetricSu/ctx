@@ -668,6 +668,7 @@ test("composer access control is persisted per task and maps to three permission
   assert.match(appSource, /accessMode: selectedAccessMode/);
   assert.match(appSource, /api\.updateTaskAccessMode/);
   assert.match(appSource, /canChangeTaskAccessMode\(composerTask\.status\)/);
+  assert.match(appSource, /canChangeTaskRuntime\(composerTask\.status\)/);
   assert.match(appSource, /api\.updateTaskOwner/);
   assert.match(appSource, /canChangeTaskOwner\(composerTask\.status\)/);
   assert.match(appSource, /agentDisabled=\{Boolean\(composerTask && !canChangeTaskOwner\(composerTask\.status\)\) \|\| selectedTaskBusy \|\| memoryStage !== "idle"\}/);

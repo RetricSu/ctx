@@ -535,6 +535,11 @@ export function canChangeTaskAccessMode(status: TaskStatus): boolean {
     || status === "delivery_review";
 }
 
+/** Human can change the runtime/provider between turns, including before the first run. */
+export function canChangeTaskRuntime(status: TaskStatus): boolean {
+  return canChangeTaskAccessMode(status);
+}
+
 export type AgentStatus = "active" | "archived";
 export type AgentWorkspaceMode = "read_only" | "read_write";
 export type AgentContinuityKind = "collaboration_preference" | "working_pattern" | "role_lesson";
