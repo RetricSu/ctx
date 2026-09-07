@@ -150,7 +150,9 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.match(sidebarSource, /className="agent-dock-tool"/);
   assert.doesNotMatch(sidebarSource, /<Gauge|<Cog|providers live|No providers connected/);
   assert.doesNotMatch(appStyles, /\.agent-default-select/);
-  assert.match(sidebarSource, />Manage<\/button>/);
+  assert.match(sidebarSource, /aria-label="Manage Agents"/);
+  assert.match(sidebarSource, /<strong>Agents<\/strong>/);
+  assert.match(sidebarSource, /closeAgentDock\(\); props\.onManageAgents\(\)/);
   assert.match(sidebarSource, /className="runtime-status-list"/);
   assert.match(sidebarSource, /className="runtime-status-dot"/);
   assert.match(sidebarSource, /title={`\$\{runtime\.label}: \$\{/);

@@ -409,11 +409,16 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 </section>
               ) : (
                 <div className="agent-dock-team">
-                  <div className="agent-dock-heading">
-                    <strong>Agent team</strong>
-                    <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
-                  </div>
                   <div className="agent-dock-tools">
+                    <button
+                      className="agent-dock-tool"
+                      type="button"
+                      aria-label="Manage Agents"
+                      onClick={() => { closeAgentDock(); props.onManageAgents(); }}
+                    >
+                      <span className="agent-dock-tool-copy"><strong>Agents</strong></span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
                     <button
                       className="agent-dock-tool"
                       type="button"
