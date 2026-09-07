@@ -1413,6 +1413,9 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{\s*border-top: 0;\s*border-radius: 0 0 var\(--radius-xl\) var\(--radius-xl\);/);
   assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{[^}]*background: var\(--surface-main\);/);
   assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{[^}]*box-shadow: none;/);
+  // The runtime menu lives inside the composer card, so the open card must
+  // paint above the floating desk panel's local stacking context.
+  assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{[^}]*box-shadow: none;[^}]*z-index: 3;/);
   // Collapsed, the desk is one quiet strip fused as the top of the composer card.
   assert.match(appStyles, /\.desk-strip \{/);
   assert.match(appStyles, /\.desk-strip \{[^}]*border-bottom: 0;/);
@@ -1422,7 +1425,7 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   assert.match(appStyles, /\.desk-strip:hover \{\s*border-color: var\(--border-strong\);/);
   assert.match(appStyles, /\.desk-strip-dot\.is-live \{\s*background: var\(--accent\);/);
   // Open: the panel owns the chrome — head with the conversation state and
-  // New conversation, one session ledger, then the thread. Queued rows fuse below.
+  // New conversation, one history selector, then the thread. Queued rows fuse below.
   assert.match(appStyles, /\.desk-card-head \{/);
   assert.match(appStyles, /\.desk-card-close \{/);
   assert.match(appStyles, /\.desk-new-conversation \{/);
@@ -1465,7 +1468,7 @@ test("the desk panel top edge drags to resize and remembers the height globally"
   assert.match(appStyles, /\.desk-panel \{\s*position: absolute;\s*z-index: 2;\s*inset-inline: 0;\s*bottom: 100%;/);
 });
 
-test("the open desk lists conversations as rows and renders only the selected thread", () => {
+test("the open desk picks conversations from one compact selector and renders only the selected thread", () => {
   assert.match(deskConversationSource, /groupDeskSessions\(props\.timeline, props\.runs\)/);
   assert.match(deskConversationSource, /sessions\.find\(\(candidate\) => candidate\.key === props\.sessionKey\)/);
   assert.match(deskConversationSource, /const items = session\?\.items \?\? \[\]/);
@@ -1493,7 +1496,11 @@ test("the open desk lists conversations as rows and renders only the selected th
   assert.match(appStyles, /\.desk-loading-line \{/);
   assert.doesNotMatch(deskConversationSource, /expandedSessions/);
   assert.doesNotMatch(deskConversationSource, /formatDeskSessionMeta/);
-  // The session ledger lives in its own compact component above the thread.
+  // The session history lives in one compact details selector above the thread;
+  // its menu retains the row-level status and time metadata.
+  assert.match(deskSessionsSource, /useDismissibleDetails\(menuRef\)/);
+  assert.match(deskSessionsSource, /className="desk-session-picker"/);
+  assert.match(deskSessionsSource, /className="desk-session-picker-label"/);
   assert.match(deskSessionsSource, /desk-session-row/);
   assert.match(deskSessionsSource, /session\.firstUserMessage/);
   assert.match(deskSessionsSource, /DESK_LOCAL_SESSION_KEY/);
@@ -1501,6 +1508,9 @@ test("the open desk lists conversations as rows and renders only the selected th
   assert.match(deskSessionsSource, /deskRunStatusLabel/);
   assert.match(appStyles, /\.desk-session-row \{/);
   assert.match(appStyles, /\.desk-session-row\.is-selected \{/);
+  assert.match(appStyles, /\.desk-session-picker \{/);
+  assert.match(appStyles, /\.desk-session-picker > summary \{/);
+  assert.match(appStyles, /\.desk-session-list \{[^}]*position: absolute;[^}]*z-index: var\(--z-popover\);/);
   assert.doesNotMatch(appStyles, /\.desk-session-chip/);
   // The strip is the collapsed affordance only; it no longer carries an open state.
   assert.match(deskStripSource, /aria-expanded=\{false\}/);
@@ -1592,8 +1602,8 @@ test("floor fixtures mirror the desk card and prove bricks keep the floor", () =
   assert.match(fixturesSource, /id: "desk-failed"/);
   assert.match(fixturesSource, /id: "desk-empty"/);
   assert.match(fixturesSource, /id: "desk-loading"/);
-  assert.match(fixturesSource, /session ledger above the thread; selecting one shows only that conversation/);
-  assert.match(fixturesSource, /panel and composer are one fused card: state up top, ledger, thread, then input/);
+  assert.match(fixturesSource, /one-line history selector above the thread; selecting one shows only that conversation/);
+  assert.match(fixturesSource, /panel and composer are one fused card: state up top, history selector, thread, then input/);
   // The fixture frame is the same column as workspace-main: named container, pinned dock, full-height floor.
   assert.match(fixturesStyles, /\.floor-dispatch \{\s*container: workspace \/ size;\s*--main-content-gutter: 16px;\s*display: flex;\s*height: 520px;/);
   assert.match(fixturesStyles, /\.floor-dispatch \.floor-workspace \{\s*min-height: 0;\s*flex: 1;/);
