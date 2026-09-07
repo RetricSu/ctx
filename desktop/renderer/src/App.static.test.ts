@@ -7,7 +7,10 @@ const rendererRoot = path.join(process.cwd(), "desktop", "renderer", "src");
 const appSource = readFileSync(path.join(rendererRoot, "App.tsx"), "utf8");
 const appStyles = readFileSync(path.join(rendererRoot, "app.css"), "utf8");
 const composerSource = readFileSync(path.join(rendererRoot, "components", "Composer.tsx"), "utf8");
+const composerControlsSource = readFileSync(path.join(rendererRoot, "components", "ComposerControls.tsx"), "utf8");
 const composerInputSource = readFileSync(path.join(rendererRoot, "components", "composer-input.ts"), "utf8");
+const composerIntentStoreSource = readFileSync(path.join(rendererRoot, "composer-intent-store.ts"), "utf8");
+const composerAvailabilitySource = readFileSync(path.join(rendererRoot, "composer-availability.ts"), "utf8");
 const imagePreviewSource = readFileSync(path.join(rendererRoot, "components", "ImagePreview.tsx"), "utf8");
 const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "RuntimeTargetPicker.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
@@ -130,7 +133,7 @@ test("Agent Dock separates the new-task default from task ownership and runtime 
   assert.match(appSource, /if \(!selectedTaskId\) \{\s*setSelectedAgentId\(agentId\);\s*setSelectedOwner\(\{ type: "agent", id: agentId \}\);/);
   assert.match(appSource, /owner: draftOwner/);
   assert.match(agentManagerSource, /New Squad/);
-  assert.match(composerSource, /Responsible Agent/);
+  assert.match(composerControlsSource, /Responsible Agent/);
   assert.match(agentManagerSource, /Create Agent/);
   assert.match(agentManagerSource, /Archive size=\{15\}/);
   assert.match(appSource, /api\.updateTaskRuntimeTarget/);
@@ -205,7 +208,7 @@ test("Agent Dock keeps runtime status compact and Settings limited to About/vers
 });
 
 test("menu-like details dismiss on outside interaction and Escape", () => {
-  assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, startNowMenuRef, agentMenuRef\)/);
+  assert.match(composerControlsSource, /useDismissibleDetails\(accessMenuRef, startNowMenuRef, agentMenuRef\)/);
   assert.match(runtimePickerSource, /useDismissibleDetails\(menuRef\)/);
   assert.match(sidebarSource, /useDismissibleDetails\(agentDockRef, remindersRef, projectMenuRef\)/);
   assert.match(contextSource, /useDismissibleDetails\(panelRef\)/);
@@ -220,8 +223,8 @@ test("custom Agent avatars render through one shared mark with glyph fallback", 
   assert.match(glyphSource, /readAgentAvatar/);
   assert.match(glyphSource, /onError/);
   assert.match(glyphSource, /agentGlyph\(props\.agent\.icon\)/);
-  assert.match(composerSource, /<AgentAvatarMark agent=\{agent\}/);
-  assert.doesNotMatch(composerSource, /<AgentAvatarMark agent=\{squad\}/);
+  assert.match(composerControlsSource, /<AgentAvatarMark agent=\{agent\}/);
+  assert.doesNotMatch(composerControlsSource, /<AgentAvatarMark agent=\{squad\}/);
   assert.match(conversationSource, /<AgentAvatarMark agent=\{props\.agent\}/);
   assert.match(conversationSource, /agent\?: AgentMarkSource \| null/);
   assert.match(agentManagerSource, /<AgentAvatarMark/);
@@ -678,26 +681,31 @@ test("task title is read-only in the titlebar and can be renamed from its Codex-
 });
 
 test("composer access control is persisted per task and maps to three permission levels", () => {
-  assert.match(composerSource, /Ask for approval/);
-  assert.match(composerSource, /Approve for me/);
-  assert.match(composerSource, /Full access/);
-  assert.match(appSource, /accessMode: selectedAccessMode/);
+  assert.match(composerControlsSource, /Ask for approval/);
+  assert.match(composerControlsSource, /Approve for me/);
+  assert.match(composerControlsSource, /Full access/);
+  assert.match(appSource, /accessMode=\{composerTask\?\.accessMode \?\? selectedAccessMode\}/);
   assert.match(appSource, /api\.updateTaskAccessMode/);
-  assert.match(appSource, /canChangeTaskAccessMode\(composerTask\.status\)/);
-  assert.match(appSource, /canChangeTaskRuntime\(composerTask\.status\)/);
+  // The "may change by task status" rule lives in the shared availability selector.
+  assert.match(composerAvailabilitySource, /canChangeTaskAccessMode\(input\.taskStatus\)/);
+  assert.match(appSource, /canChangeTaskRuntime\(task\.status\)/);
   assert.match(appSource, /api\.updateTaskOwner/);
-  assert.match(appSource, /canChangeTaskOwner\(composerTask\.status\)/);
-  assert.match(appSource, /agentDisabled=\{Boolean\(composerTask && !canChangeTaskOwner\(composerTask\.status\)\) \|\| selectedTaskBusy \|\| memoryStage !== "idle"\}/);
+  assert.match(appSource, /canChangeTaskOwner\(task\.status\)/);
+  // Picker lock state is now derived once from composerAvailability, not inline per picker.
+  assert.match(appSource, /availability=\{composerAvailability\}/);
 });
 
 test("queued tasks can update their responsible Agent without changing the new-task default", () => {
-  assert.match(appSource, /const changeTaskOwner = useCallback/);
+  assert.match(appSource, /case "owner": \{\s*if \(!canChangeTaskOwner\(task\.status\)\) return;/);
   assert.match(appSource, /api\.updateTaskOwner\(\{ taskId, owner \}\)/);
-  assert.match(appSource, /if \(composerTask\) \{\s*void changeTaskOwner\(owner\);\s*return;/);
+  assert.match(appSource, /applyComposerPatch\(\{ kind: "owner", owner \}\)/);
 });
 
 test("new-task composer remembers runtime and access preferences per project", () => {
-  assert.match(appSource, /ctx-desktop:project-composer-prefs:/);
+  assert.match(appSource, /readProjectComposerPrefs\(composerPrefsStorage\(\), repoId\)/);
+  assert.match(appSource, /writeProjectComposerPrefs\(composerPrefsStorage\(\), repoId, patch\)/);
+  // Per-project keying lives in the composer intent store module.
+  assert.match(composerIntentStoreSource, /ctx-desktop:project-composer-prefs:/);
   assert.match(appSource, /loadProjectComposerPrefs\(activeRepoId\)/);
   assert.match(appSource, /setNewTaskRuntimeOverride\(prefs\.runtimeOverride\)/);
   assert.match(appSource, /setSelectedAccessMode\(prefs\.accessMode\)/);
@@ -708,14 +716,16 @@ test("new-task composer remembers runtime and access preferences per project", (
 });
 
 test("new-task composer offers Start now / Todo without a new task status", () => {
-  assert.match(composerSource, /Start now/);
-  assert.match(composerSource, /props\.startNow \? "Start now" : "Todo"/);
-  assert.match(composerSource, /start-now-picker/);
-  assert.match(composerSource, /props\.startNow !== undefined/);
-  assert.match(composerSource, /onStartNowChange\?\.\(true\)/);
-  assert.match(composerSource, /onStartNowChange\?\.\(false\)/);
+  assert.match(composerControlsSource, /Start now/);
+  assert.match(composerControlsSource, /props\.startNow \? "Start now" : "Todo"/);
+  assert.match(composerControlsSource, /start-now-picker/);
+  assert.match(composerControlsSource, /props\.startNow !== undefined/);
+  assert.match(composerControlsSource, /onStartNowChange\?\.\(value === "true"\)/);
+  assert.match(composerControlsSource, /\{ value: "false", icon: <ListTodo size=\{15\} \/>/);
   assert.match(appSource, /newTaskStartNow/);
-  assert.match(appSource, /composerMode === "new-task" \? \{ startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow, startNowDisabled: composerDisabled \} : \{\}/);
+  assert.match(appSource, /composerMode === "new-task" \? \{ startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow \} : \{\}/);
+  // The lock is folded into the shared availability model, not a per-site boolean.
+  assert.match(composerControlsSource, /props\.availability\.startNowLocked/);
   // The choice is one-shot: it resets after every submit and is never persisted.
   assert.match(appSource, /The Start now \/ Todo choice is one-shot/);
   assert.match(appSource, /setNewTaskStartNow\(true\)/);
@@ -1087,16 +1097,17 @@ test("runtime target remains project-scoped and runtime, profile, model stay swi
 test("composer owner menu scrolls a long roster and hides runtime switching for squads", () => {
   assert.match(appStyles, /\.agent-picker-menu-scroller \{[^}]*max-height: min\(340px, calc\(100vh - 180px\)\);[^}]*overflow-y: auto;/);
   assert.match(appStyles, /\.agent-picker-search \{[^}]*background: var\(--surface-subtle\);/);
-  assert.match(composerSource, /agent-picker-menu-scroller/);
-  assert.match(composerSource, /className="agent-picker-search"/);
-  assert.match(composerSource, /aria-label="Filter agents and squads"/);
-  assert.match(composerSource, /matchesOwnerFilter/);
-  assert.match(composerSource, /scrollIntoView\(\{ block: "nearest" \}\)/);
+  assert.match(composerControlsSource, /agent-picker-menu-scroller/);
+  assert.match(composerControlsSource, /className="agent-picker-search"/);
+  assert.match(composerControlsSource, /aria-label="Filter agents and squads"/);
+  assert.match(composerControlsSource, /matchesOwnerFilter/);
+  assert.match(composerControlsSource, /scrollIntoView\(\{ block: "nearest" \}\)/);
   assert.match(composerSource, /selectedOwner\?\.type === "squad" \? null : \(/);
   assert.match(appSource, /if \(owner\?\.type === "squad"\) return;/);
   assert.match(appSource, /newTaskRuntimeOverride && draftOwner\?\.type !== "squad"/);
   assert.match(appSource, /newTaskRuntimeOverride && composerOwner\?\.type !== "squad"/);
-  assert.match(appSource, /if \(!composerTask && newTaskRuntimeOverride\)/);
+  // Choosing a squad as the new-task owner drops any explicit runtime override.
+  assert.match(appSource, /if \(newTaskRuntimeOverride\) \{\s*setNewTaskRuntimeOverride\(false\);/);
 });
 
 test("project context opens as a titlebar card with list-first claim management", () => {

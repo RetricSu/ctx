@@ -146,6 +146,14 @@ import {
   type ComposerDraft,
 } from "./composer-drafts.js";
 import {
+  DEFAULT_RUNTIME_TARGET,
+  readProjectComposerPrefs,
+  writeProjectComposerPrefs,
+  type ComposerPrefsStorage,
+  type ProjectComposerPrefs,
+} from "./composer-intent-store.js";
+import { resolveComposerAvailability } from "./composer-availability.js";
+import {
   MAX_FILE_ATTACHMENT_BYTES,
   MAX_FILE_ATTACHMENTS,
   MAX_FILE_ATTACHMENTS_TOTAL_BYTES,
@@ -201,10 +209,17 @@ interface SideChatTransfer {
 
 type HandoffTransfer = HandoffProgressState;
 
+/** A single intent-level change the human makes in the composer. The write path
+ * routes this to draft state (new task) or the task API (existing task) in ONE
+ * place, instead of each picker owning its own draft-vs-task branch. */
+type ComposerPatch =
+  | { kind: "access"; accessMode: TaskAccessMode }
+  | { kind: "owner"; owner: RosterOwner }
+  | { kind: "runtime"; runtimeTarget: RuntimeTarget }
+  | { kind: "runtime-inherit" };
+
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
 const EXPERIMENTAL_USAGE_KEY = "ctx-desktop:usage-experimental";
-const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
-const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
 const EMPTY_IMAGE_ATTACHMENTS: ImageAttachmentMetadata[] = [];
 const SIDE_CHAT_BUSY_ACTIONS = new Set(["side-chat", "side-chat-message", "send-side-chat"]);
 
@@ -228,12 +243,6 @@ function sideChatForwardTarget(
     }
   }
   return null;
-}
-
-interface ProjectComposerPrefs {
-  accessMode: TaskAccessMode;
-  runtimeOverride: boolean;
-  runtimeTarget: RuntimeTarget;
 }
 
 export function App(): ReactElement {
@@ -1551,94 +1560,126 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace]);
 
-  const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
-    const owner = composerTask ? taskRosterOwner(composerTask) : draftOwner;
-    if (owner?.type === "squad") return;
-    if (composerTask && !canChangeTaskRuntime(composerTask.status)) return;
-    if (!composerTask) {
-      setSelectedRuntimeTarget(target);
-      setNewTaskRuntimeOverride(true);
-      if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
-      return;
+  const applyComposerDraftPatch = useCallback((patch: ComposerPatch) => {
+    switch (patch.kind) {
+      case "access": {
+        const accessMode = patch.accessMode;
+        setSelectedAccessMode(accessMode);
+        persistProjectComposerPrefs(activeRepoId, { accessMode });
+        return;
+      }
+      case "owner": {
+        setSelectedOwner(patch.owner);
+        if (patch.owner.type === "agent") setSelectedAgentId(patch.owner.id);
+        else {
+          const squad = squads.find((item) => item.id === patch.owner.id);
+          if (squad) setSelectedAgentId(squad.leaderAgentId);
+          if (newTaskRuntimeOverride) {
+            setNewTaskRuntimeOverride(false);
+            persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+          }
+        }
+        return;
+      }
+      case "runtime": {
+        if (draftOwner?.type === "squad") return;
+        const target = patch.runtimeTarget;
+        setSelectedRuntimeTarget(target);
+        setNewTaskRuntimeOverride(true);
+        if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
+        return;
+      }
+      case "runtime-inherit":
+        setNewTaskRuntimeOverride(false);
+        if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+        return;
     }
+  }, [activeRepoId, draftOwner, floorOpen, newTaskRuntimeOverride, selectedRuntimeTarget, squads]);
+
+  const applyComposerTaskPatch = useCallback(async (task: TaskRecord, patch: ComposerPatch) => {
     const api = window.ctxDesktop;
     if (!api) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "update-runtime-target");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskRuntimeTarget({ taskId, runtimeTarget: target });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-      persistProjectComposerPrefs(updated.repoId, { runtimeOverride: true, runtimeTarget: target });
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "update-runtime-target");
+    switch (patch.kind) {
+      case "access": {
+        if (!canChangeTaskAccessMode(task.status)) return;
+        const accessMode = patch.accessMode;
+        const taskId = task.id;
+        beginTaskAction(taskId, "update-access");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskAccessMode({ taskId, accessMode });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+          persistProjectComposerPrefs(updated.repoId, { accessMode });
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "update-access");
+        }
+        return;
+      }
+      case "owner": {
+        if (!canChangeTaskOwner(task.status)) return;
+        const owner = patch.owner;
+        const taskId = task.id;
+        beginTaskAction(taskId, "update-owner");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskOwner({ taskId, owner });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "update-owner");
+        }
+        return;
+      }
+      case "runtime": {
+        const owner = taskRosterOwner(task);
+        if (owner?.type === "squad") return;
+        if (!canChangeTaskRuntime(task.status)) return;
+        const target = patch.runtimeTarget;
+        const taskId = task.id;
+        beginTaskAction(taskId, "update-runtime-target");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskRuntimeTarget({ taskId, runtimeTarget: target });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+          persistProjectComposerPrefs(updated.repoId, { runtimeOverride: true, runtimeTarget: target });
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "update-runtime-target");
+        }
+        return;
+      }
+      case "runtime-inherit": {
+        const taskId = task.id;
+        beginTaskAction(taskId, "inherit-runtime");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskRuntimeSelection({
+            taskId,
+            runtimeSelection: { mode: "inherit", target: null },
+          });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+          persistProjectComposerPrefs(updated.repoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "inherit-runtime");
+        }
+        return;
+      }
     }
-  }, [activeRepoId, beginTaskAction, composerTask, draftOwner, endTaskAction, floorOpen]);
+  }, [beginTaskAction, endTaskAction, selectedRuntimeTarget, setTasks]);
 
-  const changeTaskOwner = useCallback(async (owner: RosterOwner) => {
-    const api = window.ctxDesktop;
-    if (!api || !composerTask || !canChangeTaskOwner(composerTask.status)) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "update-owner");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskOwner({ taskId, owner });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "update-owner");
-    }
-  }, [beginTaskAction, composerTask, endTaskAction]);
-
-  const useInheritedRuntime = useCallback(async () => {
+  const applyComposerPatch = useCallback((patch: ComposerPatch) => {
     if (!composerTask) {
-      setNewTaskRuntimeOverride(false);
-      if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+      applyComposerDraftPatch(patch);
       return;
     }
-    const api = window.ctxDesktop;
-    if (!api) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "inherit-runtime");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskRuntimeSelection({
-        taskId,
-        runtimeSelection: { mode: "inherit", target: null },
-      });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-      persistProjectComposerPrefs(updated.repoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "inherit-runtime");
-    }
-  }, [activeRepoId, beginTaskAction, composerTask, endTaskAction, floorOpen, selectedRuntimeTarget]);
-
-  const changeAccessMode = useCallback(async (accessMode: TaskAccessMode) => {
-    if (!composerTask) {
-      setSelectedAccessMode(accessMode);
-      persistProjectComposerPrefs(activeRepoId, { accessMode });
-      return;
-    }
-    const api = window.ctxDesktop;
-    if (!api) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "update-access");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskAccessMode({ taskId, accessMode });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-      persistProjectComposerPrefs(updated.repoId, { accessMode });
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "update-access");
-    }
-  }, [activeRepoId, beginTaskAction, composerTask, endTaskAction]);
+    void applyComposerTaskPatch(composerTask, patch);
+  }, [applyComposerDraftPatch, applyComposerTaskPatch, composerTask]);
 
   const renameTask = useCallback(async (title: string) => {
     const api = window.ctxDesktop;
@@ -2701,6 +2742,18 @@ export function App(): ReactElement {
     || (!floorOpen && sideChatActive)
     || Boolean(activeProject && !floorOpen && !composerTask && !(pendingPrimaryTask ? primaryCheckoutReady : activeProject.canCreateTask));
 
+  // Single source of truth for which composer pickers (and the runtime Model
+  // select) are locked. Replaces the previously scattered access/agent/runtime
+  // disabled booleans computed inline at each call site.
+  const composerAvailability = resolveComposerAvailability({
+    taskStatus: composerTask?.status ?? null,
+    selectedTaskBusy,
+    deskLive,
+    modelState: modelCatalogState,
+    memoryLocked: memoryStage !== "idle",
+    composerLocked: composerDisabled,
+  });
+
   return (
     <div className={`desktop-shell${sidebarCollapsed ? " sidebar-hidden" : ""}`}>
       <button
@@ -3122,9 +3175,10 @@ export function App(): ReactElement {
               runtimeTarget={effectiveRuntimeTarget}
               runtimeInherited={!newTaskRuntimeOverride}
               modelCatalog={modelCatalog}
-              runtimeDisabled={modelCatalogState !== "ready" || deskLive}
-              onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
-              onUseInheritedRuntime={() => void useInheritedRuntime()}
+              runtimeDisabled={composerAvailability.runtimeLocked}
+              runtimeModelState={modelCatalogState}
+              onRuntimeTargetChange={(target) => void applyComposerPatch({ kind: "runtime", runtimeTarget: target })}
+              onUseInheritedRuntime={() => void applyComposerPatch({ kind: "runtime-inherit" })}
               onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
             />
           ) : (
@@ -3172,38 +3226,17 @@ export function App(): ReactElement {
             busy={selectedTaskBusy}
             canStop={canStopTask}
             accessMode={composerTask?.accessMode ?? selectedAccessMode}
-            accessDisabled={selectedTaskBusy
-              || memoryStage !== "idle"
-              || Boolean(composerTask && !canChangeTaskAccessMode(composerTask.status))}
+            availability={composerAvailability}
             agents={agents}
             agentId={(composerTask ? currentAgent : selectedDraftAgent)?.id ?? null}
-            agentDisabled={Boolean(composerTask && !canChangeTaskOwner(composerTask.status)) || selectedTaskBusy || memoryStage !== "idle"}
             squads={squads}
             owner={composerOwner}
-            onOwnerChange={(owner) => {
-              if (composerTask) {
-                void changeTaskOwner(owner);
-                return;
-              }
-              setSelectedOwner(owner);
-              if (owner.type === "agent") setSelectedAgentId(owner.id);
-              else {
-                const squad = squads.find((item) => item.id === owner.id);
-                if (squad) setSelectedAgentId(squad.leaderAgentId);
-                if (!composerTask && newTaskRuntimeOverride) {
-                  setNewTaskRuntimeOverride(false);
-                  persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
-                }
-              }
-            }}
+            onOwnerChange={(owner) => void applyComposerPatch({ kind: "owner", owner })}
             runtimeInventory={runtime.inspection}
             runtimeTarget={effectiveRuntimeTarget}
             runtimeInherited={composerTask ? composerTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
             modelCatalog={modelCatalog}
-            runtimeDisabled={modelCatalogState !== "ready"
-              || deskLive
-              || selectedTaskBusy
-              || Boolean(composerTask && !canChangeTaskRuntime(composerTask.status))}
+            runtimeModelState={modelCatalogState}
             runtimeSwitchHint={runtimeHandoffNotice
               ?? (composerTask?.conversation
                 ? "After you switch, the next session will include a context brief from the previous conversation."
@@ -3226,11 +3259,11 @@ export function App(): ReactElement {
             onRemoveFileAttachment={removeComposerFileAttachment}
             onSubmit={submitComposer}
             onStop={() => void stopTask()}
-            {...(composerMode === "new-task" ? { startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow, startNowDisabled: composerDisabled } : {})}
-            onAccessModeChange={(mode) => void changeAccessMode(mode)}
+            {...(composerMode === "new-task" ? { startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow } : {})}
+            onAccessModeChange={(mode) => void applyComposerPatch({ kind: "access", accessMode: mode })}
             onAgentChange={setSelectedAgentId}
-            onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
-            onUseInheritedRuntime={() => void useInheritedRuntime()}
+            onRuntimeTargetChange={(target) => void applyComposerPatch({ kind: "runtime", runtimeTarget: target })}
+            onUseInheritedRuntime={() => void applyComposerPatch({ kind: "runtime-inherit" })}
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
             showContext
           />
@@ -4105,53 +4138,20 @@ function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
   return brief;
 }
 
-function defaultProjectComposerPrefs(): ProjectComposerPrefs {
-  return { accessMode: "ask", runtimeOverride: false, runtimeTarget: DEFAULT_RUNTIME_TARGET };
-}
-
-function projectComposerPrefsKey(repoId: string): string {
-  return `${PROJECT_COMPOSER_PREFS_KEY_PREFIX}${repoId}`;
-}
-
-function parseRuntimeTarget(value: unknown): RuntimeTarget {
-  if (!value || typeof value !== "object") return DEFAULT_RUNTIME_TARGET;
-  const parsed = value as Partial<RuntimeTarget>;
-  if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi" && parsed.runtimeId !== "dsh") return DEFAULT_RUNTIME_TARGET;
-  return {
-    runtimeId: parsed.runtimeId,
-    profileId: typeof parsed.profileId === "string" && parsed.profileId ? parsed.profileId : null,
-    model: parsed.model && typeof parsed.model === "object" && typeof parsed.model.modelId === "string"
-      ? { providerId: typeof parsed.model.providerId === "string" ? parsed.model.providerId : null, modelId: parsed.model.modelId }
-      : null,
-    reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : null,
-  };
+function composerPrefsStorage(): ComposerPrefsStorage {
+  return window.localStorage;
 }
 
 function loadProjectComposerPrefs(repoId: string | null | undefined): ProjectComposerPrefs {
-  if (!repoId) return defaultProjectComposerPrefs();
-  try {
-    const raw = window.localStorage.getItem(projectComposerPrefsKey(repoId));
-    if (!raw) return defaultProjectComposerPrefs();
-    const parsed = JSON.parse(raw) as Partial<ProjectComposerPrefs>;
-    const accessMode = parsed.accessMode === "ask" || parsed.accessMode === "auto" || parsed.accessMode === "full"
-      ? parsed.accessMode
-      : "ask";
-    return {
-      accessMode,
-      runtimeOverride: parsed.runtimeOverride === true,
-      runtimeTarget: parseRuntimeTarget(parsed.runtimeTarget),
-    };
-  } catch {
-    return defaultProjectComposerPrefs();
-  }
+  return readProjectComposerPrefs(composerPrefsStorage(), repoId);
 }
 
 function lastProjectComposerPrefs(): ProjectComposerPrefs {
-  try {
-    return loadProjectComposerPrefs(window.localStorage.getItem(LAST_PROJECT_KEY));
-  } catch {
-    return defaultProjectComposerPrefs();
-  }
+  return readProjectComposerPrefs(composerPrefsStorage(), window.localStorage.getItem(LAST_PROJECT_KEY));
+}
+
+function persistProjectComposerPrefs(repoId: string | null | undefined, patch: Partial<ProjectComposerPrefs>): void {
+  writeProjectComposerPrefs(composerPrefsStorage(), repoId, patch);
 }
 
 function loadExperimentalUsagePreference(): boolean {
@@ -4160,16 +4160,6 @@ function loadExperimentalUsagePreference(): boolean {
   } catch {
     return false;
   }
-}
-
-function persistProjectComposerPrefs(repoId: string | null | undefined, patch: Partial<ProjectComposerPrefs>): void {
-  if (!repoId) return;
-  const current = loadProjectComposerPrefs(repoId);
-  window.localStorage.setItem(projectComposerPrefsKey(repoId), JSON.stringify({
-    accessMode: patch.accessMode ?? current.accessMode,
-    runtimeOverride: patch.runtimeOverride ?? current.runtimeOverride,
-    runtimeTarget: patch.runtimeTarget ?? current.runtimeTarget,
-  } satisfies ProjectComposerPrefs));
 }
 
 function clipboardImageName(file: File, index: number): string {
