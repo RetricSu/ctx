@@ -79,7 +79,7 @@ const api: DesktopApi = Object.freeze({
     return () => ipcRenderer.removeListener(DESKTOP_IPC.speechStreamEvent, wrapped);
   },
   getPreferredSystemLanguages: () => ipcRenderer.invoke(DESKTOP_IPC.getPreferredSystemLanguages),
-  inspectTrayPreview: (): Promise<TrayPreview> => ipcRenderer.invoke(DESKTOP_IPC.inspectTrayPreview),
+  inspectTrayPreview: (selectedTaskId?: string | null): Promise<TrayPreview> => ipcRenderer.invoke(DESKTOP_IPC.inspectTrayPreview, selectedTaskId ?? null),
   openTaskFromTray: (taskId?: string | null) => ipcRenderer.invoke(DESKTOP_IPC.openTaskFromTray, taskId ?? null),
   onTrayTaskOpened: (listener: (taskId: string) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, taskId: string) => listener(taskId);

@@ -369,7 +369,7 @@ export interface DesktopApi {
   cancelSpeechStream(): Promise<void>;
   onSpeechStreamEvent(listener: (event: SpeechStreamEvent) => void): () => void;
   getPreferredSystemLanguages(): Promise<string[]>;
-  inspectTrayPreview(): Promise<TrayPreview>;
+  inspectTrayPreview(selectedTaskId?: string | null): Promise<TrayPreview>;
   openTaskFromTray(taskId?: string | null): Promise<void>;
   onTrayTaskOpened(listener: (taskId: string) => void): () => void;
   chooseProject(): Promise<ProjectSelectionResult>;
@@ -822,8 +822,16 @@ export interface TrayPreviewMessage {
   text: string;
 }
 
+/** Which tray selector band is being shown; running falls back to todo, then done. */
+export type TrayPreviewTier = "running" | "todo" | "done";
+
 export interface TrayPreview {
+  /** Selector candidates for the active tier, newest first. Empty when there are no project tasks. */
+  tasks: TrayPreviewTask[];
+  /** The selected task whose chat is rendered below; null when there are no project tasks. */
   task: TrayPreviewTask | null;
+  /** The active tier; null when there are no project tasks. */
+  tier: TrayPreviewTier | null;
   messages: TrayPreviewMessage[];
   live: boolean;
 }

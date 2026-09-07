@@ -164,14 +164,15 @@ export function registerDesktopIpc(
     return preferredSystemLanguages();
   });
 
-  ipcMain.handle(DESKTOP_IPC.inspectTrayPreview, async (event) => {
+  ipcMain.handle(DESKTOP_IPC.inspectTrayPreview, async (event, selectedTaskId: unknown) => {
     assertTrustedSender(event);
+    if (selectedTaskId != null && selectedTaskId !== "") assertString(selectedTaskId, "selectedTaskId");
     return inspectTrayPreview({
       listTasks: () => projectService.listTasks(),
       listTaskAgentRuns: (taskId) => runService.listTaskAgentRuns(taskId),
       listRunEvents: (runId) => runService.listRunEvents(runId),
       listLiveSessions: () => runService.listLiveSessions(),
-    });
+    }, selectedTaskId == null || selectedTaskId === "" ? null : selectedTaskId);
   });
 
   ipcMain.handle(DESKTOP_IPC.openTaskFromTray, async (event, taskId: unknown) => {
