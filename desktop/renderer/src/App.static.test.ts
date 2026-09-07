@@ -1392,14 +1392,14 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   assert.match(floorCss, /\.desk-anchor \{\s*position: relative;\s*display: flex;\s*flex-direction: column;/);
   assert.match(floorCss, /\.desk-panel \{\s*position: absolute;\s*z-index: 2;\s*inset-inline: 0;\s*bottom: 100%;\s*display: flex;\s*height: 45cqh;/);
   assert.match(floorCss, /\.desk-panel \{[^}]*border-radius: var\(--radius-xl\) var\(--radius-xl\) 0 0;/);
-  assert.match(floorCss, /\.desk-panel \{[^}]*box-shadow: var\(--shadow-composer\);/);
+  assert.match(floorCss, /\.desk-panel \{[^}]*box-shadow: var\(--shadow-popover\);/);
   assert.match(floorCss, /\.desk-panel \{[^}]*overflow: hidden;/);
   assert.doesNotMatch(floorCss, /desk-panel[^}]*backdrop-filter/);
   assert.doesNotMatch(floorCss, /\.desk-panel \{[^}]*height: 45%;/);
   // The workspace region is the size container the panel measures against.
   assert.match(appStyles, /\.workspace-main \{\s*container: workspace \/ size;/);
-  // The desk thread is a flex column: messages scroll, the state line is a
-  // pinned footer that stays visible above the composer even when long.
+  // The desk thread is a flex column: messages scroll, and a quiet divider
+  // stays visible above the composer even when the thread is long.
   assert.match(floorCss, /\.floor-desk-thread \{\s*display: flex;\s*min-height: 0;\s*flex: 1 1 auto;\s*flex-direction: column;\s*overflow: hidden;/);
   assert.match(floorCss, /\.floor-desk-scroll \{\s*display: grid;\s*align-content: start;\s*min-height: 0;\s*flex: 1 1 auto;\s*overflow-y: auto;/);
   // Inside the panel the conversation drops the full-page gutter and 54px tail.
@@ -1478,9 +1478,11 @@ test("the open desk picks conversations from one compact selector and renders on
   assert.match(deskConversationSource, /desk-empty-state/);
   assert.match(deskConversationSource, /New conversation/);
   assert.match(deskConversationSource, /No conversations yet/);
-  // Running / stopped / failed / completed states read as one pinned footer
-  // below the scrolling messages, never below the fold.
-  assert.match(deskConversationSource, /desk-run-state/);
+  // Running / stopped / failed / completed states read in the panel head, and
+  // the thread ends with a quiet divider instead of a second card.
+  assert.match(deskConversationSource, /desk-run-state-divider/);
+  assert.doesNotMatch(deskConversationSource, /className=\{`desk-run-state/);
+  assert.match(deskComposerSource, /desk-card-state-detail/);
   assert.match(deskConversationSource, /className="floor-desk-scroll"/);
   assert.match(deskConversationSource, /<div className="floor-desk-scroll" ref=\{props\.threadRef\}>/);
   assert.match(deskConversationSource, /Stopped/);
@@ -1492,7 +1494,8 @@ test("the open desk picks conversations from one compact selector and renders on
   assert.match(deskConversationSource, /label: "Completed", detail: "This conversation is finished\. Your next message continues it here\."/);
   assert.doesNotMatch(deskConversationSource, /Start a new one to ask something fresh/);
   assert.match(appStyles, /\.desk-empty-state \{/);
-  assert.match(appStyles, /\.desk-run-state \{/);
+  assert.match(appStyles, /\.desk-run-state-divider \{/);
+  assert.match(appStyles, /\.desk-card-state-detail \{/);
   assert.match(appStyles, /\.desk-loading-line \{/);
   assert.doesNotMatch(deskConversationSource, /expandedSessions/);
   assert.doesNotMatch(deskConversationSource, /formatDeskSessionMeta/);

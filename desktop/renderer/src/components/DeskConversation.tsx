@@ -27,12 +27,12 @@ import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, type DeskSession } from "../
 // The Manager desk keeps one pseudo-task per project; each run is one
 // conversation. The panel renders only the selected session's thread — past
 // sessions are listed above as rows, not stacked inside the thread. Messages
-// scroll; the current state is a pinned footer below them, so running,
+// scroll; the current state is surfaced in the panel head, so running,
 // stopped, failed, and completed conversations always read at a glance
 // instead of hiding below the fold of a busy thread.
 
 interface DeskConversationProps {
-  /** Scroll container for the messages; the state footer stays pinned below it. */
+  /** Scroll container for the messages; the state divider stays below it. */
   threadRef?: Ref<HTMLDivElement> | undefined;
   timeline: TaskTimelineItem[];
   runs: AgentRun[];
@@ -52,8 +52,8 @@ interface DeskConversationProps {
   onOpenAgentDetails(runId?: string | null): void;
 }
 
-/** One quiet end-of-thread state line: what this conversation is doing now. */
-function deskSessionStateNotice(session: DeskSession | null): { tone: "live" | "warning" | "muted"; label: string; detail: string } | null {
+/** Compact state copy for the Manager panel head and thread divider. */
+export function deskSessionStateNotice(session: DeskSession | null): { tone: "live" | "warning" | "muted"; label: string; detail: string } | null {
   const run = session?.run ?? null;
   if (!run) return null;
   const status = run.status;
@@ -271,15 +271,9 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
           </ThreadMessage>
         ) : null}
       </div>
-      {/* The state line is a pinned footer, not part of the scrolling history:
-          it stays visible above the composer even when the thread runs long. */}
-      {stateNotice ? (
-        <div className={`desk-run-state state-${stateNotice.tone}`} role="status">
-          <span className="desk-run-state-dot" aria-hidden="true" />
-          <span className="desk-run-state-label">{stateNotice.label}</span>
-          <span className="desk-run-state-detail">{stateNotice.detail}</span>
-        </div>
-      ) : null}
+      {/* The state copy lives in the panel head; the thread ends with a
+          full-width quiet rule instead of another card-like block. */}
+      {stateNotice ? <div className="desk-run-state-divider" aria-hidden="true" /> : null}
     </section>
   );
 }
