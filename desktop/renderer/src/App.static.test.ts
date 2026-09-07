@@ -451,6 +451,11 @@ test("normal task submission starts OpenCode immediately while project kickoff i
   assert.doesNotMatch(appSource, /Setup required|Initialize ctx in worktree/);
 });
 
+test("creating a task keeps it in the sidebar if a stale workspace refresh fails", () => {
+  assert.match(appSource, /workspaceRequestRef\.current \+= 1/);
+  assert.match(appSource, /await refreshWorkspace\(\)\.catch\(\(\) => undefined\);\s*setTasks\(\(current\) => current\.some\(\(entry\) => entry\.id === task\.id\) \? current : \[task, \.\.\.current\]\);/);
+});
+
 test("new tasks can start while another Agent Run is still active", () => {
   assert.doesNotMatch(appSource, /Finish or stop/);
   assert.doesNotMatch(appSource, /Boolean\(!selectedTask && activeRunTask\)/);

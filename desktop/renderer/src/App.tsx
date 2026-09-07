@@ -1389,7 +1389,7 @@ export function App(): ReactElement {
         setTasks((current) => current.map((entry) => entry.id === parked.id ? parked : entry));
         setOptimisticInitial((current) => current?.taskId === task.id ? null : current);
       }
-      await refreshWorkspace();
+      await refreshWorkspace().catch(() => undefined);
       setTasks((current) => current.some((entry) => entry.id === task.id) ? current : [task, ...current]);
     } catch (error) {
       releaseRetainedPreviews(pendingAttachments);
