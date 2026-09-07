@@ -2811,6 +2811,15 @@ ${message}`;
       ...(owner.type === "agent" ? { ownerAgentId: owner.id } : {}),
       placement: input.placement,
     });
+    // Notify the renderer on the NEW task id. Parent/desk status events are
+    // skipped by the sidebar refresh guard, so queued creates would otherwise
+    // never appear until a later navigation.
+    this.emit({
+      taskId: created.id,
+      kind: "status",
+      status: created.status,
+      message: `Created task ${created.title}.`,
+    });
     if (!input.autostart) {
       await this.recordAndEmit(active, {
         taskId: active.taskId,
