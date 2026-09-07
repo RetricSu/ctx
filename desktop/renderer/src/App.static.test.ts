@@ -1653,3 +1653,15 @@ test("project acceptance check opens in a standalone modal and is surfaced in th
   assert.match(appStyles, /\.delivery-check/);
   assert.match(appStyles, /\.delivery-blockers/);
 });
+
+test("opening a task from the tray preview selects it in the main window", () => {
+  assert.match(appSource, /api\.onTrayTaskOpened/);
+  assert.match(appSource, /listed\.find\(\(item\) => item\.id === taskId\)/);
+  assert.match(appSource, /if \(task\) selectTask\(task\)/);
+  assert.match(appStyles, /html\.is-tray/);
+  assert.match(appStyles, /\.tray-card \{/);
+  assert.match(fixturesSource, /id: "tray-preview"/);
+  assert.match(fixturesSource, /id: "empty"/);
+  assert.match(fixturesSource, /id: "chatting"/);
+  assert.match(fixturesSource, /id: "live"/);
+});

@@ -252,3 +252,15 @@ test("todo image attachments park through dedicated validated IPC and clear on f
   assert.match(ipcSource, /runService\.runTask\(input\.taskId, input\.attachments\)/);
   assert.match(preloadSource, /setTaskPendingInitialAttachments: \(input: SetTaskPendingInitialAttachmentsInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.setTaskPendingInitialAttachments, input\)/);
 });
+
+test("tray preview stays behind a bounded inspect/open IPC and trusts tray.html", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.inspectTrayPreview/);
+  assert.match(ipcSource, /return inspectTrayPreview\(\{/);
+  assert.match(ipcSource, /DESKTOP_IPC\.openTaskFromTray/);
+  assert.match(ipcSource, /The tray can only open a project task/);
+  assert.match(ipcSource, /channel !== DESKTOP_IPC\.trayTaskOpened/);
+  assert.match(ipcSource, /senderPath === path\.join\(rendererDir, "tray.html"\)/);
+  assert.match(preloadSource, /inspectTrayPreview: \(\): Promise<TrayPreview> => ipcRenderer\.invoke\(DESKTOP_IPC\.inspectTrayPreview\)/);
+  assert.match(preloadSource, /openTaskFromTray: \(taskId\?: string \| null\) => ipcRenderer\.invoke\(DESKTOP_IPC\.openTaskFromTray, taskId \?\? null\)/);
+  assert.match(preloadSource, /onTrayTaskOpened/);
+});

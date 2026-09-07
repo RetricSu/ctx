@@ -32,7 +32,10 @@ export default defineConfig({
     plugins: [react()],
     build: {
       rollupOptions: {
-        input: resolve("desktop/renderer/index.html"),
+        input: {
+          index: resolve("desktop/renderer/index.html"),
+          tray: resolve("desktop/renderer/tray.html"),
+        },
       },
     },
   },

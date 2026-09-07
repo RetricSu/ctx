@@ -850,6 +850,19 @@ export function App(): ReactElement {
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
 
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    return api.onTrayTaskOpened((taskId) => {
+      void (async () => {
+        await refreshWorkspace();
+        const listed = await api.listTasks();
+        const task = listed.find((item) => item.id === taskId);
+        if (task) selectTask(task);
+      })();
+    });
+  }, [refreshWorkspace, selectTask]);
+
   const startInboxTask = useCallback(() => {
     if (inboxProject) {
       setActiveRepoId(inboxProject.repoId);

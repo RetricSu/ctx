@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import {
   DESKTOP_IPC,
+  isDeskTaskId,
   AGENT_AVATAR_MIME_TYPES,
   MAX_AGENT_AVATAR_BYTES,
   type AnswerProjectMemoryInterviewInput,
@@ -57,12 +58,17 @@ import {
   type WriteProjectTerminalInput,
 } from "../shared/ipc.js";
 import { parseWorkspaceRelativePath } from "./workspace-view.js";
+import { inspectTrayPreview } from "./tray-preview.js";
 import { ProjectService } from "./project-service.js";
 import { AgentService } from "./agent-service.js";
 import { TaskRunService } from "./run-service.js";
 import { LocalSpeechService } from "./speech-service.js";
 import { TerminalService } from "./terminal-service.js";
 import { UsageService } from "./usage-service.js";
+
+export interface DesktopIpcOptions {
+  onOpenTaskFromTray?: (taskId: string | null) => void;
+}
 
 export function registerDesktopIpc(
   projectService: ProjectService,
@@ -71,6 +77,7 @@ export function registerDesktopIpc(
   speechService: LocalSpeechService,
   terminalService: TerminalService,
   usageService: UsageService,
+  options: DesktopIpcOptions = {},
 ): () => void {
   const unsubscribeRunEvents = runService.subscribe((event) => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -155,6 +162,30 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.getPreferredSystemLanguages, async (event) => {
     assertTrustedSender(event);
     return preferredSystemLanguages();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.inspectTrayPreview, async (event) => {
+    assertTrustedSender(event);
+    return inspectTrayPreview({
+      listTasks: () => projectService.listTasks(),
+      listTaskAgentRuns: (taskId) => runService.listTaskAgentRuns(taskId),
+      listRunEvents: (runId) => runService.listRunEvents(runId),
+      listLiveSessions: () => runService.listLiveSessions(),
+    });
+  });
+
+  ipcMain.handle(DESKTOP_IPC.openTaskFromTray, async (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    if (taskId == null || taskId === "") {
+      options.onOpenTaskFromTray?.(null);
+      return;
+    }
+    assertString(taskId, "taskId");
+    const task = await projectService.getTask(taskId);
+    if (isDeskTaskId(task.id)) {
+      throw new Error("The tray can only open a project task.");
+    }
+    options.onOpenTaskFromTray?.(task.id);
   });
 
   ipcMain.handle(DESKTOP_IPC.chooseProject, async (event) => {
@@ -760,6 +791,7 @@ export function registerDesktopIpc(
         && channel !== DESKTOP_IPC.deliveryCheckEvent
         && channel !== DESKTOP_IPC.terminalEvent
         && channel !== DESKTOP_IPC.speechStreamEvent
+        && channel !== DESKTOP_IPC.trayTaskOpened
       ) ipcMain.removeHandler(channel);
     }
   };
@@ -1663,10 +1695,11 @@ function isTrustedRendererUrl(senderUrl: string): boolean {
   if (!senderUrl.startsWith("file:")) return false;
   try {
     const senderPath = path.resolve(fileURLToPath(senderUrl));
-    const expectedPath = path.resolve(
-      fileURLToPath(pathToFileURL(path.join(import.meta.dirname, "../renderer/index.html"))),
+    const rendererDir = path.resolve(
+      fileURLToPath(pathToFileURL(path.join(import.meta.dirname, "../renderer"))),
     );
-    return senderPath === expectedPath;
+    return senderPath === path.join(rendererDir, "index.html")
+      || senderPath === path.join(rendererDir, "tray.html");
   } catch {
     return false;
   }

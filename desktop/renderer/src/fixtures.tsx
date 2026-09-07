@@ -26,6 +26,7 @@ import type {
   TaskRecord,
   TaskRunEvent,
   TaskStatus,
+  TrayPreview,
   WorktreeDiffSummary,
 } from "../../shared/ipc.js";
 import { isAgentRunInProgress } from "../../shared/ipc.js";
@@ -44,6 +45,7 @@ import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
+import { TrayPreviewCard } from "./components/TrayPreviewCard.js";
 import { DeskComposer } from "./components/DeskComposer.js";
 import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
@@ -128,6 +130,38 @@ function makeTask(status: TaskStatus): TaskRecord {
     issue: null,
   };
 }
+
+const emptyTrayPreview: TrayPreview = { task: null, messages: [], live: false };
+
+const chattingTrayPreview: TrayPreview = {
+  task: {
+    id: "task-fixture",
+    title: "Tray preview card",
+    status: "needs_input",
+    updatedAt: now,
+  },
+  messages: [
+    { id: "u1", role: "user", text: "Clicking the tray should show a small chat card." },
+    { id: "a1", role: "assistant", text: "Left click toggles a preview of the latest task. Right click still shows Show Ctx and Quit." },
+    { id: "u2", role: "user", text: "Keep it to the last few turns." },
+    { id: "a2", role: "assistant", text: "The card stays a preview: title, status, and truncated chat. Open in Ctx focuses the task." },
+  ],
+  live: false,
+};
+
+const liveTrayPreview: TrayPreview = {
+  task: {
+    id: "task-fixture",
+    title: "Tray preview card",
+    status: "running",
+    updatedAt: now,
+  },
+  messages: [
+    { id: "u1", role: "user", text: "Clicking the tray should show a small chat card." },
+    { id: "a1", role: "assistant", text: "Building the tray window and wiring inspectTrayPreview." },
+  ],
+  live: true,
+};
 
 function makeFloorTask(id: string, status: TaskStatus, title: string, extra: Partial<TaskRecord> = {}): TaskRecord {
   return {
@@ -1419,7 +1453,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
-  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "terminal";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "terminal" | "tray";
   render(): ReactElement;
 }
 
@@ -2861,6 +2895,35 @@ const catalog: FixtureSection[] = [
         width: 900,
         frame: "agent-manager",
         render: () => <AgentManagerPanel agents={[clearedAvatarAgent, forge, generalist]} squads={[deliverySquad]} />,
+      },
+    ],
+  },
+  {
+    id: "tray-preview",
+    title: "Tray preview",
+    component: "TrayPreviewCard",
+    files: ["TrayPreviewCard.tsx"],
+    fixtures: [
+      {
+        id: "empty",
+        title: "Empty",
+        note: "no project tasks",
+        frame: "tray",
+        render: () => <TrayPreviewCard preview={emptyTrayPreview} onOpen={() => undefined} />,
+      },
+      {
+        id: "chatting",
+        title: "Chatting",
+        note: "latest task, last turns",
+        frame: "tray",
+        render: () => <TrayPreviewCard preview={chattingTrayPreview} onOpen={() => undefined} />,
+      },
+      {
+        id: "live",
+        title: "Live",
+        note: "agent still running",
+        frame: "tray",
+        render: () => <TrayPreviewCard preview={liveTrayPreview} onOpen={() => undefined} />,
       },
     ],
   },
