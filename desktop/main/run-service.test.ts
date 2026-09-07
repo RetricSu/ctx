@@ -743,6 +743,8 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
   });
   const fake = new FakeOpenCodeRun();
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const runEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => runEvents.push(event));
   await runService.runTask(task.id);
   const toolSession = fake.starts[0]?.toolSession;
   assert.ok(toolSession);
@@ -821,6 +823,10 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
   assert.ok(queuedTask);
   assert.equal(queuedTask.status, "ready_to_run");
   assert.equal(fake.starts.length, 4);
+  assert.equal(
+    runEvents.some((event) => event.kind === "status" && event.taskId === queuedTask.id && event.status === "ready_to_run"),
+    true,
+  );
 
   const started = await toolSession.invoke("start_task", { taskId: queuedTask.id });
   assert.match(started, /Started task Queue docs pass \(task_/);

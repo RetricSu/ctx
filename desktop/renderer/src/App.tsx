@@ -1368,8 +1368,12 @@ export function App(): ReactElement {
       setPendingPrimaryTask(false);
       composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, task.id);
       retainComposerPreviews(pendingAttachments);
+      // Drop in-flight listTasks so a stale workspace refresh cannot hide this task.
+      workspaceRequestRef.current += 1;
       setSelectedTaskId(task.id);
-      setTasks((current) => [task, ...current]);
+      setTasks((current) => current.some((entry) => entry.id === task.id)
+        ? current.map((entry) => entry.id === task.id ? task : entry)
+        : [task, ...current]);
       // The Start now / Todo choice is one-shot: it resets after every submit.
       setNewTaskStartNow(true);
       if (pendingMetadata.length > 0) setOptimisticInitial({ taskId: task.id, attachments: pendingMetadata });
@@ -1397,6 +1401,8 @@ export function App(): ReactElement {
         setTasks((current) => current.map((entry) => entry.id === parked.id ? parked : entry));
         setOptimisticInitial((current) => current?.taskId === task.id ? null : current);
       }
+      await refreshWorkspace().catch(() => undefined);
+      setTasks((current) => current.some((entry) => entry.id === task.id) ? current : [task, ...current]);
     } catch (error) {
       releaseRetainedPreviews(pendingAttachments);
       setOptimisticInitial((current) => current?.attachments === pendingMetadata ? null : current);
@@ -1407,7 +1413,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, newTaskStartNow, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, newTaskStartNow, pendingPrimaryTask, refreshWorkspace, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
