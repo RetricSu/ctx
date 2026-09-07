@@ -708,21 +708,24 @@ button.project-row {
   background: var(--text-faint);
 }
 
-.task-state.state-running,
-.task-state.state-checking,
-.task-state.state-delivery_review {
+.task-state.state-working {
   background: var(--success);
 }
 
-.task-state.state-needs_permission,
-.task-state.state-needs_input,
-.task-state.state-needs_attention {
+.task-state.state-attention {
   background: var(--warning);
 }
 
-.task-state.state-accepted,
-.task-state.state-abandoned {
+.task-state.state-todo {
+  background: var(--accent);
+}
+
+.task-state.state-completed {
   background: var(--text-muted);
+}
+
+.task-state.state-abandoned {
+  background: var(--danger);
 }
 
 .empty-project {
@@ -8160,6 +8163,14 @@ button.composer-diff {
   background: var(--text-faint);
 }
 
+.floor-section.is-todo .floor-section-title::before {
+  background: var(--accent);
+}
+
+.floor-section.is-abandoned .floor-section-title::before {
+  background: var(--danger);
+}
+
 .floor-section-hint {
   overflow: hidden;
   color: var(--text-muted);
@@ -8202,6 +8213,14 @@ button.composer-diff {
   background: var(--text-faint);
 }
 
+.floor-empty-chip.is-todo .floor-empty-dot {
+  background: var(--accent);
+}
+
+.floor-empty-chip.is-abandoned .floor-empty-dot {
+  background: var(--danger);
+}
+
 .floor-empty-count {
   font-family: var(--font-mono);
   font-size: 10px;
@@ -8237,12 +8256,16 @@ button.composer-diff {
   background: color-mix(in srgb, var(--warning) 22%, var(--surface-subtle));
 }
 
+.floor-brick.is-todo {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-subtle));
+}
+
 .floor-brick.is-muted {
   background: color-mix(in srgb, var(--text-muted) 22%, var(--surface-subtle));
 }
 
-.floor-brick.is-border {
-  background: color-mix(in srgb, var(--text-muted) 14%, var(--surface-subtle));
+.floor-brick.is-danger {
+  background: color-mix(in srgb, var(--danger) 22%, var(--surface-subtle));
 }
 
 .floor-brick:hover {
