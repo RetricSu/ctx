@@ -304,7 +304,8 @@ app.whenReady().then(async () => {
   });
   await createWindow();
 
-  const trayImage = nativeImage.createFromPath(appIconPath).resize({ width: 18, height: 18 });
+  const trayIconPath = path.join(app.getAppPath(), "desktop", "resources", "tray.png");
+  const trayImage = nativeImage.createFromPath(trayIconPath).resize({ width: 18, height: 18 });
   tray = new Tray(trayImage);
   tray.setToolTip("Ctx");
   const trayMenu = Menu.buildFromTemplate([

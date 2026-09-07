@@ -48,9 +48,10 @@ test("closing the main window hides it instead of exiting unless a real quit is 
   assert.doesNotMatch(mainSource, /mainWindow\.destroy\(\)/);
 });
 
-test("a menu-bar tray is created at ready from the existing logo, with Show Ctx and Quit Ctx", () => {
+test("a menu-bar tray is created at ready from the tray icon, with Show Ctx and Quit Ctx", () => {
   assert.match(mainSource, /new Tray\(/);
-  assert.match(mainSource, /nativeImage\.createFromPath\(appIconPath\)/);
+  assert.match(mainSource, /tray\.png/);
+  assert.match(mainSource, /nativeImage\.createFromPath\(trayIconPath\)/);
   assert.match(mainSource, /\.resize\(\{ width: 18, height: 18 \}\)/);
   assert.match(mainSource, /label: "Show Ctx"/);
   assert.match(mainSource, /label: "Quit Ctx"/);
