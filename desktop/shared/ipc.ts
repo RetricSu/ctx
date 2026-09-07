@@ -75,6 +75,7 @@ export const DESKTOP_IPC = {
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
   setTaskTitle: "ctx-desktop:task:set-title",
+  updateTaskOwner: "ctx-desktop:task:update-owner",
   updateTaskRuntimeTarget: "ctx-desktop:task:update-runtime-target",
   updateTaskRuntimeSelection: "ctx-desktop:task:update-runtime-selection",
   updateTaskAccessMode: "ctx-desktop:task:update-access-mode",
@@ -374,6 +375,7 @@ export interface DesktopApi {
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
   setTaskTitle(input: SetTaskTitleInput): Promise<TaskRecord>;
+  updateTaskOwner(input: UpdateTaskOwnerInput): Promise<TaskRecord>;
   updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord>;
   updateTaskRuntimeSelection(input: UpdateTaskRuntimeSelectionInput): Promise<TaskRecord>;
   updateTaskAccessMode(input: UpdateTaskAccessModeInput): Promise<TaskRecord>;
@@ -513,6 +515,11 @@ export function taskFloorBand(status: TaskStatus): TaskFloorBand | null {
 export type CtxInitState = "not_needed" | "pending" | "initialized";
 export type TaskAccessMode = "ask" | "auto" | "full";
 export type TaskPlacement = "isolated" | "primary";
+
+/** Human can change the responsible Agent before a task has started. */
+export function canChangeTaskOwner(status: TaskStatus): boolean {
+  return status === "ready_to_run";
+}
 
 /** Human can change task access between rounds; mid-turn and terminal states stay locked. */
 export function canChangeTaskAccessMode(status: TaskStatus): boolean {
@@ -843,6 +850,11 @@ export interface CreateTaskInput {
 export interface SetTaskTitleInput {
   taskId: string;
   title: string;
+}
+
+export interface UpdateTaskOwnerInput {
+  taskId: string;
+  owner: RosterOwner;
 }
 
 export interface UpdateTaskRuntimeTargetInput {

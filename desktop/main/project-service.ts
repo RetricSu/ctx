@@ -52,6 +52,7 @@ import {
   type TaskStatus,
   applyTaskStatus,
   canChangeTaskAccessMode,
+  canChangeTaskOwner,
   taskOccupiesPrimaryCheckout,
 } from "../shared/ipc.js";
 import { deleteClaimObject, initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
@@ -281,6 +282,45 @@ export class ProjectService {
       ...task,
       title: trimmed,
       initialMessage: task.initialMessage ?? task.title,
+      updatedAt: this.isoNow(),
+    };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
+  async setTaskOwner(taskId: string, owner: RosterOwner): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (!canChangeTaskOwner(task.status)) {
+      throw new Error(`Task owner cannot be changed while the task is ${task.status}.`);
+    }
+
+    let ownerAgentId: string;
+    let squadSnapshot: SquadSnapshot | null = null;
+    if (owner.type === "squad") {
+      const squad = assertSquadRunnable(state.agentSquads[owner.id], state.agents, owner.id);
+      ownerAgentId = squad.leaderAgentId;
+      squadSnapshot = snapshotSquad(squad, state.agents, this.isoNow());
+    } else {
+      const agent = state.agents[owner.id];
+      if (!agent || agent.status !== "active") throw new Error(`Task owner must be an active Agent: ${owner.id}`);
+      ownerAgentId = agent.id;
+    }
+
+    const ownerAgent = state.agents[ownerAgentId];
+    if (!ownerAgent || ownerAgent.status !== "active") {
+      throw new Error(`Task owner must be an active Agent: ${ownerAgentId}`);
+    }
+    const updated: TaskRecord = {
+      ...task,
+      owner: { ...owner },
+      ownerAgentId,
+      squadSnapshot,
+      ...(task.runtimeSelection.mode === "inherit"
+        ? { runtimeTarget: ownerAgent.runtimeDefaults ?? defaultRuntimeTarget() }
+        : {}),
       updatedAt: this.isoNow(),
     };
     state.tasks[taskId] = updated;

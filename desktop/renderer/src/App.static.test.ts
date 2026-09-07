@@ -668,7 +668,15 @@ test("composer access control is persisted per task and maps to three permission
   assert.match(appSource, /accessMode: selectedAccessMode/);
   assert.match(appSource, /api\.updateTaskAccessMode/);
   assert.match(appSource, /canChangeTaskAccessMode\(composerTask\.status\)/);
-  assert.match(appSource, /agentDisabled=\{Boolean\(composerTask\) \|\| selectedTaskBusy \|\| memoryStage !== "idle"\}/);
+  assert.match(appSource, /api\.updateTaskOwner/);
+  assert.match(appSource, /canChangeTaskOwner\(composerTask\.status\)/);
+  assert.match(appSource, /agentDisabled=\{Boolean\(composerTask && !canChangeTaskOwner\(composerTask\.status\)\) \|\| selectedTaskBusy \|\| memoryStage !== "idle"\}/);
+});
+
+test("queued tasks can update their responsible Agent without changing the new-task default", () => {
+  assert.match(appSource, /const changeTaskOwner = useCallback/);
+  assert.match(appSource, /api\.updateTaskOwner\(\{ taskId, owner \}\)/);
+  assert.match(appSource, /if \(composerTask\) \{\s*void changeTaskOwner\(owner\);\s*return;/);
 });
 
 test("new-task composer remembers runtime and access preferences per project", () => {

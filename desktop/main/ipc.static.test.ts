@@ -51,6 +51,14 @@ test("runtime catalog and selected target stay behind validated IPC", () => {
   assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex" && target\.runtimeId !== "pi" && target\.runtimeId !== "dsh"/);
 });
 
+test("queued task owner changes stay behind validated IPC", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.updateTaskOwner/);
+  assert.match(ipcSource, /const parsed = assertUpdateTaskOwnerInput\(input\);/);
+  assert.match(ipcSource, /return projectService\.setTaskOwner\(parsed\.taskId, parsed\.owner\);/);
+  assert.match(ipcSource, /function assertUpdateTaskOwnerInput/);
+  assert.match(ipcSource, /owner: assertRosterOwner\(input\.owner\)/);
+});
+
 test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.inspectUsage/);
   assert.match(ipcSource, /return usageService\.read\(assertInspectUsageInput\(input\)\);/);
