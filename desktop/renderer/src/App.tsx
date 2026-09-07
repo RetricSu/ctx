@@ -64,6 +64,7 @@ import {
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
   canChangeTaskAccessMode,
   canChangeTaskOwner,
+  canChangeTaskRuntime,
   deskTaskId,
   hasLiveMainSession,
   hasLiveRun,
@@ -1536,6 +1537,7 @@ export function App(): ReactElement {
   const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
     const owner = composerTask ? taskRosterOwner(composerTask) : draftOwner;
     if (owner?.type === "squad") return;
+    if (composerTask && !canChangeTaskRuntime(composerTask.status)) return;
     if (!composerTask) {
       setSelectedRuntimeTarget(target);
       setNewTaskRuntimeOverride(true);
@@ -3183,7 +3185,7 @@ export function App(): ReactElement {
             runtimeDisabled={modelCatalogState !== "ready"
               || deskLive
               || selectedTaskBusy
-              || Boolean(composerTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(composerTask.status))}
+              || Boolean(composerTask && !canChangeTaskRuntime(composerTask.status))}
             runtimeSwitchHint={runtimeHandoffNotice
               ?? (composerTask?.conversation
                 ? "After you switch, the next session will include a context brief from the previous conversation."
