@@ -1661,7 +1661,7 @@ const catalog: FixtureSection[] = [
       {
         id: "desk-long",
         title: "Long desk history",
-        note: "open panel: session ledger above the thread; selecting one shows only that conversation",
+        note: "open panel: one-line history selector above the thread; selecting one shows only that conversation",
         width: 720,
         render: () => (
           <FloorDeskPanel
@@ -1719,7 +1719,7 @@ const catalog: FixtureSection[] = [
       {
         id: "desk-open",
         title: "Manager desk open",
-        note: "panel and composer are one fused card: state up top, ledger, thread, then input",
+        note: "panel and composer are one fused card: state up top, history selector, thread, then input",
         width: 720,
         render: () => (
           <FloorDeskPanel
