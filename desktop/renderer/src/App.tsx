@@ -62,7 +62,6 @@ import {
   MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
-  canChangeTaskAccessMode,
   canChangeTaskOwner,
   canChangeTaskRuntime,
   deskTaskId,
@@ -146,6 +145,14 @@ import {
   type ComposerDraft,
 } from "./composer-drafts.js";
 import {
+  DEFAULT_RUNTIME_TARGET,
+  readProjectComposerPrefs,
+  writeProjectComposerPrefs,
+  type ComposerPrefsStorage,
+  type ProjectComposerPrefs,
+} from "./composer-intent-store.js";
+import { resolveComposerAvailability } from "./composer-availability.js";
+import {
   MAX_FILE_ATTACHMENT_BYTES,
   MAX_FILE_ATTACHMENTS,
   MAX_FILE_ATTACHMENTS_TOTAL_BYTES,
@@ -203,8 +210,6 @@ type HandoffTransfer = HandoffProgressState;
 
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
 const EXPERIMENTAL_USAGE_KEY = "ctx-desktop:usage-experimental";
-const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
-const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
 const EMPTY_IMAGE_ATTACHMENTS: ImageAttachmentMetadata[] = [];
 const SIDE_CHAT_BUSY_ACTIONS = new Set(["side-chat", "side-chat-message", "send-side-chat"]);
 
@@ -228,12 +233,6 @@ function sideChatForwardTarget(
     }
   }
   return null;
-}
-
-interface ProjectComposerPrefs {
-  accessMode: TaskAccessMode;
-  runtimeOverride: boolean;
-  runtimeTarget: RuntimeTarget;
 }
 
 export function App(): ReactElement {
@@ -2701,6 +2700,18 @@ export function App(): ReactElement {
     || (!floorOpen && sideChatActive)
     || Boolean(activeProject && !floorOpen && !composerTask && !(pendingPrimaryTask ? primaryCheckoutReady : activeProject.canCreateTask));
 
+  // Single source of truth for which composer pickers (and the runtime Model
+  // select) are locked. Replaces the previously scattered access/agent/runtime
+  // disabled booleans computed inline at each call site.
+  const composerAvailability = resolveComposerAvailability({
+    taskStatus: composerTask?.status ?? null,
+    selectedTaskBusy,
+    deskLive,
+    modelState: modelCatalogState,
+    memoryLocked: memoryStage !== "idle",
+    composerLocked: composerDisabled,
+  });
+
   return (
     <div className={`desktop-shell${sidebarCollapsed ? " sidebar-hidden" : ""}`}>
       <button
@@ -3122,7 +3133,8 @@ export function App(): ReactElement {
               runtimeTarget={effectiveRuntimeTarget}
               runtimeInherited={!newTaskRuntimeOverride}
               modelCatalog={modelCatalog}
-              runtimeDisabled={modelCatalogState !== "ready" || deskLive}
+              runtimeDisabled={composerAvailability.runtimeLocked}
+              runtimeModelState={modelCatalogState}
               onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
               onUseInheritedRuntime={() => void useInheritedRuntime()}
               onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
@@ -3172,12 +3184,9 @@ export function App(): ReactElement {
             busy={selectedTaskBusy}
             canStop={canStopTask}
             accessMode={composerTask?.accessMode ?? selectedAccessMode}
-            accessDisabled={selectedTaskBusy
-              || memoryStage !== "idle"
-              || Boolean(composerTask && !canChangeTaskAccessMode(composerTask.status))}
+            availability={composerAvailability}
             agents={agents}
             agentId={(composerTask ? currentAgent : selectedDraftAgent)?.id ?? null}
-            agentDisabled={Boolean(composerTask && !canChangeTaskOwner(composerTask.status)) || selectedTaskBusy || memoryStage !== "idle"}
             squads={squads}
             owner={composerOwner}
             onOwnerChange={(owner) => {
@@ -3200,10 +3209,7 @@ export function App(): ReactElement {
             runtimeTarget={effectiveRuntimeTarget}
             runtimeInherited={composerTask ? composerTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
             modelCatalog={modelCatalog}
-            runtimeDisabled={modelCatalogState !== "ready"
-              || deskLive
-              || selectedTaskBusy
-              || Boolean(composerTask && !canChangeTaskRuntime(composerTask.status))}
+            runtimeModelState={modelCatalogState}
             runtimeSwitchHint={runtimeHandoffNotice
               ?? (composerTask?.conversation
                 ? "After you switch, the next session will include a context brief from the previous conversation."
@@ -3226,7 +3232,7 @@ export function App(): ReactElement {
             onRemoveFileAttachment={removeComposerFileAttachment}
             onSubmit={submitComposer}
             onStop={() => void stopTask()}
-            {...(composerMode === "new-task" ? { startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow, startNowDisabled: composerDisabled } : {})}
+            {...(composerMode === "new-task" ? { startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow } : {})}
             onAccessModeChange={(mode) => void changeAccessMode(mode)}
             onAgentChange={setSelectedAgentId}
             onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
@@ -4105,53 +4111,20 @@ function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
   return brief;
 }
 
-function defaultProjectComposerPrefs(): ProjectComposerPrefs {
-  return { accessMode: "ask", runtimeOverride: false, runtimeTarget: DEFAULT_RUNTIME_TARGET };
-}
-
-function projectComposerPrefsKey(repoId: string): string {
-  return `${PROJECT_COMPOSER_PREFS_KEY_PREFIX}${repoId}`;
-}
-
-function parseRuntimeTarget(value: unknown): RuntimeTarget {
-  if (!value || typeof value !== "object") return DEFAULT_RUNTIME_TARGET;
-  const parsed = value as Partial<RuntimeTarget>;
-  if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi" && parsed.runtimeId !== "dsh") return DEFAULT_RUNTIME_TARGET;
-  return {
-    runtimeId: parsed.runtimeId,
-    profileId: typeof parsed.profileId === "string" && parsed.profileId ? parsed.profileId : null,
-    model: parsed.model && typeof parsed.model === "object" && typeof parsed.model.modelId === "string"
-      ? { providerId: typeof parsed.model.providerId === "string" ? parsed.model.providerId : null, modelId: parsed.model.modelId }
-      : null,
-    reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : null,
-  };
+function composerPrefsStorage(): ComposerPrefsStorage {
+  return window.localStorage;
 }
 
 function loadProjectComposerPrefs(repoId: string | null | undefined): ProjectComposerPrefs {
-  if (!repoId) return defaultProjectComposerPrefs();
-  try {
-    const raw = window.localStorage.getItem(projectComposerPrefsKey(repoId));
-    if (!raw) return defaultProjectComposerPrefs();
-    const parsed = JSON.parse(raw) as Partial<ProjectComposerPrefs>;
-    const accessMode = parsed.accessMode === "ask" || parsed.accessMode === "auto" || parsed.accessMode === "full"
-      ? parsed.accessMode
-      : "ask";
-    return {
-      accessMode,
-      runtimeOverride: parsed.runtimeOverride === true,
-      runtimeTarget: parseRuntimeTarget(parsed.runtimeTarget),
-    };
-  } catch {
-    return defaultProjectComposerPrefs();
-  }
+  return readProjectComposerPrefs(composerPrefsStorage(), repoId);
 }
 
 function lastProjectComposerPrefs(): ProjectComposerPrefs {
-  try {
-    return loadProjectComposerPrefs(window.localStorage.getItem(LAST_PROJECT_KEY));
-  } catch {
-    return defaultProjectComposerPrefs();
-  }
+  return readProjectComposerPrefs(composerPrefsStorage(), window.localStorage.getItem(LAST_PROJECT_KEY));
+}
+
+function persistProjectComposerPrefs(repoId: string | null | undefined, patch: Partial<ProjectComposerPrefs>): void {
+  writeProjectComposerPrefs(composerPrefsStorage(), repoId, patch);
 }
 
 function loadExperimentalUsagePreference(): boolean {
@@ -4160,16 +4133,6 @@ function loadExperimentalUsagePreference(): boolean {
   } catch {
     return false;
   }
-}
-
-function persistProjectComposerPrefs(repoId: string | null | undefined, patch: Partial<ProjectComposerPrefs>): void {
-  if (!repoId) return;
-  const current = loadProjectComposerPrefs(repoId);
-  window.localStorage.setItem(projectComposerPrefsKey(repoId), JSON.stringify({
-    accessMode: patch.accessMode ?? current.accessMode,
-    runtimeOverride: patch.runtimeOverride ?? current.runtimeOverride,
-    runtimeTarget: patch.runtimeTarget ?? current.runtimeTarget,
-  } satisfies ProjectComposerPrefs));
 }
 
 function clipboardImageName(file: File, index: number): string {

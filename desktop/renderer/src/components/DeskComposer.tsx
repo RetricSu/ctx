@@ -22,6 +22,7 @@ import { DeskStrip } from "./DeskStrip.js";
 import { ImagePreview } from "./ImagePreview.js";
 import { RuntimeTargetPicker, targetLabel } from "./RuntimeTargetPicker.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import type { ComposerModelState } from "../composer-availability.js";
 import { dataTransferHasFiles, filesFromDataTransfer, syncTextareaHeight } from "./composer-input.js";
 
 // The floor's Manager composer is its own product piece, not the task
@@ -88,7 +89,10 @@ interface DeskComposerProps {
   runtimeTarget: RuntimeTarget;
   runtimeInherited?: boolean;
   modelCatalog: RuntimeModelCatalog | null;
+  /** Policy lock for the whole runtime picker (desk live / busy). Model-load state is separate. */
   runtimeDisabled?: boolean;
+  /** Raw model-catalog readiness; only the Model select of the runtime picker is gated on it. */
+  runtimeModelState: ComposerModelState;
   onRuntimeTargetChange(value: RuntimeTarget): void;
   onUseInheritedRuntime(): void;
   onVoiceClick(): void;
@@ -298,6 +302,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
               runtimeTarget={props.runtimeTarget}
               modelCatalog={props.modelCatalog}
               disabled={props.runtimeDisabled === true}
+              modelState={props.runtimeModelState}
               summaryLabel={runtimeLabel}
               menuHeader={props.runtimeInherited ? (
                 <div className="runtime-inherited-note">Using the Manager's workspace runtime default.</div>

@@ -36,6 +36,7 @@ import { deliveryCheckFeedback } from "./delivery-check.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
+import type { ComposerAvailability, ComposerModelState } from "./composer-availability.js";
 import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
@@ -332,6 +333,7 @@ function FloorDeskPanel(props: {
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
         modelCatalog={null}
+        runtimeModelState="ready"
         onRuntimeTargetChange={noop}
         onUseInheritedRuntime={noop}
         onVoiceClick={noop}
@@ -849,12 +851,24 @@ function ComposerPanel(props: {
   beforeComposer?: ReactNode;
   showContext?: boolean;
   onNewConversation?(): void;
+  disabled?: boolean;
+  runtimeDisabled?: boolean;
+  runtimeModelState?: ComposerModelState;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!props.agentMenuOpen) return;
     hostRef.current?.querySelector("details.agent-picker")?.setAttribute("open", "");
   }, [props.agentMenuOpen]);
+  const availability: ComposerAvailability = {
+    composerLocked: props.disabled === true,
+    accessLocked: props.accessDisabled === true,
+    ownerLocked: props.agentDisabled === true,
+    runtimeLocked: props.runtimeDisabled === true,
+    modelLoading: props.runtimeModelState === "loading",
+    modelError: props.runtimeModelState === "error",
+    startNowLocked: props.disabled === true,
+  };
   return (
     <div className="composer-dock" ref={hostRef}>
       {props.beforeComposer}
@@ -871,15 +885,15 @@ function ComposerPanel(props: {
         busy={false}
         canStop={props.canStop ?? true}
         accessMode={props.accessMode ?? "full"}
-        {...(props.accessDisabled !== undefined ? { accessDisabled: props.accessDisabled } : {})}
+        availability={availability}
         agents={props.agents ?? [generalist]}
         agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
-        {...(props.agentDisabled !== undefined ? { agentDisabled: props.agentDisabled } : {})}
         squads={props.squads ?? []}
         owner={props.owner ?? null}
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
         modelCatalog={null}
+        runtimeModelState={props.runtimeModelState ?? "ready"}
         voiceStatus="idle"
         voiceElapsedSeconds={0}
         imageAttachments={props.imageAttachments ?? []}
