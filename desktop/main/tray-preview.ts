@@ -6,6 +6,7 @@ import {
   type RunEventRecord,
   type TaskRecord,
   type TrayPreview,
+  type TrayPreviewAgent,
   type TrayPreviewMessage,
   type TrayPreviewTask,
   type TrayPreviewTier,
@@ -33,6 +34,10 @@ export interface TrayPreviewDataSource {
   listTaskAgentRuns(taskId: string): Promise<AgentRun[]>;
   listRunEvents(runId: string): Promise<RunEventRecord[]>;
   listLiveSessions(): LiveSessionSnapshot;
+  /** Display name of the repo a task belongs to; falls back to the repoId. */
+  resolveProjectName(repoId: string): Promise<string>;
+  /** Owner mark for a task, used to badge assistant bubbles; null when unknown. */
+  resolveOwnerAgent(task: TaskRecord): Promise<TrayPreviewAgent | null>;
 }
 
 /** Classify a task status into the tray selector tier it belongs to. */
@@ -106,7 +111,7 @@ export async function inspectTrayPreview(
   const tasks = await sources.listTasks();
   const { tier, candidates } = selectTrayCandidates(tasks);
   if (!tier || candidates.length === 0) {
-    return { tasks: [], task: null, tier: null, messages: [], live: false };
+    return { tasks: [], task: null, tier: null, messages: [], live: false, agent: null };
   }
 
   const displayTasks = sortTasksNewestFirst(candidates);
@@ -115,6 +120,11 @@ export async function inspectTrayPreview(
     : candidates.find((task) => task.id === selectedTaskId);
   // candidates is non-empty here (guarded above), so the newest is always present.
   const task = requested ?? selectLatestTrayTask(candidates)!;
+
+  const [taskPreviews, agent] = await Promise.all([
+    Promise.all(displayTasks.map((item) => resolveTrayTask(sources, item))),
+    sources.resolveOwnerAgent(task).catch(() => null),
+  ]);
 
   const runs = await sources.listTaskAgentRuns(task.id).catch(() => []);
   const mainRuns = runs.filter((run) => run.lane === "main");
@@ -130,22 +140,33 @@ export async function inspectTrayPreview(
   const live = LIVE_TASK_STATUSES.has(task.status)
     || hasLiveMainSession(liveSessions.sessions, task.id);
   return {
-    tasks: displayTasks.map(toTrayTask),
-    task: toTrayTask(task),
+    tasks: taskPreviews,
+    task: taskPreviews.find((item) => item.id === task.id) ?? null,
     tier,
     messages,
     live,
+    agent,
   };
+}
+
+async function resolveTrayTask(
+  sources: TrayPreviewDataSource,
+  task: Pick<TaskRecord, "id" | "title" | "status" | "updatedAt" | "repoId">,
+): Promise<TrayPreviewTask> {
+  const projectName = await sources.resolveProjectName(task.repoId).catch(() => task.repoId);
+  return toTrayTask(task, projectName);
 }
 
 function toTrayTask(
   task: Pick<TaskRecord, "id" | "title" | "status" | "updatedAt">,
+  projectName: string,
 ): TrayPreviewTask {
   return {
     id: task.id,
     title: task.title,
     status: task.status,
     updatedAt: task.updatedAt,
+    projectName,
   };
 }
 

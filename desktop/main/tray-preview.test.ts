@@ -100,7 +100,7 @@ test("inspectTrayPreview returns an empty snapshot when there is no project task
   const preview = await inspectTrayPreview(sources({
     tasks: [task({ id: "desk:repo", status: "running", updatedAt: NOW })],
   }));
-  assert.deepEqual(preview, { tasks: [], task: null, tier: null, messages: [], live: false });
+  assert.deepEqual(preview, { tasks: [], task: null, tier: null, messages: [], live: false, agent: null });
 });
 
 test("inspectTrayPreview defaults to the newest running task and hydrates its chat", async () => {
@@ -132,8 +132,11 @@ test("inspectTrayPreview defaults to the newest running task and hydrates its ch
   }));
   assert.equal(preview.tier, "running");
   assert.equal(preview.task?.id, "task_live");
+  assert.equal(preview.task?.projectName, "Repo");
   assert.equal(preview.live, true);
   assert.deepEqual(preview.tasks.map((item) => item.id), ["task_live", "task_old"]);
+  assert.deepEqual(preview.tasks[0]?.projectName, "Repo");
+  assert.deepEqual(preview.agent, { name: "Generalist", icon: "bot", color: "#5b6ee1", avatar: null });
   assert.deepEqual(preview.messages.map((message) => [message.role, message.text]), [
     ["user", "Build a tray preview card"],
     ["user", "How is it going?"],
@@ -271,5 +274,7 @@ function sources(input: {
     listTaskAgentRuns: async () => input.runs ?? [],
     listRunEvents: async (runId: string) => input.events?.[runId] ?? [],
     listLiveSessions: () => input.live ?? { revision: 0, sessions: [] },
+    resolveProjectName: async (repoId: string) => (repoId === "repo" ? "Repo" : repoId),
+    resolveOwnerAgent: async () => ({ name: "Generalist", icon: "bot", color: "#5b6ee1", avatar: null }),
   };
 }

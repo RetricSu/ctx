@@ -814,6 +814,8 @@ export interface TrayPreviewTask {
   title: string;
   status: TaskStatus;
   updatedAt: string;
+  /** Display name of the project (repo) this task belongs to. */
+  projectName: string;
 }
 
 export interface TrayPreviewMessage {
@@ -825,6 +827,16 @@ export interface TrayPreviewMessage {
 /** Which tray selector band is being shown; running falls back to todo, then done. */
 export type TrayPreviewTier = "running" | "todo" | "done";
 
+/** The owner mark shown beside assistant bubbles in the tray preview. */
+export interface TrayPreviewAgent {
+  name: string;
+  /** Store the glyph name; missing or null keeps the glyph+color default. */
+  icon: string;
+  color: string;
+  /** Custom avatar; null keeps the glyph+color default. Never contains image bytes. */
+  avatar: AgentAvatarRef | null;
+}
+
 export interface TrayPreview {
   /** Selector candidates for the active tier, newest first. Empty when there are no project tasks. */
   tasks: TrayPreviewTask[];
@@ -834,6 +846,8 @@ export interface TrayPreview {
   tier: TrayPreviewTier | null;
   messages: TrayPreviewMessage[];
   live: boolean;
+  /** Owner mark for the selected task, used to badge assistant bubbles. */
+  agent: TrayPreviewAgent | null;
 }
 
 export type TaskDiffLedgerSource = "inspect" | "accept" | "abandon";

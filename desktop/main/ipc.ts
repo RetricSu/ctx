@@ -48,6 +48,8 @@ import {
   type CreateSquadInput,
   type UpdateSquadInput,
   type RosterOwner,
+  taskRosterOwner,
+  type TrayPreviewAgent,
   type VerifyImpactedClaimInput,
   type VerifyProjectClaimInput,
   type ListProjectFileTreeInput,
@@ -172,6 +174,23 @@ export function registerDesktopIpc(
       listTaskAgentRuns: (taskId) => runService.listTaskAgentRuns(taskId),
       listRunEvents: (runId) => runService.listRunEvents(runId),
       listLiveSessions: () => runService.listLiveSessions(),
+      resolveProjectName: async (repoId) => {
+        const projects = await projectService.listProjects();
+        return projects.find((project) => project.repoId === repoId)?.name ?? repoId;
+      },
+      resolveOwnerAgent: async (task): Promise<TrayPreviewAgent | null> => {
+        const owner = taskRosterOwner(task);
+        if (owner.type === "agent") {
+          const agents = await agentService.listAgents();
+          const agent = agents.find((candidate) => candidate.id === owner.id);
+          if (!agent) return null;
+          return { name: agent.name, icon: agent.icon, color: agent.color, avatar: agent.avatar ?? null };
+        }
+        const squads = await agentService.listSquads();
+        const squad = squads.find((candidate) => candidate.id === owner.id);
+        if (!squad) return null;
+        return { name: squad.name, icon: squad.icon, color: squad.color, avatar: null };
+      },
     }, selectedTaskId == null || selectedTaskId === "" ? null : selectedTaskId);
   });
 

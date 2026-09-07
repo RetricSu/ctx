@@ -27,6 +27,7 @@ import type {
   TaskRunEvent,
   TaskStatus,
   TrayPreview,
+  TrayPreviewAgent,
   WorktreeDiffSummary,
 } from "../../shared/ipc.js";
 import { isAgentRunInProgress } from "../../shared/ipc.js";
@@ -131,14 +132,21 @@ function makeTask(status: TaskStatus): TaskRecord {
   };
 }
 
-const emptyTrayPreview: TrayPreview = { tasks: [], task: null, tier: null, messages: [], live: false };
+const trayAgent: TrayPreviewAgent = {
+  name: generalist.name,
+  icon: generalist.icon,
+  color: generalist.color,
+  avatar: null,
+};
+
+const emptyTrayPreview: TrayPreview = { tasks: [], task: null, tier: null, messages: [], live: false, agent: null };
 
 const chattingTrayPreview: TrayPreview = {
   tasks: [
-    { id: "task-fixture", title: "Tray preview card", status: "needs_input", updatedAt: now },
-    { id: "task-second", title: "Polish the delivery check", status: "running", updatedAt: now },
+    { id: "task-fixture", title: "Tray preview card", status: "needs_input", updatedAt: now, projectName: "Product Lines" },
+    { id: "task-second", title: "Polish the delivery check", status: "running", updatedAt: now, projectName: "Product Lines" },
   ],
-  task: { id: "task-fixture", title: "Tray preview card", status: "needs_input", updatedAt: now },
+  task: { id: "task-fixture", title: "Tray preview card", status: "needs_input", updatedAt: now, projectName: "Product Lines" },
   tier: "running",
   messages: [
     { id: "u1", role: "user", text: "Clicking the tray should show a small chat card." },
@@ -147,39 +155,43 @@ const chattingTrayPreview: TrayPreview = {
     { id: "a2", role: "assistant", text: "The card stays a preview: title, status, and truncated chat. Open in Ctx focuses the task." },
   ],
   live: false,
+  agent: trayAgent,
 };
 
 const liveTrayPreview: TrayPreview = {
-  tasks: [{ id: "task-fixture", title: "Tray preview card", status: "running", updatedAt: now }],
-  task: { id: "task-fixture", title: "Tray preview card", status: "running", updatedAt: now },
+  tasks: [{ id: "task-fixture", title: "Tray preview card", status: "running", updatedAt: now, projectName: "Product Lines" }],
+  task: { id: "task-fixture", title: "Tray preview card", status: "running", updatedAt: now, projectName: "Product Lines" },
   tier: "running",
   messages: [
     { id: "u1", role: "user", text: "Clicking the tray should show a small chat card." },
     { id: "a1", role: "assistant", text: "Building the tray window and wiring inspectTrayPreview." },
   ],
   live: true,
+  agent: trayAgent,
 };
 
 const queuedTrayPreview: TrayPreview = {
   tasks: [
-    { id: "task-a", title: "Ship the tray popover", status: "ready_to_run", updatedAt: now },
-    { id: "task-b", title: "Fix a typo in the readme", status: "ready_to_run", updatedAt: now },
+    { id: "task-a", title: "Ship the tray popover", status: "ready_to_run", updatedAt: now, projectName: "Product Lines" },
+    { id: "task-b", title: "Fix a typo in the readme", status: "ready_to_run", updatedAt: now, projectName: "Product Lines" },
   ],
-  task: { id: "task-a", title: "Ship the tray popover", status: "ready_to_run", updatedAt: now },
+  task: { id: "task-a", title: "Ship the tray popover", status: "ready_to_run", updatedAt: now, projectName: "Product Lines" },
   tier: "todo",
   messages: [],
   live: false,
+  agent: trayAgent,
 };
 
 const doneTrayPreview: TrayPreview = {
-  tasks: [{ id: "task-done", title: "Land the sidebar refresh", status: "accepted", updatedAt: now }],
-  task: { id: "task-done", title: "Land the sidebar refresh", status: "accepted", updatedAt: now },
+  tasks: [{ id: "task-done", title: "Land the sidebar refresh", status: "accepted", updatedAt: now, projectName: "Product Lines" }],
+  task: { id: "task-done", title: "Land the sidebar refresh", status: "accepted", updatedAt: now, projectName: "Product Lines" },
   tier: "done",
   messages: [
     { id: "u1", role: "user", text: "The sidebar now refreshes after a new task is created." },
     { id: "a1", role: "assistant", text: "Landed and verified against the follow-up fixtures." },
   ],
   live: false,
+  agent: trayAgent,
 };
 
 function makeFloorTask(id: string, status: TaskStatus, title: string, extra: Partial<TaskRecord> = {}): TaskRecord {

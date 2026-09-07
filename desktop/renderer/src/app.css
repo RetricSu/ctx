@@ -8328,76 +8328,68 @@ html.tray-anchor-above .tray-card {
   white-space: nowrap;
 }
 
-/* The top strip is the task selector: a tier hint, scrollable task pills, and a
-   compact Open action. It stays one row so the live chat below fills the rest. */
+/* The top strip is the task selector: a project heading with the Open action on
+   the right, then a task dropdown. It stays compact so the chat fills the rest. */
 .tray-selector {
   display: flex;
-  min-height: var(--control-md);
   flex: 0 0 auto;
-  align-items: center;
+  flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.tray-selector-tier {
-  flex: 0 0 auto;
-  color: var(--text-faint);
+.tray-selector-top {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.tray-selector-project {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
 }
 
-.tray-selector-scroll {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: var(--space-2);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.tray-selector-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-.tray-selector-item {
-  display: inline-flex;
-  max-width: 168px;
+.tray-selector-project .lucide {
   flex: 0 0 auto;
-  align-items: center;
-  gap: var(--space-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  padding: var(--space-1) var(--space-3);
-  background: var(--surface-subtle);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  cursor: pointer;
 }
 
-.tray-selector-item:hover {
-  background: var(--surface-hover);
-}
-
-.tray-selector-item.is-selected {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border-strong));
-  background: var(--surface-selected);
-  color: var(--text-primary);
-}
-
-.tray-selector-title {
+.tray-selector-project-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.tray-open {
-  flex: 0 0 auto;
-  min-height: var(--control-xs);
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--text-xs);
+.tray-selector-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.tray-task-select {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-row);
+  padding: 5px 8px;
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  outline: 0;
+}
+
+.tray-task-select:focus {
+  border-color: var(--focus);
+  box-shadow: var(--focus-ring);
 }
 
 .tray-chat {
@@ -8437,6 +8429,46 @@ html.tray-anchor-above .tray-card {
   text-align: center;
 }
 
+.tray-msg-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.tray-msg-row.is-user {
+  justify-content: flex-end;
+}
+
+.tray-msg-row.is-assistant {
+  justify-content: flex-start;
+}
+
+.tray-msg-avatar {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+  font-style: normal;
+}
+
+.tray-msg-avatar img.agent-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.tray-msg-avatar .agent-avatar-tile {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  border-radius: 50%;
+  font-style: normal;
+}
+
 .tray-msg {
   max-width: 92%;
   margin: 0;
@@ -8446,14 +8478,16 @@ html.tray-anchor-above .tray-card {
   line-height: var(--leading-body);
 }
 
+.tray-msg-row.is-assistant .tray-msg {
+  max-width: calc(100% - 36px);
+}
+
 .tray-msg.is-user {
-  align-self: flex-end;
   background: var(--surface-inverse);
   color: var(--text-inverse);
 }
 
 .tray-msg.is-assistant {
-  align-self: flex-start;
   background: var(--surface-subtle);
   color: var(--text-primary);
 }
