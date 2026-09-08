@@ -1522,6 +1522,29 @@ test("side chat is multi-turn, read-only, role-agnostic, and isolated until expl
   assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_generalist");
 });
 
+test("side chat lets an empty opening message and an empty follow-up through with a default prompt", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ask another Agent", checkCommand: "" });
+  writeFileSync(path.join(task.worktreePath, "consultation.ts"), "export const evidence = true;\n");
+  const sideAgent = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => sideAgent));
+
+  // An empty opening message still opens the side chat and gives the Agent a default kick-off.
+  const run = await runService.startSideChat({ taskId: task.id, agentId: "agent_builder", message: "   " });
+  assert.equal(run.lane, "side");
+  assert.match(sideAgent.prompts[0]?.prompt ?? "", /Review the task and offer your advice\./);
+
+  sideAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+
+  // An empty follow-up nudge keeps the conversation going.
+  await runService.resumeSideChat({ runId: run.id, message: "   " });
+  assert.equal(sideAgent.prompts.at(-1)?.prompt, "Continue.");
+});
+
 test("side chat resumes after app shutdown by rejoining the persisted provider session", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

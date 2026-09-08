@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { AgentDefinition, AgentRun, AgentRunStatus, TaskRunEvent } from "../../../shared/ipc.js";
+import { SIDE_CHAT_DEFAULT_FOLLOWUP } from "../../../shared/ipc.js";
 import {
   AnalysisMessage,
   friendlyErrorMessage,
@@ -87,13 +88,13 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
   const status = sideChatStatus(props.run.status);
   const sendFollowup = async (event: FormEvent) => {
     event.preventDefault();
-    const next = message.trim();
-    if (!next || !ui.canCompose || props.busy || sending) return;
+    const next = message.trim() || SIDE_CHAT_DEFAULT_FOLLOWUP;
+    if (!ui.canCompose || props.busy || sending) return;
     stickToBottomRef.current = true;
     setMessage("");
     setSending(true);
     try {
-      if (!await props.onFollowup(next)) setMessage(next);
+      if (!await props.onFollowup(next)) setMessage(message);
     } finally {
       setSending(false);
     }
@@ -149,7 +150,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
                 event.currentTarget.form?.requestSubmit();
               }}
             />
-            <button className="composer-submit" type="submit" disabled={props.busy || sending || !message.trim()} aria-label="Send side chat message"><ArrowUp size={16} /></button>
+            <button className="composer-submit" type="submit" disabled={props.busy || sending} aria-label="Send side chat message"><ArrowUp size={16} /></button>
           </form>
         ) : null}
         <span>{sideChatFooterHint(props.run.status, ui.canResume)}</span>

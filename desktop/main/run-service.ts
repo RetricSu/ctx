@@ -24,6 +24,8 @@ import {
   isDeskTaskId,
   MANAGER_AGENT_ID,
   MAX_IMAGE_ATTACHMENT_BYTES,
+  SIDE_CHAT_DEFAULT_FOLLOWUP,
+  SIDE_CHAT_DEFAULT_OPENING,
   deskTaskId,
   repoIdFromDeskTaskId,
 } from "../shared/ipc.js";
@@ -272,8 +274,7 @@ export class TaskRunService {
       if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before starting a side chat.");
       await this.completeAndReleaseActive(active, []);
     }
-    const message = input.message.trim();
-    if (!message) throw new Error("A side chat needs an opening message.");
+    const message = input.message.trim() || SIDE_CHAT_DEFAULT_OPENING;
     const inventory = await this.runtimeFactory.inspectAll();
     const base = await this.agentService.prepareAgentRun({
       taskId: input.taskId,
@@ -309,8 +310,7 @@ export class TaskRunService {
   async resumeSideChat(input: ResumeSideChatInput): Promise<AgentRun> {
     const run = await this.workflowService.getAgentRun(input.runId);
     if (run.lane !== "side") throw new Error("Only a side chat can be resumed.");
-    const message = input.message.trim();
-    if (!message) throw new Error("A message is required to resume the side chat.");
+    const message = input.message.trim() || SIDE_CHAT_DEFAULT_FOLLOWUP;
     const active = this.activeRun(run.taskId);
     if (active) {
       // The session is still live: a follow-up on the same side chat just queues.

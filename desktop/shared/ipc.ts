@@ -16,6 +16,14 @@ export const AGENT_AVATAR_MIME_TYPES: readonly ImageAttachmentMimeType[] = [
 export const MANAGER_AGENT_ID = "agent_manager";
 export const DESK_TASK_PREFIX = "desk:";
 
+/** Prompt used when a side chat is opened without a message: the Agent already has
+ * the task context (briefing, snapshot, instructions) and should offer advice on its own. */
+export const SIDE_CHAT_DEFAULT_OPENING = "Review the task and offer your advice.";
+
+/** Prompt used when a side chat follow-up is sent without text: nudge the Agent to
+ * continue with what it already knows from the advisory conversation. */
+export const SIDE_CHAT_DEFAULT_FOLLOWUP = "Continue.";
+
 export function deskTaskId(repoId: string): string {
   return `${DESK_TASK_PREFIX}${repoId}`;
 }

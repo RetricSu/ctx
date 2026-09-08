@@ -318,6 +318,16 @@ test("side chat follow-ups appear immediately and can be queued while the Agent 
   assert.doesNotMatch(sideChatDrawerSource, /event\.source !== "initial"/);
 });
 
+test("side chat lets an empty message through so the Agent acts on its own context", () => {
+  // The composer submit no longer needs text; an empty send substitutes the shared default.
+  assert.match(sideChatDrawerSource, /disabled=\{props\.busy \|\| sending\}/);
+  assert.match(sideChatDrawerSource, /message\.trim\(\) \|\| SIDE_CHAT_DEFAULT_FOLLOWUP/);
+  assert.doesNotMatch(sideChatDrawerSource, /disabled=\{props\.busy \|\| sending \|\| !message\.trim\(\)\}/);
+  // The launch form opens a side chat without typing, sending the shared default opening.
+  assert.match(workflowRailSource, /sideChatMessage\.trim\(\) \|\| SIDE_CHAT_DEFAULT_OPENING/);
+  assert.doesNotMatch(workflowRailSource, /\(actionForm === "side" && !sideChatMessage\.trim\(\)\)/);
+});
+
 test("opening a side chat from history reloads that run's events", () => {
   assert.match(appSource, /const openSideChat = useCallback\(\(runId: string\) => \{[\s\S]*?api\.listRunEvents\(runId\)/);
 });
