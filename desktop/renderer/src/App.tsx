@@ -219,7 +219,6 @@ type ComposerPatch =
   | { kind: "runtime-inherit" };
 
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
-const EXPERIMENTAL_USAGE_KEY = "ctx-desktop:usage-experimental";
 const EMPTY_IMAGE_ATTACHMENTS: ImageAttachmentMetadata[] = [];
 const SIDE_CHAT_BUSY_ACTIONS = new Set(["side-chat", "side-chat-message", "send-side-chat"]);
 
@@ -254,7 +253,6 @@ export function App(): ReactElement {
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
-  const [experimentalUsageEnabled, setExperimentalUsageEnabled] = useState(loadExperimentalUsagePreference);
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
@@ -739,31 +737,20 @@ export function App(): ReactElement {
     }
   }, []);
 
-  const inspectUsage = useCallback(async (includeExperimental = experimentalUsageEnabled) => {
+  const inspectUsage = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++usageRequestRef.current;
     setUsageLoading(true);
     try {
-      const snapshot = await api.inspectUsage({ includeExperimental });
+      const snapshot = await api.inspectUsage({ includeExperimental: true });
       if (requestId === usageRequestRef.current) setUsageSnapshot(snapshot);
     } catch (error) {
       if (requestId === usageRequestRef.current) setNotice(errorMessage(error));
     } finally {
       if (requestId === usageRequestRef.current) setUsageLoading(false);
     }
-  }, [experimentalUsageEnabled]);
-
-  const toggleExperimentalUsage = useCallback(() => {
-    const next = !experimentalUsageEnabled;
-    setExperimentalUsageEnabled(next);
-    try {
-      window.localStorage.setItem(EXPERIMENTAL_USAGE_KEY, String(next));
-    } catch {
-      // Preferences are best-effort; the current session still follows the toggle.
-    }
-    void inspectUsage(next);
-  }, [experimentalUsageEnabled, inspectUsage]);
+  }, []);
 
   const connectUsage = useCallback(async (providerId: UsageSnapshot["providers"][number]["id"], secret: string) => {
     const api = window.ctxDesktop;
@@ -2793,10 +2780,8 @@ export function App(): ReactElement {
         onManageAgents={() => setAgentManagerOpen(true)}
         usage={usageSnapshot}
         usageLoading={usageLoading}
-        experimentalUsageEnabled={experimentalUsageEnabled}
         onOpenUsage={() => void inspectUsage()}
         onRefreshUsage={() => void inspectUsage()}
-        onToggleExperimentalUsage={toggleExperimentalUsage}
         onConnectUsage={(providerId, secret) => void connectUsage(providerId, secret)}
       />
 
@@ -4152,14 +4137,6 @@ function lastProjectComposerPrefs(): ProjectComposerPrefs {
 
 function persistProjectComposerPrefs(repoId: string | null | undefined, patch: Partial<ProjectComposerPrefs>): void {
   writeProjectComposerPrefs(composerPrefsStorage(), repoId, patch);
-}
-
-function loadExperimentalUsagePreference(): boolean {
-  try {
-    return window.localStorage.getItem(EXPERIMENTAL_USAGE_KEY) === "true";
-  } catch {
-    return false;
-  }
 }
 
 function clipboardImageName(file: File, index: number): string {
