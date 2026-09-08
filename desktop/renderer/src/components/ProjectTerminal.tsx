@@ -67,7 +67,12 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     const term = new Terminal({
       convertEol: false,
       cursorBlink: true,
-      cursorStyle: "block",
+      // A blinking block cursor repaints the first ghost character as input.
+      // Keep the insertion boundary visible without recoloring shell hints.
+      cursorStyle: "bar",
+      cursorInactiveStyle: "bar",
+      // Preserve shell-provided ghost colors (ANSI gray and dim).
+      minimumContrastRatio: 1,
       fontFamily: 'SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
       fontSize: 13,
       lineHeight: 1.2,
