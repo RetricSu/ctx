@@ -70,8 +70,10 @@ test("the ctx brand mark replaces the generic brain icon throughout the shell", 
   assert.doesNotMatch(appSource, /BrainCircuit/);
 });
 
-test("the sidebar brand is uppercase CTX without a dummy dropdown, and reminders are live", () => {
-  assert.match(sidebarSource, />CTX</);
+test("the sidebar brand uses the horizontal logo without a dummy dropdown, and reminders are live", () => {
+  assert.match(sidebarSource, /ctx-horizontal-logo\.png/);
+  assert.match(sidebarSource, /className="brand-logo"/);
+  assert.doesNotMatch(sidebarSource, />CTX</);
   assert.doesNotMatch(sidebarSource, /className="brand-button"/);
   assert.match(sidebarSource, /className="reminders-control"/);
   assert.match(sidebarSource, /Nothing needs you right now/);
