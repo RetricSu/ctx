@@ -251,7 +251,6 @@ select:disabled {
   background-clip: padding-box;
 }
 
-.sidebar-action,
 .project-row,
 .task-link,
 .task-show-more {
@@ -265,21 +264,6 @@ select:disabled {
 button.project-row {
   grid-template-columns: 21px minmax(0, 1fr) auto;
   padding: 0 10px;
-}
-
-.sidebar-action {
-  display: flex;
-  height: var(--row-height);
-  align-items: center;
-  gap: 11px;
-  border-radius: var(--radius-row);
-  padding: 0 11px;
-  color: var(--text-primary);
-  font-size: var(--text-lg);
-}
-
-.sidebar-action:hover {
-  background: var(--surface-hover);
 }
 
 .sidebar-section-heading {

@@ -2764,7 +2764,6 @@ export function App(): ReactElement {
         squads={squads}
         defaultOwner={agentPreferences?.defaultOwner ?? null}
         collapsed={sidebarCollapsed}
-        onNewTask={startInboxTask}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onRevealProject={(repoId) => void revealProject(repoId)}

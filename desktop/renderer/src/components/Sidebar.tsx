@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2, Users } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -35,7 +35,6 @@ interface SidebarProps {
   defaultOwner?: RosterOwner | null;
   appVersion: string | null;
   collapsed: boolean;
-  onNewTask(): void;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
   onRevealProject(repoId: string): void;
@@ -231,11 +230,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
         </div>
 
         <nav className="sidebar-scroll">
-          <button className="sidebar-action" type="button" onClick={props.onNewTask}>
-            <SquarePen size={19} />
-            <span>New task</span>
-          </button>
-
           <div className="sidebar-section-heading">
             <span>Projects</span>
             <button className="icon-button compact" type="button" onClick={props.onOpenProject} aria-label="Open project">

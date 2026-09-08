@@ -1145,7 +1145,6 @@ function AgentDockFixture(props: {
         agents={props.agents ?? teamAgents}
         defaultAgentId={props.defaultAgentId === undefined ? generalist.id : props.defaultAgentId}
         collapsed={false}
-        onNewTask={noop}
         onOpenProject={noop}
         onSelectProject={noop}
         onRevealProject={noop}
