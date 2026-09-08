@@ -8,9 +8,11 @@ import {
   type TrayPreview,
   type TrayPreviewAgent,
   type TrayPreviewMessage,
+  type TrayNotification,
   type TrayPreviewTask,
   type TrayPreviewTier,
 } from "../shared/ipc.js";
+import { WAITING_TASK_STATUSES, waitingTaskLabel } from "../shared/reminders.js";
 
 export const TRAY_PREVIEW_MESSAGE_LIMIT = 6;
 export const TRAY_PREVIEW_TEXT_LIMIT = 240;
@@ -111,7 +113,7 @@ export async function inspectTrayPreview(
   const tasks = await sources.listTasks();
   const { tier, candidates } = selectTrayCandidates(tasks);
   if (!tier || candidates.length === 0) {
-    return { tasks: [], task: null, tier: null, messages: [], live: false, agent: null };
+    return { tasks: [], task: null, tier: null, messages: [], notifications: [], live: false, agent: null };
   }
 
   const displayTasks = sortTasksNewestFirst(candidates);
@@ -125,6 +127,7 @@ export async function inspectTrayPreview(
     Promise.all(displayTasks.map((item) => resolveTrayTask(sources, item))),
     sources.resolveOwnerAgent(task).catch(() => null),
   ]);
+  const notifications = buildTrayNotifications(tasks, taskPreviews);
 
   const runs = await sources.listTaskAgentRuns(task.id).catch(() => []);
   const mainRuns = runs.filter((run) => run.lane === "main");
@@ -144,9 +147,28 @@ export async function inspectTrayPreview(
     task: taskPreviews.find((item) => item.id === task.id) ?? null,
     tier,
     messages,
+    notifications,
     live,
     agent,
   };
+}
+
+function buildTrayNotifications(
+  tasks: readonly TaskRecord[],
+  taskPreviews: readonly TrayPreviewTask[],
+): TrayNotification[] {
+  const sourceTasks = new Map(tasks.map((item) => [item.id, item]));
+  return taskPreviews
+    .filter((item) => WAITING_TASK_STATUSES.includes(item.status))
+    .map((item) => {
+      const source = sourceTasks.get(item.id);
+      return {
+        id: `task:${item.id}`,
+        title: item.title,
+        detail: [waitingTaskLabel(item.status, source?.issue), item.projectName, source?.issue].filter(Boolean).join(" · "),
+        taskId: item.id,
+      };
+    });
 }
 
 async function resolveTrayTask(
@@ -197,7 +219,14 @@ function latestFollowupRecords(events: readonly RunEventRecord[]): Map<string, R
 function trayText(value: unknown): string {
   if (typeof value !== "string") return "";
   const stripped = value.replace(CONTINUITY_CANDIDATES_LINE, "").trim();
-  const normalized = stripped.replace(/\s+/g, " ");
+  const normalized = stripped
+    .split("\n")
+    .map((line) => {
+      const indent = line.match(/^[ \t]*/)?.[0] ?? "";
+      return `${indent}${line.slice(indent.length).replace(/[ \t]+/g, " ").trimEnd()}`;
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
   if (!normalized) return "";
   if (normalized.length <= TRAY_PREVIEW_TEXT_LIMIT) return normalized;
   return `${normalized.slice(0, TRAY_PREVIEW_TEXT_LIMIT - 1).trimEnd()}…`;

@@ -26,6 +26,9 @@ const sideChatStateSource = readFileSync(path.join(rendererRoot, "side-chat-stat
 const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
 const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
+const traySource = readFileSync(path.join(rendererRoot, "tray.tsx"), "utf8");
+const trayCardSource = readFileSync(path.join(rendererRoot, "components", "TrayPreviewCard.tsx"), "utf8");
+const remindersSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "reminders.ts"), "utf8");
 const threadAttachmentsSource = readFileSync(path.join(rendererRoot, "components", "thread-attachments.tsx"), "utf8");
 const deskConversationSource = readFileSync(path.join(rendererRoot, "components", "DeskConversation.tsx"), "utf8");
 const deskPanelSource = readFileSync(path.join(rendererRoot, "components", "DeskPanel.tsx"), "utf8");
@@ -79,7 +82,7 @@ test("the sidebar brand uses the horizontal logo without a dummy dropdown, and r
   assert.match(sidebarSource, /Nothing needs you right now/);
   assert.match(sidebarSource, /<Search size=\{15\}/);
   assert.match(sidebarSource, /<Bell size=\{15\}/);
-  assert.match(sidebarSource, /ctx-desktop:seen-reminders/);
+  assert.match(remindersSource, /ctx-desktop:seen-reminders/);
   assert.match(sidebarSource, /markCurrentRemindersSeen/);
   assert.match(sidebarSource, /unseenCount > 0 \? <i aria-hidden="true" \/> : null/);
   assert.match(sidebarSource, /if \(event\.currentTarget\.open\) markCurrentRemindersSeen\(\)/);
@@ -556,7 +559,7 @@ test("acceptance failure on another task names the task and offers open or send-
   assert.match(acceptanceFailureToastSource, /props\.notice\.taskTitle/);
   assert.match(deliveryCheckSource, /Acceptance check failed/);
   assert.match(deliveryCheckSource, /read_check_log/);
-  assert.match(sidebarSource, /Acceptance check failed/);
+  assert.match(remindersSource, /Acceptance check failed/);
   assert.match(appStyles, /\.toast-acceptance \{/);
   assert.match(workflowRailSource, /deliveryCheckFeedback/);
   assert.doesNotMatch(workflowRailSource, /function deliveryCheckFeedback/);
@@ -1705,4 +1708,11 @@ test("opening a task from the tray preview selects it in the main window", () =>
   assert.match(fixturesSource, /id: "empty"/);
   assert.match(fixturesSource, /id: "chatting"/);
   assert.match(fixturesSource, /id: "live"/);
+  assert.match(fixturesSource, /id: "notifications"/);
+  assert.match(trayCardSource, /<ThreadMessage/);
+  assert.match(trayCardSource, /<MarkdownMessage/);
+  assert.match(trayCardSource, /tray-notifications-toggle/);
+  assert.doesNotMatch(trayCardSource, /tray-msg/);
+  assert.match(traySource, /onOpenTask={openTask}/);
+  assert.doesNotMatch(traySource, /window\.close\(\)/);
 });

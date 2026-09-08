@@ -13,10 +13,10 @@ import {
   type UsageProviderId,
   type UsageSnapshot,
 } from "../../../shared/ipc.js";
+import { SEEN_REMINDERS_KEY, WAITING_TASK_STATUSES, waitingTaskLabel } from "../../../shared/reminders.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
 import ctxHorizontalLogoUrl from "../assets/ctx-horizontal-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
-import { isAcceptanceCheckIssue } from "../delivery-check.js";
 import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
 import { taskStatusLabel, taskStatusTone } from "../task-status.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
@@ -55,30 +55,13 @@ interface SidebarProps {
   onConnectUsage(providerId: UsageProviderId, secret: string): void;
 }
 
-const SEEN_REMINDERS_KEY = "ctx-desktop:seen-reminders";
 const SIDEBAR_TASK_PREVIEW_COUNT = SIDEBAR_TASK_PAGE_SIZE;
-const WAITING_TASK_STATUSES: TaskRecord["status"][] = [
-  "needs_permission",
-  "needs_input",
-  "delivery_review",
-  "needs_attention",
-];
 
 interface ReminderItem {
   id: string;
   title: string;
   detail: string;
   action(): void;
-}
-
-function waitingTaskLabel(task: TaskRecord): string {
-  if (task.status === "needs_permission") return "Waiting for permission";
-  if (task.status === "needs_input") return "Waiting for an answer";
-  if (task.status === "delivery_review") {
-    return isAcceptanceCheckIssue(task.issue) ? "Acceptance check failed" : "Ready for delivery review";
-  }
-  if (task.status === "needs_attention") return "Needs attention";
-  return task.status;
 }
 
 function taskHandoffLabel(task: TaskRecord): string | null {
@@ -119,7 +102,7 @@ function buildReminders(props: SidebarProps): ReminderItem[] {
     reminders.push({
       id: `task:${task.id}`,
       title: task.title,
-      detail: [waitingTaskLabel(task), project?.name, task.issue].filter(Boolean).join(" · "),
+      detail: [waitingTaskLabel(task.status, task.issue), project?.name, task.issue].filter(Boolean).join(" · "),
       action: () => props.onSelectTask(task),
     });
   }

@@ -826,6 +826,14 @@ export interface TrayPreviewMessage {
   text: string;
 }
 
+/** A task reminder surfaced by the tray bell. */
+export interface TrayNotification {
+  id: string;
+  title: string;
+  detail: string;
+  taskId: string | null;
+}
+
 /** Which tray selector band is being shown; running falls back to todo, then done. */
 export type TrayPreviewTier = "running" | "todo" | "done";
 
@@ -847,6 +855,8 @@ export interface TrayPreview {
   /** The active tier; null when there are no project tasks. */
   tier: TrayPreviewTier | null;
   messages: TrayPreviewMessage[];
+  /** Waiting task reminders, ordered with the newest task first. */
+  notifications: TrayNotification[];
   live: boolean;
   /** Owner mark for the selected task, used to badge assistant bubbles. */
   agent: TrayPreviewAgent | null;
