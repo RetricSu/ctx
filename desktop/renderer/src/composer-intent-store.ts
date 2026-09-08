@@ -29,7 +29,7 @@ export function defaultProjectComposerPrefs(): ProjectComposerPrefs {
 export function parseRuntimeTarget(value: unknown): RuntimeTarget {
   if (!value || typeof value !== "object") return DEFAULT_RUNTIME_TARGET;
   const parsed = value as Partial<RuntimeTarget>;
-  if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi" && parsed.runtimeId !== "dsh") return DEFAULT_RUNTIME_TARGET;
+  if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi" && parsed.runtimeId !== "omp" && parsed.runtimeId !== "dsh") return DEFAULT_RUNTIME_TARGET;
   return {
     runtimeId: parsed.runtimeId,
     profileId: typeof parsed.profileId === "string" && parsed.profileId ? parsed.profileId : null,

@@ -48,7 +48,7 @@ test("runtime catalog and selected target stay behind validated IPC", () => {
   assert.match(ipcSource, /return runService\.updateTaskRuntimeTarget\(assertUpdateTaskRuntimeTargetInput\(input\)\);/);
   assert.match(ipcSource, /runtimeTarget: assertRuntimeTarget\(input\.runtimeTarget\)/);
   assert.match(ipcSource, /runtimeTarget\.model\.modelId/);
-  assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex" && target\.runtimeId !== "pi" && target\.runtimeId !== "dsh"/);
+  assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex" && target\.runtimeId !== "pi" && target\.runtimeId !== "omp" && target\.runtimeId !== "dsh"/);
 });
 
 test("queued task owner changes stay behind validated IPC", () => {

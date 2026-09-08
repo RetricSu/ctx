@@ -2671,7 +2671,11 @@ ${message}`;
       startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
     ], context);
     if (tools.length === 0) return;
-    active.toolSession = await openAgentToolSession({ context, tools });
+    active.toolSession = await openAgentToolSession({
+      context,
+      tools,
+      ...(active.target.runtimeId === "omp" ? { piRuntimeId: "omp" } : {}),
+    });
   }
 
   private async closeToolSession(active: ActiveRun): Promise<void> {
@@ -3189,6 +3193,7 @@ const RUNTIME_SWITCH_INSTRUCTIONS = "Continue this task after switching Agent ru
 function runtimeIdLabel(runtimeId: string): string {
   if (runtimeId === "codex") return "Codex";
   if (runtimeId === "pi") return "Pi";
+  if (runtimeId === "omp") return "Oh My Pi";
   if (runtimeId === "dsh") return "DeepSeek Harness";
   return "OpenCode";
 }

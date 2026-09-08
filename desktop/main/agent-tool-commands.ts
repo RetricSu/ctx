@@ -116,7 +116,7 @@ const USAGE_TOOL_MESSAGE_MAX = 80;
 const OWNER_TYPES: RosterOwner["type"][] = ["agent", "squad"];
 const PLACEMENTS: TaskPlacement[] = ["isolated", "primary"];
 const AGENT_ICONS = ["sparkles", "hammer", "search", "check"];
-const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
+const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "omp", "dsh"];
 const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   name: { type: "string", description: "Agent name, max 80 chars." },
   description: { type: "string", description: "Short description, max 600 chars." },
@@ -126,9 +126,9 @@ const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   color: { type: "string", description: "Six-digit hex color, for example #5b6ee1." },
   workspaceMode: { type: "string", enum: WORKSPACE_MODES, description: "read_write or read_only." },
   accessCeiling: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
-  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, or dsh. Omit to leave unset." },
+  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, omp, or dsh. Omit to leave unset." },
   profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
-  providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode and Pi models." },
+  providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
   modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
   reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
 };
@@ -531,16 +531,18 @@ function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | 
     && omittedRuntimeField(record.reasoningEffort)
   ) return null;
   if (typeof record.runtimeId !== "string" || !RUNTIME_IDS.includes(record.runtimeId as RuntimeId)) {
-    throw new Error("runtimeId must be opencode, codex, pi, or dsh");
+    throw new Error("runtimeId must be opencode, codex, pi, omp, or dsh");
   }
   const runtimeId = record.runtimeId as RuntimeId;
   const profileId = optionalNullableText(record.profileId, "profileId");
   const reasoningEffort = optionalNullableText(record.reasoningEffort, "reasoningEffort");
+  if (runtimeId === "omp" && profileId) throw new Error("Oh My Pi does not support custom profiles");
   if (omittedRuntimeField(record.modelId) && omittedRuntimeField(record.providerId)) {
     return { runtimeId, profileId, model: null, reasoningEffort };
   }
   if (typeof record.modelId !== "string" || !record.modelId.trim()) throw new Error("modelId required when setting a provider or model");
-  if ((runtimeId === "opencode" || runtimeId === "pi") && typeof record.providerId !== "string") {
+  if ((runtimeId === "opencode" || runtimeId === "pi" || runtimeId === "omp") && typeof record.providerId !== "string") {
+    if (runtimeId === "omp") throw new Error("Oh My Pi models require providerId");
     throw new Error("OpenCode and Pi models require providerId");
   }
   if (record.providerId !== undefined && record.providerId !== null && typeof record.providerId !== "string") {
@@ -685,9 +687,9 @@ export function createTaskTool(
         ownerId: { type: "string", description: "Owner Agent or Squad id. Omit to keep the current Agent." },
         placement: { type: "string", enum: PLACEMENTS, description: "isolated or primary. Defaults to isolated." },
         autostart: { type: "boolean", description: "Start the first run immediately. Default true; false keeps the task queued on the board." },
-        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, or dsh. Omit to use the owner's default. Squad owners cannot override." },
+        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Omit to use the owner's default. Squad owners cannot override." },
         profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
-        providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode and Pi models." },
+        providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
         modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
         reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
       },

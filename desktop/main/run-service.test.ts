@@ -186,7 +186,7 @@ function fakeSwitchFactory(
     inspectAll: async () => ({
       runtimes: [
         fakeRuntimeDescriptor("opencode", "OpenCode"),
-        fakeRuntimeDescriptor(nextRuntimeId, nextRuntimeId === "pi" ? "Pi" : nextRuntimeId === "dsh" ? "DeepSeek Harness" : nextRuntimeId),
+        fakeRuntimeDescriptor(nextRuntimeId, nextRuntimeId === "pi" ? "Pi" : nextRuntimeId === "omp" ? "Oh My Pi" : nextRuntimeId === "dsh" ? "DeepSeek Harness" : nextRuntimeId),
       ],
     }),
     createService: (target) => (target.runtimeId === nextRuntimeId ? next : previous) as unknown as AgentRuntimeService,

@@ -176,7 +176,7 @@ export interface RuntimeInspection {
   issue: string | null;
 }
 
-export type RuntimeId = "opencode" | "codex" | "pi" | "dsh";
+export type RuntimeId = "opencode" | "codex" | "pi" | "omp" | "dsh";
 
 export interface RuntimeProfileOption {
   id: string;

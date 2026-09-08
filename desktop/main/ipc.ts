@@ -1086,14 +1086,14 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
   }
   if (typeof value !== "object" || Array.isArray(value)) throw new Error("runtimeTarget must be an object.");
   const target = value as Record<string, unknown>;
-  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex" && target.runtimeId !== "pi" && target.runtimeId !== "dsh") {
-    throw new Error("runtimeTarget.runtimeId must be opencode, codex, pi, or dsh.");
+  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex" && target.runtimeId !== "pi" && target.runtimeId !== "omp" && target.runtimeId !== "dsh") {
+    throw new Error("runtimeTarget.runtimeId must be opencode, codex, pi, omp, or dsh.");
   }
   if (target.profileId !== null && target.profileId !== undefined && typeof target.profileId !== "string") {
     throw new Error("runtimeTarget.profileId must be a string or null.");
   }
-  if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "dsh") && target.profileId) {
-    const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "dsh" ? "DeepSeek Harness" : "OpenCode";
+  if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "omp" || target.runtimeId === "dsh") && target.profileId) {
+    const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "omp" ? "Oh My Pi" : target.runtimeId === "dsh" ? "DeepSeek Harness" : "OpenCode";
     throw new Error(`${label} does not support custom profiles.`);
   }
   let model: RuntimeTarget["model"] = null;
@@ -1104,8 +1104,9 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
     if (rawModel.providerId !== null && rawModel.providerId !== undefined && typeof rawModel.providerId !== "string") {
       throw new Error("runtimeTarget.model.providerId must be a string or null.");
     }
-    if ((target.runtimeId === "opencode" || target.runtimeId === "pi") && typeof rawModel.providerId !== "string") {
-      throw new Error(`${target.runtimeId === "pi" ? "Pi" : "OpenCode"} models require a provider id.`);
+    if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "omp") && typeof rawModel.providerId !== "string") {
+      const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "omp" ? "Oh My Pi" : "OpenCode";
+      throw new Error(`${label} models require a provider id.`);
     }
     model = { providerId: typeof rawModel.providerId === "string" ? rawModel.providerId : null, modelId: rawModel.modelId };
   }

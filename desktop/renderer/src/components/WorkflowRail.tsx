@@ -973,9 +973,11 @@ function runTargetLabel(run: AgentRun): string {
     ? "Codex"
     : run.runtimeTarget.runtimeId === "pi"
       ? "Pi"
-      : run.runtimeTarget.runtimeId === "dsh"
-        ? "DeepSeek Harness"
-        : "OpenCode";
+      : run.runtimeTarget.runtimeId === "omp"
+        ? "Oh My Pi"
+        : run.runtimeTarget.runtimeId === "dsh"
+          ? "DeepSeek Harness"
+          : "OpenCode";
   const model = run.runtimeTarget.model?.modelId;
   const reasoning = run.runtimeTarget.reasoningEffort ? `${run.runtimeTarget.reasoningEffort} reasoning` : null;
   return [runtime, model, reasoning].filter(Boolean).join(" · ");
