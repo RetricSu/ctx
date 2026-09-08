@@ -392,6 +392,29 @@ export function ReconnectNotice(props: { message: string; occurredAt: string; ru
   );
 }
 
+/** Compact idle notice for never-started tasks: status dot + copy + compact Start CTA. */
+export function TaskStartNotice(props: {
+  runtimeName: string;
+  busy?: boolean;
+  disabled?: boolean;
+  onStartTask?(): void;
+}): ReactElement {
+  return (
+    <div className="task-start-notice" role="status" aria-label="Not started yet">
+      <span className="status-dot is-idle" aria-hidden="true" />
+      <span className="task-start-notice-label">Not started yet</span>
+      <button
+        className="button-primary"
+        type="button"
+        onClick={props.onStartTask}
+        disabled={props.disabled}
+      >
+        {props.busy ? "Starting…" : `Start ${props.runtimeName}`}
+      </button>
+    </div>
+  );
+}
+
 export interface HandoffProgressState {
   taskId: string;
   phase: HandoffProgressPhase;
