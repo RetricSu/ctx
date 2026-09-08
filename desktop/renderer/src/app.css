@@ -196,19 +196,15 @@ select:disabled {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
   min-width: 0;
-  color: var(--text-primary);
-  font-size: var(--text-xl);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.08em;
 }
 
 .brand-logo {
   display: block;
-  width: 28px;
-  height: 28px;
-  object-fit: contain;
+  width: 96px;
+  height: 32px;
+  object-fit: cover;
+  object-position: center;
 }
 
 .sidebar-brand-actions {

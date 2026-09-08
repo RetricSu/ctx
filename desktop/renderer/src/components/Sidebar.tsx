@@ -14,6 +14,7 @@ import {
   type UsageSnapshot,
 } from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
+import ctxHorizontalLogoUrl from "../assets/ctx-horizontal-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { isAcceptanceCheckIssue } from "../delivery-check.js";
 import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
@@ -191,8 +192,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
 
         <div className="sidebar-brand-row">
           <div className="brand">
-            <img className="brand-logo" src={ctxLogoUrl} alt="" aria-hidden="true" />
-            <span>CTX</span>
+            <img className="brand-logo" src={ctxHorizontalLogoUrl} alt="Ctx" />
           </div>
           <div className="sidebar-brand-actions">
             <button className="icon-button" type="button" onClick={props.onOpenCommands} aria-label="Search actions">
