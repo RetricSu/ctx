@@ -743,10 +743,16 @@ test("new-task composer offers Start now / Todo without a new task status", () =
 
 test("queued tasks get a human Start even without kickoff candidates", () => {
   // The never-started Start card is reserved for ready_to_run; needs_attention with history must not get it.
-  assert.match(appSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0 && !showAgentWorkingHint/);
+  assert.match(appSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0 && !showAgentWorkingHint \?\s*\(\s*<TaskStartNotice/);
   assert.doesNotMatch(appSource, /\) : props\.canStartTask && props\.memoryStage/);
-  assert.match(appSource, /No agent is running on this task yet\. Start it when you're ready\./);
-  assert.match(appSource, /`Start \$\{runtimeName\}`/);
+  assert.doesNotMatch(appSource, /No agent is running on this task yet\. Start it when you're ready\./);
+  assert.match(conversationSource, /export function TaskStartNotice/);
+  assert.match(conversationSource, /status-dot is-idle/);
+  assert.match(conversationSource, /Not started yet/);
+  assert.match(conversationSource, /props\.busy \? "Starting…" : `Start \$\{props\.runtimeName\}`/);
+  assert.match(appStyles, /\.task-start-notice/);
+  assert.match(appStyles, /\.task-start-notice \.button-primary/);
+  assert.match(fixturesSource, /id: "idle-start"/);
   // Todo image attachments park in main so they survive a reload and reach the first Start.
   assert.match(appSource, /api\.setTaskPendingInitialAttachments/);
   assert.match(appSource, /park the images in main so they survive a reload/);

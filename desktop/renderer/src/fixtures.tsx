@@ -39,7 +39,7 @@ import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
 import type { ComposerAvailability, ComposerModelState } from "./composer-availability.js";
-import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
+import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, TaskStartNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { FilePreview } from "./components/FilePreview.js";
@@ -2360,6 +2360,20 @@ const catalog: FixtureSection[] = [
     component: "TaskThread",
     files: ["App.tsx", "Conversation.tsx"],
     fixtures: [
+      {
+        id: "idle-start",
+        title: "Idle task start notice",
+        note: "never-started task: user bubble followed by a quiet status dot + Not started yet + compact Start button",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Idle task start notice">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice runtimeName="Claude" onStartTask={noop} />
+          </section>
+        ),
+      },
       {
         id: "delivered-check",
         title: "Delivered check",
