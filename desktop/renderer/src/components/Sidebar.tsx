@@ -371,7 +371,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
               </span>
               <ChevronDown size={16} />
             </summary>
-            <div className="agent-dock-panel">
+            <div className={"menu-panel agent-dock-panel" + (agentDockPane === "usage" ? " is-usage" : "")}>
               {agentDockPane === "usage" ? (
                 <UsagePanel
                   snapshot={props.usage}
@@ -411,7 +411,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 <div className="agent-dock-team">
                   <div className="agent-dock-tools">
                     <button
-                      className="agent-dock-tool"
+                      className="menu-item agent-dock-tool"
                       type="button"
                       aria-label="Manage Agents"
                       onClick={() => { closeAgentDock(); props.onManageAgents(); }}
@@ -420,7 +420,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
                     <button
-                      className="agent-dock-tool"
+                      className="menu-item agent-dock-tool"
                       type="button"
                       aria-label="View agent usage"
                       onClick={() => {
@@ -432,7 +432,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
                     <button
-                      className="agent-dock-tool"
+                      className="menu-item agent-dock-tool"
                       type="button"
                       aria-label="Open settings"
                       onClick={() => setAgentDockPane("settings")}
@@ -472,7 +472,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           </span>
                         )}
                       </span>
-                      <span className="sr-only">Runtimes</span>
+                      <span className="agent-dock-runtime-label">Runtimes</span>
                     </button>
                     <span className="agent-dock-version" aria-label={`App version ${props.appVersion ?? "unavailable"}`}>
                       v{props.appVersion ?? "…"}

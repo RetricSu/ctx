@@ -149,7 +149,7 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.doesNotMatch(sidebarSource, /agent-dock-avatar|agent-default-action|agentGlyph/);
   assert.doesNotMatch(sidebarSource, /agent-default-select|Default agent or squad/);
   assert.match(sidebarSource, /className="agent-dock-tools"/);
-  assert.match(sidebarSource, /className="agent-dock-tool"/);
+  assert.match(sidebarSource, /className="menu-item agent-dock-tool"/);
   assert.doesNotMatch(sidebarSource, /<Gauge|<Cog|providers live|No providers connected/);
   assert.doesNotMatch(appStyles, /\.agent-default-select/);
   assert.match(sidebarSource, /aria-label="Manage Agents"/);
@@ -196,7 +196,7 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.match(appStyles, /\.usage-profile-strip \{/);
   assert.doesNotMatch(appStyles, /\.usage-profiles \{/);
   assert.doesNotMatch(appStyles, /\.usage-profile-message \{/);
-  assert.match(appStyles, /\.usage-provider-list \{[^}]*max-height: none;[^}]*overflow: visible;/);
+  assert.match(appStyles, /\.usage-provider-list \{[^}]*min-height: 0;[^}]*overflow-y: auto;/);
   assert.doesNotMatch(appStyles, /\.usage-provider-mark/);
 });
 
