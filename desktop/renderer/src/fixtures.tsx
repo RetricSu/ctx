@@ -526,6 +526,24 @@ const impactReview = makeReview(noCheck, {
   ],
 });
 
+const combinedReview = makeReview(pendingCheck, {
+  changedFiles: changedFiles.slice(0, 2),
+  canAccept: false,
+  acceptBlockers: ["A blocking Context claim needs your verification."],
+  impacts: [
+    {
+      claimId: "claim-deterministic-core",
+      policy: "blocking",
+      claim: "The ctx core must not call an LLM.",
+      why: "Context validity must be reproducible in CI and trusted by both humans and agents.",
+      causes: [
+        { reason: "Evidence file changed in this delivery", anchor: "src/core.ts", via: null },
+        { reason: "Evidence file changed in this delivery", anchor: "package.json", via: null },
+      ],
+    },
+  ],
+});
+
 const noop = () => undefined;
 const noopAsync = async () => true;
 
@@ -1912,6 +1930,7 @@ const catalog: FixtureSection[] = [
         ),
       },
       { id: "context-impacts", title: "Context impacts", note: "blocking claim", render: () => <DeliveryPanel status="delivery_review" review={impactReview} /> },
+      { id: "context-and-check", title: "Context + check", note: "blocking Context + configured check", render: () => <DeliveryPanel status="delivery_review" review={combinedReview} /> },
       { id: "accepted", title: "Accepted", note: "task complete", render: () => <DeliveryPanel status="accepted" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
       {
         id: "failed-attempts",
