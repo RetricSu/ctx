@@ -118,7 +118,7 @@ test("saved projects and tasks drive the sidebar instead of a single transient p
 
 test("New task uses the default inbox instead of the selected project", () => {
   assert.match(appSource, /const startInboxTask = useCallback/);
-  assert.match(appSource, /onNewTask=\{startInboxTask\}/);
+  assert.doesNotMatch(sidebarSource, /onNewTask/);
   assert.match(appSource, /Start in Inbox/);
   assert.match(appSource, /What should we do\?/);
   assert.match(appSource, /isInboxProject\(props\.project\)/);
