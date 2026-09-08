@@ -7766,53 +7766,9 @@ button.composer-diff {
   letter-spacing: 0.01em;
 }
 
-.desk-card-state {
-  display: inline-flex;
-  min-width: 0;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-  color: var(--text-faint);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.desk-card-state-dot {
-  width: 6px;
-  height: 6px;
-  flex: 0 0 auto;
-  border-radius: 2px;
-  background: var(--text-faint);
-}
-
-.desk-card-state.is-live {
-  color: var(--accent-text);
-}
-
-.desk-card-state.is-live .desk-card-state-dot {
-  background: var(--accent);
-}
-
-.desk-card-state.is-warning {
-  color: var(--warning);
-}
-
-.desk-card-state.is-warning .desk-card-state-dot {
-  background: var(--warning);
-}
-
-.desk-card-state-label {
-  flex: 0 0 auto;
-}
-
-.desk-card-state-detail {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* The run state now lives on the session selector: its leading dot carries
+   the tone and the summary phrase already carries the status word and last
+   activity, so there is no separate state copy row. */
 
 .desk-card-actions {
   display: inline-flex;
@@ -7868,14 +7824,16 @@ button.composer-diff {
   color: var(--text-primary);
 }
 
-/* One-line conversation selector above the thread. The menu keeps the same
-   compact rows as the old ledger, but history no longer takes panel height
-   until the user opens it. */
+/* One-line conversation selector fused into the head row. It owns the run
+   state (dot + status word + last activity) and the history menu, so the head
+   needs no separate state copy. The menu keeps the same compact rows as the
+   old ledger, but history no longer takes panel height until it is opened. */
 .desk-session-picker {
   position: relative;
   z-index: 3;
   min-width: 0;
-  margin: 0 10px 6px;
+  flex: 1 1 auto;
+  margin: 0;
 }
 
 .desk-session-picker > summary {
