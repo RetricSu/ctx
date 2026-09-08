@@ -1513,7 +1513,11 @@ test("the open desk picks conversations from one compact selector and renders on
   // the thread ends with a quiet divider instead of a second card.
   assert.match(deskConversationSource, /desk-run-state-divider/);
   assert.doesNotMatch(deskConversationSource, /className=\{`desk-run-state/);
-  assert.match(deskComposerSource, /desk-card-state-detail/);
+  assert.doesNotMatch(deskComposerSource, /desk-card-state-detail/);
+  // The conversation state moved onto the session selector in the head row:
+  // the generic "Waiting for your next message" copy is replaced by the real
+  // first-message preview, status word, and last activity (see DeskSessions).
+  assert.match(deskComposerSource, /<div className="desk-card-head">[\s\S]*<DeskSessions/);
   assert.match(deskConversationSource, /className="floor-desk-scroll"/);
   assert.match(deskConversationSource, /<div className="floor-desk-scroll" ref=\{props\.threadRef\}>/);
   assert.match(deskConversationSource, /Stopped/);
@@ -1526,7 +1530,10 @@ test("the open desk picks conversations from one compact selector and renders on
   assert.doesNotMatch(deskConversationSource, /Start a new one to ask something fresh/);
   assert.match(appStyles, /\.desk-empty-state \{/);
   assert.match(appStyles, /\.desk-run-state-divider \{/);
-  assert.match(appStyles, /\.desk-card-state-detail \{/);
+  assert.doesNotMatch(appStyles, /\.desk-card-state-detail \{/);
+  // The selector is the head's flexible middle element and carries the state dot.
+  assert.match(appStyles, /\.desk-session-picker \{[^}]*flex: 1 1 auto;/);
+  assert.match(deskSessionsSource, /status-dot/);
   assert.match(appStyles, /\.desk-loading-line \{/);
   assert.doesNotMatch(deskConversationSource, /expandedSessions/);
   assert.doesNotMatch(deskConversationSource, /formatDeskSessionMeta/);

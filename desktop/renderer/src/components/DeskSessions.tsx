@@ -28,12 +28,22 @@ export function DeskSessions(props: DeskSessionsProps): ReactElement {
   const nowMs = Date.now();
   const selected = sessions.find((session) => session.key === props.selectedKey) ?? null;
   const selectedLabel = selected?.firstUserMessage ?? (props.selectedKey === DESK_LOCAL_SESSION_KEY ? "New conversation" : "Select a conversation");
+  // The state dot mirrors the collapsed strip: live/working is accent, failed or
+  // stopped is warning, everything else (idle, completed) is quiet muted.
+  const selectedDotClass = selected
+    ? selected.status && isAgentRunInProgress(selected.status)
+      ? "is-live"
+      : selected.failed
+        ? "is-attention"
+        : "is-idle"
+    : null;
 
   if (sessions.length === 0) return <></>;
 
   return (
     <details className="desk-session-picker" ref={menuRef}>
       <summary aria-label="Manager conversation history" title={selected?.firstUserMessage ?? selectedLabel}>
+        {selectedDotClass ? <span className={`status-dot ${selectedDotClass}`} aria-hidden="true" /> : null}
         <span className="desk-session-picker-label">{selectedLabel}</span>
         {selected ? (
           <>
