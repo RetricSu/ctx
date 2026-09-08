@@ -802,12 +802,12 @@ button.project-row {
 
 .agent-dock > summary {
   display: grid;
-  min-height: 44px;
+  min-height: var(--row-height);
   grid-template-columns: minmax(0, 1fr) 16px;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   border-radius: var(--radius-row);
-  padding: 4px 7px;
+  padding: var(--space-2) var(--space-3);
   cursor: pointer;
   list-style: none;
 }
@@ -819,11 +819,11 @@ button.project-row {
 .agent-dock > summary .agent-avatar-img,
 .agent-dock > summary .agent-avatar-tile {
   display: grid;
-  width: 32px;
-  height: 32px;
+  width: var(--control-md);
+  height: var(--control-md);
   flex: 0 0 auto;
   place-items: center;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   font-style: normal;
 }
 
@@ -841,34 +841,34 @@ button.project-row {
   bottom: calc(100% + 8px);
   left: 0;
   display: grid;
-  max-height: calc(100vh - 132px);
-  gap: var(--space-3);
+  max-height: calc(100vh - 120px);
+  gap: var(--space-2);
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-panel);
-  padding: var(--space-4);
-  background: var(--surface-sidebar);
+  padding: var(--space-3);
+  background: var(--surface-popover);
   box-shadow: var(--shadow-popover);
 }
 
 .agent-dock-team,
 .agent-settings-pane {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
 .agent-dock-tools {
   display: grid;
-  gap: 0;
+  gap: var(--space-1);
   border-top: 1px solid var(--border-subtle);
-  padding-top: var(--space-2);
+  padding-top: var(--space-1);
 }
 
 .agent-dock-tool {
   display: grid;
   width: 100%;
-  min-height: var(--control-lg);
+  min-height: var(--control-md);
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-4);
@@ -884,6 +884,10 @@ button.project-row {
   background: var(--surface-hover);
 }
 
+.agent-dock-tool:active {
+  background: var(--surface-selected);
+}
+
 .agent-dock-tool > .lucide:last-child {
   color: var(--text-faint);
 }
@@ -894,7 +898,8 @@ button.project-row {
 }
 
 .agent-dock-tool-copy strong {
-  font-size: var(--text-sm);
+  color: var(--text-primary);
+  font-size: var(--text-md);
   font-weight: var(--weight-medium);
 }
 
@@ -971,13 +976,13 @@ button.project-row {
   align-items: center;
   gap: var(--space-3);
   border-top: 1px solid var(--border-subtle);
-  padding-top: var(--space-3);
+  padding-top: var(--space-2);
 }
 
 .agent-dock-runtime {
   display: flex;
   min-width: 0;
-  min-height: var(--control-md);
+  min-height: var(--control-sm);
   flex: 1;
   align-items: center;
   border: 0;
@@ -989,6 +994,10 @@ button.project-row {
 
 .agent-dock-runtime:hover {
   background: var(--surface-hover);
+}
+
+.agent-dock-runtime:active {
+  background: var(--surface-selected);
 }
 
 .agent-dock-runtime .runtime-status-list {
