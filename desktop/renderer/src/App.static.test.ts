@@ -158,10 +158,11 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.match(sidebarSource, /aria-label="Manage Agents"/);
   assert.match(sidebarSource, /<span>Agents<\/span>/);
   assert.match(sidebarSource, /closeAgentDock\(\); props\.onManageAgents\(\)/);
-  assert.match(sidebarSource, /className="runtime-status-list"/);
-  assert.match(sidebarSource, /className="runtime-status-dot"/);
-  assert.match(sidebarSource, /title={`\$\{runtime\.label}: \$\{/);
-  assert.match(sidebarSource, /readyRuntimeCount === runtimes\.length/);
+  assert.doesNotMatch(sidebarSource, /className="runtime-status-list"/);
+  assert.doesNotMatch(sidebarSource, /className="runtime-status-dot"/);
+  assert.doesNotMatch(sidebarSource, /className="agent-dock-runtime"/);
+  assert.doesNotMatch(sidebarSource, /readyRuntimeCount/);
+  assert.doesNotMatch(appStyles, /\.agent-dock-footer|\.agent-dock-runtime|\.agent-dock-version/);
   assert.doesNotMatch(sidebarSource, /availableRuntimes\.map/);
   assert.doesNotMatch(sidebarSource, /join\(" \+ "\)/);
   assert.doesNotMatch(sidebarSource, /<Star/);
@@ -202,12 +203,11 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.doesNotMatch(appStyles, /\.usage-provider-mark/);
 });
 
-test("Agent Dock keeps runtime status compact and Settings limited to About/version", () => {
-  assert.match(sidebarSource, /className="agent-dock-runtime"/);
+test("Agent Dock keeps Settings limited to About/version and omits bottom runtime footer", () => {
+  assert.doesNotMatch(sidebarSource, /className="agent-dock-runtime"/);
   assert.match(sidebarSource, /aria-label="Open settings"/);
   assert.match(sidebarSource, /agentDockPane === "settings"/);
   assert.match(sidebarSource, /Version \{props\.appVersion \?\? "…"\}/);
-  assert.match(sidebarSource, /title=\{`\$\{runtime\.label\}: \$\{status\}`\}/);
   assert.doesNotMatch(sidebarSource, /className="runtime-status-line"/);
   assert.match(appSource, /api\.getAppVersion\(\)/);
   assert.match(fixturesSource, /id: "settings"/);

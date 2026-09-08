@@ -121,15 +121,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
   useDismissibleDetails(agentDockRef, remindersRef, projectMenuRef);
   const closeAgentDock = () => agentDockRef.current?.removeAttribute("open");
   const closeReminders = () => remindersRef.current?.removeAttribute("open");
-  const runtimes = props.runtime.inspection?.runtimes ?? [];
-  const readyRuntimeCount = runtimes.filter((runtime) => runtime.compatible).length;
-  const runtimeSummary = props.runtime.status === "checking"
-    ? "Checking status"
-    : runtimes.length === 0
-      ? "No runtimes found"
-      : readyRuntimeCount === runtimes.length
-        ? `${readyRuntimeCount} ready`
-        : `${readyRuntimeCount} of ${runtimes.length} ready`;
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
   const activeSquads = (props.squads ?? []).filter((squad) => squad.status === "active");
   const defaultOwner = props.defaultOwner ?? (props.defaultAgentId ? { type: "agent" as const, id: props.defaultAgentId } : null);
@@ -416,43 +407,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       <span>Settings</span>
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
-                  </div>
-                  <div className="agent-dock-footer">
-                    <button
-                      className="agent-dock-runtime"
-                      type="button"
-                      onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}
-                      aria-label={`Check runtimes, ${runtimeSummary}`}
-                    >
-                      <span className="agent-dock-runtime-label">Runtimes</span>
-                      <span className="runtime-status-list">
-                        {runtimes.length > 0 ? runtimes.map((runtime) => {
-                          const status = props.runtime.status === "checking"
-                            ? "Checking"
-                            : runtime.compatible
-                              ? "Ready"
-                              : runtime.issue ?? "Unavailable";
-                          return (
-                            <span
-                              className="runtime-status-dot"
-                              key={runtime.id}
-                              role="img"
-                              aria-label={`${runtime.label}: ${status}`}
-                              title={`${runtime.label}: ${status}`}
-                            >
-                              <span className={`runtime-dot ${props.runtime.status === "checking" ? "checking" : runtime.compatible ? "ready" : "blocked"}`} />
-                            </span>
-                          );
-                        }) : (
-                          <span className="runtime-status-dot" role="img" aria-label={runtimeSummary} title={runtimeSummary}>
-                            <span className={`runtime-dot ${props.runtime.status === "checking" ? "checking" : "blocked"}`} />
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                    <span className="agent-dock-version" aria-label={`App version ${props.appVersion ?? "unavailable"}`}>
-                      v{props.appVersion ?? "…"}
-                    </span>
                   </div>
                 </div>
               )}
