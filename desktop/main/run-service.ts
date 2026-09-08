@@ -17,15 +17,17 @@ import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, startTaskTool, updateAgentTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type StartTaskToolInput, type UpdateAgentToolInput } from "./agent-tool-commands.js";
+import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, startTaskTool, updateAgentTool, updateTaskOwnerTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type StartTaskToolInput, type UpdateAgentToolInput, type UpdateTaskOwnerToolInput } from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
+  canChangeTaskOwner,
   hasLiveMainSession,
   isDeskTaskId,
   MANAGER_AGENT_ID,
   MAX_IMAGE_ATTACHMENT_BYTES,
   deskTaskId,
   repoIdFromDeskTaskId,
+  taskRosterOwner,
 } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -2668,6 +2670,7 @@ ${message}`;
       inspectUsageTool((input, ctx) => this.executeInspectUsage(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
+      updateTaskOwnerTool((input, ctx) => this.executeUpdateTaskOwner(ctx, input)),
       startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
     ], context);
     if (tools.length === 0) return;
@@ -2841,6 +2844,41 @@ ${message}`;
       message: `Created and started task ${created.title}.`,
     });
     return `Created task ${created.title} (${created.id}) and started its first run. It does not change this task.${ownerNote}`;
+  }
+
+  private async executeUpdateTaskOwner(context: ToolContext, input: UpdateTaskOwnerToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+    if (!canChangeTaskOwner(task.status)) {
+      throw new Error(`Task owner cannot be changed while the task is ${task.status}.`);
+    }
+    let owner = input.owner;
+    let ownerNote = "";
+    if (isDeskTaskId(active.taskId)) {
+      if (owner.type === "agent" && owner.id === MANAGER_AGENT_ID) {
+        const preferences = await this.agentService.getPreferences();
+        owner = preferences.defaultOwner;
+        ownerNote = ` Manager cannot own construction work; assigned to the project default owner ${owner.type}:${owner.id} instead.`;
+      }
+    }
+    const updated = await this.projectService.setTaskOwner(task.id, owner);
+    const updatedOwner = taskRosterOwner(updated);
+    this.emit({
+      taskId: updated.id,
+      kind: "status",
+      status: updated.status,
+      message: `Updated owner of task ${updated.title} to ${updatedOwner.type}:${updatedOwner.id}.`,
+    });
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Updated owner of task ${updated.title} to ${updatedOwner.type}:${updatedOwner.id}.`,
+    });
+    return `Updated owner of task ${updated.title} (${updated.id}) to ${updatedOwner.type}:${updatedOwner.id}. It does not change this task.${ownerNote}`;
   }
 
   private async executeStartTask(context: ToolContext, input: StartTaskToolInput): Promise<string> {

@@ -60,6 +60,9 @@ export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
 export const CREATE_TASK_NAME = "create_task";
 export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; starts the first run unless autostart is false, in which case it stays queued. Does not change this task.";
 
+export const UPDATE_TASK_OWNER_NAME = "update_task_owner";
+export const UPDATE_TASK_OWNER_DESCRIPTION = "Update the owner of a queued ctx task in this project. Use it before start_task to reassign a ready_to_run Todo to a different Agent or Squad. taskId and ownerId are required. Does not change this task.";
+
 export const START_TASK_NAME = "start_task";
 export const START_TASK_DESCRIPTION = "Start a queued ctx task in this project from the board. Use it for tasks created with autostart false, or any ready_to_run task that never started. taskId comes from list_tasks or inspect_floor. Does not change this task.";
 
@@ -103,6 +106,11 @@ export interface CreateTaskToolInput {
   runtimeTarget: RuntimeTarget | null;
   /** True starts the first run immediately; false leaves the task queued on the board. */
   autostart: boolean;
+}
+
+export interface UpdateTaskOwnerToolInput {
+  taskId: string;
+  owner: RosterOwner;
 }
 
 export interface StartTaskToolInput {
@@ -173,6 +181,8 @@ export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status"
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
  * - CreateTask — same fields as human New Task; current repo; create only
+ * - UpdateTaskOwner — update owner of a queued task before starting it
+ * - StartTask — start a queued task in this project from the board
  */
 export function renameTaskTool(
   execute: (title: string, context: ToolContext) => Promise<string>,
@@ -733,6 +743,58 @@ export function parseCreateTaskInput(input: unknown): CreateTaskToolInput {
     placement,
     runtimeTarget,
     autostart: parseOptionalAutostart(record.autostart),
+  };
+}
+
+export function updateTaskOwnerTool(
+  execute: (input: UpdateTaskOwnerToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: UPDATE_TASK_OWNER_NAME,
+    description: UPDATE_TASK_OWNER_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks. Must be in this project and queued (ready_to_run)." },
+        ownerType: { type: "string", enum: OWNER_TYPES, description: "agent or squad. Defaults to agent." },
+        ownerId: { type: "string", description: "Owner Agent or Squad id." },
+      },
+      required: ["taskId", "ownerId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseUpdateTaskOwnerInput,
+    execute: (input, context) => execute(input as UpdateTaskOwnerToolInput, context),
+    pi: {
+      label: "Update task owner",
+      promptSnippet: "Update the owner of a queued task in this project",
+      promptGuidelines: [
+        "Use update_task_owner to reassign a queued task (ready_to_run) in this project before starting it. taskId and ownerId are required. ownerType is agent or squad (defaults to agent). It does not change the current task.",
+      ],
+    },
+  };
+}
+
+export function parseUpdateTaskOwnerInput(input: unknown): UpdateTaskOwnerToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string") throw new Error("taskId required");
+  const taskId = record.taskId.trim();
+  if (!taskId) throw new Error("taskId required");
+
+  const ownerType = optionalEnum(record.ownerType, OWNER_TYPES, "ownerType") ?? "agent";
+  if (typeof record.ownerId !== "string") throw new Error("ownerId required");
+  const ownerId = record.ownerId.trim();
+  if (!ownerId) throw new Error("ownerId required");
+
+  return {
+    taskId,
+    owner: { type: ownerType, id: ownerId },
   };
 }
 
