@@ -1016,7 +1016,7 @@ function assertStartSideChatInput(value: unknown): StartSideChatInput {
   const input = assertObject(value, "Side chat input", ["taskId", "agentId", "message", "runtimeOverride"]);
   assertString(input.taskId, "taskId");
   assertString(input.agentId, "agentId");
-  if (typeof input.message !== "string" || input.message.trim() === "" || input.message.length > 4_000) {
+  if (typeof input.message !== "string" || input.message.length > 4_000) {
     throw new Error("message must be text no longer than 4,000 characters.");
   }
   return {
@@ -1030,7 +1030,7 @@ function assertStartSideChatInput(value: unknown): StartSideChatInput {
 function assertResumeSideChatInput(value: unknown): ResumeSideChatInput {
   const input = assertObject(value, "Side chat resume input", ["runId", "message"]);
   assertString(input.runId, "runId");
-  if (typeof input.message !== "string" || input.message.trim() === "" || input.message.length > 4_000) {
+  if (typeof input.message !== "string" || input.message.length > 4_000) {
     throw new Error("message must be text no longer than 4,000 characters.");
   }
   return { runId: input.runId, message: input.message.trim() };
