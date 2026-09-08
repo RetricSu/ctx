@@ -5,10 +5,8 @@ import type { UsageProfileSnapshot, UsageProviderId, UsageProviderSnapshot, Usag
 interface UsagePanelProps {
   snapshot: UsageSnapshot | null;
   loading: boolean;
-  experimentalEnabled: boolean;
   onRefresh(): void;
   onBack(): void;
-  onToggleExperimental(): void;
   onConnect?(providerId: UsageProviderId, secret: string): void;
 }
 
@@ -76,22 +74,6 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
           </button>
         </div>
       )}
-
-      <div className="usage-panel-footer">
-        <div className="usage-experimental-toggle">
-          <strong>Experimental sources</strong>
-          <button
-            className={"button-quiet" + (props.experimentalEnabled ? " is-enabled" : "")}
-            type="button"
-            aria-pressed={props.experimentalEnabled}
-            aria-label="Experimental sources"
-            onClick={props.onToggleExperimental}
-          >
-            {props.experimentalEnabled ? "On" : "Off"}
-          </button>
-        </div>
-        {props.snapshot ? <small>Checked {formatCheckedAt(props.snapshot.fetchedAt)}</small> : null}
-      </div>
     </section>
   );
 }
@@ -104,7 +86,7 @@ function UsageProviderRow(props: {
   const found = hasUsageData(provider);
   const canConnect = Boolean(props.onConnect) && isConfigurableUsageProvider(provider.id)
     && (provider.status === "no-credentials" || provider.status === "auth-expired");
-  const meta = [provider.plan, provider.experimental ? "experimental" : null].filter(Boolean).join(" · ");
+  const meta = provider.plan;
 
   return (
     <article className={"usage-provider" + (found ? "" : " is-missing")} data-provider={provider.id}>
@@ -269,12 +251,6 @@ function formatResetAt(value: number | null): string {
   const hours = Math.round(difference / 3_600_000);
   if (hours < 24) return "in " + Math.max(1, hours) + "h";
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-function formatCheckedAt(value: string): string {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return "unknown";
-  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 function formatBalance(amount: number, currency: string): string {

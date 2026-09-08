@@ -175,10 +175,10 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.match(appSource, /api\.setUsageCredential\(\{ providerId, secret \}\)/);
   assert.match(usagePanelSource, /Grok token/);
   assert.match(usagePanelSource, /OpenCode Go API key/);
-  assert.match(appSource, /experimentalUsageEnabled/);
+  assert.match(appSource, /api\.inspectUsage\(\{ includeExperimental: true \}\)/);
+  assert.doesNotMatch(appSource, /experimentalUsageEnabled|loadExperimentalUsagePreference/);
   assert.match(appSource, /usage=\{usageSnapshot\}/);
-  assert.match(usagePanelSource, /Experimental sources/);
-  assert.match(usagePanelSource, /aria-pressed=\{props\.experimentalEnabled\}/);
+  assert.doesNotMatch(usagePanelSource, /Experimental sources|Checked |usage-panel-footer/);
   assert.match(usagePanelSource, /partitionUsageProviders/);
   assert.match(usagePanelSource, /schema-changed/);
   assert.match(usagePanelSource, /Codex profiles/);
@@ -190,7 +190,7 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.doesNotMatch(usagePanelSource, /usage-provider-mark/);
   assert.doesNotMatch(usagePanelSource, /Read-only compatibility source/);
   assert.match(appStyles, /\.usage-provider \{/);
-  assert.match(appStyles, /\.usage-experimental-toggle \{/);
+  assert.doesNotMatch(appStyles, /\.usage-experimental-toggle|\.usage-panel-footer/);
   assert.match(appStyles, /\.usage-progress \{/);
   assert.match(appStyles, /\.usage-profile-strip \{/);
   assert.doesNotMatch(appStyles, /\.usage-profiles \{/);

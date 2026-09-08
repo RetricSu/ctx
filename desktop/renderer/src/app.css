@@ -999,9 +999,9 @@ button.project-row {
   display: grid;
   min-width: 0;
   min-height: 0;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   max-height: calc(100dvh - 160px);
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
 .usage-panel-header {
@@ -1027,54 +1027,16 @@ button.project-row {
   animation: spin 1s linear infinite;
 }
 
-.usage-experimental-toggle {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.usage-experimental-toggle strong {
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-}
-
-.usage-experimental-toggle button {
-  flex: 0 0 auto;
-  min-width: 36px;
-  min-height: var(--control-xs);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  padding: 2px 8px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-}
-
-.usage-experimental-toggle button:hover {
-  border-color: var(--text-muted);
-  color: var(--text-primary);
-}
-
-.usage-experimental-toggle button.is-enabled {
-  border-color: var(--text-primary);
-  background: var(--text-primary);
-  color: var(--text-inverse);
-}
-
 .usage-provider-list {
   display: grid;
   min-width: 0;
   min-height: 0;
-  gap: var(--space-6);
+  gap: var(--space-4);
+  align-content: start;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-2);
 }
 
 .usage-missing-rule {
@@ -1085,7 +1047,7 @@ button.project-row {
 .usage-provider {
   display: grid;
   min-width: 0;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
 .usage-provider-header {
@@ -1097,7 +1059,9 @@ button.project-row {
 }
 
 .usage-provider-copy {
-  display: grid;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -1135,7 +1099,7 @@ button.project-row {
 
 .usage-window {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .usage-window-meta {
@@ -1334,19 +1298,6 @@ button.project-row {
 @keyframes usage-pulse {
   0%, 100% { opacity: .55; }
   50% { opacity: 1; }
-}
-
-.usage-panel-footer {
-  display: grid;
-  gap: var(--space-3);
-  border-top: 1px solid var(--border-subtle);
-  padding: 8px 2px 0;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-}
-
-.usage-panel-footer small {
-  font-size: var(--text-xs);
 }
 
 .usage-window-reset {

@@ -51,10 +51,8 @@ interface SidebarProps {
   onManageAgents(): void;
   usage: UsageSnapshot | null;
   usageLoading: boolean;
-  experimentalUsageEnabled: boolean;
   onOpenUsage(): void;
   onRefreshUsage(): void;
-  onToggleExperimentalUsage(): void;
   onConnectUsage(providerId: UsageProviderId, secret: string): void;
 }
 
@@ -376,10 +374,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 <UsagePanel
                   snapshot={props.usage}
                   loading={props.usageLoading}
-                  experimentalEnabled={props.experimentalUsageEnabled}
                   onRefresh={props.onRefreshUsage}
                   onBack={() => setAgentDockPane("team")}
-                  onToggleExperimental={props.onToggleExperimentalUsage}
                   onConnect={props.onConnectUsage}
                 />
               ) : agentDockPane === "settings" ? (

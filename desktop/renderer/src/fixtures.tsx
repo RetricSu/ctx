@@ -1118,7 +1118,6 @@ function AgentDockFixture(props: {
   openDock?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
-  const [experimentalUsageEnabled, setExperimentalUsageEnabled] = useState(false);
   useEffect(() => {
     if (props.openDock !== false) {
       hostRef.current?.querySelector("details.agent-dock")?.setAttribute("open", "");
@@ -1161,10 +1160,8 @@ function AgentDockFixture(props: {
         onManageAgents={noop}
         usage={props.usage === undefined ? null : props.usage}
         usageLoading={props.usageLoading ?? false}
-        experimentalUsageEnabled={experimentalUsageEnabled}
         onOpenUsage={noop}
         onRefreshUsage={noop}
-        onToggleExperimentalUsage={() => setExperimentalUsageEnabled((enabled) => !enabled)}
         onConnectUsage={noop}
       />
     </div>
