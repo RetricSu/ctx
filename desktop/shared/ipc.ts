@@ -78,6 +78,7 @@ export const DESKTOP_IPC = {
   inspectTrayPreview: "ctx-desktop:tray:inspect-preview",
   openTaskFromTray: "ctx-desktop:tray:open-task",
   trayTaskOpened: "ctx-desktop:tray:task-opened",
+  markRemindersSeen: "ctx-desktop:reminders:mark-seen",
   chooseProject: "ctx-desktop:project:choose",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
@@ -382,6 +383,7 @@ export interface DesktopApi {
   inspectTrayPreview(selectedTaskId?: string | null): Promise<TrayPreview>;
   openTaskFromTray(taskId?: string | null): Promise<void>;
   onTrayTaskOpened(listener: (taskId: string) => void): () => void;
+  markRemindersSeen(taskIds?: string[] | null): Promise<void>;
   chooseProject(): Promise<ProjectSelectionResult>;
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;

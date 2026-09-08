@@ -57,6 +57,13 @@ test("a menu-bar tray is created at ready from the tray icon, with Show Ctx and 
   assert.match(mainSource, /label: "Quit Ctx"/);
 });
 
+test("the tray icon supports an alert red dot badge for unread reminders", () => {
+  assert.match(mainSource, /tray-alert\.png/);
+  assert.match(mainSource, /trayBadgeTracker/);
+  assert.match(mainSource, /tray\.setImage\(/);
+  assert.match(mainSource, /updateTrayBadge\(\)/);
+});
+
 test("tray Show, tray click, and app activate restore and focus the existing window", () => {
   assert.match(mainSource, /function showMainWindow\(\): void/);
   assert.match(mainSource, /mainWindow\.isMinimized\(\)/);

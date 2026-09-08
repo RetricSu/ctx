@@ -70,6 +70,7 @@ import { UsageService } from "./usage-service.js";
 
 export interface DesktopIpcOptions {
   onOpenTaskFromTray?: (taskId: string | null) => void;
+  onRemindersSeen?: (taskIds: string[] | null) => void;
 }
 
 export function registerDesktopIpc(
@@ -211,6 +212,14 @@ export function registerDesktopIpc(
       throw new Error("The tray can only open a project task.");
     }
     options.onOpenTaskFromTray?.(task.id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.markRemindersSeen, async (event, taskIds: unknown) => {
+    assertTrustedSender(event);
+    const parsed = Array.isArray(taskIds)
+      ? taskIds.filter((item): item is string => typeof item === "string" && item.length > 0 && item.length <= 128)
+      : null;
+    options.onRemindersSeen?.(parsed);
   });
 
   ipcMain.handle(DESKTOP_IPC.chooseProject, async (event) => {
