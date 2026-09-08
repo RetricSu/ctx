@@ -328,13 +328,13 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
     outputContract: "Report findings.",
     providerId: "openai",
     modelId: "gpt-5",
-  }), /runtimeId must be opencode, codex, pi, or dsh/);
+  }), /runtimeId must be opencode, codex, pi, omp, or dsh/);
   assert.throws(() => parseCreateAgentInput({
     name: "Scout",
     instructions: "Look around.",
     outputContract: "Report findings.",
     reasoningEffort: "xhigh",
-  }), /runtimeId must be opencode, codex, pi, or dsh/);
+  }), /runtimeId must be opencode, codex, pi, omp, or dsh/);
   assert.throws(() => parseCreateAgentInput({
     name: "Scout",
     instructions: "Look around.",
@@ -373,6 +373,16 @@ test("parseUpdateAgentInput requires id and patches listed fields", () => {
   assert.throws(() => parseUpdateAgentInput({ id: "   ", instructions: "Be brief." }), /id required/);
   assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", role: "nope" }), /at least one field to change/);
   assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", runtimeId: "pi", modelId: "grok-4.6" }), /OpenCode and Pi models require providerId/);
+  assert.deepEqual(parseUpdateAgentInput({ id: "agent_builder", runtimeId: "omp", providerId: "anthropic", modelId: "claude-sonnet-4" }), {
+    id: "agent_builder",
+    runtimeDefaults: {
+      runtimeId: "omp",
+      profileId: null,
+      model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+      reasoningEffort: null,
+    },
+  });
+  assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", runtimeId: "omp", modelId: "claude-sonnet-4" }), /Oh My Pi models require providerId/);
 });
 
 test("applyAgentUpdate keeps unspecified roster fields", () => {
@@ -551,6 +561,22 @@ test("parseCreateTaskInput matches the human New Task composer fields", () => {
     runtimeId: "pi",
     modelId: "grok-4.6",
   }), /OpenCode and Pi models require providerId/);
+  assert.deepEqual(parseCreateTaskInput({
+    title: "Use Oh My Pi",
+    runtimeId: "omp",
+    providerId: "anthropic",
+    modelId: "claude-sonnet-4",
+  }).runtimeTarget, {
+    runtimeId: "omp",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+    reasoningEffort: null,
+  });
+  assert.throws(() => parseCreateTaskInput({
+    title: "Fix",
+    runtimeId: "omp",
+    modelId: "claude-sonnet-4",
+  }), /Oh My Pi models require providerId/);
 });
 
 test("parseCreateTaskInput autostart defaults true and accepts explicit booleans", () => {

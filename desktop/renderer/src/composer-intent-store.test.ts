@@ -44,6 +44,11 @@ test("a valid runtime round-trips its profile, model and reasoning effort", () =
   assert.deepEqual(value, { runtimeId: "codex", profileId: "gpt", model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: "high" });
 });
 
+test("Oh My Pi is a valid composer runtime and keeps its provider id", () => {
+  const value = parseRuntimeTarget({ runtimeId: "omp", profileId: null, model: { providerId: "anthropic", modelId: "claude-sonnet-4" } });
+  assert.deepEqual(value, { runtimeId: "omp", profileId: null, model: { providerId: "anthropic", modelId: "claude-sonnet-4" }, reasoningEffort: null });
+});
+
 test("a partial model is tolerated", () => {
   const value = parseRuntimeTarget({ runtimeId: "dsh", profileId: null, model: { modelId: "deepseek-v4" } });
   assert.deepEqual(value, { runtimeId: "dsh", profileId: null, model: { providerId: null, modelId: "deepseek-v4" }, reasoningEffort: null });

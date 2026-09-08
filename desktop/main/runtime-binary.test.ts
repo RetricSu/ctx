@@ -5,10 +5,11 @@ import path from "node:path";
 import test from "node:test";
 import { parseEnvironmentDump, resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 
-test("discovers user-local OpenCode, Pi, and NVM Codex with a Finder-style PATH", async () => {
+test("discovers user-local OpenCode, Pi, Oh My Pi, and NVM Codex with a Finder-style PATH", async () => {
   const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-runtime-home-"));
   const openCodePath = executable(homeDir, ".opencode/bin/opencode");
   const piPath = executable(homeDir, ".pi/bin/pi");
+  const ompPath = executable(homeDir, ".omp/bin/omp");
   executable(homeDir, ".nvm/versions/node/v20.19.0/bin/codex");
   const codexPath = executable(homeDir, ".nvm/versions/node/v24.8.0/bin/codex");
   const options = {
@@ -18,10 +19,12 @@ test("discovers user-local OpenCode, Pi, and NVM Codex with a Finder-style PATH"
 
   const openCode = await resolveRuntimeBinary("opencode", options);
   const pi = await resolveRuntimeBinary("pi", options);
+  const omp = await resolveRuntimeBinary("omp", options);
   const codex = await resolveRuntimeBinary("codex", options);
 
   assert.equal(openCode.binaryPath, openCodePath);
   assert.equal(pi.binaryPath, piPath);
+  assert.equal(omp.binaryPath, ompPath);
   assert.equal(codex.binaryPath, codexPath);
   assert.ok(codex.env.PATH?.split(path.delimiter).includes(path.dirname(codexPath)));
 });

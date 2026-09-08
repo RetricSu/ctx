@@ -16,11 +16,14 @@ export interface AgentToolAdapterFiles {
   dshPatchPath: string;
 }
 
+export type PiAdapterRuntimeId = "pi" | "omp";
+
 export async function writeAgentToolAdapters(
   dir: string,
   port: number,
   token: string,
   tools: ToolDefinition[],
+  piRuntimeId: PiAdapterRuntimeId = "pi",
 ): Promise<AgentToolAdapterFiles> {
   const autoTools = tools.filter((tool) => tool.policy.approval === "auto");
   const askTools = tools.filter((tool) => tool.policy.approval !== "auto");
@@ -43,7 +46,7 @@ export async function writeAgentToolAdapters(
   for (const tool of tools) {
     await writeFile(path.join(opencodePluginDir, "tools", `${tool.name}.js`), opencodeToolSource(port, token, tool));
   }
-  await writeFile(piExtensionPath, piExtensionSource(port, token, tools));
+  await writeFile(piExtensionPath, piExtensionSource(port, token, tools, piRuntimeId));
   await writeFile(dshPluginPath, dshPluginSource(port, token, tools));
   await writeFile(dshPatchPath, dshPatchSource(dshPluginPath));
   const opencodePermissions: Record<string, "allow"> = {};
@@ -129,7 +132,7 @@ ${invokeHelperSource()}
 `;
 }
 
-function piExtensionSource(port: number, token: string, tools: ToolDefinition[]): string {
+function piExtensionSource(port: number, token: string, tools: ToolDefinition[], runtimeId: PiAdapterRuntimeId): string {
   // Keep the keyword `import` out of this template. electron-vite's esm-shim
   // regex-matches `import ... from` anywhere in the main chunk and injects CJS
   // shims after the last hit; a match here crashes the packaged app on launch.
@@ -151,10 +154,13 @@ function piExtensionSource(port: number, token: string, tools: ToolDefinition[])
     },
   });`;
   }).join("\n");
-  return `${im} { Type } from "@earendil-works/pi-ai";
+  const header = runtimeId === "omp"
+    ? "export default function (pi) {\n  const Type = pi.typebox;"
+    : `${im} { Type } from "@earendil-works/pi-ai";
 ${im} type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-export default function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI) {`;
+  return `${header}
 ${registrations}
 }
 ${invokeHelperSource()}
