@@ -1109,6 +1109,7 @@ function AgentDockFixture(props: {
   agents?: AgentDefinition[];
   defaultAgentId?: string | null;
   blocked?: boolean;
+  checking?: boolean;
   usage?: UsageSnapshot | null;
   openUsage?: boolean;
   usageLoading?: boolean;
@@ -1136,7 +1137,9 @@ function AgentDockFixture(props: {
         tasks={props.tasks ?? sidebarTasks}
         activeRepoId="repo-fixture"
         selectedTaskId={null}
-        runtime={props.blocked
+        runtime={props.checking
+          ? { status: "checking", inspection: null }
+          : props.blocked
           ? { status: "blocked", inspection: makeRuntimeInventory(false) }
           : { status: "ready", inspection: makeRuntimeInventory(true) }}
         appVersion="0.1.0"
@@ -1590,6 +1593,8 @@ const catalog: FixtureSection[] = [
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
+      { id: "checking", title: "Runtime checking", frame: "sidebar", render: () => <AgentDockFixture checking /> },
+      { id: "long-name", title: "Long agent name", frame: "sidebar", render: () => <AgentDockFixture agents={[{ ...generalist, name: "Generalist with a very long agent name" }]} /> },
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
       { id: "settings", title: "Settings · About", note: "app version only", frame: "sidebar", render: () => <AgentDockFixture openSettings /> },
