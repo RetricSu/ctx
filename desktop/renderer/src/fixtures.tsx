@@ -870,12 +870,18 @@ function ComposerPanel(props: {
   disabled?: boolean;
   runtimeDisabled?: boolean;
   runtimeModelState?: ComposerModelState;
+  runtimeInherited?: boolean;
+  runtimeMenuOpen?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!props.agentMenuOpen) return;
-    hostRef.current?.querySelector("details.agent-picker")?.setAttribute("open", "");
-  }, [props.agentMenuOpen]);
+    if (props.agentMenuOpen) {
+      hostRef.current?.querySelector("details.agent-picker")?.setAttribute("open", "");
+    }
+    if (props.runtimeMenuOpen) {
+      hostRef.current?.querySelector("details.runtime-picker")?.setAttribute("open", "");
+    }
+  }, [props.agentMenuOpen, props.runtimeMenuOpen]);
   const availability: ComposerAvailability = {
     composerLocked: props.disabled === true,
     accessLocked: props.accessDisabled === true,
@@ -908,6 +914,7 @@ function ComposerPanel(props: {
         owner={props.owner ?? null}
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
+        {...(props.runtimeInherited !== undefined ? { runtimeInherited: props.runtimeInherited } : {})}
         modelCatalog={null}
         runtimeModelState={props.runtimeModelState ?? "ready"}
         voiceStatus="idle"
@@ -2835,6 +2842,26 @@ const catalog: FixtureSection[] = [
               owner={{ type: "agent", id: forge.id }}
               squads={[deliverySquad]}
             />
+          </div>
+        ),
+      },
+      {
+        id: "runtime-inherited",
+        title: "Agent default runtime",
+        note: "label shows inherited default prefix",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel runtimeInherited />,
+      },
+      {
+        id: "runtime-menu-inherited",
+        title: "Agent default runtime menu",
+        note: "inherited note offers Customize for this task",
+        width: 520,
+        frame: "composer",
+        render: () => (
+          <div style={{ paddingTop: 180, paddingBottom: 60 }}>
+            <ComposerPanel runtimeInherited runtimeMenuOpen />
           </div>
         ),
       },

@@ -1093,10 +1093,15 @@ test("runtime target remains project-scoped and runtime, profile, model stay swi
   assert.match(appSource, /runtimeTarget: selectedRuntimeTarget/);
   assert.match(appSource, /api\.updateTaskRuntimeTarget\(\{ taskId, runtimeTarget: target \}\)/);
   assert.match(composerSource, /<RuntimeTargetPicker/);
+  assert.match(composerSource, /Customize for this task/);
+  assert.match(composerSource, /Use Agent default/);
+  assert.match(deskComposerSource, /Customize for this desk/);
+  assert.match(deskComposerSource, /Use Manager default/);
   assert.match(runtimePickerSource, /aria-label="Runtime, profile, and model"/);
   assert.match(runtimePickerSource, />Profile</);
   assert.doesNotMatch(runtimePickerSource, /selected-model/);
   assert.match(runtimePickerSource, /<optgroup key=\{providerName\} label=\{providerName\}>/);
+  assert.match(appStyles, /\.runtime-inherited-header \{ display: flex; flex-direction: column; gap: 8px; \}/);
   assert.match(appStyles, /\.agent-control-panel \.runtime-picker \.runtime-menu \{[^}]*top: calc\(100% \+ 10px\);[^}]*bottom: auto;[^}]*z-index: 80;/);
 });
 
