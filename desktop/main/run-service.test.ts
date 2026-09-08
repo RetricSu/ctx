@@ -828,17 +828,87 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
     true,
   );
 
+  const reviewer = (await agents.listAgents()).find((item) => item.id === "agent_reviewer");
+  assert.ok(reviewer);
+  const reviewerRuntime: RuntimeTarget = {
+    runtimeId: "opencode",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-3-5-sonnet" },
+    reasoningEffort: null,
+  };
+  await agents.updateAgent({ ...reviewer, runtimeDefaults: reviewerRuntime });
+
+  // Update queued task to squad
+  const updatedToSquad = await toolSession.invoke("update_task_owner", {
+    taskId: queuedTask.id,
+    ownerType: "squad",
+    ownerId: squad.id,
+  });
+  assert.match(updatedToSquad, /Updated owner of task Queue docs pass \(task_/);
+  assert.match(updatedToSquad, new RegExp(`to squad:${squad.id}`));
+  assert.match(updatedToSquad, /It does not change this task/);
+  const queuedAfterSquad = await projectService.getTask(queuedTask.id);
+  assert.equal(queuedAfterSquad.ownerAgentId, squad.leaderAgentId);
+  assert.deepEqual(queuedAfterSquad.owner, { type: "squad", id: squad.id });
+  assert.ok(queuedAfterSquad.squadSnapshot);
+  assert.equal(queuedAfterSquad.squadSnapshot?.squadId, squad.id);
+  assert.equal(queuedAfterSquad.status, "ready_to_run");
+  // Caller task is untouched
+  const callerAfterSquad = await projectService.getTask(task.id);
+  assert.equal(callerAfterSquad.title, "Create task tool");
+  assert.equal(callerAfterSquad.ownerAgentId, "agent_generalist");
+  assert.deepEqual(callerAfterSquad.owner, { type: "agent", id: "agent_generalist" });
+
+  // Update queued task to agent (agent_reviewer)
+  const updatedToAgent = await toolSession.invoke("update_task_owner", {
+    taskId: queuedTask.id,
+    ownerType: "agent",
+    ownerId: "agent_reviewer",
+  });
+  assert.match(updatedToAgent, /Updated owner of task Queue docs pass \(task_/);
+  assert.match(updatedToAgent, /to agent:agent_reviewer/);
+  assert.match(updatedToAgent, /It does not change this task/);
+  const queuedAfterAgent = await projectService.getTask(queuedTask.id);
+  assert.equal(queuedAfterAgent.ownerAgentId, "agent_reviewer");
+  assert.deepEqual(queuedAfterAgent.owner, { type: "agent", id: "agent_reviewer" });
+  assert.equal(queuedAfterAgent.squadSnapshot, null);
+  // inherit runtime follows the new Agent
+  assert.deepEqual(queuedAfterAgent.runtimeTarget, reviewerRuntime);
+  assert.deepEqual(queuedAfterAgent.runtimeSelection, { mode: "inherit", target: null });
+  assert.equal(queuedAfterAgent.status, "ready_to_run");
+  // Caller task is untouched
+  const callerAfterAgent = await projectService.getTask(task.id);
+  assert.equal(callerAfterAgent.title, "Create task tool");
+  assert.equal(callerAfterAgent.ownerAgentId, "agent_generalist");
+  assert.deepEqual(callerAfterAgent.owner, { type: "agent", id: "agent_generalist" });
+
   const started = await toolSession.invoke("start_task", { taskId: queuedTask.id });
   assert.match(started, /Started task Queue docs pass \(task_/);
   assert.equal((await projectService.getTask(queuedTask.id)).status, "running");
+  assert.equal((await projectService.getTask(queuedTask.id)).ownerAgentId, "agent_reviewer");
+  assert.deepEqual((await projectService.getTask(queuedTask.id)).owner, { type: "agent", id: "agent_reviewer" });
   assert.equal(fake.starts.length, 5);
   assert.equal(fake.starts[4]?.cwd, queuedTask.worktreePath);
   // start_task does not switch the caller's task.
   assert.equal((await projectService.getTask(task.id)).title, "Create task tool");
+  assert.deepEqual((await projectService.getTask(task.id)).owner, { type: "agent", id: "agent_generalist" });
 
   await assert.rejects(toolSession.invoke("start_task", { taskId: queuedTask.id }), /must be ready_to_run or needs_attention/);
   await assert.rejects(toolSession.invoke("start_task", {}), /taskId required/);
   await assert.rejects(toolSession.invoke("start_task", { taskId: "task_missing" }), /Unknown task/);
+
+  // update_task_owner rejects running tasks
+  await assert.rejects(
+    toolSession.invoke("update_task_owner", { taskId: queuedTask.id, ownerId: "agent_generalist" }),
+    /Task owner cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task_owner", { taskId: created.id, ownerId: "agent_reviewer" }),
+    /Task owner cannot be changed while the task is running/,
+  );
+  await assert.rejects(toolSession.invoke("update_task_owner", {}), /taskId required/);
+  await assert.rejects(toolSession.invoke("update_task_owner", { taskId: queuedTask.id }), /ownerId required/);
+  await assert.rejects(toolSession.invoke("update_task_owner", { taskId: "task_missing", ownerId: "agent_reviewer" }), /Unknown task/);
 
   const otherRepo = makeRepo();
   const otherPreflight = await projectService.selectRepository(otherRepo);
@@ -850,6 +920,13 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
   });
   await assert.rejects(toolSession.invoke("start_task", { taskId: otherTask.id }), /Task is not in this project/);
   assert.equal((await projectService.getTask(otherTask.id)).status, "ready_to_run");
+
+  // update_task_owner rejects tasks in other projects
+  await assert.rejects(
+    toolSession.invoke("update_task_owner", { taskId: otherTask.id, ownerId: "agent_reviewer" }),
+    /Task is not in this project/,
+  );
+  assert.equal((await projectService.getTask(otherTask.id)).ownerAgentId, "agent_generalist");
 
   await assert.rejects(toolSession.invoke("create_task", {}), /title required/);
   await assert.rejects(toolSession.invoke("create_task", {
