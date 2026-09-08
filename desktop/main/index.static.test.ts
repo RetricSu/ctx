@@ -82,6 +82,12 @@ test("left-clicking the tray toggles a connected preview card instead of opening
   assert.match(mainSource, /DESKTOP_IPC\.trayTaskOpened, taskId/);
 });
 
+test("tray preview stays pinned until the tray icon is toggled again", () => {
+  assert.match(mainSource, /alwaysOnTop: true/);
+  assert.doesNotMatch(mainSource, /trayHideTimer/);
+  assert.doesNotMatch(mainSource, /window\.on\("blur"/);
+});
+
 test("tray Quit marks the real-quit flag before app.quit() so before-quit cleanup still runs", () => {
   const quitItem = mainSource.indexOf('label: "Quit Ctx"');
   assert.ok(quitItem >= 0);

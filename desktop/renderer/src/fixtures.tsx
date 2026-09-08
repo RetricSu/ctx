@@ -142,7 +142,7 @@ const trayAgent: TrayPreviewAgent = {
   avatar: null,
 };
 
-const emptyTrayPreview: TrayPreview = { tasks: [], task: null, tier: null, messages: [], live: false, agent: null };
+const emptyTrayPreview: TrayPreview = { tasks: [], task: null, tier: null, messages: [], notifications: [], live: false, agent: null };
 
 const chattingTrayPreview: TrayPreview = {
   tasks: [
@@ -157,6 +157,9 @@ const chattingTrayPreview: TrayPreview = {
     { id: "u2", role: "user", text: "Keep it to the last few turns." },
     { id: "a2", role: "assistant", text: "The card stays a preview: title, status, and truncated chat. Open in Ctx focuses the task." },
   ],
+  notifications: [
+    { id: "task:task-fixture", title: "Tray preview card", detail: "Waiting for an answer · Product Lines", taskId: "task-fixture" },
+  ],
   live: false,
   agent: trayAgent,
 };
@@ -169,6 +172,7 @@ const liveTrayPreview: TrayPreview = {
     { id: "u1", role: "user", text: "Clicking the tray should show a small chat card." },
     { id: "a1", role: "assistant", text: "Building the tray window and wiring inspectTrayPreview." },
   ],
+  notifications: [],
   live: true,
   agent: trayAgent,
 };
@@ -181,6 +185,7 @@ const queuedTrayPreview: TrayPreview = {
   task: { id: "task-a", title: "Ship the tray popover", status: "ready_to_run", updatedAt: now, projectName: "Product Lines" },
   tier: "todo",
   messages: [],
+  notifications: [],
   live: false,
   agent: trayAgent,
 };
@@ -193,8 +198,17 @@ const doneTrayPreview: TrayPreview = {
     { id: "u1", role: "user", text: "The sidebar now refreshes after a new task is created." },
     { id: "a1", role: "assistant", text: "Landed and verified against the follow-up fixtures." },
   ],
+  notifications: [],
   live: false,
   agent: trayAgent,
+};
+
+const notificationTrayPreview: TrayPreview = {
+  ...chattingTrayPreview,
+  notifications: [
+    ...chattingTrayPreview.notifications,
+    { id: "task:task-second", title: "Polish the delivery check", detail: "Ready for delivery review · Product Lines", taskId: "task-second" },
+  ],
 };
 
 function makeFloorTask(id: string, status: TaskStatus, title: string, extra: Partial<TaskRecord> = {}): TaskRecord {
@@ -3009,35 +3023,42 @@ const catalog: FixtureSection[] = [
         title: "Empty",
         note: "no project tasks",
         frame: "tray",
-        render: () => <TrayPreviewCard preview={emptyTrayPreview} onSelect={() => undefined} onOpen={() => undefined} />,
+        render: () => <TrayPreviewCard preview={emptyTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} />,
       },
       {
         id: "chatting",
         title: "Chatting",
         note: "running selector, last turns",
         frame: "tray",
-        render: () => <TrayPreviewCard preview={chattingTrayPreview} onSelect={() => undefined} onOpen={() => undefined} />,
+        render: () => <TrayPreviewCard preview={chattingTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} />,
       },
       {
         id: "live",
         title: "Live",
         note: "agent still running",
         frame: "tray",
-        render: () => <TrayPreviewCard preview={liveTrayPreview} onSelect={() => undefined} onOpen={() => undefined} />,
+        render: () => <TrayPreviewCard preview={liveTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} />,
       },
       {
         id: "queued",
         title: "Queued",
         note: "no running, todo fallback",
         frame: "tray",
-        render: () => <TrayPreviewCard preview={queuedTrayPreview} onSelect={() => undefined} onOpen={() => undefined} />,
+        render: () => <TrayPreviewCard preview={queuedTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} />,
       },
       {
         id: "done",
         title: "Done",
         note: "only finished history",
         frame: "tray",
-        render: () => <TrayPreviewCard preview={doneTrayPreview} onSelect={() => undefined} onOpen={() => undefined} />,
+        render: () => <TrayPreviewCard preview={doneTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} />,
+      },
+      {
+        id: "notifications",
+        title: "Reminders",
+        note: "separate view with unseen badge",
+        frame: "tray",
+        render: () => <TrayPreviewCard preview={notificationTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} initialView="notifications" />,
       },
     ],
   },

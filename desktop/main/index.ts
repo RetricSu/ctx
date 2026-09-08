@@ -26,7 +26,6 @@ let quittingAfterCleanup = false;
 let tray: Tray | null = null;
 let trayWindow: BrowserWindow | null = null;
 let pendingTrayTaskId: string | null = null;
-let trayHideTimer: ReturnType<typeof setTimeout> | null = null;
 const runtimeRegistry = new RuntimeRegistry();
 let projectService: ProjectService | null = null;
 let agentService: AgentService | null = null;
@@ -109,14 +108,7 @@ async function loadRenderer(
   );
 }
 
-function cancelTrayHide(): void {
-  if (!trayHideTimer) return;
-  clearTimeout(trayHideTimer);
-  trayHideTimer = null;
-}
-
 function hideTrayPreview(): void {
-  cancelTrayHide();
   if (trayWindow && !trayWindow.isDestroyed()) trayWindow.hide();
 }
 
@@ -173,10 +165,6 @@ async function createTrayWindow(): Promise<BrowserWindow> {
   });
   lockRenderer(window);
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  window.on("blur", () => {
-    cancelTrayHide();
-    trayHideTimer = setTimeout(() => hideTrayPreview(), 150);
-  });
   window.on("close", (event) => {
     if (quitting) return;
     event.preventDefault();
@@ -187,7 +175,6 @@ async function createTrayWindow(): Promise<BrowserWindow> {
 }
 
 async function showTrayPreview(): Promise<void> {
-  cancelTrayHide();
   if (!trayWindow || trayWindow.isDestroyed()) {
     trayWindow = await createTrayWindow();
   }
@@ -197,7 +184,6 @@ async function showTrayPreview(): Promise<void> {
 }
 
 function toggleTrayPreview(): void {
-  cancelTrayHide();
   if (trayWindow && !trayWindow.isDestroyed() && trayWindow.isVisible()) {
     hideTrayPreview();
     return;

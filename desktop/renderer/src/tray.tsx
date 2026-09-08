@@ -9,7 +9,7 @@ const anchor = new URLSearchParams(window.location.search).get("anchor");
 if (anchor === "below") document.documentElement.classList.add("tray-anchor-below");
 else if (anchor === "above") document.documentElement.classList.add("tray-anchor-above");
 
-const EMPTY_PREVIEW: TrayPreview = { tasks: [], task: null, tier: null, messages: [], live: false, agent: null };
+const EMPTY_PREVIEW: TrayPreview = { tasks: [], task: null, tier: null, messages: [], notifications: [], live: false, agent: null };
 
 function TrayApp() {
   const [preview, setPreview] = useState<TrayPreview>(EMPTY_PREVIEW);
@@ -48,17 +48,12 @@ function TrayApp() {
     const stopTask = api.onTaskEvent(schedule);
     const stopLive = api.onLiveSessions(schedule);
     const onFocus = () => request(selectedRef.current);
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") window.close();
-    };
     window.addEventListener("focus", onFocus);
-    window.addEventListener("keydown", onKey);
     return () => {
       if (timer != null) window.clearTimeout(timer);
       stopTask();
       stopLive();
       window.removeEventListener("focus", onFocus);
-      window.removeEventListener("keydown", onKey);
     };
   }, [request]);
 
@@ -73,9 +68,15 @@ function TrayApp() {
     void api.openTaskFromTray(preview.task?.id ?? null).catch(() => undefined);
   }, [preview.task?.id]);
 
+  const openTask = useCallback((taskId: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    void api.openTaskFromTray(taskId).catch(() => undefined);
+  }, []);
+
   return (
     <div className="tray-shell">
-      <TrayPreviewCard preview={preview} onSelect={select} onOpen={open} />
+      <TrayPreviewCard preview={preview} onSelect={select} onOpen={open} onOpenTask={openTask} />
     </div>
   );
 }

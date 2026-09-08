@@ -8200,9 +8200,17 @@ html.tray-anchor-above .tray-card {
   min-height: var(--row-height);
   flex: 0 0 auto;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.tray-card-heading {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 .tray-card-title {
@@ -8234,6 +8242,28 @@ html.tray-anchor-above .tray-card {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+}
+
+.tray-selector-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.tray-notifications-toggle {
+  position: relative;
+}
+
+.tray-notifications-toggle > i {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--surface-popover);
+  border-radius: 50%;
+  background: var(--warning);
 }
 
 .tray-selector-project {
@@ -8291,6 +8321,18 @@ html.tray-anchor-above .tray-card {
   padding: var(--space-5);
 }
 
+/* Tray conversation uses the same message and markdown primitives as the main
+   task thread; only the enclosing card supplies the compact viewport. */
+.tray-chat .thread-message {
+  gap: var(--space-3);
+}
+
+.tray-chat .message-body,
+.tray-chat .markdown-body {
+  min-width: 0;
+  max-width: none;
+}
+
 .tray-card-empty {
   display: grid;
   min-height: 0;
@@ -8318,67 +8360,99 @@ html.tray-anchor-above .tray-card {
   text-align: center;
 }
 
-.tray-msg-row {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-3);
-}
-
-.tray-msg-row.is-user {
-  justify-content: flex-end;
-}
-
-.tray-msg-row.is-assistant {
-  justify-content: flex-start;
-}
-
-.tray-msg-avatar {
-  display: inline-grid;
-  width: 24px;
-  height: 24px;
+.tray-notifications-header {
+  display: grid;
+  min-height: var(--row-height);
   flex: 0 0 auto;
-  place-items: center;
-  border-radius: 50%;
-  font-style: normal;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.tray-msg-avatar img.agent-avatar-img {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
+.tray-notifications-heading {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
 }
 
-.tray-msg-avatar .agent-avatar-tile {
+.tray-notifications-heading strong {
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.tray-notifications-heading small {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.tray-notification-list {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  align-content: start;
+  gap: var(--space-1);
+  overflow: auto;
+  padding: var(--space-4);
+}
+
+.tray-notification {
   display: grid;
   width: 100%;
-  height: 100%;
-  place-items: center;
-  border-radius: 50%;
-  font-style: normal;
+  grid-template-columns: 7px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-row);
+  padding: var(--space-3);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
 }
 
-.tray-msg {
-  max-width: 92%;
-  margin: 0;
-  border-radius: var(--radius-md);
-  padding: var(--space-3) var(--space-4);
+.tray-notification:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.tray-notification > .status-dot {
+  margin-top: 5px;
+}
+
+.tray-notification-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.tray-notification-copy strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tray-notification-copy strong {
+  color: var(--text-primary);
   font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.tray-notification-copy small {
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
   line-height: var(--leading-body);
 }
 
-.tray-msg-row.is-assistant .tray-msg {
-  max-width: calc(100% - 36px);
-}
-
-.tray-msg.is-user {
-  background: var(--surface-inverse);
-  color: var(--text-inverse);
-}
-
-.tray-msg.is-assistant {
-  background: var(--surface-subtle);
-  color: var(--text-primary);
+.tray-notifications-empty {
+  align-self: center;
+  justify-self: center;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
 }
 
 .tray-card-footer {

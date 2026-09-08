@@ -96,11 +96,20 @@ test("extractTrayPreviewMessages keeps only the last few turns", () => {
   assert.equal(messages.at(-1)?.text, "Line 9");
 });
 
+test("extractTrayPreviewMessages preserves markdown blocks for the shared renderer", () => {
+  const messages = extractTrayPreviewMessages([
+    record("text-markdown", "text", { sessionId: "s", text: "## Plan\n\n- Keep the tray open\n- Use the main thread" }, 1),
+  ]);
+  assert.deepEqual(messages, [
+    { id: "text-markdown", role: "assistant", text: "## Plan\n\n- Keep the tray open\n- Use the main thread" },
+  ]);
+});
+
 test("inspectTrayPreview returns an empty snapshot when there is no project task", async () => {
   const preview = await inspectTrayPreview(sources({
     tasks: [task({ id: "desk:repo", status: "running", updatedAt: NOW })],
   }));
-  assert.deepEqual(preview, { tasks: [], task: null, tier: null, messages: [], live: false, agent: null });
+  assert.deepEqual(preview, { tasks: [], task: null, tier: null, messages: [], notifications: [], live: false, agent: null });
 });
 
 test("inspectTrayPreview defaults to the newest running task and hydrates its chat", async () => {
@@ -141,6 +150,37 @@ test("inspectTrayPreview defaults to the newest running task and hydrates its ch
     ["user", "Build a tray preview card"],
     ["user", "How is it going?"],
     ["assistant", "The card is up."],
+  ]);
+});
+
+test("inspectTrayPreview mirrors sidebar waiting-task reminders in the tray", async () => {
+  const input = task({
+    id: "task_input",
+    title: "Answer the question",
+    status: "needs_input",
+    updatedAt: "2026-09-07T10:00:00.000Z",
+  });
+  const failed = task({
+    id: "task_failed",
+    title: "Review the delivery",
+    status: "delivery_review",
+    updatedAt: "2026-09-07T11:00:00.000Z",
+    issue: "Check command exited with code 1",
+  });
+  const preview = await inspectTrayPreview(sources({ tasks: [input, failed] }));
+  assert.deepEqual(preview.notifications, [
+    {
+      id: "task:task_failed",
+      title: "Review the delivery",
+      detail: "Acceptance check failed · Repo · Check command exited with code 1",
+      taskId: "task_failed",
+    },
+    {
+      id: "task:task_input",
+      title: "Answer the question",
+      detail: "Waiting for an answer · Repo",
+      taskId: "task_input",
+    },
   ]);
 });
 
