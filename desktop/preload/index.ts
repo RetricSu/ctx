@@ -87,6 +87,7 @@ const api: DesktopApi = Object.freeze({
     ipcRenderer.on(DESKTOP_IPC.trayTaskOpened, wrapped);
     return () => ipcRenderer.removeListener(DESKTOP_IPC.trayTaskOpened, wrapped);
   },
+  markRemindersSeen: (taskIds?: string[] | null) => ipcRenderer.invoke(DESKTOP_IPC.markRemindersSeen, taskIds ?? null),
   chooseProject: () => ipcRenderer.invoke(DESKTOP_IPC.chooseProject),
   listProjects: () => ipcRenderer.invoke(DESKTOP_IPC.listProjects),
   refreshProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.refreshProject, repoId),

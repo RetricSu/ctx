@@ -160,6 +160,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
     if (next.length === seenReminderIds.length && next.every((id, index) => id === seenReminderIds[index])) return;
     setSeenReminderIds(next);
     persistSeenReminderIds(next);
+    const taskIds = reminders.map((r) => r.id.startsWith("task:") ? r.id.slice("task:".length) : r.id);
+    void window.ctxDesktop?.markRemindersSeen?.(taskIds).catch(() => undefined);
   };
 
   return (

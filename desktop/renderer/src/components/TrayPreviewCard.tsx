@@ -43,6 +43,8 @@ export function TrayPreviewCard(props: {
     if (next.length === seenNotificationIds.length && next.every((id, index) => id === seenNotificationIds[index])) return;
     setSeenNotificationIds(next);
     persistSeenNotificationIds(next);
+    const taskIds = notifications.map((n) => n.taskId).filter((id): id is string => typeof id === "string");
+    void window.ctxDesktop?.markRemindersSeen?.(taskIds).catch(() => undefined);
   };
 
   const openNotifications = () => {
