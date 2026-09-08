@@ -1109,11 +1109,13 @@ function AgentDockFixture(props: {
   blocked?: boolean;
   usage?: UsageSnapshot | null;
   openUsage?: boolean;
+  usageLoading?: boolean;
   openSettings?: boolean;
   tasks?: TaskRecord[];
   openDock?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
+  const [experimentalUsageEnabled, setExperimentalUsageEnabled] = useState(false);
   useEffect(() => {
     if (props.openDock !== false) {
       hostRef.current?.querySelector("details.agent-dock")?.setAttribute("open", "");
@@ -1153,11 +1155,11 @@ function AgentDockFixture(props: {
         onSetDefaultAgent={noop}
         onManageAgents={noop}
         usage={props.usage === undefined ? null : props.usage}
-        usageLoading={false}
-        experimentalUsageEnabled={false}
+        usageLoading={props.usageLoading ?? false}
+        experimentalUsageEnabled={experimentalUsageEnabled}
         onOpenUsage={noop}
         onRefreshUsage={noop}
-        onToggleExperimentalUsage={noop}
+        onToggleExperimentalUsage={() => setExperimentalUsageEnabled((enabled) => !enabled)}
         onConnectUsage={noop}
       />
     </div>
@@ -1193,30 +1195,30 @@ const usageSnapshot: UsageSnapshot = {
     makeUsageProvider({
       id: "grok",
       label: "Grok",
-      windows: [makeUsageWindow("grok-week", "Weekly window", 82, { resetsAt: Date.parse("2026-09-03T02:30:00.000Z") })],
+      windows: [makeUsageWindow("grok-week", "Weekly window", 82, { resetsAt: Date.parse("2026-09-03T02:30:00.000Z") / 1_000 })],
     }),
     makeUsageProvider({
       id: "kimi",
       label: "Kimi",
       plan: "Intermediate",
       windows: [
-        makeUsageWindow("kimi-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T11:30:00.000Z") }),
-        makeUsageWindow("kimi-week", "Weekly window", 91, { resetsAt: Date.parse("2026-09-03T01:30:00.000Z") }),
+        makeUsageWindow("kimi-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T11:30:00.000Z") / 1_000 }),
+        makeUsageWindow("kimi-week", "Weekly window", 91, { resetsAt: Date.parse("2026-09-03T01:30:00.000Z") / 1_000 }),
       ],
     }),
     makeUsageProvider({
       id: "deepseek",
       label: "DeepSeek",
-      balance: { amount: 28.57, currency: "CN¥" },
+      balance: { amount: 28.57, currency: "CNY" },
     }),
     makeUsageProvider({
       id: "opencode",
       label: "OpenCode",
       plan: "Go",
       windows: [
-        makeUsageWindow("oc-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") }),
-        makeUsageWindow("oc-week", "Weekly window", 6, { resetsAt: Date.parse("2026-09-07T09:30:00.000Z") }),
-        makeUsageWindow("oc-month", "Monthly window", 44, { resetsAt: Date.parse("2026-09-20T09:30:00.000Z") }),
+        makeUsageWindow("oc-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") / 1_000 }),
+        makeUsageWindow("oc-week", "Weekly window", 6, { resetsAt: Date.parse("2026-09-07T09:30:00.000Z") / 1_000 }),
+        makeUsageWindow("oc-month", "Monthly window", 44, { resetsAt: Date.parse("2026-09-20T09:30:00.000Z") / 1_000 }),
       ],
     }),
     makeUsageProvider({
@@ -1224,8 +1226,8 @@ const usageSnapshot: UsageSnapshot = {
       label: "Codex",
       plan: "plus",
       windows: [
-        makeUsageWindow("codex-5h", "5-hour window", 24, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") }),
-        makeUsageWindow("codex-week", "Weekly window", 41, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") }),
+        makeUsageWindow("codex-5h", "5-hour window", 24, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") / 1_000 }),
+        makeUsageWindow("codex-week", "Weekly window", 41, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") / 1_000 }),
       ],
       profiles: [
         {
@@ -1258,8 +1260,8 @@ const usageSnapshot: UsageSnapshot = {
       id: "claude",
       label: "Claude",
       windows: [
-        makeUsageWindow("claude-5h", "5-hour window", 12, { resetsAt: Date.parse("2026-09-02T13:30:00.000Z") }),
-        makeUsageWindow("claude-week", "Weekly window", 34, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") }),
+        makeUsageWindow("claude-5h", "5-hour window", 12, { resetsAt: Date.parse("2026-09-02T13:30:00.000Z") / 1_000 }),
+        makeUsageWindow("claude-week", "Weekly window", 34, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") / 1_000 }),
       ],
     }),
   ],
@@ -1549,6 +1551,10 @@ const catalog: FixtureSection[] = [
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
       { id: "settings", title: "Settings · About", note: "app version only", frame: "sidebar", render: () => <AgentDockFixture openSettings /> },
+      { id: "usage-connect", title: "Usage · sign in", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={{ fetchedAt: usageSnapshot.fetchedAt, providers: [makeUsageProvider({ id: "grok", label: "Grok", status: "auth-expired", message: "Sign in again." }), makeUsageProvider({ id: "kimi", label: "Kimi", status: "no-credentials" })] }} /> },
+      { id: "usage-empty", title: "Usage · empty", frame: "sidebar", render: () => <AgentDockFixture openUsage /> },
+      { id: "usage-loading", title: "Usage · loading", frame: "sidebar", render: () => <AgentDockFixture openUsage usageLoading /> },
+      { id: "usage-refreshing", title: "Usage · refreshing", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={usageSnapshot} usageLoading /> },
       { id: "usage", title: "Usage pane", note: "scrollable provider list", frame: "sidebar", render: () => <AgentDockFixture usage={usageSnapshot} openUsage /> },
       {
         id: "usage-api-default",

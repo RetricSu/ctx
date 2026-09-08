@@ -32,7 +32,7 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
   const { found, missing } = partitionUsageProviders(props.snapshot?.providers ?? []);
 
   return (
-    <section className="usage-panel" aria-label="Agent usage">
+    <section className="usage-panel" aria-label="Agent usage" aria-busy={props.loading}>
       <header className="usage-panel-header">
         <button className="icon-button compact" type="button" onClick={props.onBack} aria-label="Back to Agent team">
           <ChevronLeft size={16} />
@@ -57,7 +57,7 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
           <UsageSkeleton />
           <UsageSkeleton />
         </div>
-      ) : props.snapshot ? (
+      ) : props.snapshot && props.snapshot.providers.length > 0 ? (
         <div className="usage-provider-list">
           {found.map((provider) => (
             <UsageProviderRow key={provider.id} provider={provider} onConnect={props.onConnect} />
@@ -69,7 +69,7 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
         </div>
       ) : (
         <div className="usage-empty">
-          <strong>Nothing checked yet</strong>
+          <strong>{props.snapshot ? "No usage sources found" : "Nothing checked yet"}</strong>
           <p>Account limits appear here when you refresh.</p>
           <button className="button-secondary" type="button" onClick={props.onRefresh} disabled={props.loading}>
             Check now
@@ -81,9 +81,10 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
         <div className="usage-experimental-toggle">
           <strong>Experimental sources</strong>
           <button
-            className={props.experimentalEnabled ? "is-enabled" : ""}
+            className={"button-quiet" + (props.experimentalEnabled ? " is-enabled" : "")}
             type="button"
             aria-pressed={props.experimentalEnabled}
+            aria-label="Experimental sources"
             onClick={props.onToggleExperimental}
           >
             {props.experimentalEnabled ? "On" : "Off"}
@@ -171,7 +172,7 @@ function UsageProfileStrip(props: { profiles: UsageProfileSnapshot[] }): ReactEl
   return (
     <div className="usage-profile-strip" aria-label="Codex profiles">
       <span className="status-dot is-idle" aria-hidden="true" />
-      <span className="usage-profile-strip-label">{labels}</span>
+      <span className="usage-profile-strip-label" title={labels}>{labels}</span>
       <span className="usage-profile-strip-reason">API key · limits unavailable</span>
     </div>
   );
@@ -184,9 +185,10 @@ function UsageWindowRow(props: { window: UsageWindow }): ReactElement {
   return (
     <div className="usage-window">
       <div className="usage-window-meta">
-        <span>{props.window.label}{reset ? " · " + reset : ""}</span>
+        <span>{props.window.label}</span>
         <strong>{used === null ? "No data" : String(Math.round(used)) + "%"}</strong>
       </div>
+      {reset ? <small className="usage-window-reset">Resets {reset}</small> : null}
       <div
         className={"usage-progress " + tone}
         role="progressbar"
@@ -216,6 +218,7 @@ function UsageConnectForm(props: {
   return (
     <form className="usage-connect" onSubmit={submit}>
       <input
+        className="field-input"
         type="password"
         autoComplete="off"
         spellCheck={false}
@@ -224,7 +227,7 @@ function UsageConnectForm(props: {
         onChange={(event) => setSecret(event.target.value)}
         aria-label={connectPlaceholder(props.providerId)}
       />
-      <button type="submit" disabled={!secret.trim()}>Connect</button>
+      <button className="button-primary" type="submit" disabled={!secret.trim()}>Connect</button>
     </form>
   );
 }
