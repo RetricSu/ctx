@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, Inbox, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2, Users } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -416,7 +416,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       aria-label="Manage Agents"
                       onClick={() => { closeAgentDock(); props.onManageAgents(); }}
                     >
-                      <span className="agent-dock-tool-copy"><strong>Agents</strong></span>
+                      <Users size={16} aria-hidden="true" />
+                      <span>Agents</span>
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
                     <button
@@ -428,7 +429,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
                         props.onOpenUsage();
                       }}
                     >
-                      <span className="agent-dock-tool-copy"><strong>Usage</strong></span>
+                      <Gauge size={16} aria-hidden="true" />
+                      <span>Usage</span>
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
                     <button
@@ -437,7 +439,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       aria-label="Open settings"
                       onClick={() => setAgentDockPane("settings")}
                     >
-                      <span className="agent-dock-tool-copy"><strong>Settings</strong></span>
+                      <Settings size={16} aria-hidden="true" />
+                      <span>Settings</span>
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
                   </div>
@@ -448,6 +451,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}
                       aria-label={`Check runtimes, ${runtimeSummary}`}
                     >
+                      <span className="agent-dock-runtime-label">Runtimes</span>
                       <span className="runtime-status-list">
                         {runtimes.length > 0 ? runtimes.map((runtime) => {
                           const status = props.runtime.status === "checking"
@@ -472,7 +476,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           </span>
                         )}
                       </span>
-                      <span className="agent-dock-runtime-label">Runtimes</span>
                     </button>
                     <span className="agent-dock-version" aria-label={`App version ${props.appVersion ?? "unavailable"}`}>
                       v{props.appVersion ?? "…"}

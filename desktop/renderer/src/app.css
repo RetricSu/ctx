@@ -779,6 +779,9 @@ button.project-row {
 }
 
 .runtime-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-secondary);
   font-size: var(--text-md);
   font-weight: var(--weight-medium);
@@ -834,18 +837,14 @@ button.project-row {
   position: absolute;
   z-index: var(--z-popover);
   right: 0;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + var(--space-2));
   left: 0;
   display: grid;
   max-height: calc(100vh - 120px);
   gap: var(--space-2);
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-panel);
-  padding: var(--space-3);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-popover);
+  padding: var(--space-2);
 }
 
 .agent-dock-panel.is-usage {
@@ -860,45 +859,28 @@ button.project-row {
 
 .agent-dock-tools {
   display: grid;
-  gap: var(--space-1);
 }
 
 .agent-dock-tool {
-  display: grid;
-  width: 100%;
-  min-height: var(--row-height);
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-4);
-  border: 0;
-  border-radius: var(--radius-sm);
+  min-height: var(--control-md);
+  gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-
-.agent-dock-tool:hover {
-  background: var(--surface-hover);
+  color: var(--text-primary);
+  font-weight: var(--weight-regular);
 }
 
 .agent-dock-tool:active {
   background: var(--surface-selected);
 }
 
+.agent-dock-tool > .lucide {
+  flex: 0 0 auto;
+  color: var(--text-icon);
+  stroke-width: 1.8;
+}
+
 .agent-dock-tool > .lucide:last-child {
-  color: var(--text-faint);
-}
-
-.agent-dock-tool-copy {
-  display: grid;
-  min-width: 0;
-}
-
-.agent-dock-tool-copy strong {
-  color: var(--text-primary);
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
+  margin-left: auto;
 }
 
 .runtime-status-list {
@@ -1000,11 +982,14 @@ button.project-row {
 
 .agent-dock-runtime .runtime-status-list {
   min-width: 0;
+  margin-left: var(--space-3);
+  gap: 0;
 }
 
 .agent-dock-version {
   flex: 0 0 auto;
-  color: var(--text-faint);
+  padding-right: var(--space-3);
+  color: var(--text-icon);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   white-space: nowrap;
@@ -1371,7 +1356,6 @@ button.project-row {
 }
 
 .agent-dock-runtime-label {
-  margin-left: var(--space-2);
   color: var(--text-secondary);
   font-size: var(--text-xs);
 }

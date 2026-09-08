@@ -150,10 +150,10 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.doesNotMatch(sidebarSource, /agent-default-select|Default agent or squad/);
   assert.match(sidebarSource, /className="agent-dock-tools"/);
   assert.match(sidebarSource, /className="menu-item agent-dock-tool"/);
-  assert.doesNotMatch(sidebarSource, /<Gauge|<Cog|providers live|No providers connected/);
+  assert.doesNotMatch(sidebarSource, /providers live|No providers connected/);
   assert.doesNotMatch(appStyles, /\.agent-default-select/);
   assert.match(sidebarSource, /aria-label="Manage Agents"/);
-  assert.match(sidebarSource, /<strong>Agents<\/strong>/);
+  assert.match(sidebarSource, /<span>Agents<\/span>/);
   assert.match(sidebarSource, /closeAgentDock\(\); props\.onManageAgents\(\)/);
   assert.match(sidebarSource, /className="runtime-status-list"/);
   assert.match(sidebarSource, /className="runtime-status-dot"/);
@@ -162,7 +162,6 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.doesNotMatch(sidebarSource, /availableRuntimes\.map/);
   assert.doesNotMatch(sidebarSource, /join\(" \+ "\)/);
   assert.doesNotMatch(sidebarSource, /<Star/);
-  assert.doesNotMatch(sidebarSource, /<Settings/);
   assert.match(sidebarSource, /<ChevronRight size=\{15\}/);
   assert.doesNotMatch(sidebarSource, /Set default/);
 });
