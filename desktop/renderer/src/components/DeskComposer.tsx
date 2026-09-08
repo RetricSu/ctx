@@ -301,7 +301,16 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
               modelState={props.runtimeModelState}
               summaryLabel={runtimeLabel}
               menuHeader={props.runtimeInherited ? (
-                <div className="runtime-inherited-note">Using the Manager's workspace runtime default.</div>
+                <div className="runtime-inherited-header">
+                  <div className="runtime-inherited-note">Using the Manager's workspace runtime default.</div>
+                  <button
+                    className="runtime-inherit-button"
+                    type="button"
+                    onClick={() => props.onRuntimeTargetChange(props.runtimeTarget)}
+                  >
+                    Customize for this desk
+                  </button>
+                </div>
               ) : (
                 <button className="runtime-inherit-button" type="button" onClick={props.onUseInheritedRuntime}>Use Manager default</button>
               )}

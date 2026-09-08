@@ -314,7 +314,16 @@ export function Composer(props: ComposerProps): ReactElement {
               modelState={props.runtimeModelState}
               summaryLabel={runtimeLabel}
               menuHeader={props.runtimeInherited ? (
-                <div className="runtime-inherited-note">Using the Agent or workspace runtime default.</div>
+                <div className="runtime-inherited-header">
+                  <div className="runtime-inherited-note">Using the Agent or workspace runtime default.</div>
+                  <button
+                    className="runtime-inherit-button"
+                    type="button"
+                    onClick={() => props.onRuntimeTargetChange(props.runtimeTarget)}
+                  >
+                    Customize for this task
+                  </button>
+                </div>
               ) : (
                 <button className="runtime-inherit-button" type="button" onClick={() => props.onUseInheritedRuntime()}>Use Agent default</button>
               )}

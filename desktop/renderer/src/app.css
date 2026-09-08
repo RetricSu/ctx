@@ -4244,6 +4244,7 @@ button.composer-diff {
   color: var(--text-primary);
 }
 
+.runtime-inherited-header { display: flex; flex-direction: column; gap: 8px; }
 .runtime-inherited-note { border-radius: 8px; padding: 8px 9px; background: var(--surface-subtle); color: var(--text-muted); font-size: 11px; }
 .runtime-inherit-button { min-height: 31px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-main); color: var(--text-secondary); cursor: pointer; }
 .runtime-inherit-button:hover { background: var(--surface-hover); }
