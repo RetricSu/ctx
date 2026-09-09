@@ -227,7 +227,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           <summary className="icon-button compact" aria-label={`More actions for ${project.name}`}>
                             <Ellipsis size={15} />
                           </summary>
-                          <div className="project-menu-panel">
+                          <div className="menu-panel project-menu-panel">
                             <div className="project-menu-group">
                               <PrimaryTaskMenuButton
                                 project={project}
@@ -235,6 +235,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
                               />
                               <button
+                                className="menu-item"
                                 type="button"
                                 onClick={() => {
                                   setOpenProjectMenu(null);
@@ -245,9 +246,9 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
                               </button>
                             </div>
-                            <div className="project-menu-separator" role="separator" />
+                            <div className="menu-separator" role="separator" />
                             <div className="project-menu-group">
-                              <button className="is-destructive" type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                              <button className="menu-item is-destructive" type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
                                 <Trash2 size={14} />
                                 <span>Remove from sidebar</span>
                               </button>
@@ -420,7 +421,7 @@ function PrimaryTaskMenuButton(props: {
         ? `“${occupant.title}” is already using this checkout.`
         : null;
   return (
-    <button type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
+    <button className="menu-item" type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
       <Folder size={14} />
       <span>{label}</span>
     </button>

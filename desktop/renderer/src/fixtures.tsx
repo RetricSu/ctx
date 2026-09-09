@@ -1203,6 +1203,8 @@ function AgentDockFixture(props: {
   openSettings?: boolean;
   tasks?: TaskRecord[];
   openDock?: boolean;
+  openProjectMenu?: boolean;
+  narrowSidebar?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1215,9 +1217,16 @@ function AgentDockFixture(props: {
     if (props.openSettings) {
       hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Open settings"]')?.click();
     }
+    if (props.openProjectMenu) {
+      hostRef.current?.querySelector<HTMLElement>("details.project-menu > summary")?.click();
+    }
   }, []);
   return (
-    <div ref={hostRef} className="fixture-sidebar-host">
+    <div
+      ref={hostRef}
+      className="fixture-sidebar-host"
+      style={props.narrowSidebar ? { "--sidebar-width": "230px" } as CSSProperties : undefined}
+    >
       <Sidebar
         projects={sidebarProjects}
         tasks={props.tasks ?? sidebarTasks}
@@ -1776,6 +1785,7 @@ const catalog: FixtureSection[] = [
     files: ["Sidebar.tsx"],
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
+      { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar /> },
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
       { id: "checking", title: "Runtime checking", frame: "sidebar", render: () => <AgentDockFixture checking /> },
       { id: "long-name", title: "Long agent name", frame: "sidebar", render: () => <AgentDockFixture agents={[{ ...generalist, name: "Generalist with a very long agent name" }]} /> },
