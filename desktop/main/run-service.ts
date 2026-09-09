@@ -2850,7 +2850,11 @@ ${message}`;
       occurredAt: record.createdAt,
     });
     return new Promise<boolean>((resolve) => {
-      active.pendingToolApprovals?.set(requestId, { resolve, request: permRequest, previousTaskStatus });
+      active.pendingToolApprovals?.set(requestId, {
+        resolve,
+        request: permRequest,
+        ...(previousTaskStatus ? { previousTaskStatus } : {}),
+      });
     });
   }
 
