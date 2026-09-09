@@ -125,6 +125,7 @@ import type {
   TaskQuestionResponseInput,
   TaskAccessMode,
   TaskRecord,
+  TaskStatus,
   TaskRunEvent,
   TaskRunResult,
   UpdateTaskRuntimeSelectionInput,
@@ -158,7 +159,11 @@ interface ActiveRun {
   reconnect: ReconnectState | null;
   /** De-dupe key of the last reconnect status line emitted for this session. */
   lastReconnectKey: string | null;
-  pendingToolApprovals?: Map<string, { resolve: (allowed: boolean) => void; request: TaskPermissionRequest }>;
+  pendingToolApprovals?: Map<string, {
+    resolve: (allowed: boolean) => void;
+    request: TaskPermissionRequest;
+    previousTaskStatus?: TaskStatus;
+  }>;
 }
 
 interface HandoffSummaryRequest {
@@ -1035,12 +1040,13 @@ export class TaskRunService {
     if (pending && active.pendingToolApprovals) {
       active.pendingToolApprovals.delete(input.requestId);
       const allowed = input.reply === "once";
-      pending.resolve(allowed);
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null });
       if (active.lane !== "side" && !isDeskTaskId(active.taskId)) {
-        await this.projectService.setTaskStatus(active.taskId, "running");
+        const nextStatus = pending.previousTaskStatus === "delivery_review" ? "delivery_review" : "running";
+        await this.projectService.setTaskStatus(active.taskId, nextStatus);
       }
+      pending.resolve(allowed);
       const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId };
       await this.recordAndEmit(active, {
         ...identity,
@@ -2796,7 +2802,7 @@ ${message}`;
   }
 
   private async approveToolCall(active: ActiveRun, request: ToolApprovalRequest): Promise<boolean> {
-    if (active.stopping || !this.isCurrentActive(active)) return false;
+    if (active.stopping || !this.isCurrentActive(active) || !active.sessionId) return false;
     if (active.lane === "main" && this.writableMemberLive(active.taskId) && isMutatingPermissionAction(request.name)) {
       await this.recordAndEmit(active, {
         taskId: active.taskId,
@@ -2810,7 +2816,7 @@ ${message}`;
     const resources = extractToolResources(request);
     const permRequest: TaskPermissionRequest = {
       requestId,
-      sessionId: active.sessionId ?? active.runId,
+      sessionId: active.sessionId,
       action: request.name,
       resources,
       metadata: {
@@ -2822,6 +2828,8 @@ ${message}`;
     if (!active.pendingToolApprovals) {
       active.pendingToolApprovals = new Map();
     }
+    const currentTask = await this.projectService.getTask(active.taskId).catch(() => null);
+    const previousTaskStatus = currentTask?.status;
     const record = await this.eventStore.append({
       runId: active.runId,
       taskId: active.taskId,
@@ -2842,7 +2850,7 @@ ${message}`;
       occurredAt: record.createdAt,
     });
     return new Promise<boolean>((resolve) => {
-      active.pendingToolApprovals?.set(requestId, { resolve, request: permRequest });
+      active.pendingToolApprovals?.set(requestId, { resolve, request: permRequest, previousTaskStatus });
     });
   }
 
@@ -2860,20 +2868,30 @@ ${message}`;
 
   private async executeProtectCandidate(context: ToolContext, input: ProtectCandidateInput): Promise<string> {
     this.activeForTool(context);
+    await this.requireTaskCandidate(context.taskId, input.candidateId);
     const candidate = await this.projectService.protectCandidate(input.candidateId);
     return `Protected candidate ${candidate.id} as claim ${candidate.acceptedClaimId ?? "accepted"}.`;
   }
 
   private async executeUseCandidateForTask(context: ToolContext, input: UseCandidateForTaskInput): Promise<string> {
     this.activeForTool(context);
+    await this.requireTaskCandidate(context.taskId, input.candidateId);
     const candidate = await this.projectService.useCandidateForTask(input.candidateId);
     return `Marked candidate ${candidate.id} as task-only context.`;
   }
 
   private async executeIgnoreCandidate(context: ToolContext, input: IgnoreCandidateInput): Promise<string> {
     this.activeForTool(context);
+    await this.requireTaskCandidate(context.taskId, input.candidateId);
     const candidate = await this.projectService.ignoreCandidate(input.candidateId);
     return `Ignored candidate ${candidate.id}.`;
+  }
+
+  private async requireTaskCandidate(taskId: string, candidateId: string): Promise<void> {
+    const candidates = await this.projectService.listCandidates(taskId);
+    if (!candidates.some((candidate) => candidate.id === candidateId)) {
+      throw new Error(`Candidate ${candidateId} does not belong to task ${taskId}.`);
+    }
   }
 
   private async executeVerifyClaim(context: ToolContext, input: VerifyClaimInput): Promise<string> {

@@ -1074,6 +1074,10 @@ export class ProjectService {
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
     assertTaskContextMutable(task, "verify a claim");
+    if (task.status === "delivery_review") {
+      await this.verifyImpactedClaim(taskId, claimId);
+      return [claimId];
+    }
     return verifyClaims(task.worktreePath, [claimId]);
   }
 
