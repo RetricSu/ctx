@@ -527,7 +527,7 @@ test("switching back to an accepting task keeps its in-progress state visible", 
   assert.match(workflowRailSource, /props\.acceptingDelivery \? "Accepting delivery…" : "Accept delivery"/);
   assert.match(workflowRailSource, /Running for/);
   assert.match(workflowRailSource, /formatElapsedDuration/);
-  assert.match(workflowRailSource, /CI acceptance/);
+  assert.match(workflowRailSource, /Delivery gate/);
   assert.match(workflowRailSource, /Stop acceptance check/);
   assert.match(workflowRailSource, /onStopDeliveryCheck/);
   assert.match(appSource, /api\.stopDeliveryCheck\(selectedTask\.id\)/);

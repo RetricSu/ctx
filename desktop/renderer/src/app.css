@@ -2517,10 +2517,10 @@ button.project-row {
 .delivery-control .agent-control-section-title > .delivery-control-kicker {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   color: var(--accent-text);
-  font-size: 9px;
-  font-weight: 650;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
   letter-spacing: 0.08em;
   line-height: 1.2;
   text-transform: uppercase;
@@ -2531,7 +2531,7 @@ button.project-row {
   width: 6px;
   height: 6px;
   flex: 0 0 auto;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
@@ -2539,13 +2539,13 @@ button.project-row {
 .delivery-control-live {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  border-radius: 999px;
+  gap: var(--space-2);
+  border-radius: var(--radius-pill);
   padding: 4px 7px;
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--accent-text);
-  font-size: 9px;
-  font-weight: 650;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
   letter-spacing: 0.05em;
   line-height: 1;
   text-transform: uppercase;
@@ -2572,6 +2572,22 @@ button.project-row {
 .agent-control-impacts .inline-card {
   border-radius: 10px;
   padding: 10px;
+}
+
+.delivery-context-clear {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: none;
+  padding: 0 var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+}
+
+.delivery-context-clear svg {
+  color: var(--success);
+  flex-shrink: 0;
 }
 
 .agent-control-finish {
