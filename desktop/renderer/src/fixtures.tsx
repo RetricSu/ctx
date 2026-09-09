@@ -227,6 +227,7 @@ function FloorPanel(props: {
   live?: LiveAgentSession[];
   selectedTaskId?: string | null;
   nowMs?: number;
+  onFloorClick?: (() => void) | undefined;
 }): ReactElement {
   return (
     <TaskFloor
@@ -237,6 +238,7 @@ function FloorPanel(props: {
       selectedTaskId={props.selectedTaskId ?? null}
       nowMs={props.nowMs ?? Date.parse(now)}
       onSelectTask={() => undefined}
+      onFloorClick={props.onFloorClick}
     />
   );
 }
@@ -299,17 +301,26 @@ function FloorDeskPanel(props: {
   const hasContent = timeline.length > 0 || deskRunning;
   const exchange = latestDeskExchange(timeline, deskRuns);
   const deskSessions = groupDeskSessions(timeline, deskRuns);
+  const [deskOpen, setDeskOpen] = useState(props.deskOpen ?? false);
+  useEffect(() => {
+    setDeskOpen(props.deskOpen ?? false);
+  }, [props.deskOpen]);
   const [selectedKey, setSelectedKey] = useState<string>(() => props.selectedKey
     ?? (props.newConversation ? DESK_LOCAL_SESSION_KEY : (deskRuns.at(-1)?.id ?? DESK_LOCAL_SESSION_KEY)));
   return (
     <div className="floor-dispatch">
       <div className="floor-workspace">
-        <FloorPanel tasks={props.tasks} {...(props.runs ? { runs: props.runs } : {})} {...(props.live ? { live: props.live } : {})} />
+        <FloorPanel
+          tasks={props.tasks}
+          {...(props.runs ? { runs: props.runs } : {})}
+          {...(props.live ? { live: props.live } : {})}
+          onFloorClick={() => setDeskOpen(false)}
+        />
       </div>
       <DeskComposer
         hasContent={hasContent || props.forcePanel === true}
-        open={props.deskOpen ?? false}
-        onToggleOpen={noop}
+        open={deskOpen}
+        onToggleOpen={setDeskOpen}
         loading={props.loading === true}
         sessions={deskSessions}
         selectedKey={selectedKey}
