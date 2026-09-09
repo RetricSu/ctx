@@ -29,6 +29,7 @@ const deskSessionsSource = readFileSync(path.join(rendererRoot, "components", "D
 const deskStripSource = readFileSync(path.join(rendererRoot, "components", "DeskStrip.tsx"), "utf8");
 const taskFloorComponentSource = readFileSync(path.join(rendererRoot, "components", "TaskFloor.tsx"), "utf8");
 const taskFloorSource = readFileSync(path.join(rendererRoot, "task-floor.ts"), "utf8");
+const taskSearchSource = readFileSync(path.join(rendererRoot, "components", "TaskSearchDialog.tsx"), "utf8");
 const squadMemberCardSource = readFileSync(path.join(rendererRoot, "components", "SquadMemberCard.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
@@ -1571,4 +1572,27 @@ test("project acceptance check opens in a standalone modal and is surfaced in th
   assert.doesNotMatch(appStyles, /\.accept-check-form/);
   assert.match(appStyles, /\.delivery-check/);
   assert.match(appStyles, /\.delivery-blockers/);
+});
+
+test("sidebar search button and Cmd+K trigger task search only across open tasks", () => {
+  assert.match(sidebarSource, /aria-label="Search tasks"/);
+  assert.match(sidebarSource, /title="Search tasks \(Cmd\+K\)"/);
+  assert.match(sidebarSource, /onOpenTaskSearch/);
+  assert.doesNotMatch(sidebarSource, /aria-label="Search actions"/);
+  assert.match(appSource, /<TaskSearchDialog/);
+  assert.match(appSource, /onOpenTaskSearch=\{/);
+  assert.match(appSource, /event\.key\.toLowerCase\(\) === "k"/);
+  assert.match(appSource, /setTaskSearchOpen/);
+  assert.doesNotMatch(appSource, /Search actions/);
+  assert.doesNotMatch(appSource, /filteredCommands/);
+  assert.match(taskSearchSource, /placeholder="Search tasks…"/);
+  assert.match(taskSearchSource, /searchOpenTasks/);
+  assert.match(taskSearchSource, /isFinishedTask/);
+  assert.match(taskSearchSource, /No open tasks/);
+  assert.match(taskSearchSource, /No matching tasks/);
+  assert.match(taskSearchSource, /task-search-dialog/);
+  assert.match(appStyles, /\.task-search-dialog/);
+  assert.match(appStyles, /\.task-search-panel/);
+  assert.match(appStyles, /\.task-search-item/);
+  assert.match(fixturesSource, /id: "task-search"/);
 });

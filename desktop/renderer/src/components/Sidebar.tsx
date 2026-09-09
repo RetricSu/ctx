@@ -40,7 +40,8 @@ interface SidebarProps {
   onUpdateAcceptCheck(repoId: string, acceptCheck: string, acceptCheckTimeoutMs: number): void;
   onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
-  onOpenCommands(): void;
+  onOpenTaskSearch?(): void;
+  onOpenCommands?(): void;
   onOpenContext(): void;
   onInspectRuntime(): void;
   onSetDefaultAgent(agentId: string): void;
@@ -193,7 +194,13 @@ export function Sidebar(props: SidebarProps): ReactElement {
             <span>CTX</span>
           </div>
           <div className="sidebar-brand-actions">
-            <button className="icon-button" type="button" onClick={props.onOpenCommands} aria-label="Search actions">
+            <button
+              className="icon-button"
+              type="button"
+              onClick={props.onOpenTaskSearch ?? props.onOpenCommands}
+              aria-label="Search tasks"
+              title="Search tasks (Cmd+K)"
+            >
               <Search size={15} />
             </button>
             <details className="reminders-control" ref={remindersRef} onToggle={(event) => { if (event.currentTarget.open) markCurrentRemindersSeen(); }}>
