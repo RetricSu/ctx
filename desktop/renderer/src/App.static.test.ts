@@ -1622,6 +1622,63 @@ test("empty floor sections collapse into chips and the headline reports complete
   assert.match(taskFloorSource, /counts\.abandoned > 0 \? `\$\{counts\.abandoned\} abandoned`/);
 });
 
+test("task floor supports view toggle between global floor and board", () => {
+  // Key and storage functions
+  assert.match(taskFloorSource, /FLOOR_VIEW_KEY = "ctx-desktop:task-floor-view"/);
+  assert.match(taskFloorSource, /function readFloorView/);
+  assert.match(taskFloorSource, /function writeFloorView/);
+
+  // Component interface and initialView
+  assert.match(taskFloorComponentSource, /initialView\?: FloorView/);
+  assert.match(taskFloorComponentSource, /props\.initialView \?\? readFloorView\(\)/);
+  assert.match(taskFloorComponentSource, /writeFloorView\(nextView\)/);
+
+  // View toggle in component
+  assert.match(taskFloorComponentSource, /className="floor-view-toggle"/);
+  assert.match(taskFloorComponentSource, /role="group"/);
+  assert.match(taskFloorComponentSource, /aria-label="Floor view"/);
+  assert.match(taskFloorComponentSource, />\s*Floor\s*</);
+  assert.match(taskFloorComponentSource, />\s*Board\s*</);
+  assert.doesNotMatch(taskFloorComponentSource, /context-view-toggle/);
+
+  // Empty project keeps copy AND renders the toggle
+  const emptyBranch = taskFloorComponentSource.slice(
+    taskFloorComponentSource.indexOf("if (props.tasks.length === 0) {"),
+    taskFloorComponentSource.indexOf("return (\n    <div className={`task-floor is-${view}`"),
+  );
+  assert.match(emptyBranch, /No tasks in this project/);
+  assert.match(emptyBranch, /renderToolbar\(\)|floor-view-toggle/);
+
+  // Board view structure: columns and cards
+  assert.match(taskFloorComponentSource, /floor-board/);
+  assert.match(taskFloorComponentSource, /floor-board-column/);
+  assert.match(taskFloorComponentSource, /floor-board-card/);
+  assert.match(taskFloorComponentSource, /props\.onSelectTask\(brick\.task\)/);
+  assert.match(taskFloorComponentSource, /floor-board-card-title/);
+  assert.match(taskFloorComponentSource, /floor-board-card-owner/);
+  assert.match(taskFloorComponentSource, /floor-board-card-status/);
+  assert.match(taskFloorComponentSource, /floor-board-card-duration/);
+  assert.match(taskFloorComponentSource, /brick\.live/);
+  assert.match(taskFloorComponentSource, /props\.selectedTaskId === brick\.task\.id/);
+
+  // CSS rules: tokens only, no rgba shadow on toggle
+  assert.match(appStyles, /\.floor-view-toggle\s*\{/);
+  const toggleCssStart = appStyles.indexOf(".floor-view-toggle {");
+  const toggleCssEnd = appStyles.indexOf(".floor-board {", toggleCssStart);
+  assert.ok(toggleCssStart >= 0 && toggleCssEnd > toggleCssStart);
+  const toggleCss = appStyles.slice(toggleCssStart, toggleCssEnd);
+  assert.doesNotMatch(toggleCss, /rgba\(/);
+  assert.match(appStyles, /\.floor-board\s*\{/);
+  assert.match(appStyles, /\.floor-board-column\s*\{/);
+  assert.match(appStyles, /\.floor-board-card\s*\{/);
+
+  // Fixtures include board-empty, board-healthy, board-bottleneck
+  assert.match(fixturesSource, /id: "board-empty"/);
+  assert.match(fixturesSource, /id: "board-healthy"/);
+  assert.match(fixturesSource, /id: "board-bottleneck"/);
+  assert.match(fixturesSource, /initialView="board"/);
+});
+
 test("the desk scroller, not main-scroll, follows new Manager messages", () => {
   assert.match(appSource, /const deskStickToBottomRef = useRef\(false\);/);
   assert.match(appSource, /if \(!floorOpen \|\| !deskPanelOpen\) return;[\s\S]{0,320}deskStickToBottomRef\.current = true;/);

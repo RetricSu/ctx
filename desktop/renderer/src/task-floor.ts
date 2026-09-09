@@ -13,6 +13,29 @@ export const FLOOR_BRICK_MIN_WIDTH_PX = 6;
 export const FLOOR_BRICK_PX_PER_MINUTE = 1;
 export const FLOOR_BRICK_MAX_WIDTH_PX = 420;
 
+export type FloorView = "global" | "board";
+
+export const FLOOR_VIEW_KEY = "ctx-desktop:task-floor-view";
+
+export function readFloorView(storage?: Pick<Storage, "getItem"> | null): FloorView {
+  try {
+    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+    const value = store?.getItem(FLOOR_VIEW_KEY);
+    return value === "board" ? "board" : "global";
+  } catch {
+    return "global";
+  }
+}
+
+export function writeFloorView(view: FloorView, storage?: Pick<Storage, "setItem"> | null): void {
+  try {
+    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+    store?.setItem(FLOOR_VIEW_KEY, view);
+  } catch {
+    // Storage is best-effort
+  }
+}
+
 export type FloorBrickTone = "success" | "warning" | "todo" | "muted" | "danger";
 
 export interface FloorBrick {

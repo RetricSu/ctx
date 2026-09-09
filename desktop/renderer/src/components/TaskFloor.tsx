@@ -1,13 +1,19 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactElement } from "react";
 import type { AgentDefinition, AgentSquad, FloorRun, LiveAgentSession, TaskRecord } from "../../../shared/ipc.js";
 import {
   brickAriaDetail,
   buildTaskFloor,
   buildTaskFloorSections,
+  floorStatusLabel,
+  formatFloorDuration,
+  readFloorView,
+  writeFloorView,
+  type FloorBrickTone,
+  type FloorView,
 } from "../task-floor.js";
 
-interface TaskFloorProps {
+export interface TaskFloorProps {
   tasks: readonly TaskRecord[];
   runs: readonly FloorRun[];
   agents: readonly AgentDefinition[];
@@ -15,6 +21,7 @@ interface TaskFloorProps {
   liveSessions: readonly LiveAgentSession[];
   selectedTaskId: string | null;
   nowMs: number;
+  initialView?: FloorView;
   onSelectTask(task: TaskRecord): void;
 }
 
@@ -43,7 +50,38 @@ function brickOwnerName(
   return agents.find((agent) => agent.id === task.ownerAgentId)?.name ?? "Agent";
 }
 
+function boardDotTone(tone: FloorBrickTone, live: boolean): string {
+  if (live) return "live";
+  switch (tone) {
+    case "success":
+      return "success";
+    case "warning":
+      return "attention";
+    case "todo":
+      return "ready";
+    case "muted":
+      return "idle";
+    case "danger":
+      return "danger";
+  }
+}
+
 export function TaskFloor(props: TaskFloorProps): ReactElement {
+  const [view, setView] = useState<FloorView>(() => props.initialView ?? readFloorView());
+
+  useEffect(() => {
+    if (props.initialView !== undefined) {
+      setView(props.initialView);
+    }
+  }, [props.initialView]);
+
+  const handleViewChange = (nextView: FloorView) => {
+    setView(nextView);
+    if (props.initialView === undefined) {
+      writeFloorView(nextView);
+    }
+  };
+
   const squads = props.squads ?? [];
   const liveTaskIds = useMemo(
     () => new Set(props.liveSessions.map((session) => session.taskId)),
@@ -57,59 +95,139 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
   const filledSections = sections.filter((section) => section.bricks.length > 0);
   const emptySections = sections.filter((section) => section.bricks.length === 0);
 
+  const renderToolbar = () => (
+    <div className="floor-toolbar">
+      <div className="floor-view-toggle" role="group" aria-label="Floor view">
+        <button
+          type="button"
+          className={view === "global" ? "is-active" : ""}
+          aria-pressed={view === "global"}
+          onClick={() => handleViewChange("global")}
+        >
+          Floor
+        </button>
+        <button
+          type="button"
+          className={view === "board" ? "is-active" : ""}
+          aria-pressed={view === "board"}
+          onClick={() => handleViewChange("board")}
+        >
+          Board
+        </button>
+      </div>
+    </div>
+  );
+
   if (props.tasks.length === 0) {
     return (
-      <div className="task-floor is-empty">
+      <div className={`task-floor is-empty is-${view}`}>
+        {renderToolbar()}
         <p>No tasks in this project</p>
       </div>
     );
   }
 
   return (
-    <div className="task-floor">
-      {filledSections.map((section) => (
-        <section key={section.id} className={`floor-section is-${section.id}`} aria-labelledby={`floor-section-${section.id}`}>
-          <header className="floor-section-heading">
-            <div className="floor-section-label">
-              <span className="floor-section-title" id={`floor-section-${section.id}`}>{section.title}</span>
-              <span className="floor-section-hint">{section.hint}</span>
+    <div className={`task-floor is-${view}`}>
+      {renderToolbar()}
+      {view === "board" ? (
+        <div className="floor-board" role="region" aria-label="Task board">
+          {sections.map((section) => (
+            <div key={section.id} className={`floor-board-column is-${section.id}`}>
+              <header className="floor-board-column-header">
+                <div className="floor-board-column-title-group">
+                  <span className="floor-board-column-title">{section.title}</span>
+                  <span className="floor-board-column-count">{section.bricks.length}</span>
+                </div>
+                <span className="floor-board-column-hint">{section.hint}</span>
+              </header>
+              <div className="floor-board-cards">
+                {section.bricks.map((brick) => {
+                  const owner = brickOwnerName(brick.task, props.agents, squads);
+                  const ownerColor = brickOwnerColor(brick.task, props.agents, squads);
+                  const status = floorStatusLabel(brick.task.status);
+                  const duration = formatFloorDuration(brick.durationMs);
+                  const isSelected = props.selectedTaskId === brick.task.id;
+                  const label = `${brick.task.title}, ${owner}, ${status}, ${duration}${brick.live ? ", live" : ""}`;
+                  return (
+                    <button
+                      key={brick.task.id}
+                      type="button"
+                      className={`floor-board-card${brick.live ? " is-live" : ""}${isSelected ? " is-selected is-current" : ""}`}
+                      title={label}
+                      aria-label={label}
+                      onClick={() => props.onSelectTask(brick.task)}
+                    >
+                      <span className="floor-board-card-title">{brick.task.title}</span>
+                      <div className="floor-board-card-meta">
+                        <span className="floor-board-card-owner">
+                          <span
+                            className="floor-board-card-owner-dot"
+                            style={{ backgroundColor: ownerColor }}
+                            aria-hidden="true"
+                          />
+                          <span>{owner}</span>
+                        </span>
+                        <span className="floor-board-card-status">
+                          <span className={`status-dot is-${boardDotTone(brick.tone, brick.live)}`} aria-hidden="true" />
+                          <span>{status}</span>
+                        </span>
+                        <span className="floor-board-card-duration">{duration}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <span className="floor-section-count">{section.bricks.length}</span>
-          </header>
-          <div className="floor-bricks">
-            {section.bricks.map((brick) => {
-              const owner = brickOwnerName(brick.task, props.agents, squads);
-              const detail = brickAriaDetail(brick);
-              const label = `${brick.task.title}, ${owner}, ${detail}`;
-              return (
-                <button
-                  key={brick.task.id}
-                  type="button"
-                  className={`floor-brick is-${brick.tone}${brick.live ? " is-live" : ""}${props.selectedTaskId === brick.task.id ? " is-current" : ""}`}
-                  style={{
-                    "--floor-width": `${brick.widthPx}px`,
-                    "--floor-owner": brickOwnerColor(brick.task, props.agents, squads),
-                  } as CSSProperties}
-                  title={label}
-                  aria-label={label}
-                  onClick={() => props.onSelectTask(brick.task)}
-                />
-              );
-            })}
-          </div>
-        </section>
-      ))}
-      {emptySections.length > 0 ? (
-        <div className="floor-empty-sections" aria-label="Empty sections">
-          {emptySections.map((section) => (
-            <span key={section.id} className={`chip floor-empty-chip is-${section.id}`}>
-              <span className="floor-empty-dot" aria-hidden="true" />
-              <span>{section.title}</span>
-              <span className="floor-empty-count">0</span>
-            </span>
           ))}
         </div>
-      ) : null}
+      ) : (
+        <>
+          {filledSections.map((section) => (
+            <section key={section.id} className={`floor-section is-${section.id}`} aria-labelledby={`floor-section-${section.id}`}>
+              <header className="floor-section-heading">
+                <div className="floor-section-label">
+                  <span className="floor-section-title" id={`floor-section-${section.id}`}>{section.title}</span>
+                  <span className="floor-section-hint">{section.hint}</span>
+                </div>
+                <span className="floor-section-count">{section.bricks.length}</span>
+              </header>
+              <div className="floor-bricks">
+                {section.bricks.map((brick) => {
+                  const owner = brickOwnerName(brick.task, props.agents, squads);
+                  const detail = brickAriaDetail(brick);
+                  const label = `${brick.task.title}, ${owner}, ${detail}`;
+                  return (
+                    <button
+                      key={brick.task.id}
+                      type="button"
+                      className={`floor-brick is-${brick.tone}${brick.live ? " is-live" : ""}${props.selectedTaskId === brick.task.id ? " is-current" : ""}`}
+                      style={{
+                        "--floor-width": `${brick.widthPx}px`,
+                        "--floor-owner": brickOwnerColor(brick.task, props.agents, squads),
+                      } as CSSProperties}
+                      title={label}
+                      aria-label={label}
+                      onClick={() => props.onSelectTask(brick.task)}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+          {emptySections.length > 0 ? (
+            <div className="floor-empty-sections" aria-label="Empty sections">
+              {emptySections.map((section) => (
+                <span key={section.id} className={`chip floor-empty-chip is-${section.id}`}>
+                  <span className="floor-empty-dot" aria-hidden="true" />
+                  <span>{section.title}</span>
+                  <span className="floor-empty-count">0</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }
