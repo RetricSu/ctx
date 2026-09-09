@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { initializeProject, sha256Text } from "../../src/core.js";
-import type { CandidateDraft, ContextClaimDraft, DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskPermissionRequest, TaskRecord, TaskRunEvent } from "../shared/ipc.js";
+import { deskTaskId, type CandidateDraft, type ContextClaimDraft, type DeliveryReview, type ImageAttachmentInput, type OpenCodeModelRef, type RunEventRecord, type RuntimeTarget, type TaskPermissionRequest, type TaskRecord, type TaskRunEvent } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
@@ -940,7 +940,163 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
     modelId: "gpt-5",
   }), /Squad owners cannot override runtime/);
 
-  for (const taskId of [task.id, created.id, sibling.id, squadTask.id, queuedTask.id, otherTask.id]) {
+  // update_task validation: requires taskId and at least one field
+  await assert.rejects(toolSession.invoke("update_task", {}), /taskId required/);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: otherTask.id }), /at least one field to change/);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: "task_missing", title: "Missing" }), /Unknown task/);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: otherTask.id, title: "Nope" }), /Task is not in this project/);
+
+  // update_task rejects desk targets
+  const deskId = deskTaskId(preflight.repoId);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: deskId, title: "Desk patch" }), /Desk is not a construction task/);
+
+  // update_task rejects running tasks for owner, accessMode, runtime, message
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, ownerId: "agent_generalist" }),
+    /Task owner cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, accessMode: "full" }),
+    /Task access mode cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, runtimeId: "opencode" }),
+    /Task runtime cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, message: "New prompt" }),
+    /Task initial message can only be changed before the task has started/,
+  );
+
+  // update_task rejects squad owner with runtime override
+  await assert.rejects(toolSession.invoke("update_task", {
+    taskId: otherTask.id,
+    ownerType: "squad",
+    ownerId: squad.id,
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /Squad owners cannot override runtime/);
+
+  // Create a queued Todo task to test update_task fields and events
+  const todoTask = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Original todo title",
+    checkCommand: "",
+    accessMode: "ask",
+  });
+  assert.equal(todoTask.status, "ready_to_run");
+  assert.equal(todoTask.title, "Original todo title");
+  assert.equal(todoTask.initialMessage, "Original todo title");
+
+  const emittedEvents: TaskRunEvent[] = [];
+  const unsubscribe = runService.subscribe((event) => emittedEvents.push(event));
+
+  // 1. Update title only: emits status and task-renamed on target, caller task unchanged
+  const titleResult = await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    title: "Custom renamed title",
+  });
+  assert.match(titleResult, /Updated task Custom renamed title \(task_/);
+  assert.match(titleResult, /It does not change this task/);
+  const afterRename = await projectService.getTask(todoTask.id);
+  assert.equal(afterRename.title, "Custom renamed title");
+  assert.equal(afterRename.initialMessage, "Original todo title");
+  // Caller task is untouched
+  const callerAfterTitle = await projectService.getTask(task.id);
+  assert.equal(callerAfterTitle.title, "Create task tool");
+  assert.equal(callerAfterTitle.accessMode, "auto");
+  assert.ok(emittedEvents.some((e) => e.taskId === todoTask.id && e.kind === "task-renamed" && (e as { title: string }).title === "Custom renamed title"));
+  assert.ok(emittedEvents.some((e) => e.taskId === todoTask.id && e.kind === "status"));
+
+  // 2. Update message when title was already customized: title stays customized
+  const messageResult = await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    message: "Brand new initial prompt",
+  });
+  assert.match(messageResult, /Updated task Custom renamed title \(task_/);
+  const afterMessage = await projectService.getTask(todoTask.id);
+  assert.equal(afterMessage.title, "Custom renamed title");
+  assert.equal(afterMessage.initialMessage, "Brand new initial prompt");
+
+  // 3. Update message when title still equals old initialMessage: syncs title with message
+  const syncedTodo = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Sync title and message",
+    checkCommand: "",
+    accessMode: "ask",
+  });
+  emittedEvents.length = 0;
+  const syncedResult = await toolSession.invoke("update_task", {
+    taskId: syncedTodo.id,
+    message: "Brand new synced message",
+  });
+  assert.match(syncedResult, /Updated task Brand new synced message/);
+  const afterSynced = await projectService.getTask(syncedTodo.id);
+  assert.equal(afterSynced.title, "Brand new synced message");
+  assert.equal(afterSynced.initialMessage, "Brand new synced message");
+  assert.ok(emittedEvents.some((e) => e.taskId === syncedTodo.id && e.kind === "task-renamed" && (e as { title: string }).title === "Brand new synced message"));
+
+  // 4. Update accessMode: changes target, caller accessMode unchanged
+  const accessResult = await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    accessMode: "full",
+  });
+  assert.match(accessResult, /Updated task Custom renamed title/);
+  const afterAccess = await projectService.getTask(todoTask.id);
+  assert.equal(afterAccess.accessMode, "full");
+  const callerAfterAccess = await projectService.getTask(task.id);
+  assert.equal(callerAfterAccess.accessMode, "auto");
+
+  // 5. Update runtime override and inheritRuntime
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    runtimeId: "opencode",
+    providerId: "anthropic",
+    modelId: "claude-3-5-sonnet",
+  });
+  const afterRuntimeOverride = await projectService.getTask(todoTask.id);
+  assert.equal(afterRuntimeOverride.runtimeSelection.mode, "override");
+  assert.equal(afterRuntimeOverride.runtimeTarget?.model?.modelId, "claude-3-5-sonnet");
+
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    inheritRuntime: true,
+  });
+  const afterInherit = await projectService.getTask(todoTask.id);
+  assert.equal(afterInherit.runtimeSelection.mode, "inherit");
+
+  // 6. Update owner to squad, and verify squad cannot override runtime
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    ownerType: "squad",
+    ownerId: squad.id,
+  });
+  const afterSquad = await projectService.getTask(todoTask.id);
+  assert.deepEqual(afterSquad.owner, { type: "squad", id: squad.id });
+  assert.equal(afterSquad.ownerAgentId, squad.leaderAgentId);
+
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: todoTask.id, runtimeId: "opencode", providerId: "openai", modelId: "gpt-5" }),
+    /Squad owners cannot override runtime/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: todoTask.id, inheritRuntime: true }),
+    /Squad owners cannot override runtime/,
+  );
+
+  // 7. Update owner back to agent
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    ownerType: "agent",
+    ownerId: "agent_reviewer",
+  });
+  const afterAgent = await projectService.getTask(todoTask.id);
+  assert.deepEqual(afterAgent.owner, { type: "agent", id: "agent_reviewer" });
+
+  unsubscribe();
+
+  for (const taskId of [task.id, created.id, sibling.id, squadTask.id, queuedTask.id, otherTask.id, todoTask.id, syncedTodo.id]) {
     await runService.stopTask(taskId).catch(() => undefined);
   }
 });

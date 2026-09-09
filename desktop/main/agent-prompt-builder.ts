@@ -130,7 +130,7 @@ export class AgentPromptBuilder {
       "Call create_task when the user explicitly asks to create, split, assign, or dispatch work, or when the conversation has established a clear actionable work item that should be tracked on the board.",
       "For exploratory questions, product discussions, options, or unclear proposals, answer and discuss first without creating a task. If it is unclear whether work should be tracked, ask the user before calling create_task.",
       "When create_task omits ownerId, the new task uses the project's default construction owner, not Manager.",
-      "To reassign a queued Todo on the board, use update_task_owner; to start it, use start_task.",
+      "To modify a queued Todo on the board before start (title, message, owner, access mode, runtime), use update_task; to reassign, use update_task_owner; to start it, use start_task.",
     ].join("\n");
     const prompt = [
       "Trusted ProjectService snapshot (no prior Agent handoff):",
