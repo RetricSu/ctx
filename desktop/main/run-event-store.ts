@@ -76,30 +76,6 @@ export class RunEventStore {
     return this.serialized(async () => this.read(runId));
   }
 
-  async rewriteRecord(
-    runId: string,
-    predicate: (record: RunEventRecord) => boolean,
-    updater: (record: RunEventRecord) => RunEventRecord,
-  ): Promise<boolean> {
-    return this.serialized(async () => {
-      const records = await this.read(runId, false);
-      let changed = false;
-      const updatedRecords = records.map((record) => {
-        if (predicate(record)) {
-          changed = true;
-          return updater(record);
-        }
-        return record;
-      });
-      if (!changed) return false;
-      const filePath = this.eventsPath(runId);
-      const contents = updatedRecords.map((record) => `${JSON.stringify(record)}\n`).join("");
-      await writeFile(filePath, contents, "utf8");
-      this.fileTails.delete(runId);
-      return true;
-    });
-  }
-
   eventsFile(runId: string): string {
     return this.eventsPath(runId);
   }

@@ -1151,74 +1151,72 @@ export class TaskRunService {
         sessionId?: unknown;
       };
       if (typeof payload.tool !== "string" || typeof payload.status !== "string") continue;
+      const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : "";
       const callId = typeof payload.callId === "string" && payload.callId ? payload.callId : null;
-      const key = callId ?? payload.tool;
+      const key = callId ? `${sessionId}:${callId}` : `${sessionId}:${payload.tool}`;
       const existing = toolsByKey.get(key);
+      const isNewInvocation = !existing || existing.status !== "running";
       const detail = typeof payload.detail === "string"
-        ? (existing?.detail ? `${existing.detail}\n\n${payload.detail}` : payload.detail)
-        : existing?.detail ?? null;
+        ? (isNewInvocation ? payload.detail : mergeToolDetail(existing.detail, payload.detail))
+        : (isNewInvocation ? null : (existing?.detail ?? null));
+      const title = typeof payload.title === "string"
+        ? payload.title
+        : (isNewInvocation ? null : (existing?.title ?? null));
+
       toolsByKey.set(key, {
         tool: payload.tool,
         callId,
-        sessionId: typeof payload.sessionId === "string" ? payload.sessionId : (existing?.sessionId ?? ""),
-        title: typeof payload.title === "string" ? payload.title : (existing?.title ?? null),
-        detail,
+        sessionId,
+        title,
+        detail: detail ?? null,
         status: payload.status,
       });
     }
 
     const runningTools = Array.from(toolsByKey.values()).filter((tool) => tool.status === "running");
 
+    const targetCallId = input.callId?.trim() || undefined;
+    const targetSessionId = input.sessionId?.trim() || undefined;
+
     let runningTool: RunningToolState | undefined;
-    if (input.callId) {
-      runningTool = runningTools.find((tool) => tool.callId === input.callId);
-      if (!runningTool) {
-        throw new Error(`No running tool call found with callId: ${input.callId}`);
+    if (targetCallId) {
+      const matches = runningTools.filter((tool) => {
+        if (tool.callId !== targetCallId) return false;
+        if (targetSessionId && tool.sessionId !== targetSessionId) return false;
+        return true;
+      });
+      if (matches.length === 0) {
+        throw new Error(`No running tool call found with callId: ${targetCallId}`);
       }
+      if (matches.length > 1) {
+        throw new Error(`Multiple running tool calls found with callId: ${targetCallId}; sessionId is required.`);
+      }
+      runningTool = matches[0]!;
     } else {
-      if (runningTools.length === 0) {
+      const matches = targetSessionId
+        ? runningTools.filter((tool) => tool.sessionId === targetSessionId)
+        : runningTools;
+      if (matches.length === 0) {
         throw new Error("No running tool call found.");
       }
-      if (runningTools.length > 1) {
+      if (matches.length > 1) {
         throw new Error("Multiple running tool calls found; callId is required.");
       }
-      runningTool = runningTools[0]!;
+      runningTool = matches[0]!;
     }
 
-    if (active?.toolSession) {
-      active.toolSession.abort(runningTool.callId ?? undefined);
+    if (active?.toolSession && runningTool.callId) {
+      active.toolSession.abort(runningTool.callId);
     }
 
-    const liveSessionId = input.sessionId ?? (runningTool.sessionId || active?.sessionId);
-    if (active && liveSessionId) {
-      await active.service.abort(liveSessionId).catch(() => false);
+    if (active && runningTool.sessionId) {
+      await active.service.abort(runningTool.sessionId).catch(() => false);
     }
 
     const prevDetail = runningTool.detail?.trim();
     const mergedDetail = prevDetail ? `${prevDetail}\n\nForce-ended` : "Force-ended";
 
     if (!active) {
-      await this.eventStore.rewriteRecord(
-        targetRunId,
-        (record) => {
-          if (record.kind !== "tool") return false;
-          const p = record.payload as { status?: unknown; callId?: unknown; tool?: unknown };
-          if (p.status !== "running") return false;
-          if (runningTool!.callId) {
-            return p.callId === runningTool!.callId;
-          }
-          return p.tool === runningTool!.tool;
-        },
-        (record) => ({
-          ...record,
-          payload: {
-            ...record.payload,
-            status: "error",
-            detail: mergedDetail,
-          },
-        }),
-      );
-
       const record = await this.eventStore.append({
         runId: targetRunId,
         taskId,
@@ -1256,7 +1254,7 @@ export class TaskRunService {
         agentId: targetAgentId,
         lane: targetLane,
         kind: "tool",
-        sessionId: runningTool.sessionId || active.sessionId || "",
+        sessionId: runningTool.sessionId,
         tool: runningTool.tool,
         status: "error",
         title: runningTool.title,
@@ -3564,4 +3562,11 @@ function errorMessage(error: unknown): string {
 
 function isMissingDirectoryError(error: unknown): boolean {
   return error instanceof Error && /^Directory does not exist: /.test(error.message);
+}
+
+function mergeToolDetail(previous?: string | null, next?: string | null): string | null | undefined {
+  if (!previous) return next;
+  if (!next || previous === next || previous.includes(next)) return previous;
+  if (next.includes(previous)) return next;
+  return `${previous}\n\n${next}`.slice(-20_000);
 }

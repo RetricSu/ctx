@@ -1120,6 +1120,74 @@ test("ToolHost aborts in-flight invokes when session.abort() matches", async () 
   }
 });
 
+test("ToolHost.abort requires toolCallId and does not abort other in-flight invokes", async () => {
+  let finishSlow1!: () => void;
+  const slow1Started = new Promise<void>((resolve) => {
+    finishSlow1 = resolve;
+  });
+  let finishSlow2!: () => void;
+  const slow2Started = new Promise<void>((resolve) => {
+    finishSlow2 = resolve;
+  });
+  let finishSlowNoId!: () => void;
+  const slowNoIdStarted = new Promise<void>((resolve) => {
+    finishSlowNoId = resolve;
+  });
+
+  const session = await openAgentToolSession({
+    context,
+    tools: [
+      stubTool({
+        name: "slow_tool",
+        policy: { risk: "low", approval: "auto" },
+        parse: (args: unknown) => args as { id: string },
+        execute: async (args) => {
+          const parsed = args as { id: string };
+          if (parsed.id === "1") finishSlow1();
+          if (parsed.id === "2") finishSlow2();
+          if (parsed.id === "noid") finishSlowNoId();
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          return `done-${parsed.id}`;
+        },
+      }),
+    ],
+  });
+
+  let p2: Promise<string> | undefined;
+  let pNoId: Promise<string> | undefined;
+  try {
+    const p1 = session.invoke("slow_tool", { id: "1" }, "call-1");
+    p2 = session.invoke("slow_tool", { id: "2" }, "call-2");
+    pNoId = session.invoke("slow_tool", { id: "noid" });
+
+    await Promise.all([slow1Started, slow2Started, slowNoIdStarted]);
+
+    // Calling abort with empty string returns false and does not cancel any in-flight invoke
+    assert.equal(session.abort(""), false);
+
+    let p2Settled = false;
+    let pNoIdSettled = false;
+    p2.then(() => { p2Settled = true; }, () => { p2Settled = true; });
+    pNoId.then(() => { pNoIdSettled = true; }, () => { pNoIdSettled = true; });
+
+    // Abort call-1 only
+    const aborted = session.abort("call-1");
+    assert.equal(aborted, true);
+    await assert.rejects(p1, /Tool call aborted/);
+
+    // Give a tick to verify p2 and pNoId did not abort
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(p2Settled, false);
+    assert.equal(pNoIdSettled, false);
+  } finally {
+    const p2Rejects = p2 ? assert.rejects(p2, /Tool call aborted/) : Promise.resolve();
+    const pNoIdRejects = pNoId ? assert.rejects(pNoId, /Tool call aborted/) : Promise.resolve();
+    await session.close();
+    await p2Rejects;
+    await pNoIdRejects;
+  }
+});
+
 test("ToolHost.close() aborts in-flight invokes", async () => {
   let finishExecution!: () => void;
   const executionStarted = new Promise<void>((resolve) => {

@@ -3066,7 +3066,7 @@ test("RunService.abortToolCall aborts matching live invoke, calls service.abort 
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
-test("RunService.abortToolCall on a dead run rewrites stuck running event and appends error event", async () => {
+test("RunService.abortToolCall on a dead run appends error event with matching sessionId and callId without rewriting JSONL", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -3104,18 +3104,180 @@ test("RunService.abortToolCall on a dead run rewrites stuck running event and ap
   const result = await runService.abortToolCall({ taskId: task.id, runId, callId: "call-dead-1" });
   assert.match(result, /Force-ended tool call read/);
 
-  // Check event store: stuck record was rewritten to error
+  // Check event store: append-only, stuck running event is retained and error event is appended
   const events = await runService.listRunEvents(runId);
   const runningEvents = events.filter((e) => e.kind === "tool" && (e.payload as { status?: string }).status === "running");
-  assert.equal(runningEvents.length, 0);
+  assert.equal(runningEvents.length, 1);
 
   const errorEvents = events.filter((e) => e.kind === "tool" && (e.payload as { status?: string }).status === "error");
-  assert.ok(errorEvents.length >= 1);
-  assert.match((errorEvents.at(-1)?.payload as { detail?: string }).detail ?? "", /Force-ended/);
+  assert.equal(errorEvents.length, 1);
+  const errorPayload = errorEvents[0]!.payload as { sessionId?: string; callId?: string; detail?: string };
+  assert.equal(errorPayload.sessionId, "session-run");
+  assert.equal(errorPayload.callId, "call-dead-1");
+  assert.match(errorPayload.detail ?? "", /Force-ended/);
 
   // Emitted event was sent
   const emittedError = emittedEvents.find((e) => e.kind === "tool" && e.status === "error");
   assert.ok(emittedError);
+  if (emittedError?.kind === "tool") {
+    assert.equal(emittedError.sessionId, "session-run");
+    assert.equal(emittedError.callId, "call-dead-1");
+    assert.match(emittedError.detail ?? "", /Force-ended/);
+  }
+});
+
+test("RunService.abortToolCall keys on (sessionId, callId) and disallows retargeting across sessions with reused callId", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort tool call reused callId",
+    checkCommand: "",
+  });
+  const eventStore = new RunEventStore({ stateRoot });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake), undefined, undefined, eventStore);
+  await runService.runTask(task.id);
+
+  const runs = await runService.listTaskAgentRuns(task.id);
+  const runId = runs[0]!.id;
+
+  // Prior session in this run has a running tool with callId: "reused-call"
+  await eventStore.append({
+    runId,
+    taskId: task.id,
+    kind: "tool",
+    payload: {
+      sessionId: "session-1",
+      tool: "bash",
+      status: "running",
+      callId: "reused-call",
+      title: "sleep 100",
+      detail: "in session 1",
+    },
+  });
+
+  // Current live session also has a running tool with the same callId: "reused-call"
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "bash",
+    status: "running",
+    callId: "reused-call",
+    title: "sleep 200",
+    detail: "in session 2",
+  });
+  await pause();
+
+  // 1) Calling without sessionId when multiple sessions have same callId rejects
+  await assert.rejects(
+    runService.abortToolCall({ taskId: task.id, callId: "reused-call" }),
+    /Multiple running tool calls found with callId: reused-call; sessionId is required/,
+  );
+
+  // 2) Caller passing non-existent or mismatched sessionId fails to match and cannot retarget
+  await assert.rejects(
+    runService.abortToolCall({ taskId: task.id, callId: "reused-call", sessionId: "session-fake" }),
+    /No running tool call found with callId: reused-call/,
+  );
+  assert.equal(fake.aborts.length, 0);
+
+  // 3) Target session-1 specifically
+  const result1 = await runService.abortToolCall({ taskId: task.id, callId: "reused-call", sessionId: "session-1" });
+  assert.match(result1, /Force-ended tool call bash/);
+  assert.deepEqual(fake.aborts, ["session-1"]);
+
+  // 4) Now only session-run is running with that callId; aborting without sessionId targets session-run uniquely
+  const result2 = await runService.abortToolCall({ taskId: task.id, callId: "reused-call" });
+  assert.match(result2, /Force-ended tool call bash/);
+  assert.deepEqual(fake.aborts, ["session-1", "session-run"]);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
+test("RunService.abortToolCall without callId targets unique (sessionId, tool) without aborting other in-flight tool invokes", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort tool call no callId",
+    checkCommand: "",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  let toolSessionAbortCalled = false;
+  const originalAbort = toolSession.abort.bind(toolSession);
+  toolSession.abort = (id: string) => {
+    toolSessionAbortCalled = true;
+    return originalAbort(id);
+  };
+
+  // Emit 2 running tools without callId (different tools: read and write)
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "read",
+    status: "running",
+    title: "readme.txt",
+    detail: "reading...",
+  });
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "write",
+    status: "running",
+    title: "out.txt",
+    detail: "writing...",
+  });
+  await pause();
+
+  // Without callId and without uniqueness, rejects
+  await assert.rejects(
+    runService.abortToolCall({ taskId: task.id }),
+    /Multiple running tool calls found; callId is required/,
+  );
+
+  // Complete one tool so only one is running
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "write",
+    status: "completed",
+    title: "out.txt",
+    detail: "done",
+  });
+  await pause();
+
+  // Now unique (session-run, read) is running. Aborting without callId succeeds.
+  const result = await runService.abortToolCall({ taskId: task.id });
+  assert.match(result, /Force-ended tool call read/);
+
+  // toolSession.abort was NOT called because callId was absent
+  assert.equal(toolSessionAbortCalled, false);
+
+  // runtime service.abort was called for the matched session
+  assert.deepEqual(fake.aborts, ["session-run"]);
+
+  // Persisted event has sessionId: "session-run" and callId: null
+  const runs = await runService.listTaskAgentRuns(task.id);
+  const events = await runService.listRunEvents(runs[0]!.id);
+  const errorEvent = events.find((e) => e.kind === "tool" && (e.payload as { status?: string }).status === "error");
+  assert.ok(errorEvent);
+  const payload = errorEvent.payload as { sessionId?: string; callId?: unknown; detail?: string };
+  assert.equal(payload.sessionId, "session-run");
+  assert.equal(payload.callId, null);
+  assert.match(payload.detail ?? "", /Force-ended/);
+
+  await runService.stopTask(task.id).catch(() => undefined);
 });
 
 test("built-in abort_tool_call tool defaults to current task and rejects cross-project target", async () => {

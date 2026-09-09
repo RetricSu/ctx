@@ -68,7 +68,7 @@ export interface AgentToolSession {
   readonly adapters: AgentToolAdapterFiles;
   readonly loopback: { port: number; token: string };
   invoke(name: string, args?: unknown, toolCallId?: string): Promise<string>;
-  abort(toolCallId?: string): boolean;
+  abort(toolCallId: string): boolean;
   close(): Promise<void>;
 }
 
@@ -224,10 +224,11 @@ class ToolHost {
     }
   }
 
-  abort(toolCallId?: string): boolean {
+  abort(toolCallId: string): boolean {
+    if (!toolCallId) return false;
     let matched = false;
     for (const inFlight of Array.from(this.inFlightInvokes)) {
-      if (!toolCallId || inFlight.toolCallId === toolCallId) {
+      if (inFlight.toolCallId === toolCallId) {
         inFlight.abort("Tool call aborted");
         this.inFlightInvokes.delete(inFlight);
         matched = true;
