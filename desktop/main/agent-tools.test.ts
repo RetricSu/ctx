@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
-import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, INSPECT_FLOOR_NAME, inspectTaskTool, INSPECT_TASK_NAME, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseShowTextInput, parseStartTaskInput, parseUpdateAgentInput, parseUpdateTaskOwnerInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, showTextTool, SHOW_TEXT_NAME, startTaskTool, START_TASK_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME, updateTaskOwnerTool, UPDATE_TASK_OWNER_NAME } from "./agent-tool-commands.js";
+import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, INSPECT_FLOOR_NAME, inspectTaskTool, INSPECT_TASK_NAME, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseShowTextInput, parseStartTaskInput, parseSteerSquadMemberInput, parseUpdateAgentInput, parseUpdateTaskOwnerInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, showTextTool, SHOW_TEXT_NAME, startTaskTool, START_TASK_NAME, steerSquadMemberTool, STEER_SQUAD_MEMBER_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME, updateTaskOwnerTool, UPDATE_TASK_OWNER_NAME } from "./agent-tool-commands.js";
 import type { UsageProviderSnapshot, UsageSnapshot } from "../shared/ipc.js";
 
 const context: ToolContext = {
@@ -102,6 +102,16 @@ test("selectTools hides start_task from side chats and members", () => {
 test("selectTools hides update_task_owner from side chats and members", () => {
   const tool = updateTaskOwnerTool(async (input) => input.taskId);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), UPDATE_TASK_OWNER_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("selectTools hides steer_squad_member from side chats and members", () => {
+  const tool = steerSquadMemberTool(async () => "ok");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), STEER_SQUAD_MEMBER_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.equal(tool.policy.approval, "auto");
@@ -496,6 +506,20 @@ test("parseAssignSquadMemberInput truncates a long goal instead of failing", () 
   assert.throws(() => parseAssignSquadMemberInput({}), /agentId required/);
   assert.throws(() => parseAssignSquadMemberInput({ agentId: "agent_builder" }), /goal required/);
   assert.throws(() => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "   " }), /goal required/);
+});
+
+test("parseSteerSquadMemberInput requires agentId and message", () => {
+  assert.deepEqual(parseSteerSquadMemberInput({
+    agentId: "agent_builder",
+    message: "Focus on the test failure first.",
+  }), {
+    agentId: "agent_builder",
+    message: "Focus on the test failure first.",
+  });
+  assert.throws(() => parseSteerSquadMemberInput({}), /agentId required/);
+  assert.throws(() => parseSteerSquadMemberInput({ agentId: "  " }), /agentId required/);
+  assert.throws(() => parseSteerSquadMemberInput({ agentId: "agent_builder" }), /message required/);
+  assert.throws(() => parseSteerSquadMemberInput({ agentId: "agent_builder", message: "   " }), /message required/);
 });
 
 test("parseCreateTaskInput matches the human New Task composer fields", () => {

@@ -143,6 +143,8 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   assert.match(leader.system, /Builder \(read_write, agent_builder\)/);
   assert.match(leader.system, /Reviewer \(read_only, agent_reviewer\)/);
   assert.match(leader.system, /assign_squad_member/);
+  assert.match(leader.system, /steer_squad_member/);
+  assert.match(leader.system, /User messages arrive while members run/);
   assert.match(leader.system, /short slice of work/);
   assert.match(leader.system, /Do not paste the user message/);
   assert.match(leader.prompt, /rename_task/);
@@ -177,6 +179,7 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   const side = builder.build({ task, briefing, agent, squad, lane: "side" });
   assert.doesNotMatch(side.system, /leader of squad/);
   assert.doesNotMatch(side.system, /assign_squad_member/);
+  assert.doesNotMatch(side.system, /steer_squad_member/);
   assert.match(side.system, /advisory side chat/i);
 });
 

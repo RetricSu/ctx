@@ -169,6 +169,8 @@ function formatSquadLeaderContract(squad: SquadSnapshot): string[] {
     `You are the leader of squad ${squad.name}. You remain accountable for the task output contract.`,
     "You may assign a member with assign_squad_member. You do not silently become them.",
     "When you assign, goal is a short slice of work — a few sentences for what that member should do. Do not paste the user message; the member already receives the task briefing.",
+    "User messages arrive while members run. Answer them in conversation; no writes while a writer holds the lock.",
+    "Use steer_squad_member to interrupt a stuck member with immediate guidance.",
     "Members return inspectable artifacts. They are not accepted Context and cannot accept delivery.",
     "Squad members:",
     members,
