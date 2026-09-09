@@ -227,7 +227,7 @@ function FloorPanel(props: {
   live?: LiveAgentSession[];
   selectedTaskId?: string | null;
   nowMs?: number;
-  onFloorClick?(): void;
+  onFloorClick?: (() => void) | undefined;
 }): ReactElement {
   return (
     <TaskFloor

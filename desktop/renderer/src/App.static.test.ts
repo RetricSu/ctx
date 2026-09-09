@@ -1661,7 +1661,7 @@ test("the floor chat panel expands on composer focus and collapses when clicking
   assert.match(deskComposerSource, /className=\{`composer-card desk-composer-card[\s\S]*?textareaRef\.current\?\.focus\(\)/);
 
   // 2. When the user clicks the task floor lanes in the background, the panel automatically collapses.
-  assert.match(taskFloorComponentSource, /onFloorClick\?\(\): void;/);
+  assert.match(taskFloorComponentSource, /onFloorClick\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
   assert.match(taskFloorComponentSource, /<div className="task-floor" onClick=\{props\.onFloorClick\}>/);
   assert.match(taskFloorComponentSource, /<div className="task-floor is-empty" onClick=\{props\.onFloorClick\}>/);
   assert.match(appSource, /<TaskFloor[\s\S]*?onFloorClick=\{\(\) => \{\s*if \(deskPanelOpen\) setDeskPanelOpen\(false\);\s*\}\}/);

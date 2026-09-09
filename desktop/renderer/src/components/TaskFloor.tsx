@@ -16,7 +16,7 @@ interface TaskFloorProps {
   selectedTaskId: string | null;
   nowMs: number;
   onSelectTask(task: TaskRecord): void;
-  onFloorClick?(): void;
+  onFloorClick?: (() => void) | undefined;
 }
 
 function brickOwnerColor(
