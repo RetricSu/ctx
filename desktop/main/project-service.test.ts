@@ -535,6 +535,47 @@ test("persists the task access mode used to start OpenCode", async () => {
   assert.equal((await freshService.getTask(task.id)).accessMode, "auto");
 });
 
+test("queued tasks can change owner and inherited runtime follows the new Agent", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-owner-state-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date("2026-08-23T12:00:00.000Z") });
+  const agents = new AgentService(store);
+  let counter = 0;
+  const service = new ProjectService({
+    stateRoot,
+    store,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+    idGenerator: () => `owner${++counter}`,
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Reassign queued task" });
+  const builder = (await agents.listAgents()).find((agent) => agent.id === "agent_builder");
+  assert.ok(builder);
+  const runtimeTarget = { runtimeId: "pi" as const, profileId: null, model: null, reasoningEffort: null };
+  await agents.updateAgent({ ...builder, runtimeDefaults: runtimeTarget });
+
+  const updated = await service.setTaskOwner(task.id, { type: "agent", id: builder.id });
+
+  assert.equal(updated.ownerAgentId, builder.id);
+  assert.deepEqual(updated.owner, { type: "agent", id: builder.id });
+  assert.deepEqual(updated.runtimeTarget, runtimeTarget);
+  assert.deepEqual(updated.runtimeSelection, { mode: "inherit", target: null });
+  assert.equal((await service.getTask(task.id)).ownerAgentId, builder.id);
+});
+
+test("task owner cannot change after the queued state", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Locked owner" });
+  await service.setTaskStatus(task.id, "running");
+
+  await assert.rejects(
+    () => service.setTaskOwner(task.id, { type: "agent", id: "agent_builder" }),
+    /Task owner cannot be changed while the task is running/,
+  );
+});
+
 test("setTaskAccessMode allows idle-between-round statuses and rejects mid-turn and terminal tasks", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));
@@ -1754,6 +1795,22 @@ test("renames a task title and refuses empty names", async () => {
   await assert.rejects(() => service.setTaskTitle(task.id, "   "), /Task title is required/);
 });
 
+test("setTaskInitialMessage updates initialMessage for ready_to_run unstarted tasks and rejects after start", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Original title" });
+  const updated = await service.setTaskInitialMessage(task.id, "  New initial message  ");
+  assert.equal(updated.initialMessage, "New initial message");
+  assert.equal(updated.title, "Original title");
+  assert.equal((await service.getTask(task.id)).initialMessage, "New initial message");
+  await assert.rejects(() => service.setTaskInitialMessage(task.id, "   "), /Task initial message is required/);
+
+  // Rejects when not ready_to_run
+  await service.setTaskStatus(task.id, "running");
+  await assert.rejects(() => service.setTaskInitialMessage(task.id, "Changed"), /before the task has started/);
+});
+
 test("captures the original title as the first message when renaming a legacy task", async () => {
   const repo = makeRepo();
   const service = makeService();
@@ -1814,6 +1871,48 @@ test("provisions a pinned inbox for tasks that do not belong to a project", asyn
   assert.equal(dirty.kind, "inbox");
   const second = await service.createTask({ repoId: inbox.repoId, title: "Another scratch" });
   assert.equal(second.repoId, inbox.repoId);
+});
+
+test("worktree context helpers execute on task worktree without hitting repo-root idle lock", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Worktree claims", checkCommand: "" });
+
+  // Set task status to running (which normally causes assertProjectContextIdle to throw on repoRoot)
+  await service.setTaskStatus(task.id, "running");
+
+  // getTaskContext works on worktree
+  const initialContext = await service.getTaskContext(task.id);
+  assert.equal(initialContext.nodes.length, 0);
+
+  // saveTaskClaim works on worktree
+  await service.saveTaskClaim(task.id, {
+    id: "task.claim-one",
+    claim: "Claim in worktree",
+    type: "architecture_fact",
+    lifecycle: "active",
+    policy: "advisory",
+    why: "Evidence in worktree",
+    owner: null,
+    anchors: [{ path: "README.md", watch: "file", lineStart: null, lineEnd: null, note: null }],
+    edges: [],
+    tags: ["worktree"],
+  });
+
+  const updatedContext = await service.getTaskContext(task.id);
+  assert.equal(updatedContext.nodes.length, 1);
+  assert.equal(updatedContext.nodes[0]?.id, "task.claim-one");
+
+  // verifyTaskClaim works on worktree
+  const verified = await service.verifyTaskClaim(task.id, "task.claim-one");
+  assert.deepEqual(verified, ["task.claim-one"]);
+
+  // deleteTaskClaim works on worktree
+  await service.deleteTaskClaim(task.id, "task.claim-one");
+  const clearedContext = await service.getTaskContext(task.id);
+  assert.equal(clearedContext.nodes.length, 0);
 });
 
 function git(repo: string, ...args: string[]): string {

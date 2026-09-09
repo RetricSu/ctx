@@ -512,8 +512,8 @@ UI:
   Squad editor is composition only (name, members, leader) — no second
   instructions field.
 - Agent Dock default picker: union of active Agents and active squads.
-- Composer owner picker: same union for **new** tasks. Existing tasks keep
-  their owner; changing Agent on an existing task remains a handoff, not a
+- Composer owner picker: same union for **new** tasks and queued `ready_to_run`
+  tasks. Once a task has started, changing Agent remains a handoff, not a
   silent squad rewrite.
 - Task header: squad name + leader subtitle when `owner.type === "squad"`.
 - Run History: Agent runs / Side chats / **Assignments** (member runs).

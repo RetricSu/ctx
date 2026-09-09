@@ -301,6 +301,16 @@ export function RuntimeSwitchNotice(props: { message: string; brief?: string | n
   );
 }
 
+/** True when a status message describes a runtime-switch handoff, not a task-status chip. */
+export function isVisibleRuntimeSwitchStatus(message: string): boolean {
+  return /switching runtimes|runtime changed|handoff brief|Switched from /i.test(message);
+}
+
+/** True when a runtime-switch status message completed the switch to the new runtime. */
+export function isCompletedRuntimeSwitchStatus(message: string): boolean {
+  return /Switched from |runtime changed/i.test(message);
+}
+
 /** True when a status message is a provider/server reconnect notice, not a task-status chip. */
 export function isReconnectStatus(message: string): boolean {
   return /Provider connection lost|Provider connection restored|Reconnecting in \d+s \(attempt \d+\/\d+\)|Reconnecting the provider channel/i.test(message);
@@ -388,6 +398,29 @@ export function ReconnectNotice(props: { message: string; occurredAt: string; ru
       <LoaderCircle className="run-status-spin" size={14} aria-hidden="true" />
       <span className="reconnect-notice-label">{label}</span>
       {attempt ? <span className="reconnect-notice-attempt">{attempt}</span> : null}
+    </div>
+  );
+}
+
+/** Compact idle notice for never-started tasks: status dot + copy + compact Start CTA. */
+export function TaskStartNotice(props: {
+  runtimeName: string;
+  busy?: boolean;
+  disabled?: boolean;
+  onStartTask?(): void;
+}): ReactElement {
+  return (
+    <div className="task-start-notice" role="status" aria-label="Not started yet">
+      <span className="status-dot is-idle" aria-hidden="true" />
+      <span className="task-start-notice-label">Not started yet</span>
+      <button
+        className="button-primary"
+        type="button"
+        onClick={props.onStartTask}
+        disabled={props.disabled}
+      >
+        {props.busy ? "Starting…" : `Start ${props.runtimeName}`}
+      </button>
     </div>
   );
 }
@@ -999,15 +1032,17 @@ export interface ParsedToolSection {
 
 export function ToolEvent(props: {
   tool: string;
-  title?: string | null;
-  detail?: string | null;
-  status?: string;
+  title?: string | null | undefined;
+  detail?: string | null | undefined;
+  status?: string | undefined;
+  onAbort?: (() => void) | undefined;
 }): ReactElement {
   const detail = props.detail?.trim() || "";
   const sections = parseToolSections(detail);
   const presentation = toolPresentation(props.tool, props.title, sections);
   const status = toolStatus(props.status);
-  const hasDetails = sections.length > 0 || detail.length > 0;
+  const isRunning = props.status === "running";
+  const hasDetails = sections.length > 0 || detail.length > 0 || isRunning;
   const [open, setOpen] = useState(props.status === "error");
   useEffect(() => {
     if (props.status === "error") setOpen(true);
@@ -1029,6 +1064,20 @@ export function ToolEvent(props: {
               <summary>View raw input</summary>
               <pre>{detail}</pre>
             </details>
+          ) : null}
+          {isRunning && props.onAbort ? (
+            <div className="tool-event-actions">
+              <button
+                type="button"
+                className="button-quiet is-danger"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onAbort?.();
+                }}
+              >
+                Force end
+              </button>
+            </div>
           ) : null}
         </div>
       ) : null}

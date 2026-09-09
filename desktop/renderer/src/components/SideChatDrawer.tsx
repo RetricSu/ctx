@@ -13,7 +13,8 @@ import {
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { AgentDefinition, AgentRun, AgentRunStatus, TaskRunEvent } from "../../../shared/ipc.js";
+import type { AgentDefinition, AgentRun, AgentRunStatus, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
+import { SIDE_CHAT_DEFAULT_FOLLOWUP } from "../../../shared/ipc.js";
 import {
   AnalysisMessage,
   friendlyErrorMessage,
@@ -42,6 +43,7 @@ interface SideChatDrawerProps {
   onStop(): void;
   onPermission(event: Extract<TaskRunEvent, { kind: "permission" }>, reply: "once" | "reject"): void;
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
+  onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
 }
 
 interface SideChatLaunchingDrawerProps {
@@ -87,13 +89,13 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
   const status = sideChatStatus(props.run.status);
   const sendFollowup = async (event: FormEvent) => {
     event.preventDefault();
-    const next = message.trim();
-    if (!next || !ui.canCompose || props.busy || sending) return;
+    const next = message.trim() || SIDE_CHAT_DEFAULT_FOLLOWUP;
+    if (!ui.canCompose || props.busy || sending) return;
     stickToBottomRef.current = true;
     setMessage("");
     setSending(true);
     try {
-      if (!await props.onFollowup(next)) setMessage(next);
+      if (!await props.onFollowup(next)) setMessage(message);
     } finally {
       setSending(false);
     }
@@ -149,7 +151,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
                 event.currentTarget.form?.requestSubmit();
               }}
             />
-            <button className="composer-submit" type="submit" disabled={props.busy || sending || !message.trim()} aria-label="Send side chat message"><ArrowUp size={16} /></button>
+            <button className="composer-submit" type="submit" disabled={props.busy || sending} aria-label="Send side chat message"><ArrowUp size={16} /></button>
           </form>
         ) : null}
         <span>{sideChatFooterHint(props.run.status, ui.canResume)}</span>
@@ -264,7 +266,23 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
     flushText();
     if (event.kind === "tool") {
       if (!toolStackKey) toolStackKey = item.id;
-      toolBuffer.push(<ToolEvent key={item.id} tool={event.tool} title={event.title} detail={event.detail ?? null} status={event.status} />);
+      toolBuffer.push(
+        <ToolEvent
+          key={item.id}
+          tool={event.tool}
+          title={event.title}
+          detail={event.detail ?? null}
+          status={event.status}
+          onAbort={props.onAbortToolCall ? () => {
+            props.onAbortToolCall?.({
+              taskId: event.taskId || props.run.taskId,
+              runId: event.runId ?? props.run.id,
+              callId: event.callId ?? undefined,
+              sessionId: event.sessionId ?? undefined,
+            });
+          } : undefined}
+        />,
+      );
       continue;
     }
     flushTools();

@@ -19,6 +19,7 @@ test("parses Pi assistant usage as the latest context occupancy", () => {
     JSON.stringify({ type: "message", message: { role: "assistant", usage: { input: 900, cacheRead: 800, totalTokens: 1810 } } }),
   ].join("\n");
   assert.deepEqual(parseSessionUsage("pi", contents), { usedTokens: 1810, windowTokens: null });
+  assert.deepEqual(parseSessionUsage("omp", contents), { usedTokens: 1810, windowTokens: null });
 });
 
 test("parses Codex last_token_usage against the model context window", () => {

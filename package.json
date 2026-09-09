@@ -69,6 +69,7 @@
       "**/node-pty/**"
     ],
     "directories": {
+      "buildResources": "build",
       "output": "release"
     },
     "files": [
@@ -81,7 +82,7 @@
     ],
     "mac": {
       "target": "dir",
-      "icon": "desktop/resources/ctx-logo.png",
+      "icon": "build/icon.png",
       "category": "public.app-category.developer-tools"
     }
   }

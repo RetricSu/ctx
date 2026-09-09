@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import type {
   ImageAttachmentInput,
   RuntimeDescriptor,
+  RuntimeId,
   RuntimeModelCatalog,
   RuntimeModelOption,
   RuntimeModelRef,
@@ -24,11 +25,27 @@ import { runtimeToolAdapters } from "./agent-tools.js";
 const execFileAsync = promisify(execFile);
 export const MINIMUM_PI_VERSION = "0.70.0";
 export const EXPECTED_PI_VERSION = MINIMUM_PI_VERSION;
+export const MINIMUM_OMP_VERSION = "18.0.0";
+export const EXPECTED_OMP_VERSION = MINIMUM_OMP_VERSION;
 /** First Pi release that emits `agent_settled` after `agent_end`. */
 export const AGENT_SETTLED_MIN_VERSION = "0.80.4";
 
+export type PiCliRuntimeId = Extract<RuntimeId, "pi" | "omp">;
+
+interface PiCliRuntimeConfig {
+  label: string;
+  binaryPath: string;
+  expectedVersion: string;
+}
+
+const PI_CLI_RUNTIME_CONFIGS: Record<PiCliRuntimeId, PiCliRuntimeConfig> = {
+  pi: { label: "Pi", binaryPath: "pi", expectedVersion: EXPECTED_PI_VERSION },
+  omp: { label: "Oh My Pi", binaryPath: "omp", expectedVersion: EXPECTED_OMP_VERSION },
+};
+
 const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-const READ_ONLY_TOOLS = "read,grep,find,ls";
+const PI_READ_ONLY_TOOLS = "read,grep,find,ls";
+const OMP_READ_ONLY_TOOLS = "read,grep,glob";
 
 interface PendingRequest {
   resolve(value: Record<string, unknown>): void;
@@ -52,6 +69,7 @@ interface PendingUiRequest {
 }
 
 export interface PiCliServiceOptions {
+  runtimeId?: PiCliRuntimeId;
   binaryPath?: string;
   expectedVersion?: string;
   requestTimeoutMs?: number;
@@ -59,7 +77,8 @@ export interface PiCliServiceOptions {
 }
 
 export class PiCliService implements AgentRuntimeService {
-  readonly runtimeId = "pi" as const;
+  readonly runtimeId: PiCliRuntimeId;
+  private readonly runtimeLabel: string;
   private readonly binaryPath: string;
   private readonly expectedVersion: string;
   private readonly requestTimeoutMs: number;
@@ -81,8 +100,11 @@ export class PiCliService implements AgentRuntimeService {
   private _status: AgentRuntimeStatus = "stopped";
 
   constructor(options: PiCliServiceOptions = {}) {
-    this.binaryPath = options.binaryPath ?? "pi";
-    this.expectedVersion = options.expectedVersion ?? EXPECTED_PI_VERSION;
+    this.runtimeId = options.runtimeId ?? "pi";
+    const config = PI_CLI_RUNTIME_CONFIGS[this.runtimeId];
+    this.runtimeLabel = config.label;
+    this.binaryPath = options.binaryPath ?? config.binaryPath;
+    this.expectedVersion = options.expectedVersion ?? config.expectedVersion;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     this.turnTimeoutMs = options.turnTimeoutMs ?? 600_000;
   }
@@ -98,21 +120,26 @@ export class PiCliService implements AgentRuntimeService {
 
   async start(options: AgentRuntimeStartOptions): Promise<void> {
     if (this._status !== "stopped" && this._status !== "crashed") {
-      throw new Error(`Pi RPC cannot start while ${this._status}.`);
+      throw new Error(`${this.runtimeLabel} RPC cannot start while ${this._status}.`);
     }
-    if (options.target.runtimeId !== "pi") {
-      throw new Error(`Pi received a ${options.target.runtimeId} runtime target.`);
+    if (options.target.runtimeId !== this.runtimeId) {
+      throw new Error(`${this.runtimeLabel} received a ${options.target.runtimeId} runtime target.`);
     }
-    const inspection = await inspectPiInstallation(this.binaryPath, this.expectedVersion);
+    const inspection = await inspectPiInstallation({
+      binaryPath: this.binaryPath,
+      expectedVersion: this.expectedVersion,
+      runtimeId: this.runtimeId,
+    });
     if (!inspection.compatible || !inspection.binaryPath) {
-      throw new Error(inspection.issue ?? `Pi ${this.expectedVersion} or newer is required.`);
+      throw new Error(inspection.issue ?? `${this.runtimeLabel} ${this.expectedVersion} or newer is required.`);
     }
     this.startOptions = options;
     this.stopping = false;
     this.sessionKey = null;
     this.streaming = false;
     this.settled = false;
-    this.idleOnAgentEnd = inspection.version == null
+    this.idleOnAgentEnd = this.runtimeId === "omp"
+      || inspection.version == null
       || compareSemanticVersions(inspection.version, AGENT_SETTLED_MIN_VERSION) < 0;
     this.setStatus("starting");
     const child = spawn(inspection.binaryPath, piSpawnArgs(options), {
@@ -134,7 +161,7 @@ export class PiCliService implements AgentRuntimeService {
     child.once("error", (error) => this.handleCrash(error.message));
     child.once("exit", (code, signal) => {
       if (!this.stopping && this._status !== "stopped") {
-        this.handleCrash(`Pi RPC exited (${signal ?? code ?? "unknown"}).`);
+        this.handleCrash(`${this.runtimeLabel} RPC exited (${signal ?? code ?? "unknown"}).`);
       }
     });
 
@@ -161,7 +188,7 @@ export class PiCliService implements AgentRuntimeService {
   async resumeSession(sessionId: string): Promise<void> {
     this.requireStartOptions();
     const result = await this.request("switch_session", { sessionPath: sessionId });
-    if (result.cancelled === true) throw new Error("Pi cancelled session resume.");
+    if (result.cancelled === true) throw new Error(`${this.runtimeLabel} cancelled session resume.`);
     this.sessionKey = sessionId;
     await this.applyTarget(this.startOptions?.target.model ?? undefined, this.startOptions?.target.reasoningEffort);
   }
@@ -173,11 +200,11 @@ export class PiCliService implements AgentRuntimeService {
     const models = arrayField(response.models).flatMap((value): RuntimeModelOption[] => {
       if (!isRecord(value)) return [];
       const modelId = stringValue(value.id);
-      const providerId = stringValue(value.provider);
+      const providerId = stringValue(value.provider) ?? stringValue(value.providerId);
       if (!modelId || !providerId) return [];
       const reasoning = value.reasoning === true;
       return [{
-        runtimeId: "pi",
+        runtimeId: this.runtimeId,
         profileId: options.target.profileId,
         providerId,
         modelId,
@@ -190,9 +217,9 @@ export class PiCliService implements AgentRuntimeService {
         isDefault: selected?.providerId === providerId && selected.modelId === modelId,
       }];
     });
-    if (selected && !models.some((model) => model.providerId === selected.providerId && model.modelId === selected.modelId)) {
+    if (selected?.providerId && !models.some((model) => model.providerId === selected.providerId && model.modelId === selected.modelId)) {
       models.unshift({
-        runtimeId: "pi",
+        runtimeId: this.runtimeId,
         profileId: options.target.profileId,
         providerId: selected.providerId,
         modelId: selected.modelId,
@@ -209,7 +236,7 @@ export class PiCliService implements AgentRuntimeService {
       const first = models[0];
       if (first) first.isDefault = true;
     }
-    return { runtimeId: "pi", profileId: options.target.profileId, models };
+    return { runtimeId: this.runtimeId, profileId: options.target.profileId, models };
   }
 
   async prompt(
@@ -225,7 +252,7 @@ export class PiCliService implements AgentRuntimeService {
   async promptText(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<string> {
     this.assertSession(sessionId);
     await this.applyTarget(model, this.startOptions?.target.reasoningEffort);
-    const turnId = `pi-turn-${++this.requestId}`;
+    const turnId = `${this.runtimeId}-turn-${++this.requestId}`;
     const pending = this.waitForTurn(sessionId, turnId);
     try {
       await this.sendPrompt(prompt, system, []);
@@ -258,7 +285,7 @@ export class PiCliService implements AgentRuntimeService {
     try {
       return JSON.parse(stripJsonFence(text)) as unknown;
     } catch (error) {
-      throw new RuntimeStructuredOutputError(`Pi returned invalid structured output: ${errorMessage(error)}`);
+      throw new RuntimeStructuredOutputError(`${this.runtimeLabel} returned invalid structured output: ${errorMessage(error)}`);
     }
   }
 
@@ -330,12 +357,12 @@ export class PiCliService implements AgentRuntimeService {
     this.child = null;
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeout);
-      pending.reject(new Error("Pi RPC stopped before the request completed."));
+      pending.reject(new Error(`${this.runtimeLabel} RPC stopped before the request completed.`));
     }
     this.pending.clear();
     for (const turn of this.synchronousTurns.values()) {
       clearTimeout(turn.timeout);
-      turn.reject(new Error("Pi RPC stopped before the turn completed."));
+      turn.reject(new Error(`${this.runtimeLabel} RPC stopped before the turn completed.`));
     }
     this.synchronousTurns.clear();
     this.uiRequests.clear();
@@ -389,7 +416,7 @@ export class PiCliService implements AgentRuntimeService {
     return new Promise<string>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.synchronousTurns.delete(turnId);
-        reject(new Error(`Pi turn exceeded ${Math.round(this.turnTimeoutMs / 1_000)} seconds.`));
+        reject(new Error(`${this.runtimeLabel} turn exceeded ${Math.round(this.turnTimeoutMs / 1_000)} seconds.`));
       }, this.turnTimeoutMs);
       timeout.unref();
       this.synchronousTurns.set(turnId, { sessionId, text: "", resolve, reject, timeout });
@@ -407,11 +434,11 @@ export class PiCliService implements AgentRuntimeService {
 
   private request(type: string, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     this.requireChild();
-    const id = `pi-${++this.requestId}`;
+    const id = `${this.runtimeId}-${++this.requestId}`;
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Pi ${type} request timed out.`));
+        reject(new Error(`${this.runtimeLabel} ${type} request timed out.`));
       }, this.requestTimeoutMs);
       timeout.unref();
       this.pending.set(id, { resolve, reject, timeout });
@@ -444,6 +471,7 @@ export class PiCliService implements AgentRuntimeService {
   private handleMessage(value: unknown): void {
     if (!isRecord(value)) return;
     const type = stringValue(value.type);
+    if (type === "ready") return;
     if (type === "response") {
       this.handleResponse(value);
       return;
@@ -463,7 +491,7 @@ export class PiCliService implements AgentRuntimeService {
     this.pending.delete(id);
     clearTimeout(pending.timeout);
     if (value.success === false) {
-      pending.reject(new Error(stringValue(value.error) ?? `Pi ${stringValue(value.command) ?? "request"} failed.`));
+      pending.reject(new Error(stringValue(value.error) ?? `${this.runtimeLabel} ${stringValue(value.command) ?? "request"} failed.`));
       return;
     }
     pending.resolve(isRecord(value.data) ? value.data : value);
@@ -477,7 +505,7 @@ export class PiCliService implements AgentRuntimeService {
     if (method === "notify" || method === "setStatus" || method === "setWidget" || method === "setTitle" || method === "set_editor_text") {
       return;
     }
-    const requestId = `pi:${rpcId}`;
+    const requestId = `${this.runtimeId}:${rpcId}`;
     if (method === "confirm") {
       const request: TaskPermissionRequest = {
         requestId,
@@ -490,7 +518,7 @@ export class PiCliService implements AgentRuntimeService {
       this.emit({ kind: "permission", request });
       return;
     }
-    const questions = extensionQuestions(method, value);
+    const questions = extensionQuestions(method, value, this.runtimeId, this.runtimeLabel);
     this.uiRequests.set(requestId, { kind: "question", sessionId, rpcId, questions });
     const request: TaskQuestionRequest = { requestId, sessionId, questions };
     this.emit({ kind: "question", request });
@@ -553,11 +581,12 @@ export class PiCliService implements AgentRuntimeService {
         this.emit({ kind: "retrying", sessionId, message: "The model provider is reconnecting." });
         return;
       }
-      if (this.idleOnAgentEnd && !this.settled) this.finishTurns(sessionId);
+      const terminal = this.runtimeId === "omp" ? value.isTerminal !== false : this.idleOnAgentEnd;
+      if (terminal && !this.settled) this.finishTurns(sessionId);
       return;
     }
     if (type === "extension_error") {
-      this.emit({ kind: "error", sessionId, message: stringValue(value.error) ?? "Pi extension error." });
+      this.emit({ kind: "error", sessionId, message: stringValue(value.error) ?? `${this.runtimeLabel} extension error.` });
       return;
     }
     this.emit({ kind: "raw", type, sessionId });
@@ -582,18 +611,18 @@ export class PiCliService implements AgentRuntimeService {
   private assertSession(sessionId: string): void {
     this.requireStartOptions();
     if (this.sessionKey && this.sessionKey !== sessionId) {
-      throw new Error("Pi session does not match the active RPC process.");
+      throw new Error(`${this.runtimeLabel} session does not match the active RPC process.`);
     }
     this.sessionKey = sessionId;
   }
 
   private requireChild(): ChildProcessWithoutNullStreams {
-    if (!this.child) throw new Error("Pi RPC is not running.");
+    if (!this.child) throw new Error(`${this.runtimeLabel} RPC is not running.`);
     return this.child;
   }
 
   private requireStartOptions(): AgentRuntimeStartOptions {
-    if (this._status !== "running" || !this.startOptions) throw new Error("Pi RPC is not ready.");
+    if (this._status !== "running" || !this.startOptions) throw new Error(`${this.runtimeLabel} RPC is not ready.`);
     return this.startOptions;
   }
 
@@ -627,10 +656,26 @@ export class PiCliService implements AgentRuntimeService {
   }
 }
 
+export interface InspectPiInstallationOptions {
+  binaryPath?: string;
+  expectedVersion?: string;
+  runtimeId?: PiCliRuntimeId;
+}
+
+export function inspectPiInstallation(options?: InspectPiInstallationOptions): Promise<RuntimeDescriptor>;
+export function inspectPiInstallation(binaryPath?: string, expectedVersion?: string, runtimeId?: PiCliRuntimeId): Promise<RuntimeDescriptor>;
 export async function inspectPiInstallation(
-  binaryPath = "pi",
-  expectedVersion = EXPECTED_PI_VERSION,
+  binaryPathOrOptions: string | InspectPiInstallationOptions = {},
+  positionalExpectedVersion?: string,
+  positionalRuntimeId?: PiCliRuntimeId,
 ): Promise<RuntimeDescriptor> {
+  const options = typeof binaryPathOrOptions === "string"
+    ? { binaryPath: binaryPathOrOptions, expectedVersion: positionalExpectedVersion, runtimeId: positionalRuntimeId }
+    : binaryPathOrOptions;
+  const runtimeId = options.runtimeId ?? "pi";
+  const config = PI_CLI_RUNTIME_CONFIGS[runtimeId];
+  const binaryPath = options.binaryPath ?? config.binaryPath;
+  const expectedVersion = options.expectedVersion ?? config.expectedVersion;
   let resolvedPath: string | null = null;
   try {
     const resolved = await resolveRuntimeBinary(binaryPath);
@@ -642,20 +687,20 @@ export async function inspectPiInstallation(
     const version = parsePiVersion(result.stdout.trim() || result.stderr.trim());
     const compatible = version !== null && compareSemanticVersions(version, expectedVersion) >= 0;
     return {
-      id: "pi",
-      label: "Pi",
+      id: runtimeId,
+      label: config.label,
       installed: true,
       compatible,
       expectedVersion,
       binaryPath: resolvedPath,
       version,
-      issue: compatible ? null : `Pi ${expectedVersion} or newer is required; found ${version ?? "an unknown version"}.`,
+      issue: compatible ? null : `${config.label} ${expectedVersion} or newer is required; found ${version ?? "an unknown version"}.`,
       profiles: [{ id: "", label: "Default", isDefault: true }],
     };
   } catch (error) {
     return {
-      id: "pi",
-      label: "Pi",
+      id: runtimeId,
+      label: config.label,
       installed: false,
       compatible: false,
       expectedVersion,
@@ -668,14 +713,17 @@ export async function inspectPiInstallation(
 }
 
 function piSpawnArgs(options: AgentRuntimeStartOptions): string[] {
+  const isOmp = options.target.runtimeId === "omp";
   const args = ["--mode", "rpc"];
   const adapters = runtimeToolAdapters(options);
   if (adapters?.piExtensionPath) args.push("-e", adapters.piExtensionPath);
   if (options.candidate) {
-    args.push("--no-tools", "--no-session", "--no-approve");
+    args.push("--no-tools", "--no-session");
+    if (!isOmp) args.push("--no-approve");
   } else if (options.workspaceMode === "read_only") {
-    args.push("--tools", READ_ONLY_TOOLS, "--approve");
-  } else {
+    args.push("--tools", isOmp ? OMP_READ_ONLY_TOOLS : PI_READ_ONLY_TOOLS);
+    if (!isOmp) args.push("--approve");
+  } else if (!isOmp) {
     args.push("--approve");
   }
   const model = options.target.model;
@@ -692,8 +740,8 @@ function sessionKeyFromState(state: Record<string, unknown>): string | null {
   return stringValue(state.sessionFile) ?? stringValue(state.sessionId) ?? null;
 }
 
-function extensionQuestions(method: string, value: Record<string, unknown>): TaskQuestion[] {
-  const title = stringValue(value.title) ?? "Pi question";
+function extensionQuestions(method: string, value: Record<string, unknown>, runtimeId: PiCliRuntimeId, runtimeLabel: string): TaskQuestion[] {
+  const title = stringValue(value.title) ?? `${runtimeLabel} question`;
   const options = arrayField(value.options).flatMap((option) => {
     if (typeof option === "string") return [{ label: option, description: "" }];
     if (isRecord(option) && typeof option.label === "string") {
@@ -702,7 +750,7 @@ function extensionQuestions(method: string, value: Record<string, unknown>): Tas
     return [];
   });
   return [{
-    id: "pi-question",
+    id: `${runtimeId}-question`,
     header: title,
     question: stringValue(value.message) ?? stringValue(value.placeholder) ?? title,
     options,

@@ -15,6 +15,9 @@ class FakeOpenCodeRun {
   starts: StartOptions[] = [];
   prompts: Array<{ sessionId: string; prompt: string; system?: string }> = [];
   sessions: string[] = [];
+  resumes: string[] = [];
+  promptHook: ((sessionId: string, prompt: string) => void | Promise<void>) | null = null;
+  resumeSession?: (sessionId: string) => Promise<void>;
   private listeners = new Set<(event: OpenCodeServiceEvent) => void>();
   private sessionCount = 0;
 
@@ -36,6 +39,7 @@ class FakeOpenCodeRun {
 
   async prompt(sessionId: string, prompt: string, system?: string, _model?: OpenCodeModelRef): Promise<void> {
     this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}) });
+    await this.promptHook?.(sessionId, prompt);
   }
 
   async abort(): Promise<boolean> {
@@ -53,6 +57,13 @@ const DEFAULT_TARGET: RuntimeTarget = {
   runtimeId: "opencode",
   profileId: null,
   model: null,
+  reasoningEffort: null,
+};
+
+const OMP_TARGET: RuntimeTarget = {
+  runtimeId: "omp",
+  profileId: null,
+  model: { providerId: "google", modelId: "composer-2.5-fast" },
   reasoningEffort: null,
 };
 
@@ -145,19 +156,75 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   assert.ok(inspect);
   await assert.rejects(inspect, /Desk is not a construction task/);
 
-  // A desk session can queue a Todo and start it later, like create_task.
+  // A desk session can queue a Todo, update its owner, and start it later.
   const queued = await fake.starts[0]?.toolSession?.invoke("create_task", { title: "Queued docs pass", autostart: false });
   assert.match(queued ?? "", /without starting it/);
   const queuedTask = (await projectService.listTasks()).find((task) => task.title === "Queued docs pass");
   assert.ok(queuedTask);
   assert.equal(queuedTask.status, "ready_to_run");
-  const started = await fake.starts[0]?.toolSession?.invoke("start_task", { taskId: queuedTask.id });
+
+  // Reassigning to Manager from desk redirects to defaultOwner with a warning note.
+  const deskSession = fake.starts[0]?.toolSession;
+  assert.ok(deskSession);
+  const reassignedManager = await deskSession.invoke("update_task_owner", {
+    taskId: queuedTask.id,
+    ownerId: MANAGER_AGENT_ID,
+  });
+  assert.match(reassignedManager ?? "", /Manager cannot own construction work/);
+  assert.match(reassignedManager ?? "", /project default owner/);
+  const afterManager = await projectService.getTask(queuedTask.id);
+  assert.notEqual(afterManager.ownerAgentId, MANAGER_AGENT_ID);
+
+  // Desk target is rejected.
+  await assert.rejects(deskSession.invoke("update_task_owner", { taskId: deskId, ownerId: "agent_generalist" }), /Desk is not a construction task/);
+
+  // Reassign to agent_generalist explicitly and start.
+  await deskSession.invoke("update_task_owner", { taskId: queuedTask.id, ownerId: "agent_generalist" });
+  assert.equal((await projectService.getTask(queuedTask.id)).ownerAgentId, "agent_generalist");
+
+  const started = await deskSession.invoke("start_task", { taskId: queuedTask.id });
   assert.match(started ?? "", /Started task Queued docs pass/);
   assert.equal((await projectService.getTask(queuedTask.id)).status, "running");
   // Desk targets are still rejected.
-  const deskSession = fake.starts[0]?.toolSession;
-  assert.ok(deskSession);
   await assert.rejects(deskSession.invoke("start_task", { taskId: deskId }), /Desk is not a construction task/);
+
+  // A desk session can queue another Todo and patch it with update_task.
+  await fake.starts[0]?.toolSession?.invoke("create_task", { title: "Queued patch pass", autostart: false });
+  const queuedPatchTask = (await projectService.listTasks()).find((task) => task.title === "Queued patch pass");
+  assert.ok(queuedPatchTask);
+  assert.equal(queuedPatchTask.status, "ready_to_run");
+
+  // Reassigning to Manager from desk via update_task redirects to defaultOwner.
+  const reassignedByPatch = await deskSession.invoke("update_task", {
+    taskId: queuedPatchTask.id,
+    ownerId: MANAGER_AGENT_ID,
+  });
+  assert.match(reassignedByPatch ?? "", /Manager cannot own construction work/);
+  assert.match(reassignedByPatch ?? "", /project default owner/);
+
+  // Desk target is rejected for update_task.
+  await assert.rejects(deskSession.invoke("update_task", { taskId: deskId, title: "Desk patch" }), /Desk is not a construction task/);
+
+  // Patch title, message, accessMode, and owner.
+  const patched = await deskSession.invoke("update_task", {
+    taskId: queuedPatchTask.id,
+    title: "Patched pass",
+    message: "Updated initial instruction",
+    ownerId: "agent_generalist",
+    accessMode: "full",
+  });
+  assert.match(patched ?? "", /Updated task Patched pass/);
+  assert.match(patched ?? "", /It does not change this task/);
+  const afterPatch = await projectService.getTask(queuedPatchTask.id);
+  assert.equal(afterPatch.title, "Patched pass");
+  assert.equal(afterPatch.initialMessage, "Updated initial instruction");
+  assert.equal(afterPatch.ownerAgentId, "agent_generalist");
+  assert.equal(afterPatch.accessMode, "full");
+
+  // start_task starts the patched task.
+  const startedPatch = await deskSession.invoke("start_task", { taskId: queuedPatchTask.id });
+  assert.match(startedPatch ?? "", /Started task Patched pass/);
+  assert.equal((await projectService.getTask(queuedPatchTask.id)).status, "running");
 });
 
 test("an idle desk run survives shutdown and the next message starts fresh", async () => {
@@ -310,6 +377,136 @@ test("sending to another session releases the live one first and only one stays 
   assert.equal(fake.starts.length, 3);
 });
 
+test("resuming a failed desk conversation captures a brief before switching runtimes", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  previous.resumeSession = async (sessionId) => {
+    previous.resumes.push(sessionId);
+  };
+  previous.promptHook = async (sessionId, prompt) => {
+    if (!prompt.includes("handing this task off")) return;
+    previous.emit({ kind: "text", sessionId, text: "Keep the layered cache; skip the rewrite." });
+    previous.emit({ kind: "idle", sessionId });
+  };
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, deskSwitchFactory(previous, next));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const first = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Hello",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  previous.emit({ kind: "error", sessionId: previous.sessions[0]!, message: "You've hit your usage limit." });
+  await waitFor(() => runService.listLiveSessions().sessions.length === 0);
+  assert.equal((await runService.listTaskAgentRuns(deskId)).at(-1)?.status, "failed");
+
+  const resumed = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Try the other model",
+    runId: first.id,
+    runtimeTarget: OMP_TARGET,
+  });
+  assert.equal(resumed.id, first.id);
+  assert.equal(resumed.runtimeTarget.runtimeId, "omp");
+  assert.deepEqual(previous.resumes, [previous.sessions[0]]);
+  assert.ok(previous.prompts.some((item) => item.prompt.includes("handing this task off")));
+  assert.equal(next.starts.at(-1)?.target?.runtimeId, "omp");
+  assert.match(next.prompts[0]?.prompt ?? "", /Keep the layered cache; skip the rewrite/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Try the other model/);
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Summarizing the previous conversation before switching runtimes.")));
+});
+
+test("switching runtime on an idle live desk conversation captures a brief and hands off", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  previous.resumeSession = async (sessionId) => {
+    previous.resumes.push(sessionId);
+  };
+  previous.promptHook = async (sessionId, prompt) => {
+    if (!prompt.includes("handing this task off")) return;
+    previous.emit({ kind: "text", sessionId, text: "Desk handoff: keep the architecture intact." });
+    previous.emit({ kind: "idle", sessionId });
+  };
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, deskSwitchFactory(previous, next));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const first = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Initial request",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  // Successful turn completed normally
+  previous.emit({ kind: "text", sessionId: previous.sessions[0]!, text: "Initial response from OpenCode." });
+  previous.emit({ kind: "idle", sessionId: previous.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+
+  // Desk conversation is alive and in idle state
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+  assert.equal((await runService.listTaskAgentRuns(deskId)).at(-1)?.status, "idle");
+
+  // Send follow-up with newly selected runtime target
+  const resumed = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Continue with new model",
+    runId: first.id,
+    runtimeTarget: OMP_TARGET,
+  });
+  assert.equal(resumed.id, first.id);
+  assert.equal(resumed.runtimeTarget.runtimeId, "omp");
+  assert.deepEqual(previous.resumes, [previous.sessions[0]]);
+  assert.ok(previous.prompts.some((item) => item.prompt.includes("handing this task off")));
+  assert.equal(next.starts.at(-1)?.target?.runtimeId, "omp");
+  assert.match(next.prompts[0]?.prompt ?? "", /Desk handoff: keep the architecture intact/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Continue with new model/);
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Summarizing the previous conversation before switching runtimes.")));
+});
+
+test("resuming a failed desk conversation falls back to a transcript when the brief fails", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  previous.resumeSession = async () => {
+    throw new Error("old session is gone");
+  };
+  const runService = new TaskRunService(projectService, deskSwitchFactory(previous, next));
+
+  const first = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Hello",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  previous.emit({ kind: "error", sessionId: previous.sessions[0]!, message: "You've hit your usage limit." });
+  await waitFor(() => runService.listLiveSessions().sessions.length === 0);
+
+  const resumed = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Try the other model",
+    runId: first.id,
+    runtimeTarget: OMP_TARGET,
+  });
+  assert.equal(resumed.id, first.id);
+  assert.equal(resumed.runtimeTarget.runtimeId, "omp");
+  assert.match(next.prompts[0]?.prompt ?? "", /Conversation transcript excerpt/);
+  assert.match(next.prompts[0]?.prompt ?? "", /User: Hello/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Try the other model/);
+  assert.equal((next.prompts[0]?.prompt ?? "").includes("Keep the layered cache"), false);
+});
+
 test("a mid-turn live desk is stopped when another conversation takes over", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
@@ -336,20 +533,36 @@ test("a mid-turn live desk is stopped when another conversation takes over", asy
   assert.equal(runService.listLiveSessions().sessions[0]?.runId, first.id);
 });
 
+function fakeRuntimeDescriptor(id: RuntimeTarget["runtimeId"], label: string) {
+  return {
+    id,
+    label,
+    installed: true,
+    compatible: true,
+    expectedVersion: "1.0.0",
+    binaryPath: `/fake/${id}`,
+    version: "1.0.0",
+    issue: null,
+    profiles: [{ id: "", label: "Default", isDefault: true }],
+  };
+}
+
 function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
   return {
-    inspectAll: async () => ({ runtimes: [{
-      id: "opencode",
-      label: "OpenCode",
-      installed: true,
-      compatible: true,
-      expectedVersion: "1.17.15",
-      binaryPath: "/fake/opencode",
-      version: "1.17.15",
-      issue: null,
-      profiles: [{ id: "", label: "Default", isDefault: true }],
-    }] }),
+    inspectAll: async () => ({ runtimes: [fakeRuntimeDescriptor("opencode", "OpenCode")] }),
     createService: () => create() as unknown as AgentRuntimeService,
+  };
+}
+
+function deskSwitchFactory(previous: FakeOpenCodeRun, next: FakeOpenCodeRun): AgentRuntimeFactory {
+  return {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("omp", "Oh My Pi"),
+      ],
+    }),
+    createService: (target) => (target.runtimeId === "omp" ? next : previous) as unknown as AgentRuntimeService,
   };
 }
 

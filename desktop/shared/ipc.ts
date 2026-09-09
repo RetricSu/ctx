@@ -16,6 +16,14 @@ export const AGENT_AVATAR_MIME_TYPES: readonly ImageAttachmentMimeType[] = [
 export const MANAGER_AGENT_ID = "agent_manager";
 export const DESK_TASK_PREFIX = "desk:";
 
+/** Prompt used when a side chat is opened without a message: the Agent already has
+ * the task context (briefing, snapshot, instructions) and should offer advice on its own. */
+export const SIDE_CHAT_DEFAULT_OPENING = "Review the task and offer your advice.";
+
+/** Prompt used when a side chat follow-up is sent without text: nudge the Agent to
+ * continue with what it already knows from the advisory conversation. */
+export const SIDE_CHAT_DEFAULT_FOLLOWUP = "Continue.";
+
 export function deskTaskId(repoId: string): string {
   return `${DESK_TASK_PREFIX}${repoId}`;
 }
@@ -53,6 +61,7 @@ export interface ImageAttachmentMetadata {
 }
 
 export const DESKTOP_IPC = {
+  getAppInfo: "ctx-desktop:app:info",
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectUsage: "ctx-desktop:usage:inspect",
@@ -66,6 +75,10 @@ export const DESKTOP_IPC = {
   cancelSpeechStream: "ctx-desktop:speech:stream-cancel",
   speechStreamEvent: "ctx-desktop:speech:stream-event",
   getPreferredSystemLanguages: "ctx-desktop:system:preferred-languages",
+  inspectTrayPreview: "ctx-desktop:tray:inspect-preview",
+  openTaskFromTray: "ctx-desktop:tray:open-task",
+  trayTaskOpened: "ctx-desktop:tray:task-opened",
+  markRemindersSeen: "ctx-desktop:reminders:mark-seen",
   chooseProject: "ctx-desktop:project:choose",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
@@ -75,6 +88,7 @@ export const DESKTOP_IPC = {
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
   setTaskTitle: "ctx-desktop:task:set-title",
+  updateTaskOwner: "ctx-desktop:task:update-owner",
   updateTaskRuntimeTarget: "ctx-desktop:task:update-runtime-target",
   updateTaskRuntimeSelection: "ctx-desktop:task:update-runtime-selection",
   updateTaskAccessMode: "ctx-desktop:task:update-access-mode",
@@ -134,6 +148,7 @@ export const DESKTOP_IPC = {
   stopManagerDesk: "ctx-desktop:desk:stop",
   releaseManagerDesk: "ctx-desktop:desk:release",
   stopTask: "ctx-desktop:task:stop",
+  abortToolCall: "ctx-desktop:run:abort-tool-call",
   abandonTask: "ctx-desktop:task:abandon",
   respondTaskPermission: "ctx-desktop:task:respond-permission",
   respondTaskQuestion: "ctx-desktop:task:respond-question",
@@ -171,7 +186,7 @@ export interface RuntimeInspection {
   issue: string | null;
 }
 
-export type RuntimeId = "opencode" | "codex" | "pi" | "dsh";
+export type RuntimeId = "opencode" | "codex" | "pi" | "omp" | "dsh";
 
 export interface RuntimeProfileOption {
   id: string;
@@ -190,7 +205,7 @@ export interface RuntimeInventory {
   runtimes: RuntimeDescriptor[];
 }
 
-export type UsageProviderId = "codex" | "claude" | "grok" | "kimi" | "deepseek" | "opencode";
+export type UsageProviderId = "codex" | "claude" | "grok" | "kimi" | "deepseek" | "opencode" | "gemini";
 
 export type UsageProviderStatus =
   | "ready"
@@ -351,7 +366,14 @@ export interface SpeechSynthesis {
   model: string;
 }
 
+/** Bleeding-edge app metadata shown in the Settings panel: the packaged version and the source SHA it was built from. */
+export interface AppInfo {
+  version: string;
+  commit: string | null;
+}
+
 export interface DesktopApi {
+  getAppInfo(): Promise<AppInfo>;
   inspectRuntimes(): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;
@@ -365,6 +387,10 @@ export interface DesktopApi {
   cancelSpeechStream(): Promise<void>;
   onSpeechStreamEvent(listener: (event: SpeechStreamEvent) => void): () => void;
   getPreferredSystemLanguages(): Promise<string[]>;
+  inspectTrayPreview(selectedTaskId?: string | null, history?: TrayHistoryWindow): Promise<TrayPreview>;
+  openTaskFromTray(taskId?: string | null): Promise<void>;
+  onTrayTaskOpened(listener: (taskId: string) => void): () => void;
+  markRemindersSeen(taskIds?: string[] | null): Promise<void>;
   chooseProject(): Promise<ProjectSelectionResult>;
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
@@ -374,6 +400,7 @@ export interface DesktopApi {
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
   setTaskTitle(input: SetTaskTitleInput): Promise<TaskRecord>;
+  updateTaskOwner(input: UpdateTaskOwnerInput): Promise<TaskRecord>;
   updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord>;
   updateTaskRuntimeSelection(input: UpdateTaskRuntimeSelectionInput): Promise<TaskRecord>;
   updateTaskAccessMode(input: UpdateTaskAccessModeInput): Promise<TaskRecord>;
@@ -433,6 +460,7 @@ export interface DesktopApi {
   stopManagerDesk(repoId: string): Promise<AgentRun | null>;
   releaseManagerDesk(repoId: string): Promise<AgentRun | null>;
   stopTask(taskId: string): Promise<TaskRecord>;
+  abortToolCall(input: AbortToolCallInput): Promise<string>;
   abandonTask(taskId: string): Promise<TaskRecord>;
   respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
   respondTaskQuestion(input: TaskQuestionResponseInput): Promise<boolean>;
@@ -514,12 +542,22 @@ export type CtxInitState = "not_needed" | "pending" | "initialized";
 export type TaskAccessMode = "ask" | "auto" | "full";
 export type TaskPlacement = "isolated" | "primary";
 
+/** Human can change the responsible Agent before a task has started. */
+export function canChangeTaskOwner(status: TaskStatus): boolean {
+  return status === "ready_to_run";
+}
+
 /** Human can change task access between rounds; mid-turn and terminal states stay locked. */
 export function canChangeTaskAccessMode(status: TaskStatus): boolean {
   return status === "context_review"
     || status === "ready_to_run"
     || status === "needs_attention"
     || status === "delivery_review";
+}
+
+/** Human can change the runtime/provider between turns, including before the first run. */
+export function canChangeTaskRuntime(status: TaskStatus): boolean {
+  return canChangeTaskAccessMode(status);
 }
 
 export type AgentStatus = "active" | "archived";
@@ -791,6 +829,66 @@ export interface TaskRecord {
   pendingInitialAttachments?: ImageAttachmentMetadata[];
 }
 
+export interface TrayPreviewTask {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  updatedAt: string;
+  /** Display name of the project (repo) this task belongs to. */
+  projectName: string;
+}
+
+export interface TrayHistoryWindow {
+  /** Keep this first visible record while reading. */
+  fromId?: string;
+  /** Include another page preceding this record. */
+  beforeId?: string;
+}
+
+export interface TrayPreviewMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  tool?: { name: string; status: string; title: string | null; detail: string | null };
+}
+
+/** A task reminder surfaced by the tray bell. */
+export interface TrayNotification {
+  id: string;
+  title: string;
+  detail: string;
+  taskId: string | null;
+}
+
+/** Which tray selector band is being shown; running falls back to todo, then done. */
+export type TrayPreviewTier = "running" | "todo" | "done";
+
+/** The owner mark shown beside assistant bubbles in the tray preview. */
+export interface TrayPreviewAgent {
+  name: string;
+  /** Store the glyph name; missing or null keeps the glyph+color default. */
+  icon: string;
+  color: string;
+  /** Custom avatar; null keeps the glyph+color default. Never contains image bytes. */
+  avatar: AgentAvatarRef | null;
+}
+
+export interface TrayPreview {
+  /** Selector candidates for the active tier, newest first. Empty when there are no project tasks. */
+  tasks: TrayPreviewTask[];
+  /** The selected task whose chat is rendered below; null when there are no project tasks. */
+  task: TrayPreviewTask | null;
+  /** The active tier; null when there are no project tasks. */
+  tier: TrayPreviewTier | null;
+  messages: TrayPreviewMessage[];
+  hasEarlierMessages?: boolean;
+  /** Waiting task reminders, ordered with the newest task first. */
+  notifications: TrayNotification[];
+  live: boolean;
+  /** Owner mark for the selected task, used to badge assistant bubbles. */
+  agent: TrayPreviewAgent | null;
+}
+
 export type TaskDiffLedgerSource = "inspect" | "accept" | "abandon";
 
 export interface TaskDiffLedger {
@@ -843,6 +941,11 @@ export interface CreateTaskInput {
 export interface SetTaskTitleInput {
   taskId: string;
   title: string;
+}
+
+export interface UpdateTaskOwnerInput {
+  taskId: string;
+  owner: RosterOwner;
 }
 
 export interface UpdateTaskRuntimeTargetInput {
@@ -1251,6 +1354,25 @@ export interface TaskQuestionRequest {
   protocol?: "legacy" | "v2";
 }
 
+/**
+ * Extract question preview text (question text first, falling back to header).
+ */
+export function taskQuestionText(
+  input: TaskQuestionRequest | TaskQuestion | readonly TaskQuestion[] | null | undefined,
+): string | null {
+  if (!input) return null;
+  const item = Array.isArray(input)
+    ? input[0]
+    : "questions" in input && Array.isArray(input.questions)
+      ? input.questions[0]
+      : (input as TaskQuestion);
+  if (!item) return null;
+  const question = typeof item.question === "string" ? item.question.trim() : "";
+  if (question) return question;
+  const header = typeof item.header === "string" ? item.header.trim() : "";
+  return header || null;
+}
+
 export interface TaskRunEventIdentity {
   taskId: string;
   runId?: string;
@@ -1307,6 +1429,13 @@ export interface TaskRunResult {
 export interface TaskRunInput {
   taskId: string;
   attachments?: ImageAttachmentInput[];
+}
+
+export interface AbortToolCallInput {
+  taskId: string;
+  runId?: string | undefined;
+  callId?: string | undefined;
+  sessionId?: string | undefined;
 }
 
 export interface SetTaskPendingInitialAttachmentsInput {

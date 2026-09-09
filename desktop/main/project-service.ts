@@ -52,6 +52,7 @@ import {
   type TaskStatus,
   applyTaskStatus,
   canChangeTaskAccessMode,
+  canChangeTaskOwner,
   taskOccupiesPrimaryCheckout,
 } from "../shared/ipc.js";
 import { deleteClaimObject, initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
@@ -281,6 +282,64 @@ export class ProjectService {
       ...task,
       title: trimmed,
       initialMessage: task.initialMessage ?? task.title,
+      updatedAt: this.isoNow(),
+    };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
+  async setTaskInitialMessage(taskId: string, initialMessage: string): Promise<TaskRecord> {
+    const trimmed = initialMessage.trim();
+    if (!trimmed) throw new Error("Task initial message is required.");
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (task.status !== "ready_to_run" || task.agentSnapshot !== null) {
+      throw new Error(`Task initial message can only be changed before the task has started; task is ${task.status}.`);
+    }
+    const updated: TaskRecord = {
+      ...task,
+      initialMessage: trimmed,
+      updatedAt: this.isoNow(),
+    };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
+  async setTaskOwner(taskId: string, owner: RosterOwner): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (!canChangeTaskOwner(task.status)) {
+      throw new Error(`Task owner cannot be changed while the task is ${task.status}.`);
+    }
+
+    let ownerAgentId: string;
+    let squadSnapshot: SquadSnapshot | null = null;
+    if (owner.type === "squad") {
+      const squad = assertSquadRunnable(state.agentSquads[owner.id], state.agents, owner.id);
+      ownerAgentId = squad.leaderAgentId;
+      squadSnapshot = snapshotSquad(squad, state.agents, this.isoNow());
+    } else {
+      const agent = state.agents[owner.id];
+      if (!agent || agent.status !== "active") throw new Error(`Task owner must be an active Agent: ${owner.id}`);
+      ownerAgentId = agent.id;
+    }
+
+    const ownerAgent = state.agents[ownerAgentId];
+    if (!ownerAgent || ownerAgent.status !== "active") {
+      throw new Error(`Task owner must be an active Agent: ${ownerAgentId}`);
+    }
+    const updated: TaskRecord = {
+      ...task,
+      owner: { ...owner },
+      ownerAgentId,
+      squadSnapshot,
+      ...(task.runtimeSelection.mode === "inherit"
+        ? { runtimeTarget: ownerAgent.runtimeDefaults ?? defaultRuntimeTarget() }
+        : {}),
       updatedAt: this.isoNow(),
     };
     state.tasks[taskId] = updated;
@@ -1020,6 +1079,45 @@ export class ProjectService {
     const state = await this.loadState();
     if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
     return structuredClone(state.briefings[taskId] ?? null);
+  }
+
+  async getTaskContext(taskId: string): Promise<ProjectContextSnapshot> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    return projectContextSnapshot(task.repoId, task.worktreePath, this.isoNow());
+  }
+
+  async verifyTaskClaim(taskId: string, claimId: string): Promise<string[]> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "verify a claim");
+    if (task.status === "delivery_review") {
+      await this.verifyImpactedClaim(taskId, claimId);
+      return [claimId];
+    }
+    return verifyClaims(task.worktreePath, [claimId]);
+  }
+
+  async saveTaskClaim(
+    taskId: string,
+    claim: ContextClaimDraft,
+    previousId: string | null = null,
+  ): Promise<string> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "save a claim");
+    return upsertClaimObject(task.worktreePath, contextClaimFromDraft(claim), previousId);
+  }
+
+  async deleteTaskClaim(taskId: string, claimId: string): Promise<string> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "delete a claim");
+    return deleteClaimObject(task.worktreePath, claimId);
   }
 
   async getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null> {

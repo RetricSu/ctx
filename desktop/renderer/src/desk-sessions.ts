@@ -1,4 +1,5 @@
 import type { AgentRun, AgentRunStatus } from "../../shared/ipc.js";
+import { isAgentRunInProgress } from "../../shared/ipc.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
 
 // The Manager desk is one pseudo-task per project whose whole history renders
@@ -20,6 +21,8 @@ export interface DeskSession {
   firstUserMessage: string | null;
   startedAt: string;
   failed: boolean;
+  /** The run status, or null for the optimistic tail session. */
+  status: AgentRunStatus | null;
 }
 
 const FAILED_RUN_STATUSES: ReadonlySet<AgentRunStatus> = new Set(["failed", "stopped", "stale", "needs_attention"]);
@@ -42,6 +45,7 @@ export function groupDeskSessions(timeline: readonly TaskTimelineItem[], runs: r
         firstUserMessage: null,
         startedAt: run?.startedAt ?? item.createdAt,
         failed: run ? FAILED_RUN_STATUSES.has(run.status) : false,
+        status: run?.status ?? null,
       };
       byKey.set(key, session);
       sessions.push(session);
@@ -116,6 +120,8 @@ export interface DeskExchangeSummary {
   text: string;
   at: string;
   failed: boolean;
+  /** The latest session's run status (null for the optimistic tail). */
+  runStatus: AgentRunStatus | null;
 }
 
 /** The strip is a one-line plain-text excerpt; markdown markers only read as noise there. */
@@ -142,7 +148,7 @@ export function latestDeskExchange(timeline: readonly TaskTimelineItem[], runs: 
     text = latest.firstUserMessage;
     at = latest.items[0]?.createdAt ?? latest.startedAt;
   }
-  return { text, at: at || latest.startedAt, failed: latest.failed };
+  return { text, at: at || latest.startedAt, failed: latest.failed, runStatus: latest.status };
 }
 
 /** Card meta line: start time plus run duration when the run has completed. */
@@ -151,4 +157,18 @@ export function formatDeskSessionMeta(session: DeskSession, nowMs: number): stri
   const durationMs = deskSessionDurationMs(session);
   const duration = durationMs > 0 ? formatDeskSessionDuration(durationMs) : null;
   return [started, duration].filter((part) => part).join(" · ");
+}
+
+/** How a desk run reads to the human: the few words a row or status line needs. */
+export function deskRunStatusLabel(status: AgentRunStatus | null): string {
+  if (status === null) return "New";
+  if (isAgentRunInProgress(status)) {
+    if (status === "needs_permission" || status === "needs_input") return "Waiting";
+    return "Running";
+  }
+  if (status === "idle") return "Idle";
+  if (status === "stopped") return "Stopped";
+  if (status === "completed") return "Completed";
+  if (status === "failed" || status === "stale" || status === "needs_attention") return "Failed";
+  return "Finished";
 }
