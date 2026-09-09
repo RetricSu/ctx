@@ -627,7 +627,7 @@ export function App(): ReactElement {
   const deskTargetSessionKey = deskSessionKey ?? deskRuns.at(-1)?.id ?? DESK_LOCAL_SESSION_KEY;
   const deskTargetRunId = deskTargetSessionKey === DESK_LOCAL_SESSION_KEY ? null : deskTargetSessionKey;
   // A live desk session — running or idle — still owns the conversation: the
-  // runtime cannot be switched and the composer can stop it until it is gone
+  // runtime cannot be switched and the desk content is kept until it is gone
   // (stop, crash, release, or restart).
   const deskLive = Boolean(deskId && hasLiveMainSession(liveSessions, deskId));
   const deskLiveRun = useMemo(() => {
@@ -635,10 +635,10 @@ export function App(): ReactElement {
     const live = liveSessions.find((session) => session.taskId === deskId && session.lane === "main");
     return live ? deskRuns.find((run) => run.id === live.runId) ?? null : null;
   }, [deskId, deskRuns, liveSessions]);
-  const canStopDesk = deskLive;
+  const canStopDesk = Boolean(deskLive && deskLiveRun && isAgentRunInProgress(deskLiveRun.status));
   // Split the floor from the desk only when there is a desk thread to show;
   // collapsed by default — the desk is a strip above the composer until opened.
-  const deskHasContent = floorOpen && (deskTimeline.length > 0 || canStopDesk || deskRunsLoading);
+  const deskHasContent = floorOpen && (deskTimeline.length > 0 || deskLive || deskRunsLoading);
   const deskExchange = useMemo(() => latestDeskExchange(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
   // "Manager is working" only while a turn is in flight or a desk message is
   // being sent — an idle live desk is waiting for the next message, not working.
