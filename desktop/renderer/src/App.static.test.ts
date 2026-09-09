@@ -1655,6 +1655,19 @@ test("switching projects while the floor is open re-pins the desk and remounts t
   assert.match(appSource, /<DeskComposer\s+key=\{deskId\}\s+hasContent=\{deskHasContent\}/);
 });
 
+test("the floor chat panel expands on composer focus and collapses when clicking the task floor lanes", () => {
+  // 1. When the chat panel is collapsed, focusing in the input box automatically expands it.
+  assert.match(deskComposerSource, /onFocus=\{\(\) => \{\s*if \(!props\.open\) \{\s*props\.onToggleOpen\(true\);/);
+  assert.match(deskComposerSource, /className=\{`composer-card desk-composer-card[\s\S]*?textareaRef\.current\?\.focus\(\)/);
+
+  // 2. When the user clicks the task floor lanes in the background, the panel automatically collapses.
+  assert.match(taskFloorComponentSource, /onFloorClick\?\(\): void;/);
+  assert.match(taskFloorComponentSource, /<div className="task-floor" onClick=\{props\.onFloorClick\}>/);
+  assert.match(taskFloorComponentSource, /<div className="task-floor is-empty" onClick=\{props\.onFloorClick\}>/);
+  assert.match(appSource, /<TaskFloor[\s\S]*?onFloorClick=\{\(\) => \{\s*if \(deskPanelOpen\) setDeskPanelOpen\(false\);\s*\}\}/);
+  assert.match(appSource, /selectTask = useCallback[\s\S]*?setDeskPanelOpen\(false\);/);
+});
+
 test("floor fixtures mirror the desk card and prove bricks keep the floor", () => {
   assert.match(fixturesSource, /const hasContent = timeline\.length > 0 \|\| deskRunning;/);
   assert.match(fixturesSource, /<DeskComposer/);

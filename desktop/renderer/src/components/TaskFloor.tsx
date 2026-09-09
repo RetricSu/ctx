@@ -16,6 +16,7 @@ interface TaskFloorProps {
   selectedTaskId: string | null;
   nowMs: number;
   onSelectTask(task: TaskRecord): void;
+  onFloorClick?(): void;
 }
 
 function brickOwnerColor(
@@ -59,14 +60,14 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
 
   if (props.tasks.length === 0) {
     return (
-      <div className="task-floor is-empty">
+      <div className="task-floor is-empty" onClick={props.onFloorClick}>
         <p>No tasks in this project</p>
       </div>
     );
   }
 
   return (
-    <div className="task-floor">
+    <div className="task-floor" onClick={props.onFloorClick}>
       {filledSections.map((section) => (
         <section key={section.id} className={`floor-section is-${section.id}`} aria-labelledby={`floor-section-${section.id}`}>
           <header className="floor-section-heading">

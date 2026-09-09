@@ -868,6 +868,7 @@ export function App(): ReactElement {
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
     setFloorOpen(false);
+    setDeskPanelOpen(false);
     setQuestionNotice((current) => current?.taskId === task.id ? null : current);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
@@ -3008,6 +3009,9 @@ export function App(): ReactElement {
                 selectedTaskId={selectedTaskId}
                 nowMs={floorNowMs}
                 onSelectTask={selectTask}
+                onFloorClick={() => {
+                  if (deskPanelOpen) setDeskPanelOpen(false);
+                }}
               />
           </div>
         ) : (
