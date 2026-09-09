@@ -206,7 +206,7 @@ export class WorkflowService {
 
   async updateAgentRun(
     id: string,
-    patch: Partial<Pick<AgentRun, "status" | "sessionId" | "outputFingerprint" | "outputArtifactIds" | "startedAt" | "completedAt" | "issue">>,
+    patch: Partial<Pick<AgentRun, "status" | "sessionId" | "outputFingerprint" | "outputArtifactIds" | "startedAt" | "completedAt" | "issue" | "runtimeTarget">>,
   ): Promise<AgentRun> {
     const run = await this.store.update((state) => {
       const current = state.agentRuns[id];

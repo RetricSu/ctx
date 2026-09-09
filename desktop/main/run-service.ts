@@ -11,7 +11,7 @@ import {
   type AgentRuntimeService,
 } from "./agent-runtime.js";
 import { ProjectService, type CapturedDeliverySnapshot } from "./project-service.js";
-import { AgentService, intersectAccessModes, type PreparedAgentRun, type PreparedDeskRun } from "./agent-service.js";
+import { AgentService, intersectAccessModes, resolveInventoryRuntimeTarget, type PreparedAgentRun, type PreparedDeskRun } from "./agent-service.js";
 import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-builder.js";
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
@@ -950,7 +950,7 @@ export class TaskRunService {
       const run = await this.workflowService.getAgentRun(input.runId);
       if (run.taskId !== deskId) throw new Error("The selected Manager conversation does not belong to this project.");
       if (this.liveMain(deskId)) throw new Error("This desk already has a live conversation.");
-      return this.resumeDeskRun(run, message, attachments);
+      return this.resumeDeskRun(run, message, attachments, input.runtimeTarget ?? null);
     }
     if (live) return this.sendDeskFollowup(live, message, attachments);
     const inventory = await this.runtimeFactory.inspectAll();
@@ -1642,17 +1642,28 @@ export class TaskRunService {
     }
   }
 
-  /** Rejoin a parked desk run: same run, same runtime session when the
-   *  runtime supports resume; otherwise a fresh runtime session re-seeded with
-   *  the recorded transcript so the conversation can continue. */
+  /** Rejoin a parked or failed desk run. Same runtime session when the runtime
+   *  supports resume; a fresh session re-seeded from the recorded transcript
+   *  when it does not. A different selected runtime always starts a fresh
+   *  session on the new runtime instead of rejoining the previous one. */
   private async resumeDeskRun(
     run: AgentRun,
     message: string,
     attachments: ImageAttachmentInput[],
+    runtimeOverride?: RuntimeTarget | null,
   ): Promise<AgentRun> {
     const deskId = run.taskId;
     this.assertLaneFree(deskId, "main");
-    const service = this.runtimeFactory.createService(run.runtimeTarget);
+    const previousTarget = run.runtimeTarget;
+    let target = previousTarget;
+    let switchedRuntime = false;
+    if (runtimeOverride && runtimeTargetKey(runtimeOverride) !== runtimeTargetKey(previousTarget)) {
+      const inventory = await this.runtimeFactory.inspectAll();
+      target = resolveInventoryRuntimeTarget(runtimeOverride, inventory);
+      switchedRuntime = true;
+      run = await this.workflowService.updateAgentRun(run.id, { runtimeTarget: target });
+    }
+    const service = this.runtimeFactory.createService(target);
     const active: ActiveRun = {
       taskId: deskId,
       runId: run.id,
@@ -1664,7 +1675,7 @@ export class TaskRunService {
       checkAbort: null,
       sessionIdle: false,
       stopping: false,
-      target: run.runtimeTarget,
+      target,
       accessMode: run.effectiveAccessMode,
       outputText: "",
       pendingFollowups: [],
@@ -1687,12 +1698,12 @@ export class TaskRunService {
         cwd: await this.workspaceRootFor(deskId),
         accessMode: run.effectiveAccessMode,
         workspaceMode: "read_only",
-        target: run.runtimeTarget,
+        target,
         ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
       let rejoined = false;
       let sessionId: string | null = null;
-      if (run.sessionId && service.resumeSession) {
+      if (!switchedRuntime && run.sessionId && service.resumeSession) {
         try {
           await service.resumeSession(run.sessionId);
           sessionId = run.sessionId;
@@ -1709,8 +1720,10 @@ export class TaskRunService {
         kind: "status",
         status: "running",
         message: rejoined
-          ? `Resumed the Manager conversation with ${runtimeLabel(run.runtimeTarget)}.`
-          : `Restarted the Manager conversation with ${runtimeLabel(run.runtimeTarget)} from the recorded transcript.`,
+          ? `Resumed the Manager conversation with ${runtimeLabel(target)}.`
+          : switchedRuntime
+            ? `Switched from ${runtimeIdLabel(previousTarget.runtimeId)} to ${runtimeLabel(target)}.`
+            : `Restarted the Manager conversation with ${runtimeLabel(target)} from the recorded transcript.`,
       });
       await this.recordAndEmit(active, {
         taskId: deskId,
@@ -1727,7 +1740,9 @@ export class TaskRunService {
       } else {
         const transcript = await this.recordedTranscript(run.id);
         const stageInstructions = [
-          "This Manager conversation was restarted after its previous session ended. Continue the conversation from the recorded transcript.",
+          switchedRuntime
+            ? "This Manager conversation was restarted after switching Agent runtimes. Continue the conversation from the recorded transcript."
+            : "This Manager conversation was restarted after its previous session ended. Continue the conversation from the recorded transcript.",
           ...(transcript ? [`Transcript so far:\n\n${transcript}`] : []),
           `Latest message from the user:\n\n${message}`,
         ].join("\n\n");

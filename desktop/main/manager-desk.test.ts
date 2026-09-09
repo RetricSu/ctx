@@ -366,6 +366,73 @@ test("sending to another session releases the live one first and only one stays 
   assert.equal(fake.starts.length, 3);
 });
 
+test("resuming a failed desk conversation honors a newly selected runtime", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+  const ompTarget: RuntimeTarget = {
+    runtimeId: "omp",
+    profileId: null,
+    model: { providerId: "google", modelId: "composer-2.5-fast" },
+    reasoningEffort: null,
+  };
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, {
+    inspectAll: async () => ({
+      runtimes: [
+        {
+          id: "opencode",
+          label: "OpenCode",
+          installed: true,
+          compatible: true,
+          expectedVersion: "1.17.15",
+          binaryPath: "/fake/opencode",
+          version: "1.17.15",
+          issue: null,
+          profiles: [{ id: "", label: "Default", isDefault: true }],
+        },
+        {
+          id: "omp",
+          label: "Oh My Pi",
+          installed: true,
+          compatible: true,
+          expectedVersion: "1.0.0",
+          binaryPath: "/fake/omp",
+          version: "1.0.0",
+          issue: null,
+          profiles: [{ id: "", label: "Default", isDefault: true }],
+        },
+      ],
+    }),
+    createService: () => fake as unknown as AgentRuntimeService,
+  });
+  const first = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Hello",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  fake.emit({ kind: "error", sessionId: fake.sessions[0]!, message: "You've hit your usage limit." });
+  await waitFor(() => runService.listLiveSessions().sessions.length === 0);
+  assert.equal((await runService.listTaskAgentRuns(deskId)).at(-1)?.status, "failed");
+  assert.equal(fake.starts[0]?.target?.runtimeId, "opencode");
+
+  const resumed = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Try the other model",
+    runId: first.id,
+    runtimeTarget: ompTarget,
+  });
+  assert.equal(resumed.id, first.id);
+  assert.equal(resumed.runtimeTarget.runtimeId, "omp");
+  assert.deepEqual(resumed.runtimeTarget.model, ompTarget.model);
+  assert.equal(fake.starts.at(-1)?.target?.runtimeId, "omp");
+  assert.match(fake.prompts.at(-1)?.prompt ?? "", /switching Agent runtimes/);
+  assert.match(fake.prompts.at(-1)?.prompt ?? "", /Try the other model/);
+});
+
 test("a mid-turn live desk is stopped when another conversation takes over", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));

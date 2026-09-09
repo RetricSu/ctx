@@ -90,6 +90,7 @@ interface DeskComposerProps {
   runtimeInventory: RuntimeInventory | null;
   runtimeTarget: RuntimeTarget;
   runtimeInherited?: boolean;
+  runtimeHandoffNotice?: string | null;
   modelCatalog: RuntimeModelCatalog | null;
   /** Policy lock for the whole runtime picker (desk live / busy). Model-load state is separate. */
   runtimeDisabled?: boolean;
@@ -201,6 +202,9 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
       >
         {dragDepth > 0 ? (
           <div className="composer-drop-hint" role="status">Drop files to attach</div>
+        ) : null}
+        {props.runtimeHandoffNotice ? (
+          <p className="composer-handoff-notice" role="status">{props.runtimeHandoffNotice}</p>
         ) : null}
         {hasAttachments ? (
           <div className="composer-attachments" aria-label="Attachments">
@@ -315,6 +319,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
               disabled={props.runtimeDisabled === true}
               modelState={props.runtimeModelState}
               summaryLabel={runtimeLabel}
+              switchHint={props.runtimeHandoffNotice ?? null}
               menuHeader={props.runtimeInherited ? (
                 <div className="runtime-inherited-header">
                   <div className="runtime-inherited-note">Using the Manager's workspace runtime default.</div>
