@@ -61,7 +61,7 @@ export interface ImageAttachmentMetadata {
 }
 
 export const DESKTOP_IPC = {
-  getAppVersion: "ctx-desktop:app:version",
+  getAppInfo: "ctx-desktop:app:info",
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectUsage: "ctx-desktop:usage:inspect",
@@ -366,8 +366,14 @@ export interface SpeechSynthesis {
   model: string;
 }
 
+/** Bleeding-edge app metadata shown in the Settings panel: the packaged version and the source SHA it was built from. */
+export interface AppInfo {
+  version: string;
+  commit: string | null;
+}
+
 export interface DesktopApi {
-  getAppVersion(): Promise<string>;
+  getAppInfo(): Promise<AppInfo>;
   inspectRuntimes(): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;

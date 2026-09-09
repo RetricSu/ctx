@@ -35,6 +35,7 @@ interface SidebarProps {
   squads?: AgentSquad[];
   defaultOwner?: RosterOwner | null;
   appVersion: string | null;
+  appCommit: string | null;
   collapsed: boolean;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
@@ -342,15 +343,46 @@ export function Sidebar(props: SidebarProps): ReactElement {
                     </button>
                     <span>
                       <strong>Settings</strong>
-                      <small>About Ctx Desktop</small>
+                      <small>Ctx Desktop</small>
                     </span>
                   </header>
                   <div className="agent-about">
                     <img src={ctxLogoUrl} alt="" aria-hidden="true" />
                     <span>
                       <strong>Ctx Desktop</strong>
-                      <small>Version {props.appVersion ?? "…"}</small>
+                      <small className="agent-version-line">
+                        Version {props.appVersion ?? "…"}
+                        {props.appCommit ? <> · <span className="agent-version-commit">{props.appCommit}</span></> : null}
+                      </small>
                     </span>
+                  </div>
+                  <div className="agent-settings-list">
+                    <span className="agent-settings-list-title">Settings</span>
+                    <button
+                      className="menu-item agent-settings-row"
+                      type="button"
+                      onClick={() => { closeAgentDock(); props.onManageAgents(); }}
+                    >
+                      <Users size={15} aria-hidden="true" />
+                      <span className="agent-settings-copy">
+                        <strong>Manage Agents</strong>
+                        <small>Default agent · {defaultLabel}</small>
+                      </span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                    <button
+                      className="menu-item agent-settings-row"
+                      type="button"
+                      aria-label="View agent usage"
+                      onClick={() => { setAgentDockPane("usage"); props.onOpenUsage(); }}
+                    >
+                      <Gauge size={15} aria-hidden="true" />
+                      <span className="agent-settings-copy">
+                        <strong>Agent Usage</strong>
+                        <small>Providers and credits</small>
+                      </span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
                   </div>
                 </section>
               ) : (

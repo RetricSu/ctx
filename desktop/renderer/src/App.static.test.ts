@@ -209,8 +209,10 @@ test("Agent Dock keeps Settings limited to About/version and omits bottom runtim
   assert.match(sidebarSource, /aria-label="Open settings"/);
   assert.match(sidebarSource, /agentDockPane === "settings"/);
   assert.match(sidebarSource, /Version \{props\.appVersion \?\? "…"\}/);
+  assert.match(sidebarSource, /props\.appCommit \?/);
+  assert.match(sidebarSource, /agent-version-commit/);
   assert.doesNotMatch(sidebarSource, /className="runtime-status-line"/);
-  assert.match(appSource, /api\.getAppVersion\(\)/);
+  assert.match(appSource, /api\.getAppInfo\(\)/);
   assert.match(fixturesSource, /id: "settings"/);
 });
 

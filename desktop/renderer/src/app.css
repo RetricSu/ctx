@@ -851,6 +851,78 @@ button.project-row {
   object-fit: contain;
 }
 
+.agent-version-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-version-commit {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.02em;
+}
+
+.agent-settings-list {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.agent-settings-list-title {
+  padding: var(--space-1) var(--space-3);
+  color: var(--text-faint);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.agent-settings-row {
+  min-height: var(--control-md);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-primary);
+  font-weight: var(--weight-regular);
+}
+
+.agent-settings-row:active {
+  background: var(--surface-selected);
+}
+
+.agent-settings-row > .lucide {
+  flex: 0 0 auto;
+  color: var(--text-icon);
+  stroke-width: 1.8;
+}
+
+.agent-settings-row > .lucide:last-child {
+  margin-left: auto;
+}
+
+.agent-settings-copy {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.agent-settings-copy strong {
+  overflow: hidden;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-settings-copy small {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
 .usage-panel {
   display: grid;
   min-width: 0;
