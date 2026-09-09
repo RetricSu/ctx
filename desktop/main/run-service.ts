@@ -959,7 +959,7 @@ export class TaskRunService {
         input.runtimeTarget && live && live.runId === targetRunId
         && runtimeTargetKey(input.runtimeTarget) !== runtimeTargetKey(live.target),
       );
-      if (switchedTarget && !live.sessionIdle) {
+      if (switchedTarget && live && !live.sessionIdle) {
         throw new Error("Wait for the Manager to finish this turn before switching runtimes.");
       }
       if (live && (live.runId !== targetRunId || switchedTarget)) {
