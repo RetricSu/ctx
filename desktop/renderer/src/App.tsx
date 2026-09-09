@@ -112,6 +112,7 @@ import {
   parseSquadAssignmentResult,
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
+import { TaskSearchDialog } from "./components/TaskSearchDialog.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
@@ -191,14 +192,6 @@ interface LiveDeliveryCheck {
 }
 
 type MemoryStage = "idle" | "discovering" | "preview" | "planning" | "asking" | "thinking" | "synthesizing" | "candidates";
-
-interface CommandItem {
-  id: string;
-  label: string;
-  detail: string;
-  disabled?: boolean;
-  action(): void;
-}
 
 interface ComposerImageAttachment extends ImageAttachmentInput {
   id: string;
@@ -342,14 +335,10 @@ export function App(): ReactElement {
   const [acceptanceFailure, setAcceptanceFailure] = useState<AcceptanceFailureNotice | null>(null);
   const [verifyBlocker, setVerifyBlocker] = useState<{ dependencyId: string; claimId: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [commandQuery, setCommandQuery] = useState("");
-  const [activeCommand, setActiveCommand] = useState(0);
+  const [taskSearchOpen, setTaskSearchOpen] = useState(false);
   const [agentPanelOpen, setAgentPanelOpen] = useState(false);
   const [focusedAgentRunId, setFocusedAgentRunId] = useState<string | null>(null);
 
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const commandInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const memoryRequestRef = useRef(0);
   const usageRequestRef = useRef(0);
@@ -913,6 +902,7 @@ export function App(): ReactElement {
     });
   }, [refreshWorkspace, selectTask]);
 
+  /** Start in Inbox: new tasks target the default inbox repository. */
   const startInboxTask = useCallback(() => {
     if (inboxProject) {
       setActiveRepoId(inboxProject.repoId);
@@ -2753,17 +2743,6 @@ export function App(): ReactElement {
   }, [floorDeskTimelineLength, floorDeskTimelineTail]);
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (paletteOpen && !dialog.open) {
-      dialog.showModal();
-      requestAnimationFrame(() => commandInputRef.current?.focus());
-    } else if (!paletteOpen && dialog.open) {
-      dialog.close();
-    }
-  }, [paletteOpen]);
-
-  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         (event.metaKey || event.ctrlKey)
@@ -2778,55 +2757,18 @@ export function App(): ReactElement {
       if (event.target instanceof Element && event.target.closest(".xterm")) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setPaletteOpen((current) => !current);
+        setTaskSearchOpen((current) => !current);
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
         startInboxTask();
       }
-      if (event.key === "Escape") setPaletteOpen(false);
+      if (event.key === "Escape") setTaskSearchOpen(false);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [activeRepoId, startInboxTask]);
 
-  const commands = useMemo<CommandItem[]>(() => [
-    {
-      id: "new-task",
-      label: "New task",
-      detail: inboxProject ? "Start in Inbox" : "Inbox is not ready",
-      disabled: !inboxProject,
-      action: () => { startInboxTask(); setPaletteOpen(false); },
-    },
-    {
-      id: "context",
-      label: "Open project context",
-      detail: activeProject ? `Claims and evidence in ${activeProject.name}` : "Select a project first",
-      disabled: !activeProject,
-      action: () => { setPaletteOpen(false); if (activeProject) openContext(); },
-    },
-    {
-      id: "open-project",
-      label: "Open project",
-      detail: "Choose a local Git repository",
-      action: () => { setPaletteOpen(false); void chooseProject(); },
-    },
-    {
-      id: "learn-project",
-      label: "Start project kickoff",
-      detail: "Let ctx ask one adaptive question at a time",
-      disabled: !activeProject || isInboxProject(activeProject) || !canStartProjectKickoff(activeProject) || hasActiveRun,
-      action: () => { setPaletteOpen(false); if (activeProject) void beginMemoryLearning(activeProject); },
-    },
-    {
-      id: "runtime",
-      label: "Check runtimes",
-      detail: runtime.message,
-      action: () => { setPaletteOpen(false); void inspectRuntime(); },
-    },
-  ], [activeProject, beginMemoryLearning, chooseProject, hasActiveRun, inboxProject, inspectRuntime, openContext, runtime.message, startInboxTask]);
-
-  const filteredCommands = commands.filter((command) => `${command.label} ${command.detail}`.toLowerCase().includes(commandQuery.toLowerCase()));
   const composerMode = getComposerMode(activeProject, composerTask, memoryStage, floorOpen);
   const currentQuestion = currentMemoryQuestion(memoryInterview);
 
@@ -2896,7 +2838,7 @@ export function App(): ReactElement {
         onUpdateAcceptCheck={(repoId, acceptCheck, acceptCheckTimeoutMs) => void updateAcceptCheck(repoId, acceptCheck, acceptCheckTimeoutMs)}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
-        onOpenCommands={() => setPaletteOpen(true)}
+        onOpenTaskSearch={() => setTaskSearchOpen(true)}
         onOpenContext={openContext}
         onInspectRuntime={() => void inspectRuntime()}
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
@@ -3491,41 +3433,13 @@ export function App(): ReactElement {
         onSetDefaultOwner={setDefaultOwner}
       />
 
-      <dialog
-        className="command-dialog"
-        ref={dialogRef}
-        onCancel={(event) => { event.preventDefault(); setPaletteOpen(false); }}
-        onClick={(event) => { if (event.target === dialogRef.current) setPaletteOpen(false); }}
-      >
-        <div className="command-panel">
-          <input
-            ref={commandInputRef}
-            type="search"
-            placeholder="Search actions"
-            value={commandQuery}
-            onChange={(event) => { setCommandQuery(event.target.value); setActiveCommand(0); }}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") { event.preventDefault(); setActiveCommand((current) => Math.min(current + 1, filteredCommands.length - 1)); }
-              if (event.key === "ArrowUp") { event.preventDefault(); setActiveCommand((current) => Math.max(current - 1, 0)); }
-              if (event.key === "Enter") { event.preventDefault(); const command = filteredCommands[activeCommand]; if (command && !command.disabled) command.action(); }
-            }}
-          />
-          <div className="command-list">
-            {filteredCommands.map((command, index) => (
-              <button
-                key={command.id}
-                className={activeCommand === index ? "is-active" : ""}
-                type="button"
-                disabled={command.disabled}
-                onMouseEnter={() => setActiveCommand(index)}
-                onClick={command.action}
-              >
-                <span>{command.label}</span><small>{command.detail}</small>
-              </button>
-            ))}
-          </div>
-        </div>
-      </dialog>
+      <TaskSearchDialog
+        open={taskSearchOpen}
+        projects={projects}
+        tasks={tasks}
+        onSelectTask={selectTask}
+        onClose={() => setTaskSearchOpen(false)}
+      />
     </div>
   );
 }
