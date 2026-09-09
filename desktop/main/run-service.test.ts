@@ -1057,7 +1057,7 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
   });
   const afterRuntimeOverride = await projectService.getTask(todoTask.id);
   assert.equal(afterRuntimeOverride.runtimeSelection.mode, "override");
-  assert.equal(afterRuntimeOverride.runtimeTarget.model?.modelId, "claude-3-5-sonnet");
+  assert.equal(afterRuntimeOverride.runtimeTarget?.model?.modelId, "claude-3-5-sonnet");
 
   await toolSession.invoke("update_task", {
     taskId: todoTask.id,
@@ -1073,8 +1073,7 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
     ownerId: squad.id,
   });
   const afterSquad = await projectService.getTask(todoTask.id);
-  assert.equal(afterSquad.owner.type, "squad");
-  assert.equal(afterSquad.owner.id, squad.id);
+  assert.deepEqual(afterSquad.owner, { type: "squad", id: squad.id });
   assert.equal(afterSquad.ownerAgentId, squad.leaderAgentId);
 
   await assert.rejects(
@@ -1093,8 +1092,7 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
     ownerId: "agent_reviewer",
   });
   const afterAgent = await projectService.getTask(todoTask.id);
-  assert.equal(afterAgent.owner.type, "agent");
-  assert.equal(afterAgent.owner.id, "agent_reviewer");
+  assert.deepEqual(afterAgent.owner, { type: "agent", id: "agent_reviewer" });
 
   unsubscribe();
 
