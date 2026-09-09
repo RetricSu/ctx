@@ -107,6 +107,9 @@ export const ABORT_TOOL_CALL_DESCRIPTION = "Force-end a stuck running tool call.
 export const LIST_AGENTS_NAME = "list_agents";
 export const LIST_AGENTS_DESCRIPTION = "List personal Agents as compact id/name/access rows. Active only by default; omits instructions and contracts. Use before update_agent if you need an id.";
 
+export const INSPECT_AGENT_NAME = "inspect_agent";
+export const INSPECT_AGENT_DESCRIPTION = "Inspect one personal Agent by id. Returns name, description, instructions, outputContract, workspace/access, and runtime/model defaults. Does not start a run or change the default Agent.";
+
 export const LIST_SQUADS_NAME = "list_squads";
 export const LIST_SQUADS_DESCRIPTION = "List personal squads as compact id/name/leader/member rows. Active only by default; omits descriptions. Does not start a run or change the default owner.";
 
@@ -209,6 +212,10 @@ export interface InspectTaskToolInput {
   taskId: string;
 }
 
+export interface InspectAgentToolInput {
+  agentId: string;
+}
+
 export type ListableAgent = Pick<AgentDefinition, "id" | "name" | "description" | "status" | "workspaceMode" | "accessCeiling" | "runtimeDefaults">;
 export type ListableSquad = Pick<AgentSquad, "id" | "name" | "description" | "status" | "leaderAgentId" | "memberAgentIds">;
 export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status" | "ownerAgentId" | "owner" | "createdAt">;
@@ -223,6 +230,7 @@ export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status"
  * - ReadCheckLog — low risk, main lane, auto-approved, this task's check log only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - UpdateAgent — same as human Save Agent; patches roster fields; does not rewrite this task's snapshot
+ * - InspectAgent — full personal Agent contract and runtime defaults by id
  * - ListAgents / ListSquads / ListTasks — compact read-only rows, capped, current project for tasks
  * - InspectFloor — open-task counts by taskFloorBand, current project
  * - InspectTask — one current-project task row; no transcripts, worktrees, or prompts
@@ -1000,7 +1008,7 @@ export function listAgentsTool(
     label: "List Agents",
     promptSnippet: "List personal Agents as compact roster rows",
     promptGuidelines: [
-      "Use list_agents to find Agent ids before update_agent or create_squad. Active only by default. Rows omit instructions and contracts. Default limit 20, max 40. Pass query instead of raising limit.",
+      "Use list_agents to find Agent ids before update_agent, inspect_agent, or create_squad. Active only by default. Rows omit instructions and contracts; use inspect_agent for full details. Default limit 20, max 40. Pass query instead of raising limit.",
     ],
     execute,
   });
@@ -1158,6 +1166,47 @@ export function inspectTaskTool(
   };
 }
 
+export function inspectAgentTool(
+  execute: (input: InspectAgentToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: INSPECT_AGENT_NAME,
+    description: INSPECT_AGENT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", description: "Agent id, for example agent_generalist." },
+      },
+      required: ["agentId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseInspectAgentInput,
+    execute: (input, context) => execute(input as InspectAgentToolInput, context),
+    pi: {
+      label: "Inspect agent",
+      promptSnippet: "Inspect one personal Agent's full contract by id",
+      promptGuidelines: [
+        "Use inspect_agent to read one personal Agent's full instructions, output contract, and runtime/model defaults. Pass agentId. Use list_agents first if you need an id. Does not start a run or change the default Agent.",
+      ],
+    },
+  };
+}
+
+export function parseInspectAgentInput(input: unknown): InspectAgentToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.agentId !== "string") throw new Error("agentId required");
+  const agentId = record.agentId.trim();
+  if (!agentId) throw new Error("agentId required");
+  return { agentId };
+}
+
 export function parseInspectTaskInput(input: unknown): InspectTaskToolInput {
   const record = input && typeof input === "object" && !Array.isArray(input)
     ? input as Record<string, unknown>
@@ -1205,6 +1254,71 @@ export function formatAgentList(options: {
     ].join("  ");
   });
   return [header, ...rows].join("\n");
+}
+
+export interface FormatInspectAgentOptions {
+  agent: AgentDefinition;
+  defaultOwner?: RosterOwner | null;
+  currentAgentId?: string | null;
+}
+
+export function formatInspectAgent(
+  optionsOrAgent: FormatInspectAgentOptions | AgentDefinition,
+): string {
+  const options = "agent" in optionsOrAgent && optionsOrAgent.agent
+    ? (optionsOrAgent as FormatInspectAgentOptions)
+    : { agent: optionsOrAgent as AgentDefinition };
+  const { agent, defaultOwner, currentAgentId } = options;
+
+  const flags = [
+    defaultOwner?.type === "agent" && defaultOwner.id === agent.id ? "default" : null,
+    currentAgentId && agent.id === currentAgentId ? "current" : null,
+  ].filter(Boolean);
+
+  const header = [
+    agent.id,
+    agent.name,
+    agent.status,
+    `${agent.workspaceMode === "read_write" ? "rw" : "ro"}/${agent.accessCeiling}`,
+    ...flags,
+  ].join("  ");
+
+  const desc = agent.description.trim() || "-";
+  const descBlock = desc.includes("\n") ? `Description:\n${desc}` : `Description: ${desc}`;
+
+  const runtimeLines = formatInspectRuntimeDefaults(agent.runtimeDefaults);
+
+  const instructions = agent.instructions.trim() || "-";
+  const outputContract = agent.outputContract.trim() || "-";
+
+  return [
+    header,
+    descBlock,
+    runtimeLines,
+    `Instructions:\n${instructions}`,
+    `Output contract:\n${outputContract}`,
+  ].join("\n\n");
+}
+
+function formatInspectRuntimeDefaults(target: RuntimeTarget | null): string {
+  if (!target) {
+    return [
+      "Runtime defaults: inherit",
+      "  runtimeId: inherit",
+      "  profileId: -",
+      "  providerId: -",
+      "  modelId: -",
+      "  reasoningEffort: -",
+    ].join("\n");
+  }
+  return [
+    "Runtime defaults:",
+    `  runtimeId: ${target.runtimeId}`,
+    `  profileId: ${target.profileId ?? "-"}`,
+    `  providerId: ${target.model?.providerId ?? "-"}`,
+    `  modelId: ${target.model?.modelId ?? "-"}`,
+    `  reasoningEffort: ${target.reasoningEffort ?? "-"}`,
+  ].join("\n");
 }
 
 export function formatSquadList(options: {

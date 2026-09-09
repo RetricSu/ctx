@@ -27,12 +27,14 @@ import {
   formatAgentList,
   formatCandidateList,
   formatContextList,
+  formatInspectAgent,
   formatInspectFloor,
   formatInspectTask,
   formatSquadList,
   formatTaskList,
   formatUsageSnapshot,
   ignoreCandidateTool,
+  inspectAgentTool,
   inspectFloorTool,
   inspectTaskTool,
   inspectUsageTool,
@@ -62,6 +64,7 @@ import {
   type CreateTaskToolInput,
   type DeleteClaimInput,
   type IgnoreCandidateInput,
+  type InspectAgentToolInput,
   type InspectTaskToolInput,
   type InspectUsageToolInput,
   type ListCandidatesInput,
@@ -2967,6 +2970,7 @@ ${message}`;
       showTextTool((input, ctx) => this.executeShowText(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
       updateAgentTool((input, ctx) => this.executeUpdateAgent(ctx, input)),
+      inspectAgentTool((input, ctx) => this.executeInspectAgent(ctx, input)),
       listAgentsTool((input, ctx) => this.executeListAgents(ctx, input)),
       listSquadsTool((input, ctx) => this.executeListSquads(ctx, input)),
       listTasksTool((input, ctx) => this.executeListTasks(ctx, input)),
@@ -3159,6 +3163,21 @@ ${message}`;
     if (!current) throw new Error(`Unknown Agent: ${input.id}`);
     const updated = await this.agentService.updateAgent(applyAgentUpdate(current, input));
     return `Updated Agent ${updated.name} (${updated.id}).`;
+  }
+
+  private async executeInspectAgent(context: ToolContext, input: InspectAgentToolInput): Promise<string> {
+    this.activeForTool(context);
+    const [agents, preferences] = await Promise.all([
+      this.agentService.listAgents(),
+      this.agentService.getPreferences(),
+    ]);
+    const agent = agents.find((item) => item.id === input.agentId);
+    if (!agent) throw new Error(`Unknown Agent: ${input.agentId}`);
+    return formatInspectAgent({
+      agent,
+      defaultOwner: preferences.defaultOwner,
+      currentAgentId: context.agentId,
+    });
   }
 
   private async executeListAgents(context: ToolContext, input: ListFilterInput): Promise<string> {
