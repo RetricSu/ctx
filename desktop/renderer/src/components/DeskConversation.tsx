@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { CSSProperties, ReactElement, Ref } from "react";
-import type { AgentDefinition, AgentRun, TaskRunEvent } from "../../../shared/ipc.js";
+import type { AgentDefinition, AgentRun, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
 import { isAgentRunInProgress } from "../../../shared/ipc.js";
 import {
   AnalysisMessage,
@@ -50,6 +50,7 @@ interface DeskConversationProps {
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
+  onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
 }
 
 /** Compact state copy for the Manager panel head and thread divider. */
@@ -171,6 +172,14 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
             title={event.title}
             detail={event.detail ?? null}
             status={event.status}
+            onAbort={props.onAbortToolCall ? () => {
+              props.onAbortToolCall?.({
+                taskId: event.taskId,
+                runId: event.runId ?? undefined,
+                callId: event.callId ?? undefined,
+                sessionId: event.sessionId ?? undefined,
+              });
+            } : undefined}
           />,
         );
         continue;

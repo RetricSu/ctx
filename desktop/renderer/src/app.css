@@ -5803,6 +5803,12 @@ button.composer-diff {
   background: var(--surface-subtle);
 }
 
+.tool-event-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .tool-section {
   display: grid;
   min-width: 0;

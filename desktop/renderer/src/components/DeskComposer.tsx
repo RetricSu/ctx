@@ -8,6 +8,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeTarget,
   TaskRunEvent,
+  AbortToolCallInput,
 } from "../../../shared/ipc.js";
 import type { ComposerFileAttachment } from "../composer-files.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
@@ -59,6 +60,7 @@ interface DeskComposerProps {
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
+  onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
   // Collapsed strip
   exchange: DeskExchangeSummary | null;
   working: boolean;
@@ -398,6 +400,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
             onQuestion={props.onQuestion}
             onQuoteMessage={props.onQuoteMessage}
             onOpenAgentDetails={props.onOpenAgentDetails}
+            {...(props.onAbortToolCall ? { onAbortToolCall: props.onAbortToolCall } : {})}
           />
         </DeskPanel>
       ) : (

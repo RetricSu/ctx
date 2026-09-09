@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
-import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, INSPECT_FLOOR_NAME, inspectTaskTool, INSPECT_TASK_NAME, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseShowTextInput, parseStartTaskInput, parseUpdateAgentInput, parseUpdateTaskOwnerInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, showTextTool, SHOW_TEXT_NAME, startTaskTool, START_TASK_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME, updateTaskOwnerTool, UPDATE_TASK_OWNER_NAME } from "./agent-tool-commands.js";
+import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, INSPECT_FLOOR_NAME, inspectTaskTool, INSPECT_TASK_NAME, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseShowTextInput, parseStartTaskInput, parseAbortToolCallInput, parseUpdateAgentInput, parseUpdateTaskOwnerInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, showTextTool, SHOW_TEXT_NAME, startTaskTool, START_TASK_NAME, abortToolCallTool, ABORT_TOOL_CALL_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME, updateTaskOwnerTool, UPDATE_TASK_OWNER_NAME } from "./agent-tool-commands.js";
 import type { UsageProviderSnapshot, UsageSnapshot } from "../shared/ipc.js";
 
 const context: ToolContext = {
@@ -92,6 +92,16 @@ test("selectTools hides create_task from side chats and members", () => {
 test("selectTools hides start_task from side chats and members", () => {
   const tool = startTaskTool(async (input) => input.taskId);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), START_TASK_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("selectTools hides abort_tool_call from side chats and members", () => {
+  const tool = abortToolCallTool(async (input) => input.taskId ?? "");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), ABORT_TOOL_CALL_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.equal(tool.policy.approval, "auto");
@@ -606,6 +616,15 @@ test("parseStartTaskInput requires a task id", () => {
   assert.throws(() => parseStartTaskInput({ taskId: 12 }), /taskId required/);
 });
 
+test("parseAbortToolCallInput accepts optional taskId, runId, callId and trims", () => {
+  assert.deepEqual(parseAbortToolCallInput({}), {});
+  assert.deepEqual(parseAbortToolCallInput(null), {});
+  assert.deepEqual(
+    parseAbortToolCallInput({ taskId: "  task-1  ", runId: " run-1 ", callId: " call-1 " }),
+    { taskId: "task-1", runId: "run-1", callId: "call-1" },
+  );
+});
+
 test("parseUpdateTaskOwnerInput requires taskId and ownerId, aligns ownerType with create_task", () => {
   assert.deepEqual(parseUpdateTaskOwnerInput({ taskId: " task_1 ", ownerId: " agent_1 " }), {
     taskId: "task_1",
@@ -1070,6 +1089,63 @@ test("ToolHost replays the same toolCallId and optional once policy", async () =
   }
 });
 
+test("ToolHost aborts in-flight invokes when session.abort() matches", async () => {
+  let finishExecution!: () => void;
+  const executionStarted = new Promise<void>((resolve) => {
+    finishExecution = resolve;
+  });
+  const session = await openAgentToolSession({
+    context,
+    tools: [
+      stubTool({
+        name: "slow_tool",
+        policy: { risk: "low", approval: "auto" },
+        parse: () => ({}),
+        execute: async () => {
+          finishExecution();
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          return "done";
+        },
+      }),
+    ],
+  });
+  try {
+    const invokePromise = assert.rejects(session.invoke("slow_tool", {}, "call-slow"), /Tool call aborted/);
+    await executionStarted;
+    const aborted = session.abort("call-slow");
+    assert.equal(aborted, true);
+    await invokePromise;
+  } finally {
+    await session.close();
+  }
+});
+
+test("ToolHost.close() aborts in-flight invokes", async () => {
+  let finishExecution!: () => void;
+  const executionStarted = new Promise<void>((resolve) => {
+    finishExecution = resolve;
+  });
+  const session = await openAgentToolSession({
+    context,
+    tools: [
+      stubTool({
+        name: "slow_tool",
+        policy: { risk: "low", approval: "auto" },
+        parse: () => ({}),
+        execute: async () => {
+          finishExecution();
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          return "done";
+        },
+      }),
+    ],
+  });
+  const invokePromise = assert.rejects(session.invoke("slow_tool", {}, "call-slow-2"), /Tool call aborted/);
+  await executionStarted;
+  await session.close();
+  await invokePromise;
+});
+
 test("adapters split Codex MCP servers by approval and keep import out of templates", async () => {
   const session = await openAgentToolSession({
     context,
@@ -1232,6 +1308,20 @@ test("run-service registers update_task_owner for desk callers too, rejecting on
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
   assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
   assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /updateTaskOwnerTool/);
+});
+
+test("run-service registers abort_tool_call for desk callers too", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /abortToolCallTool\(/);
+  assert.match(source, /executeAbortToolCall/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /abortToolCallTool/);
+  const toolsStart = source.indexOf("const tools = selectTools([");
+  const toolsEnd = source.indexOf("], context);", toolsStart);
+  const toolsBlock = source.slice(toolsStart, toolsEnd);
+  assert.match(toolsBlock, /startTaskTool\([^)]*\)[\s\S]*abortToolCallTool\(/);
 });
 
 test("task status machine stays closed: todo is ready_to_run, no new status or floor band", () => {

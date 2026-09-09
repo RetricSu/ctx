@@ -3007,6 +3007,169 @@ test("restart recovery stops interrupted squad assignments", async () => {
   assert.equal(memberRun?.status, "needs_attention");
 });
 
+test("RunService.abortToolCall aborts matching live invoke, calls service.abort only, and does not stop the task", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort tool call live",
+    checkCommand: "",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+
+  // Emit a running tool event
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "bash",
+    status: "running",
+    callId: "call-live-1",
+    title: "sleep 500",
+    detail: "bash -c 'sleep 500'",
+  });
+  await pause();
+
+  // Call abortToolCall
+  const result = await runService.abortToolCall({ taskId: task.id, callId: "call-live-1" });
+  assert.match(result, /Force-ended tool call bash/);
+
+  // Runtime service.abort was called
+  assert.deepEqual(fake.aborts, ["session-run"]);
+
+  // Task is STILL running (not stopped, not needs_attention)
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+
+  // Emitted event includes error tool event with Force-ended
+  const toolErrorEvent = emittedEvents.find((e) => e.kind === "tool" && e.status === "error");
+  assert.ok(toolErrorEvent);
+  if (toolErrorEvent.kind === "tool") {
+    assert.equal(toolErrorEvent.callId, "call-live-1");
+    assert.match(toolErrorEvent.detail ?? "", /Force-ended/);
+    assert.match(toolErrorEvent.detail ?? "", /sleep 500/);
+  }
+
+  // Persisted in event store
+  const runs = await runService.listTaskAgentRuns(task.id);
+  const events = await runService.listRunEvents(runs[0]!.id);
+  const persistedToolError = events.find((e) => e.kind === "tool" && (e.payload as { status?: string }).status === "error");
+  assert.ok(persistedToolError);
+  assert.match((persistedToolError.payload as { detail?: string }).detail ?? "", /Force-ended/);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
+test("RunService.abortToolCall on a dead run rewrites stuck running event and appends error event", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort tool call dead",
+    checkCommand: "",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "read",
+    status: "running",
+    callId: "call-dead-1",
+    title: "src/stuck.ts",
+    detail: "reading file",
+  });
+  await pause();
+
+  // Stop the session so run is dead
+  await runService.stopTask(task.id);
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.length, 1);
+  const runId = runs[0]!.id;
+
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  // Abort on dead run
+  const result = await runService.abortToolCall({ taskId: task.id, runId, callId: "call-dead-1" });
+  assert.match(result, /Force-ended tool call read/);
+
+  // Check event store: stuck record was rewritten to error
+  const events = await runService.listRunEvents(runId);
+  const runningEvents = events.filter((e) => e.kind === "tool" && (e.payload as { status?: string }).status === "running");
+  assert.equal(runningEvents.length, 0);
+
+  const errorEvents = events.filter((e) => e.kind === "tool" && (e.payload as { status?: string }).status === "error");
+  assert.ok(errorEvents.length >= 1);
+  assert.match((errorEvents.at(-1)?.payload as { detail?: string }).detail ?? "", /Force-ended/);
+
+  // Emitted event was sent
+  const emittedError = emittedEvents.find((e) => e.kind === "tool" && e.status === "error");
+  assert.ok(emittedError);
+});
+
+test("built-in abort_tool_call tool defaults to current task and rejects cross-project target", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort tool call built-in",
+    checkCommand: "",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  // Emit a running tool event
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "bash",
+    status: "running",
+    callId: "call-builtin-1",
+    title: "sleep 100",
+    detail: "slow",
+  });
+  await pause();
+
+  // Cross-project task
+  const otherRepo = makeRepo();
+  const otherPreflight = await projectService.selectRepository(otherRepo);
+  const otherTask = await projectService.createTask({
+    repoId: otherPreflight.repoId,
+    title: "Other project task",
+    checkCommand: "",
+  });
+
+  await assert.rejects(
+    toolSession.invoke("abort_tool_call", { taskId: otherTask.id, callId: "any" }),
+    /Task is not in this project/,
+  );
+
+  // Built-in tool invocation with no taskId defaults to current task
+  const res = await toolSession.invoke("abort_tool_call", { callId: "call-builtin-1" });
+  assert.match(res, /Force-ended tool call bash/);
+  assert.deepEqual(fake.aborts, ["session-run"]);
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-run-repo-"));
   git(repo, "init");

@@ -1022,15 +1022,17 @@ export interface ParsedToolSection {
 
 export function ToolEvent(props: {
   tool: string;
-  title?: string | null;
-  detail?: string | null;
-  status?: string;
+  title?: string | null | undefined;
+  detail?: string | null | undefined;
+  status?: string | undefined;
+  onAbort?: (() => void) | undefined;
 }): ReactElement {
   const detail = props.detail?.trim() || "";
   const sections = parseToolSections(detail);
   const presentation = toolPresentation(props.tool, props.title, sections);
   const status = toolStatus(props.status);
-  const hasDetails = sections.length > 0 || detail.length > 0;
+  const isRunning = props.status === "running";
+  const hasDetails = sections.length > 0 || detail.length > 0 || isRunning;
   const [open, setOpen] = useState(props.status === "error");
   useEffect(() => {
     if (props.status === "error") setOpen(true);
@@ -1052,6 +1054,20 @@ export function ToolEvent(props: {
               <summary>View raw input</summary>
               <pre>{detail}</pre>
             </details>
+          ) : null}
+          {isRunning && props.onAbort ? (
+            <div className="tool-event-actions">
+              <button
+                type="button"
+                className="button-quiet is-danger"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onAbort?.();
+                }}
+              >
+                Force end
+              </button>
+            </div>
           ) : null}
         </div>
       ) : null}

@@ -17,7 +17,7 @@ import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, startTaskTool, updateAgentTool, updateTaskOwnerTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type StartTaskToolInput, type UpdateAgentToolInput, type UpdateTaskOwnerToolInput } from "./agent-tool-commands.js";
+import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, startTaskTool, abortToolCallTool, updateAgentTool, updateTaskOwnerTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type StartTaskToolInput, type AbortToolCallToolInput, type UpdateAgentToolInput, type UpdateTaskOwnerToolInput } from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
   canChangeTaskOwner,
@@ -31,6 +31,7 @@ import {
   repoIdFromDeskTaskId,
   taskQuestionText,
   taskRosterOwner,
+  type AbortToolCallInput,
 } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -1084,6 +1085,187 @@ export class TaskRunService {
     const main = actives.find((active) => active.lane === "main") ?? actives[0]!;
     await this.recordAndEmit(main, { taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
     return task;
+  }
+
+  async abortToolCall(input: AbortToolCallInput): Promise<string> {
+    const taskId = input.taskId.trim();
+    if (!taskId) throw new Error("taskId required");
+
+    let active: ActiveRun | null = null;
+    let targetRunId: string | null = null;
+    let targetAgentId: string | null = null;
+    let targetLane: AgentRun["lane"] = "main";
+
+    if (input.runId) {
+      active = this.liveByRunId(input.runId);
+      if (active && active.taskId !== taskId) {
+        throw new Error("Run does not belong to this task.");
+      }
+      if (!active) {
+        const run = await this.workflowService.getAgentRun(input.runId);
+        if (run.taskId !== taskId) {
+          throw new Error("Run does not belong to this task.");
+        }
+        targetRunId = run.id;
+        targetAgentId = run.agent.agentId;
+        targetLane = run.lane;
+      } else {
+        targetRunId = active.runId;
+        targetAgentId = active.agentId;
+        targetLane = active.lane;
+      }
+    } else {
+      active = this.liveMain(taskId) ?? this.activeRun(taskId);
+      if (active) {
+        targetRunId = active.runId;
+        targetAgentId = active.agentId;
+        targetLane = active.lane;
+      } else {
+        const runs = await this.workflowService.listTaskAgentRuns(taskId);
+        const lastRun = runs.at(-1);
+        if (!lastRun) throw new Error("No Agent Run found for this task.");
+        targetRunId = lastRun.id;
+        targetAgentId = lastRun.agent.agentId;
+        targetLane = lastRun.lane;
+      }
+    }
+
+    const events = await this.eventStore.list(targetRunId);
+    interface RunningToolState {
+      tool: string;
+      callId: string | null;
+      sessionId: string;
+      title: string | null;
+      detail: string | null;
+      status: string;
+    }
+    const toolsByKey = new Map<string, RunningToolState>();
+    for (const record of events) {
+      if (record.kind !== "tool") continue;
+      const payload = record.payload as {
+        tool?: unknown;
+        status?: unknown;
+        callId?: unknown;
+        title?: unknown;
+        detail?: unknown;
+        sessionId?: unknown;
+      };
+      if (typeof payload.tool !== "string" || typeof payload.status !== "string") continue;
+      const callId = typeof payload.callId === "string" && payload.callId ? payload.callId : null;
+      const key = callId ?? payload.tool;
+      const existing = toolsByKey.get(key);
+      const detail = typeof payload.detail === "string"
+        ? (existing?.detail ? `${existing.detail}\n\n${payload.detail}` : payload.detail)
+        : existing?.detail ?? null;
+      toolsByKey.set(key, {
+        tool: payload.tool,
+        callId,
+        sessionId: typeof payload.sessionId === "string" ? payload.sessionId : (existing?.sessionId ?? ""),
+        title: typeof payload.title === "string" ? payload.title : (existing?.title ?? null),
+        detail,
+        status: payload.status,
+      });
+    }
+
+    const runningTools = Array.from(toolsByKey.values()).filter((tool) => tool.status === "running");
+
+    let runningTool: RunningToolState | undefined;
+    if (input.callId) {
+      runningTool = runningTools.find((tool) => tool.callId === input.callId);
+      if (!runningTool) {
+        throw new Error(`No running tool call found with callId: ${input.callId}`);
+      }
+    } else {
+      if (runningTools.length === 0) {
+        throw new Error("No running tool call found.");
+      }
+      if (runningTools.length > 1) {
+        throw new Error("Multiple running tool calls found; callId is required.");
+      }
+      runningTool = runningTools[0]!;
+    }
+
+    if (active?.toolSession) {
+      active.toolSession.abort(runningTool.callId ?? undefined);
+    }
+
+    const liveSessionId = input.sessionId ?? (runningTool.sessionId || active?.sessionId);
+    if (active && liveSessionId) {
+      await active.service.abort(liveSessionId).catch(() => false);
+    }
+
+    const prevDetail = runningTool.detail?.trim();
+    const mergedDetail = prevDetail ? `${prevDetail}\n\nForce-ended` : "Force-ended";
+
+    if (!active) {
+      await this.eventStore.rewriteRecord(
+        targetRunId,
+        (record) => {
+          if (record.kind !== "tool") return false;
+          const p = record.payload as { status?: unknown; callId?: unknown; tool?: unknown };
+          if (p.status !== "running") return false;
+          if (runningTool!.callId) {
+            return p.callId === runningTool!.callId;
+          }
+          return p.tool === runningTool!.tool;
+        },
+        (record) => ({
+          ...record,
+          payload: {
+            ...record.payload,
+            status: "error",
+            detail: mergedDetail,
+          },
+        }),
+      );
+
+      const record = await this.eventStore.append({
+        runId: targetRunId,
+        taskId,
+        kind: "tool",
+        payload: {
+          sessionId: runningTool.sessionId,
+          tool: runningTool.tool,
+          status: "error",
+          title: runningTool.title,
+          callId: runningTool.callId,
+          detail: mergedDetail,
+        },
+      });
+
+      this.emit({
+        taskId,
+        runId: targetRunId,
+        agentId: targetAgentId,
+        lane: targetLane,
+        kind: "tool",
+        sessionId: runningTool.sessionId,
+        tool: runningTool.tool,
+        status: "error",
+        title: runningTool.title,
+        callId: runningTool.callId,
+        detail: mergedDetail,
+        recordId: record.id,
+        sequence: record.sequence,
+        occurredAt: record.createdAt,
+      });
+    } else {
+      await this.recordAndEmit(active, {
+        taskId,
+        runId: targetRunId,
+        agentId: targetAgentId,
+        lane: targetLane,
+        kind: "tool",
+        sessionId: runningTool.sessionId || active.sessionId || "",
+        tool: runningTool.tool,
+        status: "error",
+        title: runningTool.title,
+        callId: runningTool.callId,
+        detail: mergedDetail,
+      });
+    }
+
+    return `Force-ended tool call ${runningTool.tool}${runningTool.callId ? ` (${runningTool.callId})` : ""}.`;
   }
 
   private async haltActive(active: ActiveRun, issue: string): Promise<void> {
@@ -2674,6 +2856,7 @@ ${message}`;
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
       updateTaskOwnerTool((input, ctx) => this.executeUpdateTaskOwner(ctx, input)),
       startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
+      abortToolCallTool((input, ctx) => this.executeAbortToolCall(ctx, input)),
     ], context);
     if (tools.length === 0) return;
     active.toolSession = await openAgentToolSession({
@@ -2900,6 +3083,23 @@ ${message}`;
       message: `Started task ${task.title}.`,
     });
     return `Started task ${task.title} (${task.id}). It does not change this task.`;
+  }
+
+  private async executeAbortToolCall(context: ToolContext, input: AbortToolCallToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    const targetTaskId = input.taskId?.trim() || active.taskId;
+    if (targetTaskId !== active.taskId) {
+      const currentRepoId = await this.repoIdForRun(active.taskId);
+      const targetRepoId = await this.repoIdForRun(targetTaskId);
+      if (targetRepoId !== currentRepoId) throw new Error("Task is not in this project.");
+    }
+    const runId = input.runId?.trim() || (targetTaskId === active.taskId ? active.runId : undefined);
+    const callId = input.callId?.trim() || undefined;
+    return this.abortToolCall({
+      taskId: targetTaskId,
+      ...(runId !== undefined ? { runId } : {}),
+      ...(callId !== undefined ? { callId } : {}),
+    });
   }
 
   private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {
