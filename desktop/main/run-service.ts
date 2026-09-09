@@ -29,6 +29,7 @@ import {
   SIDE_CHAT_DEFAULT_OPENING,
   deskTaskId,
   repoIdFromDeskTaskId,
+  taskQuestionText,
   taskRosterOwner,
 } from "../shared/ipc.js";
 import {
@@ -1530,7 +1531,8 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_input" });
-      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_input");
+      const preview = taskQuestionText(event.request);
+      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_input", preview);
       await this.recordAndEmit(active, { ...identity, kind: "question", request: event.request });
       return;
     }

@@ -1337,6 +1337,25 @@ export interface TaskQuestionRequest {
   protocol?: "legacy" | "v2";
 }
 
+/**
+ * Extract question preview text (question text first, falling back to header).
+ */
+export function taskQuestionText(
+  input: TaskQuestionRequest | TaskQuestion | readonly TaskQuestion[] | null | undefined,
+): string | null {
+  if (!input) return null;
+  const item = Array.isArray(input)
+    ? input[0]
+    : "questions" in input && Array.isArray(input.questions)
+      ? input.questions[0]
+      : (input as TaskQuestion);
+  if (!item) return null;
+  const question = typeof item.question === "string" ? item.question.trim() : "";
+  if (question) return question;
+  const header = typeof item.header === "string" ? item.header.trim() : "";
+  return header || null;
+}
+
 export interface TaskRunEventIdentity {
   taskId: string;
   runId?: string;

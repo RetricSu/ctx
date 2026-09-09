@@ -13,10 +13,11 @@ import {
   type UsageProviderId,
   type UsageSnapshot,
 } from "../../../shared/ipc.js";
-import { SEEN_REMINDERS_KEY, WAITING_TASK_STATUSES, waitingTaskLabel } from "../../../shared/reminders.js";
+import { SEEN_REMINDERS_KEY } from "../../../shared/reminders.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
 import ctxHorizontalLogoUrl from "../assets/ctx-horizontal-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import { buildReminders } from "../reminders.js";
 import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
 import { taskStatusLabel, taskStatusTone } from "../task-status.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
@@ -48,6 +49,8 @@ interface SidebarProps {
   onSetDefaultAgent(agentId: string): void;
   onSetDefaultOwner?(owner: RosterOwner): void;
   onManageAgents(): void;
+  onOpenTaskFromNotice?(taskId: string): void;
+  onOpenProjectContext?(repoId: string): void;
   usage: UsageSnapshot | null;
   usageLoading: boolean;
   onOpenUsage(): void;
@@ -57,56 +60,10 @@ interface SidebarProps {
 
 const SIDEBAR_TASK_PREVIEW_COUNT = SIDEBAR_TASK_PAGE_SIZE;
 
-interface ReminderItem {
-  id: string;
-  title: string;
-  detail: string;
-  action(): void;
-}
-
 function taskHandoffLabel(task: TaskRecord): string | null {
   if (task.handedOffFromTaskId) return "Handoff in";
   if (task.handedOffToTaskId) return "Handoff out";
   return null;
-}
-
-/** Live inbox of work that still needs a human. The bell badge is unseen-only and clears when the panel opens. */
-function buildReminders(props: SidebarProps): ReminderItem[] {
-  const reminders: ReminderItem[] = [];
-  if (props.runtime.status === "blocked") {
-    const issue = props.runtime.inspection?.runtimes.map((runtime) => runtime.issue).filter(Boolean).join(" ");
-    reminders.push({
-      id: "runtime",
-      title: "Runtime needs attention",
-      detail: issue || "No compatible agent runtime was found.",
-      action: props.onInspectRuntime,
-    });
-  }
-  for (const project of props.projects) {
-    if (project.ctxStatus !== "needs_attention") continue;
-    reminders.push({
-      id: `ctx:${project.repoId}`,
-      title: `${project.name} needs review`,
-      detail: project.ctxSummary || "Protected context may be impacted.",
-      action: () => {
-        props.onSelectProject(project.repoId);
-        props.onOpenContext();
-      },
-    });
-  }
-  const waitingTasks = props.tasks
-    .filter((task) => WAITING_TASK_STATUSES.includes(task.status))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  for (const task of waitingTasks) {
-    const project = props.projects.find((candidate) => candidate.repoId === task.repoId);
-    reminders.push({
-      id: `task:${task.id}`,
-      title: task.title,
-      detail: [waitingTaskLabel(task.status, task.issue), project?.name, task.issue].filter(Boolean).join(" · "),
-      action: () => props.onSelectTask(task),
-    });
-  }
-  return reminders;
 }
 
 export function Sidebar(props: SidebarProps): ReactElement {
@@ -120,6 +77,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const projectMenuRef = useRef<HTMLDetailsElement>(null);
   useDismissibleDetails(agentDockRef, remindersRef, projectMenuRef);
   const closeAgentDock = () => agentDockRef.current?.removeAttribute("open");
+  const openAgentDock = () => agentDockRef.current?.setAttribute("open", "");
   const closeReminders = () => remindersRef.current?.removeAttribute("open");
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
   const activeSquads = (props.squads ?? []).filter((squad) => squad.status === "active");
@@ -190,7 +148,28 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       <button
                         key={reminder.id}
                         type="button"
-                        onClick={() => { closeReminders(); reminder.action(); }}
+                        onClick={() => {
+                          closeReminders();
+                          const destination = reminder.destination;
+                          if (destination.kind === "runtime") {
+                            openAgentDock();
+                            props.onInspectRuntime();
+                          } else if (destination.kind === "context") {
+                            if (props.onOpenProjectContext) {
+                              props.onOpenProjectContext(destination.repoId);
+                            } else {
+                              props.onSelectProject(destination.repoId);
+                              props.onOpenContext();
+                            }
+                          } else if (destination.kind === "task") {
+                            if (props.onOpenTaskFromNotice) {
+                              props.onOpenTaskFromNotice(destination.taskId);
+                            } else {
+                              const task = props.tasks.find((candidate) => candidate.id === destination.taskId);
+                              if (task) props.onSelectTask(task);
+                            }
+                          }
+                        }}
                       >
                         <strong>{reminder.title}</strong>
                         <small>{reminder.detail}</small>

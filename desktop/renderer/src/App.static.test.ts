@@ -28,7 +28,7 @@ const contextSource = readFileSync(path.join(rendererRoot, "components", "Contex
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const traySource = readFileSync(path.join(rendererRoot, "tray.tsx"), "utf8");
 const trayCardSource = readFileSync(path.join(rendererRoot, "components", "TrayPreviewCard.tsx"), "utf8");
-const remindersSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "reminders.ts"), "utf8");
+const sharedRemindersSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "reminders.ts"), "utf8");
 const threadAttachmentsSource = readFileSync(path.join(rendererRoot, "components", "thread-attachments.tsx"), "utf8");
 const deskConversationSource = readFileSync(path.join(rendererRoot, "components", "DeskConversation.tsx"), "utf8");
 const deskPanelSource = readFileSync(path.join(rendererRoot, "components", "DeskPanel.tsx"), "utf8");
@@ -41,6 +41,7 @@ const squadMemberCardSource = readFileSync(path.join(rendererRoot, "components",
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
 const dismissibleDetailsSource = readFileSync(path.join(rendererRoot, "hooks", "useDismissibleDetails.ts"), "utf8");
+const remindersSource = readFileSync(path.join(rendererRoot, "reminders.ts"), "utf8");
 
 test("Codex-style shell is project-first and keeps one composer for tasks and follow-ups", () => {
   assert.match(appSource, /<Sidebar/);
@@ -82,7 +83,7 @@ test("the sidebar brand uses the horizontal logo without a dummy dropdown, and r
   assert.match(sidebarSource, /Nothing needs you right now/);
   assert.match(sidebarSource, /<Search size=\{15\}/);
   assert.match(sidebarSource, /<Bell size=\{15\}/);
-  assert.match(remindersSource, /ctx-desktop:seen-reminders/);
+  assert.match(sharedRemindersSource, /ctx-desktop:seen-reminders/);
   assert.match(sidebarSource, /markCurrentRemindersSeen/);
   assert.match(sidebarSource, /unseenCount > 0 \? <i aria-hidden="true" \/> : null/);
   assert.match(sidebarSource, /if \(event\.currentTarget\.open\) markCurrentRemindersSeen\(\)/);
@@ -569,7 +570,8 @@ test("acceptance failure on another task names the task and offers open or send-
   assert.match(acceptanceFailureToastSource, /props\.notice\.taskTitle/);
   assert.match(deliveryCheckSource, /Acceptance check failed/);
   assert.match(deliveryCheckSource, /read_check_log/);
-  assert.match(remindersSource, /Acceptance check failed/);
+  assert.match(remindersSource, /Ready for delivery review/);
+  assert.match(sharedRemindersSource, /Acceptance check failed/);
   assert.match(appStyles, /\.toast-acceptance \{/);
   assert.match(workflowRailSource, /deliveryCheckFeedback/);
   assert.doesNotMatch(workflowRailSource, /function deliveryCheckFeedback/);
@@ -1718,6 +1720,39 @@ test("project acceptance check opens in a standalone modal and is surfaced in th
   assert.doesNotMatch(appStyles, /\.accept-check-form/);
   assert.match(appStyles, /\.delivery-check/);
   assert.match(appStyles, /\.delivery-blockers/);
+});
+
+test("in-app notifications are specific and task-jumpable without OS notifications", () => {
+  // No OS Notification APIs or permission flows
+  assert.doesNotMatch(appSource, /new Notification/);
+  assert.doesNotMatch(appSource, /Notification\.requestPermission/);
+  assert.doesNotMatch(sidebarSource, /new Notification/);
+
+  // Jump helpers in App.tsx
+  assert.match(appSource, /const openTaskFromNotice = useCallback/);
+  assert.match(appSource, /openAgentPanelAfterSelectRef\.current = task\.id/);
+  assert.match(appSource, /selectTask\(task\)/);
+  assert.match(appSource, /openTaskFromNotice\(failed\.taskId\)/);
+
+  // Context jump helper avoids clobbering contextPanelOpen in selection effect
+  assert.match(appSource, /const openContextAfterSelectRef = useRef/);
+  assert.match(appSource, /openContextAfterSelectRef\.current = repoId/);
+  assert.match(appSource, /openContextAfterSelectRef\.current === activeRepoId/);
+
+  // Question on non-selected task creates jumpable toast with preview and Open task
+  assert.match(appSource, /questionNotice \? \(/);
+  assert.match(appSource, /openTaskFromNotice\(target\.taskId\)/);
+  assert.match(appSource, />Open task</);
+
+  // Reminders extraction and destination tagging
+  assert.match(remindersSource, /export function buildReminders/);
+  assert.match(remindersSource, /kind: "task"/);
+  assert.match(remindersSource, /kind: "runtime"/);
+  assert.match(remindersSource, /kind: "context"/);
+  assert.match(remindersSource, /Waiting for an answer/);
+  assert.match(sidebarSource, /buildReminders/);
+  assert.match(sidebarSource, /openAgentDock\(\)/);
+  assert.match(sidebarSource, /props\.onOpenTaskFromNotice/);
 });
 
 test("opening a task from the tray preview selects it in the main window", () => {

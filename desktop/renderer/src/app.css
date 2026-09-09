@@ -6332,6 +6332,14 @@ button.composer-diff {
   font-size: 12px;
 }
 
+.toast-acceptance.toast-question .toast-acceptance-icon {
+  color: var(--accent);
+}
+
+.toast-acceptance.toast-question .toast-acceptance-copy strong {
+  color: var(--text-primary);
+}
+
 .command-dialog {
   width: min(calc(100vw - 40px), 520px);
   border: 0;
