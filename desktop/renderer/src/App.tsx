@@ -3020,13 +3020,13 @@ export function App(): ReactElement {
             onDismiss={() => setAcceptanceFailure(null)}
           />
         ) : questionNotice ? (
-          <div className="toast toast-acceptance" role="alert">
+          <div className="toast toast-acceptance toast-question" role="alert">
             <div className="toast-acceptance-head">
-              <span className="toast-acceptance-icon" aria-hidden="true" style={{ color: "var(--accent)" }}>
+              <span className="toast-acceptance-icon" aria-hidden="true">
                 <MessageCircleQuestion size={15} />
               </span>
               <div className="toast-acceptance-copy">
-                <strong style={{ color: "var(--text-primary)" }}>Agent question</strong>
+                <strong>Agent question</strong>
                 <span title={questionNotice.taskTitle}>{questionNotice.taskTitle}</span>
                 <small>{questionNotice.preview}</small>
               </div>

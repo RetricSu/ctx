@@ -14,9 +14,8 @@ import {
   type UsageSnapshot,
 } from "../../../shared/ipc.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
-import { isAcceptanceCheckIssue } from "../delivery-check.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
-import { buildReminders, type ReminderItem } from "../reminders.js";
+import { buildReminders } from "../reminders.js";
 import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
@@ -60,16 +59,6 @@ interface SidebarProps {
 
 const SEEN_REMINDERS_KEY = "ctx-desktop:seen-reminders";
 const SIDEBAR_TASK_PREVIEW_COUNT = SIDEBAR_TASK_PAGE_SIZE;
-
-function waitingTaskLabel(task: TaskRecord): string {
-  if (task.status === "needs_permission") return "Waiting for permission";
-  if (task.status === "needs_input") return "Waiting for an answer";
-  if (task.status === "delivery_review") {
-    return isAcceptanceCheckIssue(task.issue) ? "Acceptance check failed" : "Ready for delivery review";
-  }
-  if (task.status === "needs_attention") return "Needs attention";
-  return task.status;
-}
 
 function taskHandoffLabel(task: TaskRecord): string | null {
   if (task.handedOffFromTaskId) return "Handoff in";
@@ -187,8 +176,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                               const task = props.tasks.find((candidate) => candidate.id === destination.taskId);
                               if (task) props.onSelectTask(task);
                             }
-                          } else if (reminder.action) {
-                            reminder.action();
                           }
                         }}
                       >

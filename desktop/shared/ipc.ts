@@ -1270,8 +1270,6 @@ export function taskQuestionText(
   return header || null;
 }
 
-export const taskQuestionPreview = taskQuestionText;
-
 export interface TaskRunEventIdentity {
   taskId: string;
   runId?: string;

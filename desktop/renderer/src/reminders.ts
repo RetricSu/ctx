@@ -17,7 +17,6 @@ export interface ReminderItem {
   title: string;
   detail: string;
   destination: ReminderDestination;
-  action?: (() => void) | undefined;
 }
 
 export interface BuildRemindersInput {
@@ -27,12 +26,6 @@ export interface BuildRemindersInput {
     status: "checking" | "ready" | "blocked";
     inspection?: RuntimeInventory | { runtimes: Array<{ issue?: string | null; compatible?: boolean }> } | null;
   };
-  onSelectTask?: (task: TaskRecord) => void;
-  onInspectRuntime?: () => void;
-  onSelectProject?: (repoId: string) => void;
-  onOpenContext?: () => void;
-  onOpenTaskFromNotice?: (taskId: string) => void;
-  onOpenProjectContext?: (repoId: string) => void;
 }
 
 export function taskReminderDetail(
@@ -64,7 +57,6 @@ export function buildReminders(props: BuildRemindersInput): ReminderItem[] {
       title: "Runtime needs attention",
       detail: issue || "No compatible agent runtime was found.",
       destination: { kind: "runtime" },
-      ...(props.onInspectRuntime ? { action: props.onInspectRuntime } : {}),
     });
   }
 
@@ -75,14 +67,6 @@ export function buildReminders(props: BuildRemindersInput): ReminderItem[] {
       title: `${project.name} needs review`,
       detail: project.ctxSummary || "Protected context may be impacted.",
       destination: { kind: "context", repoId: project.repoId },
-      action: () => {
-        if (props.onOpenProjectContext) {
-          props.onOpenProjectContext(project.repoId);
-        } else {
-          props.onSelectProject?.(project.repoId);
-          props.onOpenContext?.();
-        }
-      },
     });
   }
 
@@ -96,13 +80,6 @@ export function buildReminders(props: BuildRemindersInput): ReminderItem[] {
       title: task.title,
       detail: taskReminderDetail(task),
       destination: { kind: "task", taskId: task.id },
-      action: () => {
-        if (props.onOpenTaskFromNotice) {
-          props.onOpenTaskFromNotice(task.id);
-        } else if (props.onSelectTask) {
-          props.onSelectTask(task as TaskRecord);
-        }
-      },
     });
   }
 

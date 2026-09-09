@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
-import { MessagesSquare, X } from "lucide-react";
+import { MessageCircleQuestion, MessagesSquare, X } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -2127,6 +2127,32 @@ const catalog: FixtureSection[] = [
             onSend={noop}
             onDismiss={noop}
           />
+        ),
+      },
+      {
+        id: "agent-question",
+        title: "Agent question",
+        note: "preview with Open task action",
+        frame: "toast",
+        render: () => (
+          <div className="toast toast-acceptance toast-question" role="alert">
+            <div className="toast-acceptance-head">
+              <span className="toast-acceptance-icon" aria-hidden="true">
+                <MessageCircleQuestion size={15} />
+              </span>
+              <div className="toast-acceptance-copy">
+                <strong>Agent question</strong>
+                <span title="Database schema migration">Database schema migration</span>
+                <small>Should we create a dedicated reminders module?</small>
+              </div>
+              <button className="icon-button compact" type="button" onClick={noop} aria-label="Dismiss">
+                <X size={15} />
+              </button>
+            </div>
+            <div className="toast-acceptance-actions">
+              <button className="button-primary" type="button" onClick={noop}>Open task</button>
+            </div>
+          </div>
         ),
       },
     ],
