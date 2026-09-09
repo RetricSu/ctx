@@ -33,6 +33,7 @@ const squadMemberCardSource = readFileSync(path.join(rendererRoot, "components",
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
 const dismissibleDetailsSource = readFileSync(path.join(rendererRoot, "hooks", "useDismissibleDetails.ts"), "utf8");
+const remindersSource = readFileSync(path.join(rendererRoot, "reminders.ts"), "utf8");
 
 test("Codex-style shell is project-first and keeps one composer for tasks and follow-ups", () => {
   assert.match(appSource, /<Sidebar/);
@@ -1572,3 +1573,37 @@ test("project acceptance check opens in a standalone modal and is surfaced in th
   assert.match(appStyles, /\.delivery-check/);
   assert.match(appStyles, /\.delivery-blockers/);
 });
+
+test("in-app notifications are specific and task-jumpable without OS notifications", () => {
+  // No OS Notification APIs or permission flows
+  assert.doesNotMatch(appSource, /new Notification/);
+  assert.doesNotMatch(appSource, /Notification\.requestPermission/);
+  assert.doesNotMatch(sidebarSource, /new Notification/);
+
+  // Jump helpers in App.tsx
+  assert.match(appSource, /const openTaskFromNotice = useCallback/);
+  assert.match(appSource, /openAgentPanelAfterSelectRef\.current = task\.id/);
+  assert.match(appSource, /selectTask\(task\)/);
+  assert.match(appSource, /openTaskFromNotice\(failed\.taskId\)/);
+
+  // Context jump helper avoids clobbering contextPanelOpen in selection effect
+  assert.match(appSource, /const openContextAfterSelectRef = useRef/);
+  assert.match(appSource, /openContextAfterSelectRef\.current = repoId/);
+  assert.match(appSource, /openContextAfterSelectRef\.current === activeRepoId/);
+
+  // Question on non-selected task creates jumpable toast with preview and Open task
+  assert.match(appSource, /questionNotice \? \(/);
+  assert.match(appSource, /openTaskFromNotice\(target\.taskId\)/);
+  assert.match(appSource, />Open task</);
+
+  // Reminders extraction and destination tagging
+  assert.match(remindersSource, /export function buildReminders/);
+  assert.match(remindersSource, /kind: "task"/);
+  assert.match(remindersSource, /kind: "runtime"/);
+  assert.match(remindersSource, /kind: "context"/);
+  assert.match(remindersSource, /Waiting for an answer/);
+  assert.match(sidebarSource, /buildReminders/);
+  assert.match(sidebarSource, /openAgentDock\(\)/);
+  assert.match(sidebarSource, /props\.onOpenTaskFromNotice/);
+});
+

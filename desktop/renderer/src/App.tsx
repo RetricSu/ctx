@@ -10,6 +10,7 @@ import {
   Inbox,
   LayoutGrid,
   LoaderCircle,
+  MessageCircleQuestion,
   MessagesSquare,
   PanelBottom,
   PanelLeft,
@@ -71,6 +72,7 @@ import {
   isDeskTaskId,
   isInboxProject,
   taskOccupiesPrimaryCheckout,
+  taskQuestionText,
   taskRosterOwner,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
@@ -237,6 +239,12 @@ interface ProjectComposerPrefs {
   runtimeTarget: RuntimeTarget;
 }
 
+interface TaskQuestionNotice {
+  taskId: string;
+  taskTitle: string;
+  preview: string;
+}
+
 export function App(): ReactElement {
   const [runtime, setRuntime] = useState<RuntimeState>({
     status: "checking",
@@ -310,6 +318,7 @@ export function App(): ReactElement {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [taskBusyActions, setTaskBusyActions] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  const [questionNotice, setQuestionNotice] = useState<TaskQuestionNotice | null>(null);
   const [acceptanceFailure, setAcceptanceFailure] = useState<AcceptanceFailureNotice | null>(null);
   const [verifyBlocker, setVerifyBlocker] = useState<{ dependencyId: string; claimId: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -336,8 +345,10 @@ export function App(): ReactElement {
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
   const selectedTaskIdRef = useRef<string | null>(null);
+  const tasksRef = useRef<TaskRecord[]>(tasks);
   const floorOpenRef = useRef(false);
   const openAgentPanelAfterSelectRef = useRef<string | null>(null);
+  const openContextAfterSelectRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
   const composerValueRef = useRef("");
   const composerImageAttachmentsRef = useRef<ComposerImageAttachment[]>([]);
@@ -654,6 +665,7 @@ export function App(): ReactElement {
 
   activeRepoRef.current = activeRepoId;
   selectedTaskIdRef.current = selectedTaskId;
+  tasksRef.current = tasks;
   floorOpenRef.current = floorOpen;
   composerValueRef.current = composerValue;
   composerImageAttachmentsRef.current = composerImageAttachments;
@@ -847,6 +859,7 @@ export function App(): ReactElement {
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
     setFloorOpen(false);
+    setQuestionNotice((current) => current?.taskId === task.id ? null : current);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
 
@@ -2018,11 +2031,8 @@ export function App(): ReactElement {
     }
   }, [selectedTask]);
 
-  const openAcceptanceFailureTask = useCallback(() => {
-    const failed = acceptanceFailure;
-    if (!failed) return;
-    const task = tasks.find((candidate) => candidate.id === failed.taskId);
-    setAcceptanceFailure(null);
+  const openTaskFromNotice = useCallback((taskId: string) => {
+    const task = tasks.find((candidate) => candidate.id === taskId);
     if (!task) {
       setNotice("That task is no longer available.");
       return;
@@ -2033,7 +2043,24 @@ export function App(): ReactElement {
     }
     openAgentPanelAfterSelectRef.current = task.id;
     selectTask(task);
-  }, [acceptanceFailure, selectedTaskId, selectTask, tasks]);
+  }, [selectedTaskId, selectTask, tasks]);
+
+  const openAcceptanceFailureTask = useCallback(() => {
+    const failed = acceptanceFailure;
+    if (!failed) return;
+    setAcceptanceFailure(null);
+    openTaskFromNotice(failed.taskId);
+  }, [acceptanceFailure, openTaskFromNotice]);
+
+  const openProjectContext = useCallback((repoId: string) => {
+    if (activeRepoId === repoId) {
+      setFloorOpen(false);
+      setContextPanelOpen(true);
+      return;
+    }
+    openContextAfterSelectRef.current = repoId;
+    selectProject(repoId);
+  }, [activeRepoId, selectProject]);
 
   const sendAcceptanceFailureFeedback = useCallback(() => {
     const failed = acceptanceFailure;
@@ -2177,7 +2204,9 @@ export function App(): ReactElement {
     openAgentPanelAfterSelectRef.current = null;
     setAgentPanelOpen(openAgentPanel);
     setFocusedAgentRunId(null);
-    setContextPanelOpen(false);
+    const openContextPanel = Boolean(activeRepoId && openContextAfterSelectRef.current === activeRepoId);
+    openContextAfterSelectRef.current = null;
+    setContextPanelOpen(openContextPanel);
     setWorktreePanelOpen(false);
     if (!activeRepoId) {
       setTerminalOpen(false);
@@ -2339,11 +2368,21 @@ export function App(): ReactElement {
           : task));
       }
       if (isLeaderEvent && event.kind === "question") {
+        const preview = taskQuestionText(event.request) || "Waiting for an answer";
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
-          ? { ...task, status: "needs_input", issue: null, updatedAt: new Date().toISOString() }
+          ? { ...task, status: "needs_input", issue: preview, updatedAt: new Date().toISOString() }
           : task));
+        if (selectedTaskIdRef.current !== event.taskId && !isDeskTaskId(event.taskId)) {
+          const task = tasksRef.current.find((candidate) => candidate.id === event.taskId);
+          setQuestionNotice({
+            taskId: event.taskId,
+            taskTitle: task?.title ?? "Task",
+            preview,
+          });
+        }
       }
       if (isLeaderEvent && event.kind === "question-replied") {
+        setQuestionNotice((current) => current?.taskId === event.taskId ? null : current);
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "running", issue: null, updatedAt: new Date().toISOString() }
           : task));
@@ -2681,6 +2720,8 @@ export function App(): ReactElement {
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
         onSetDefaultOwner={(owner) => void setDefaultOwner(owner)}
         onManageAgents={() => setAgentManagerOpen(true)}
+        onOpenTaskFromNotice={openTaskFromNotice}
+        onOpenProjectContext={openProjectContext}
         usage={usageSnapshot}
         usageLoading={usageLoading}
         experimentalUsageEnabled={experimentalUsageEnabled}
@@ -2978,6 +3019,33 @@ export function App(): ReactElement {
             onSend={sendAcceptanceFailureFeedback}
             onDismiss={() => setAcceptanceFailure(null)}
           />
+        ) : questionNotice ? (
+          <div className="toast toast-acceptance" role="alert">
+            <div className="toast-acceptance-head">
+              <span className="toast-acceptance-icon" aria-hidden="true" style={{ color: "var(--accent)" }}>
+                <MessageCircleQuestion size={15} />
+              </span>
+              <div className="toast-acceptance-copy">
+                <strong style={{ color: "var(--text-primary)" }}>Agent question</strong>
+                <span title={questionNotice.taskTitle}>{questionNotice.taskTitle}</span>
+                <small>{questionNotice.preview}</small>
+              </div>
+              <button className="icon-button compact" type="button" onClick={() => setQuestionNotice(null)} aria-label="Dismiss">
+                <X size={15} />
+              </button>
+            </div>
+            <div className="toast-acceptance-actions">
+              <button
+                className="button-primary"
+                type="button"
+                onClick={() => {
+                  const target = questionNotice;
+                  setQuestionNotice(null);
+                  openTaskFromNotice(target.taskId);
+                }}
+              >Open task</button>
+            </div>
+          </div>
         ) : notice ? (
           <div className="toast" role="status">
             <span>{notice}</span>
