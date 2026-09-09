@@ -1644,8 +1644,9 @@ export class TaskRunService {
 
   /** Rejoin a parked or failed desk run. Same runtime session when the runtime
    *  supports resume; a fresh session re-seeded from the recorded transcript
-   *  when it does not. A different selected runtime always starts a fresh
-   *  session on the new runtime instead of rejoining the previous one. */
+   *  when it does not. A different selected runtime uses the same capture path
+   *  as task composer: original-session brief, transcript fallback, then a
+   *  fresh session on the new runtime. */
   private async resumeDeskRun(
     run: AgentRun,
     message: string,
@@ -1657,9 +1658,25 @@ export class TaskRunService {
     const previousTarget = run.runtimeTarget;
     let target = previousTarget;
     let switchedRuntime = false;
+    let continuityBrief: string | null = null;
     if (runtimeOverride && runtimeTargetKey(runtimeOverride) !== runtimeTargetKey(previousTarget)) {
       const inventory = await this.runtimeFactory.inspectAll();
       target = resolveInventoryRuntimeTarget(runtimeOverride, inventory);
+      await this.emitStatusEvent(
+        deskId,
+        run.id,
+        run.agent.agentId,
+        "running",
+        "Summarizing the previous conversation before switching runtimes.",
+      );
+      continuityBrief = await this.captureOfflineSessionBrief({
+        sessionId: run.sessionId,
+        target: previousTarget,
+        cwd: await this.workspaceRootFor(deskId),
+        accessMode: run.effectiveAccessMode,
+        workspaceMode: "read_only",
+        runId: run.id,
+      });
       switchedRuntime = true;
       run = await this.workflowService.updateAgentRun(run.id, { runtimeTarget: target });
     }
@@ -1738,12 +1755,12 @@ export class TaskRunService {
         this.recordTurnPrompt(active, message, undefined, active.target.model ?? undefined, attachments.length > 0);
         await service.prompt(sessionId, message, undefined, active.target.model ?? undefined, attachments);
       } else {
-        const transcript = await this.recordedTranscript(run.id);
+        const transcript = switchedRuntime ? continuityBrief : await this.recordedTranscript(run.id);
         const stageInstructions = [
           switchedRuntime
-            ? "This Manager conversation was restarted after switching Agent runtimes. Continue the conversation from the recorded transcript."
+            ? "This Manager conversation was restarted after switching Agent runtimes."
             : "This Manager conversation was restarted after its previous session ended. Continue the conversation from the recorded transcript.",
-          ...(transcript ? [`Transcript so far:\n\n${transcript}`] : []),
+          ...(transcript ? [switchedRuntime ? transcript : `Transcript so far:\n\n${transcript}`] : []),
           `Latest message from the user:\n\n${message}`,
         ].join("\n\n");
         const prompt = this.promptBuilder.buildDesk({ agent: run.agent, stageInstructions });
@@ -2619,7 +2636,12 @@ ${message}`;
       ?? runs.at(-1)
       ?? null;
     if (!fromRun) return null;
-    const events = await this.eventStore.list(fromRun.id);
+    return this.transcriptExcerpt(fromRun.id, task.initialMessage ?? task.title);
+  }
+
+  /** Shared runtime-switch fallback: a sent-message transcript excerpt from one run. */
+  private async transcriptExcerpt(runId: string, initialUserMessage?: string | null): Promise<string | null> {
+    const events = await this.eventStore.list(runId);
     // Follow-up records are append-only: one message produces queued -> sent/cancelled
     // records. Resolve the latest status per messageId first so a discarded message
     // never leaks into the next conversation and a sent message is listed once.
@@ -2631,7 +2653,7 @@ ${message}`;
     }
     const briefedFollowups = new Set<string>();
     const lines: string[] = [];
-    const initial = (task.initialMessage ?? task.title).trim();
+    const initial = initialUserMessage?.trim();
     if (initial) lines.push(`User: ${initial}`);
     for (const event of events) {
       if (event.kind === "followup" && typeof event.payload.message === "string") {
@@ -2655,6 +2677,28 @@ ${message}`;
     return `Conversation transcript excerpt (previous runtime session):\n\n${body}`.slice(0, 12_000);
   }
 
+  /** Ask the original session for a handoff brief; fall back to a transcript excerpt. */
+  private async captureOfflineSessionBrief(input: {
+    sessionId: string | null;
+    target: RuntimeTarget;
+    cwd: string;
+    accessMode: TaskAccessMode;
+    workspaceMode: "read_only" | "read_write";
+    runId?: string | null;
+    initialUserMessage?: string | null;
+  }): Promise<string | null> {
+    let summary: string | null = null;
+    if (input.sessionId && this.runtimeSupportsResume(input.target)) {
+      summary = await this.requestOfflineSessionBrief(input.sessionId, input.target, {
+        cwd: input.cwd,
+        accessMode: input.accessMode,
+        workspaceMode: input.workspaceMode,
+      });
+    }
+    if (!summary && input.runId) summary = await this.transcriptExcerpt(input.runId, input.initialUserMessage ?? null);
+    return summary;
+  }
+
   private async captureConversationBrief(
     task: TaskRecord,
     conversation: TaskConversationState,
@@ -2669,11 +2713,15 @@ ${message}`;
         model: null,
         reasoningEffort: null,
       };
-      let summaryDocument: string | null = null;
-      if (this.runtimeSupportsResume(oldTarget)) {
-        summaryDocument = await this.requestOfflineSessionBrief(task, conversation.sessionId, oldTarget);
-      }
-      if (!summaryDocument) summaryDocument = await this.transcriptBrief(task, conversation);
+      const summaryDocument = await this.captureOfflineSessionBrief({
+        sessionId: conversation.sessionId,
+        target: oldTarget,
+        cwd: task.worktreePath,
+        accessMode: task.accessMode ?? "ask",
+        workspaceMode: "read_write",
+        runId: fromRun?.id ?? null,
+        initialUserMessage: task.initialMessage ?? task.title,
+      });
       const snapshot = await this.projectService.captureDeliverySnapshot(task.id);
       return await this.workflowService.saveHandoff(
         await this.handoffDraft(
@@ -2691,9 +2739,9 @@ ${message}`;
   }
 
   private async requestOfflineSessionBrief(
-    task: TaskRecord,
     sessionId: string,
     target: RuntimeTarget,
+    start: { cwd: string; accessMode: TaskAccessMode; workspaceMode: "read_only" | "read_write" },
   ): Promise<string | null> {
     const service = this.runtimeFactory.createService(target);
     let output = "";
@@ -2701,9 +2749,9 @@ ${message}`;
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       await service.start({
-        cwd: task.worktreePath,
-        accessMode: task.accessMode ?? "ask",
-        workspaceMode: "read_write",
+        cwd: start.cwd,
+        accessMode: start.accessMode,
+        workspaceMode: start.workspaceMode,
         target,
       });
       if (!service.resumeSession) return null;
