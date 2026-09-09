@@ -7,6 +7,7 @@ export interface ComposerPrefsStorage {
 }
 
 export const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
+export const PROJECT_DESK_PREFS_KEY_PREFIX = "ctx-desktop:project-desk-prefs:";
 
 export const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
 
@@ -17,12 +18,26 @@ export interface ProjectComposerPrefs {
   runtimeTarget: RuntimeTarget;
 }
 
+/** Per-project draft preferences for the Task Floor Manager desk composer: runtime override, runtime target. */
+export interface ProjectDeskPrefs {
+  runtimeOverride: boolean;
+  runtimeTarget: RuntimeTarget;
+}
+
 export function projectComposerPrefsKey(repoId: string): string {
   return `${PROJECT_COMPOSER_PREFS_KEY_PREFIX}${repoId}`;
 }
 
+export function projectDeskPrefsKey(repoId: string): string {
+  return `${PROJECT_DESK_PREFS_KEY_PREFIX}${repoId}`;
+}
+
 export function defaultProjectComposerPrefs(): ProjectComposerPrefs {
   return { accessMode: "ask", runtimeOverride: false, runtimeTarget: DEFAULT_RUNTIME_TARGET };
+}
+
+export function defaultProjectDeskPrefs(): ProjectDeskPrefs {
+  return { runtimeOverride: false, runtimeTarget: DEFAULT_RUNTIME_TARGET };
 }
 
 /** Coerce an untrusted persisted value into a well-formed RuntimeTarget. */
@@ -69,4 +84,30 @@ export function writeProjectComposerPrefs(storage: ComposerPrefsStorage, repoId:
     runtimeOverride: patch.runtimeOverride ?? current.runtimeOverride,
     runtimeTarget: patch.runtimeTarget ?? current.runtimeTarget,
   } satisfies ProjectComposerPrefs));
+}
+
+/** Read and validate the Task Floor Manager desk prefs for a repo. Missing/corrupt data falls back to defaults. */
+export function readProjectDeskPrefs(storage: ComposerPrefsStorage, repoId: string | null | undefined): ProjectDeskPrefs {
+  if (!repoId) return defaultProjectDeskPrefs();
+  try {
+    const raw = storage.getItem(projectDeskPrefsKey(repoId));
+    if (!raw) return defaultProjectDeskPrefs();
+    const parsed = JSON.parse(raw) as Partial<ProjectDeskPrefs>;
+    return {
+      runtimeOverride: parsed.runtimeOverride === true,
+      runtimeTarget: parseRuntimeTarget(parsed.runtimeTarget),
+    };
+  } catch {
+    return defaultProjectDeskPrefs();
+  }
+}
+
+/** Merge a partial patch into the stored desk prefs for a repo. No-op when the repo is unknown. */
+export function writeProjectDeskPrefs(storage: ComposerPrefsStorage, repoId: string | null | undefined, patch: Partial<ProjectDeskPrefs>): void {
+  if (!repoId) return;
+  const current = readProjectDeskPrefs(storage, repoId);
+  storage.setItem(projectDeskPrefsKey(repoId), JSON.stringify({
+    runtimeOverride: patch.runtimeOverride ?? current.runtimeOverride,
+    runtimeTarget: patch.runtimeTarget ?? current.runtimeTarget,
+  } satisfies ProjectDeskPrefs));
 }
