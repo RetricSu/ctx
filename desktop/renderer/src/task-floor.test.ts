@@ -182,11 +182,11 @@ test("floor gives todo, running, delivery, completed, and abandoned their own la
   ], new Set(), NOW_MS);
 
   const sections = buildTaskFloorSections(bricks);
-  assert.deepEqual(sections.map((section) => section.id), ["delivery", "running", "todo", "completed", "abandoned"]);
+  assert.deepEqual(sections.map((section) => section.id), ["todo", "running", "delivery", "completed", "abandoned"]);
   assert.deepEqual(sections.map((section) => section.bricks.map((brick) => brick.task.id)), [
-    ["delivery"],
-    ["run-long"],
     ["run-short"],
+    ["run-long"],
+    ["delivery"],
     ["done-short"],
     ["done-long"],
   ]);
@@ -251,7 +251,13 @@ test("floor lane order does not depend on brick input order", () => {
   const rotated = [...makeBricks()];
   rotated.push(rotated.shift()!);
   assert.deepEqual(idsOf(buildTaskFloorSections(rotated)), expected);
-  assert.equal(idsOf(buildTaskFloorSections(makeBricks()))[0]?.[0], "c");
+  assert.deepEqual(idsOf(buildTaskFloorSections(makeBricks())), [
+    [],
+    ["b", "a"],
+    ["c"],
+    ["d"],
+    [],
+  ]);
 });
 
 test("list snapshots upsert by id and do not clobber a newer live run", () => {
@@ -573,11 +579,11 @@ test("floor view storage defaults to global and persists board", () => {
   assert.doesNotThrow(() => writeFloorView("board", throwingStorage));
 });
 
-test("board always provides 5 columns in delivery, running, todo, completed, abandoned order", () => {
+test("board always provides 5 columns in todo, running, delivery, completed, abandoned order", () => {
   const emptySections = buildTaskFloorSections([]);
   assert.deepEqual(
     emptySections.map((s) => s.id),
-    ["delivery", "running", "todo", "completed", "abandoned"],
+    ["todo", "running", "delivery", "completed", "abandoned"],
   );
   assert.ok(emptySections.every((s) => s.bricks.length === 0));
 
@@ -592,7 +598,7 @@ test("board always provides 5 columns in delivery, running, todo, completed, aba
   );
   assert.deepEqual(
     populated.map((s) => s.id),
-    ["delivery", "running", "todo", "completed", "abandoned"],
+    ["todo", "running", "delivery", "completed", "abandoned"],
   );
   assert.ok(populated.every((s) => s.bricks.length === 1));
 });
