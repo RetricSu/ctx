@@ -96,7 +96,10 @@ test("Oh My Pi starts, lists provider models, resumes, and idles through the Pi 
     assert.equal(requests.some((request) => request.type === "set_model" && request.provider === "anthropic"), true);
     assert.equal(requests.some((request) => request.type === "prompt" && request.message === "Say done."), true);
     assert.equal(requests.some((request) => request.type === "switch_session" && request.sessionPath === sessionId), true);
-    assert.equal(requests.some((request) => request.type === "spawn" && Array.isArray(request.argv) && request.argv.includes("--mode") && request.argv.includes("rpc")), true);
+    const spawnArgs = requests.find((request) => request.type === "spawn")?.argv as string[] | undefined;
+    assert.equal(spawnArgs?.includes("--mode"), true);
+    assert.equal(spawnArgs?.includes("rpc"), true);
+    assert.equal(spawnArgs?.includes("--approve"), false);
   } finally {
     await service.stop();
     if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
@@ -105,6 +108,53 @@ test("Oh My Pi starts, lists provider models, resumes, and idles through the Pi 
     else process.env.FAKE_PI_VERSION = previousVersion;
     if (previousMode === undefined) delete process.env.FAKE_PI_PROMPT_MODE;
     else process.env.FAKE_PI_PROMPT_MODE = previousMode;
+  }
+});
+
+test("Oh My Pi applies omp-specific spawn arguments for read-only and candidate modes", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-omp-args-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-omp");
+  writeFileSync(binaryPath, fakePiBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_PI_LOG;
+  const previousVersion = process.env.FAKE_PI_VERSION;
+  process.env.FAKE_PI_LOG = logPath;
+  process.env.FAKE_PI_VERSION = "18.0.0";
+
+  try {
+    const readOnlyService = new PiCliService({ runtimeId: "omp", binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+    await readOnlyService.start({
+      cwd: root,
+      accessMode: "full",
+      workspaceMode: "read_only",
+      target: { runtimeId: "omp", profileId: null, model: null, reasoningEffort: null },
+    });
+    await readOnlyService.stop();
+
+    const readOnlyArgs = readLoggedRequests(logPath).find((request) => request.type === "spawn")?.argv as string[] | undefined;
+    assert.ok(readOnlyArgs?.includes("--tools"));
+    assert.ok(readOnlyArgs?.includes("read,grep,glob"));
+    assert.equal(readOnlyArgs?.includes("--approve"), false);
+
+    writeFileSync(logPath, "");
+    const candidateService = new PiCliService({ runtimeId: "omp", binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+    await candidateService.start({
+      cwd: root,
+      candidate: true,
+      target: { runtimeId: "omp", profileId: null, model: null, reasoningEffort: null },
+    });
+    await candidateService.stop();
+
+    const candidateArgs = readLoggedRequests(logPath).find((request) => request.type === "spawn")?.argv as string[] | undefined;
+    assert.ok(candidateArgs?.includes("--no-tools"));
+    assert.ok(candidateArgs?.includes("--no-session"));
+    assert.equal(candidateArgs?.includes("--no-approve"), false);
+  } finally {
+    if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
+    else process.env.FAKE_PI_LOG = previousLog;
+    if (previousVersion === undefined) delete process.env.FAKE_PI_VERSION;
+    else process.env.FAKE_PI_VERSION = previousVersion;
   }
 });
 
