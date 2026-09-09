@@ -1353,9 +1353,9 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /deskLive: floorOpen && deskLive/);
   assert.match(deskComposerSource, /RuntimeTargetPicker/);
   assert.match(deskComposerSource, /runtimeDisabled/);
-  // An idle live desk is still stoppable from the composer, and the strip only
+  // A live desk session is only stoppable while running, and the strip only
   // claims the Manager is working while a turn is in flight or a message is sending.
-  assert.match(appSource, /const canStopDesk = deskLive;/);
+  assert.match(appSource, /const canStopDesk = Boolean\(deskLive && deskLiveRun && isAgentRunInProgress\(deskLiveRun\.status\)\);/);
   assert.match(appSource, /const deskLiveRun = useMemo\(\(\) => \{[\s\S]*?liveSessions\.find\(\([\s\S]*?deskRuns\.find\(\([\s\S]*?\}, \[deskId, deskRuns, liveSessions\]\);/);
   assert.match(appSource, /const deskWorking = Boolean\(deskLiveRun && isAgentRunInProgress\(deskLiveRun\.status\)\)\s*\|\| taskBusyAction\(taskBusyActions, deskId\) === "desk-send"/);
   // The selected session key is the only cursor: a run id, the local key after
@@ -1435,7 +1435,7 @@ test("the floor and the Manager desk are mutually exclusive regions inside works
   assert.match(composerDock, /<DeskComposer[\s\S]*selectedKey=\{deskTargetSessionKey\}/);
   assert.match(composerDock, /\) : \(\s*<>[\s\S]*?<Composer/);
   // No desk content: the floor fills the workspace with no empty chat box.
-  assert.match(appSource, /const deskHasContent = floorOpen && \(deskTimeline\.length > 0 \|\| canStopDesk \|\| deskRunsLoading\);/);
+  assert.match(appSource, /const deskHasContent = floorOpen && \(deskTimeline\.length > 0 \|\| deskLive \|\| deskRunsLoading\);/);
 });
 
 test("the floor keeps the workspace and the desk hinges on the strip", () => {
