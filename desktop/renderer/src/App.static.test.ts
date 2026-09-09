@@ -1909,5 +1909,4 @@ test("running tool cards are expandable with empty detail and provide Force end 
   // Fixture thread/tool-running-force-end exists
   assert.match(fixturesSource, /id:\s*"tool-running-force-end"/);
   assert.match(fixturesSource, /ToolRunningForceEndFixture/);
->>>>>>> master
 });
