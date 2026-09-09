@@ -11,6 +11,7 @@ const MAX_INVOKE_BYTES = 64_000;
 
 export type AgentToolRisk = "low" | "medium" | "high";
 export type AgentToolApproval = "auto" | "human";
+export type ToolRuntimeGate = "allow" | "ask";
 
 export interface ToolContext {
   taskId: string;
@@ -25,6 +26,7 @@ export interface ToolPolicy {
   approval: AgentToolApproval;
   /** Replay the first successful result for this tool name. */
   once?: boolean;
+  runtimeGate?: ToolRuntimeGate;
 }
 
 export type ToolInputProperty = {

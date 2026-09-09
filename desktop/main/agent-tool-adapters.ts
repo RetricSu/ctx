@@ -22,17 +22,19 @@ export async function writeAgentToolAdapters(
   token: string,
   tools: ToolDefinition[],
 ): Promise<AgentToolAdapterFiles> {
-  const autoTools = tools.filter((tool) => tool.policy.approval === "auto");
-  const askTools = tools.filter((tool) => tool.policy.approval !== "auto");
+  const toolGate = (tool: ToolDefinition): "allow" | "ask" =>
+    tool.policy.runtimeGate ?? (tool.policy.approval === "auto" ? "allow" : "ask");
+  const allowTools = tools.filter((tool) => toolGate(tool) === "allow");
+  const askTools = tools.filter((tool) => toolGate(tool) === "ask");
   const opencodePluginDir = path.join(dir, "opencode");
   const dshPluginPath = path.join(dir, "dsh-tools.mjs");
   const dshPatchPath = path.join(dir, "dsh-tools.patch.yml");
   const piExtensionPath = path.join(dir, "pi-tools.ts");
   await mkdir(path.join(opencodePluginDir, "tools"), { recursive: true });
   const mcpServers: AgentToolMcpServer[] = [];
-  if (autoTools.length > 0) {
+  if (allowTools.length > 0) {
     const mcpPath = path.join(dir, "mcp-ctx_tools.mjs");
-    await writeFile(mcpPath, mcpServerSource(port, token, autoTools, "ctx-tools"));
+    await writeFile(mcpPath, mcpServerSource(port, token, allowTools, "ctx-tools"));
     mcpServers.push({ name: "ctx_tools", path: mcpPath, approvalMode: "approve" });
   }
   if (askTools.length > 0) {
@@ -47,7 +49,7 @@ export async function writeAgentToolAdapters(
   await writeFile(dshPluginPath, dshPluginSource(port, token, tools));
   await writeFile(dshPatchPath, dshPatchSource(dshPluginPath));
   const opencodePermissions: Record<string, "allow"> = {};
-  for (const tool of autoTools) opencodePermissions[tool.name] = "allow";
+  for (const tool of allowTools) opencodePermissions[tool.name] = "allow";
   return {
     mcpServers,
     opencodePluginDir,

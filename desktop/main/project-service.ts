@@ -1062,6 +1062,41 @@ export class ProjectService {
     return structuredClone(state.briefings[taskId] ?? null);
   }
 
+  async getTaskContext(taskId: string): Promise<ProjectContextSnapshot> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    return projectContextSnapshot(task.repoId, task.worktreePath, this.isoNow());
+  }
+
+  async verifyTaskClaim(taskId: string, claimId: string): Promise<string[]> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "verify a claim");
+    return verifyClaims(task.worktreePath, [claimId]);
+  }
+
+  async saveTaskClaim(
+    taskId: string,
+    claim: ContextClaimDraft,
+    previousId: string | null = null,
+  ): Promise<string> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "save a claim");
+    return upsertClaimObject(task.worktreePath, contextClaimFromDraft(claim), previousId);
+  }
+
+  async deleteTaskClaim(taskId: string, claimId: string): Promise<string> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "delete a claim");
+    return deleteClaimObject(task.worktreePath, claimId);
+  }
+
   async getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null> {
     const state = await this.loadState();
     if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);

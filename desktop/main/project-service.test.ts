@@ -1857,6 +1857,48 @@ test("provisions a pinned inbox for tasks that do not belong to a project", asyn
   assert.equal(second.repoId, inbox.repoId);
 });
 
+test("worktree context helpers execute on task worktree without hitting repo-root idle lock", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Worktree claims", checkCommand: "" });
+
+  // Set task status to running (which normally causes assertProjectContextIdle to throw on repoRoot)
+  await service.setTaskStatus(task.id, "running");
+
+  // getTaskContext works on worktree
+  const initialContext = await service.getTaskContext(task.id);
+  assert.equal(initialContext.nodes.length, 0);
+
+  // saveTaskClaim works on worktree
+  await service.saveTaskClaim(task.id, {
+    id: "task.claim-one",
+    claim: "Claim in worktree",
+    type: "architecture_fact",
+    lifecycle: "active",
+    policy: "advisory",
+    why: "Evidence in worktree",
+    owner: null,
+    anchors: [{ path: "README.md", watch: "file", lineStart: null, lineEnd: null, note: null }],
+    edges: [],
+    tags: ["worktree"],
+  });
+
+  const updatedContext = await service.getTaskContext(task.id);
+  assert.equal(updatedContext.nodes.length, 1);
+  assert.equal(updatedContext.nodes[0]?.id, "task.claim-one");
+
+  // verifyTaskClaim works on worktree
+  const verified = await service.verifyTaskClaim(task.id, "task.claim-one");
+  assert.deepEqual(verified, ["task.claim-one"]);
+
+  // deleteTaskClaim works on worktree
+  await service.deleteTaskClaim(task.id, "task.claim-one");
+  const clearedContext = await service.getTaskContext(task.id);
+  assert.equal(clearedContext.nodes.length, 0);
+});
+
 function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, {
     cwd: repo,

@@ -5,8 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { initializeProject } from "../../src/core.js";
-import type { DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskRecord, TaskRunEvent } from "../shared/ipc.js";
+import { initializeProject, sha256Text } from "../../src/core.js";
+import type { CandidateDraft, DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskPermissionRequest, TaskRecord, TaskRunEvent } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
@@ -2899,6 +2899,212 @@ test("restart recovery stops interrupted squad assignments", async () => {
   assert.equal(assignment?.status, "stopped");
   const memberRun = (await recovered.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
   assert.equal(memberRun?.status, "needs_attention");
+});
+
+test("TaskRunService manages Context tools with human approval, permission intercept, and fail-closed stop", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Context task",
+    checkCommand: "pnpm test",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const result = await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  // 1. list_context (auto-approved):
+  const contextList = await toolSession.invoke("list_context", {});
+  assert.match(contextList, /No Context claims found in this worktree/);
+
+  // 2. save_claim with rejection:
+  const rejectedSave = assert.rejects(
+    toolSession.invoke("save_claim", {
+      id: "test.claim",
+      claim: "A test claim",
+      type: "architecture_fact",
+      policy: "advisory",
+      anchors: "README.md",
+    }),
+    /save_claim requires human approval/,
+  );
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "save_claim"));
+  const savePermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "save_claim");
+  assert.ok(savePermEvent);
+  assert.equal(savePermEvent.request.resources[0], "test.claim");
+
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: savePermEvent.request.sessionId,
+    requestId: savePermEvent.request.requestId,
+    reply: "reject",
+  });
+  await rejectedSave;
+  await waitForStatus(projectService, task.id, "running");
+
+  // 3. save_claim with Allow once:
+  const allowedSave = toolSession.invoke("save_claim", {
+    id: "test.claim",
+    claim: "A test claim",
+    type: "architecture_fact",
+    policy: "advisory",
+    anchors: "README.md",
+  });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "save_claim" && e.request.requestId !== savePermEvent.request.requestId));
+  const savePermEvent2 = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "save_claim" && e.request.requestId !== savePermEvent.request.requestId);
+  assert.ok(savePermEvent2);
+  const respResult = await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: savePermEvent2.request.sessionId,
+    requestId: savePermEvent2.request.requestId,
+    reply: "once",
+  });
+  assert.equal(respResult, true);
+  const saveResult = await allowedSave;
+  assert.match(saveResult, /Saved claim test\.claim/);
+  await waitForStatus(projectService, task.id, "running");
+
+  // 4. list_context shows the saved claim:
+  const updatedContext = await toolSession.invoke("list_context", {});
+  assert.match(updatedContext, /test\.claim/);
+
+  // 5. verify_claim with Allow once:
+  const verifyCall = toolSession.invoke("verify_claim", { claimId: "test.claim" });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "verify_claim"));
+  const verifyPermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "verify_claim");
+  assert.ok(verifyPermEvent);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: verifyPermEvent.request.sessionId,
+    requestId: verifyPermEvent.request.requestId,
+    reply: "once",
+  });
+  const verifyResult = await verifyCall;
+  assert.match(verifyResult, /Verified claim test\.claim/);
+
+  // 6. import candidates, list_candidates, and protect_candidate:
+  const readmeContent = readFileSync(path.join(task.worktreePath, "README.md"), "utf8");
+  const importRes = await projectService.importCandidateDrafts(task.id, [{
+    claim: "Candidate claim",
+    risk: "high",
+    type: "decision",
+    policy: "blocking",
+    evidence: {
+      path: "README.md",
+      lineStart: 1,
+      lineEnd: 1,
+      quote: "# run",
+      fileSha256: sha256Text(readmeContent),
+    },
+  }]);
+  const candidate = importRes.candidates[0]!;
+  assert.ok(candidate);
+
+  const candList = await toolSession.invoke("list_candidates", {});
+  assert.match(candList, /Candidate claim/);
+
+  const protectCall = toolSession.invoke("protect_candidate", { candidateId: candidate.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "protect_candidate"));
+  const protectPermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "protect_candidate");
+  assert.ok(protectPermEvent);
+  assert.equal(protectPermEvent.request.resources[0], candidate.id);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: protectPermEvent.request.sessionId,
+    requestId: protectPermEvent.request.requestId,
+    reply: "once",
+  });
+  const protectResult = await protectCall;
+  assert.match(protectResult, /Protected candidate/);
+  const protectedCandidate = (await projectService.listCandidates(task.id)).find((c) => c.id === candidate.id);
+  assert.equal(protectedCandidate?.decision, "protected");
+
+  // 7. use_candidate_for_task and ignore_candidate:
+  const importMore = await projectService.importCandidateDrafts(task.id, [
+    {
+      claim: "Candidate task only",
+      risk: "medium",
+      type: "constraint",
+      policy: "advisory",
+      evidence: {
+        path: "README.md",
+        lineStart: 1,
+        lineEnd: 1,
+        quote: "# run",
+        fileSha256: sha256Text(readmeContent),
+      },
+    },
+    {
+      claim: "Candidate ignored",
+      risk: "low",
+      type: "architecture_fact",
+      policy: "advisory",
+      evidence: {
+        path: "README.md",
+        lineStart: 1,
+        lineEnd: 1,
+        quote: "# run",
+        fileSha256: sha256Text(readmeContent),
+      },
+    },
+  ]);
+  const taskOnlyCand = importMore.candidates[0]!;
+  const ignoredCand = importMore.candidates[1]!;
+  assert.ok(taskOnlyCand);
+  assert.ok(ignoredCand);
+
+  const useCall = toolSession.invoke("use_candidate_for_task", { candidateId: taskOnlyCand.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "use_candidate_for_task"));
+  const usePermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "use_candidate_for_task");
+  assert.ok(usePermEvent);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: usePermEvent.request.sessionId,
+    requestId: usePermEvent.request.requestId,
+    reply: "once",
+  });
+  const useResult = await useCall;
+  assert.match(useResult, /task-only context/);
+
+  const ignoreCall = toolSession.invoke("ignore_candidate", { candidateId: ignoredCand.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "ignore_candidate"));
+  const ignorePermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "ignore_candidate");
+  assert.ok(ignorePermEvent);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: ignorePermEvent.request.sessionId,
+    requestId: ignorePermEvent.request.requestId,
+    reply: "once",
+  });
+  const ignoreResult = await ignoreCall;
+  assert.match(ignoreResult, /Ignored candidate/);
+
+  // 8. delete_claim with fail closed on stop:
+  const deleteCall = assert.rejects(
+    toolSession.invoke("delete_claim", { claimId: "test.claim" }),
+    /delete_claim requires human approval/,
+  );
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "delete_claim"));
+  await runService.stopTask(task.id);
+  await deleteCall;
+  const lastReplyEvent = [...runEvents].reverse().find((e) => e.kind === "permission-replied");
+  assert.ok(lastReplyEvent);
+  assert.equal((lastReplyEvent as { reply?: string }).reply, "reject");
 });
 
 function makeRepo(): string {

@@ -211,6 +211,50 @@ test("desk prompt keeps Manager identity and forbids delivery without a task bri
   assert.doesNotMatch(prompt.prompt, /Accepted ctx claims/);
 });
 
+test("AgentPromptBuilder exposes Context tools to main lane only and keeps side/member/desk isolated", () => {
+  const builder = new AgentPromptBuilder();
+  const task = fakeTask();
+  const briefing: TaskBriefing = {
+    taskId: task.id,
+    title: task.title,
+    worktreePath: task.worktreePath,
+    acceptedClaims: [],
+    taskOnlyCandidates: [],
+    prompt: "Accepted ctx claims:\n- product.boundary: Keep Context authoritative.",
+    createdAt: "2026-08-26T08:00:00.000Z",
+  };
+  const agent: AgentSnapshot = {
+    agentId: "agent_builder",
+    name: "Builder",
+    instructions: "Implement the smallest complete change.",
+    outputContract: "Return changed files and checks.",
+    workspaceMode: "read_write",
+    accessCeiling: "auto",
+    continuity: [],
+    capturedAt: "2026-08-26T08:00:00.000Z",
+  };
+
+  const main = builder.build({ task, briefing, agent, lane: "main" });
+  assert.match(main.prompt, /list_context/);
+  assert.match(main.prompt, /protect_candidate/);
+  assert.match(main.prompt, /verify_claim/);
+
+  const side = builder.build({ task, briefing, agent, lane: "side" });
+  assert.doesNotMatch(side.prompt, /list_context/);
+  assert.doesNotMatch(side.prompt, /protect_candidate/);
+  assert.doesNotMatch(side.prompt, /verify_claim/);
+
+  const member = builder.build({ task, briefing, agent, lane: "member" });
+  assert.doesNotMatch(member.prompt, /list_context/);
+  assert.doesNotMatch(member.prompt, /protect_candidate/);
+  assert.doesNotMatch(member.prompt, /verify_claim/);
+
+  const desk = builder.buildDesk({ agent, stageInstructions: "Manage project." });
+  assert.doesNotMatch(desk.prompt, /list_context/);
+  assert.doesNotMatch(desk.prompt, /protect_candidate/);
+  assert.doesNotMatch(desk.prompt, /verify_claim/);
+});
+
 function fakeTask(): TaskRecord {
   return {
     id: "task_prompt",
