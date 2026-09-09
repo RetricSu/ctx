@@ -2736,7 +2736,7 @@ export function App(): ReactElement {
   const composerAvailability = resolveComposerAvailability({
     taskStatus: composerTask?.status ?? null,
     selectedTaskBusy,
-    deskLive,
+    deskLive: floorOpen && deskLive,
     modelState: modelCatalogState,
     memoryLocked: memoryStage !== "idle",
     composerLocked: composerDisabled,
