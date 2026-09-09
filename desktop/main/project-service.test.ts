@@ -1457,6 +1457,56 @@ test("a task check command overrides the project acceptance check", async () => 
   assert.equal(receipt.checkExitCode, 0);
 });
 
+test("app settings default to retain and round-trip through the service", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  assert.deepEqual(await service.getAppSettings(), { deleteWorktreeOnAccept: false });
+  const saved = await service.updateAppSettings({ deleteWorktreeOnAccept: true });
+  assert.deepEqual(saved, { deleteWorktreeOnAccept: true });
+  const fresh = new ProjectService({ stateRoot: (service as unknown as { stateRoot: string }).stateRoot });
+  assert.deepEqual(await fresh.getAppSettings(), { deleteWorktreeOnAccept: true });
+  void preflight;
+});
+
+test("removeAcceptedTaskWorktree removes an accepted isolated worktree but never the primary checkout", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const isolated = await service.createTask({ repoId: preflight.repoId, title: "Delete me", checkCommand: "true" });
+  assert.ok(isolated.worktreePath.includes("worktrees"));
+  assert.equal(fs.existsSync(isolated.worktreePath), true);
+  await service.runDeliveryReview(isolated.id);
+  await service.acceptDelivery(isolated.id);
+  assert.equal((await service.getTask(isolated.id)).status, "accepted");
+  assert.equal(fs.existsSync(isolated.worktreePath), true);
+
+  await service.removeAcceptedTaskWorktree(isolated.id);
+
+  assert.equal(fs.existsSync(isolated.worktreePath), false);
+
+  // Primary-placement tasks resolve to the repo root and must never be removed.
+  const primary = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Primary task",
+    checkCommand: "true",
+    placement: "primary",
+  });
+  assert.equal(primary.worktreePath, preflight.repoRoot);
+  await service.runDeliveryReview(primary.id);
+  await service.acceptDelivery(primary.id);
+  await service.removeAcceptedTaskWorktree(primary.id);
+  assert.equal(fs.existsSync(preflight.repoRoot), true);
+});
+
+test("removeAcceptedTaskWorktree is a no-op for a task that is not accepted", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Still running", checkCommand: "true" });
+  await assert.rejects(() => service.removeAcceptedTaskWorktree(task.id), /accepted/);
+});
+
 test("acceptance check finds cargo on a Finder-style PATH", async () => {
   const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-check-home-"));
   const cargoDir = path.join(homeDir, ".cargo", "bin");

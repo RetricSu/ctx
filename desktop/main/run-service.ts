@@ -1162,6 +1162,10 @@ export class TaskRunService {
         signal: abort.signal,
       });
       if (this.activeRun(taskId)) await this.completeAndReleaseActive(this.requireActive(taskId), [receipt.id]);
+      // Release the task worktree when the app is configured to delete it on accept.
+      if ((await this.projectService.getAppSettings()).deleteWorktreeOnAccept) {
+        await this.projectService.removeAcceptedTaskWorktree(taskId).catch(() => undefined);
+      }
       return receipt;
     } finally {
       this.deliveryCheckAbort.delete(taskId);

@@ -59,9 +59,11 @@ import type {
   TaskRecord,
   TaskRunEvent,
   AbortToolCallInput,
+  AppSettings,
 } from "../../shared/ipc.js";
 import {
   MANAGER_AGENT_ID,
+  DEFAULT_APP_SETTINGS,
   MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
@@ -262,6 +264,7 @@ export function App(): ReactElement {
   });
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [appCommit, setAppCommit] = useState<string | null>(null);
+  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [projects, setProjects] = useState<SavedProject[]>([]);
@@ -734,6 +737,30 @@ export function App(): ReactElement {
     } catch {
       setAppVersion(null);
       setAppCommit(null);
+    }
+  }, []);
+
+  const loadAppSettings = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      setAppSettings(await api.getAppSettings());
+    } catch {
+      setAppSettings(DEFAULT_APP_SETTINGS);
+    }
+  }, []);
+
+  const updateAppSettings = useCallback(async (settings: AppSettings) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      const saved = await api.updateAppSettings(settings);
+      setAppSettings(saved);
+      setNotice(saved.deleteWorktreeOnAccept
+        ? "Worktrees will be removed when a delivery is accepted."
+        : "Accepted task worktrees will be kept.");
+    } catch (error) {
+      setNotice(errorMessage(error));
     }
   }, []);
 
@@ -2246,8 +2273,8 @@ export function App(): ReactElement {
   }, [activeRepoId, beginTaskAction, endTaskAction, refreshWorkspace, selectedTask, selectedTaskId]);
 
   useEffect(() => {
-    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo()]);
-  }, [inspectRuntime, loadAppInfo, refreshWorkspace]);
+    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo(), loadAppSettings()]);
+  }, [inspectRuntime, loadAppInfo, loadAppSettings, refreshWorkspace]);
 
   useEffect(() => () => {
     disposeComposerDrafts(composerDraftsRef.current, releasePreviewUrl);
@@ -2826,6 +2853,7 @@ export function App(): ReactElement {
         runtime={runtime}
         appVersion={appVersion}
         appCommit={appCommit}
+        appSettings={appSettings}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         squads={squads}
@@ -2836,6 +2864,7 @@ export function App(): ReactElement {
         onRevealProject={(repoId) => void revealProject(repoId)}
         onRemoveProject={(repoId) => void removeProject(repoId)}
         onUpdateAcceptCheck={(repoId, acceptCheck, acceptCheckTimeoutMs) => void updateAcceptCheck(repoId, acceptCheck, acceptCheckTimeoutMs)}
+        onUpdateAppSettings={(settings) => void updateAppSettings(settings)}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
         onOpenTaskSearch={() => setTaskSearchOpen(true)}

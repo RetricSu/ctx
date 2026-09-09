@@ -900,7 +900,8 @@ button.project-row {
   stroke-width: 1.8;
 }
 
-.agent-settings-row > .lucide:last-child {
+.agent-settings-row > .lucide:last-child,
+.agent-settings-row > .settings-switch {
   margin-left: auto;
 }
 
@@ -922,6 +923,37 @@ button.project-row {
   color: var(--text-muted);
   font-size: var(--text-xs);
 }
+
+.settings-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  transition: background 120ms var(--ease-out);
+}
+
+.settings-switch > span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-input);
+  transition: transform 120ms var(--ease-out);
+}
+
+.settings-switch.is-on {
+  background: var(--success);
+}
+
+.settings-switch.is-on > span {
+  transform: translateX(16px);
+}
+
 
 .usage-panel {
   display: grid;

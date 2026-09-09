@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
   type AgentDefinition,
   type AgentSquad,
+  type AppSettings,
   type RosterOwner,
   type RuntimeInventory,
   type SavedProject,
@@ -36,12 +37,14 @@ interface SidebarProps {
   defaultOwner?: RosterOwner | null;
   appVersion: string | null;
   appCommit: string | null;
+  appSettings: AppSettings;
   collapsed: boolean;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
   onRevealProject(repoId: string): void;
   onRemoveProject(repoId: string): void;
   onUpdateAcceptCheck(repoId: string, acceptCheck: string, acceptCheckTimeoutMs: number): void;
+  onUpdateAppSettings(settings: AppSettings): void;
   onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenTaskSearch?(): void;
@@ -389,6 +392,25 @@ export function Sidebar(props: SidebarProps): ReactElement {
                         <small>Providers and credits</small>
                       </span>
                       <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                    <button
+                      className="menu-item agent-settings-row worktree-policy-row"
+                      type="button"
+                      role="switch"
+                      aria-checked={props.appSettings.deleteWorktreeOnAccept}
+                      aria-label="Delete accepted task worktree"
+                      title={props.appSettings.deleteWorktreeOnAccept ? "Delete accepted task worktree" : "Keep accepted task worktree"}
+                      onClick={() => props.onUpdateAppSettings({
+                        ...props.appSettings,
+                        deleteWorktreeOnAccept: !props.appSettings.deleteWorktreeOnAccept,
+                      })}
+                    >
+                      <FolderGit2 size={15} aria-hidden="true" />
+                      <span className="agent-settings-copy">
+                        <strong>Worktrees on accept</strong>
+                        <small>Remove an accepted task&apos;s worktree after delivery.</small>
+                      </span>
+                      <span className={`settings-switch${props.appSettings.deleteWorktreeOnAccept ? " is-on" : ""}`} aria-hidden="true" />
                     </button>
                   </div>
                 </section>

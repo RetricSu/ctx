@@ -206,7 +206,7 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.doesNotMatch(appStyles, /\.usage-provider-mark/);
 });
 
-test("Agent Dock keeps Settings limited to About/version and omits bottom runtime footer", () => {
+test("Agent Dock settings show About/version and the accept-worktree policy toggle", () => {
   assert.doesNotMatch(sidebarSource, /className="agent-dock-runtime"/);
   assert.match(sidebarSource, /aria-label="Open settings"/);
   assert.match(sidebarSource, /agentDockPane === "settings"/);
@@ -216,6 +216,13 @@ test("Agent Dock keeps Settings limited to About/version and omits bottom runtim
   assert.doesNotMatch(sidebarSource, /className="runtime-status-line"/);
   assert.match(appSource, /api\.getAppInfo\(\)/);
   assert.match(fixturesSource, /id: "settings"/);
+  // The app-global worktree retention policy lives in the Settings pane.
+  assert.match(sidebarSource, /appSettings\.deleteWorktreeOnAccept/);
+  assert.match(sidebarSource, /settings-switch/);
+  assert.match(sidebarSource, /role="switch"/);
+  assert.match(appSource, /api\.getAppSettings\(\)/);
+  assert.match(appSource, /api\.updateAppSettings\(settings\)/);
+  assert.match(fixturesSource, /id: "settings-worktree-on"/);
 });
 
 test("menu-like details dismiss on outside interaction and Escape", () => {
