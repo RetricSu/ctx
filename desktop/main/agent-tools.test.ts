@@ -91,12 +91,15 @@ import {
   UPDATE_AGENT_NAME,
   updateTaskOwnerTool,
   UPDATE_TASK_OWNER_NAME,
+  updateTaskTool,
+  UPDATE_TASK_NAME,
+  parseUpdateTaskInput,
   useCandidateForTaskTool,
   USE_CANDIDATE_FOR_TASK_NAME,
   verifyClaimTool,
   VERIFY_CLAIM_NAME,
 } from "./agent-tool-commands.js";
-import type { UsageProviderSnapshot, UsageSnapshot } from "../shared/ipc.js";
+import { canChangeTaskAccessMode, type UsageProviderSnapshot, type UsageSnapshot } from "../shared/ipc.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -220,12 +223,26 @@ test("selectTools hides steer_squad_member from side chats and members", () => {
   assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
-test("no agent tool writes the current task accessMode", () => {
+test("selectTools hides update_task from side chats and members", () => {
+  const tool = updateTaskTool(async (input) => input.taskId);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), UPDATE_TASK_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("caller accessMode unchanged; other ready_to_run todos can change", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop/main/agent-tool-commands.ts"), "utf8");
   const runSource = readFileSync(path.join(process.cwd(), "desktop/main/run-service.ts"), "utf8");
   assert.doesNotMatch(source, /setTaskAccessMode/);
   assert.doesNotMatch(source, /updateTaskAccessMode/);
-  assert.doesNotMatch(runSource, /setTaskAccessMode/);
+  assert.doesNotMatch(runSource, /setTaskAccessMode\(\s*active\.taskId/);
+  assert.match(runSource, /canChangeTaskAccessMode/);
+  assert.match(runSource, /setTaskAccessMode/);
+  assert.equal(canChangeTaskAccessMode("running"), false);
+  assert.equal(canChangeTaskAccessMode("ready_to_run"), true);
 });
 
 test("selectTools hides list tools from side chats and members", () => {
@@ -762,6 +779,80 @@ test("parseUpdateTaskOwnerInput requires taskId and ownerId, aligns ownerType wi
   assert.throws(() => parseUpdateTaskOwnerInput({ taskId: "task_1", ownerId: "   " }), /ownerId required/);
   assert.throws(() => parseUpdateTaskOwnerInput({ taskId: "task_1", ownerId: 12 }), /ownerId required/);
   assert.throws(() => parseUpdateTaskOwnerInput({ taskId: "task_1", ownerId: "agent_1", ownerType: "unknown" }), /ownerType must be agent, squad/);
+});
+
+test("parseUpdateTaskInput requires taskId and at least one field to change", () => {
+  assert.throws(() => parseUpdateTaskInput({}), /taskId required/);
+  assert.throws(() => parseUpdateTaskInput(null), /taskId required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "   " }), /taskId required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: 12 }), /taskId required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1" }), /at least one field to change/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", title: "" }), /title required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", message: "   " }), /message required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", accessMode: "super" }), /accessMode must be ask, auto, full/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", ownerType: "squad" }), /ownerId required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", inheritRuntime: "yes" }), /inheritRuntime must be a boolean/);
+  assert.throws(() => parseUpdateTaskInput({
+    taskId: "task_1",
+    inheritRuntime: true,
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /Cannot set runtime fields when inheritRuntime is true/);
+  assert.throws(() => parseUpdateTaskInput({
+    taskId: "task_1",
+    ownerType: "squad",
+    ownerId: "squad_1",
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /Squad owners cannot override runtime/);
+  assert.throws(() => parseUpdateTaskInput({
+    taskId: "task_1",
+    ownerType: "squad",
+    ownerId: "squad_1",
+    inheritRuntime: true,
+  }), /Squad owners cannot override runtime/);
+
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "  task_1  ", title: "  Clean title  " }), {
+    taskId: "task_1",
+    title: "Clean title",
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", message: "Initial prompt" }), {
+    taskId: "task_1",
+    message: "Initial prompt",
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", ownerId: "agent_dev" }), {
+    taskId: "task_1",
+    owner: { type: "agent", id: "agent_dev" },
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", ownerType: "squad", ownerId: "squad_dev" }), {
+    taskId: "task_1",
+    owner: { type: "squad", id: "squad_dev" },
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", accessMode: "full" }), {
+    taskId: "task_1",
+    accessMode: "full",
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", inheritRuntime: true }), {
+    taskId: "task_1",
+    inheritRuntime: true,
+  });
+  assert.deepEqual(parseUpdateTaskInput({
+    taskId: "task_1",
+    runtimeId: "omp",
+    providerId: "anthropic",
+    modelId: "claude-sonnet-4",
+  }), {
+    taskId: "task_1",
+    runtimeTarget: {
+      runtimeId: "omp",
+      profileId: null,
+      model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+      reasoningEffort: null,
+    },
+  });
+  assert.equal(updateTaskTool(async (input) => input.taskId).inputSchema.required.sort().join(), "taskId");
 });
 
 test("parseListAgentsInput defaults to a short active list", () => {
@@ -1491,6 +1582,18 @@ test("run-service registers update_task_owner for desk callers too, rejecting on
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
   assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
   assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /updateTaskOwnerTool/);
+});
+
+test("run-service registers update_task for desk callers too, rejecting only desk targets", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /updateTaskTool\(/);
+  assert.match(source, /executeUpdateTask/);
+  assert.match(source, /canChangeTaskOwner\(task\.status\)/);
+  assert.match(source, /canChangeTaskAccessMode\(task\.status\)/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /updateTaskTool/);
 });
 
 test("run-service registers abort_tool_call for desk callers too", () => {

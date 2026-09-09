@@ -56,6 +56,7 @@ import {
   steerSquadMemberTool,
   updateAgentTool,
   updateTaskOwnerTool,
+  updateTaskTool,
   useCandidateForTaskTool,
   verifyClaimTool,
   type AssignSquadMemberInput,
@@ -77,12 +78,15 @@ import {
   type SteerSquadMemberInput,
   type UpdateAgentToolInput,
   type UpdateTaskOwnerToolInput,
+  type UpdateTaskToolInput,
   type UseCandidateForTaskInput,
   type VerifyClaimInput,
 } from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
+  canChangeTaskAccessMode,
   canChangeTaskOwner,
+  canChangeTaskRuntime,
   hasLiveMainSession,
   isDeskTaskId,
   MANAGER_AGENT_ID,
@@ -2976,6 +2980,7 @@ ${message}`;
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
       updateTaskOwnerTool((input, ctx) => this.executeUpdateTaskOwner(ctx, input)),
+      updateTaskTool((input, ctx) => this.executeUpdateTask(ctx, input)),
       startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
       abortToolCallTool((input, ctx) => this.executeAbortToolCall(ctx, input)),
     ], context);
@@ -3328,6 +3333,91 @@ ${message}`;
       message: `Updated owner of task ${updated.title} to ${updatedOwner.type}:${updatedOwner.id}.`,
     });
     return `Updated owner of task ${updated.title} (${updated.id}) to ${updatedOwner.type}:${updatedOwner.id}. It does not change this task.${ownerNote}`;
+  }
+
+  private async executeUpdateTask(context: ToolContext, input: UpdateTaskToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    let task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+
+    const originalTitle = task.title;
+    const titleStillEqualsInitial = task.title.trim() === (task.initialMessage ?? task.title).trim();
+
+    let ownerNote = "";
+    if (input.owner !== undefined) {
+      if (!canChangeTaskOwner(task.status)) {
+        throw new Error(`Task owner cannot be changed while the task is ${task.status}.`);
+      }
+      let owner = input.owner;
+      if (isDeskTaskId(active.taskId)) {
+        if (owner.type === "agent" && owner.id === MANAGER_AGENT_ID) {
+          const preferences = await this.agentService.getPreferences();
+          owner = preferences.defaultOwner;
+          ownerNote = ` Manager cannot own construction work; assigned to the project default owner ${owner.type}:${owner.id} instead.`;
+        }
+      }
+      task = await this.projectService.setTaskOwner(task.id, owner);
+    }
+
+    if (input.runtimeTarget !== undefined || input.inheritRuntime) {
+      const currentOwner = taskRosterOwner(task);
+      if (currentOwner.type === "squad") {
+        throw new Error("Squad owners cannot override runtime");
+      }
+      if (!canChangeTaskRuntime(task.status)) {
+        throw new Error(`Task runtime cannot be changed while the task is ${task.status}.`);
+      }
+      if (input.runtimeTarget !== undefined) {
+        task = await this.projectService.setTaskRuntimeTarget(task.id, input.runtimeTarget);
+      } else if (input.inheritRuntime) {
+        task = await this.projectService.setTaskRuntimeSelection(task.id, { mode: "inherit", target: null });
+      }
+    }
+
+    if (input.accessMode !== undefined) {
+      if (!canChangeTaskAccessMode(task.status)) {
+        throw new Error(`Task access mode cannot be changed while the task is ${task.status}.`);
+      }
+      task = await this.projectService.setTaskAccessMode(task.id, input.accessMode);
+    }
+
+    if (input.message !== undefined) {
+      if (task.status !== "ready_to_run" || task.agentSnapshot !== null) {
+        throw new Error(`Task initial message can only be changed before the task has started; task is ${task.status}.`);
+      }
+      if (input.title === undefined && titleStillEqualsInitial) {
+        task = await this.projectService.setTaskTitle(task.id, input.message);
+      }
+      task = await this.projectService.setTaskInitialMessage(task.id, input.message);
+    }
+
+    if (input.title !== undefined) {
+      task = await this.projectService.setTaskTitle(task.id, input.title);
+    }
+
+    const titleChanged = task.title !== originalTitle;
+    this.emit({
+      taskId: task.id,
+      kind: "status",
+      status: task.status,
+      message: `Updated task ${task.title}.`,
+    });
+    if (titleChanged) {
+      this.emit({
+        taskId: task.id,
+        kind: "task-renamed",
+        title: task.title,
+      });
+    }
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Updated task ${task.title}.`,
+    });
+    return `Updated task ${task.title} (${task.id}). It does not change this task.${ownerNote}`;
   }
 
   private async executeStartTask(context: ToolContext, input: StartTaskToolInput): Promise<string> {

@@ -95,6 +95,9 @@ export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
 export const CREATE_TASK_NAME = "create_task";
 export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; starts the first run unless autostart is false, in which case it stays queued. Does not change this task.";
 
+export const UPDATE_TASK_NAME = "update_task";
+export const UPDATE_TASK_DESCRIPTION = "Update a queued ctx task in this project before start. taskId is required; only send fields you want to change (title, message, ownerType, ownerId, accessMode, runtimeId, profileId, providerId, modelId, reasoningEffort, inheritRuntime). Does not start a run or change the current task.";
+
 export const UPDATE_TASK_OWNER_NAME = "update_task_owner";
 export const UPDATE_TASK_OWNER_DESCRIPTION = "Update the owner of a queued ctx task in this project. Use it before start_task to reassign a ready_to_run Todo to a different Agent or Squad. taskId and ownerId are required. Does not change this task.";
 
@@ -154,6 +157,16 @@ export interface CreateTaskToolInput {
 export interface UpdateTaskOwnerToolInput {
   taskId: string;
   owner: RosterOwner;
+}
+
+export interface UpdateTaskToolInput {
+  taskId: string;
+  title?: string;
+  message?: string;
+  owner?: RosterOwner;
+  accessMode?: TaskAccessMode;
+  runtimeTarget?: RuntimeTarget;
+  inheritRuntime?: boolean;
 }
 
 export interface StartTaskToolInput {
@@ -890,6 +903,114 @@ export function parseUpdateTaskOwnerInput(input: unknown): UpdateTaskOwnerToolIn
     taskId,
     owner: { type: ownerType, id: ownerId },
   };
+}
+
+export function updateTaskTool(
+  execute: (input: UpdateTaskToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: UPDATE_TASK_NAME,
+    description: UPDATE_TASK_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks. Must be in this project and queued (ready_to_run)." },
+        title: { type: "string", description: "Updated task title." },
+        message: { type: "string", description: "Updated initial user message. Only editable before the task has started." },
+        ownerType: { type: "string", enum: OWNER_TYPES, description: "agent or squad. Defaults to agent." },
+        ownerId: { type: "string", description: "Owner Agent or Squad id." },
+        accessMode: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
+        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Squad owners cannot override." },
+        profileId: { type: "string", description: "Runtime profile id, for example a Codex profile." },
+        providerId: { type: "string", description: "Model provider id, for example openai or anthropic." },
+        modelId: { type: "string", description: "Model id, for example gpt-5." },
+        reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high." },
+        inheritRuntime: { type: "boolean", description: "Reset runtime to inherit from the owner Agent's defaults." },
+      },
+      required: ["taskId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseUpdateTaskInput,
+    execute: (input, context) => execute(input as UpdateTaskToolInput, context),
+    pi: {
+      label: "Update task",
+      promptSnippet: "Update a queued task in this project before starting it",
+      promptGuidelines: [
+        "Use update_task to patch a queued task (ready_to_run) in this project before starting it. taskId is required; only send fields you want to change (title, message, ownerType/ownerId, accessMode, runtime override, or inheritRuntime). It does not change the current task.",
+      ],
+    },
+  };
+}
+
+export function parseUpdateTaskInput(input: unknown): UpdateTaskToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string") throw new Error("taskId required");
+  const taskId = record.taskId.trim();
+  if (!taskId) throw new Error("taskId required");
+
+  const patch: UpdateTaskToolInput = { taskId };
+
+  if (record.title !== undefined) {
+    if (typeof record.title !== "string") throw new Error("title must be text");
+    const title = record.title.trim();
+    if (!title) throw new Error("title required");
+    patch.title = title;
+  }
+
+  if (record.message !== undefined) {
+    if (typeof record.message !== "string") throw new Error("message must be text");
+    const message = record.message.trim();
+    if (!message) throw new Error("message required");
+    patch.message = message;
+  }
+
+  if (record.ownerId !== undefined || record.ownerType !== undefined) {
+    if (typeof record.ownerId !== "string" || !record.ownerId.trim()) {
+      throw new Error("ownerId required");
+    }
+    const ownerType = optionalEnum(record.ownerType, OWNER_TYPES, "ownerType") ?? "agent";
+    patch.owner = { type: ownerType, id: record.ownerId.trim() };
+  }
+
+  if (record.accessMode !== undefined) {
+    const accessMode = optionalEnum(record.accessMode, ACCESS_CEILINGS, "accessMode");
+    if (!accessMode) throw new Error("accessMode must be ask, auto, full");
+    patch.accessMode = accessMode;
+  }
+
+  let inheritRuntime: boolean | undefined;
+  if (record.inheritRuntime !== undefined) {
+    if (typeof record.inheritRuntime !== "boolean") {
+      throw new Error("inheritRuntime must be a boolean");
+    }
+    if (record.inheritRuntime) {
+      inheritRuntime = true;
+    }
+  }
+
+  const runtimeTarget = parseRuntimeDefaults(record) ?? undefined;
+  if (inheritRuntime && runtimeTarget) {
+    throw new Error("Cannot set runtime fields when inheritRuntime is true");
+  }
+  if (inheritRuntime) patch.inheritRuntime = true;
+  if (runtimeTarget) patch.runtimeTarget = runtimeTarget;
+
+  if (patch.owner?.type === "squad" && (patch.runtimeTarget || patch.inheritRuntime)) {
+    throw new Error("Squad owners cannot override runtime");
+  }
+
+  if (Object.keys(patch).every((key) => key === "taskId")) {
+    throw new Error("at least one field to change");
+  }
+
+  return patch;
 }
 
 export function startTaskTool(

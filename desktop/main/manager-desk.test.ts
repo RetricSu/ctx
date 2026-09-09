@@ -176,6 +176,44 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   assert.equal((await projectService.getTask(queuedTask.id)).status, "running");
   // Desk targets are still rejected.
   await assert.rejects(deskSession.invoke("start_task", { taskId: deskId }), /Desk is not a construction task/);
+
+  // A desk session can queue another Todo and patch it with update_task.
+  await fake.starts[0]?.toolSession?.invoke("create_task", { title: "Queued patch pass", autostart: false });
+  const queuedPatchTask = (await projectService.listTasks()).find((task) => task.title === "Queued patch pass");
+  assert.ok(queuedPatchTask);
+  assert.equal(queuedPatchTask.status, "ready_to_run");
+
+  // Reassigning to Manager from desk via update_task redirects to defaultOwner.
+  const reassignedByPatch = await deskSession.invoke("update_task", {
+    taskId: queuedPatchTask.id,
+    ownerId: MANAGER_AGENT_ID,
+  });
+  assert.match(reassignedByPatch ?? "", /Manager cannot own construction work/);
+  assert.match(reassignedByPatch ?? "", /project default owner/);
+
+  // Desk target is rejected for update_task.
+  await assert.rejects(deskSession.invoke("update_task", { taskId: deskId, title: "Desk patch" }), /Desk is not a construction task/);
+
+  // Patch title, message, accessMode, and owner.
+  const patched = await deskSession.invoke("update_task", {
+    taskId: queuedPatchTask.id,
+    title: "Patched pass",
+    message: "Updated initial instruction",
+    ownerId: "agent_generalist",
+    accessMode: "full",
+  });
+  assert.match(patched ?? "", /Updated task Patched pass/);
+  assert.match(patched ?? "", /It does not change this task/);
+  const afterPatch = await projectService.getTask(queuedPatchTask.id);
+  assert.equal(afterPatch.title, "Patched pass");
+  assert.equal(afterPatch.initialMessage, "Updated initial instruction");
+  assert.equal(afterPatch.ownerAgentId, "agent_generalist");
+  assert.equal(afterPatch.accessMode, "full");
+
+  // start_task starts the patched task.
+  const startedPatch = await deskSession.invoke("start_task", { taskId: queuedPatchTask.id });
+  assert.match(startedPatch ?? "", /Started task Patched pass/);
+  assert.equal((await projectService.getTask(queuedPatchTask.id)).status, "running");
 });
 
 test("an idle desk run survives shutdown and the next message starts fresh", async () => {
