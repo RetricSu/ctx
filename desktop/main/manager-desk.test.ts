@@ -15,6 +15,9 @@ class FakeOpenCodeRun {
   starts: StartOptions[] = [];
   prompts: Array<{ sessionId: string; prompt: string; system?: string }> = [];
   sessions: string[] = [];
+  resumes: string[] = [];
+  promptHook: ((sessionId: string, prompt: string) => void | Promise<void>) | null = null;
+  resumeSession?: (sessionId: string) => Promise<void>;
   private listeners = new Set<(event: OpenCodeServiceEvent) => void>();
   private sessionCount = 0;
 
@@ -36,6 +39,7 @@ class FakeOpenCodeRun {
 
   async prompt(sessionId: string, prompt: string, system?: string, _model?: OpenCodeModelRef): Promise<void> {
     this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}) });
+    await this.promptHook?.(sessionId, prompt);
   }
 
   async abort(): Promise<boolean> {
@@ -53,6 +57,13 @@ const DEFAULT_TARGET: RuntimeTarget = {
   runtimeId: "opencode",
   profileId: null,
   model: null,
+  reasoningEffort: null,
+};
+
+const OMP_TARGET: RuntimeTarget = {
+  runtimeId: "omp",
+  profileId: null,
+  model: { providerId: "google", modelId: "composer-2.5-fast" },
   reasoningEffort: null,
 };
 
@@ -366,6 +377,85 @@ test("sending to another session releases the live one first and only one stays 
   assert.equal(fake.starts.length, 3);
 });
 
+test("resuming a failed desk conversation captures a brief before switching runtimes", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  previous.resumeSession = async (sessionId) => {
+    previous.resumes.push(sessionId);
+  };
+  previous.promptHook = async (sessionId, prompt) => {
+    if (!prompt.includes("handing this task off")) return;
+    previous.emit({ kind: "text", sessionId, text: "Keep the layered cache; skip the rewrite." });
+    previous.emit({ kind: "idle", sessionId });
+  };
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, deskSwitchFactory(previous, next));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const first = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Hello",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  previous.emit({ kind: "error", sessionId: previous.sessions[0]!, message: "You've hit your usage limit." });
+  await waitFor(() => runService.listLiveSessions().sessions.length === 0);
+  assert.equal((await runService.listTaskAgentRuns(deskId)).at(-1)?.status, "failed");
+
+  const resumed = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Try the other model",
+    runId: first.id,
+    runtimeTarget: OMP_TARGET,
+  });
+  assert.equal(resumed.id, first.id);
+  assert.equal(resumed.runtimeTarget.runtimeId, "omp");
+  assert.deepEqual(previous.resumes, [previous.sessions[0]]);
+  assert.ok(previous.prompts.some((item) => item.prompt.includes("handing this task off")));
+  assert.equal(next.starts.at(-1)?.target?.runtimeId, "omp");
+  assert.match(next.prompts[0]?.prompt ?? "", /Keep the layered cache; skip the rewrite/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Try the other model/);
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Summarizing the previous conversation before switching runtimes.")));
+});
+
+test("resuming a failed desk conversation falls back to a transcript when the brief fails", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  previous.resumeSession = async () => {
+    throw new Error("old session is gone");
+  };
+  const runService = new TaskRunService(projectService, deskSwitchFactory(previous, next));
+
+  const first = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Hello",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  previous.emit({ kind: "error", sessionId: previous.sessions[0]!, message: "You've hit your usage limit." });
+  await waitFor(() => runService.listLiveSessions().sessions.length === 0);
+
+  const resumed = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Try the other model",
+    runId: first.id,
+    runtimeTarget: OMP_TARGET,
+  });
+  assert.equal(resumed.id, first.id);
+  assert.equal(resumed.runtimeTarget.runtimeId, "omp");
+  assert.match(next.prompts[0]?.prompt ?? "", /Conversation transcript excerpt/);
+  assert.match(next.prompts[0]?.prompt ?? "", /User: Hello/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Try the other model/);
+  assert.equal((next.prompts[0]?.prompt ?? "").includes("Keep the layered cache"), false);
+});
+
 test("a mid-turn live desk is stopped when another conversation takes over", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
@@ -392,20 +482,36 @@ test("a mid-turn live desk is stopped when another conversation takes over", asy
   assert.equal(runService.listLiveSessions().sessions[0]?.runId, first.id);
 });
 
+function fakeRuntimeDescriptor(id: RuntimeTarget["runtimeId"], label: string) {
+  return {
+    id,
+    label,
+    installed: true,
+    compatible: true,
+    expectedVersion: "1.0.0",
+    binaryPath: `/fake/${id}`,
+    version: "1.0.0",
+    issue: null,
+    profiles: [{ id: "", label: "Default", isDefault: true }],
+  };
+}
+
 function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
   return {
-    inspectAll: async () => ({ runtimes: [{
-      id: "opencode",
-      label: "OpenCode",
-      installed: true,
-      compatible: true,
-      expectedVersion: "1.17.15",
-      binaryPath: "/fake/opencode",
-      version: "1.17.15",
-      issue: null,
-      profiles: [{ id: "", label: "Default", isDefault: true }],
-    }] }),
+    inspectAll: async () => ({ runtimes: [fakeRuntimeDescriptor("opencode", "OpenCode")] }),
     createService: () => create() as unknown as AgentRuntimeService,
+  };
+}
+
+function deskSwitchFactory(previous: FakeOpenCodeRun, next: FakeOpenCodeRun): AgentRuntimeFactory {
+  return {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("omp", "Oh My Pi"),
+      ],
+    }),
+    createService: (target) => (target.runtimeId === "omp" ? next : previous) as unknown as AgentRuntimeService,
   };
 }
 

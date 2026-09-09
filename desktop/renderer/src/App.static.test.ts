@@ -1378,9 +1378,12 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   // Opening the floor does not load project prefs into selectedRuntimeTarget.
   assert.match(appSource, /useEffect\(\(\) => \{\s*if \(!activeRepoId \|\| selectedTaskId\) return;\s*const prefs = loadProjectComposerPrefs\(activeRepoId\);/);
   assert.doesNotMatch(appSource, /loadProjectComposerPrefs[\s\S]{0,250}floorOpen/);
-  // Desk send uses desk runtime state, not new-task prefs.
-  assert.match(appSource, /api\.sendManagerDesk\(\{[\s\S]*?\.\.\.\(deskRuntimeOverride \? \{ runtimeTarget: deskRuntimeTarget \} : \{\}\)/);
+  // Desk send uses the picker's resolved runtime, including follow-ups to an existing conversation.
+  assert.match(appSource, /api\.sendManagerDesk\(\{[\s\S]*?runtimeTarget: effectiveRuntimeTarget/);
   assert.match(appSource, /<DeskComposer[\s\S]*?runtimeInherited=\{!deskRuntimeOverride\}/);
+  assert.match(appSource, /<DeskComposer[\s\S]*?runtimeHandoffNotice=\{deskRuntimeHandoffNotice\}/);
+  assert.match(deskComposerSource, /composer-handoff-notice/);
+  assert.match(appSource, /deskConversationRuntimeId && deskConversationRuntimeId !== effectiveRuntimeTarget\.runtimeId/);
   // The floor is a workspace-main sibling of main-scroll, never its child.
   assert.match(appSource, /<div className="floor-workspace">/);
   assert.match(appSource, /onToggleOpen=\{setDeskPanelOpen\}/);

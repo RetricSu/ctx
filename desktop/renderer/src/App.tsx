@@ -634,6 +634,12 @@ export function App(): ReactElement {
   // and composer always speak to this one session.
   const deskTargetSessionKey = deskSessionKey ?? deskRuns.at(-1)?.id ?? DESK_LOCAL_SESSION_KEY;
   const deskTargetRunId = deskTargetSessionKey === DESK_LOCAL_SESSION_KEY ? null : deskTargetSessionKey;
+  const deskConversationRuntimeId = deskTargetRunId
+    ? deskRuns.find((run) => run.id === deskTargetRunId)?.runtimeTarget.runtimeId
+    : undefined;
+  const deskRuntimeHandoffNotice = deskConversationRuntimeId && deskConversationRuntimeId !== effectiveRuntimeTarget.runtimeId
+    ? `${runtimeDisplayName(deskConversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
+    : null;
   // A live desk session — running or idle — still owns the conversation: the
   // runtime cannot be switched and the desk content is kept until it is gone
   // (stop, crash, release, or restart).
@@ -1498,9 +1504,9 @@ export function App(): ReactElement {
       const run = await api.sendManagerDesk({
         repoId: activeRepoId,
         message: text,
+        runtimeTarget: effectiveRuntimeTarget,
         ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
         ...(attachments.length ? { attachments } : {}),
-        ...(deskRuntimeOverride ? { runtimeTarget: deskRuntimeTarget } : {}),
       });
       setDeskRuns((current) => upsertAgentRun(current, run));
       // The real event stream owns the message from here: drop the optimistic
@@ -1521,7 +1527,7 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, "desk-send");
     }
-  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskRuntimeOverride, deskRuntimeTarget, deskTargetRunId, endTaskAction]);
+  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
 
   const newDeskConversation = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -3274,6 +3280,7 @@ export function App(): ReactElement {
               runtimeInventory={runtime.inspection}
               runtimeTarget={effectiveRuntimeTarget}
               runtimeInherited={!deskRuntimeOverride}
+              runtimeHandoffNotice={deskRuntimeHandoffNotice}
               modelCatalog={modelCatalog}
               runtimeDisabled={composerAvailability.runtimeLocked}
               runtimeModelState={modelCatalogState}
