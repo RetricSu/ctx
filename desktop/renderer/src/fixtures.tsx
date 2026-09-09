@@ -280,6 +280,8 @@ function FloorDeskPanel(props: {
     status?: AgentRunStatus;
     issue?: string | null;
     messages: Array<{ role: "user" | "assistant"; text: string }>
+    /** Runtime-switch handoff status events to surface in the thread (e.g. "Summarizing…"). */
+    statusNotices?: Array<{ message: string }>;
   }>;
   deskOpen?: boolean;
   /** Preset the selected conversation key; omitted defaults to the latest run. */
@@ -305,6 +307,21 @@ function FloorDeskPanel(props: {
         event: (message.role === "user"
           ? { taskId: deskTask, runId: session.id, kind: "followup", messageId: `desk-m-${minute}`, message: message.text, status: "sent", source: "followup" }
           : { taskId: deskTask, runId: session.id, kind: "text", sessionId: `session-${session.id}`, text: message.text }) as TaskRunEvent,
+        sequence: minute,
+        createdAt: at,
+        updatedAt: at,
+      });
+    }
+    // Runtime-switch handoff notices belong after the last user message of the
+    // conversation that is being switched, still within that run's session.
+    for (const notice of session.statusNotices ?? []) {
+      minute += 1;
+      const at = new Date(Date.parse("2026-09-02T08:00:00.000Z") + minute * 60_000).toISOString();
+      timeline.push({
+        id: `desk-switch-${minute}`,
+        kind: "run",
+        taskId: deskTask,
+        event: { taskId: deskTask, runId: session.id, kind: "status", status: "running", message: notice.message } as TaskRunEvent,
         sequence: minute,
         createdAt: at,
         updatedAt: at,
@@ -2244,6 +2261,34 @@ const catalog: FixtureSection[] = [
                 messages: [
                   { role: "user", text: "Split the docs pass into two bricks?" },
                   { role: "assistant", text: "Done — I queued **Docs pass** and left the floor untouched." },
+                ],
+              },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "desk-runtime-handoff",
+        title: "Manager desk · runtime handoff",
+        note: "switching models surfaces the handoff in the thread — no blank wait: the summarizing notice spins until the switch completes",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+            ]}
+            runs={[makeFloorRun("run-1", 19 * 60_000, "running")]}
+            live={[]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                status: "running",
+                messages: [
+                  { role: "user", text: "Switch to Grok and write up the queue plan." },
+                ],
+                statusNotices: [
+                  { message: "Summarizing the previous conversation before switching runtimes." },
                 ],
               },
             ]}
