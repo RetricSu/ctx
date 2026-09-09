@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import { Bell, ChevronLeft, ExternalLink, Folder } from "lucide-react";
 import { SEEN_REMINDERS_KEY } from "../../../shared/reminders.js";
-import type { TaskStatus, TrayNotification, TrayPreview } from "../../../shared/ipc.js";
-import { MarkdownMessage, ThreadMessage } from "./Conversation.js";
+import type { TaskStatus, TrayNotification, TrayPreview, TrayPreviewMessage, TrayPreviewAgent } from "../../../shared/ipc.js";
+import { MarkdownMessage, ThreadMessage, ToolEvent } from "./Conversation.js";
 
 type TrayView = "task" | "notifications";
 
@@ -14,8 +14,17 @@ export function TrayPreviewCard(props: {
   onOpenTask(taskId: string): void;
   /** Fixture-only initial state for checking the separate reminders view. */
   initialView?: TrayView;
+  error?: string | null;
+  onLoadEarlier?(): void;
+  onFollowChange?(following: boolean): void;
 }): ReactElement {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const followingRef = useRef(true);
+  const readingTopRef = useRef(0);
+  const prependRef = useRef<{ height: number; top: number } | null>(null);
+  const taskRef = useRef<string | null>(null);
+  const [firstId, setFirstId] = useState<string | null>(null);
+  const [following, setFollowing] = useState(true);
   const { tasks, task, tier, messages, notifications, agent } = props.preview;
   const [view, setView] = useState<TrayView>(props.initialView ?? "task");
   const [seenNotificationIds, setSeenNotificationIds] = useState<string[]>(() => loadSeenNotificationIds());
@@ -23,11 +32,54 @@ export function TrayPreviewCard(props: {
   const notificationIdKey = notificationIds.join("\n");
   const unseenCount = notificationIds.filter((id) => !seenNotificationIds.includes(id)).length;
 
-  useEffect(() => {
+  const sameTask = taskRef.current === (task?.id ?? null);
+  const anchorIndex = sameTask && firstId ? messages.findIndex((message) => message.id === firstId) : -1;
+  const paged = props.preview.hasEarlierMessages !== undefined;
+  const start = paged ? 0 : anchorIndex >= 0 ? anchorIndex : Math.max(0, messages.length - 30);
+  const visibleMessages = messages.slice(start);
+
+  useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    scroller.scrollTop = scroller.scrollHeight;
-  }, [messages]);
+    if (taskRef.current !== (task?.id ?? null)) {
+      taskRef.current = task?.id ?? null;
+      followingRef.current = true;
+      setFollowing(true);
+      setFirstId(null);
+      prependRef.current = null;
+    }
+    if (prependRef.current) {
+      scroller.scrollTop = prependRef.current.top + scroller.scrollHeight - prependRef.current.height;
+      prependRef.current = null;
+      readingTopRef.current = scroller.scrollTop;
+    } else if (followingRef.current) {
+      scroller.scrollTop = scroller.scrollHeight;
+    } else {
+      scroller.scrollTop = readingTopRef.current;
+    }
+  }, [messages, firstId, task?.id, view]);
+
+  const trackScroll = () => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    readingTopRef.current = scroller.scrollTop;
+    if (prependRef.current) prependRef.current.top = scroller.scrollTop;
+    const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 32;
+    if (atBottom !== followingRef.current) props.onFollowChange?.(atBottom);
+    followingRef.current = atBottom;
+    setFollowing(atBottom);
+    // Freeze the first rendered row while reading, so new events cannot evict it.
+    if (!atBottom && !firstId) setFirstId(messages[start]?.id ?? null);
+  };
+  const loadEarlier = () => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    followingRef.current = false;
+    setFollowing(false);
+    prependRef.current = { height: scroller.scrollHeight, top: scroller.scrollTop };
+    if (paged && props.onLoadEarlier) props.onLoadEarlier();
+    else setFirstId(messages[Math.max(0, start - 30)]?.id ?? null);
+  };
 
   useEffect(() => {
     const live = new Set(notificationIdKey === "" ? [] : notificationIdKey.split("\n"));
@@ -164,18 +216,39 @@ export function TrayPreviewCard(props: {
           </select>
         </div>
       </header>
-      <div className="tray-chat" ref={scrollerRef}>
+      {props.error ? <p className="tray-refresh-error" role="status">{props.error}</p> : null}
+      <div className="tray-chat" ref={scrollerRef} onScroll={trackScroll}>
+        {start > 0 || props.preview.hasEarlierMessages ? <button className="button-quiet" type="button" onClick={loadEarlier}>Load earlier messages{start > 0 ? ` (${start})` : ""}</button> : null}
         {messages.length === 0 ? (
           <p className="tray-card-placeholder">No chat yet.</p>
-        ) : messages.map((message) => (
-          <ThreadMessage key={message.id} role={message.role} agent={message.role === "assistant" ? agent : null}>
-            <MarkdownMessage text={message.text} />
-          </ThreadMessage>
+        ) : visibleMessages.map((message) => (
+          <TrayMessage key={message.id} message={message} agent={agent} />
         ))}
       </div>
+      {!following ? <button className="button-quiet tray-jump-latest" type="button" onClick={() => {
+        followingRef.current = true;
+        props.onFollowChange?.(true);
+        setFollowing(true);
+        setFirstId(null);
+        const scroller = scrollerRef.current;
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      }}>Jump to latest</button> : null}
     </article>
   );
 }
+
+const TrayMessage = memo(function TrayMessage({ message, agent }: { message: TrayPreviewMessage; agent: TrayPreviewAgent | null }) {
+  if (message.tool) return <ToolEvent tool={message.tool.name} status={message.tool.status} title={message.tool.title} detail={message.tool.detail} />;
+  return <ThreadMessage role={message.role} agent={message.role === "assistant" ? agent : null}>
+    <MarkdownMessage text={message.text} />
+  </ThreadMessage>;
+}, (previous, next) => previous.message.id === next.message.id
+  && previous.message.text === next.message.text && previous.message.role === next.message.role
+  && previous.message.tool?.name === next.message.tool?.name
+  && previous.message.tool?.status === next.message.tool?.status
+  && previous.message.tool?.title === next.message.tool?.title
+  && previous.message.tool?.detail === next.message.tool?.detail
+  && JSON.stringify(previous.agent) === JSON.stringify(next.agent));
 
 function TrayNotificationButton(props: { count: number; total: number; onClick(): void }): ReactElement {
   const label = props.count > 0
@@ -223,6 +296,7 @@ function persistSeenNotificationIds(ids: string[]): void {
 function trayStatusDot(status: TaskStatus): string {
   if (status === "running" || status === "checking") return "is-live";
   if (status === "needs_attention" || status === "needs_permission" || status === "needs_input") return "is-attention";
+  if (status === "ready_to_run") return "is-todo";
   if (status === "accepted") return "is-success";
   if (status === "abandoned") return "is-idle";
   return "is-ready";

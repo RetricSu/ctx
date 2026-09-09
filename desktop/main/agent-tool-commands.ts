@@ -95,6 +95,9 @@ export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
 export const CREATE_TASK_NAME = "create_task";
 export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; starts the first run unless autostart is false, in which case it stays queued. Does not change this task.";
 
+export const UPDATE_TASK_NAME = "update_task";
+export const UPDATE_TASK_DESCRIPTION = "Update a queued ctx task in this project before start. taskId is required; only send fields you want to change (title, message, ownerType, ownerId, accessMode, runtimeId, profileId, providerId, modelId, reasoningEffort, inheritRuntime). Does not start a run or change the current task.";
+
 export const UPDATE_TASK_OWNER_NAME = "update_task_owner";
 export const UPDATE_TASK_OWNER_DESCRIPTION = "Update the owner of a queued ctx task in this project. Use it before start_task to reassign a ready_to_run Todo to a different Agent or Squad. taskId and ownerId are required. Does not change this task.";
 
@@ -106,6 +109,9 @@ export const ABORT_TOOL_CALL_DESCRIPTION = "Force-end a stuck running tool call.
 
 export const LIST_AGENTS_NAME = "list_agents";
 export const LIST_AGENTS_DESCRIPTION = "List personal Agents as compact id/name/access rows. Active only by default; omits instructions and contracts. Use before update_agent if you need an id.";
+
+export const INSPECT_AGENT_NAME = "inspect_agent";
+export const INSPECT_AGENT_DESCRIPTION = "Inspect one personal Agent by id. Returns name, description, instructions, outputContract, workspace/access, and runtime/model defaults. Does not start a run or change the default Agent.";
 
 export const LIST_SQUADS_NAME = "list_squads";
 export const LIST_SQUADS_DESCRIPTION = "List personal squads as compact id/name/leader/member rows. Active only by default; omits descriptions. Does not start a run or change the default owner.";
@@ -154,6 +160,16 @@ export interface CreateTaskToolInput {
 export interface UpdateTaskOwnerToolInput {
   taskId: string;
   owner: RosterOwner;
+}
+
+export interface UpdateTaskToolInput {
+  taskId: string;
+  title?: string;
+  message?: string;
+  owner?: RosterOwner;
+  accessMode?: TaskAccessMode;
+  runtimeTarget?: RuntimeTarget;
+  inheritRuntime?: boolean;
 }
 
 export interface StartTaskToolInput {
@@ -209,6 +225,10 @@ export interface InspectTaskToolInput {
   taskId: string;
 }
 
+export interface InspectAgentToolInput {
+  agentId: string;
+}
+
 export type ListableAgent = Pick<AgentDefinition, "id" | "name" | "description" | "status" | "workspaceMode" | "accessCeiling" | "runtimeDefaults">;
 export type ListableSquad = Pick<AgentSquad, "id" | "name" | "description" | "status" | "leaderAgentId" | "memberAgentIds">;
 export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status" | "ownerAgentId" | "owner" | "createdAt">;
@@ -223,6 +243,7 @@ export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status"
  * - ReadCheckLog — low risk, main lane, auto-approved, this task's check log only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - UpdateAgent — same as human Save Agent; patches roster fields; does not rewrite this task's snapshot
+ * - InspectAgent — full personal Agent contract and runtime defaults by id
  * - ListAgents / ListSquads / ListTasks — compact read-only rows, capped, current project for tasks
  * - InspectFloor — open-task counts by taskFloorBand, current project
  * - InspectTask — one current-project task row; no transcripts, worktrees, or prompts
@@ -892,6 +913,114 @@ export function parseUpdateTaskOwnerInput(input: unknown): UpdateTaskOwnerToolIn
   };
 }
 
+export function updateTaskTool(
+  execute: (input: UpdateTaskToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: UPDATE_TASK_NAME,
+    description: UPDATE_TASK_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks. Must be in this project and queued (ready_to_run)." },
+        title: { type: "string", description: "Updated task title." },
+        message: { type: "string", description: "Updated initial user message. Only editable before the task has started." },
+        ownerType: { type: "string", enum: OWNER_TYPES, description: "agent or squad. Defaults to agent." },
+        ownerId: { type: "string", description: "Owner Agent or Squad id." },
+        accessMode: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
+        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Squad owners cannot override." },
+        profileId: { type: "string", description: "Runtime profile id, for example a Codex profile." },
+        providerId: { type: "string", description: "Model provider id, for example openai or anthropic." },
+        modelId: { type: "string", description: "Model id, for example gpt-5." },
+        reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high." },
+        inheritRuntime: { type: "boolean", description: "Reset runtime to inherit from the owner Agent's defaults." },
+      },
+      required: ["taskId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseUpdateTaskInput,
+    execute: (input, context) => execute(input as UpdateTaskToolInput, context),
+    pi: {
+      label: "Update task",
+      promptSnippet: "Update a queued task in this project before starting it",
+      promptGuidelines: [
+        "Use update_task to patch a queued task (ready_to_run) in this project before starting it. taskId is required; only send fields you want to change (title, message, ownerType/ownerId, accessMode, runtime override, or inheritRuntime). It does not change the current task.",
+      ],
+    },
+  };
+}
+
+export function parseUpdateTaskInput(input: unknown): UpdateTaskToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string") throw new Error("taskId required");
+  const taskId = record.taskId.trim();
+  if (!taskId) throw new Error("taskId required");
+
+  const patch: UpdateTaskToolInput = { taskId };
+
+  if (record.title !== undefined) {
+    if (typeof record.title !== "string") throw new Error("title must be text");
+    const title = record.title.trim();
+    if (!title) throw new Error("title required");
+    patch.title = title;
+  }
+
+  if (record.message !== undefined) {
+    if (typeof record.message !== "string") throw new Error("message must be text");
+    const message = record.message.trim();
+    if (!message) throw new Error("message required");
+    patch.message = message;
+  }
+
+  if (record.ownerId !== undefined || record.ownerType !== undefined) {
+    if (typeof record.ownerId !== "string" || !record.ownerId.trim()) {
+      throw new Error("ownerId required");
+    }
+    const ownerType = optionalEnum(record.ownerType, OWNER_TYPES, "ownerType") ?? "agent";
+    patch.owner = { type: ownerType, id: record.ownerId.trim() };
+  }
+
+  if (record.accessMode !== undefined) {
+    const accessMode = optionalEnum(record.accessMode, ACCESS_CEILINGS, "accessMode");
+    if (!accessMode) throw new Error("accessMode must be ask, auto, full");
+    patch.accessMode = accessMode;
+  }
+
+  let inheritRuntime: boolean | undefined;
+  if (record.inheritRuntime !== undefined) {
+    if (typeof record.inheritRuntime !== "boolean") {
+      throw new Error("inheritRuntime must be a boolean");
+    }
+    if (record.inheritRuntime) {
+      inheritRuntime = true;
+    }
+  }
+
+  const runtimeTarget = parseRuntimeDefaults(record) ?? undefined;
+  if (inheritRuntime && runtimeTarget) {
+    throw new Error("Cannot set runtime fields when inheritRuntime is true");
+  }
+  if (inheritRuntime) patch.inheritRuntime = true;
+  if (runtimeTarget) patch.runtimeTarget = runtimeTarget;
+
+  if (patch.owner?.type === "squad" && (patch.runtimeTarget || patch.inheritRuntime)) {
+    throw new Error("Squad owners cannot override runtime");
+  }
+
+  if (Object.keys(patch).every((key) => key === "taskId")) {
+    throw new Error("at least one field to change");
+  }
+
+  return patch;
+}
+
 export function startTaskTool(
   execute: (input: StartTaskToolInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
@@ -1000,7 +1129,7 @@ export function listAgentsTool(
     label: "List Agents",
     promptSnippet: "List personal Agents as compact roster rows",
     promptGuidelines: [
-      "Use list_agents to find Agent ids before update_agent or create_squad. Active only by default. Rows omit instructions and contracts. Default limit 20, max 40. Pass query instead of raising limit.",
+      "Use list_agents to find Agent ids before update_agent, inspect_agent, or create_squad. Active only by default. Rows omit instructions and contracts; use inspect_agent for full details. Default limit 20, max 40. Pass query instead of raising limit.",
     ],
     execute,
   });
@@ -1158,6 +1287,47 @@ export function inspectTaskTool(
   };
 }
 
+export function inspectAgentTool(
+  execute: (input: InspectAgentToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: INSPECT_AGENT_NAME,
+    description: INSPECT_AGENT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", description: "Agent id, for example agent_generalist." },
+      },
+      required: ["agentId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseInspectAgentInput,
+    execute: (input, context) => execute(input as InspectAgentToolInput, context),
+    pi: {
+      label: "Inspect agent",
+      promptSnippet: "Inspect one personal Agent's full contract by id",
+      promptGuidelines: [
+        "Use inspect_agent to read one personal Agent's full instructions, output contract, and runtime/model defaults. Pass agentId. Use list_agents first if you need an id. Does not start a run or change the default Agent.",
+      ],
+    },
+  };
+}
+
+export function parseInspectAgentInput(input: unknown): InspectAgentToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.agentId !== "string") throw new Error("agentId required");
+  const agentId = record.agentId.trim();
+  if (!agentId) throw new Error("agentId required");
+  return { agentId };
+}
+
 export function parseInspectTaskInput(input: unknown): InspectTaskToolInput {
   const record = input && typeof input === "object" && !Array.isArray(input)
     ? input as Record<string, unknown>
@@ -1205,6 +1375,71 @@ export function formatAgentList(options: {
     ].join("  ");
   });
   return [header, ...rows].join("\n");
+}
+
+export interface FormatInspectAgentOptions {
+  agent: AgentDefinition;
+  defaultOwner?: RosterOwner | null;
+  currentAgentId?: string | null;
+}
+
+export function formatInspectAgent(
+  optionsOrAgent: FormatInspectAgentOptions | AgentDefinition,
+): string {
+  const options = "agent" in optionsOrAgent && optionsOrAgent.agent
+    ? (optionsOrAgent as FormatInspectAgentOptions)
+    : { agent: optionsOrAgent as AgentDefinition };
+  const { agent, defaultOwner, currentAgentId } = options;
+
+  const flags = [
+    defaultOwner?.type === "agent" && defaultOwner.id === agent.id ? "default" : null,
+    currentAgentId && agent.id === currentAgentId ? "current" : null,
+  ].filter(Boolean);
+
+  const header = [
+    agent.id,
+    agent.name,
+    agent.status,
+    `${agent.workspaceMode === "read_write" ? "rw" : "ro"}/${agent.accessCeiling}`,
+    ...flags,
+  ].join("  ");
+
+  const desc = agent.description.trim() || "-";
+  const descBlock = desc.includes("\n") ? `Description:\n${desc}` : `Description: ${desc}`;
+
+  const runtimeLines = formatInspectRuntimeDefaults(agent.runtimeDefaults);
+
+  const instructions = agent.instructions.trim() || "-";
+  const outputContract = agent.outputContract.trim() || "-";
+
+  return [
+    header,
+    descBlock,
+    runtimeLines,
+    `Instructions:\n${instructions}`,
+    `Output contract:\n${outputContract}`,
+  ].join("\n\n");
+}
+
+function formatInspectRuntimeDefaults(target: RuntimeTarget | null): string {
+  if (!target) {
+    return [
+      "Runtime defaults: inherit",
+      "  runtimeId: inherit",
+      "  profileId: -",
+      "  providerId: -",
+      "  modelId: -",
+      "  reasoningEffort: -",
+    ].join("\n");
+  }
+  return [
+    "Runtime defaults:",
+    `  runtimeId: ${target.runtimeId}`,
+    `  profileId: ${target.profileId ?? "-"}`,
+    `  providerId: ${target.model?.providerId ?? "-"}`,
+    `  modelId: ${target.model?.modelId ?? "-"}`,
+    `  reasoningEffort: ${target.reasoningEffort ?? "-"}`,
+  ].join("\n");
 }
 
 export function formatSquadList(options: {

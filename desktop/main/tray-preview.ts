@@ -1,3 +1,5 @@
+import { pageTrayMessages } from "../shared/tray-history.js";
+import { mergeToolDetail } from "../shared/tool-detail.js";
 import {
   hasLiveMainSession,
   isDeskTaskId,
@@ -6,6 +8,7 @@ import {
   type RunEventRecord,
   type TaskRecord,
   type TrayPreview,
+  type TrayHistoryWindow,
   type TrayPreviewAgent,
   type TrayPreviewMessage,
   type TrayNotification,
@@ -13,9 +16,6 @@ import {
   type TrayPreviewTier,
 } from "../shared/ipc.js";
 import { WAITING_TASK_STATUSES, waitingTaskLabel } from "../shared/reminders.js";
-
-export const TRAY_PREVIEW_MESSAGE_LIMIT = 6;
-export const TRAY_PREVIEW_TEXT_LIMIT = 240;
 
 const RUNNING_TASK_STATUSES: ReadonlySet<TaskRecord["status"]> = new Set([
   "running",
@@ -73,42 +73,62 @@ export function selectLatestTrayTask<T extends Pick<TaskRecord, "id" | "status" 
   return [...tasks].sort(compareTasksByUpdatedAt).at(-1) ?? null;
 }
 
-/**
- * Extract the compact, human conversation from persisted events. Tool calls,
- * permissions, status updates, and other runtime protocol records never cross
- * this boundary. Follow-up state transitions are collapsed to one message.
- */
-export function extractTrayPreviewMessages(
-  events: readonly RunEventRecord[],
-  limit = TRAY_PREVIEW_MESSAGE_LIMIT,
-): TrayPreviewMessage[] {
-  if (limit <= 0 || events.length === 0) return [];
+/** Preserve the stored conversation, merging tool transitions at their first position. */
+export function extractTrayPreviewMessages(events: readonly RunEventRecord[]): TrayPreviewMessage[] {
   const ordered = [...events].sort(compareEvents);
   const latestFollowups = latestFollowupRecords(ordered);
   const messages: TrayPreviewMessage[] = [];
-
+  const tools = new Map<string, TrayPreviewMessage>();
+  let previousTool: { key: string; message: TrayPreviewMessage } | null = null;
   for (const event of ordered) {
-    if (event.kind === "text") {
-      const text = trayText(event.payload.text);
-      if (text) messages.push({ id: event.id, role: "assistant", text });
+    const payload = event.payload;
+    if (event.kind === "tool" && typeof payload.tool === "string" && typeof payload.status === "string") {
+      const key = JSON.stringify([event.runId, payload.sessionId, payload.callId]);
+      const title = typeof payload.title === "string" ? payload.title : null;
+      const detail = typeof payload.detail === "string" ? payload.detail : null;
+      const prior = payload.callId ? tools.get(key) : previousTool?.key === key
+        && previousTool.message.tool?.name === payload.tool
+        && !["completed", "error"].includes(previousTool.message.tool.status)
+        && (!title || !previousTool.message.tool.title || title === previousTool.message.tool.title)
+        ? previousTool.message : undefined;
+      if (prior?.tool) {
+        prior.tool = {
+          name: payload.tool,
+          status: payload.status,
+          title: title ?? prior.tool.title,
+          detail: mergeToolDetail(prior.tool.detail, detail, Infinity) ?? null,
+        };
+      } else {
+        const message: TrayPreviewMessage = {
+          id: event.id, role: "assistant", text: "",
+          tool: { name: payload.tool, status: payload.status, title, detail },
+        };
+        messages.push(message);
+        tools.set(key, message);
+        previousTool = { key, message };
+      }
       continue;
     }
-    if (event.kind !== "followup") continue;
-    if (event.payload.source === "initial") continue;
-    const message = trayText(event.payload.message);
+    previousTool = null;
+    if (event.kind === "text") {
+      const text = trayText(payload.text);
+      if (text) messages.push({ id: event.id, role: "assistant", text });
+    }
+    if (event.kind !== "followup" || payload.source === "initial") continue;
+    const message = trayText(payload.message);
     if (!message) continue;
-    const messageId = typeof event.payload.messageId === "string" ? event.payload.messageId : null;
+    const messageId = typeof payload.messageId === "string" ? payload.messageId : null;
     if (messageId && latestFollowups.get(messageId) !== event) continue;
-    if (event.payload.status === "cancelled") continue;
-    messages.push({ id: event.id, role: "user", text: message });
+    if (payload.status === "cancelled") continue;
+    messages.push({ id: messageId ? `followup:${messageId}` : event.id, role: "user", text: message });
   }
-
-  return messages.slice(-limit);
+  return messages;
 }
 
 export async function inspectTrayPreview(
   sources: TrayPreviewDataSource,
   selectedTaskId?: string | null,
+  history: TrayHistoryWindow = {},
 ): Promise<TrayPreview> {
   const tasks = await sources.listTasks();
   const { tier, candidates } = selectTrayCandidates(tasks);
@@ -123,20 +143,32 @@ export async function inspectTrayPreview(
   // candidates is non-empty here (guarded above), so the newest is always present.
   const task = requested ?? selectLatestTrayTask(candidates)!;
 
+  const projectNames = new Map<string, Promise<string>>();
+  const taskSources = {
+    ...sources,
+    resolveProjectName: (repoId: string) => {
+      let name = projectNames.get(repoId);
+      if (!name) {
+        name = sources.resolveProjectName(repoId);
+        projectNames.set(repoId, name);
+      }
+      return name;
+    },
+  };
   const [taskPreviews, agent] = await Promise.all([
-    Promise.all(displayTasks.map((item) => resolveTrayTask(sources, item))),
+    Promise.all(displayTasks.map((item) => resolveTrayTask(taskSources, item))),
     sources.resolveOwnerAgent(task).catch(() => null),
   ]);
   const notifications = buildTrayNotifications(tasks, taskPreviews);
 
-  const runs = await sources.listTaskAgentRuns(task.id).catch(() => []);
+  const runs = await sources.listTaskAgentRuns(task.id);
   const mainRuns = runs.filter((run) => run.lane === "main");
-  const eventGroups = await Promise.all(mainRuns.map((run) => sources.listRunEvents(run.id).catch(() => [])));
+  const eventGroups = await Promise.all(mainRuns.map((run) => sources.listRunEvents(run.id)));
   let messages = extractTrayPreviewMessages(eventGroups.flat());
   const opening = trayText(task.initialMessage ?? task.title);
-  if (opening && !messages.some((message) => message.role === "user" && message.text === opening)) {
+  if (opening) {
     const openingMessage: TrayPreviewMessage = { id: `task-opening:${task.id}`, role: "user", text: opening };
-    messages = [openingMessage, ...messages].slice(-TRAY_PREVIEW_MESSAGE_LIMIT);
+    messages = [openingMessage, ...messages];
   }
 
   const liveSessions = sources.listLiveSessions();
@@ -146,7 +178,7 @@ export async function inspectTrayPreview(
     tasks: taskPreviews,
     task: taskPreviews.find((item) => item.id === task.id) ?? null,
     tier,
-    messages,
+    ...pageTrayMessages(messages, history),
     notifications,
     live,
     agent,
@@ -218,16 +250,5 @@ function latestFollowupRecords(events: readonly RunEventRecord[]): Map<string, R
 
 function trayText(value: unknown): string {
   if (typeof value !== "string") return "";
-  const stripped = value.replace(CONTINUITY_CANDIDATES_LINE, "").trim();
-  const normalized = stripped
-    .split("\n")
-    .map((line) => {
-      const indent = line.match(/^[ \t]*/)?.[0] ?? "";
-      return `${indent}${line.slice(indent.length).replace(/[ \t]+/g, " ").trimEnd()}`;
-    })
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n");
-  if (!normalized) return "";
-  if (normalized.length <= TRAY_PREVIEW_TEXT_LIMIT) return normalized;
-  return `${normalized.slice(0, TRAY_PREVIEW_TEXT_LIMIT - 1).trimEnd()}…`;
+  return value.replace(CONTINUITY_CANDIDATES_LINE, "").trim();
 }

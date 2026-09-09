@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { initializeProject, sha256Text } from "../../src/core.js";
-import type { CandidateDraft, ContextClaimDraft, DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskPermissionRequest, TaskRecord, TaskRunEvent } from "../shared/ipc.js";
+import { deskTaskId, type CandidateDraft, type ContextClaimDraft, type DeliveryReview, type ImageAttachmentInput, type OpenCodeModelRef, type RunEventRecord, type RuntimeTarget, type TaskPermissionRequest, type TaskRecord, type TaskRunEvent } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
@@ -610,6 +610,74 @@ test("TaskRunService list tools return compact roster and project rows", async (
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService inspect_agent returns full contract and runtime defaults by id", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Inspect agent task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  // 1. inspect_agent on agent_generalist returns real instructions, outputContract, runtime, and compact header
+  const generalist = await toolSession.invoke("inspect_agent", { agentId: "agent_generalist" });
+  assert.match(generalist, /^agent_generalist  Generalist  active  rw\/full  default  current/);
+  assert.match(generalist, /Description: A flexible collaborator for planning, implementation, and everyday repository work\./);
+  assert.match(generalist, /Runtime defaults: inherit\n  runtimeId: inherit\n  profileId: -\n  providerId: -\n  modelId: -\n  reasoningEffort: -/);
+  assert.match(generalist, /Instructions:\nWork as a pragmatic generalist\. Inspect current evidence, keep changes scoped, and surface uncertainty clearly\./);
+  assert.match(generalist, /Output contract:\nReturn a concise summary of the work, changed files, checks run, and any unresolved risks\./);
+
+  // 2. list_agents still omits those bulky fields
+  const agentsList = await toolSession.invoke("list_agents", {});
+  assert.doesNotMatch(agentsList, /pragmatic generalist/i);
+  assert.doesNotMatch(agentsList, /Return a concise summary/);
+
+  // 3. Unknown agent id throws / rejects
+  await assert.rejects(
+    toolSession.invoke("inspect_agent", { agentId: "agent_unknown" }),
+    /Unknown Agent: agent_unknown/,
+  );
+
+  // 4. Inspect an agent with configured runtime defaults and archived agent
+  const agents = new AgentService(projectService.getStateStore());
+  const created = await agents.createAgent({
+    name: "Specialist",
+    description: "Deep specialist",
+    instructions: "Follow custom deep instructions.",
+    outputContract: "Deliver deep artifacts.",
+    icon: "search",
+    color: "#e07a3f",
+    workspaceMode: "read_only",
+    accessCeiling: "ask",
+    runtimeDefaults: {
+      runtimeId: "opencode",
+      profileId: "prod",
+      model: { providerId: "openai", modelId: "gpt-5" },
+      reasoningEffort: "high",
+    },
+  });
+  const custom = await toolSession.invoke("inspect_agent", { agentId: created.id });
+  assert.match(custom, new RegExp(`^${created.id}  Specialist  active  ro/ask`));
+  assert.match(custom, /Runtime defaults:\n  runtimeId: opencode\n  profileId: prod\n  providerId: openai\n  modelId: gpt-5\n  reasoningEffort: high/);
+  assert.match(custom, /Instructions:\nFollow custom deep instructions\./);
+  assert.match(custom, /Output contract:\nDeliver deep artifacts\./);
+
+  // Archive this agent and verify inspect_agent still loads it
+  await agents.archiveAgent(created.id);
+  const archived = await toolSession.invoke("inspect_agent", { agentId: created.id });
+  assert.match(archived, new RegExp(`^${created.id}  Specialist  archived  ro/ask`));
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService inspect_usage returns compact provider rows from UsageService.read", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
@@ -940,7 +1008,163 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
     modelId: "gpt-5",
   }), /Squad owners cannot override runtime/);
 
-  for (const taskId of [task.id, created.id, sibling.id, squadTask.id, queuedTask.id, otherTask.id]) {
+  // update_task validation: requires taskId and at least one field
+  await assert.rejects(toolSession.invoke("update_task", {}), /taskId required/);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: otherTask.id }), /at least one field to change/);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: "task_missing", title: "Missing" }), /Unknown task/);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: otherTask.id, title: "Nope" }), /Task is not in this project/);
+
+  // update_task rejects desk targets
+  const deskId = deskTaskId(preflight.repoId);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: deskId, title: "Desk patch" }), /Desk is not a construction task/);
+
+  // update_task rejects running tasks for owner, accessMode, runtime, message
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, ownerId: "agent_generalist" }),
+    /Task owner cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, accessMode: "full" }),
+    /Task access mode cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, runtimeId: "opencode" }),
+    /Task runtime cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, message: "New prompt" }),
+    /Task initial message can only be changed before the task has started/,
+  );
+
+  // update_task rejects squad owner with runtime override
+  await assert.rejects(toolSession.invoke("update_task", {
+    taskId: otherTask.id,
+    ownerType: "squad",
+    ownerId: squad.id,
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /Squad owners cannot override runtime/);
+
+  // Create a queued Todo task to test update_task fields and events
+  const todoTask = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Original todo title",
+    checkCommand: "",
+    accessMode: "ask",
+  });
+  assert.equal(todoTask.status, "ready_to_run");
+  assert.equal(todoTask.title, "Original todo title");
+  assert.equal(todoTask.initialMessage, "Original todo title");
+
+  const emittedEvents: TaskRunEvent[] = [];
+  const unsubscribe = runService.subscribe((event) => emittedEvents.push(event));
+
+  // 1. Update title only: emits status and task-renamed on target, caller task unchanged
+  const titleResult = await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    title: "Custom renamed title",
+  });
+  assert.match(titleResult, /Updated task Custom renamed title \(task_/);
+  assert.match(titleResult, /It does not change this task/);
+  const afterRename = await projectService.getTask(todoTask.id);
+  assert.equal(afterRename.title, "Custom renamed title");
+  assert.equal(afterRename.initialMessage, "Original todo title");
+  // Caller task is untouched
+  const callerAfterTitle = await projectService.getTask(task.id);
+  assert.equal(callerAfterTitle.title, "Create task tool");
+  assert.equal(callerAfterTitle.accessMode, "auto");
+  assert.ok(emittedEvents.some((e) => e.taskId === todoTask.id && e.kind === "task-renamed" && (e as { title: string }).title === "Custom renamed title"));
+  assert.ok(emittedEvents.some((e) => e.taskId === todoTask.id && e.kind === "status"));
+
+  // 2. Update message when title was already customized: title stays customized
+  const messageResult = await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    message: "Brand new initial prompt",
+  });
+  assert.match(messageResult, /Updated task Custom renamed title \(task_/);
+  const afterMessage = await projectService.getTask(todoTask.id);
+  assert.equal(afterMessage.title, "Custom renamed title");
+  assert.equal(afterMessage.initialMessage, "Brand new initial prompt");
+
+  // 3. Update message when title still equals old initialMessage: syncs title with message
+  const syncedTodo = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Sync title and message",
+    checkCommand: "",
+    accessMode: "ask",
+  });
+  emittedEvents.length = 0;
+  const syncedResult = await toolSession.invoke("update_task", {
+    taskId: syncedTodo.id,
+    message: "Brand new synced message",
+  });
+  assert.match(syncedResult, /Updated task Brand new synced message/);
+  const afterSynced = await projectService.getTask(syncedTodo.id);
+  assert.equal(afterSynced.title, "Brand new synced message");
+  assert.equal(afterSynced.initialMessage, "Brand new synced message");
+  assert.ok(emittedEvents.some((e) => e.taskId === syncedTodo.id && e.kind === "task-renamed" && (e as { title: string }).title === "Brand new synced message"));
+
+  // 4. Update accessMode: changes target, caller accessMode unchanged
+  const accessResult = await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    accessMode: "full",
+  });
+  assert.match(accessResult, /Updated task Custom renamed title/);
+  const afterAccess = await projectService.getTask(todoTask.id);
+  assert.equal(afterAccess.accessMode, "full");
+  const callerAfterAccess = await projectService.getTask(task.id);
+  assert.equal(callerAfterAccess.accessMode, "auto");
+
+  // 5. Update runtime override and inheritRuntime
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    runtimeId: "opencode",
+    providerId: "anthropic",
+    modelId: "claude-3-5-sonnet",
+  });
+  const afterRuntimeOverride = await projectService.getTask(todoTask.id);
+  assert.equal(afterRuntimeOverride.runtimeSelection.mode, "override");
+  assert.equal(afterRuntimeOverride.runtimeTarget?.model?.modelId, "claude-3-5-sonnet");
+
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    inheritRuntime: true,
+  });
+  const afterInherit = await projectService.getTask(todoTask.id);
+  assert.equal(afterInherit.runtimeSelection.mode, "inherit");
+
+  // 6. Update owner to squad, and verify squad cannot override runtime
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    ownerType: "squad",
+    ownerId: squad.id,
+  });
+  const afterSquad = await projectService.getTask(todoTask.id);
+  assert.deepEqual(afterSquad.owner, { type: "squad", id: squad.id });
+  assert.equal(afterSquad.ownerAgentId, squad.leaderAgentId);
+
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: todoTask.id, runtimeId: "opencode", providerId: "openai", modelId: "gpt-5" }),
+    /Squad owners cannot override runtime/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: todoTask.id, inheritRuntime: true }),
+    /Squad owners cannot override runtime/,
+  );
+
+  // 7. Update owner back to agent
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    ownerType: "agent",
+    ownerId: "agent_reviewer",
+  });
+  const afterAgent = await projectService.getTask(todoTask.id);
+  assert.deepEqual(afterAgent.owner, { type: "agent", id: "agent_reviewer" });
+
+  unsubscribe();
+
+  for (const taskId of [task.id, created.id, sibling.id, squadTask.id, queuedTask.id, otherTask.id, todoTask.id, syncedTodo.id]) {
     await runService.stopTask(taskId).catch(() => undefined);
   }
 });
@@ -3333,6 +3557,168 @@ test("restart recovery stops interrupted squad assignments", async () => {
   assert.equal(assignment?.status, "stopped");
   const memberRun = (await recovered.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
   assert.equal(memberRun?.status, "needs_attention");
+});
+
+test("squad member usage-limit does not fail leader, emits error on member run only, and prepends failure note on next user followup", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-limit-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Member limit task",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review changes" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  const usageLimitMessage = "You've hit your usage limit. Visit https://platform.openai.com to upgrade.";
+  member.emit({ kind: "error", sessionId: "session-run", message: usageLimitMessage });
+
+  await waitForCondition(async () => {
+    const runs = await runService.listTaskAgentRuns(task.id);
+    return runs.some((run) => run.lane === "member" && run.status === "failed");
+  });
+
+  // Leader stays live and idle
+  const liveSessions = runService.listLiveSessions().sessions;
+  const liveLeader = liveSessions.find((s) => s.taskId === task.id && s.lane === "main");
+  assert.ok(liveLeader);
+  const leaderRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "main")!;
+  assert.equal(leaderRun.status, "idle");
+
+  // Task issue is not set from member error
+  const currentTask = await projectService.getTask(task.id);
+  assert.notEqual(currentTask.issue, usageLimitMessage);
+
+  // No main-timeline kind:error with usage limit message
+  const mainErrorEvent = emittedEvents.find(
+    (e) => e.kind === "error" && (e.lane === "main" || !e.lane) && e.message.includes(usageLimitMessage),
+  );
+  assert.equal(mainErrorEvent, undefined);
+
+  // Error emitted on member run only
+  const memberErrorEvent = emittedEvents.find(
+    (e) => e.kind === "error" && e.lane === "member" && e.message.includes(usageLimitMessage),
+  );
+  assert.ok(memberErrorEvent);
+
+  // Assignment followup sent (source=squad-assignment, status=sent)
+  const assignmentFollowup = emittedEvents.find(
+    (e) => e.kind === "followup" && e.source === "squad-assignment" && e.status === "sent",
+  );
+  assert.ok(assignmentFollowup && assignmentFollowup.kind === "followup");
+  assert.match(assignmentFollowup.message, /Squad assignment failed:.*usage limit/);
+
+  // Assignment is closed with status=failed
+  const assignment = (await runService.listTaskAssignments(task.id))[0];
+  assert.equal(assignment?.status, "failed");
+
+  // User follow-up prompts leader (not member) with failure note + user text
+  const leaderPromptsBefore = leader.prompts.length;
+  const memberPromptsBefore = member.prompts.length;
+  await runService.sendFollowup({ taskId: task.id, message: "hello" });
+
+  assert.equal(leader.prompts.length, leaderPromptsBefore + 1);
+  assert.equal(member.prompts.length, memberPromptsBefore);
+  const prompt = leader.prompts.at(-1)?.prompt ?? "";
+  assert.match(prompt, /Squad assignment failed:.*usage limit/);
+  assert.match(prompt, /hello/);
+
+  // Leader finishes turn and goes idle
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+
+  // Subsequent follow-up does not repeat the failure note
+  await runService.sendFollowup({ taskId: task.id, message: "what next?" });
+  await waitForCondition(() => leader.prompts.length === leaderPromptsBefore + 2);
+  const secondPrompt = leader.prompts.at(-1)?.prompt ?? "";
+  assert.doesNotMatch(secondPrompt, /Squad assignment failed/);
+  assert.match(secondPrompt, /what next\?/);
+});
+
+test("squad member failure persists note if leader is released, prepending on resumed followup", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-persist-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Member failure persist task",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  // Member fails
+  const usageLimitMessage = "Rate limit reached on member.";
+  member.emit({ kind: "error", sessionId: "session-run", message: usageLimitMessage });
+
+  await waitForCondition(async () => {
+    const runs = await runService.listTaskAgentRuns(task.id);
+    return runs.some((run) => run.lane === "member" && run.status === "failed");
+  });
+
+  // Stop the runService to simulate shutdown / releasing active sessions
+  await runService.shutdown();
+  assert.equal(runService.listLiveSessions().sessions.length, 0);
+
+  // New TaskRunService instance simulates app restart
+  const resumedLeader = new FakeOpenCodeRun();
+  const freshRunService = new TaskRunService(projectService, fakeRuntimeFactory(() => resumedLeader));
+  await freshRunService.recoverAfterRestart();
+
+  // Send follow-up to resume
+  await freshRunService.sendFollowup({ taskId: task.id, message: "status update" });
+
+  const prompt = resumedLeader.prompts.at(-1)?.prompt ?? "";
+  assert.match(prompt, /Squad assignment failed: Rate limit reached on member\./);
+  assert.match(prompt, /status update/);
 });
 
 test("RunService.abortToolCall aborts matching live invoke, calls service.abort only, and does not stop the task", async () => {

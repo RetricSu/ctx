@@ -209,8 +209,10 @@ test("Agent Dock settings show About/version and the accept-worktree policy togg
   assert.match(sidebarSource, /aria-label="Open settings"/);
   assert.match(sidebarSource, /agentDockPane === "settings"/);
   assert.match(sidebarSource, /Version \{props\.appVersion \?\? "…"\}/);
+  assert.match(sidebarSource, /props\.appCommit \?/);
+  assert.match(sidebarSource, /agent-version-commit/);
   assert.doesNotMatch(sidebarSource, /className="runtime-status-line"/);
-  assert.match(appSource, /api\.getAppVersion\(\)/);
+  assert.match(appSource, /api\.getAppInfo\(\)/);
   assert.match(fixturesSource, /id: "settings"/);
   // The app-global worktree retention policy lives in the Settings pane.
   assert.match(sidebarSource, /appSettings\.deleteWorktreeOnAccept/);
@@ -735,7 +737,7 @@ test("new-task composer remembers runtime and access preferences per project", (
   assert.match(appSource, /setNewTaskRuntimeOverride\(prefs\.runtimeOverride\)/);
   assert.match(appSource, /setSelectedAccessMode\(prefs\.accessMode\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeProject\.repoId/);
-  assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ accessMode \}\)/);
   assert.doesNotMatch(appSource, /ctx-desktop:last-runtime-target/);
 });
@@ -1355,9 +1357,9 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.doesNotMatch(appSource, /agentDisabled=\{floorOpen/);
   assert.match(appSource, /Talk to the project Manager/);
   assert.match(appSource, /Ask the Manager for a change or send a follow-up/);
-  // A live desk session (running or idle) locks the runtime picker until it is gone.
+  // An in-flight desk turn locks the runtime picker; an idle desk allows switching runtimes.
   assert.match(appSource, /const deskLive = Boolean\(deskId && hasLiveMainSession\(liveSessions, deskId\)\)/);
-  assert.match(appSource, /deskLive: floorOpen && deskLive/);
+  assert.match(appSource, /deskLive: floorOpen && deskWorking/);
   assert.match(deskComposerSource, /RuntimeTargetPicker/);
   assert.match(deskComposerSource, /runtimeDisabled/);
   // A live desk session is only stoppable while running, and the strip only
@@ -1379,7 +1381,18 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /selectedKey=\{deskTargetSessionKey\}/);
   assert.match(appSource, /onSelectSession=\{\(key\) => setDeskSessionKey\(key\)\}/);
   assert.match(appSource, /floorOpen \? deskTimeline\.length : 0/);
-  assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  // Floor writes desk prefs, not project composer prefs.
+  assert.match(appSource, /persistProjectDeskPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  assert.match(appSource, /persistProjectDeskPrefs\(activeRepoId, \{ runtimeOverride: false, runtimeTarget: deskRuntimeTarget \}\)/);
+  // Opening the floor does not load project prefs into selectedRuntimeTarget.
+  assert.match(appSource, /useEffect\(\(\) => \{\s*if \(!activeRepoId \|\| selectedTaskId\) return;\s*const prefs = loadProjectComposerPrefs\(activeRepoId\);/);
+  assert.doesNotMatch(appSource, /loadProjectComposerPrefs[\s\S]{0,250}floorOpen/);
+  // Desk send uses the picker's resolved runtime, including follow-ups to an existing conversation.
+  assert.match(appSource, /api\.sendManagerDesk\(\{[\s\S]*?runtimeTarget: effectiveRuntimeTarget/);
+  assert.match(appSource, /<DeskComposer[\s\S]*?runtimeInherited=\{!deskRuntimeOverride\}/);
+  assert.match(appSource, /<DeskComposer[\s\S]*?runtimeHandoffNotice=\{deskRuntimeHandoffNotice\}/);
+  assert.match(deskComposerSource, /composer-handoff-notice/);
+  assert.match(appSource, /deskConversationRuntimeId && deskConversationRuntimeId !== effectiveRuntimeTarget\.runtimeId/);
   // The floor is a workspace-main sibling of main-scroll, never its child.
   assert.match(appSource, /<div className="floor-workspace">/);
   assert.match(appSource, /onToggleOpen=\{setDeskPanelOpen\}/);
@@ -1562,6 +1575,13 @@ test("the open desk picks conversations from one compact selector and renders on
   // ordinary send still resumes the selected conversation as a follow-up.
   assert.match(deskConversationSource, /label: "Completed", detail: "This conversation is finished\. Your next message continues it here\."/);
   assert.doesNotMatch(deskConversationSource, /Start a new one to ask something fresh/);
+  // A runtime-switch handoff must not look like a blank wait: the summarizing /
+  // switched status events surface in the thread as a RuntimeSwitchNotice so the
+  // desk shows what it is doing while the brief is captured.
+  assert.match(deskConversationSource, /RuntimeSwitchNotice/);
+  assert.match(deskConversationSource, /isVisibleRuntimeSwitchStatus/);
+  assert.match(deskConversationSource, /isCompletedRuntimeSwitchStatus/);
+  assert.match(deskConversationSource, /lastRuntimeSwitchNoticeId/);
   assert.match(appStyles, /\.desk-empty-state \{/);
   assert.match(appStyles, /\.desk-run-state-divider \{/);
   assert.doesNotMatch(appStyles, /\.desk-card-state-detail \{/);
@@ -1629,6 +1649,63 @@ test("empty floor sections collapse into chips and the headline reports complete
   assert.match(taskFloorSource, /counts\.abandoned > 0 \? `\$\{counts\.abandoned\} abandoned`/);
 });
 
+test("task floor supports view toggle between global floor and board", () => {
+  // Key and storage functions
+  assert.match(taskFloorSource, /FLOOR_VIEW_KEY = "ctx-desktop:task-floor-view"/);
+  assert.match(taskFloorSource, /function readFloorView/);
+  assert.match(taskFloorSource, /function writeFloorView/);
+
+  // Component interface and initialView
+  assert.match(taskFloorComponentSource, /initialView\?: FloorView/);
+  assert.match(taskFloorComponentSource, /props\.initialView \?\? readFloorView\(\)/);
+  assert.match(taskFloorComponentSource, /writeFloorView\(nextView\)/);
+
+  // View toggle in component
+  assert.match(taskFloorComponentSource, /className="floor-view-toggle"/);
+  assert.match(taskFloorComponentSource, /role="group"/);
+  assert.match(taskFloorComponentSource, /aria-label="Floor view"/);
+  assert.match(taskFloorComponentSource, />\s*Floor\s*</);
+  assert.match(taskFloorComponentSource, />\s*Board\s*</);
+  assert.doesNotMatch(taskFloorComponentSource, /context-view-toggle/);
+
+  // Empty project keeps copy AND renders the toggle
+  const emptyBranch = taskFloorComponentSource.slice(
+    taskFloorComponentSource.indexOf("if (props.tasks.length === 0) {"),
+    taskFloorComponentSource.indexOf("return (\n    <div className={`task-floor is-${view}`"),
+  );
+  assert.match(emptyBranch, /No tasks in this project/);
+  assert.match(emptyBranch, /renderToolbar\(\)|floor-view-toggle/);
+
+  // Board view structure: columns and cards
+  assert.match(taskFloorComponentSource, /floor-board/);
+  assert.match(taskFloorComponentSource, /floor-board-column/);
+  assert.match(taskFloorComponentSource, /floor-board-card/);
+  assert.match(taskFloorComponentSource, /props\.onSelectTask\(brick\.task\)/);
+  assert.match(taskFloorComponentSource, /floor-board-card-title/);
+  assert.match(taskFloorComponentSource, /floor-board-card-owner/);
+  assert.match(taskFloorComponentSource, /floor-board-card-status/);
+  assert.match(taskFloorComponentSource, /floor-board-card-duration/);
+  assert.match(taskFloorComponentSource, /brick\.live/);
+  assert.match(taskFloorComponentSource, /props\.selectedTaskId === brick\.task\.id/);
+
+  // CSS rules: tokens only, no rgba shadow on toggle
+  assert.match(appStyles, /\.floor-view-toggle\s*\{/);
+  const toggleCssStart = appStyles.indexOf(".floor-view-toggle {");
+  const toggleCssEnd = appStyles.indexOf(".floor-board {", toggleCssStart);
+  assert.ok(toggleCssStart >= 0 && toggleCssEnd > toggleCssStart);
+  const toggleCss = appStyles.slice(toggleCssStart, toggleCssEnd);
+  assert.doesNotMatch(toggleCss, /rgba\(/);
+  assert.match(appStyles, /\.floor-board\s*\{/);
+  assert.match(appStyles, /\.floor-board-column\s*\{/);
+  assert.match(appStyles, /\.floor-board-card\s*\{/);
+
+  // Fixtures include board-empty, board-healthy, board-bottleneck
+  assert.match(fixturesSource, /id: "board-empty"/);
+  assert.match(fixturesSource, /id: "board-healthy"/);
+  assert.match(fixturesSource, /id: "board-bottleneck"/);
+  assert.match(fixturesSource, /initialView="board"/);
+});
+
 test("the desk scroller, not main-scroll, follows new Manager messages", () => {
   assert.match(appSource, /const deskStickToBottomRef = useRef\(false\);/);
   assert.match(appSource, /if \(!floorOpen \|\| !deskPanelOpen\) return;[\s\S]{0,320}deskStickToBottomRef\.current = true;/);
@@ -1641,7 +1718,7 @@ test("the desk scroller, not main-scroll, follows new Manager messages", () => {
   assert.match(deskScrollEffects, /scroller\.scrollTo\(\{ top: scroller\.scrollHeight, behavior: "smooth" \}\)/);
   // The task-thread effects no longer scroll on desk growth.
   const mainStickStart = appSource.indexOf("stickToBottomRef.current = true;");
-  const mainStickEnd = appSource.indexOf("\n  }, [activeRepoId, selectedTaskId]);");
+  const mainStickEnd = appSource.indexOf("\n  }, [activeRepoId, selectedTaskId]);", mainStickStart);
   assert.ok(mainStickStart >= 0 && mainStickEnd > mainStickStart);
   assert.doesNotMatch(appSource.slice(mainStickStart, mainStickEnd), /floorDeskTimeline/);
   const mainFollowStart = appSource.indexOf("if (stickToBottomRef.current) {", mainStickEnd);
@@ -1660,6 +1737,21 @@ test("switching projects while the floor is open re-pins the desk and remounts t
   assert.doesNotMatch(pinEffect, /floorDeskTimeline/);
   // A fresh key per desk keeps the previous desk's scroll offset from leaking.
   assert.match(appSource, /<DeskComposer\s+key=\{deskId\}\s+hasContent=\{deskHasContent\}/);
+});
+
+test("the floor chat panel expands on composer focus and collapses when clicking the task floor lanes", () => {
+  // 1. When the chat panel is collapsed, focusing in the input box automatically expands it.
+  assert.match(deskComposerSource, /onFocus=\{\(\) => \{\s*if \(!props\.open\) \{\s*props\.onToggleOpen\(true\);/);
+  assert.match(deskComposerSource, /className=\{`composer-card desk-composer-card[\s\S]*?textareaRef\.current\?\.focus\(\)/);
+
+  // 2. When the user clicks the task floor lanes in the background, the panel automatically collapses.
+  assert.match(taskFloorComponentSource, /onFloorClick\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
+  assert.match(taskFloorComponentSource, /className=\{`task-floor is-\$\{view\}`\}/);
+  assert.match(taskFloorComponentSource, /className=\{`task-floor is-empty is-\$\{view\}`\}/);
+  assert.match(taskFloorComponentSource, /onClick=\{props\.onFloorClick\}/);
+  assert.match(taskFloorComponentSource, /floor-toolbar" onClick=\{\(event\) => event\.stopPropagation\(\)\}/);
+  assert.match(appSource, /<TaskFloor[\s\S]*?onFloorClick=\{\(\) => \{\s*if \(deskPanelOpen\) setDeskPanelOpen\(false\);\s*\}\}/);
+  assert.match(appSource, /selectTask = useCallback[\s\S]*?setDeskPanelOpen\(false\);/);
 });
 
 test("floor fixtures mirror the desk card and prove bricks keep the floor", () => {

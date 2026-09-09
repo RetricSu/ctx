@@ -13,6 +13,29 @@ export const FLOOR_BRICK_MIN_WIDTH_PX = 6;
 export const FLOOR_BRICK_PX_PER_MINUTE = 1;
 export const FLOOR_BRICK_MAX_WIDTH_PX = 420;
 
+export type FloorView = "global" | "board";
+
+export const FLOOR_VIEW_KEY = "ctx-desktop:task-floor-view";
+
+export function readFloorView(storage?: Pick<Storage, "getItem"> | null): FloorView {
+  try {
+    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+    const value = store?.getItem(FLOOR_VIEW_KEY);
+    return value === "board" ? "board" : "global";
+  } catch {
+    return "global";
+  }
+}
+
+export function writeFloorView(view: FloorView, storage?: Pick<Storage, "setItem"> | null): void {
+  try {
+    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+    store?.setItem(FLOOR_VIEW_KEY, view);
+  } catch {
+    // Storage is best-effort
+  }
+}
+
 export type FloorBrickTone = "success" | "warning" | "todo" | "muted" | "danger";
 
 export interface FloorBrick {
@@ -23,7 +46,7 @@ export interface FloorBrick {
   tone: FloorBrickTone;
 }
 
-export type FloorSectionId = "delivery" | "running" | "todo" | "completed" | "abandoned";
+export type FloorSectionId = "todo" | "running" | "delivery" | "completed" | "abandoned";
 
 export interface FloorSection {
   id: FloorSectionId;
@@ -156,9 +179,9 @@ export function floorSectionId(status: TaskStatus): FloorSectionId {
 
 export function buildTaskFloorSections(bricks: readonly FloorBrick[]): FloorSection[] {
   const sections: Record<FloorSectionId, FloorSection> = {
-    delivery: { id: "delivery", title: "Delivery", hint: "Ready for review", bricks: [] },
-    running: { id: "running", title: "Running", hint: "In progress or waiting", bricks: [] },
     todo: { id: "todo", title: "Todo", hint: "Ready to start", bricks: [] },
+    running: { id: "running", title: "Running", hint: "In progress or waiting", bricks: [] },
+    delivery: { id: "delivery", title: "Delivery", hint: "Ready for review", bricks: [] },
     completed: { id: "completed", title: "Completed", hint: "Accepted tasks", bricks: [] },
     abandoned: { id: "abandoned", title: "Abandoned", hint: "Set aside", bricks: [] },
   };
@@ -168,7 +191,7 @@ export function buildTaskFloorSections(bricks: readonly FloorBrick[]): FloorSect
       right.task.createdAt.localeCompare(left.task.createdAt)
       || left.task.id.localeCompare(right.task.id));
   }
-  return [sections.delivery, sections.running, sections.todo, sections.completed, sections.abandoned];
+  return [sections.todo, sections.running, sections.delivery, sections.completed, sections.abandoned];
 }
 
 export interface FloorTaskCounts {

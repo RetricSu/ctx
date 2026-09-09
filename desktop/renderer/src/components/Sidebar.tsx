@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -36,6 +36,7 @@ interface SidebarProps {
   squads?: AgentSquad[];
   defaultOwner?: RosterOwner | null;
   appVersion: string | null;
+  appCommit: string | null;
   appSettings: AppSettings;
   collapsed: boolean;
   onOpenProject(): void;
@@ -230,7 +231,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           <summary className="icon-button compact" aria-label={`More actions for ${project.name}`}>
                             <Ellipsis size={15} />
                           </summary>
-                          <div className="project-menu-panel">
+                          <div className="menu-panel project-menu-panel">
                             <div className="project-menu-group">
                               <PrimaryTaskMenuButton
                                 project={project}
@@ -238,6 +239,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
                               />
                               <button
+                                className="menu-item"
                                 type="button"
                                 onClick={() => {
                                   setOpenProjectMenu(null);
@@ -248,9 +250,9 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
                               </button>
                             </div>
-                            <div className="project-menu-separator" role="separator" />
+                            <div className="menu-separator" role="separator" />
                             <div className="project-menu-group">
-                              <button className="is-destructive" type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                              <button className="menu-item is-destructive" type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
                                 <Trash2 size={14} />
                                 <span>Remove from sidebar</span>
                               </button>
@@ -344,37 +346,65 @@ export function Sidebar(props: SidebarProps): ReactElement {
                     </button>
                     <span>
                       <strong>Settings</strong>
-                      <small>About Ctx Desktop</small>
+                      <small>Ctx Desktop</small>
                     </span>
                   </header>
                   <div className="agent-about">
                     <img src={ctxLogoUrl} alt="" aria-hidden="true" />
                     <span>
                       <strong>Ctx Desktop</strong>
-                      <small>Version {props.appVersion ?? "…"}</small>
+                      <small className="agent-version-line">
+                        Version {props.appVersion ?? "…"}
+                        {props.appCommit ? <> · <span className="agent-version-commit">{props.appCommit}</span></> : null}
+                      </small>
                     </span>
                   </div>
-                  <div className="agent-settings-group">
-                    <div className="agent-settings-row">
-                      <div className="agent-settings-copy">
+                  <div className="agent-settings-list">
+                    <span className="agent-settings-list-title">Settings</span>
+                    <button
+                      className="menu-item agent-settings-row"
+                      type="button"
+                      onClick={() => { closeAgentDock(); props.onManageAgents(); }}
+                    >
+                      <Users size={15} aria-hidden="true" />
+                      <span className="agent-settings-copy">
+                        <strong>Manage Agents</strong>
+                        <small>Default agent · {defaultLabel}</small>
+                      </span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                    <button
+                      className="menu-item agent-settings-row"
+                      type="button"
+                      aria-label="View agent usage"
+                      onClick={() => { setAgentDockPane("usage"); props.onOpenUsage(); }}
+                    >
+                      <Gauge size={15} aria-hidden="true" />
+                      <span className="agent-settings-copy">
+                        <strong>Agent Usage</strong>
+                        <small>Providers and credits</small>
+                      </span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                    <button
+                      className="menu-item agent-settings-row worktree-policy-row"
+                      type="button"
+                      role="switch"
+                      aria-checked={props.appSettings.deleteWorktreeOnAccept}
+                      aria-label="Delete accepted task worktree"
+                      title={props.appSettings.deleteWorktreeOnAccept ? "Delete accepted task worktree" : "Keep accepted task worktree"}
+                      onClick={() => props.onUpdateAppSettings({
+                        ...props.appSettings,
+                        deleteWorktreeOnAccept: !props.appSettings.deleteWorktreeOnAccept,
+                      })}
+                    >
+                      <FolderGit2 size={15} aria-hidden="true" />
+                      <span className="agent-settings-copy">
                         <strong>Worktrees on accept</strong>
-                        <small>Remove an accepted task&apos;s worktree right after delivery.</small>
-                      </div>
-                      <button
-                        className="settings-switch"
-                        type="button"
-                        role="switch"
-                        aria-checked={props.appSettings.deleteWorktreeOnAccept}
-                        aria-label="Delete accepted task worktree"
-                        title={props.appSettings.deleteWorktreeOnAccept ? "Delete accepted task worktree" : "Keep accepted task worktree"}
-                        onClick={() => props.onUpdateAppSettings({
-                          ...props.appSettings,
-                          deleteWorktreeOnAccept: !props.appSettings.deleteWorktreeOnAccept,
-                        })}
-                      >
-                        <span aria-hidden="true" />
-                      </button>
-                    </div>
+                        <small>Remove an accepted task&apos;s worktree after delivery.</small>
+                      </span>
+                      <span className={`settings-switch${props.appSettings.deleteWorktreeOnAccept ? " is-on" : ""}`} aria-hidden="true" />
+                    </button>
                   </div>
                 </section>
               ) : (
@@ -445,7 +475,7 @@ function PrimaryTaskMenuButton(props: {
         ? `“${occupant.title}” is already using this checkout.`
         : null;
   return (
-    <button type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
+    <button className="menu-item" type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
       <Folder size={14} />
       <span>{label}</span>
     </button>

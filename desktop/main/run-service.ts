@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, realpath, stat } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { isTransportFailure, reconnectResumedMessage, reconnectRuntimeMessage, reconnectStatusDetail } from "../shared/transport.js";
@@ -11,7 +11,7 @@ import {
   type AgentRuntimeService,
 } from "./agent-runtime.js";
 import { ProjectService, type CapturedDeliverySnapshot } from "./project-service.js";
-import { AgentService, intersectAccessModes, type PreparedAgentRun, type PreparedDeskRun } from "./agent-service.js";
+import { AgentService, intersectAccessModes, resolveInventoryRuntimeTarget, type PreparedAgentRun, type PreparedDeskRun } from "./agent-service.js";
 import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-builder.js";
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
@@ -27,12 +27,14 @@ import {
   formatAgentList,
   formatCandidateList,
   formatContextList,
+  formatInspectAgent,
   formatInspectFloor,
   formatInspectTask,
   formatSquadList,
   formatTaskList,
   formatUsageSnapshot,
   ignoreCandidateTool,
+  inspectAgentTool,
   inspectFloorTool,
   inspectTaskTool,
   inspectUsageTool,
@@ -56,12 +58,14 @@ import {
   steerSquadMemberTool,
   updateAgentTool,
   updateTaskOwnerTool,
+  updateTaskTool,
   useCandidateForTaskTool,
   verifyClaimTool,
   type AssignSquadMemberInput,
   type CreateTaskToolInput,
   type DeleteClaimInput,
   type IgnoreCandidateInput,
+  type InspectAgentToolInput,
   type InspectTaskToolInput,
   type InspectUsageToolInput,
   type ListCandidatesInput,
@@ -77,12 +81,15 @@ import {
   type SteerSquadMemberInput,
   type UpdateAgentToolInput,
   type UpdateTaskOwnerToolInput,
+  type UpdateTaskToolInput,
   type UseCandidateForTaskInput,
   type VerifyClaimInput,
 } from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
+  canChangeTaskAccessMode,
   canChangeTaskOwner,
+  canChangeTaskRuntime,
   hasLiveMainSession,
   isDeskTaskId,
   MANAGER_AGENT_ID,
@@ -167,6 +174,7 @@ interface ActiveRun {
   toolSession: AgentToolSession | null;
   workspaceMode: AgentRun["agent"]["workspaceMode"];
   pendingSquadAssignmentIds: string[];
+  stashedSquadFailureNotes?: string[];
   /** Bounded auto-reconnect after a provider/server transport failure. */
   reconnect: ReconnectState | null;
   /** De-dupe key of the last reconnect status line emitted for this session. */
@@ -283,6 +291,11 @@ export class TaskRunService {
     });
     this.modelCatalogRequests.set(key, request);
     return request;
+  }
+
+  /** Read persisted history without checking the worktree on passive tray refreshes. */
+  listPersistedTaskAgentRuns(taskId: string): Promise<AgentRun[]> {
+    return this.workflowService.listTaskAgentRuns(taskId);
   }
 
   async listTaskAgentRuns(taskId: string): Promise<AgentRun[]> {
@@ -857,10 +870,11 @@ export class TaskRunService {
           : continuityReasonMessage(continuity.reason);
         await this.emitStatusEvent(run.taskId, run.id, run.agent.agentId, "running", reasonMessage);
       }
+      const stashedNotes = await this.popPersistedSquadFailureNotes(task.id);
       const outboxText = continuity.mode === "fresh"
         ? (task.conversationOutbox ?? []).map((entry) => entry.message.trim()).filter(Boolean).join("\n\n")
         : "";
-      const stageInstructions = [outboxText, message].filter(Boolean).join("\n\n")
+      const stageInstructions = [stashedNotes.join("\n\n"), outboxText, message].filter(Boolean).join("\n\n")
         || "Review the attached image and continue the task.";
       const pendingInitial = await this.readPendingInitialAttachments(input.taskId);
       const result = await this.executeAgentRun(
@@ -936,19 +950,29 @@ export class TaskRunService {
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
     const live = this.liveMain(deskId);
+    const targetRunId = input.runId ?? (live ? live.runId : null);
     // A follow-up targets the selected conversation. When a different run is
-    // selected, the live one is released first — only one live desk at a time.
-    if (input.runId) {
-      if (live && live.runId !== input.runId) await this.releaseDeskLive(live);
-      if (live && live.runId === input.runId) {
+    // selected, or when switching Agent runtimes, the live one is released
+    // first — only one live desk at a time.
+    if (targetRunId) {
+      const switchedTarget = Boolean(
+        input.runtimeTarget && live && live.runId === targetRunId
+        && runtimeTargetKey(input.runtimeTarget) !== runtimeTargetKey(live.target),
+      );
+      if (switchedTarget && live && !live.sessionIdle) {
+        throw new Error("Wait for the Manager to finish this turn before switching runtimes.");
+      }
+      if (live && (live.runId !== targetRunId || switchedTarget)) {
+        await this.releaseDeskLive(live);
+      }
+      if (live && live.runId === targetRunId && !switchedTarget) {
         return this.sendDeskFollowup(live, message, attachments);
       }
-      const run = await this.workflowService.getAgentRun(input.runId);
+      const run = await this.workflowService.getAgentRun(targetRunId);
       if (run.taskId !== deskId) throw new Error("The selected Manager conversation does not belong to this project.");
       if (this.liveMain(deskId)) throw new Error("This desk already has a live conversation.");
-      return this.resumeDeskRun(run, message, attachments);
+      return this.resumeDeskRun(run, message, attachments, input.runtimeTarget ?? null);
     }
-    if (live) return this.sendDeskFollowup(live, message, attachments);
     const inventory = await this.runtimeFactory.inspectAll();
     const prepared = await this.agentService.prepareDeskRun({
       repoId,
@@ -1515,7 +1539,11 @@ export class TaskRunService {
       pendingSquadAssignmentIds: [],
       reconnect: null,
       lastReconnectKey: null,
+      stashedSquadFailureNotes: [],
     };
+    if (run.lane === "main") {
+      active.stashedSquadFailureNotes = await this.popPersistedSquadFailureNotes(run.taskId);
+    }
     this.listenToService(active);
     this.setActive(active);
     try {
@@ -1642,17 +1670,48 @@ export class TaskRunService {
     }
   }
 
-  /** Rejoin a parked desk run: same run, same runtime session when the
-   *  runtime supports resume; otherwise a fresh runtime session re-seeded with
-   *  the recorded transcript so the conversation can continue. */
+  /** Rejoin a parked or failed desk run. Same runtime session when the runtime
+   *  supports resume; a fresh session re-seeded from the recorded transcript
+   *  when it does not. A different selected runtime uses the same capture path
+   *  as task composer: original-session brief, transcript fallback, then a
+   *  fresh session on the new runtime. */
   private async resumeDeskRun(
     run: AgentRun,
     message: string,
     attachments: ImageAttachmentInput[],
+    runtimeOverride?: RuntimeTarget | null,
   ): Promise<AgentRun> {
     const deskId = run.taskId;
     this.assertLaneFree(deskId, "main");
-    const service = this.runtimeFactory.createService(run.runtimeTarget);
+    const previousTarget = run.runtimeTarget;
+    let target = previousTarget;
+    let switchedRuntime = false;
+    let continuityBrief: string | null = null;
+    if (runtimeOverride && runtimeTargetKey(runtimeOverride) !== runtimeTargetKey(previousTarget)) {
+      const inventory = await this.runtimeFactory.inspectAll();
+      target = resolveInventoryRuntimeTarget(runtimeOverride, inventory);
+      // Mark the run busy before the brief capture so the desk panel head and
+      // the thread are never left on a blank "Idle" while the handoff is active.
+      run = await this.workflowService.updateAgentRun(run.id, { status: "running", completedAt: null });
+      await this.emitStatusEvent(
+        deskId,
+        run.id,
+        run.agent.agentId,
+        "running",
+        "Summarizing the previous conversation before switching runtimes.",
+      );
+      continuityBrief = await this.captureOfflineSessionBrief({
+        sessionId: run.sessionId,
+        target: previousTarget,
+        cwd: await this.workspaceRootFor(deskId),
+        accessMode: run.effectiveAccessMode,
+        workspaceMode: "read_only",
+        runId: run.id,
+      });
+      switchedRuntime = true;
+      run = await this.workflowService.updateAgentRun(run.id, { runtimeTarget: target });
+    }
+    const service = this.runtimeFactory.createService(target);
     const active: ActiveRun = {
       taskId: deskId,
       runId: run.id,
@@ -1664,7 +1723,7 @@ export class TaskRunService {
       checkAbort: null,
       sessionIdle: false,
       stopping: false,
-      target: run.runtimeTarget,
+      target,
       accessMode: run.effectiveAccessMode,
       outputText: "",
       pendingFollowups: [],
@@ -1687,12 +1746,12 @@ export class TaskRunService {
         cwd: await this.workspaceRootFor(deskId),
         accessMode: run.effectiveAccessMode,
         workspaceMode: "read_only",
-        target: run.runtimeTarget,
+        target,
         ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
       let rejoined = false;
       let sessionId: string | null = null;
-      if (run.sessionId && service.resumeSession) {
+      if (!switchedRuntime && run.sessionId && service.resumeSession) {
         try {
           await service.resumeSession(run.sessionId);
           sessionId = run.sessionId;
@@ -1709,8 +1768,10 @@ export class TaskRunService {
         kind: "status",
         status: "running",
         message: rejoined
-          ? `Resumed the Manager conversation with ${runtimeLabel(run.runtimeTarget)}.`
-          : `Restarted the Manager conversation with ${runtimeLabel(run.runtimeTarget)} from the recorded transcript.`,
+          ? `Resumed the Manager conversation with ${runtimeLabel(target)}.`
+          : switchedRuntime
+            ? `Switched from ${runtimeIdLabel(previousTarget.runtimeId)} to ${runtimeLabel(target)}.`
+            : `Restarted the Manager conversation with ${runtimeLabel(target)} from the recorded transcript.`,
       });
       await this.recordAndEmit(active, {
         taskId: deskId,
@@ -1725,10 +1786,12 @@ export class TaskRunService {
         this.recordTurnPrompt(active, message, undefined, active.target.model ?? undefined, attachments.length > 0);
         await service.prompt(sessionId, message, undefined, active.target.model ?? undefined, attachments);
       } else {
-        const transcript = await this.recordedTranscript(run.id);
+        const transcript = switchedRuntime ? continuityBrief : await this.recordedTranscript(run.id);
         const stageInstructions = [
-          "This Manager conversation was restarted after its previous session ended. Continue the conversation from the recorded transcript.",
-          ...(transcript ? [`Transcript so far:\n\n${transcript}`] : []),
+          switchedRuntime
+            ? "This Manager conversation was restarted after switching Agent runtimes."
+            : "This Manager conversation was restarted after its previous session ended. Continue the conversation from the recorded transcript.",
+          ...(transcript ? [switchedRuntime ? transcript : `Transcript so far:\n\n${transcript}`] : []),
           `Latest message from the user:\n\n${message}`,
         ].join("\n\n");
         const prompt = this.promptBuilder.buildDesk({ agent: run.agent, stageInstructions });
@@ -2099,7 +2162,10 @@ export class TaskRunService {
           ? `Follow-up sent. ${active.pendingFollowups.length} more queued.`
           : "Follow-up sent to the same Agent session.",
       });
-      const promptText = this.leaderPromptText(active, followup.message || "Review the attached image and continue the task.");
+      const stashedNotes = await this.popStashedSquadFailureNotes(active);
+      const userPrompt = followup.message || "Review the attached image and continue the task.";
+      const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
+      const promptText = this.leaderPromptText(active, promptBase);
       this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, followup.attachments.length > 0);
       await active.service.prompt(
         active.sessionId,
@@ -2146,7 +2212,11 @@ export class TaskRunService {
         status: "running",
         message: "Follow-up sent as an interruption.",
       });
-      const sent = await steer.call(active.service, active.sessionId, this.leaderPromptText(active, followup.message || "Review the attached image and continue the task."), followup.attachments, active.target.model ?? undefined);
+      const stashedNotes = await this.popStashedSquadFailureNotes(active);
+      const userPrompt = followup.message || "Review the attached image and continue the task.";
+      const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
+      const promptText = this.leaderPromptText(active, promptBase);
+      const sent = await steer.call(active.service, active.sessionId, promptText, followup.attachments, active.target.model ?? undefined);
       if (!sent) throw new Error("The Agent runtime did not accept the interruption.");
       return true;
     } catch (error) {
@@ -2231,6 +2301,10 @@ export class TaskRunService {
   }
 
   private async releaseActive(active: ActiveRun): Promise<void> {
+    if (active.stashedSquadFailureNotes?.length) {
+      await this.persistStashedSquadFailureNotes(active.taskId, active.stashedSquadFailureNotes);
+      active.stashedSquadFailureNotes = [];
+    }
     if (active.handoffSummary) {
       clearTimeout(active.handoffSummary.timer);
       active.handoffSummary.resolve(null);
@@ -2604,7 +2678,12 @@ ${message}`;
       ?? runs.at(-1)
       ?? null;
     if (!fromRun) return null;
-    const events = await this.eventStore.list(fromRun.id);
+    return this.transcriptExcerpt(fromRun.id, task.initialMessage ?? task.title);
+  }
+
+  /** Shared runtime-switch fallback: a sent-message transcript excerpt from one run. */
+  private async transcriptExcerpt(runId: string, initialUserMessage?: string | null): Promise<string | null> {
+    const events = await this.eventStore.list(runId);
     // Follow-up records are append-only: one message produces queued -> sent/cancelled
     // records. Resolve the latest status per messageId first so a discarded message
     // never leaks into the next conversation and a sent message is listed once.
@@ -2616,7 +2695,7 @@ ${message}`;
     }
     const briefedFollowups = new Set<string>();
     const lines: string[] = [];
-    const initial = (task.initialMessage ?? task.title).trim();
+    const initial = initialUserMessage?.trim();
     if (initial) lines.push(`User: ${initial}`);
     for (const event of events) {
       if (event.kind === "followup" && typeof event.payload.message === "string") {
@@ -2640,6 +2719,28 @@ ${message}`;
     return `Conversation transcript excerpt (previous runtime session):\n\n${body}`.slice(0, 12_000);
   }
 
+  /** Ask the original session for a handoff brief; fall back to a transcript excerpt. */
+  private async captureOfflineSessionBrief(input: {
+    sessionId: string | null;
+    target: RuntimeTarget;
+    cwd: string;
+    accessMode: TaskAccessMode;
+    workspaceMode: "read_only" | "read_write";
+    runId?: string | null;
+    initialUserMessage?: string | null;
+  }): Promise<string | null> {
+    let summary: string | null = null;
+    if (input.sessionId && this.runtimeSupportsResume(input.target)) {
+      summary = await this.requestOfflineSessionBrief(input.sessionId, input.target, {
+        cwd: input.cwd,
+        accessMode: input.accessMode,
+        workspaceMode: input.workspaceMode,
+      });
+    }
+    if (!summary && input.runId) summary = await this.transcriptExcerpt(input.runId, input.initialUserMessage ?? null);
+    return summary;
+  }
+
   private async captureConversationBrief(
     task: TaskRecord,
     conversation: TaskConversationState,
@@ -2654,11 +2755,15 @@ ${message}`;
         model: null,
         reasoningEffort: null,
       };
-      let summaryDocument: string | null = null;
-      if (this.runtimeSupportsResume(oldTarget)) {
-        summaryDocument = await this.requestOfflineSessionBrief(task, conversation.sessionId, oldTarget);
-      }
-      if (!summaryDocument) summaryDocument = await this.transcriptBrief(task, conversation);
+      const summaryDocument = await this.captureOfflineSessionBrief({
+        sessionId: conversation.sessionId,
+        target: oldTarget,
+        cwd: task.worktreePath,
+        accessMode: task.accessMode ?? "ask",
+        workspaceMode: "read_write",
+        runId: fromRun?.id ?? null,
+        initialUserMessage: task.initialMessage ?? task.title,
+      });
       const snapshot = await this.projectService.captureDeliverySnapshot(task.id);
       return await this.workflowService.saveHandoff(
         await this.handoffDraft(
@@ -2676,9 +2781,9 @@ ${message}`;
   }
 
   private async requestOfflineSessionBrief(
-    task: TaskRecord,
     sessionId: string,
     target: RuntimeTarget,
+    start: { cwd: string; accessMode: TaskAccessMode; workspaceMode: "read_only" | "read_write" },
   ): Promise<string | null> {
     const service = this.runtimeFactory.createService(target);
     let output = "";
@@ -2686,9 +2791,9 @@ ${message}`;
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       await service.start({
-        cwd: task.worktreePath,
-        accessMode: task.accessMode ?? "ask",
-        workspaceMode: "read_write",
+        cwd: start.cwd,
+        accessMode: start.accessMode,
+        workspaceMode: start.workspaceMode,
         target,
       });
       if (!service.resumeSession) return null;
@@ -2779,6 +2884,7 @@ ${message}`;
       pendingSquadAssignmentIds: [],
       reconnect: null,
       lastReconnectKey: null,
+      stashedSquadFailureNotes: [],
     };
     this.listenToService(active);
     this.setActive(active);
@@ -2834,10 +2940,14 @@ ${message}`;
         status: "sent",
         source: "followup",
       });
-      this.recordTurnPrompt(active, first.message || "Review the attached image and continue the task.", undefined, active.target.model ?? undefined, first.attachments.length > 0);
+      const stashedNotes = await this.popStashedSquadFailureNotes(active);
+      const userPrompt = first.message || "Review the attached image and continue the task.";
+      const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
+      const promptText = this.leaderPromptText(active, promptBase);
+      this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, first.attachments.length > 0);
       await service.prompt(
         conversation.sessionId,
-        first.message || "Review the attached image and continue the task.",
+        promptText,
         undefined,
         active.target.model ?? undefined,
         first.attachments,
@@ -2910,7 +3020,7 @@ ${message}`;
     if (isDeskTaskId(active.taskId) || active.lane === "side") return;
     if (active.lane === "member") {
       await this.closeMemberAssignment(active.taskId, active.runId, "failed", message);
-      await this.resumeLeaderAfterAssignment(active.taskId, `Squad assignment failed: ${message}\n\nContinue as squad leader.`);
+      await this.handleMemberAssignmentFailure(active.taskId, message);
       return;
     }
     if (active.lane === "main") {
@@ -2971,6 +3081,7 @@ ${message}`;
       showTextTool((input, ctx) => this.executeShowText(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
       updateAgentTool((input, ctx) => this.executeUpdateAgent(ctx, input)),
+      inspectAgentTool((input, ctx) => this.executeInspectAgent(ctx, input)),
       listAgentsTool((input, ctx) => this.executeListAgents(ctx, input)),
       listSquadsTool((input, ctx) => this.executeListSquads(ctx, input)),
       listTasksTool((input, ctx) => this.executeListTasks(ctx, input)),
@@ -2980,6 +3091,7 @@ ${message}`;
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
       updateTaskOwnerTool((input, ctx) => this.executeUpdateTaskOwner(ctx, input)),
+      updateTaskTool((input, ctx) => this.executeUpdateTask(ctx, input)),
       startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
       abortToolCallTool((input, ctx) => this.executeAbortToolCall(ctx, input)),
     ], context);
@@ -3165,6 +3277,21 @@ ${message}`;
     return `Updated Agent ${updated.name} (${updated.id}).`;
   }
 
+  private async executeInspectAgent(context: ToolContext, input: InspectAgentToolInput): Promise<string> {
+    this.activeForTool(context);
+    const [agents, preferences] = await Promise.all([
+      this.agentService.listAgents(),
+      this.agentService.getPreferences(),
+    ]);
+    const agent = agents.find((item) => item.id === input.agentId);
+    if (!agent) throw new Error(`Unknown Agent: ${input.agentId}`);
+    return formatInspectAgent({
+      agent,
+      defaultOwner: preferences.defaultOwner,
+      currentAgentId: context.agentId,
+    });
+  }
+
   private async executeListAgents(context: ToolContext, input: ListFilterInput): Promise<string> {
     this.activeForTool(context);
     const [agents, preferences] = await Promise.all([
@@ -3332,6 +3459,91 @@ ${message}`;
       message: `Updated owner of task ${updated.title} to ${updatedOwner.type}:${updatedOwner.id}.`,
     });
     return `Updated owner of task ${updated.title} (${updated.id}) to ${updatedOwner.type}:${updatedOwner.id}. It does not change this task.${ownerNote}`;
+  }
+
+  private async executeUpdateTask(context: ToolContext, input: UpdateTaskToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    let task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+
+    const originalTitle = task.title;
+    const titleStillEqualsInitial = task.title.trim() === (task.initialMessage ?? task.title).trim();
+
+    let ownerNote = "";
+    if (input.owner !== undefined) {
+      if (!canChangeTaskOwner(task.status)) {
+        throw new Error(`Task owner cannot be changed while the task is ${task.status}.`);
+      }
+      let owner = input.owner;
+      if (isDeskTaskId(active.taskId)) {
+        if (owner.type === "agent" && owner.id === MANAGER_AGENT_ID) {
+          const preferences = await this.agentService.getPreferences();
+          owner = preferences.defaultOwner;
+          ownerNote = ` Manager cannot own construction work; assigned to the project default owner ${owner.type}:${owner.id} instead.`;
+        }
+      }
+      task = await this.projectService.setTaskOwner(task.id, owner);
+    }
+
+    if (input.runtimeTarget !== undefined || input.inheritRuntime) {
+      const currentOwner = taskRosterOwner(task);
+      if (currentOwner.type === "squad") {
+        throw new Error("Squad owners cannot override runtime");
+      }
+      if (!canChangeTaskRuntime(task.status)) {
+        throw new Error(`Task runtime cannot be changed while the task is ${task.status}.`);
+      }
+      if (input.runtimeTarget !== undefined) {
+        task = await this.projectService.setTaskRuntimeTarget(task.id, input.runtimeTarget);
+      } else if (input.inheritRuntime) {
+        task = await this.projectService.setTaskRuntimeSelection(task.id, { mode: "inherit", target: null });
+      }
+    }
+
+    if (input.accessMode !== undefined) {
+      if (!canChangeTaskAccessMode(task.status)) {
+        throw new Error(`Task access mode cannot be changed while the task is ${task.status}.`);
+      }
+      task = await this.projectService.setTaskAccessMode(task.id, input.accessMode);
+    }
+
+    if (input.message !== undefined) {
+      if (task.status !== "ready_to_run" || task.agentSnapshot !== null) {
+        throw new Error(`Task initial message can only be changed before the task has started; task is ${task.status}.`);
+      }
+      if (input.title === undefined && titleStillEqualsInitial) {
+        task = await this.projectService.setTaskTitle(task.id, input.message);
+      }
+      task = await this.projectService.setTaskInitialMessage(task.id, input.message);
+    }
+
+    if (input.title !== undefined) {
+      task = await this.projectService.setTaskTitle(task.id, input.title);
+    }
+
+    const titleChanged = task.title !== originalTitle;
+    this.emit({
+      taskId: task.id,
+      kind: "status",
+      status: task.status,
+      message: `Updated task ${task.title}.`,
+    });
+    if (titleChanged) {
+      this.emit({
+        taskId: task.id,
+        kind: "task-renamed",
+        title: task.title,
+      });
+    }
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Updated task ${task.title}.`,
+    });
+    return `Updated task ${task.title} (${task.id}). It does not change this task.${ownerNote}`;
   }
 
   private async executeStartTask(context: ToolContext, input: StartTaskToolInput): Promise<string> {
@@ -3585,6 +3797,122 @@ ${message}`;
     });
   }
 
+  private squadFailureNotesPath(): string {
+    return path.join(this.projectService.getStateStore().stateRoot, "squad-failure-notes.json");
+  }
+
+  private async readAllPersistedSquadFailureNotes(): Promise<Record<string, string[]>> {
+    try {
+      const text = await readFile(this.squadFailureNotesPath(), "utf8");
+      const parsed: unknown = JSON.parse(text);
+      if (!isRecord(parsed)) return {};
+      const result: Record<string, string[]> = {};
+      for (const [key, val] of Object.entries(parsed)) {
+        if (Array.isArray(val) && val.every((item) => typeof item === "string")) {
+          result[key] = val;
+        }
+      }
+      return result;
+    } catch (error) {
+      const isEnoent = isRecord(error) && error.code === "ENOENT";
+      if (!isEnoent) {
+        console.warn("Failed to read squad failure notes:", error);
+      }
+      return {};
+    }
+  }
+
+  private async persistStashedSquadFailureNotes(taskId: string, notes: string[]): Promise<void> {
+    if (notes.length === 0) return;
+    try {
+      const all = await this.readAllPersistedSquadFailureNotes();
+      all[taskId] = [...(all[taskId] ?? []), ...notes];
+      const filePath = this.squadFailureNotesPath();
+      await mkdir(path.dirname(filePath), { recursive: true });
+      const tmpPath = `${filePath}.${randomBytes(4).toString("hex")}.tmp`;
+      await writeFile(tmpPath, JSON.stringify(all, null, 2), "utf8");
+      await rename(tmpPath, filePath);
+    } catch (error) {
+      console.warn("Failed to persist squad failure notes:", error);
+    }
+  }
+
+  private async popPersistedSquadFailureNotes(taskId: string): Promise<string[]> {
+    try {
+      const all = await this.readAllPersistedSquadFailureNotes();
+      const notes = all[taskId] ?? [];
+      if (notes.length > 0) {
+        delete all[taskId];
+        const filePath = this.squadFailureNotesPath();
+        const tmpPath = `${filePath}.${randomBytes(4).toString("hex")}.tmp`;
+        await writeFile(tmpPath, JSON.stringify(all, null, 2), "utf8");
+        await rename(tmpPath, filePath);
+      }
+      return notes;
+    } catch (error) {
+      console.warn("Failed to pop persisted squad failure notes:", error);
+      return [];
+    }
+  }
+
+  private async popStashedSquadFailureNotes(active: ActiveRun): Promise<string[]> {
+    const memoryNotes = (active.stashedSquadFailureNotes ?? []).splice(0);
+    const persistedNotes = await this.popPersistedSquadFailureNotes(active.taskId);
+    return [...persistedNotes, ...memoryNotes];
+  }
+
+  private async handleMemberAssignmentFailure(taskId: string, message: string): Promise<void> {
+    if (await this.taskIsTerminal(taskId)) return;
+    const failureNote = `Squad assignment failed: ${message}\n\nContinue as squad leader.`;
+    const followupId = `followup_${randomBytes(6).toString("hex")}`;
+    const leader = this.liveMain(taskId);
+    if (leader) {
+      await this.recordAndEmit(leader, {
+        taskId,
+        kind: "followup",
+        messageId: followupId,
+        message: failureNote,
+        attachments: [],
+        status: "sent",
+        source: "squad-assignment",
+      });
+      leader.stashedSquadFailureNotes = leader.stashedSquadFailureNotes ?? [];
+      leader.stashedSquadFailureNotes.push(failureNote);
+      if (leader.pendingSquadAssignmentIds.length) await this.startQueuedSquadAssignments(leader);
+      return;
+    }
+    const latest = (await this.workflowService.listTaskAgentRuns(taskId))
+      .filter((run) => run.lane !== "side" && run.lane !== "member")
+      .at(-1);
+    if (latest) {
+      const event: TaskRunEvent = {
+        taskId,
+        runId: latest.id,
+        agentId: latest.agent.agentId,
+        lane: "main",
+        kind: "followup",
+        messageId: followupId,
+        message: failureNote,
+        attachments: [],
+        status: "sent",
+        source: "squad-assignment",
+      };
+      const record = await this.eventStore.append({
+        runId: latest.id,
+        taskId,
+        kind: "followup",
+        payload: eventPayload(event),
+      });
+      this.emit({
+        ...event,
+        recordId: record.id,
+        sequence: record.sequence,
+        occurredAt: record.createdAt,
+      });
+    }
+    await this.persistStashedSquadFailureNotes(taskId, [failureNote]);
+  }
+
   private async resumeLeaderAfterAssignment(taskId: string, message: string): Promise<void> {
     if (await this.taskIsTerminal(taskId)) return;
     const leader = this.liveMain(taskId);
@@ -3683,6 +4011,10 @@ ${message}`;
   }
 
   private async drainPendingFollowups(active: ActiveRun): Promise<void> {
+    if (active.stashedSquadFailureNotes?.length) {
+      await this.persistStashedSquadFailureNotes(active.taskId, active.stashedSquadFailureNotes);
+      active.stashedSquadFailureNotes = [];
+    }
     const pending = active.pendingFollowups.splice(0);
     const textOnly: QueuedFollowup[] = [];
     for (const followup of pending) {
@@ -3898,4 +4230,8 @@ function mergeToolDetail(previous?: string | null, next?: string | null): string
   if (!next || previous === next || previous.includes(next)) return previous;
   if (next.includes(previous)) return next;
   return `${previous}\n\n${next}`.slice(-20_000);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

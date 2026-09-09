@@ -1845,6 +1845,22 @@ test("renames a task title and refuses empty names", async () => {
   await assert.rejects(() => service.setTaskTitle(task.id, "   "), /Task title is required/);
 });
 
+test("setTaskInitialMessage updates initialMessage for ready_to_run unstarted tasks and rejects after start", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Original title" });
+  const updated = await service.setTaskInitialMessage(task.id, "  New initial message  ");
+  assert.equal(updated.initialMessage, "New initial message");
+  assert.equal(updated.title, "Original title");
+  assert.equal((await service.getTask(task.id)).initialMessage, "New initial message");
+  await assert.rejects(() => service.setTaskInitialMessage(task.id, "   "), /Task initial message is required/);
+
+  // Rejects when not ready_to_run
+  await service.setTaskStatus(task.id, "running");
+  await assert.rejects(() => service.setTaskInitialMessage(task.id, "Changed"), /before the task has started/);
+});
+
 test("captures the original title as the first message when renaming a legacy task", async () => {
   const repo = makeRepo();
   const service = makeService();

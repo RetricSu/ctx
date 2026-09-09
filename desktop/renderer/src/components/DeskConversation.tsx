@@ -8,9 +8,12 @@ import {
   FollowupDelivered,
   friendlyErrorMessage,
   isAnalysisMessage,
+  isCompletedRuntimeSwitchStatus,
+  isVisibleRuntimeSwitchStatus,
   MarkdownMessage,
   PermissionPrompt,
   QuestionPrompt,
+  RuntimeSwitchNotice,
   ThreadMessage,
   ToolEvent,
 } from "./Conversation.js";
@@ -127,6 +130,12 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
       toolStackKey = "";
       toolStackRunId = null;
     };
+    // The runtime-switch handoff is a status notice, not a task-status chip: it
+    // spells out what the desk is doing during the blank hand-off window and, on
+    // a fresh switch, still carries the loading spinner until it completes.
+    const lastRuntimeSwitchNoticeId = [...items].reverse().find((item) => (
+      item.kind === "run" && item.event.kind === "status" && isVisibleRuntimeSwitchStatus(item.event.message)
+    ))?.id ?? null;
     for (const item of items) {
       if (item.kind === "local") {
         flushText();
@@ -144,6 +153,18 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
         continue;
       }
       const event = item.event;
+      if (event.kind === "status" && isVisibleRuntimeSwitchStatus(event.message)) {
+        flushText();
+        flushTools();
+        rendered.push(
+          <RuntimeSwitchNotice
+            key={item.id}
+            message={event.message}
+            loading={item.id === lastRuntimeSwitchNoticeId && !isCompletedRuntimeSwitchStatus(event.message)}
+          />,
+        );
+        continue;
+      }
       if (event.kind === "text") {
         const eventRunId = event.runId ?? null;
         if (textKey && textRunId !== eventRunId) flushText();

@@ -7,7 +7,6 @@ import {
   selectLatestTrayTask,
   selectTrayCandidates,
   trayTierForStatus,
-  TRAY_PREVIEW_MESSAGE_LIMIT,
 } from "./tray-preview.js";
 
 const NOW = "2026-09-07T10:00:00.000Z";
@@ -63,7 +62,7 @@ test("selectLatestTrayTask keeps the newest task in a tier", () => {
   assert.equal(selectLatestTrayTask([older, newer])?.id, "task_new");
 });
 
-test("extractTrayPreviewMessages keeps the latest user/assistant turns and drops protocol noise", () => {
+test("extractTrayPreviewMessages preserves user/assistant turns and tool calls", () => {
   const events: RunEventRecord[] = [
     record("followup-initial", "followup", { messageId: "m0", message: "Original prompt", status: "sent", source: "initial" }, 1),
     record("tool-1", "tool", { sessionId: "s", tool: "bash", status: "completed", title: "ls" }, 2),
@@ -76,14 +75,15 @@ test("extractTrayPreviewMessages keeps the latest user/assistant turns and drops
     record("text-2", "text", { sessionId: "s", text: "Here is the preview." }, 9),
   ];
   assert.deepEqual(extractTrayPreviewMessages(events), [
-    { id: "user-1b", role: "user", text: "Please fix the tray" },
+    { id: "tool-1", role: "assistant", text: "", tool: { name: "bash", status: "completed", title: "ls", detail: null } },
+    { id: "followup:m1", role: "user", text: "Please fix the tray" },
     { id: "text-1", role: "assistant", text: "Working on it." },
-    { id: "user-2", role: "user", text: "Show the card" },
+    { id: "followup:m3", role: "user", text: "Show   the card" },
     { id: "text-2", role: "assistant", text: "Here is the preview." },
   ]);
 });
 
-test("extractTrayPreviewMessages keeps only the last few turns", () => {
+test("extractTrayPreviewMessages keeps all stored turns", () => {
   const events = Array.from({ length: 10 }, (_, index) => record(
     `text-${index}`,
     "text",
@@ -91,8 +91,8 @@ test("extractTrayPreviewMessages keeps only the last few turns", () => {
     index,
   ));
   const messages = extractTrayPreviewMessages(events);
-  assert.equal(messages.length, TRAY_PREVIEW_MESSAGE_LIMIT);
-  assert.equal(messages[0]?.text, "Line 4");
+  assert.equal(messages.length, 10);
+  assert.equal(messages[0]?.text, "Line 0");
   assert.equal(messages.at(-1)?.text, "Line 9");
 });
 
@@ -318,3 +318,52 @@ function sources(input: {
     resolveOwnerAgent: async () => ({ name: "Generalist", icon: "bot", color: "#5b6ee1", avatar: null }),
   };
 }
+
+
+test("tray preserves long text and whitespace, and tool transitions keep their original order", () => {
+  const longText = "```python\n    x = 'a  b'\n```\n" + "完整文本。".repeat(1000);
+  const result = extractTrayPreviewMessages([
+    record("start", "tool", { sessionId: "s", callId: "call", tool: "bash", title: "pnpm test", status: "running", detail: "Input:\npnpm test" }, 1),
+    record("text", "text", { sessionId: "s", text: longText }, 2),
+    record("done", "tool", { sessionId: "s", callId: "call", tool: "bash", status: "completed", detail: "Output:\n" + "passed".repeat(5000) }, 3),
+    { ...record("other-run", "tool", { sessionId: "s", callId: "call", tool: "bash", status: "error", detail: "failed" }, 4), runId: "another-run" },
+  ].reverse());
+  assert.equal(result.length, 3);
+  assert.equal(result[0]?.id, "start");
+  assert.equal(result[0]?.tool?.status, "completed");
+  assert.ok(result[0]?.tool?.detail?.startsWith("Input:\npnpm test\n\nOutput:"));
+  assert.ok((result[0]?.tool?.detail?.length ?? 0) > 25000);
+  assert.equal(result[1]?.text, longText);
+  assert.equal(result[2]?.tool?.status, "error");
+});
+
+test("tray resolves each project once and retains the opening before a long history", async () => {
+  let projectReads = 0;
+  const source = sources({ tasks: Array.from({ length: 20 }, (_, i) => task({ id: `task-${i}`, status: "running", updatedAt: NOW, initialMessage: "Opening" })),
+    runs: [run({ id: "run-main", lane: "main" })],
+    events: { "run-main": Array.from({ length: 100 }, (_, i) => record(`event-${i}`, "text", { sessionId: "s", text: `Turn ${i}` }, i)) },
+  });
+  const resolved = { ...source, resolveProjectName: async () => { projectReads++; return "Repo"; } };
+  let preview = await inspectTrayPreview(resolved);
+  assert.equal(projectReads, 1);
+  assert.equal(preview.messages.length, 30);
+  assert.equal(preview.hasEarlierMessages, true);
+  while (preview.hasEarlierMessages) {
+    const beforeId = preview.messages[0]!.id;
+    preview = await inspectTrayPreview(resolved, preview.task!.id, { beforeId });
+  }
+  assert.equal(preview.messages.length, 101);
+  assert.equal(preview.messages[0]?.text, "Opening");
+  assert.equal(preview.messages.at(-1)?.text, "Turn 99");
+});
+
+test("tray read failures reject rather than replace visible history with an empty snapshot", async () => {
+  await assert.rejects(inspectTrayPreview({ ...sources({ tasks: [task({ id: "task", status: "running", updatedAt: NOW })], runs: [run({ id: "run", lane: "main" })] }), listRunEvents: async () => { throw new Error("disk unavailable"); } }), /disk unavailable/);
+});
+
+
+test("follow-up delivery preserves the message identity used as a history anchor", () => {
+  const queued = record("queued", "followup", { messageId: "m", message: "Follow up", status: "queued" }, 1);
+  const sent = record("sent", "followup", { messageId: "m", message: "Follow up", status: "sent" }, 2);
+  assert.equal(extractTrayPreviewMessages([queued])[0]?.id, extractTrayPreviewMessages([queued, sent])[0]?.id);
+});

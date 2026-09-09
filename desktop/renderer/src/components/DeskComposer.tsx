@@ -90,6 +90,7 @@ interface DeskComposerProps {
   runtimeInventory: RuntimeInventory | null;
   runtimeTarget: RuntimeTarget;
   runtimeInherited?: boolean;
+  runtimeHandoffNotice?: string | null;
   modelCatalog: RuntimeModelCatalog | null;
   /** Policy lock for the whole runtime picker (desk live / busy). Model-load state is separate. */
   runtimeDisabled?: boolean;
@@ -190,9 +191,20 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           ))}
         </div>
       ) : null}
-      <div className={`composer-card desk-composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}>
+      <div
+        className={`composer-card desk-composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}
+        onClick={(event) => {
+          const target = event.target as HTMLElement | null;
+          if (target && !target.closest("button, input, select, textarea, a, [role='button']")) {
+            textareaRef.current?.focus();
+          }
+        }}
+      >
         {dragDepth > 0 ? (
           <div className="composer-drop-hint" role="status">Drop files to attach</div>
+        ) : null}
+        {props.runtimeHandoffNotice ? (
+          <p className="composer-handoff-notice" role="status">{props.runtimeHandoffNotice}</p>
         ) : null}
         {hasAttachments ? (
           <div className="composer-attachments" aria-label="Attachments">
@@ -233,6 +245,11 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           ref={textareaRef}
           aria-label="Message to the Manager"
           disabled={props.disabled}
+          onFocus={() => {
+            if (!props.open) {
+              props.onToggleOpen(true);
+            }
+          }}
           onChange={(event) => {
             lastEmittedValueRef.current = event.target.value;
             syncTextareaHeight(event.currentTarget);
@@ -302,6 +319,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
               disabled={props.runtimeDisabled === true}
               modelState={props.runtimeModelState}
               summaryLabel={runtimeLabel}
+              switchHint={props.runtimeHandoffNotice ?? null}
               menuHeader={props.runtimeInherited ? (
                 <div className="runtime-inherited-header">
                   <div className="runtime-inherited-note">Using the Manager's workspace runtime default.</div>

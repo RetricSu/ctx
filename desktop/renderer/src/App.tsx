@@ -99,6 +99,8 @@ import {
   ReconnectNotice,
   TaskStartNotice,
   isReconnectStatus,
+  isVisibleRuntimeSwitchStatus,
+  isCompletedRuntimeSwitchStatus,
   RuntimeSwitchNotice,
   PermissionPrompt,
   QuestionPrompt,
@@ -154,9 +156,12 @@ import {
 import {
   DEFAULT_RUNTIME_TARGET,
   readProjectComposerPrefs,
+  readProjectDeskPrefs,
   writeProjectComposerPrefs,
+  writeProjectDeskPrefs,
   type ComposerPrefsStorage,
   type ProjectComposerPrefs,
+  type ProjectDeskPrefs,
 } from "./composer-intent-store.js";
 import { resolveComposerAvailability } from "./composer-availability.js";
 import {
@@ -263,6 +268,7 @@ export function App(): ReactElement {
     message: "Checking agent runtimes…",
   });
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [appCommit, setAppCommit] = useState<string | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
@@ -287,6 +293,8 @@ export function App(): ReactElement {
   const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [selectedRuntimeTarget, setSelectedRuntimeTarget] = useState<RuntimeTarget>(() => lastProjectComposerPrefs().runtimeTarget);
   const [newTaskRuntimeOverride, setNewTaskRuntimeOverride] = useState(() => lastProjectComposerPrefs().runtimeOverride);
+  const [deskRuntimeTarget, setDeskRuntimeTarget] = useState<RuntimeTarget>(() => lastProjectDeskPrefs().runtimeTarget);
+  const [deskRuntimeOverride, setDeskRuntimeOverride] = useState(() => lastProjectDeskPrefs().runtimeOverride);
   const [contextPanelOpen, setContextPanelOpen] = useState(false);
   const [worktreePanelOpen, setWorktreePanelOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -531,9 +539,11 @@ export function App(): ReactElement {
     : composerTask ? taskRosterOwner(composerTask) : draftOwner;
   const taskAgent = selectedTask ? agents.find((agent) => agent.id === selectedTask.ownerAgentId) ?? null : null;
   const currentAgent = floorOpen ? managerAgent : (taskAgent ?? selectedDraftAgent);
-  const inheritedRuntimeTarget = (floorOpen ? managerAgent : selectedDraftAgent)?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
-  const effectiveRuntimeTarget = taskRuntimeTarget(composerTask)
-    ?? (newTaskRuntimeOverride && composerOwner?.type !== "squad" ? selectedRuntimeTarget : inheritedRuntimeTarget);
+  const inheritedRuntimeTarget = selectedDraftAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
+  const effectiveRuntimeTarget = floorOpen
+    ? (deskRuntimeOverride ? deskRuntimeTarget : managerAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET)
+    : (taskRuntimeTarget(composerTask)
+      ?? (newTaskRuntimeOverride && composerOwner?.type !== "squad" ? selectedRuntimeTarget : inheritedRuntimeTarget));
   const conversationRuntimeId = composerTask?.conversation?.runtimeId;
   const runtimeHandoffNotice = conversationRuntimeId && conversationRuntimeId !== effectiveRuntimeTarget.runtimeId
     ? `${runtimeDisplayName(conversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
@@ -630,9 +640,15 @@ export function App(): ReactElement {
   // and composer always speak to this one session.
   const deskTargetSessionKey = deskSessionKey ?? deskRuns.at(-1)?.id ?? DESK_LOCAL_SESSION_KEY;
   const deskTargetRunId = deskTargetSessionKey === DESK_LOCAL_SESSION_KEY ? null : deskTargetSessionKey;
+  const deskConversationRuntimeId = deskTargetRunId
+    ? deskRuns.find((run) => run.id === deskTargetRunId)?.runtimeTarget.runtimeId
+    : undefined;
+  const deskRuntimeHandoffNotice = deskConversationRuntimeId && deskConversationRuntimeId !== effectiveRuntimeTarget.runtimeId
+    ? `${runtimeDisplayName(deskConversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
+    : null;
   // A live desk session — running or idle — still owns the conversation: the
-  // runtime cannot be switched and the desk content is kept until it is gone
-  // (stop, crash, release, or restart).
+  // desk content is kept until it is gone (stop, crash, release, or restart).
+  // Mid-turn work locks the runtime picker; an idle desk allows switching models.
   const deskLive = Boolean(deskId && hasLiveMainSession(liveSessions, deskId));
   const deskLiveRun = useMemo(() => {
     if (!deskId) return null;
@@ -720,13 +736,16 @@ export function App(): ReactElement {
     setSelectedTaskId((current) => current && nextTasks.some((task) => task.id === current) ? current : null);
   }, []);
 
-  const loadAppVersion = useCallback(async () => {
+  const loadAppInfo = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api) return;
     try {
-      setAppVersion(await api.getAppVersion());
+      const info = await api.getAppInfo();
+      setAppVersion(info.version);
+      setAppCommit(info.commit);
     } catch {
       setAppVersion(null);
+      setAppCommit(null);
     }
   }, []);
 
@@ -769,6 +788,11 @@ export function App(): ReactElement {
           : inspection.runtimes.map((candidate) => candidate.issue).filter(Boolean).join(" ") || "No compatible agent runtime was found.",
       });
       setSelectedRuntimeTarget((current) => {
+        if (inspection.runtimes.some((candidate) => candidate.id === current.runtimeId && candidate.compatible)) return current;
+        const fallback = compatible[0];
+        return fallback ? { runtimeId: fallback.id, profileId: null, model: null, reasoningEffort: null } : current;
+      });
+      setDeskRuntimeTarget((current) => {
         if (inspection.runtimes.some((candidate) => candidate.id === current.runtimeId && candidate.compatible)) return current;
         const fallback = compatible[0];
         return fallback ? { runtimeId: fallback.id, profileId: null, model: null, reasoningEffort: null } : current;
@@ -896,6 +920,7 @@ export function App(): ReactElement {
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
     setFloorOpen(false);
+    setDeskPanelOpen(false);
     setQuestionNotice((current) => current?.taskId === task.id ? null : current);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
@@ -1512,9 +1537,9 @@ export function App(): ReactElement {
       const run = await api.sendManagerDesk({
         repoId: activeRepoId,
         message: text,
+        runtimeTarget: effectiveRuntimeTarget,
         ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
         ...(attachments.length ? { attachments } : {}),
-        ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
       });
       setDeskRuns((current) => upsertAgentRun(current, run));
       // The real event stream owns the message from here: drop the optimistic
@@ -1535,7 +1560,7 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, "desk-send");
     }
-  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskTargetRunId, endTaskAction, newTaskRuntimeOverride, selectedRuntimeTarget]);
+  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
 
   const newDeskConversation = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1611,19 +1636,30 @@ export function App(): ReactElement {
         return;
       }
       case "runtime": {
-        if (draftOwner?.type === "squad") return;
         const target = patch.runtimeTarget;
+        if (floorOpen) {
+          setDeskRuntimeTarget(target);
+          setDeskRuntimeOverride(true);
+          persistProjectDeskPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
+          return;
+        }
+        if (draftOwner?.type === "squad") return;
         setSelectedRuntimeTarget(target);
         setNewTaskRuntimeOverride(true);
-        if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
+        persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
         return;
       }
       case "runtime-inherit":
+        if (floorOpen) {
+          setDeskRuntimeOverride(false);
+          persistProjectDeskPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: deskRuntimeTarget });
+          return;
+        }
         setNewTaskRuntimeOverride(false);
-        if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+        persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
         return;
     }
-  }, [activeRepoId, draftOwner, floorOpen, newTaskRuntimeOverride, selectedRuntimeTarget, squads]);
+  }, [activeRepoId, deskRuntimeTarget, draftOwner, floorOpen, newTaskRuntimeOverride, selectedRuntimeTarget, squads]);
 
   const applyComposerTaskPatch = useCallback(async (task: TaskRecord, patch: ComposerPatch) => {
     const api = window.ctxDesktop;
@@ -2221,8 +2257,8 @@ export function App(): ReactElement {
   }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
   useEffect(() => {
-    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppVersion(), loadAppSettings()]);
-  }, [inspectRuntime, loadAppVersion, loadAppSettings, refreshWorkspace]);
+    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo(), loadAppSettings()]);
+  }, [inspectRuntime, loadAppInfo, loadAppSettings, refreshWorkspace]);
 
   useEffect(() => () => {
     disposeComposerDrafts(composerDraftsRef.current, releasePreviewUrl);
@@ -2288,12 +2324,19 @@ export function App(): ReactElement {
   }, [activeRepoId, refreshProjectById]);
 
   useEffect(() => {
-    if (!activeRepoId || (selectedTaskId && !floorOpen)) return;
+    if (!activeRepoId || selectedTaskId) return;
     const prefs = loadProjectComposerPrefs(activeRepoId);
     setSelectedAccessMode(prefs.accessMode);
     setNewTaskRuntimeOverride(prefs.runtimeOverride);
     setSelectedRuntimeTarget(prefs.runtimeTarget);
-  }, [activeRepoId, floorOpen, selectedTaskId]);
+  }, [activeRepoId, selectedTaskId]);
+
+  useEffect(() => {
+    if (!activeRepoId) return;
+    const prefs = loadProjectDeskPrefs(activeRepoId);
+    setDeskRuntimeOverride(prefs.runtimeOverride);
+    setDeskRuntimeTarget(prefs.runtimeTarget);
+  }, [activeRepoId]);
 
   useEffect(() => {
     if (!activeRepoId) {
@@ -2812,8 +2855,8 @@ export function App(): ReactElement {
   // disabled booleans computed inline at each call site.
   const composerAvailability = resolveComposerAvailability({
     taskStatus: composerTask?.status ?? null,
-    selectedTaskBusy,
-    deskLive: floorOpen && deskLive,
+    selectedTaskBusy: floorOpen ? false : selectedTaskBusy,
+    deskLive: floorOpen && deskWorking,
     modelState: modelCatalogState,
     memoryLocked: memoryStage !== "idle",
     composerLocked: composerDisabled,
@@ -2837,6 +2880,7 @@ export function App(): ReactElement {
         selectedTaskId={selectedTaskId}
         runtime={runtime}
         appVersion={appVersion}
+        appCommit={appCommit}
         appSettings={appSettings}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
@@ -3048,6 +3092,9 @@ export function App(): ReactElement {
                 selectedTaskId={selectedTaskId}
                 nowMs={floorNowMs}
                 onSelectTask={selectTask}
+                onFloorClick={() => {
+                  if (deskPanelOpen) setDeskPanelOpen(false);
+                }}
               />
           </div>
         ) : (
@@ -3268,7 +3315,8 @@ export function App(): ReactElement {
               onStop={() => void stopDesk()}
               runtimeInventory={runtime.inspection}
               runtimeTarget={effectiveRuntimeTarget}
-              runtimeInherited={!newTaskRuntimeOverride}
+              runtimeInherited={!deskRuntimeOverride}
+              runtimeHandoffNotice={deskRuntimeHandoffNotice}
               modelCatalog={modelCatalog}
               runtimeDisabled={composerAvailability.runtimeLocked}
               runtimeModelState={modelCatalogState}
@@ -4229,14 +4277,6 @@ function runtimeDisplayName(runtimeId: string | undefined): string {
   return "OpenCode";
 }
 
-function isVisibleRuntimeSwitchStatus(message: string): boolean {
-  return /switching runtimes|runtime changed|handoff brief|Switched from /i.test(message);
-}
-
-function isCompletedRuntimeSwitchStatus(message: string): boolean {
-  return /Switched from |runtime changed/i.test(message);
-}
-
 function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
   const brief = handoff?.summaryDocument?.trim() || null;
   if (!brief || !handoff?.successCriteria.includes("Continue this task after switching Agent runtimes.")) return null;
@@ -4257,6 +4297,18 @@ function lastProjectComposerPrefs(): ProjectComposerPrefs {
 
 function persistProjectComposerPrefs(repoId: string | null | undefined, patch: Partial<ProjectComposerPrefs>): void {
   writeProjectComposerPrefs(composerPrefsStorage(), repoId, patch);
+}
+
+function loadProjectDeskPrefs(repoId: string | null | undefined): ProjectDeskPrefs {
+  return readProjectDeskPrefs(composerPrefsStorage(), repoId);
+}
+
+function lastProjectDeskPrefs(): ProjectDeskPrefs {
+  return readProjectDeskPrefs(composerPrefsStorage(), window.localStorage.getItem(LAST_PROJECT_KEY));
+}
+
+function persistProjectDeskPrefs(repoId: string | null | undefined, patch: Partial<ProjectDeskPrefs>): void {
+  writeProjectDeskPrefs(composerPrefsStorage(), repoId, patch);
 }
 
 function clipboardImageName(file: File, index: number): string {

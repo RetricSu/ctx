@@ -20,6 +20,7 @@ import {
   formatAgentList,
   formatCandidateList,
   formatContextList,
+  formatInspectAgent,
   formatInspectFloor,
   formatInspectTask,
   formatSquadList,
@@ -27,6 +28,8 @@ import {
   formatUsageSnapshot,
   ignoreCandidateTool,
   IGNORE_CANDIDATE_NAME,
+  inspectAgentTool,
+  INSPECT_AGENT_NAME,
   inspectFloorTool,
   INSPECT_FLOOR_NAME,
   inspectTaskTool,
@@ -52,6 +55,7 @@ import {
   parseCreateTaskInput,
   parseDeleteClaimInput,
   parseIgnoreCandidateInput,
+  parseInspectAgentInput,
   parseInspectTaskInput,
   parseInspectUsageInput,
   parseListAgentsInput,
@@ -91,12 +95,15 @@ import {
   UPDATE_AGENT_NAME,
   updateTaskOwnerTool,
   UPDATE_TASK_OWNER_NAME,
+  updateTaskTool,
+  UPDATE_TASK_NAME,
+  parseUpdateTaskInput,
   useCandidateForTaskTool,
   USE_CANDIDATE_FOR_TASK_NAME,
   verifyClaimTool,
   VERIFY_CLAIM_NAME,
 } from "./agent-tool-commands.js";
-import type { UsageProviderSnapshot, UsageSnapshot } from "../shared/ipc.js";
+import { canChangeTaskAccessMode, type UsageProviderSnapshot, type UsageSnapshot } from "../shared/ipc.js";
 
 const context: ToolContext = {
   taskId: "task_test",
@@ -220,12 +227,26 @@ test("selectTools hides steer_squad_member from side chats and members", () => {
   assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
-test("no agent tool writes the current task accessMode", () => {
+test("selectTools hides update_task from side chats and members", () => {
+  const tool = updateTaskTool(async (input) => input.taskId);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), UPDATE_TASK_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("caller accessMode unchanged; other ready_to_run todos can change", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop/main/agent-tool-commands.ts"), "utf8");
   const runSource = readFileSync(path.join(process.cwd(), "desktop/main/run-service.ts"), "utf8");
   assert.doesNotMatch(source, /setTaskAccessMode/);
   assert.doesNotMatch(source, /updateTaskAccessMode/);
-  assert.doesNotMatch(runSource, /setTaskAccessMode/);
+  assert.doesNotMatch(runSource, /setTaskAccessMode\(\s*active\.taskId/);
+  assert.match(runSource, /canChangeTaskAccessMode/);
+  assert.match(runSource, /setTaskAccessMode/);
+  assert.equal(canChangeTaskAccessMode("running"), false);
+  assert.equal(canChangeTaskAccessMode("ready_to_run"), true);
 });
 
 test("selectTools hides list tools from side chats and members", () => {
@@ -263,6 +284,16 @@ test("selectTools hides inspect_floor and inspect_task from side chats and membe
   assert.deepEqual(tools[1]?.policy.lanes, ["main"]);
 });
 
+test("selectTools hides inspect_agent from side chats and members", () => {
+  const tool = inspectAgentTool(async (input) => input.agentId);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), INSPECT_AGENT_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
 test("parseReadCheckLogInput defaults and rejects unsafe windows", () => {
   assert.deepEqual(parseReadCheckLogInput({}), { startLine: 1, lineCount: CHECK_LOG_READ_DEFAULT_LINES });
   assert.deepEqual(parseReadCheckLogInput({ startLine: 40, lineCount: 20 }), { startLine: 40, lineCount: 20 });
@@ -297,6 +328,12 @@ test("run-service registers inspect_floor and inspect_task on main-lane sessions
   assert.match(source, /executeInspectTask/);
   assert.match(source, /hasLiveMainSession/);
   assert.doesNotMatch(source, /countFloorTasks/);
+});
+
+test("run-service registers inspect_agent on main-lane sessions", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /inspectAgentTool/);
+  assert.match(source, /executeInspectAgent/);
 });
 
 test("parseShowImageInput requires a path and normalizes the caption", () => {
@@ -764,6 +801,80 @@ test("parseUpdateTaskOwnerInput requires taskId and ownerId, aligns ownerType wi
   assert.throws(() => parseUpdateTaskOwnerInput({ taskId: "task_1", ownerId: "agent_1", ownerType: "unknown" }), /ownerType must be agent, squad/);
 });
 
+test("parseUpdateTaskInput requires taskId and at least one field to change", () => {
+  assert.throws(() => parseUpdateTaskInput({}), /taskId required/);
+  assert.throws(() => parseUpdateTaskInput(null), /taskId required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "   " }), /taskId required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: 12 }), /taskId required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1" }), /at least one field to change/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", title: "" }), /title required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", message: "   " }), /message required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", accessMode: "super" }), /accessMode must be ask, auto, full/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", ownerType: "squad" }), /ownerId required/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", inheritRuntime: "yes" }), /inheritRuntime must be a boolean/);
+  assert.throws(() => parseUpdateTaskInput({
+    taskId: "task_1",
+    inheritRuntime: true,
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /Cannot set runtime fields when inheritRuntime is true/);
+  assert.throws(() => parseUpdateTaskInput({
+    taskId: "task_1",
+    ownerType: "squad",
+    ownerId: "squad_1",
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /Squad owners cannot override runtime/);
+  assert.throws(() => parseUpdateTaskInput({
+    taskId: "task_1",
+    ownerType: "squad",
+    ownerId: "squad_1",
+    inheritRuntime: true,
+  }), /Squad owners cannot override runtime/);
+
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "  task_1  ", title: "  Clean title  " }), {
+    taskId: "task_1",
+    title: "Clean title",
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", message: "Initial prompt" }), {
+    taskId: "task_1",
+    message: "Initial prompt",
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", ownerId: "agent_dev" }), {
+    taskId: "task_1",
+    owner: { type: "agent", id: "agent_dev" },
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", ownerType: "squad", ownerId: "squad_dev" }), {
+    taskId: "task_1",
+    owner: { type: "squad", id: "squad_dev" },
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", accessMode: "full" }), {
+    taskId: "task_1",
+    accessMode: "full",
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", inheritRuntime: true }), {
+    taskId: "task_1",
+    inheritRuntime: true,
+  });
+  assert.deepEqual(parseUpdateTaskInput({
+    taskId: "task_1",
+    runtimeId: "omp",
+    providerId: "anthropic",
+    modelId: "claude-sonnet-4",
+  }), {
+    taskId: "task_1",
+    runtimeTarget: {
+      runtimeId: "omp",
+      profileId: null,
+      model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+      reasoningEffort: null,
+    },
+  });
+  assert.equal(updateTaskTool(async (input) => input.taskId).inputSchema.required.sort().join(), "taskId");
+});
+
 test("parseListAgentsInput defaults to a short active list", () => {
   assert.deepEqual(parseListAgentsInput({}), {
     query: null,
@@ -1126,6 +1237,68 @@ test("parseInspectTaskInput requires a taskId", () => {
   assert.throws(() => parseInspectTaskInput(null), /taskId required/);
   assert.throws(() => parseInspectTaskInput({ taskId: "   " }), /taskId required/);
   assert.throws(() => parseInspectTaskInput({ taskId: 12 }), /taskId required/);
+});
+
+test("parseInspectAgentInput requires an agentId and trims", () => {
+  assert.deepEqual(parseInspectAgentInput({ agentId: "agent_generalist" }), { agentId: "agent_generalist" });
+  assert.deepEqual(parseInspectAgentInput({ agentId: "  agent_builder  " }), { agentId: "agent_builder" });
+  assert.throws(() => parseInspectAgentInput({}), /agentId required/);
+  assert.throws(() => parseInspectAgentInput(null), /agentId required/);
+  assert.throws(() => parseInspectAgentInput(undefined), /agentId required/);
+  assert.throws(() => parseInspectAgentInput({ agentId: "" }), /agentId required/);
+  assert.throws(() => parseInspectAgentInput({ agentId: "   " }), /agentId required/);
+  assert.throws(() => parseInspectAgentInput({ agentId: 123 }), /agentId required/);
+});
+
+test("formatInspectAgent includes full untruncated instructions, output contract, and expanded runtime", () => {
+  const longInstructions = "A".repeat(1500) + "\nLine two with special instructions.\n" + "B".repeat(1500);
+  const longContract = "C".repeat(800) + "\nOutput contract details.\n" + "D".repeat(800);
+  const agent = {
+    id: "agent_custom",
+    name: "Custom Specialist",
+    description: "Specialized in deep inspection and verification tasks.",
+    instructions: longInstructions,
+    outputContract: longContract,
+    icon: "sparkles",
+    color: "#5b6ee1",
+    status: "active" as const,
+    workspaceMode: "read_write" as const,
+    accessCeiling: "full" as const,
+    runtimeDefaults: {
+      runtimeId: "opencode" as const,
+      profileId: "custom-profile",
+      model: { providerId: "anthropic", modelId: "claude-3-7-sonnet" },
+      reasoningEffort: "high",
+    },
+    createdAt: "2026-09-01T00:00:00.000Z",
+    updatedAt: "2026-09-01T00:00:00.000Z",
+  };
+
+  const text = formatInspectAgent({
+    agent,
+    defaultOwner: { type: "agent", id: "agent_custom" },
+    currentAgentId: "agent_custom",
+  });
+
+  assert.match(text, /^agent_custom  Custom Specialist  active  rw\/full  default  current\n/);
+  assert.match(text, /Description: Specialized in deep inspection and verification tasks\./);
+  assert.match(text, /Runtime defaults:\n  runtimeId: opencode\n  profileId: custom-profile\n  providerId: anthropic\n  modelId: claude-3-7-sonnet\n  reasoningEffort: high/);
+  assert.doesNotMatch(text, /rt=/);
+  assert.ok(text.includes(longInstructions));
+  assert.ok(text.includes(longContract));
+
+  const inherited = formatInspectAgent({
+    agent: { ...agent, runtimeDefaults: null },
+    defaultOwner: null,
+    currentAgentId: null,
+  });
+  assert.match(inherited, /^agent_custom  Custom Specialist  active  rw\/full\n/);
+  assert.match(inherited, /Runtime defaults: inherit\n  runtimeId: inherit\n  profileId: -\n  providerId: -\n  modelId: -\n  reasoningEffort: -/);
+
+  const archived = formatInspectAgent({
+    agent: { ...agent, status: "archived" as const, workspaceMode: "read_only" as const, accessCeiling: "ask" as const, runtimeDefaults: null },
+  });
+  assert.match(archived, /^agent_custom  Custom Specialist  archived  ro\/ask\n/);
 });
 
 test("parseRenameTaskInput requires a string title", () => {
@@ -1491,6 +1664,18 @@ test("run-service registers update_task_owner for desk callers too, rejecting on
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
   assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
   assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /updateTaskOwnerTool/);
+});
+
+test("run-service registers update_task for desk callers too, rejecting only desk targets", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /updateTaskTool\(/);
+  assert.match(source, /executeUpdateTask/);
+  assert.match(source, /canChangeTaskOwner\(task\.status\)/);
+  assert.match(source, /canChangeTaskAccessMode\(task\.status\)/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /updateTaskTool/);
 });
 
 test("run-service registers abort_tool_call for desk callers too", () => {
