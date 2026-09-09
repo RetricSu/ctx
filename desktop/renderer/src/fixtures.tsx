@@ -1187,6 +1187,7 @@ function AgentDockFixture(props: {
   openUsage?: boolean;
   usageLoading?: boolean;
   openSettings?: boolean;
+  deleteWorktreeOnAccept?: boolean;
   tasks?: TaskRecord[];
   openDock?: boolean;
 }): ReactElement {
@@ -1215,6 +1216,7 @@ function AgentDockFixture(props: {
           ? { status: "blocked", inspection: makeRuntimeInventory(false) }
           : { status: "ready", inspection: makeRuntimeInventory(true) }}
         appVersion="0.1.0"
+        appSettings={{ deleteWorktreeOnAccept: props.deleteWorktreeOnAccept === true }}
         agents={props.agents ?? teamAgents}
         defaultAgentId={props.defaultAgentId === undefined ? generalist.id : props.defaultAgentId}
         collapsed={false}
@@ -1223,6 +1225,7 @@ function AgentDockFixture(props: {
         onRevealProject={noop}
         onRemoveProject={noop}
         onUpdateAcceptCheck={noop}
+        onUpdateAppSettings={noop}
         onNewPrimaryTask={noop}
         onSelectTask={noop}
         onOpenCommands={noop}
@@ -1305,6 +1308,7 @@ function RemindersFixture(props: {
           ? { status: "blocked", inspection: makeRuntimeInventory(false) }
           : { status: "ready", inspection: makeRuntimeInventory(true) }}
         appVersion="0.1.0"
+        appSettings={{ deleteWorktreeOnAccept: false }}
         agents={teamAgents}
         defaultAgentId={generalist.id}
         collapsed={false}
@@ -1313,6 +1317,7 @@ function RemindersFixture(props: {
         onRevealProject={noop}
         onRemoveProject={noop}
         onUpdateAcceptCheck={noop}
+        onUpdateAppSettings={noop}
         onNewPrimaryTask={noop}
         onSelectTask={noop}
         onOpenCommands={noop}
@@ -1766,6 +1771,7 @@ const catalog: FixtureSection[] = [
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
       { id: "settings", title: "Settings · About", note: "app version only", frame: "sidebar", render: () => <AgentDockFixture openSettings /> },
+      { id: "settings-worktree-on", title: "Settings · delete on accept", note: "worktree policy on", frame: "sidebar", render: () => <AgentDockFixture openSettings deleteWorktreeOnAccept /> },
       { id: "usage-connect", title: "Usage · sign in", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={{ fetchedAt: usageSnapshot.fetchedAt, providers: [makeUsageProvider({ id: "grok", label: "Grok", status: "auth-expired", message: "Sign in again." }), makeUsageProvider({ id: "kimi", label: "Kimi", status: "no-credentials" })] }} /> },
       { id: "usage-empty", title: "Usage · empty", frame: "sidebar", render: () => <AgentDockFixture openUsage /> },
       { id: "usage-loading", title: "Usage · loading", frame: "sidebar", render: () => <AgentDockFixture openUsage usageLoading /> },

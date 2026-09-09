@@ -1024,6 +1024,51 @@ test("TaskRunService shutdown parks idle delivery sessions instead of interrupti
   assert.equal((await projectService.getTask(task.id)).status, "accepted");
 });
 
+test("acceptDelivery removes an accepted worktree when the app setting is enabled", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Delete on accept", checkCommand: "" });
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  await projectService.updateAppSettings({ deleteWorktreeOnAccept: true });
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  const receipt = await runService.acceptDelivery(task.id);
+  assert.equal(receipt.finalDecision, "accepted");
+  assert.equal((await projectService.getTask(task.id)).status, "accepted");
+  assert.equal(fs.existsSync(task.worktreePath), false);
+
+  await runService.shutdown();
+});
+
+test("acceptDelivery keeps the worktree by default (retain)", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Retain on accept", checkCommand: "" });
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  await runService.acceptDelivery(task.id);
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  await runService.shutdown();
+});
+
+
 test("TaskRunService shutdown lets a parked delivery session resume on follow-up", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

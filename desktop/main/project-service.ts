@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,6 +50,7 @@ import {
   type TaskPlacement,
   type TaskRecord,
   type TaskStatus,
+  type AppSettings,
   applyTaskStatus,
   canChangeTaskAccessMode,
   canChangeTaskOwner,
@@ -71,6 +72,7 @@ import {
 } from "./candidates.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { DesktopStateStore, reviewCheckLogPath, type DesktopStateV4, type ProjectRecord } from "./desktop-state-store.js";
+import { AppSettingsStore } from "./app-settings-store.js";
 import { CHECK_RESULT_STREAM_CHARS, formatCheckLogRead, splitLogLines, truncateTailWithNotice } from "../shared/check-log.js";
 import { assertSquadRunnable, snapshotSquad } from "./agent-service.js";
 import { isRosterOwner, type RosterOwner, type SquadSnapshot } from "../shared/ipc.js";
@@ -105,6 +107,7 @@ interface MemoryInterviewSession {
 export interface ProjectServiceOptions {
   stateRoot: string;
   store?: DesktopStateStore;
+  appSettingsStore?: AppSettingsStore;
   now?: () => Date;
   idGenerator?: () => string;
   candidateGenerator?: CandidateGeneratorPort;
@@ -129,6 +132,7 @@ export interface CapturedDeliverySnapshot {
 export class ProjectService {
   private readonly stateRoot: string;
   private readonly store: DesktopStateStore;
+  private readonly appSettingsStore: AppSettingsStore;
   private readonly now: () => Date;
   private readonly idGenerator: () => string;
   private readonly candidateGenerator: CandidateGeneratorPort | null;
@@ -146,10 +150,42 @@ export class ProjectService {
     this.stateRoot = options.stateRoot;
     this.now = options.now ?? (() => new Date());
     this.store = options.store ?? new DesktopStateStore({ stateRoot: options.stateRoot, now: this.now });
+    this.appSettingsStore = options.appSettingsStore ?? new AppSettingsStore({ stateRoot: options.stateRoot });
     this.idGenerator = options.idGenerator ?? (() => randomBytes(5).toString("hex"));
     this.candidateGenerator = options.candidateGenerator ?? null;
     this.checkTimeoutMs = options.checkTimeoutMs ?? 120_000;
     this.checkEnvironment = options.checkEnvironment;
+  }
+
+  async getAppSettings(): Promise<AppSettings> {
+    return this.appSettingsStore.read();
+  }
+
+  async updateAppSettings(settings: AppSettings): Promise<AppSettings> {
+    return this.appSettingsStore.update(settings);
+  }
+
+  /**
+   * Removes an accepted task's isolated worktree. A no-op when the task uses the
+   * primary checkout (which can never be removed) or when called on a task that
+   * is not yet accepted. Callers should invoke this only after the run is
+   * released so the acceptance evidence can still be read from the worktree.
+   */
+  async removeAcceptedTaskWorktree(taskId: string): Promise<void> {
+    const task = await this.requireTask(taskId);
+    if (task.status !== "accepted") throw new Error("Only accepted tasks can have their worktree removed.");
+    const snapshot = await this.listProjectWorktrees(task.repoId);
+    const requested = await realpath(task.worktreePath).catch(() => path.resolve(task.worktreePath));
+    const target = snapshot.worktrees.find((worktree) => worktree.path === requested
+      || path.resolve(worktree.path) === path.resolve(task.worktreePath));
+    if (!target) return; // Already gone.
+    if (target.kind === "primary" || task.placement === "primary") return; // The primary checkout can never be removed.
+    await removeInspectedWorktree({
+      repoRoot: snapshot.repoRoot,
+      snapshot,
+      worktreePath: task.worktreePath,
+      force: true,
+    });
   }
 
   async selectRepository(inputPath: string): Promise<ProjectPreflight> {

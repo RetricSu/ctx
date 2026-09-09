@@ -62,6 +62,8 @@ export interface ImageAttachmentMetadata {
 
 export const DESKTOP_IPC = {
   getAppVersion: "ctx-desktop:app:version",
+  getAppSettings: "ctx-desktop:app:get-settings",
+  updateAppSettings: "ctx-desktop:app:update-settings",
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectUsage: "ctx-desktop:usage:inspect",
@@ -366,8 +368,24 @@ export interface SpeechSynthesis {
   model: string;
 }
 
+/** Global app-level preferences that apply to every project. */
+export interface AppSettings {
+  /**
+   * When true, accepting a delivery removes the task's isolated worktree right
+   * after the run is released. Default false (the worktree is retained and stays
+   * visible in Worktrees). Never removes the primary checkout.
+   */
+  deleteWorktreeOnAccept: boolean;
+}
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  deleteWorktreeOnAccept: false,
+};
+
 export interface DesktopApi {
   getAppVersion(): Promise<string>;
+  getAppSettings(): Promise<AppSettings>;
+  updateAppSettings(settings: AppSettings): Promise<AppSettings>;
   inspectRuntimes(): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;

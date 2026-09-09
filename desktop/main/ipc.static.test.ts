@@ -74,6 +74,17 @@ test("the renderer receives the running Electron app version through read-only I
   assert.match(preloadSource, /getAppVersion: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.getAppVersion\)/);
 });
 
+test("global app settings are read and written through the project service", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.getAppSettings/);
+  assert.match(ipcSource, /return projectService\.getAppSettings\(\);/);
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.updateAppSettings/);
+  assert.match(ipcSource, /projectService\.updateAppSettings\(assertAppSettingsInput\(input\)\)/);
+  assert.match(ipcSource, /function assertAppSettingsInput/);
+  assert.match(ipcSource, /deleteWorktreeOnAccept must be a boolean/);
+  assert.match(preloadSource, /getAppSettings: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.getAppSettings\)/);
+  assert.match(preloadSource, /updateAppSettings: \(settings: AppSettings\) => ipcRenderer\.invoke\(DESKTOP_IPC\.updateAppSettings, settings\)/);
+});
+
 test("context writes validate claim shape and keep project service as the mutation boundary", () => {
   assert.match(ipcSource, /const parsed = assertSaveProjectClaimInput\(input\);/);
   assert.match(ipcSource, /return projectService\.saveProjectClaim\(/);

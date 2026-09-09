@@ -59,6 +59,7 @@ import {
   type ResizeProjectTerminalInput,
   type StartProjectTerminalInput,
   type WriteProjectTerminalInput,
+  type AppSettings,
 } from "../shared/ipc.js";
 import { parseWorkspaceRelativePath } from "./workspace-view.js";
 import { inspectTrayPreview } from "./tray-preview.js";
@@ -107,6 +108,16 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.getAppVersion, (event) => {
     assertTrustedSender(event);
     return app.getVersion();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.getAppSettings, async (event) => {
+    assertTrustedSender(event);
+    return projectService.getAppSettings();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateAppSettings, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return projectService.updateAppSettings(assertAppSettingsInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event) => {
@@ -869,6 +880,17 @@ function assertAcceptDeliveryOptions(value: unknown): { skipCheck?: boolean } {
     throw new Error("acceptDelivery skipCheck must be a boolean.");
   }
   return { ...(options.skipCheck === true ? { skipCheck: true } : {}) };
+}
+
+function assertAppSettingsInput(value: unknown): AppSettings {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("App settings must be an object.");
+  }
+  const settings = value as { deleteWorktreeOnAccept?: unknown };
+  if (settings.deleteWorktreeOnAccept !== undefined && typeof settings.deleteWorktreeOnAccept !== "boolean") {
+    throw new Error("deleteWorktreeOnAccept must be a boolean.");
+  }
+  return { deleteWorktreeOnAccept: settings.deleteWorktreeOnAccept === true };
 }
 
 function assertPossiblyEmptyString(value: unknown, name: string): asserts value is string {
