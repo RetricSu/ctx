@@ -1611,6 +1611,7 @@ function DesignLanguageTokens(): ReactElement {
       <h3>Semantic</h3>
       <div className="token-grid">
         <TokenSwatch token="--accent" note="live / side" />
+        <TokenSwatch token="--todo" note="queued task" />
         <TokenSwatch token="--success" note="ready" />
         <TokenSwatch token="--warning" note="needs you" />
         <TokenSwatch token="--danger" note="stop / error" />
@@ -1664,6 +1665,7 @@ function DesignLanguageParts(): ReactElement {
       <div className="parts-row">
         <span className="status-dot is-ready" />
         <span className="status-dot is-live" />
+        <span className="status-dot is-todo" />
         <span className="status-dot is-attention" />
         <span className="status-dot is-danger" />
         <span className="status-dot is-idle" />

@@ -35,7 +35,7 @@
 | 表面 | `--surface-main/sidebar/subtle/hover/selected/raised/inverse` | 新灰底、玻璃拟态 |
 | 文字 | `--text-primary/secondary/muted/faint/inverse/icon` | 再加一个接近的 `#4a4b4d` |
 | 边框 | `--border-subtle` 分割，`--border-strong` 控件 | `#eee` / `#dedede` / `#d9d9d9` |
-| 语义 | `--accent*` 进行中，`--success*`，`--warning*`，`--danger*`，`--access-full` | 把 accent 当 primary |
+| 语义 | `--accent*` 进行中，`--todo` 待办，`--success*`，`--warning*`，`--danger*`，`--access-full` | 把 accent 当 primary |
 | 圆角 | `xs 5 / sm 8 / row 10 / md 12 / panel 14 / lg 18 / xl 22 / pill` | 13、15、16、19 一次性值 |
 | 阴影 | `--shadow-composer` 输入卡，`--shadow-popover` 浮层，`--shadow-sidebar` 侧栏 | 再写一套 18px 50px |
 | 字号 | `2xs 10 / xs 11 / sm 12 / md 13 / base 14 / lg 15 / xl 16 / display 21` | 9px 以下的 chrome |
@@ -56,7 +56,7 @@
 | 图标钮 | `.icon-button`（`.compact` = 26px） | 工具条、侧栏 |
 | 字段 | `.field` + `.field-input` | 输入、textarea、select |
 | 菜单 | `.menu-panel` `.menu-item` `.menu-separator` | 弹出层。项目菜单、composer 菜单应对齐这个外形 |
-| 状态点 | `.status-dot` + `is-ready/live/attention/danger/idle` | 运行时、任务、提醒 |
+| 状态点 | `.status-dot` + `is-ready/live/todo/attention/danger/idle` | 运行时、任务、提醒 |
 | 芯片 | `.chip` + `is-live` | 侧线、过滤、轻标签 |
 
 Composer 是唯一「升起的大圆角输入卡」（`--radius-xl` + `--shadow-composer`）。侧栏行、列表、表单不要复制这张卡。

@@ -223,6 +223,7 @@ function persistSeenNotificationIds(ids: string[]): void {
 function trayStatusDot(status: TaskStatus): string {
   if (status === "running" || status === "checking") return "is-live";
   if (status === "needs_attention" || status === "needs_permission" || status === "needs_input") return "is-attention";
+  if (status === "ready_to_run") return "is-todo";
   if (status === "accepted") return "is-success";
   if (status === "abandoned") return "is-idle";
   return "is-ready";
