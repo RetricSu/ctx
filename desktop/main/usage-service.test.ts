@@ -1025,3 +1025,49 @@ test("returns no-credentials for Gemini when credentials are missing", async () 
   const gemini = snapshot.providers.find((p) => p.id === "gemini");
   assert.equal(gemini?.status, "no-credentials");
 });
+
+test("does not silently fall back to ~/.gemini/oauth_creds.json when configured token expires", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-no-switch-"));
+  const geminiDir = path.join(homeDir, ".gemini");
+  await mkdir(geminiDir, { recursive: true });
+  await writeFile(path.join(geminiDir, "oauth_creds.json"), JSON.stringify({
+    access_token: "account-b-token",
+    refresh_token: "account-b-refresh-token",
+    expiry_date: Date.now() + 3600 * 1000,
+  }));
+
+  const requestedTokens: string[] = [];
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (_url, init) => {
+      const headers = new Headers(init?.headers);
+      const auth = headers.get("authorization");
+      if (auth) requestedTokens.push(auth);
+      return new Response(JSON.stringify({ error: { code: 401, message: "UNAUTHENTICATED" } }), { status: 401 });
+    },
+  });
+  await service.setConfiguredSecret("gemini", "expired-account-a-token");
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(gemini?.status, "auth-expired");
+  assert.deepEqual(requestedTokens, ["Bearer expired-account-a-token"]);
+});
+
+test("reports network-error on connection failures instead of schema-changed", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-network-error-"));
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async () => {
+      throw new Error("fetch failed: connect ECONNREFUSED");
+    },
+  });
+  await service.setConfiguredSecret("gemini", "valid-token");
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(gemini?.status, "network-error");
+  assert.equal(gemini?.windows.length, 0);
+});

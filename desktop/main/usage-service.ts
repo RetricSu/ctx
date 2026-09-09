@@ -119,6 +119,12 @@ interface GrokCredential {
   authFile: GrokAuthFile | null;
 }
 
+interface GeminiCredential {
+  token: string;
+  source: "configured" | "file" | "env";
+  refreshToken: string | null;
+}
+
 interface GrokTokenResponse {
   access_token?: unknown;
   refresh_token?: unknown;
@@ -403,16 +409,16 @@ export class UsageService {
   }
 
   private async readGemini(): Promise<UsageProviderSnapshot> {
-    const token = await this.readGeminiToken();
-    if (!token) {
+    const credential = await this.readGeminiCredential();
+    if (!credential) {
       return this.noCredentials(PROVIDERS.gemini, "Paste a Gemini token, or sign in with Gemini CLI or Antigravity.");
     }
     try {
-      return await this.fetchGeminiUsage(token);
+      return await this.fetchGeminiUsage(credential.token);
     } catch (error) {
-      if (errorStatus(error) === "auth-expired") {
+      if (errorStatus(error) === "auth-expired" && credential.source === "file" && credential.refreshToken) {
         const refreshedToken = await this.refreshGeminiToken();
-        if (refreshedToken && refreshedToken !== token) {
+        if (refreshedToken && refreshedToken !== credential.token) {
           try {
             return await this.fetchGeminiUsage(refreshedToken);
           } catch (retryError) {
@@ -455,9 +461,12 @@ export class UsageService {
         }
       }
     } catch (error) {
-      if (errorStatus(error) === "auth-expired") throw error;
+      if (errorStatus(error) === "network-error" || errorStatus(error) === "auth-expired") {
+        throw error;
+      }
     }
 
+    let quotaError: unknown = null;
     try {
       const quotaData = await this.fetchJson(
         GEMINI_USER_QUOTA_ENDPOINT,
@@ -474,7 +483,10 @@ export class UsageService {
       const parsed = normalizeGeminiUsage(quotaData, codeAssistData, this.timestamp());
       if (parsed.windows.length > 0) return parsed;
     } catch (error) {
-      if (errorStatus(error) === "auth-expired" && !codeAssistData) throw error;
+      if (errorStatus(error) === "network-error") {
+        throw error;
+      }
+      quotaError = error;
     }
 
     try {
@@ -493,15 +505,20 @@ export class UsageService {
       const parsed = normalizeGeminiUsage(modelsData, codeAssistData, this.timestamp());
       if (parsed.windows.length > 0) return parsed;
     } catch (error) {
-      if (errorStatus(error) === "auth-expired") throw error;
+      if (errorStatus(error) === "network-error" || errorStatus(error) === "auth-expired") {
+        throw error;
+      }
+      if (quotaError) throw quotaError;
     }
 
     return this.schemaChanged(PROVIDERS.gemini, "Gemini usage response changed.", false);
   }
 
-  private async readGeminiToken(): Promise<string | null> {
+  private async readGeminiCredential(): Promise<GeminiCredential | null> {
     const configured = this.configuredSecrets.gemini ?? this.geminiApiKey;
-    if (configured) return configured;
+    if (configured) {
+      return { token: configured, source: "configured", refreshToken: null };
+    }
 
     const credPath = path.join(this.homeDir, ".gemini", "oauth_creds.json");
     const record = await readJsonRecord(credPath);
@@ -513,17 +530,21 @@ export class UsageService {
       const isExpired = rawExpirySec !== null && rawExpirySec <= nowSec + GEMINI_TOKEN_REFRESH_SKEW_SECONDS;
 
       if (accessToken && !isExpired) {
-        return accessToken;
+        return { token: accessToken, source: "file", refreshToken };
       }
       if (refreshToken) {
         const refreshed = await this.refreshGeminiToken();
-        if (refreshed) return refreshed;
+        if (refreshed) return { token: refreshed, source: "file", refreshToken };
       }
-      if (accessToken) return accessToken;
+      if (accessToken) {
+        return { token: accessToken, source: "file", refreshToken };
+      }
     }
 
     const envKey = await readEnvFileKey(path.join(this.homeDir, ".gemini", ".env"), ["GEMINI_TOKEN", "GEMINI_API_KEY"]);
-    if (envKey) return envKey;
+    if (envKey) {
+      return { token: envKey, source: "env", refreshToken: null };
+    }
 
     return null;
   }
