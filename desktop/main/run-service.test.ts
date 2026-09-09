@@ -2898,7 +2898,7 @@ test("side chat on a squad task does not receive the leader contract", async () 
   assert.doesNotMatch(side.prompts[0]?.system ?? "", /assign_squad_member/);
 });
 
-test("writable squad members stay serial and lock leader follow-ups", async () => {
+test("writable squad members stay serial while leader receives follow-ups", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-write-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -3001,6 +3001,75 @@ test("squad leader can steer a live member and records member followup", async (
 
   const persisted = await runService.listRunEvents(memberRun.id);
   assert.equal(persisted.some((event) => event.kind === "followup" && event.payload.message === "Stop running tests; inspect types first."), true);
+});
+
+test("steer_squad_member ignores idle emitted during steer and leaves assignment running", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-steer-idle-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Steer Squad",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Steer member abort idle",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+
+  class SteerIdleOpenCodeRun extends FakeOpenCodeRun {
+    override async steer(sessionId: string, prompt: string): Promise<boolean> {
+      const result = await super.steer(sessionId, prompt);
+      this.emit({ kind: "idle", sessionId });
+      return result;
+    }
+  }
+
+  const leader = new FakeOpenCodeRun();
+  const builder = new SteerIdleOpenCodeRun();
+  const services = [leader, builder];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  const leaderPromptsBefore = leader.prompts.length;
+
+  const steerResult = await tools.invoke("steer_squad_member", {
+    agentId: "agent_builder",
+    message: "Refocus on the core issue first.",
+  });
+  assert.match(steerResult, /Sent steering interruption/);
+  assert.equal(builder.steers.length, 1);
+
+  // Assignment remains running and was not marked completed by the abort idle
+  const assignments = await runService.listTaskAssignments(task.id);
+  const assignment = assignments.find((item) => item.memberRunId === memberRun.id);
+  assert.equal(assignment?.status, "running");
+
+  // finishMemberAssignment did not feed results back to the leader
+  assert.equal(leader.prompts.length, leaderPromptsBefore);
+  assert.equal(emittedEvents.some((event) => event.source === "squad-assignment"), false);
+  assert.equal(
+    leader.prompts.some((p) => p.prompt.includes("Squad assignment result")),
+    false,
+  );
 });
 
 test("steer_squad_member rejects when member is not live or runtime lacks steer", async () => {

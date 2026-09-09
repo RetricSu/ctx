@@ -2977,20 +2977,30 @@ ${message}`;
     if (!steer) {
       throw new Error(`The runtime for squad member ${member.name} does not support steering interruptions.`);
     }
-    const sent = await steer.call(target.service, target.sessionId, input.message, undefined, target.target.model ?? undefined);
-    if (!sent) {
-      throw new Error(`The runtime for squad member ${member.name} did not accept the steering interruption.`);
+    if (target.sendingFollowup) {
+      throw new Error(`Squad member ${member.name} is already receiving guidance.`);
     }
     const messageId = `followup_${randomBytes(6).toString("hex")}`;
-    await this.recordAndEmit(target, {
-      taskId: target.taskId,
-      kind: "followup",
-      messageId,
-      message: input.message,
-      attachments: [],
-      status: "sent",
-      source: "followup",
-    });
+    target.sendingFollowup = true;
+    target.sessionIdle = false;
+    try {
+      const sent = await steer.call(target.service, target.sessionId, input.message, undefined, target.target.model ?? undefined);
+      if (!sent) {
+        throw new Error(`The runtime for squad member ${member.name} did not accept the steering interruption.`);
+      }
+      target.sessionIdle = false;
+      await this.recordAndEmit(target, {
+        taskId: target.taskId,
+        kind: "followup",
+        messageId,
+        message: input.message,
+        attachments: [],
+        status: "sent",
+        source: "followup",
+      });
+    } finally {
+      target.sendingFollowup = false;
+    }
     return `Sent steering interruption to ${member.name} (${member.agentId}). The member continues running with this guidance.`;
   }
 
