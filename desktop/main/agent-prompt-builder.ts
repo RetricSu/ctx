@@ -87,6 +87,7 @@ export class AgentPromptBuilder {
       input.stageInstructions?.trim() || "Complete this task within the Agent contract above.",
       ...(input.assignment ? ["", "Squad assignment:", formatAssignment(input.assignment)] : []),
       ...taskTitleInstructions(input.task, input.lane),
+      ...contextToolInstructions(input.lane),
       "",
       "Required output contract:",
       input.agent.outputContract,
@@ -147,6 +148,15 @@ export class AgentPromptBuilder {
     ].join("\n");
     return { system, prompt };
   }
+}
+
+function contextToolInstructions(lane?: AgentRunLane): string[] {
+  if (lane === "side" || lane === "member") return [];
+  return [
+    "",
+    "Context updates:",
+    "Use list_context and list_candidates to inspect context and discovered items. Propose context mutations (protect_candidate, use_candidate_for_task, ignore_candidate, verify_claim, save_claim, delete_claim) only when necessary; each mutation requires human approval.",
+  ];
 }
 
 function taskTitleInstructions(task: TaskRecord, lane?: AgentRunLane): string[] {
