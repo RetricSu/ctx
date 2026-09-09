@@ -46,7 +46,7 @@ export interface FloorBrick {
   tone: FloorBrickTone;
 }
 
-export type FloorSectionId = "delivery" | "running" | "todo" | "completed" | "abandoned";
+export type FloorSectionId = "todo" | "running" | "delivery" | "completed" | "abandoned";
 
 export interface FloorSection {
   id: FloorSectionId;
@@ -179,9 +179,9 @@ export function floorSectionId(status: TaskStatus): FloorSectionId {
 
 export function buildTaskFloorSections(bricks: readonly FloorBrick[]): FloorSection[] {
   const sections: Record<FloorSectionId, FloorSection> = {
-    delivery: { id: "delivery", title: "Delivery", hint: "Ready for review", bricks: [] },
-    running: { id: "running", title: "Running", hint: "In progress or waiting", bricks: [] },
     todo: { id: "todo", title: "Todo", hint: "Ready to start", bricks: [] },
+    running: { id: "running", title: "Running", hint: "In progress or waiting", bricks: [] },
+    delivery: { id: "delivery", title: "Delivery", hint: "Ready for review", bricks: [] },
     completed: { id: "completed", title: "Completed", hint: "Accepted tasks", bricks: [] },
     abandoned: { id: "abandoned", title: "Abandoned", hint: "Set aside", bricks: [] },
   };
@@ -191,7 +191,7 @@ export function buildTaskFloorSections(bricks: readonly FloorBrick[]): FloorSect
       right.task.createdAt.localeCompare(left.task.createdAt)
       || left.task.id.localeCompare(right.task.id));
   }
-  return [sections.delivery, sections.running, sections.todo, sections.completed, sections.abandoned];
+  return [sections.todo, sections.running, sections.delivery, sections.completed, sections.abandoned];
 }
 
 export interface FloorTaskCounts {
