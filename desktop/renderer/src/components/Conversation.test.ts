@@ -209,4 +209,42 @@ test("squad assignment results strip the leader prompt and keep the member summa
     ].join("\n\n"))?.summary,
     "",
   );
+  assert.deepEqual(
+    parseSquadAssignmentResult([
+      "Squad assignment result from Forge:",
+      "Goal: Fix the reuse badge.",
+      [
+        "Summary:",
+        "Conclusions:",
+        "Delete the unused export.",
+        "",
+        "Evidence:",
+        "`reuseStatus` is unused.",
+        "",
+        "Risks:",
+        "None.",
+        "",
+        "Next step:",
+        "Apply the deletion.",
+      ].join("\n"),
+      "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.",
+    ].join("\n\n")),
+    {
+      memberName: "Forge",
+      goal: "Fix the reuse badge.",
+      summary: [
+        "Conclusions:",
+        "Delete the unused export.",
+        "",
+        "Evidence:",
+        "`reuseStatus` is unused.",
+        "",
+        "Risks:",
+        "None.",
+        "",
+        "Next step:",
+        "Apply the deletion.",
+      ].join("\n"),
+    },
+  );
 });
