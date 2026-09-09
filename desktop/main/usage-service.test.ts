@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { classifyCodexProfiles, normalizeClaudeUsage, normalizeCodexUsage, normalizeGrokUsage, normalizeKimiUsage, normalizeOpenCodeGoUsage, UsageService } from "./usage-service.js";
+import { classifyCodexProfiles, normalizeClaudeUsage, normalizeCodexUsage, normalizeGeminiUsage, normalizeGrokUsage, normalizeKimiUsage, normalizeOpenCodeGoUsage, UsageService } from "./usage-service.js";
 
 test("classifies Codex profiles: missing model_provider shares the ChatGPT account", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-share-"));
@@ -777,4 +777,251 @@ test("does not treat Grok wrapped-zero monthly credits as a schema change", asyn
   assert.equal(grok?.status, "ready");
   assert.equal(grok?.windows.length, 0);
   assert.equal(grok?.message, "No monthly credit quota this period.");
+});
+
+test("normalizes Gemini subscription buckets from retrieveUserQuota", () => {
+  const codeAssist = {
+    paidTier: { id: "g1-pro-tier", name: "Google AI Pro" },
+    cloudaicompanionProject: "aicode-consumers",
+  };
+  const quota = {
+    buckets: [
+      { modelId: "gemini-2.5-pro", remainingFraction: 0.8, resetTime: "2026-09-09T05:00:00.000Z" },
+      { modelId: "gemini-3.1-pro-high", remainingFraction: 0.85, resetTime: "2026-09-09T05:00:00.000Z" },
+      { modelId: "gemini-3.6-flash-high", remainingFraction: 0.95, resetTime: "2026-09-09T05:00:00.000Z" },
+      { modelId: "gemini-3.1-flash-lite", remainingFraction: 1.0, resetTime: "2026-09-09T05:00:00.000Z" },
+      { modelId: "claude-sonnet-4-6", remainingFraction: 0.7, resetTime: "2026-09-09T05:00:00.000Z" },
+    ],
+  };
+  const snapshot = normalizeGeminiUsage(quota, codeAssist, "2026-09-09T00:00:00.000Z");
+
+  assert.equal(snapshot.id, "gemini");
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.plan, "Google AI Pro");
+  assert.equal(snapshot.source, "official-api");
+  assert.deepEqual(snapshot.windows.map((w) => ({
+    id: w.id,
+    label: w.label,
+    usedPercent: w.usedPercent,
+  })), [
+    { id: "gemini-pro", label: "Gemini Pro", usedPercent: 20 },
+    { id: "gemini-flash", label: "Gemini Flash", usedPercent: 5 },
+    { id: "gemini-flash-lite", label: "Gemini Flash Lite", usedPercent: 0 },
+    { id: "claude-and-others", label: "Claude & other models", usedPercent: 30 },
+  ]);
+  assert.equal(snapshot.windows[0]?.resetsAt, 1_788_930_000);
+});
+
+test("normalizes Gemini subscription models from fetchAvailableModels", () => {
+  const codeAssist = {
+    currentTier: { id: "standard-tier", name: "Antigravity" },
+  };
+  const models = {
+    models: {
+      "gemini-pro-agent": {
+        displayName: "Gemini Pro",
+        quotaInfo: { remainingFraction: 0.75, resetTime: "2026-09-09T06:00:00Z" },
+      },
+      "gemini-3-flash": {
+        displayName: "Gemini Flash",
+        quotaInfo: { remainingFraction: 0.9, resetTime: "2026-09-09T06:00:00Z" },
+      },
+    },
+  };
+  const snapshot = normalizeGeminiUsage(models, codeAssist, "2026-09-09T00:00:00.000Z");
+
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.plan, "Antigravity");
+  assert.deepEqual(snapshot.windows.map((w) => ({
+    id: w.id,
+    label: w.label,
+    usedPercent: w.usedPercent,
+  })), [
+    { id: "gemini-pro", label: "Gemini Pro", usedPercent: 25 },
+    { id: "gemini-flash", label: "Gemini Flash", usedPercent: 10 },
+  ]);
+});
+
+test("treats an unrecognized Gemini payload as a schema change", () => {
+  const snapshot = normalizeGeminiUsage({ unexpected: {} }, {}, "2026-09-09T00:00:00.000Z");
+  assert.equal(snapshot.status, "schema-changed");
+  assert.equal(snapshot.windows.length, 0);
+  assert.equal(snapshot.message, "Gemini usage response changed.");
+});
+
+test("reads Gemini usage from a pasted token", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-pasted-"));
+  let requestedToken: string | null = null;
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      requestedToken = headers.get("authorization");
+      if (String(url).includes("loadCodeAssist")) {
+        return new Response(JSON.stringify({
+          paidTier: { name: "Google AI Pro" },
+          cloudaicompanionProject: "aicode-consumers",
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("retrieveUserQuota")) {
+        return new Response(JSON.stringify({
+          buckets: [
+            { modelId: "gemini-2.5-pro", remainingFraction: 0.9, resetTime: "2026-09-09T05:00:00Z" },
+          ],
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  await service.setConfiguredSecret("gemini", "pasted-gemini-token");
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(requestedToken, "Bearer pasted-gemini-token");
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.plan, "Google AI Pro");
+  assert.equal(gemini?.windows[0]?.id, "gemini-pro");
+  assert.equal(gemini?.windows[0]?.usedPercent, 10);
+});
+
+test("reads Gemini usage from ~/.gemini/oauth_creds.json", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-oauth-"));
+  const geminiDir = path.join(homeDir, ".gemini");
+  await mkdir(geminiDir, { recursive: true });
+  await writeFile(path.join(geminiDir, "oauth_creds.json"), JSON.stringify({
+    access_token: "stored-gemini-access-token",
+    expiry_date: Date.now() + 3600 * 1000,
+  }));
+
+  let requestedToken: string | null = null;
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      requestedToken = headers.get("authorization");
+      if (String(url).includes("loadCodeAssist")) {
+        return new Response(JSON.stringify({
+          paidTier: { name: "Google AI Pro" },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("retrieveUserQuota")) {
+        return new Response(JSON.stringify({
+          buckets: [
+            { modelId: "gemini-2.5-pro", remainingFraction: 0.7, resetTime: "2026-09-09T05:00:00Z" },
+          ],
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(requestedToken, "Bearer stored-gemini-access-token");
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.windows[0]?.usedPercent, 30);
+});
+
+test("refreshes an expired Gemini OAuth token and persists the rotated credential", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-refresh-"));
+  const geminiDir = path.join(homeDir, ".gemini");
+  await mkdir(geminiDir, { recursive: true });
+  const credPath = path.join(geminiDir, "oauth_creds.json");
+  await writeFile(credPath, JSON.stringify({
+    access_token: "expired-token",
+    refresh_token: "test-refresh-token",
+    expiry_date: 1_000,
+  }));
+
+  const requests: Array<{ url: string; init: RequestInit }> = [];
+  const service = new UsageService({
+    homeDir,
+    now: () => new Date("2026-09-09T00:00:00.000Z"),
+    fetchImpl: async (url, init) => {
+      requests.push({ url: String(url), init: init ?? {} });
+      if (String(url) === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({
+          access_token: "refreshed-access-token",
+          refresh_token: "refreshed-refresh-token",
+          expires_in: 3_600,
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("loadCodeAssist")) {
+        return new Response(JSON.stringify({
+          currentTier: { id: "standard-tier", name: "Paid" },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("retrieveUserQuota")) {
+        return new Response(JSON.stringify({
+          buckets: [
+            { modelId: "gemini-3.6-flash-high", remainingFraction: 0.88, resetTime: "2026-09-09T05:00:00Z" },
+          ],
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.windows[0]?.usedPercent, 12);
+  assert.equal(requests[0]?.url, "https://oauth2.googleapis.com/token");
+  assert.match(String(requests[0]?.init.body), /refresh_token=test-refresh-token/);
+
+  const updatedCreds = JSON.parse(await readFile(credPath, "utf8")) as Record<string, unknown>;
+  assert.equal(updatedCreds.access_token, "refreshed-access-token");
+  assert.equal(updatedCreds.refresh_token, "refreshed-refresh-token");
+});
+
+test("falls back to fetchAvailableModels when retrieveUserQuota fails", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-fallback-"));
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (url) => {
+      if (String(url).includes("loadCodeAssist")) {
+        return new Response(JSON.stringify({
+          currentTier: { id: "standard-tier" },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("retrieveUserQuota")) {
+        return new Response(JSON.stringify({ error: { code: 403, message: "PERMISSION_DENIED" } }), { status: 403 });
+      }
+      if (String(url).includes("fetchAvailableModels")) {
+        return new Response(JSON.stringify({
+          models: {
+            "gemini-3-flash": {
+              displayName: "Gemini Flash",
+              quotaInfo: { remainingFraction: 0.92, resetTime: "2026-09-09T05:00:00Z" },
+            },
+          },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  await service.setConfiguredSecret("gemini", "test-token");
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.windows[0]?.id, "gemini-flash");
+  assert.equal(gemini?.windows[0]?.usedPercent, 8);
+});
+
+test("returns no-credentials for Gemini when credentials are missing", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-empty-"));
+  const service = new UsageService({
+    homeDir,
+    geminiApiKey: "",
+    geminiToken: "",
+  });
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+  assert.equal(gemini?.status, "no-credentials");
 });

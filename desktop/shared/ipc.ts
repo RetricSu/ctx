@@ -195,7 +195,7 @@ export interface RuntimeInventory {
   runtimes: RuntimeDescriptor[];
 }
 
-export type UsageProviderId = "codex" | "claude" | "grok" | "kimi" | "deepseek" | "opencode";
+export type UsageProviderId = "codex" | "claude" | "grok" | "kimi" | "deepseek" | "opencode" | "gemini";
 
 export type UsageProviderStatus =
   | "ready"

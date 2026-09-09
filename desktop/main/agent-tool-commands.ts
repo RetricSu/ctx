@@ -111,7 +111,7 @@ export interface StartTaskToolInput {
 
 const WORKSPACE_MODES: AgentWorkspaceMode[] = ["read_only", "read_write"];
 const ACCESS_CEILINGS: TaskAccessMode[] = ["ask", "auto", "full"];
-const USAGE_PROVIDER_IDS: UsageProviderId[] = ["codex", "claude", "grok", "kimi", "deepseek", "opencode"];
+const USAGE_PROVIDER_IDS: UsageProviderId[] = ["codex", "claude", "grok", "kimi", "deepseek", "opencode", "gemini"];
 const USAGE_TOOL_MESSAGE_MAX = 80;
 const OWNER_TYPES: RosterOwner["type"][] = ["agent", "squad"];
 const PLACEMENTS: TaskPlacement[] = ["isolated", "primary"];
@@ -863,7 +863,7 @@ export function inspectUsageTool(
         providerId: {
           type: "string",
           enum: USAGE_PROVIDER_IDS,
-          description: "Optional provider id. One of codex, claude, grok, kimi, deepseek, opencode.",
+          description: "Optional provider id. One of codex, claude, grok, kimi, deepseek, opencode, gemini.",
         },
       },
       required: [],
