@@ -37,6 +37,7 @@ import {
   type TaskPermissionResponseInput,
   type TaskQuestionResponseInput,
   type TaskRunInput,
+  type AbortToolCallInput,
   type SetTaskPendingInitialAttachmentsInput,
   type TranscribeSpeechInput,
   type UpdateTaskRuntimeTargetInput,
@@ -658,6 +659,12 @@ export function registerDesktopIpc(
     return runService.stopTask(taskId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.abortToolCall, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertAbortToolCallInput(input);
+    return runService.abortToolCall(parsed);
+  });
+
   ipcMain.handle(DESKTOP_IPC.abandonTask, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
@@ -1226,6 +1233,23 @@ function assertTaskRunInput(value: unknown): TaskRunInput {
   assertString(input.taskId, "taskId");
   const attachments = assertImageAttachments(input.attachments);
   return { taskId: input.taskId, ...(attachments.length ? { attachments } : {}) };
+}
+
+function assertAbortToolCallInput(value: unknown): AbortToolCallInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Abort tool call input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  const runId = typeof input.runId === "string" && input.runId.trim() ? input.runId.trim() : undefined;
+  const callId = typeof input.callId === "string" && input.callId.trim() ? input.callId.trim() : undefined;
+  const sessionId = typeof input.sessionId === "string" && input.sessionId.trim() ? input.sessionId.trim() : undefined;
+  return {
+    taskId: input.taskId.trim(),
+    ...(runId !== undefined ? { runId } : {}),
+    ...(callId !== undefined ? { callId } : {}),
+    ...(sessionId !== undefined ? { sessionId } : {}),
+  };
 }
 
 function assertSetTaskPendingInitialAttachmentsInput(value: unknown): SetTaskPendingInitialAttachmentsInput {

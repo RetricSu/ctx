@@ -697,7 +697,7 @@ button.project-row {
 }
 
 .task-state.state-todo {
-  background: var(--accent);
+  background: var(--todo);
 }
 
 .task-state.state-completed {
@@ -5803,6 +5803,12 @@ button.composer-diff {
   background: var(--surface-subtle);
 }
 
+.tool-event-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .tool-section {
   display: grid;
   min-width: 0;
@@ -8256,7 +8262,7 @@ button.composer-diff {
 }
 
 .floor-section.is-todo .floor-section-title::before {
-  background: var(--accent);
+  background: var(--todo);
 }
 
 .floor-section.is-abandoned .floor-section-title::before {
@@ -8306,7 +8312,7 @@ button.composer-diff {
 }
 
 .floor-empty-chip.is-todo .floor-empty-dot {
-  background: var(--accent);
+  background: var(--todo);
 }
 
 .floor-empty-chip.is-abandoned .floor-empty-dot {
@@ -8349,7 +8355,7 @@ button.composer-diff {
 }
 
 .floor-brick.is-todo {
-  background: color-mix(in srgb, var(--accent) 22%, var(--surface-subtle));
+  background: color-mix(in srgb, var(--todo) 22%, var(--surface-subtle));
 }
 
 .floor-brick.is-muted {

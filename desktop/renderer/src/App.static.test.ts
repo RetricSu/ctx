@@ -728,7 +728,7 @@ test("new-task composer remembers runtime and access preferences per project", (
   assert.match(appSource, /setNewTaskRuntimeOverride\(prefs\.runtimeOverride\)/);
   assert.match(appSource, /setSelectedAccessMode\(prefs\.accessMode\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeProject\.repoId/);
-  assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ accessMode \}\)/);
   assert.doesNotMatch(appSource, /ctx-desktop:last-runtime-target/);
 });
@@ -1353,9 +1353,9 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /deskLive: floorOpen && deskLive/);
   assert.match(deskComposerSource, /RuntimeTargetPicker/);
   assert.match(deskComposerSource, /runtimeDisabled/);
-  // An idle live desk is still stoppable from the composer, and the strip only
+  // A live desk session is only stoppable while running, and the strip only
   // claims the Manager is working while a turn is in flight or a message is sending.
-  assert.match(appSource, /const canStopDesk = deskLive;/);
+  assert.match(appSource, /const canStopDesk = Boolean\(deskLive && deskLiveRun && isAgentRunInProgress\(deskLiveRun\.status\)\);/);
   assert.match(appSource, /const deskLiveRun = useMemo\(\(\) => \{[\s\S]*?liveSessions\.find\(\([\s\S]*?deskRuns\.find\(\([\s\S]*?\}, \[deskId, deskRuns, liveSessions\]\);/);
   assert.match(appSource, /const deskWorking = Boolean\(deskLiveRun && isAgentRunInProgress\(deskLiveRun\.status\)\)\s*\|\| taskBusyAction\(taskBusyActions, deskId\) === "desk-send"/);
   // The selected session key is the only cursor: a run id, the local key after
@@ -1372,7 +1372,15 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /selectedKey=\{deskTargetSessionKey\}/);
   assert.match(appSource, /onSelectSession=\{\(key\) => setDeskSessionKey\(key\)\}/);
   assert.match(appSource, /floorOpen \? deskTimeline\.length : 0/);
-  assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  // Floor writes desk prefs, not project composer prefs.
+  assert.match(appSource, /persistProjectDeskPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  assert.match(appSource, /persistProjectDeskPrefs\(activeRepoId, \{ runtimeOverride: false, runtimeTarget: deskRuntimeTarget \}\)/);
+  // Opening the floor does not load project prefs into selectedRuntimeTarget.
+  assert.match(appSource, /useEffect\(\(\) => \{\s*if \(!activeRepoId \|\| selectedTaskId\) return;\s*const prefs = loadProjectComposerPrefs\(activeRepoId\);/);
+  assert.doesNotMatch(appSource, /loadProjectComposerPrefs[\s\S]{0,250}floorOpen/);
+  // Desk send uses desk runtime state, not new-task prefs.
+  assert.match(appSource, /api\.sendManagerDesk\(\{[\s\S]*?\.\.\.\(deskRuntimeOverride \? \{ runtimeTarget: deskRuntimeTarget \} : \{\}\)/);
+  assert.match(appSource, /<DeskComposer[\s\S]*?runtimeInherited=\{!deskRuntimeOverride\}/);
   // The floor is a workspace-main sibling of main-scroll, never its child.
   assert.match(appSource, /<div className="floor-workspace">/);
   assert.match(appSource, /onToggleOpen=\{setDeskPanelOpen\}/);
@@ -1435,7 +1443,7 @@ test("the floor and the Manager desk are mutually exclusive regions inside works
   assert.match(composerDock, /<DeskComposer[\s\S]*selectedKey=\{deskTargetSessionKey\}/);
   assert.match(composerDock, /\) : \(\s*<>[\s\S]*?<Composer/);
   // No desk content: the floor fills the workspace with no empty chat box.
-  assert.match(appSource, /const deskHasContent = floorOpen && \(deskTimeline\.length > 0 \|\| canStopDesk \|\| deskRunsLoading\);/);
+  assert.match(appSource, /const deskHasContent = floorOpen && \(deskTimeline\.length > 0 \|\| deskLive \|\| deskRunsLoading\);/);
 });
 
 test("the floor keeps the workspace and the desk hinges on the strip", () => {
@@ -1691,7 +1699,7 @@ test("the desk scroller, not main-scroll, follows new Manager messages", () => {
   assert.match(deskScrollEffects, /scroller\.scrollTo\(\{ top: scroller\.scrollHeight, behavior: "smooth" \}\)/);
   // The task-thread effects no longer scroll on desk growth.
   const mainStickStart = appSource.indexOf("stickToBottomRef.current = true;");
-  const mainStickEnd = appSource.indexOf("\n  }, [activeRepoId, selectedTaskId]);");
+  const mainStickEnd = appSource.indexOf("\n  }, [activeRepoId, selectedTaskId]);", mainStickStart);
   assert.ok(mainStickStart >= 0 && mainStickEnd > mainStickStart);
   assert.doesNotMatch(appSource.slice(mainStickStart, mainStickEnd), /floorDeskTimeline/);
   const mainFollowStart = appSource.indexOf("if (stickToBottomRef.current) {", mainStickEnd);
@@ -1710,6 +1718,21 @@ test("switching projects while the floor is open re-pins the desk and remounts t
   assert.doesNotMatch(pinEffect, /floorDeskTimeline/);
   // A fresh key per desk keeps the previous desk's scroll offset from leaking.
   assert.match(appSource, /<DeskComposer\s+key=\{deskId\}\s+hasContent=\{deskHasContent\}/);
+});
+
+test("the floor chat panel expands on composer focus and collapses when clicking the task floor lanes", () => {
+  // 1. When the chat panel is collapsed, focusing in the input box automatically expands it.
+  assert.match(deskComposerSource, /onFocus=\{\(\) => \{\s*if \(!props\.open\) \{\s*props\.onToggleOpen\(true\);/);
+  assert.match(deskComposerSource, /className=\{`composer-card desk-composer-card[\s\S]*?textareaRef\.current\?\.focus\(\)/);
+
+  // 2. When the user clicks the task floor lanes in the background, the panel automatically collapses.
+  assert.match(taskFloorComponentSource, /onFloorClick\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
+  assert.match(taskFloorComponentSource, /className=\{`task-floor is-\$\{view\}`\}/);
+  assert.match(taskFloorComponentSource, /className=\{`task-floor is-empty is-\$\{view\}`\}/);
+  assert.match(taskFloorComponentSource, /onClick=\{props\.onFloorClick\}/);
+  assert.match(taskFloorComponentSource, /floor-toolbar" onClick=\{\(event\) => event\.stopPropagation\(\)\}/);
+  assert.match(appSource, /<TaskFloor[\s\S]*?onFloorClick=\{\(\) => \{\s*if \(deskPanelOpen\) setDeskPanelOpen\(false\);\s*\}\}/);
+  assert.match(appSource, /selectTask = useCallback[\s\S]*?setDeskPanelOpen\(false\);/);
 });
 
 test("floor fixtures mirror the desk card and prove bricks keep the floor", () => {
@@ -1829,4 +1852,25 @@ test("opening a task from the tray preview selects it in the main window", () =>
   assert.doesNotMatch(trayCardSource, /tray-msg/);
   assert.match(traySource, /onOpenTask={openTask}/);
   assert.doesNotMatch(traySource, /window\.close\(\)/);
+});
+
+test("running tool cards are expandable with empty detail and provide Force end button", () => {
+  // ToolEvent expandable on running, renders Force end button
+  assert.match(conversationSource, /const isRunning = props\.status === "running";/);
+  assert.match(conversationSource, /const hasDetails = sections\.length > 0 \|\| detail\.length > 0 \|\| isRunning;/);
+  assert.match(conversationSource, /isRunning && props\.onAbort \?/);
+  assert.match(conversationSource, /className="button-quiet is-danger"/);
+  assert.match(conversationSource, />\s*Force end\s*</);
+
+  // App, DeskConversation, SideChatDrawer, SquadMemberCard wire onAbort
+  assert.match(appSource, /const abortToolCall = useCallback/);
+  assert.match(appSource, /api\.abortToolCall\(input\)/);
+  assert.match(appSource, /onAbortToolCall=\{abortToolCall\}/);
+  assert.match(deskConversationSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+  assert.match(sideChatDrawerSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+  assert.match(squadMemberCardSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+
+  // Fixture thread/tool-running-force-end exists
+  assert.match(fixturesSource, /id:\s*"tool-running-force-end"/);
+  assert.match(fixturesSource, /ToolRunningForceEndFixture/);
 });

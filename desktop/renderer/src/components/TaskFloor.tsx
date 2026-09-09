@@ -23,6 +23,7 @@ export interface TaskFloorProps {
   nowMs: number;
   initialView?: FloorView;
   onSelectTask(task: TaskRecord): void;
+  onFloorClick?: (() => void) | undefined;
 }
 
 function brickOwnerColor(
@@ -96,7 +97,7 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
   const emptySections = sections.filter((section) => section.bricks.length === 0);
 
   const renderToolbar = () => (
-    <div className="floor-toolbar">
+    <div className="floor-toolbar" onClick={(event) => event.stopPropagation()}>
       <div className="floor-view-toggle" role="group" aria-label="Floor view">
         <button
           type="button"
@@ -120,7 +121,7 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
 
   if (props.tasks.length === 0) {
     return (
-      <div className={`task-floor is-empty is-${view}`}>
+      <div className={`task-floor is-empty is-${view}`} onClick={props.onFloorClick}>
         {renderToolbar()}
         <p>No tasks in this project</p>
       </div>
@@ -128,7 +129,7 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
   }
 
   return (
-    <div className={`task-floor is-${view}`}>
+    <div className={`task-floor is-${view}`} onClick={props.onFloorClick}>
       {renderToolbar()}
       {view === "board" ? (
         <div className="floor-board" role="region" aria-label="Task board">

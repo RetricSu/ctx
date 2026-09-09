@@ -7,6 +7,8 @@ import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../share
 import {
   applyAgentUpdate,
   ASSIGN_SQUAD_MEMBER_GOAL_MAX,
+  abortToolCallTool,
+  ABORT_TOOL_CALL_NAME,
   createAgentTool,
   CREATE_AGENT_NAME,
   createSquadTool,
@@ -43,6 +45,7 @@ import {
   LIST_TASKS_NAME,
   LIST_TOOL_LIMIT_DEFAULT,
   LIST_TOOL_LIMIT_MAX,
+  parseAbortToolCallInput,
   parseAssignSquadMemberInput,
   parseCreateAgentInput,
   parseCreateSquadInput,
@@ -62,6 +65,7 @@ import {
   parseShowImageInput,
   parseShowTextInput,
   parseStartTaskInput,
+  parseSteerSquadMemberInput,
   parseUpdateAgentInput,
   parseUpdateTaskOwnerInput,
   parseUseCandidateForTaskInput,
@@ -80,6 +84,8 @@ import {
   SHOW_TEXT_NAME,
   startTaskTool,
   START_TASK_NAME,
+  steerSquadMemberTool,
+  STEER_SQUAD_MEMBER_NAME,
   taskTitleNeedsRename,
   updateAgentTool,
   UPDATE_AGENT_NAME,
@@ -184,9 +190,29 @@ test("selectTools hides start_task from side chats and members", () => {
   assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
+test("selectTools hides abort_tool_call from side chats and members", () => {
+  const tool = abortToolCallTool(async (input) => input.taskId ?? "");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), ABORT_TOOL_CALL_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
 test("selectTools hides update_task_owner from side chats and members", () => {
   const tool = updateTaskOwnerTool(async (input) => input.taskId);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), UPDATE_TASK_OWNER_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("selectTools hides steer_squad_member from side chats and members", () => {
+  const tool = steerSquadMemberTool(async () => "ok");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), STEER_SQUAD_MEMBER_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.equal(tool.policy.approval, "auto");
@@ -583,6 +609,20 @@ test("parseAssignSquadMemberInput truncates a long goal instead of failing", () 
   assert.throws(() => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "   " }), /goal required/);
 });
 
+test("parseSteerSquadMemberInput requires agentId and message", () => {
+  assert.deepEqual(parseSteerSquadMemberInput({
+    agentId: "agent_builder",
+    message: "Focus on the test failure first.",
+  }), {
+    agentId: "agent_builder",
+    message: "Focus on the test failure first.",
+  });
+  assert.throws(() => parseSteerSquadMemberInput({}), /agentId required/);
+  assert.throws(() => parseSteerSquadMemberInput({ agentId: "  " }), /agentId required/);
+  assert.throws(() => parseSteerSquadMemberInput({ agentId: "agent_builder" }), /message required/);
+  assert.throws(() => parseSteerSquadMemberInput({ agentId: "agent_builder", message: "   " }), /message required/);
+});
+
 test("parseCreateTaskInput matches the human New Task composer fields", () => {
   assert.deepEqual(parseCreateTaskInput({ title: "  Fix sidebar  " }), {
     title: "Fix sidebar",
@@ -689,6 +729,15 @@ test("parseStartTaskInput requires a task id", () => {
   assert.throws(() => parseStartTaskInput(null), /taskId required/);
   assert.throws(() => parseStartTaskInput({ taskId: "   " }), /taskId required/);
   assert.throws(() => parseStartTaskInput({ taskId: 12 }), /taskId required/);
+});
+
+test("parseAbortToolCallInput accepts optional taskId, runId, callId and trims", () => {
+  assert.deepEqual(parseAbortToolCallInput({}), {});
+  assert.deepEqual(parseAbortToolCallInput(null), {});
+  assert.deepEqual(
+    parseAbortToolCallInput({ taskId: "  task-1  ", runId: " run-1 ", callId: " call-1 " }),
+    { taskId: "task-1", runId: "run-1", callId: "call-1" },
+  );
 });
 
 test("parseUpdateTaskOwnerInput requires taskId and ownerId, aligns ownerType with create_task", () => {
@@ -1155,6 +1204,131 @@ test("ToolHost replays the same toolCallId and optional once policy", async () =
   }
 });
 
+test("ToolHost aborts in-flight invokes when session.abort() matches", async () => {
+  let finishExecution!: () => void;
+  const executionStarted = new Promise<void>((resolve) => {
+    finishExecution = resolve;
+  });
+  const session = await openAgentToolSession({
+    context,
+    tools: [
+      stubTool({
+        name: "slow_tool",
+        policy: { risk: "low", approval: "auto" },
+        parse: () => ({}),
+        execute: async () => {
+          finishExecution();
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          return "done";
+        },
+      }),
+    ],
+  });
+  try {
+    const invokePromise = assert.rejects(session.invoke("slow_tool", {}, "call-slow"), /Tool call aborted/);
+    await executionStarted;
+    const aborted = session.abort("call-slow");
+    assert.equal(aborted, true);
+    await invokePromise;
+  } finally {
+    await session.close();
+  }
+});
+
+test("ToolHost.abort requires toolCallId and does not abort other in-flight invokes", async () => {
+  let finishSlow1!: () => void;
+  const slow1Started = new Promise<void>((resolve) => {
+    finishSlow1 = resolve;
+  });
+  let finishSlow2!: () => void;
+  const slow2Started = new Promise<void>((resolve) => {
+    finishSlow2 = resolve;
+  });
+  let finishSlowNoId!: () => void;
+  const slowNoIdStarted = new Promise<void>((resolve) => {
+    finishSlowNoId = resolve;
+  });
+
+  const session = await openAgentToolSession({
+    context,
+    tools: [
+      stubTool({
+        name: "slow_tool",
+        policy: { risk: "low", approval: "auto" },
+        parse: (args: unknown) => args as { id: string },
+        execute: async (args) => {
+          const parsed = args as { id: string };
+          if (parsed.id === "1") finishSlow1();
+          if (parsed.id === "2") finishSlow2();
+          if (parsed.id === "noid") finishSlowNoId();
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          return `done-${parsed.id}`;
+        },
+      }),
+    ],
+  });
+
+  let p2: Promise<string> | undefined;
+  let pNoId: Promise<string> | undefined;
+  try {
+    const p1 = session.invoke("slow_tool", { id: "1" }, "call-1");
+    p2 = session.invoke("slow_tool", { id: "2" }, "call-2");
+    pNoId = session.invoke("slow_tool", { id: "noid" });
+
+    await Promise.all([slow1Started, slow2Started, slowNoIdStarted]);
+
+    // Calling abort with empty string returns false and does not cancel any in-flight invoke
+    assert.equal(session.abort(""), false);
+
+    let p2Settled = false;
+    let pNoIdSettled = false;
+    p2.then(() => { p2Settled = true; }, () => { p2Settled = true; });
+    pNoId.then(() => { pNoIdSettled = true; }, () => { pNoIdSettled = true; });
+
+    // Abort call-1 only
+    const aborted = session.abort("call-1");
+    assert.equal(aborted, true);
+    await assert.rejects(p1, /Tool call aborted/);
+
+    // Give a tick to verify p2 and pNoId did not abort
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(p2Settled, false);
+    assert.equal(pNoIdSettled, false);
+  } finally {
+    const p2Rejects = p2 ? assert.rejects(p2, /Tool call aborted/) : Promise.resolve();
+    const pNoIdRejects = pNoId ? assert.rejects(pNoId, /Tool call aborted/) : Promise.resolve();
+    await session.close();
+    await p2Rejects;
+    await pNoIdRejects;
+  }
+});
+
+test("ToolHost.close() aborts in-flight invokes", async () => {
+  let finishExecution!: () => void;
+  const executionStarted = new Promise<void>((resolve) => {
+    finishExecution = resolve;
+  });
+  const session = await openAgentToolSession({
+    context,
+    tools: [
+      stubTool({
+        name: "slow_tool",
+        policy: { risk: "low", approval: "auto" },
+        parse: () => ({}),
+        execute: async () => {
+          finishExecution();
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          return "done";
+        },
+      }),
+    ],
+  });
+  const invokePromise = assert.rejects(session.invoke("slow_tool", {}, "call-slow-2"), /Tool call aborted/);
+  await executionStarted;
+  await session.close();
+  await invokePromise;
+});
+
 test("adapters split Codex MCP servers by approval and keep import out of templates", async () => {
   const session = await openAgentToolSession({
     context,
@@ -1317,6 +1491,20 @@ test("run-service registers update_task_owner for desk callers too, rejecting on
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
   assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
   assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /updateTaskOwnerTool/);
+});
+
+test("run-service registers abort_tool_call for desk callers too", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /abortToolCallTool\(/);
+  assert.match(source, /executeAbortToolCall/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /abortToolCallTool/);
+  const toolsStart = source.indexOf("const tools = selectTools([");
+  const toolsEnd = source.indexOf("], context);", toolsStart);
+  const toolsBlock = source.slice(toolsStart, toolsEnd);
+  assert.match(toolsBlock, /startTaskTool\([^)]*\)[\s\S]*abortToolCallTool\(/);
 });
 
 test("task status machine stays closed: todo is ready_to_run, no new status or floor band", () => {

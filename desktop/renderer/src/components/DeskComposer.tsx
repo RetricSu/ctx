@@ -8,6 +8,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeTarget,
   TaskRunEvent,
+  AbortToolCallInput,
 } from "../../../shared/ipc.js";
 import type { ComposerFileAttachment } from "../composer-files.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
@@ -59,6 +60,7 @@ interface DeskComposerProps {
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
+  onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
   // Collapsed strip
   exchange: DeskExchangeSummary | null;
   working: boolean;
@@ -188,7 +190,15 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           ))}
         </div>
       ) : null}
-      <div className={`composer-card desk-composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}>
+      <div
+        className={`composer-card desk-composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}
+        onClick={(event) => {
+          const target = event.target as HTMLElement | null;
+          if (target && !target.closest("button, input, select, textarea, a, [role='button']")) {
+            textareaRef.current?.focus();
+          }
+        }}
+      >
         {dragDepth > 0 ? (
           <div className="composer-drop-hint" role="status">Drop files to attach</div>
         ) : null}
@@ -231,6 +241,11 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           ref={textareaRef}
           aria-label="Message to the Manager"
           disabled={props.disabled}
+          onFocus={() => {
+            if (!props.open) {
+              props.onToggleOpen(true);
+            }
+          }}
           onChange={(event) => {
             lastEmittedValueRef.current = event.target.value;
             syncTextareaHeight(event.currentTarget);
@@ -398,6 +413,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
             onQuestion={props.onQuestion}
             onQuoteMessage={props.onQuoteMessage}
             onOpenAgentDetails={props.onOpenAgentDetails}
+            {...(props.onAbortToolCall ? { onAbortToolCall: props.onAbortToolCall } : {})}
           />
         </DeskPanel>
       ) : (

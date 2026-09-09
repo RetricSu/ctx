@@ -148,6 +148,7 @@ export const DESKTOP_IPC = {
   stopManagerDesk: "ctx-desktop:desk:stop",
   releaseManagerDesk: "ctx-desktop:desk:release",
   stopTask: "ctx-desktop:task:stop",
+  abortToolCall: "ctx-desktop:run:abort-tool-call",
   abandonTask: "ctx-desktop:task:abandon",
   respondTaskPermission: "ctx-desktop:task:respond-permission",
   respondTaskQuestion: "ctx-desktop:task:respond-question",
@@ -453,6 +454,7 @@ export interface DesktopApi {
   stopManagerDesk(repoId: string): Promise<AgentRun | null>;
   releaseManagerDesk(repoId: string): Promise<AgentRun | null>;
   stopTask(taskId: string): Promise<TaskRecord>;
+  abortToolCall(input: AbortToolCallInput): Promise<string>;
   abandonTask(taskId: string): Promise<TaskRecord>;
   respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
   respondTaskQuestion(input: TaskQuestionResponseInput): Promise<boolean>;
@@ -1412,6 +1414,13 @@ export interface TaskRunResult {
 export interface TaskRunInput {
   taskId: string;
   attachments?: ImageAttachmentInput[];
+}
+
+export interface AbortToolCallInput {
+  taskId: string;
+  runId?: string | undefined;
+  callId?: string | undefined;
+  sessionId?: string | undefined;
 }
 
 export interface SetTaskPendingInitialAttachmentsInput {

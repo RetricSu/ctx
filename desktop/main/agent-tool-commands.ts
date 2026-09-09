@@ -87,6 +87,9 @@ export const CREATE_SQUAD_DESCRIPTION = "Create a personal Agent squad. Same fie
 export const ASSIGN_SQUAD_MEMBER_NAME = "assign_squad_member";
 export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this.";
 
+export const STEER_SQUAD_MEMBER_NAME = "steer_squad_member";
+export const STEER_SQUAD_MEMBER_DESCRIPTION = "Interrupt a currently running squad member on this task with a steering message. Use it when the member is stuck, off course, or needs immediate course correction. Leaves the assignment running. Only the squad leader may call this.";
+
 export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
 
 export const CREATE_TASK_NAME = "create_task";
@@ -97,6 +100,9 @@ export const UPDATE_TASK_OWNER_DESCRIPTION = "Update the owner of a queued ctx t
 
 export const START_TASK_NAME = "start_task";
 export const START_TASK_DESCRIPTION = "Start a queued ctx task in this project from the board. Use it for tasks created with autostart false, or any ready_to_run task that never started. taskId comes from list_tasks or inspect_floor. Does not change this task.";
+
+export const ABORT_TOOL_CALL_NAME = "abort_tool_call";
+export const ABORT_TOOL_CALL_DESCRIPTION = "Force-end a stuck running tool call. taskId defaults to the current task or can name another task in the same project. Optionally specify callId or runId. It does not stop the task.";
 
 export const LIST_AGENTS_NAME = "list_agents";
 export const LIST_AGENTS_DESCRIPTION = "List personal Agents as compact id/name/access rows. Active only by default; omits instructions and contracts. Use before update_agent if you need an id.";
@@ -130,6 +136,11 @@ export interface AssignSquadMemberInput {
   goalTruncatedFrom?: number;
 }
 
+export interface SteerSquadMemberInput {
+  agentId: string;
+  message: string;
+}
+
 export interface CreateTaskToolInput {
   title: string;
   accessMode: TaskAccessMode;
@@ -147,6 +158,12 @@ export interface UpdateTaskOwnerToolInput {
 
 export interface StartTaskToolInput {
   taskId: string;
+}
+
+export interface AbortToolCallToolInput {
+  taskId?: string | undefined;
+  runId?: string | undefined;
+  callId?: string | undefined;
 }
 
 const WORKSPACE_MODES: AgentWorkspaceMode[] = ["read_only", "read_write"];
@@ -713,6 +730,51 @@ export function parseAssignSquadMemberInput(input: unknown): AssignSquadMemberIn
   };
 }
 
+export function steerSquadMemberTool(
+  execute: (input: SteerSquadMemberInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: STEER_SQUAD_MEMBER_NAME,
+    description: STEER_SQUAD_MEMBER_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", description: "Member Agent id from the squad snapshot who is currently running." },
+        message: { type: "string", description: "Interruption or steering guidance to send into the member's live turn." },
+      },
+      required: ["agentId", "message"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseSteerSquadMemberInput,
+    execute: (input, context) => execute(input as SteerSquadMemberInput, context),
+    pi: {
+      label: "Steer squad member",
+      promptSnippet: "Steer a live squad member on this task",
+      promptGuidelines: [
+        "Use steer_squad_member only as squad leader to interrupt a currently running member. Leaves the assignment running.",
+        "The target member must be currently live on this task.",
+      ],
+    },
+  };
+}
+
+export function parseSteerSquadMemberInput(input: unknown): SteerSquadMemberInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { agentId?: unknown; message?: unknown }
+    : {};
+  if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
+  if (typeof record.message !== "string" || !record.message.trim()) throw new Error("message required");
+  return {
+    agentId: record.agentId.trim(),
+    message: record.message.trim(),
+  };
+}
+
 export function createTaskTool(
   execute: (input: CreateTaskToolInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
@@ -869,6 +931,53 @@ export function parseStartTaskInput(input: unknown): StartTaskToolInput {
   const taskId = record.taskId.trim();
   if (!taskId) throw new Error("taskId required");
   return { taskId };
+}
+
+export function abortToolCallTool(
+  execute: (input: AbortToolCallToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: ABORT_TOOL_CALL_NAME,
+    description: ABORT_TOOL_CALL_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Optional task id in this project. Defaults to the current task." },
+        runId: { type: "string", description: "Optional run id." },
+        callId: { type: "string", description: "Optional call id of the stuck running tool." },
+      },
+      required: [],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseAbortToolCallInput,
+    execute: (input, context) => execute(input as AbortToolCallToolInput, context),
+    pi: {
+      label: "Abort tool call",
+      promptSnippet: "Force-end a stuck running tool call",
+      promptGuidelines: [
+        "Use abort_tool_call to force-end a stuck running tool call. taskId defaults to the current task or can name another task in the same project. It does not stop the task.",
+      ],
+    },
+  };
+}
+
+export function parseAbortToolCallInput(input: unknown): AbortToolCallToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  const taskId = typeof record.taskId === "string" ? record.taskId.trim() : undefined;
+  const runId = typeof record.runId === "string" ? record.runId.trim() : undefined;
+  const callId = typeof record.callId === "string" ? record.callId.trim() : undefined;
+  return {
+    ...(taskId ? { taskId } : {}),
+    ...(runId ? { runId } : {}),
+    ...(callId ? { callId } : {}),
+  };
 }
 
 /** Omitted or empty means true (the create_task default), unlike optionalBoolean which defaults false. */

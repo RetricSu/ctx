@@ -52,6 +52,8 @@ import {
   showImageTool,
   showTextTool,
   startTaskTool,
+  abortToolCallTool,
+  steerSquadMemberTool,
   updateAgentTool,
   updateTaskOwnerTool,
   useCandidateForTaskTool,
@@ -71,6 +73,8 @@ import {
   type ShowImageInput,
   type ShowTextInput,
   type StartTaskToolInput,
+  type AbortToolCallToolInput,
+  type SteerSquadMemberInput,
   type UpdateAgentToolInput,
   type UpdateTaskOwnerToolInput,
   type UseCandidateForTaskInput,
@@ -89,6 +93,7 @@ import {
   repoIdFromDeskTaskId,
   taskQuestionText,
   taskRosterOwner,
+  type AbortToolCallInput,
 } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -773,7 +778,8 @@ export class TaskRunService {
     const message = input.message.trim();
     const attachments = input.attachments ?? [];
     if (input.interrupt) {
-      const active = this.requireActive(input.taskId);
+      const active = this.liveMain(input.taskId) ?? this.live(input.taskId, "side");
+      if (!active) throw new Error("No active Agent session for this task.");
       if (!input.messageId) throw new Error("An interrupting follow-up must identify a queued message.");
       if (message || attachments.length) throw new Error("An interrupting follow-up cannot replace the queued message content.");
       const sent = await this.interruptPendingFollowup(active, input.messageId);
@@ -783,7 +789,7 @@ export class TaskRunService {
     if (input.discard) {
       if (!input.messageId) throw new Error("A discarded follow-up must identify a queued message.");
       if (message || attachments.length) throw new Error("A discarded follow-up cannot replace the queued message content.");
-      const active = this.activeRun(input.taskId);
+      const active = this.liveMain(input.taskId) ?? this.live(input.taskId, "side");
       if (active && await this.discardPendingFollowup(active, input.messageId)) {
         await this.removeOutboxFollowup(input.taskId, input.messageId);
         return;
@@ -868,7 +874,7 @@ export class TaskRunService {
       );
       await this.projectService.setTaskPendingInitialAttachments(input.taskId, []);
       await this.persistTaskConversation(run, result.sessionId);
-      const freshActive = this.activeRun(run.taskId);
+      const freshActive = this.liveMain(run.taskId);
       if (continuity.mode === "fresh" && (task.conversationOutbox?.length ?? 0) > 0) {
         await this.projectService.setTaskConversationOutbox(run.taskId, []);
       }
@@ -889,7 +895,8 @@ export class TaskRunService {
       }
       return;
     }
-    const active = this.requireActive(input.taskId);
+    const active = this.liveMain(input.taskId) ?? this.live(input.taskId, "side");
+    if (!active) throw new Error("No active Agent session for this task.");
     if (!active.sessionId) throw new Error("Agent session is not ready.");
     active.pendingFollowups.push(followup);
     await this.recordAndEmit(active, {
@@ -1175,6 +1182,185 @@ export class TaskRunService {
     const main = actives.find((active) => active.lane === "main") ?? actives[0]!;
     await this.recordAndEmit(main, { taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
     return task;
+  }
+
+  async abortToolCall(input: AbortToolCallInput): Promise<string> {
+    const taskId = input.taskId.trim();
+    if (!taskId) throw new Error("taskId required");
+
+    let active: ActiveRun | null = null;
+    let targetRunId: string | null = null;
+    let targetAgentId: string | null = null;
+    let targetLane: AgentRun["lane"] = "main";
+
+    if (input.runId) {
+      active = this.liveByRunId(input.runId);
+      if (active && active.taskId !== taskId) {
+        throw new Error("Run does not belong to this task.");
+      }
+      if (!active) {
+        const run = await this.workflowService.getAgentRun(input.runId);
+        if (run.taskId !== taskId) {
+          throw new Error("Run does not belong to this task.");
+        }
+        targetRunId = run.id;
+        targetAgentId = run.agent.agentId;
+        targetLane = run.lane;
+      } else {
+        targetRunId = active.runId;
+        targetAgentId = active.agentId;
+        targetLane = active.lane;
+      }
+    } else {
+      active = this.liveMain(taskId) ?? this.activeRun(taskId);
+      if (active) {
+        targetRunId = active.runId;
+        targetAgentId = active.agentId;
+        targetLane = active.lane;
+      } else {
+        const runs = await this.workflowService.listTaskAgentRuns(taskId);
+        const lastRun = runs.at(-1);
+        if (!lastRun) throw new Error("No Agent Run found for this task.");
+        targetRunId = lastRun.id;
+        targetAgentId = lastRun.agent.agentId;
+        targetLane = lastRun.lane;
+      }
+    }
+
+    const events = await this.eventStore.list(targetRunId);
+    interface RunningToolState {
+      tool: string;
+      callId: string | null;
+      sessionId: string;
+      title: string | null;
+      detail: string | null;
+      status: string;
+    }
+    const toolsByKey = new Map<string, RunningToolState>();
+    for (const record of events) {
+      if (record.kind !== "tool") continue;
+      const payload = record.payload as {
+        tool?: unknown;
+        status?: unknown;
+        callId?: unknown;
+        title?: unknown;
+        detail?: unknown;
+        sessionId?: unknown;
+      };
+      if (typeof payload.tool !== "string" || typeof payload.status !== "string") continue;
+      const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : "";
+      const callId = typeof payload.callId === "string" && payload.callId ? payload.callId : null;
+      const key = callId ? `${sessionId}:${callId}` : `${sessionId}:${payload.tool}`;
+      const existing = toolsByKey.get(key);
+      const isNewInvocation = !existing || existing.status !== "running";
+      const detail = typeof payload.detail === "string"
+        ? (isNewInvocation ? payload.detail : mergeToolDetail(existing.detail, payload.detail))
+        : (isNewInvocation ? null : (existing?.detail ?? null));
+      const title = typeof payload.title === "string"
+        ? payload.title
+        : (isNewInvocation ? null : (existing?.title ?? null));
+
+      toolsByKey.set(key, {
+        tool: payload.tool,
+        callId,
+        sessionId,
+        title,
+        detail: detail ?? null,
+        status: payload.status,
+      });
+    }
+
+    const runningTools = Array.from(toolsByKey.values()).filter((tool) => tool.status === "running");
+
+    const targetCallId = input.callId?.trim() || undefined;
+    const targetSessionId = input.sessionId?.trim() || undefined;
+
+    let runningTool: RunningToolState | undefined;
+    if (targetCallId) {
+      const matches = runningTools.filter((tool) => {
+        if (tool.callId !== targetCallId) return false;
+        if (targetSessionId && tool.sessionId !== targetSessionId) return false;
+        return true;
+      });
+      if (matches.length === 0) {
+        throw new Error(`No running tool call found with callId: ${targetCallId}`);
+      }
+      if (matches.length > 1) {
+        throw new Error(`Multiple running tool calls found with callId: ${targetCallId}; sessionId is required.`);
+      }
+      runningTool = matches[0]!;
+    } else {
+      const matches = targetSessionId
+        ? runningTools.filter((tool) => tool.sessionId === targetSessionId)
+        : runningTools;
+      if (matches.length === 0) {
+        throw new Error("No running tool call found.");
+      }
+      if (matches.length > 1) {
+        throw new Error("Multiple running tool calls found; callId is required.");
+      }
+      runningTool = matches[0]!;
+    }
+
+    if (active?.toolSession && runningTool.callId) {
+      active.toolSession.abort(runningTool.callId);
+    }
+
+    if (active && runningTool.sessionId) {
+      await active.service.abort(runningTool.sessionId).catch(() => false);
+    }
+
+    const prevDetail = runningTool.detail?.trim();
+    const mergedDetail = prevDetail ? `${prevDetail}\n\nForce-ended` : "Force-ended";
+
+    if (!active) {
+      const record = await this.eventStore.append({
+        runId: targetRunId,
+        taskId,
+        kind: "tool",
+        payload: {
+          sessionId: runningTool.sessionId,
+          tool: runningTool.tool,
+          status: "error",
+          title: runningTool.title,
+          callId: runningTool.callId,
+          detail: mergedDetail,
+        },
+      });
+
+      this.emit({
+        taskId,
+        runId: targetRunId,
+        agentId: targetAgentId,
+        lane: targetLane,
+        kind: "tool",
+        sessionId: runningTool.sessionId,
+        tool: runningTool.tool,
+        status: "error",
+        title: runningTool.title,
+        callId: runningTool.callId,
+        detail: mergedDetail,
+        recordId: record.id,
+        sequence: record.sequence,
+        occurredAt: record.createdAt,
+      });
+    } else {
+      await this.recordAndEmit(active, {
+        taskId,
+        runId: targetRunId,
+        agentId: targetAgentId,
+        lane: targetLane,
+        kind: "tool",
+        sessionId: runningTool.sessionId,
+        tool: runningTool.tool,
+        status: "error",
+        title: runningTool.title,
+        callId: runningTool.callId,
+        detail: mergedDetail,
+      });
+    }
+
+    return `Force-ended tool call ${runningTool.tool}${runningTool.callId ? ` (${runningTool.callId})` : ""}.`;
   }
 
   private async haltActive(active: ActiveRun, issue: string): Promise<void> {
@@ -1567,6 +1753,7 @@ export class TaskRunService {
     const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, lane: active.lane };
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       if (active.reconnect) {
         active.reconnect.streamed = true;
         // Output started, so the channel is back and any queued retry is redundant.
@@ -1583,6 +1770,7 @@ export class TaskRunService {
     }
     if (event.kind === "tool") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       if (active.reconnect) {
         active.reconnect.streamed = true;
         if (active.reconnect.timer) {
@@ -1604,6 +1792,7 @@ export class TaskRunService {
     }
     if (event.kind === "permission") {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       const record = await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "permission", payload: { request: event.request } });
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
       if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_permission");
@@ -1634,6 +1823,7 @@ export class TaskRunService {
     }
     if (event.kind === "question") {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_input" });
       const preview = taskQuestionText(event.request);
@@ -1663,6 +1853,7 @@ export class TaskRunService {
       // review or complete the task while the replacement is being sent.
       if (active.sendingFollowup) {
         active.sessionIdle = true;
+        active.sendingFollowup = false;
         return;
       }
       // A pending handoff summary request owns this idle: capture everything the
@@ -1881,7 +2072,6 @@ export class TaskRunService {
 
   private async dispatchNextFollowup(active: ActiveRun): Promise<boolean> {
     if (!this.isCurrentActive(active) || !active.sessionId || !active.sessionIdle || active.sendingFollowup) return false;
-    if (active.lane === "main" && this.writableMemberLive(active.taskId)) return false;
     const followup = active.pendingFollowups.shift();
     if (!followup) return false;
     active.sendingFollowup = true;
@@ -1927,7 +2117,6 @@ export class TaskRunService {
 
   private async interruptPendingFollowup(active: ActiveRun, messageId: string): Promise<boolean> {
     if (!this.isCurrentActive(active) || !active.sessionId || active.sendingFollowup) return false;
-    if (active.lane === "main" && this.writableMemberLive(active.taskId)) return false;
     const steer = active.service.steer;
     if (!steer) return false;
     const index = active.pendingFollowups.findIndex((followup) => followup.id === messageId);
@@ -2764,6 +2953,7 @@ ${message}`;
         renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
         readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
         assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
+        steerSquadMemberTool((input, ctx) => this.executeSteerSquadMember(ctx, input)),
         listContextTool((input, ctx) => this.executeListContext(ctx, input)),
         listCandidatesTool((input, ctx) => this.executeListCandidates(ctx, input)),
         protectCandidateTool((input, ctx) => this.executeProtectCandidate(ctx, input)),
@@ -2787,6 +2977,7 @@ ${message}`;
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
       updateTaskOwnerTool((input, ctx) => this.executeUpdateTaskOwner(ctx, input)),
       startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
+      abortToolCallTool((input, ctx) => this.executeAbortToolCall(ctx, input)),
     ], context);
     if (tools.length === 0) return;
     active.toolSession = await openAgentToolSession({
@@ -3158,6 +3349,23 @@ ${message}`;
     return `Started task ${task.title} (${task.id}). It does not change this task.`;
   }
 
+  private async executeAbortToolCall(context: ToolContext, input: AbortToolCallToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    const targetTaskId = input.taskId?.trim() || active.taskId;
+    if (targetTaskId !== active.taskId) {
+      const currentRepoId = await this.repoIdForRun(active.taskId);
+      const targetRepoId = await this.repoIdForRun(targetTaskId);
+      if (targetRepoId !== currentRepoId) throw new Error("Task is not in this project.");
+    }
+    const runId = input.runId?.trim() || (targetTaskId === active.taskId ? active.runId : undefined);
+    const callId = input.callId?.trim() || undefined;
+    return this.abortToolCall({
+      taskId: targetTaskId,
+      ...(runId !== undefined ? { runId } : {}),
+      ...(callId !== undefined ? { callId } : {}),
+    });
+  }
+
   private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {
     const active = this.activeForTool(context);
     if (active.lane !== "main") throw new Error("Only the live squad leader can assign a member.");
@@ -3208,6 +3416,56 @@ ${message}`;
       message: `Queued assignment to ${member.name}. They take exclusive write access after this turn.`,
     });
     return `Queued ${member.name} (${member.workspaceMode}). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
+  }
+
+  private async executeSteerSquadMember(context: ToolContext, input: SteerSquadMemberInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (active.lane !== "main") throw new Error("Only the live squad leader can steer a member.");
+    const task = await this.projectService.getTask(context.taskId);
+    const squad = task.squadSnapshot;
+    if (!squad) throw new Error("This task is not owned by a squad.");
+    if (active.agentId !== squad.leaderAgentId) {
+      throw new Error("Only the squad leader can steer a member.");
+    }
+    if (input.agentId === squad.leaderAgentId || input.agentId === active.agentId) {
+      throw new Error("Steer a squad member, not the leader.");
+    }
+    const member = squad.members.find((item) => item.agentId === input.agentId);
+    if (!member) throw new Error("That Agent is not in this squad snapshot.");
+    const target = this.liveMembers(task.id).find((item) => item.agentId === input.agentId);
+    if (!target || !target.sessionId) {
+      throw new Error(`Squad member ${member.name} (${input.agentId}) is not currently running on this task.`);
+    }
+    const steer = target.service.steer;
+    if (!steer) {
+      throw new Error(`The runtime for squad member ${member.name} does not support steering interruptions.`);
+    }
+    if (target.sendingFollowup) {
+      throw new Error(`Squad member ${member.name} is already receiving guidance.`);
+    }
+    const messageId = `followup_${randomBytes(6).toString("hex")}`;
+    target.sendingFollowup = true;
+    target.sessionIdle = false;
+    try {
+      const sent = await steer.call(target.service, target.sessionId, input.message, undefined, target.target.model ?? undefined);
+      if (!sent) {
+        throw new Error(`The runtime for squad member ${member.name} did not accept the steering interruption.`);
+      }
+      target.sessionIdle = false;
+      await this.recordAndEmit(target, {
+        taskId: target.taskId,
+        kind: "followup",
+        messageId,
+        message: input.message,
+        attachments: [],
+        status: "sent",
+        source: "followup",
+      });
+    } catch (error) {
+      target.sendingFollowup = false;
+      throw error;
+    }
+    return `Sent steering interruption to ${member.name} (${member.agentId}). The member continues running with this guidance.`;
   }
 
   private async hasQueuedWritableAssignment(leader: ActiveRun, taskId: string): Promise<boolean> {
@@ -3329,7 +3587,7 @@ ${message}`;
     if (leader?.sessionId) {
       const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments: [] as ImageAttachmentInput[], source: "squad-assignment" as const };
       leader.pendingFollowups.push(followup);
-      if (!leader.sessionIdle || this.writableMemberLive(taskId)) {
+      if (!leader.sessionIdle) {
         await this.recordAndEmit(leader, {
           taskId,
           kind: "followup",
@@ -3629,4 +3887,11 @@ function errorMessage(error: unknown): string {
 
 function isMissingDirectoryError(error: unknown): boolean {
   return error instanceof Error && /^Directory does not exist: /.test(error.message);
+}
+
+function mergeToolDetail(previous?: string | null, next?: string | null): string | null | undefined {
+  if (!previous) return next;
+  if (!next || previous === next || previous.includes(next)) return previous;
+  if (next.includes(previous)) return next;
+  return `${previous}\n\n${next}`.slice(-20_000);
 }

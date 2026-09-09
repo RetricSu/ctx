@@ -44,7 +44,8 @@ const PI_CLI_RUNTIME_CONFIGS: Record<PiCliRuntimeId, PiCliRuntimeConfig> = {
 };
 
 const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-const READ_ONLY_TOOLS = "read,grep,find,ls";
+const PI_READ_ONLY_TOOLS = "read,grep,find,ls";
+const OMP_READ_ONLY_TOOLS = "read,grep,glob";
 
 interface PendingRequest {
   resolve(value: Record<string, unknown>): void;
@@ -712,14 +713,17 @@ export async function inspectPiInstallation(
 }
 
 function piSpawnArgs(options: AgentRuntimeStartOptions): string[] {
+  const isOmp = options.target.runtimeId === "omp";
   const args = ["--mode", "rpc"];
   const adapters = runtimeToolAdapters(options);
   if (adapters?.piExtensionPath) args.push("-e", adapters.piExtensionPath);
   if (options.candidate) {
-    args.push("--no-tools", "--no-session", "--no-approve");
+    args.push("--no-tools", "--no-session");
+    if (!isOmp) args.push("--no-approve");
   } else if (options.workspaceMode === "read_only") {
-    args.push("--tools", READ_ONLY_TOOLS, "--approve");
-  } else {
+    args.push("--tools", isOmp ? OMP_READ_ONLY_TOOLS : PI_READ_ONLY_TOOLS);
+    if (!isOmp) args.push("--approve");
+  } else if (!isOmp) {
     args.push("--approve");
   }
   const model = options.target.model;

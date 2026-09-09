@@ -23,6 +23,7 @@ const requiredTokens = [
   "--border-subtle",
   "--accent",
   "--accent-text",
+  "--todo",
   "--success-soft",
   "--access-full",
   "--radius-row",

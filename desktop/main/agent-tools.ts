@@ -70,6 +70,7 @@ export interface AgentToolSession {
   readonly adapters: AgentToolAdapterFiles;
   readonly loopback: { port: number; token: string };
   invoke(name: string, args?: unknown, toolCallId?: string): Promise<string>;
+  abort(toolCallId: string): boolean;
   close(): Promise<void>;
 }
 
@@ -145,6 +146,7 @@ export async function openAgentToolSession(options: {
       adapters,
       loopback: { port: address.port, token },
       invoke: (name, args, toolCallId) => host.invoke(name, args ?? {}, toolCallId),
+      abort: (toolCallId) => host.abort(toolCallId),
       async close() {
         if (closed) return;
         closed = true;
@@ -160,11 +162,17 @@ export async function openAgentToolSession(options: {
   }
 }
 
+interface InFlightInvoke {
+  toolCallId?: string | undefined;
+  abort(reason?: string): void;
+}
+
 class ToolHost {
   private closed = false;
   private readonly toolsByName: Map<string, ToolDefinition>;
   private readonly callResults = new Map<string, string>();
   private readonly onceResults = new Map<string, string>();
+  private readonly inFlightInvokes = new Set<InFlightInvoke>();
 
   constructor(
     private readonly context: ToolContext,
@@ -187,20 +195,56 @@ class ToolHost {
       if (cached !== undefined) return cached;
     }
     const parsed = tool.parse(args);
-    if (tool.policy.approval === "human") {
-      const allowed = this.approve
-        ? await this.approve({ name: tool.name, arguments: parsed, context: this.context, risk: tool.policy.risk })
-        : false;
-      if (!allowed) throw new Error(`${tool.name} requires human approval.`);
+    let rejectInFlight!: (reason: Error) => void;
+    const abortPromise = new Promise<never>((_, reject) => {
+      rejectInFlight = reject;
+    });
+    const inFlight: InFlightInvoke = {
+      toolCallId,
+      abort: (reason = "Tool call aborted") => rejectInFlight(new Error(reason)),
+    };
+    this.inFlightInvokes.add(inFlight);
+    try {
+      const runExecution = async () => {
+        if (tool.policy.approval === "human") {
+          const allowed = this.approve
+            ? await this.approve({ name: tool.name, arguments: parsed, context: this.context, risk: tool.policy.risk })
+            : false;
+          if (!allowed) throw new Error(`${tool.name} requires human approval.`);
+        }
+        return await tool.execute(parsed, this.context);
+      };
+      const result = await Promise.race([
+        runExecution(),
+        abortPromise,
+      ]);
+      if (toolCallId) this.callResults.set(`${name}:${toolCallId}`, result);
+      if (tool.policy.once) this.onceResults.set(name, result);
+      return result;
+    } finally {
+      this.inFlightInvokes.delete(inFlight);
     }
-    const result = await tool.execute(parsed, this.context);
-    if (toolCallId) this.callResults.set(`${name}:${toolCallId}`, result);
-    if (tool.policy.once) this.onceResults.set(name, result);
-    return result;
+  }
+
+  abort(toolCallId: string): boolean {
+    if (!toolCallId) return false;
+    let matched = false;
+    for (const inFlight of Array.from(this.inFlightInvokes)) {
+      if (inFlight.toolCallId === toolCallId) {
+        inFlight.abort("Tool call aborted");
+        this.inFlightInvokes.delete(inFlight);
+        matched = true;
+      }
+    }
+    return matched;
   }
 
   close(): void {
     this.closed = true;
+    for (const inFlight of Array.from(this.inFlightInvokes)) {
+      inFlight.abort("Tool call aborted");
+    }
+    this.inFlightInvokes.clear();
   }
 }
 

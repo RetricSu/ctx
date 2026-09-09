@@ -229,6 +229,7 @@ function FloorPanel(props: {
   selectedTaskId?: string | null;
   nowMs?: number;
   initialView?: FloorView;
+  onFloorClick?: (() => void) | undefined;
 }): ReactElement {
   return (
     <TaskFloor
@@ -240,6 +241,7 @@ function FloorPanel(props: {
       nowMs={props.nowMs ?? Date.parse(now)}
       {...(props.initialView !== undefined ? { initialView: props.initialView } : {})}
       onSelectTask={() => undefined}
+      onFloorClick={props.onFloorClick}
     />
   );
 }
@@ -302,17 +304,26 @@ function FloorDeskPanel(props: {
   const hasContent = timeline.length > 0 || deskRunning;
   const exchange = latestDeskExchange(timeline, deskRuns);
   const deskSessions = groupDeskSessions(timeline, deskRuns);
+  const [deskOpen, setDeskOpen] = useState(props.deskOpen ?? false);
+  useEffect(() => {
+    setDeskOpen(props.deskOpen ?? false);
+  }, [props.deskOpen]);
   const [selectedKey, setSelectedKey] = useState<string>(() => props.selectedKey
     ?? (props.newConversation ? DESK_LOCAL_SESSION_KEY : (deskRuns.at(-1)?.id ?? DESK_LOCAL_SESSION_KEY)));
   return (
     <div className="floor-dispatch">
       <div className="floor-workspace">
-        <FloorPanel tasks={props.tasks} {...(props.runs ? { runs: props.runs } : {})} {...(props.live ? { live: props.live } : {})} />
+        <FloorPanel
+          tasks={props.tasks}
+          {...(props.runs ? { runs: props.runs } : {})}
+          {...(props.live ? { live: props.live } : {})}
+          onFloorClick={() => setDeskOpen(false)}
+        />
       </div>
       <DeskComposer
         hasContent={hasContent || props.forcePanel === true}
-        open={props.deskOpen ?? false}
-        onToggleOpen={noop}
+        open={deskOpen}
+        onToggleOpen={setDeskOpen}
         loading={props.loading === true}
         sessions={deskSessions}
         selectedKey={selectedKey}
@@ -724,6 +735,40 @@ function SideChatHistoryFixture(): ReactElement {
 }
 
 /** Forwarded side-chat summary in the main thread, with the source chip under the bubble. */
+function ToolRunningForceEndFixture(): ReactElement {
+  const [tool1Status, setTool1Status] = useState<"running" | "error">("running");
+  const [tool1Detail, setTool1Detail] = useState("bash -c 'sleep 300'");
+  const [tool2Status, setTool2Status] = useState<"running" | "error">("running");
+  const [tool2Detail, setTool2Detail] = useState("");
+
+  return (
+    <section className="thread" aria-label="Running tool force end">
+      <div className="tool-event-stack">
+        <ToolEvent
+          tool="bash"
+          title="sleep 300"
+          detail={tool1Detail}
+          status={tool1Status}
+          onAbort={() => {
+            setTool1Status("error");
+            setTool1Detail((prev) => `${prev}\n\nForce-ended`);
+          }}
+        />
+        <ToolEvent
+          tool="read"
+          title="src/core.ts"
+          detail={tool2Detail}
+          status={tool2Status}
+          onAbort={() => {
+            setTool2Status("error");
+            setTool2Detail("Force-ended");
+          }}
+        />
+      </div>
+    </section>
+  );
+}
+
 function SideChatSourceFixture(): ReactElement {
   return (
     <div className="user-message-group">
@@ -1614,6 +1659,7 @@ function DesignLanguageTokens(): ReactElement {
       <h3>Semantic</h3>
       <div className="token-grid">
         <TokenSwatch token="--accent" note="live / side" />
+        <TokenSwatch token="--todo" note="queued task" />
         <TokenSwatch token="--success" note="ready" />
         <TokenSwatch token="--warning" note="needs you" />
         <TokenSwatch token="--danger" note="stop / error" />
@@ -1667,6 +1713,7 @@ function DesignLanguageParts(): ReactElement {
       <div className="parts-row">
         <span className="status-dot is-ready" />
         <span className="status-dot is-live" />
+        <span className="status-dot is-todo" />
         <span className="status-dot is-attention" />
         <span className="status-dot is-danger" />
         <span className="status-dot is-idle" />
@@ -2787,6 +2834,13 @@ const catalog: FixtureSection[] = [
             </ThreadMessage>
           </section>
         ),
+      },
+      {
+        id: "tool-running-force-end",
+        title: "Running tool: Force end",
+        note: "running tool expands even with empty detail; expanded body shows Force end button",
+        width: 720,
+        render: () => <ToolRunningForceEndFixture />,
       },
     ],
   },

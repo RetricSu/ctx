@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { AgentDefinition, AgentRun, AgentRunStatus, TaskRunEvent } from "../../../shared/ipc.js";
+import type { AgentDefinition, AgentRun, AgentRunStatus, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
 import { SIDE_CHAT_DEFAULT_FOLLOWUP } from "../../../shared/ipc.js";
 import {
   AnalysisMessage,
@@ -43,6 +43,7 @@ interface SideChatDrawerProps {
   onStop(): void;
   onPermission(event: Extract<TaskRunEvent, { kind: "permission" }>, reply: "once" | "reject"): void;
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
+  onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
 }
 
 interface SideChatLaunchingDrawerProps {
@@ -265,7 +266,23 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
     flushText();
     if (event.kind === "tool") {
       if (!toolStackKey) toolStackKey = item.id;
-      toolBuffer.push(<ToolEvent key={item.id} tool={event.tool} title={event.title} detail={event.detail ?? null} status={event.status} />);
+      toolBuffer.push(
+        <ToolEvent
+          key={item.id}
+          tool={event.tool}
+          title={event.title}
+          detail={event.detail ?? null}
+          status={event.status}
+          onAbort={props.onAbortToolCall ? () => {
+            props.onAbortToolCall?.({
+              taskId: event.taskId || props.run.taskId,
+              runId: event.runId ?? props.run.id,
+              callId: event.callId ?? undefined,
+              sessionId: event.sessionId ?? undefined,
+            });
+          } : undefined}
+        />,
+      );
       continue;
     }
     flushTools();
