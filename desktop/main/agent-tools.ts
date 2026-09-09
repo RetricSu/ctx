@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import type { AgentRunLane } from "../shared/ipc.js";
-import { writeAgentToolAdapters, type AgentToolAdapterFiles } from "./agent-tool-adapters.js";
+import { writeAgentToolAdapters, type AgentToolAdapterFiles, type PiAdapterRuntimeId } from "./agent-tool-adapters.js";
 
 const LOOPBACK_HOST = "127.0.0.1";
 const MAX_INVOKE_BYTES = 64_000;
@@ -91,6 +91,7 @@ export async function openAgentToolSession(options: {
   context: ToolContext;
   tools: ToolDefinition[];
   approve?: ToolApprovalHandler;
+  piRuntimeId?: PiAdapterRuntimeId;
 }): Promise<AgentToolSession> {
   const tools = selectTools(options.tools, options.context);
   if (tools.length === 0) throw new Error("No Agent tools are visible in this session.");
@@ -135,7 +136,7 @@ export async function openAgentToolSession(options: {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Agent tool server failed to bind.");
     await mkdir(dir, { recursive: true });
-    const adapters = await writeAgentToolAdapters(dir, address.port, token, tools);
+    const adapters = await writeAgentToolAdapters(dir, address.port, token, tools, options.piRuntimeId);
     let closed = false;
     return {
       context: options.context,

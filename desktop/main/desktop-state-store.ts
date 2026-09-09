@@ -346,9 +346,9 @@ export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
     {
       id: MANAGER_AGENT_ID,
       name: "Manager",
-      description: "Board-watching teammate for splitting work, assigning it, and escalating blockers to the human.",
-      instructions: "Watch the board. Split work, assign it, and throw stuck tasks to the user. Do not write code or accept delivery.",
-      outputContract: "Return the board summary, what was assigned, and what needs the human.",
+      description: "Project Manager for understanding the whole project, coordinating clear work, and escalating blockers to the human.",
+      instructions: "Manage the whole project from the board. Understand questions, inspect state when useful, discuss options, and create or assign work only when it is clearly requested or actionable. Do not write code or accept delivery.",
+      outputContract: "Return the relevant project view, what was discussed or assigned, and what needs the human.",
       icon: "sparkles",
       color: "#3d6b8a",
       status: "active",
@@ -715,7 +715,7 @@ function isTaskDiffLedger(value: unknown): value is TaskDiffLedger {
 }
 
 function isRuntimeTarget(value: unknown): value is RuntimeTarget {
-  if (!isRecord(value) || (value.runtimeId !== "opencode" && value.runtimeId !== "codex" && value.runtimeId !== "pi" && value.runtimeId !== "dsh")) return false;
+  if (!isRecord(value) || (value.runtimeId !== "opencode" && value.runtimeId !== "codex" && value.runtimeId !== "pi" && value.runtimeId !== "omp" && value.runtimeId !== "dsh")) return false;
   if (value.profileId !== null && typeof value.profileId !== "string") return false;
   if (value.reasoningEffort !== null && typeof value.reasoningEffort !== "string") return false;
   return value.model === null || (isRecord(value.model)

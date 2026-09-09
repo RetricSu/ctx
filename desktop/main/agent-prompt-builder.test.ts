@@ -186,8 +186,8 @@ test("desk prompt keeps Manager identity and forbids delivery without a task bri
     agent: {
       agentId: "agent_manager",
       name: "Manager",
-      instructions: "Watch the board. Split work, assign it, and throw stuck tasks to the user. Do not write code or accept delivery.",
-      outputContract: "Return the board summary, what was assigned, and what needs the human.",
+      instructions: "Manage the whole project from the board. Understand questions, inspect state when useful, discuss options, and create or assign work only when it is clearly requested or actionable. Do not write code or accept delivery.",
+      outputContract: "Return the relevant project view, what was discussed or assigned, and what needs the human.",
       workspaceMode: "read_only",
       accessCeiling: "auto",
       continuity: [{ id: "c1", kind: "working_pattern", text: "Ask before splitting large work." }],
@@ -200,7 +200,11 @@ test("desk prompt keeps Manager identity and forbids delivery without a task bri
   assert.match(prompt.system, /project Manager desk/);
   assert.match(prompt.system, /inspect_floor/);
   assert.match(prompt.system, /Do not write code or accept delivery/);
+  assert.match(prompt.system, /do not treat every question, idea, or discussion as a task/i);
+  assert.match(prompt.system, /ask the user before calling create_task/i);
   assert.match(prompt.system, /default construction owner/);
+  assert.match(prompt.system, /update_task_owner/);
+  assert.match(prompt.system, /start_task/);
   assert.match(prompt.system, /Ask before splitting large work/);
   assert.doesNotMatch(prompt.system, /squad member assignment/);
   assert.match(prompt.prompt, /What's stuck\?/);

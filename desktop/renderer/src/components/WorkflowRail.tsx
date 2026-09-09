@@ -37,7 +37,7 @@ import type {
   RuntimeTarget,
   TaskRecord,
 } from "../../../shared/ipc.js";
-import { hasLiveRun, hasLiveSideSession, isAgentRunInProgress } from "../../../shared/ipc.js";
+import { hasLiveRun, hasLiveSideSession, isAgentRunInProgress, SIDE_CHAT_DEFAULT_OPENING } from "../../../shared/ipc.js";
 import { deliveryCheckFailed, deliveryCheckFeedback, isAcceptanceCheckIssue } from "../delivery-check.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js";
@@ -139,8 +139,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         event.preventDefault();
         if (props.busy || !mainInactive || sideChatActive || actionCatalog.state !== "ready") return;
         if (actionForm === "side") {
-          if (!sideChatMessage.trim()) return;
-          props.onStartSideChat(actionAgent.id, sideChatMessage.trim(), actionRuntimeTarget);
+          props.onStartSideChat(actionAgent.id, sideChatMessage.trim() || SIDE_CHAT_DEFAULT_OPENING, actionRuntimeTarget);
           setSideChatMessage("");
           setActionForm(null);
           return;
@@ -190,11 +189,10 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         </div>
       </div>
       <label className="agent-action-prompt">
-        <small>{actionForm === "side" ? "Opening message" : "Handoff note"}{actionForm === "handoff" ? <em>Optional</em> : null}</small>
+        <small>{actionForm === "side" ? "Opening message" : "Handoff note"}<em>Optional</em></small>
         {actionForm === "side" ? (
           <textarea
             rows={3}
-            required
             maxLength={4000}
             placeholder={`What do you want to discuss with ${actionAgent.name}?`}
             value={sideChatMessage}
@@ -216,7 +214,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       <button
         className="button-primary"
         type="submit"
-        disabled={props.busy || !mainInactive || sideChatActive || actionCatalog.state !== "ready" || (actionForm === "side" && !sideChatMessage.trim())}
+        disabled={props.busy || !mainInactive || sideChatActive || actionCatalog.state !== "ready"}
       >
         {actionForm === "side" ? "Start side chat" : handoffConfirming ? `Hand off to ${actionAgent.name}?` : "Open new chat"}
       </button>
@@ -1020,9 +1018,11 @@ function runTargetLabel(run: AgentRun): string {
     ? "Codex"
     : run.runtimeTarget.runtimeId === "pi"
       ? "Pi"
-      : run.runtimeTarget.runtimeId === "dsh"
-        ? "DeepSeek Harness"
-        : "OpenCode";
+      : run.runtimeTarget.runtimeId === "omp"
+        ? "Oh My Pi"
+        : run.runtimeTarget.runtimeId === "dsh"
+          ? "DeepSeek Harness"
+          : "OpenCode";
   const model = run.runtimeTarget.model?.modelId;
   const reasoning = run.runtimeTarget.reasoningEffort ? `${run.runtimeTarget.reasoningEffort} reasoning` : null;
   return [runtime, model, reasoning].filter(Boolean).join(" · ");

@@ -3,14 +3,17 @@ import { ChevronUp } from "lucide-react";
 import { formatDeskRelativeTime } from "../desk-sessions.js";
 
 // The Manager desk collapses into one quiet row fused above the composer:
-// the latest exchange at a glance, and the affordance that expands the
-// conversation panel. When the panel is open the strip is gone — the close
-// control lives in the panel's own top bar.
+// the latest exchange at a glance, the run state, and the affordance that
+// expands the conversation panel. When the panel is open the strip is gone —
+// the close control lives in the panel's own top bar.
 
 interface DeskStripProps {
   /** A desk run is mid-turn (or a send is in flight) — show the shimmer instead of stale text. */
   working: boolean;
+  /** The latest session ended failed/stopped — the dot turns warning. */
   failed: boolean;
+  /** Short run-state word: Running, Idle, Stopped, Failed, Completed, New. */
+  runState: string | null;
   text: string;
   at: string;
   onToggle(): void;
@@ -32,6 +35,9 @@ export function DeskStrip(props: DeskStripProps): ReactElement {
       ) : (
         <span className="desk-strip-latest">{props.text || "No exchanges yet"}</span>
       )}
+      {!props.working && props.runState ? (
+        <span className="desk-strip-state">{props.runState}</span>
+      ) : null}
       {!props.working && props.at ? (
         <span className="desk-strip-time">{formatDeskRelativeTime(props.at, Date.now())}</span>
       ) : null}

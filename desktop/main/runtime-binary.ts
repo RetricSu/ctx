@@ -70,6 +70,7 @@ export async function runtimeProcessEnvironment(
     path.join(homeDir, ".opencode", "bin"),
     path.join(homeDir, ".codex", "bin"),
     path.join(homeDir, ".pi", "bin"),
+    path.join(homeDir, ".omp", "bin"),
     path.join(homeDir, ".local", "bin"),
     path.join(homeDir, "Library", "pnpm"),
     path.join(homeDir, ".cargo", "bin"),

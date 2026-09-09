@@ -60,6 +60,9 @@ export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
 export const CREATE_TASK_NAME = "create_task";
 export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; starts the first run unless autostart is false, in which case it stays queued. Does not change this task.";
 
+export const UPDATE_TASK_OWNER_NAME = "update_task_owner";
+export const UPDATE_TASK_OWNER_DESCRIPTION = "Update the owner of a queued ctx task in this project. Use it before start_task to reassign a ready_to_run Todo to a different Agent or Squad. taskId and ownerId are required. Does not change this task.";
+
 export const START_TASK_NAME = "start_task";
 export const START_TASK_DESCRIPTION = "Start a queued ctx task in this project from the board. Use it for tasks created with autostart false, or any ready_to_run task that never started. taskId comes from list_tasks or inspect_floor. Does not change this task.";
 
@@ -105,6 +108,11 @@ export interface CreateTaskToolInput {
   autostart: boolean;
 }
 
+export interface UpdateTaskOwnerToolInput {
+  taskId: string;
+  owner: RosterOwner;
+}
+
 export interface StartTaskToolInput {
   taskId: string;
 }
@@ -116,7 +124,7 @@ const USAGE_TOOL_MESSAGE_MAX = 80;
 const OWNER_TYPES: RosterOwner["type"][] = ["agent", "squad"];
 const PLACEMENTS: TaskPlacement[] = ["isolated", "primary"];
 const AGENT_ICONS = ["sparkles", "hammer", "search", "check"];
-const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "dsh"];
+const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "omp", "dsh"];
 const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   name: { type: "string", description: "Agent name, max 80 chars." },
   description: { type: "string", description: "Short description, max 600 chars." },
@@ -126,9 +134,9 @@ const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   color: { type: "string", description: "Six-digit hex color, for example #5b6ee1." },
   workspaceMode: { type: "string", enum: WORKSPACE_MODES, description: "read_write or read_only." },
   accessCeiling: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
-  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, or dsh. Omit to leave unset." },
+  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, omp, or dsh. Omit to leave unset." },
   profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
-  providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode and Pi models." },
+  providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
   modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
   reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
 };
@@ -173,6 +181,8 @@ export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status"
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
  * - CreateTask — same fields as human New Task; current repo; create only
+ * - UpdateTaskOwner — update owner of a queued task before starting it
+ * - StartTask — start a queued task in this project from the board
  */
 export function renameTaskTool(
   execute: (title: string, context: ToolContext) => Promise<string>,
@@ -531,16 +541,18 @@ function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | 
     && omittedRuntimeField(record.reasoningEffort)
   ) return null;
   if (typeof record.runtimeId !== "string" || !RUNTIME_IDS.includes(record.runtimeId as RuntimeId)) {
-    throw new Error("runtimeId must be opencode, codex, pi, or dsh");
+    throw new Error("runtimeId must be opencode, codex, pi, omp, or dsh");
   }
   const runtimeId = record.runtimeId as RuntimeId;
   const profileId = optionalNullableText(record.profileId, "profileId");
   const reasoningEffort = optionalNullableText(record.reasoningEffort, "reasoningEffort");
+  if (runtimeId === "omp" && profileId) throw new Error("Oh My Pi does not support custom profiles");
   if (omittedRuntimeField(record.modelId) && omittedRuntimeField(record.providerId)) {
     return { runtimeId, profileId, model: null, reasoningEffort };
   }
   if (typeof record.modelId !== "string" || !record.modelId.trim()) throw new Error("modelId required when setting a provider or model");
-  if ((runtimeId === "opencode" || runtimeId === "pi") && typeof record.providerId !== "string") {
+  if ((runtimeId === "opencode" || runtimeId === "pi" || runtimeId === "omp") && typeof record.providerId !== "string") {
+    if (runtimeId === "omp") throw new Error("Oh My Pi models require providerId");
     throw new Error("OpenCode and Pi models require providerId");
   }
   if (record.providerId !== undefined && record.providerId !== null && typeof record.providerId !== "string") {
@@ -685,9 +697,9 @@ export function createTaskTool(
         ownerId: { type: "string", description: "Owner Agent or Squad id. Omit to keep the current Agent." },
         placement: { type: "string", enum: PLACEMENTS, description: "isolated or primary. Defaults to isolated." },
         autostart: { type: "boolean", description: "Start the first run immediately. Default true; false keeps the task queued on the board." },
-        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, or dsh. Omit to use the owner's default. Squad owners cannot override." },
+        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Omit to use the owner's default. Squad owners cannot override." },
         profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
-        providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode and Pi models." },
+        providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
         modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
         reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
       },
@@ -731,6 +743,58 @@ export function parseCreateTaskInput(input: unknown): CreateTaskToolInput {
     placement,
     runtimeTarget,
     autostart: parseOptionalAutostart(record.autostart),
+  };
+}
+
+export function updateTaskOwnerTool(
+  execute: (input: UpdateTaskOwnerToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: UPDATE_TASK_OWNER_NAME,
+    description: UPDATE_TASK_OWNER_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks. Must be in this project and queued (ready_to_run)." },
+        ownerType: { type: "string", enum: OWNER_TYPES, description: "agent or squad. Defaults to agent." },
+        ownerId: { type: "string", description: "Owner Agent or Squad id." },
+      },
+      required: ["taskId", "ownerId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseUpdateTaskOwnerInput,
+    execute: (input, context) => execute(input as UpdateTaskOwnerToolInput, context),
+    pi: {
+      label: "Update task owner",
+      promptSnippet: "Update the owner of a queued task in this project",
+      promptGuidelines: [
+        "Use update_task_owner to reassign a queued task (ready_to_run) in this project before starting it. taskId and ownerId are required. ownerType is agent or squad (defaults to agent). It does not change the current task.",
+      ],
+    },
+  };
+}
+
+export function parseUpdateTaskOwnerInput(input: unknown): UpdateTaskOwnerToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string") throw new Error("taskId required");
+  const taskId = record.taskId.trim();
+  if (!taskId) throw new Error("taskId required");
+
+  const ownerType = optionalEnum(record.ownerType, OWNER_TYPES, "ownerType") ?? "agent";
+  if (typeof record.ownerId !== "string") throw new Error("ownerId required");
+  const ownerId = record.ownerId.trim();
+  if (!ownerId) throw new Error("ownerId required");
+
+  return {
+    taskId,
+    owner: { type: ownerType, id: ownerId },
   };
 }
 

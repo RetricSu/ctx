@@ -145,18 +145,36 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   assert.ok(inspect);
   await assert.rejects(inspect, /Desk is not a construction task/);
 
-  // A desk session can queue a Todo and start it later, like create_task.
+  // A desk session can queue a Todo, update its owner, and start it later.
   const queued = await fake.starts[0]?.toolSession?.invoke("create_task", { title: "Queued docs pass", autostart: false });
   assert.match(queued ?? "", /without starting it/);
   const queuedTask = (await projectService.listTasks()).find((task) => task.title === "Queued docs pass");
   assert.ok(queuedTask);
   assert.equal(queuedTask.status, "ready_to_run");
-  const started = await fake.starts[0]?.toolSession?.invoke("start_task", { taskId: queuedTask.id });
+
+  // Reassigning to Manager from desk redirects to defaultOwner with a warning note.
+  const deskSession = fake.starts[0]?.toolSession;
+  assert.ok(deskSession);
+  const reassignedManager = await deskSession.invoke("update_task_owner", {
+    taskId: queuedTask.id,
+    ownerId: MANAGER_AGENT_ID,
+  });
+  assert.match(reassignedManager ?? "", /Manager cannot own construction work/);
+  assert.match(reassignedManager ?? "", /project default owner/);
+  const afterManager = await projectService.getTask(queuedTask.id);
+  assert.notEqual(afterManager.ownerAgentId, MANAGER_AGENT_ID);
+
+  // Desk target is rejected.
+  await assert.rejects(deskSession.invoke("update_task_owner", { taskId: deskId, ownerId: "agent_generalist" }), /Desk is not a construction task/);
+
+  // Reassign to agent_generalist explicitly and start.
+  await deskSession.invoke("update_task_owner", { taskId: queuedTask.id, ownerId: "agent_generalist" });
+  assert.equal((await projectService.getTask(queuedTask.id)).ownerAgentId, "agent_generalist");
+
+  const started = await deskSession.invoke("start_task", { taskId: queuedTask.id });
   assert.match(started ?? "", /Started task Queued docs pass/);
   assert.equal((await projectService.getTask(queuedTask.id)).status, "running");
   // Desk targets are still rejected.
-  const deskSession = fake.starts[0]?.toolSession;
-  assert.ok(deskSession);
   await assert.rejects(deskSession.invoke("start_task", { taskId: deskId }), /Desk is not a construction task/);
 });
 

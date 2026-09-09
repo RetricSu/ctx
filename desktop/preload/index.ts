@@ -30,6 +30,7 @@ import {
   type UpdateTaskRuntimeTargetInput,
   type UpdateTaskRuntimeSelectionInput,
   type UpdateTaskAccessModeInput,
+  type UpdateTaskOwnerInput,
   type UpdateAgentInput,
   type UpdateAgentContinuityInput,
   type UpdateSquadInput,
@@ -54,9 +55,11 @@ import {
   type StartSpeechStreamInput,
   type WriteProjectTerminalInput,
   type WorkflowEvent,
+  type TrayPreview,
 } from "../shared/ipc.js";
 
 const api: DesktopApi = Object.freeze({
+  getAppVersion: () => ipcRenderer.invoke(DESKTOP_IPC.getAppVersion),
   inspectRuntimes: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntimes),
   listRuntimeModels: (input: ListRuntimeModelsInput) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, input),
   inspectUsage: (input: InspectUsageInput) => ipcRenderer.invoke(DESKTOP_IPC.inspectUsage, input),
@@ -77,6 +80,14 @@ const api: DesktopApi = Object.freeze({
     return () => ipcRenderer.removeListener(DESKTOP_IPC.speechStreamEvent, wrapped);
   },
   getPreferredSystemLanguages: () => ipcRenderer.invoke(DESKTOP_IPC.getPreferredSystemLanguages),
+  inspectTrayPreview: (selectedTaskId?: string | null): Promise<TrayPreview> => ipcRenderer.invoke(DESKTOP_IPC.inspectTrayPreview, selectedTaskId ?? null),
+  openTaskFromTray: (taskId?: string | null) => ipcRenderer.invoke(DESKTOP_IPC.openTaskFromTray, taskId ?? null),
+  onTrayTaskOpened: (listener: (taskId: string) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, taskId: string) => listener(taskId);
+    ipcRenderer.on(DESKTOP_IPC.trayTaskOpened, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.trayTaskOpened, wrapped);
+  },
+  markRemindersSeen: (taskIds?: string[] | null) => ipcRenderer.invoke(DESKTOP_IPC.markRemindersSeen, taskIds ?? null),
   chooseProject: () => ipcRenderer.invoke(DESKTOP_IPC.chooseProject),
   listProjects: () => ipcRenderer.invoke(DESKTOP_IPC.listProjects),
   refreshProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.refreshProject, repoId),
@@ -86,6 +97,7 @@ const api: DesktopApi = Object.freeze({
   listTasks: () => ipcRenderer.invoke(DESKTOP_IPC.listTasks),
   createTask: (input: CreateTaskInput) => ipcRenderer.invoke(DESKTOP_IPC.createTask, input),
   setTaskTitle: (input: SetTaskTitleInput) => ipcRenderer.invoke(DESKTOP_IPC.setTaskTitle, input),
+  updateTaskOwner: (input: UpdateTaskOwnerInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskOwner, input),
   updateTaskRuntimeTarget: (input: UpdateTaskRuntimeTargetInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskRuntimeTarget, input),
   updateTaskRuntimeSelection: (input: UpdateTaskRuntimeSelectionInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskRuntimeSelection, input),
   updateTaskAccessMode: (input: UpdateTaskAccessModeInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskAccessMode, input),
