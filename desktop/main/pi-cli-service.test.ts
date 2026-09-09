@@ -33,6 +33,81 @@ test("Pi CLI rejects releases older than the minimum version", async () => {
   assert.equal(inspection.issue, "Pi 0.70.0 or newer is required; found 0.69.9.");
 });
 
+test("Oh My Pi uses the shared Pi RPC client and requires its 18.0.0 minimum", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-omp-version-"));
+  const binaryPath = path.join(root, "fake-omp");
+  writeFileSync(binaryPath, versionOnlyPiBinary("18.0.0"));
+  chmodSync(binaryPath, 0o755);
+
+  const accepted = await inspectPiInstallation({ binaryPath, runtimeId: "omp" });
+  assert.equal(accepted.id, "omp");
+  assert.equal(accepted.label, "Oh My Pi");
+  assert.equal(accepted.expectedVersion, "18.0.0");
+  assert.equal(accepted.compatible, true);
+
+  writeFileSync(binaryPath, versionOnlyPiBinary("17.9.9"));
+  const rejected = await inspectPiInstallation({ binaryPath, runtimeId: "omp" });
+  assert.equal(rejected.compatible, false);
+  assert.equal(rejected.issue, "Oh My Pi 18.0.0 or newer is required; found 17.9.9.");
+});
+
+test("Oh My Pi starts, lists provider models, resumes, and idles through the Pi RPC loop", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-omp-runtime-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-omp");
+  writeFileSync(binaryPath, fakePiBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_PI_LOG;
+  const previousVersion = process.env.FAKE_PI_VERSION;
+  const previousMode = process.env.FAKE_PI_PROMPT_MODE;
+  process.env.FAKE_PI_LOG = logPath;
+  process.env.FAKE_PI_VERSION = "18.0.0";
+  process.env.FAKE_PI_PROMPT_MODE = "end-only";
+
+  const service = new PiCliService({ runtimeId: "omp", binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      target: {
+        runtimeId: "omp",
+        profileId: null,
+        model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+        reasoningEffort: "high",
+      },
+    });
+    const sessionId = await service.createSession("Oh My Pi task");
+    const catalog = await service.listModels();
+    const text = await service.promptText(sessionId, "Say done.");
+    await service.resumeSession(sessionId);
+
+    assert.equal(sessionId, "/tmp/pi-session.jsonl");
+    assert.equal(text, "done");
+    assert.equal(catalog.runtimeId, "omp");
+    assert.equal(catalog.models[0]?.providerId, "anthropic");
+    assert.equal(events.some((event) => event.kind === "idle"), true);
+    assert.equal(events.some((event) => event.kind === "text" && event.text === "done"), true);
+    assert.equal(events.some((event) => event.kind === "raw" && event.type === "ready"), false);
+
+    const requests = readLoggedRequests(logPath);
+    assert.equal(requests.some((request) => request.type === "get_state"), true);
+    assert.equal(requests.some((request) => request.type === "set_model" && request.provider === "anthropic"), true);
+    assert.equal(requests.some((request) => request.type === "prompt" && request.message === "Say done."), true);
+    assert.equal(requests.some((request) => request.type === "switch_session" && request.sessionPath === sessionId), true);
+    assert.equal(requests.some((request) => request.type === "spawn" && Array.isArray(request.argv) && request.argv.includes("--mode") && request.argv.includes("rpc")), true);
+  } finally {
+    await service.stop();
+    if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
+    else process.env.FAKE_PI_LOG = previousLog;
+    if (previousVersion === undefined) delete process.env.FAKE_PI_VERSION;
+    else process.env.FAKE_PI_VERSION = previousVersion;
+    if (previousMode === undefined) delete process.env.FAKE_PI_PROMPT_MODE;
+    else process.env.FAKE_PI_PROMPT_MODE = previousMode;
+  }
+});
+
 test("Pi RPC starts, lists models, streams a prompt, and applies read-only tools", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-runtime-"));
   const logPath = path.join(root, "requests.jsonl");
@@ -107,6 +182,22 @@ test("Pi RPC starts, lists models, streams a prompt, and applies read-only tools
 test("generated runtime plugin templates do not embed static import declarations", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop/main/agent-tool-adapters.ts"), "utf8");
   assert.doesNotMatch(source, /return `[ \t\n]*import\s/);
+});
+
+test("Oh My Pi tool adapters use its native TypeBox shim", async () => {
+  const session = await openAgentToolSession({
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
+    tools: [renameTaskTool(async (title) => `Renamed to ${title.trim()}`)],
+    piRuntimeId: "omp",
+  });
+  try {
+    const source = readFileSync(session.adapters.piExtensionPath, "utf8");
+    assert.match(source, /const Type = pi\.typebox;/);
+    assert.doesNotMatch(source, /@earendil-works\/pi-/);
+    assert.match(source, /rename_task/);
+  } finally {
+    await session.close();
+  }
 });
 
 test("Pi injects a rename_task extension for a main-lane Agent", async () => {
@@ -291,6 +382,7 @@ if (process.env.FAKE_PI_LOG) {
 const reply = (id, command, data) => process.stdout.write(JSON.stringify({ id, type: "response", command, success: true, ...(data === undefined ? {} : { data }) }) + "\\n");
 const fail = (id, command, error) => process.stdout.write(JSON.stringify({ id, type: "response", command, success: false, error }) + "\\n");
 const emit = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
+emit({ type: "ready" });
 process.stdin.setEncoding("utf8");
 let buffer = "";
 process.stdin.on("data", (chunk) => {

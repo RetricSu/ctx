@@ -535,6 +535,47 @@ test("persists the task access mode used to start OpenCode", async () => {
   assert.equal((await freshService.getTask(task.id)).accessMode, "auto");
 });
 
+test("queued tasks can change owner and inherited runtime follows the new Agent", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-owner-state-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date("2026-08-23T12:00:00.000Z") });
+  const agents = new AgentService(store);
+  let counter = 0;
+  const service = new ProjectService({
+    stateRoot,
+    store,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+    idGenerator: () => `owner${++counter}`,
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Reassign queued task" });
+  const builder = (await agents.listAgents()).find((agent) => agent.id === "agent_builder");
+  assert.ok(builder);
+  const runtimeTarget = { runtimeId: "pi" as const, profileId: null, model: null, reasoningEffort: null };
+  await agents.updateAgent({ ...builder, runtimeDefaults: runtimeTarget });
+
+  const updated = await service.setTaskOwner(task.id, { type: "agent", id: builder.id });
+
+  assert.equal(updated.ownerAgentId, builder.id);
+  assert.deepEqual(updated.owner, { type: "agent", id: builder.id });
+  assert.deepEqual(updated.runtimeTarget, runtimeTarget);
+  assert.deepEqual(updated.runtimeSelection, { mode: "inherit", target: null });
+  assert.equal((await service.getTask(task.id)).ownerAgentId, builder.id);
+});
+
+test("task owner cannot change after the queued state", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Locked owner" });
+  await service.setTaskStatus(task.id, "running");
+
+  await assert.rejects(
+    () => service.setTaskOwner(task.id, { type: "agent", id: "agent_builder" }),
+    /Task owner cannot be changed while the task is running/,
+  );
+});
+
 test("setTaskAccessMode allows idle-between-round statuses and rejects mid-turn and terminal tasks", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-"));

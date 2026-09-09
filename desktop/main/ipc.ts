@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import {
   DESKTOP_IPC,
+  isDeskTaskId,
   AGENT_AVATAR_MIME_TYPES,
   MAX_AGENT_AVATAR_BYTES,
   type AnswerProjectMemoryInterviewInput,
@@ -43,9 +44,12 @@ import {
   type UpdateAgentInput,
   type UpdateAgentContinuityInput,
   type UpdateTaskAccessModeInput,
+  type UpdateTaskOwnerInput,
   type CreateSquadInput,
   type UpdateSquadInput,
   type RosterOwner,
+  taskRosterOwner,
+  type TrayPreviewAgent,
   type VerifyImpactedClaimInput,
   type VerifyProjectClaimInput,
   type ListProjectFileTreeInput,
@@ -56,12 +60,18 @@ import {
   type WriteProjectTerminalInput,
 } from "../shared/ipc.js";
 import { parseWorkspaceRelativePath } from "./workspace-view.js";
+import { inspectTrayPreview } from "./tray-preview.js";
 import { ProjectService } from "./project-service.js";
 import { AgentService } from "./agent-service.js";
 import { TaskRunService } from "./run-service.js";
 import { LocalSpeechService } from "./speech-service.js";
 import { TerminalService } from "./terminal-service.js";
 import { UsageService } from "./usage-service.js";
+
+export interface DesktopIpcOptions {
+  onOpenTaskFromTray?: (taskId: string | null) => void;
+  onRemindersSeen?: (taskIds: string[] | null) => void;
+}
 
 export function registerDesktopIpc(
   projectService: ProjectService,
@@ -70,6 +80,7 @@ export function registerDesktopIpc(
   speechService: LocalSpeechService,
   terminalService: TerminalService,
   usageService: UsageService,
+  options: DesktopIpcOptions = {},
 ): () => void {
   const unsubscribeRunEvents = runService.subscribe((event) => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -90,6 +101,11 @@ export function registerDesktopIpc(
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.speechStreamEvent, event);
     }
+  });
+
+  ipcMain.handle(DESKTOP_IPC.getAppVersion, (event) => {
+    assertTrustedSender(event);
+    return app.getVersion();
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event) => {
@@ -154,6 +170,56 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.getPreferredSystemLanguages, async (event) => {
     assertTrustedSender(event);
     return preferredSystemLanguages();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.inspectTrayPreview, async (event, selectedTaskId: unknown) => {
+    assertTrustedSender(event);
+    if (selectedTaskId != null && selectedTaskId !== "") assertString(selectedTaskId, "selectedTaskId");
+    return inspectTrayPreview({
+      listTasks: () => projectService.listTasks(),
+      listTaskAgentRuns: (taskId) => runService.listTaskAgentRuns(taskId),
+      listRunEvents: (runId) => runService.listRunEvents(runId),
+      listLiveSessions: () => runService.listLiveSessions(),
+      resolveProjectName: async (repoId) => {
+        const projects = await projectService.listProjects();
+        return projects.find((project) => project.repoId === repoId)?.name ?? repoId;
+      },
+      resolveOwnerAgent: async (task): Promise<TrayPreviewAgent | null> => {
+        const owner = taskRosterOwner(task);
+        if (owner.type === "agent") {
+          const agents = await agentService.listAgents();
+          const agent = agents.find((candidate) => candidate.id === owner.id);
+          if (!agent) return null;
+          return { name: agent.name, icon: agent.icon, color: agent.color, avatar: agent.avatar ?? null };
+        }
+        const squads = await agentService.listSquads();
+        const squad = squads.find((candidate) => candidate.id === owner.id);
+        if (!squad) return null;
+        return { name: squad.name, icon: squad.icon, color: squad.color, avatar: null };
+      },
+    }, selectedTaskId == null || selectedTaskId === "" ? null : selectedTaskId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.openTaskFromTray, async (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    if (taskId == null || taskId === "") {
+      options.onOpenTaskFromTray?.(null);
+      return;
+    }
+    assertString(taskId, "taskId");
+    const task = await projectService.getTask(taskId);
+    if (isDeskTaskId(task.id)) {
+      throw new Error("The tray can only open a project task.");
+    }
+    options.onOpenTaskFromTray?.(task.id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.markRemindersSeen, async (event, taskIds: unknown) => {
+    assertTrustedSender(event);
+    const parsed = Array.isArray(taskIds)
+      ? taskIds.filter((item): item is string => typeof item === "string" && item.length > 0 && item.length <= 128)
+      : null;
+    options.onRemindersSeen?.(parsed);
   });
 
   ipcMain.handle(DESKTOP_IPC.chooseProject, async (event) => {
@@ -222,6 +288,12 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertSetTaskTitleInput(input);
     return projectService.setTaskTitle(parsed.taskId, parsed.title);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateTaskOwner, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertUpdateTaskOwnerInput(input);
+    return projectService.setTaskOwner(parsed.taskId, parsed.owner);
   });
 
   ipcMain.handle(DESKTOP_IPC.listAgents, async (event) => {
@@ -753,6 +825,7 @@ export function registerDesktopIpc(
         && channel !== DESKTOP_IPC.deliveryCheckEvent
         && channel !== DESKTOP_IPC.terminalEvent
         && channel !== DESKTOP_IPC.speechStreamEvent
+        && channel !== DESKTOP_IPC.trayTaskOpened
       ) ipcMain.removeHandler(channel);
     }
   };
@@ -952,7 +1025,7 @@ function assertStartSideChatInput(value: unknown): StartSideChatInput {
   const input = assertObject(value, "Side chat input", ["taskId", "agentId", "message", "runtimeOverride"]);
   assertString(input.taskId, "taskId");
   assertString(input.agentId, "agentId");
-  if (typeof input.message !== "string" || input.message.trim() === "" || input.message.length > 4_000) {
+  if (typeof input.message !== "string" || input.message.length > 4_000) {
     throw new Error("message must be text no longer than 4,000 characters.");
   }
   return {
@@ -966,7 +1039,7 @@ function assertStartSideChatInput(value: unknown): StartSideChatInput {
 function assertResumeSideChatInput(value: unknown): ResumeSideChatInput {
   const input = assertObject(value, "Side chat resume input", ["runId", "message"]);
   assertString(input.runId, "runId");
-  if (typeof input.message !== "string" || input.message.trim() === "" || input.message.length > 4_000) {
+  if (typeof input.message !== "string" || input.message.length > 4_000) {
     throw new Error("message must be text no longer than 4,000 characters.");
   }
   return { runId: input.runId, message: input.message.trim() };
@@ -1022,14 +1095,14 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
   }
   if (typeof value !== "object" || Array.isArray(value)) throw new Error("runtimeTarget must be an object.");
   const target = value as Record<string, unknown>;
-  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex" && target.runtimeId !== "pi" && target.runtimeId !== "dsh") {
-    throw new Error("runtimeTarget.runtimeId must be opencode, codex, pi, or dsh.");
+  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex" && target.runtimeId !== "pi" && target.runtimeId !== "omp" && target.runtimeId !== "dsh") {
+    throw new Error("runtimeTarget.runtimeId must be opencode, codex, pi, omp, or dsh.");
   }
   if (target.profileId !== null && target.profileId !== undefined && typeof target.profileId !== "string") {
     throw new Error("runtimeTarget.profileId must be a string or null.");
   }
-  if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "dsh") && target.profileId) {
-    const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "dsh" ? "DeepSeek Harness" : "OpenCode";
+  if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "omp" || target.runtimeId === "dsh") && target.profileId) {
+    const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "omp" ? "Oh My Pi" : target.runtimeId === "dsh" ? "DeepSeek Harness" : "OpenCode";
     throw new Error(`${label} does not support custom profiles.`);
   }
   let model: RuntimeTarget["model"] = null;
@@ -1040,8 +1113,9 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
     if (rawModel.providerId !== null && rawModel.providerId !== undefined && typeof rawModel.providerId !== "string") {
       throw new Error("runtimeTarget.model.providerId must be a string or null.");
     }
-    if ((target.runtimeId === "opencode" || target.runtimeId === "pi") && typeof rawModel.providerId !== "string") {
-      throw new Error(`${target.runtimeId === "pi" ? "Pi" : "OpenCode"} models require a provider id.`);
+    if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "omp") && typeof rawModel.providerId !== "string") {
+      const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "omp" ? "Oh My Pi" : "OpenCode";
+      throw new Error(`${label} models require a provider id.`);
     }
     model = { providerId: typeof rawModel.providerId === "string" ? rawModel.providerId : null, modelId: rawModel.modelId };
   }
@@ -1234,6 +1308,15 @@ function assertSetTaskTitleInput(value: unknown): SetTaskTitleInput {
   assertString(input.taskId, "taskId");
   assertString(input.title, "title");
   return { taskId: input.taskId, title: input.title };
+}
+
+function assertUpdateTaskOwnerInput(value: unknown): UpdateTaskOwnerInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task owner input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  return { taskId: input.taskId, owner: assertRosterOwner(input.owner) };
 }
 
 function assertUpdateTaskAccessModeInput(value: unknown): UpdateTaskAccessModeInput {
@@ -1647,10 +1730,11 @@ function isTrustedRendererUrl(senderUrl: string): boolean {
   if (!senderUrl.startsWith("file:")) return false;
   try {
     const senderPath = path.resolve(fileURLToPath(senderUrl));
-    const expectedPath = path.resolve(
-      fileURLToPath(pathToFileURL(path.join(import.meta.dirname, "../renderer/index.html"))),
+    const rendererDir = path.resolve(
+      fileURLToPath(pathToFileURL(path.join(import.meta.dirname, "../renderer"))),
     );
-    return senderPath === expectedPath;
+    return senderPath === path.join(rendererDir, "index.html")
+      || senderPath === path.join(rendererDir, "tray.html");
   } catch {
     return false;
   }

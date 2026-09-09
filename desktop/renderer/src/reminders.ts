@@ -1,11 +1,5 @@
 import type { RuntimeInventory, SavedProject, TaskRecord } from "../../shared/ipc.js";
-
-export const WAITING_TASK_STATUSES: TaskRecord["status"][] = [
-  "needs_permission",
-  "needs_input",
-  "delivery_review",
-  "needs_attention",
-];
+import { WAITING_TASK_STATUSES } from "../../shared/reminders.js";
 
 export type ReminderDestination =
   | { kind: "task"; taskId: string }
