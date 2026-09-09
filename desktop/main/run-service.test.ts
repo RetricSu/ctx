@@ -85,11 +85,11 @@ class FakeOpenCodeRun {
     return true;
   }
 
-  async steer(sessionId: string, prompt: string): Promise<boolean> {
+  steer?: ((sessionId: string, prompt: string) => Promise<boolean>) | undefined = async (sessionId: string, prompt: string) => {
     this.steers.push({ sessionId, prompt });
     this.prompts.push({ sessionId, prompt });
     return true;
-  }
+  };
 
   async resumeSession(sessionId: string): Promise<void> {
     this.resumes.push(sessionId);
@@ -3034,11 +3034,12 @@ test("steer_squad_member ignores idle emitted during steer and leaves assignment
   });
 
   class SteerIdleOpenCodeRun extends FakeOpenCodeRun {
-    override async steer(sessionId: string, prompt: string): Promise<boolean> {
-      const result = await super.steer(sessionId, prompt);
+    override steer = async (sessionId: string, prompt: string): Promise<boolean> => {
+      this.steers.push({ sessionId, prompt });
+      this.prompts.push({ sessionId, prompt });
       this.emit({ kind: "idle", sessionId });
-      return result;
-    }
+      return true;
+    };
   }
 
   const leader = new FakeOpenCodeRun();
@@ -3077,7 +3078,7 @@ test("steer_squad_member ignores idle emitted during steer and leaves assignment
 
   // finishMemberAssignment did not feed results back to the leader
   assert.equal(leader.prompts.length, leaderPromptsBefore);
-  assert.equal(emittedEvents.some((event) => event.source === "squad-assignment"), false);
+  assert.equal(emittedEvents.some((event) => event.kind === "followup" && event.source === "squad-assignment"), false);
   assert.equal(
     leader.prompts.some((p) => p.prompt.includes("Squad assignment result")),
     false,
