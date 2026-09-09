@@ -728,7 +728,7 @@ test("new-task composer remembers runtime and access preferences per project", (
   assert.match(appSource, /setNewTaskRuntimeOverride\(prefs\.runtimeOverride\)/);
   assert.match(appSource, /setSelectedAccessMode\(prefs\.accessMode\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeProject\.repoId/);
-  assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ accessMode \}\)/);
   assert.doesNotMatch(appSource, /ctx-desktop:last-runtime-target/);
 });
@@ -1372,7 +1372,15 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /selectedKey=\{deskTargetSessionKey\}/);
   assert.match(appSource, /onSelectSession=\{\(key\) => setDeskSessionKey\(key\)\}/);
   assert.match(appSource, /floorOpen \? deskTimeline\.length : 0/);
-  assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  // Floor writes desk prefs, not project composer prefs.
+  assert.match(appSource, /persistProjectDeskPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  assert.match(appSource, /persistProjectDeskPrefs\(activeRepoId, \{ runtimeOverride: false, runtimeTarget: deskRuntimeTarget \}\)/);
+  // Opening the floor does not load project prefs into selectedRuntimeTarget.
+  assert.match(appSource, /useEffect\(\(\) => \{\s*if \(!activeRepoId \|\| selectedTaskId\) return;\s*const prefs = loadProjectComposerPrefs\(activeRepoId\);/);
+  assert.doesNotMatch(appSource, /loadProjectComposerPrefs[\s\S]{0,250}floorOpen/);
+  // Desk send uses desk runtime state, not new-task prefs.
+  assert.match(appSource, /api\.sendManagerDesk\(\{[\s\S]*?\.\.\.\(deskRuntimeOverride \? \{ runtimeTarget: deskRuntimeTarget \} : \{\}\)/);
+  assert.match(appSource, /<DeskComposer[\s\S]*?runtimeInherited=\{!deskRuntimeOverride\}/);
   // The floor is a workspace-main sibling of main-scroll, never its child.
   assert.match(appSource, /<div className="floor-workspace">/);
   assert.match(appSource, /onToggleOpen=\{setDeskPanelOpen\}/);
@@ -1634,7 +1642,7 @@ test("the desk scroller, not main-scroll, follows new Manager messages", () => {
   assert.match(deskScrollEffects, /scroller\.scrollTo\(\{ top: scroller\.scrollHeight, behavior: "smooth" \}\)/);
   // The task-thread effects no longer scroll on desk growth.
   const mainStickStart = appSource.indexOf("stickToBottomRef.current = true;");
-  const mainStickEnd = appSource.indexOf("\n  }, [activeRepoId, selectedTaskId]);");
+  const mainStickEnd = appSource.indexOf("\n  }, [activeRepoId, selectedTaskId]);", mainStickStart);
   assert.ok(mainStickStart >= 0 && mainStickEnd > mainStickStart);
   assert.doesNotMatch(appSource.slice(mainStickStart, mainStickEnd), /floorDeskTimeline/);
   const mainFollowStart = appSource.indexOf("if (stickToBottomRef.current) {", mainStickEnd);
