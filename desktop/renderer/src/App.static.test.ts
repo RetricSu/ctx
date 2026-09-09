@@ -1566,6 +1566,13 @@ test("the open desk picks conversations from one compact selector and renders on
   // ordinary send still resumes the selected conversation as a follow-up.
   assert.match(deskConversationSource, /label: "Completed", detail: "This conversation is finished\. Your next message continues it here\."/);
   assert.doesNotMatch(deskConversationSource, /Start a new one to ask something fresh/);
+  // A runtime-switch handoff must not look like a blank wait: the summarizing /
+  // switched status events surface in the thread as a RuntimeSwitchNotice so the
+  // desk shows what it is doing while the brief is captured.
+  assert.match(deskConversationSource, /RuntimeSwitchNotice/);
+  assert.match(deskConversationSource, /isVisibleRuntimeSwitchStatus/);
+  assert.match(deskConversationSource, /isCompletedRuntimeSwitchStatus/);
+  assert.match(deskConversationSource, /lastRuntimeSwitchNoticeId/);
   assert.match(appStyles, /\.desk-empty-state \{/);
   assert.match(appStyles, /\.desk-run-state-divider \{/);
   assert.doesNotMatch(appStyles, /\.desk-card-state-detail \{/);

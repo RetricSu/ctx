@@ -1668,6 +1668,9 @@ export class TaskRunService {
     if (runtimeOverride && runtimeTargetKey(runtimeOverride) !== runtimeTargetKey(previousTarget)) {
       const inventory = await this.runtimeFactory.inspectAll();
       target = resolveInventoryRuntimeTarget(runtimeOverride, inventory);
+      // Mark the run busy before the brief capture so the desk panel head and
+      // the thread are never left on a blank "Idle" while the handoff is active.
+      run = await this.workflowService.updateAgentRun(run.id, { status: "running", completedAt: null });
       await this.emitStatusEvent(
         deskId,
         run.id,

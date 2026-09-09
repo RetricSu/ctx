@@ -97,6 +97,8 @@ import {
   ReconnectNotice,
   TaskStartNotice,
   isReconnectStatus,
+  isVisibleRuntimeSwitchStatus,
+  isCompletedRuntimeSwitchStatus,
   RuntimeSwitchNotice,
   PermissionPrompt,
   QuestionPrompt,
@@ -4239,14 +4241,6 @@ function runtimeDisplayName(runtimeId: string | undefined): string {
   if (runtimeId === "omp") return "Oh My Pi";
   if (runtimeId === "dsh") return "DeepSeek Harness";
   return "OpenCode";
-}
-
-function isVisibleRuntimeSwitchStatus(message: string): boolean {
-  return /switching runtimes|runtime changed|handoff brief|Switched from /i.test(message);
-}
-
-function isCompletedRuntimeSwitchStatus(message: string): boolean {
-  return /Switched from |runtime changed/i.test(message);
 }
 
 function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {

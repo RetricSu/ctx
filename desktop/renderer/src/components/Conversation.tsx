@@ -301,6 +301,16 @@ export function RuntimeSwitchNotice(props: { message: string; brief?: string | n
   );
 }
 
+/** True when a status message describes a runtime-switch handoff, not a task-status chip. */
+export function isVisibleRuntimeSwitchStatus(message: string): boolean {
+  return /switching runtimes|runtime changed|handoff brief|Switched from /i.test(message);
+}
+
+/** True when a runtime-switch status message completed the switch to the new runtime. */
+export function isCompletedRuntimeSwitchStatus(message: string): boolean {
+  return /Switched from |runtime changed/i.test(message);
+}
+
 /** True when a status message is a provider/server reconnect notice, not a task-status chip. */
 export function isReconnectStatus(message: string): boolean {
   return /Provider connection lost|Provider connection restored|Reconnecting in \d+s \(attempt \d+\/\d+\)|Reconnecting the provider channel/i.test(message);
