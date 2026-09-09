@@ -215,13 +215,14 @@ function UsageConnectForm(props: {
 }
 
 function isConfigurableUsageProvider(id: UsageProviderId): boolean {
-  return id === "grok" || id === "kimi" || id === "deepseek" || id === "opencode";
+  return id === "grok" || id === "kimi" || id === "deepseek" || id === "opencode" || id === "gemini";
 }
 
 function connectPlaceholder(id: UsageProviderId): string {
   if (id === "grok") return "Grok token";
   if (id === "kimi") return "Kimi API key";
   if (id === "opencode") return "OpenCode Go API key";
+  if (id === "gemini") return "Gemini token";
   return "API key";
 }
 

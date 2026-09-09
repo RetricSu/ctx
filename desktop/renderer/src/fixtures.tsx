@@ -1394,6 +1394,15 @@ const usageSnapshot: UsageSnapshot = {
         makeUsageWindow("claude-week", "Weekly window", 34, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") / 1_000 }),
       ],
     }),
+    makeUsageProvider({
+      id: "gemini",
+      label: "Gemini",
+      plan: "Google AI Pro",
+      windows: [
+        makeUsageWindow("gemini-pro", "Gemini Pro", 25, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") / 1_000 }),
+        makeUsageWindow("gemini-flash", "Gemini Flash", 5, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") / 1_000 }),
+      ],
+    }),
   ],
 };
 

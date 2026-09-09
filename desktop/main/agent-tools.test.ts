@@ -652,6 +652,10 @@ test("parseInspectUsageInput defaults experimental off and accepts a provider fi
     includeExperimental: true,
     providerId: "grok",
   });
+  assert.deepEqual(parseInspectUsageInput({ providerId: "gemini" }), {
+    includeExperimental: false,
+    providerId: "gemini",
+  });
   assert.equal(parseInspectUsageInput({ includeExperimental: "true" }).includeExperimental, true);
   assert.throws(() => parseInspectUsageInput({ includeExperimental: "yes" }), /includeExperimental must be true or false/);
   assert.throws(() => parseInspectUsageInput({ providerId: "openai" }), /providerId must be/);
