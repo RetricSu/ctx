@@ -10,13 +10,16 @@ import {
   FLOOR_BRICK_MAX_WIDTH_PX,
   FLOOR_BRICK_MIN_WIDTH_PX,
   FLOOR_BRICK_PX_PER_MINUTE,
+  FLOOR_VIEW_KEY,
   floorBrickWidthPx,
   formatFloorDuration,
   formatFloorHeadline,
   mainLaneDurationMs,
   mergeFloorAgentRuns,
+  readFloorView,
   taskStatusChangedAt,
   upsertFloorRun,
+  writeFloorView,
 } from "./task-floor.js";
 
 const NOW = "2026-09-04T12:00:00.000Z";
@@ -532,4 +535,64 @@ test("floor merge and upsert keep only slim duration fields", () => {
   assert.equal("agent" in upserted[0]!, false);
   assert.equal(upserted[0]?.id, "r1");
   assert.equal(upsertFloorRun(upserted, { ...fat, lane: "side" }).length, 1);
+});
+
+test("floor view storage defaults to global and persists board", () => {
+  assert.equal(FLOOR_VIEW_KEY, "ctx-desktop:task-floor-view");
+
+  const map = new Map<string, string>();
+  const mockStorage = {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, val: string) => { map.set(key, val); },
+  };
+
+  assert.equal(readFloorView(mockStorage), "global");
+
+  mockStorage.setItem(FLOOR_VIEW_KEY, "invalid");
+  assert.equal(readFloorView(mockStorage), "global");
+
+  mockStorage.setItem(FLOOR_VIEW_KEY, "");
+  assert.equal(readFloorView(mockStorage), "global");
+
+  mockStorage.setItem(FLOOR_VIEW_KEY, "global");
+  assert.equal(readFloorView(mockStorage), "global");
+
+  writeFloorView("board", mockStorage);
+  assert.equal(mockStorage.getItem(FLOOR_VIEW_KEY), "board");
+  assert.equal(readFloorView(mockStorage), "board");
+
+  writeFloorView("global", mockStorage);
+  assert.equal(mockStorage.getItem(FLOOR_VIEW_KEY), "global");
+  assert.equal(readFloorView(mockStorage), "global");
+
+  const throwingStorage = {
+    getItem: () => { throw new Error("storage access denied"); },
+    setItem: () => { throw new Error("storage access denied"); },
+  };
+  assert.equal(readFloorView(throwingStorage), "global");
+  assert.doesNotThrow(() => writeFloorView("board", throwingStorage));
+});
+
+test("board always provides 5 columns in delivery, running, todo, completed, abandoned order", () => {
+  const emptySections = buildTaskFloorSections([]);
+  assert.deepEqual(
+    emptySections.map((s) => s.id),
+    ["delivery", "running", "todo", "completed", "abandoned"],
+  );
+  assert.ok(emptySections.every((s) => s.bricks.length === 0));
+
+  const populated = buildTaskFloorSections(
+    buildTaskFloor([
+      task("d1", "delivery_review"),
+      task("r1", "running"),
+      task("t1", "ready_to_run"),
+      task("c1", "accepted"),
+      task("a1", "abandoned"),
+    ], [], new Set(), NOW_MS),
+  );
+  assert.deepEqual(
+    populated.map((s) => s.id),
+    ["delivery", "running", "todo", "completed", "abandoned"],
+  );
+  assert.ok(populated.every((s) => s.bricks.length === 1));
 });

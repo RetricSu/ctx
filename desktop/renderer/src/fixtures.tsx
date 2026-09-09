@@ -49,6 +49,7 @@ import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
+import type { FloorView } from "./task-floor.js";
 import { TrayPreviewCard } from "./components/TrayPreviewCard.js";
 import { DeskComposer } from "./components/DeskComposer.js";
 import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
@@ -227,6 +228,7 @@ function FloorPanel(props: {
   live?: LiveAgentSession[];
   selectedTaskId?: string | null;
   nowMs?: number;
+  initialView?: FloorView;
   onFloorClick?: (() => void) | undefined;
 }): ReactElement {
   return (
@@ -237,6 +239,7 @@ function FloorPanel(props: {
       liveSessions={props.live ?? []}
       selectedTaskId={props.selectedTaskId ?? null}
       nowMs={props.nowMs ?? Date.parse(now)}
+      {...(props.initialView !== undefined ? { initialView: props.initialView } : {})}
       onSelectTask={() => undefined}
       onFloorClick={props.onFloorClick}
     />
@@ -1895,6 +1898,79 @@ const catalog: FixtureSection[] = [
         width: 720,
         render: () => (
           <FloorPanel
+            tasks={[
+              makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+              makeFloorTask("d2", "delivery_review", "Ship the floor toggle", {
+                statusChangedAt: "2026-09-02T09:30:00.000Z",
+              }),
+              makeFloorTask("u1", "needs_permission", "Git write in worktree"),
+              makeFloorTask("u2", "needs_input", "Which runtime stays default?", {
+                statusChangedAt: "2026-09-02T09:20:00.000Z",
+              }),
+              makeFloorTask("r1", "needs_attention", "Leader archived mid-run"),
+              makeFloorTask("run-1", "running", "Still implementing"),
+              makeFloorTask("q1", "ready_to_run", "Queued follow-up"),
+            ]}
+            runs={[
+              makeFloorRun("d1", 74 * 60_000),
+              makeFloorRun("d2", 31 * 60_000),
+              makeFloorRun("u1", 18 * 60_000),
+              makeFloorRun("u2", 41 * 60_000),
+              makeFloorRun("r1", 12 * 60_000),
+              makeFloorRun("run-1", 6 * 60_000, "running"),
+            ]}
+            live={[{ taskId: "run-1", runId: "r1", lane: "main" }]}
+            selectedTaskId="d2"
+          />
+        ),
+      },
+      {
+        id: "board-empty",
+        title: "Board · Empty",
+        note: "no tasks in the project (board view)",
+        width: 720,
+        render: () => <FloorPanel tasks={[]} initialView="board" />,
+      },
+      {
+        id: "board-healthy",
+        title: "Board · Healthy",
+        note: "5 columns with quiet cards",
+        width: 900,
+        render: () => (
+          <FloorPanel
+            initialView="board"
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+              makeFloorTask("run-2", "running", "Fix worktree recovery"),
+              makeFloorTask("run-3", "running", "Squad assignment cards"),
+              makeFloorTask("run-4", "checking", "Delivery snapshot"),
+              makeFloorTask("run-5", "running", "Speech playback gap"),
+              makeFloorTask("queued-1", "ready_to_run", "Docs pass"),
+            ]}
+            runs={[
+              makeFloorRun("run-1", 48 * 60_000, "running"),
+              makeFloorRun("run-2", 22 * 60_000, "running"),
+              makeFloorRun("run-3", 9 * 60_000, "running"),
+              makeFloorRun("run-4", 16 * 60_000, "checking"),
+              makeFloorRun("run-5", 5 * 60_000, "running"),
+            ]}
+            live={[
+              { taskId: "run-1", runId: "r1", lane: "main" },
+              { taskId: "run-2", runId: "r2", lane: "main" },
+              { taskId: "run-3", runId: "r3", lane: "member" },
+              { taskId: "run-5", runId: "r5", lane: "main" },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "board-bottleneck",
+        title: "Board · Bottleneck",
+        note: "waiting work sits with the rest across columns",
+        width: 900,
+        render: () => (
+          <FloorPanel
+            initialView="board"
             tasks={[
               makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
               makeFloorTask("d2", "delivery_review", "Ship the floor toggle", {
