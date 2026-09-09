@@ -422,6 +422,57 @@ test("resuming a failed desk conversation captures a brief before switching runt
   assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Summarizing the previous conversation before switching runtimes.")));
 });
 
+test("switching runtime on an idle live desk conversation captures a brief and hands off", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  previous.resumeSession = async (sessionId) => {
+    previous.resumes.push(sessionId);
+  };
+  previous.promptHook = async (sessionId, prompt) => {
+    if (!prompt.includes("handing this task off")) return;
+    previous.emit({ kind: "text", sessionId, text: "Desk handoff: keep the architecture intact." });
+    previous.emit({ kind: "idle", sessionId });
+  };
+  const runEvents: unknown[] = [];
+  const runService = new TaskRunService(projectService, deskSwitchFactory(previous, next));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const first = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Initial request",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  // Successful turn completed normally
+  previous.emit({ kind: "text", sessionId: previous.sessions[0]!, text: "Initial response from OpenCode." });
+  previous.emit({ kind: "idle", sessionId: previous.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+
+  // Desk conversation is alive and in idle state
+  assert.equal(runService.listLiveSessions().sessions.length, 1);
+  assert.equal((await runService.listTaskAgentRuns(deskId)).at(-1)?.status, "idle");
+
+  // Send follow-up with newly selected runtime target
+  const resumed = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Continue with new model",
+    runId: first.id,
+    runtimeTarget: OMP_TARGET,
+  });
+  assert.equal(resumed.id, first.id);
+  assert.equal(resumed.runtimeTarget.runtimeId, "omp");
+  assert.deepEqual(previous.resumes, [previous.sessions[0]]);
+  assert.ok(previous.prompts.some((item) => item.prompt.includes("handing this task off")));
+  assert.equal(next.starts.at(-1)?.target?.runtimeId, "omp");
+  assert.match(next.prompts[0]?.prompt ?? "", /Desk handoff: keep the architecture intact/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Continue with new model/);
+  assert.ok(runEvents.some((event) => JSON.stringify(event).includes("Summarizing the previous conversation before switching runtimes.")));
+});
+
 test("resuming a failed desk conversation falls back to a transcript when the brief fails", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));
