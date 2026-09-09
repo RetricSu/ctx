@@ -54,6 +54,7 @@ import {
   showImageTool,
   showTextTool,
   startTaskTool,
+  deleteTaskTool,
   abortToolCallTool,
   steerSquadMemberTool,
   updateAgentTool,
@@ -64,6 +65,7 @@ import {
   type AssignSquadMemberInput,
   type CreateTaskToolInput,
   type DeleteClaimInput,
+  type DeleteTaskToolInput,
   type IgnoreCandidateInput,
   type InspectAgentToolInput,
   type InspectTaskToolInput,
@@ -90,6 +92,7 @@ import {
   canChangeTaskAccessMode,
   canChangeTaskOwner,
   canChangeTaskRuntime,
+  canDeleteTask,
   hasLiveMainSession,
   isDeskTaskId,
   MANAGER_AGENT_ID,
@@ -1192,6 +1195,14 @@ export class TaskRunService {
     if (latest) await this.emitStatusEvent(taskId, latest.id, latest.agent.agentId, "abandoned", message);
     else this.emit({ taskId, kind: "status", status: "abandoned", message });
     return abandoned;
+  }
+
+  async deleteTask(taskId: string): Promise<TaskRecord> {
+    const actives = this.livesForTask(taskId);
+    if (actives.length > 0) throw new Error("Cannot delete a task with active runs.");
+    const deleted = await this.projectService.deleteTask(taskId);
+    this.emit({ taskId, kind: "task-deleted" });
+    return deleted;
   }
 
   async stopTask(taskId: string): Promise<TaskRecord> {
@@ -3089,6 +3100,7 @@ ${message}`;
       updateTaskOwnerTool((input, ctx) => this.executeUpdateTaskOwner(ctx, input)),
       updateTaskTool((input, ctx) => this.executeUpdateTask(ctx, input)),
       startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
+      deleteTaskTool((input, ctx) => this.executeDeleteTask(ctx, input)),
       abortToolCallTool((input, ctx) => this.executeAbortToolCall(ctx, input)),
     ], context);
     if (tools.length === 0) return;
@@ -3559,6 +3571,26 @@ ${message}`;
       message: `Started task ${task.title}.`,
     });
     return `Started task ${task.title} (${task.id}). It does not change this task.`;
+  }
+
+  private async executeDeleteTask(context: ToolContext, input: DeleteTaskToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+    if (task.id === active.taskId) throw new Error("A task cannot delete itself.");
+    if (!canDeleteTask(task)) {
+      throw new Error(`Only unstarted ready_to_run tasks can be deleted; task is ${task.status}.`);
+    }
+    await this.deleteTask(task.id);
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Deleted task ${task.title}.`,
+    });
+    return `Deleted task ${task.title} (${task.id}). It does not change this task.`;
   }
 
   private async executeAbortToolCall(context: ToolContext, input: AbortToolCallToolInput): Promise<string> {

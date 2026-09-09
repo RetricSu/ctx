@@ -149,6 +149,7 @@ export const DESKTOP_IPC = {
   releaseManagerDesk: "ctx-desktop:desk:release",
   stopTask: "ctx-desktop:task:stop",
   abortToolCall: "ctx-desktop:run:abort-tool-call",
+  deleteTask: "ctx-desktop:task:delete",
   abandonTask: "ctx-desktop:task:abandon",
   respondTaskPermission: "ctx-desktop:task:respond-permission",
   respondTaskQuestion: "ctx-desktop:task:respond-question",
@@ -461,6 +462,7 @@ export interface DesktopApi {
   releaseManagerDesk(repoId: string): Promise<AgentRun | null>;
   stopTask(taskId: string): Promise<TaskRecord>;
   abortToolCall(input: AbortToolCallInput): Promise<string>;
+  deleteTask(taskId: string): Promise<TaskRecord>;
   abandonTask(taskId: string): Promise<TaskRecord>;
   respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
   respondTaskQuestion(input: TaskQuestionResponseInput): Promise<boolean>;
@@ -558,6 +560,11 @@ export function canChangeTaskAccessMode(status: TaskStatus): boolean {
 /** Human can change the runtime/provider between turns, including before the first run. */
 export function canChangeTaskRuntime(status: TaskStatus): boolean {
   return canChangeTaskAccessMode(status);
+}
+
+/** Human or agent can delete unstarted queued tasks on the board. */
+export function canDeleteTask(task: { status: TaskStatus; agentSnapshot?: unknown | null }): boolean {
+  return task.status === "ready_to_run" && (task.agentSnapshot === null || task.agentSnapshot === undefined);
 }
 
 export type AgentStatus = "active" | "archived";
@@ -1119,7 +1126,7 @@ export interface RunEventRecord {
   sequence?: number | undefined;
   runId: string;
   taskId: string;
-  kind: "status" | "task-renamed" | "text" | "tool" | "image" | "text-preview" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "side-chat-summary" | "side-review-report" | "error" | "terminal";
+  kind: "status" | "task-renamed" | "task-deleted" | "text" | "tool" | "image" | "text-preview" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "side-chat-summary" | "side-review-report" | "error" | "terminal";
   payload: Record<string, unknown>;
   createdAt: string;
 }
@@ -1387,6 +1394,7 @@ export interface TaskRunEventIdentity {
 export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "status"; status: TaskStatus; message: string }
   | { kind: "task-renamed"; title: string }
+  | { kind: "task-deleted" }
   | { kind: "text"; sessionId: string; text: string }
   | { kind: "image"; attachment: ImageAttachmentMetadata; caption: string | null }
   | { kind: "text-preview"; name: string; content: string; caption: string | null; truncated: boolean }

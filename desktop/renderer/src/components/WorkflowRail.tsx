@@ -22,6 +22,7 @@ import {
   RotateCcw,
   ShieldAlert,
   SquareTerminal,
+  Trash2,
   TriangleAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -37,7 +38,7 @@ import type {
   RuntimeTarget,
   TaskRecord,
 } from "../../../shared/ipc.js";
-import { hasLiveRun, hasLiveSideSession, isAgentRunInProgress, SIDE_CHAT_DEFAULT_OPENING } from "../../../shared/ipc.js";
+import { canDeleteTask, hasLiveRun, hasLiveSideSession, isAgentRunInProgress, SIDE_CHAT_DEFAULT_OPENING } from "../../../shared/ipc.js";
 import { deliveryCheckFailed, deliveryCheckFeedback, isAcceptanceCheckIssue } from "../delivery-check.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js";
@@ -73,6 +74,8 @@ interface AgentControlPanelProps {
   onSelectLinkedTask(taskId: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
+  onDelete?: (() => void) | undefined;
+  deleteConfirming?: boolean | undefined;
   onAbandon(): void;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
@@ -109,6 +112,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const memberLive = props.liveSessions.some((session) => session.taskId === props.task.id && session.lane === "member");
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
   const showLeaveTask = canAbandonTask(props.task.status);
+  const showDeleteTask = canDeleteTask(props.task) && Boolean(props.onDelete);
 
   useEffect(() => {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(defaultSideAgent?.id ?? "");
@@ -343,7 +347,17 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             {...(props.onSendSideChatToMain ? { onSendToMain: props.onSendSideChatToMain } : {})}
           />
         ) : null}
-        {showLeaveTask ? (
+        {showDeleteTask ? (
+          <section className="agent-control-section delete-task-control">
+            <header>
+              <span className="agent-control-section-title">
+                <strong>Delete this task</strong>
+                <small>Delete this unstarted todo. The worktree will be removed.</small>
+              </span>
+            </header>
+            <DeleteTaskControl busy={props.busy} confirming={props.deleteConfirming} onDelete={props.onDelete!} />
+          </section>
+        ) : showLeaveTask ? (
           <section className="agent-control-section abandon-control">
             <header>
               <span className="agent-control-section-title">
@@ -1127,6 +1141,38 @@ function failedRunGuidance(issue: string | null, canAcceptDelivery = false): str
   return canAcceptDelivery
     ? "This run failed. You can still accept delivery if the work is done, or send a follow-up, retry, or abandon."
     : "This run failed. Send a follow-up, retry, or abandon the task.";
+}
+
+export function DeleteTaskControl(props: {
+  busy: boolean;
+  confirming?: boolean | undefined;
+  onDelete(): void;
+}): ReactElement {
+  const [internalConfirming, setInternalConfirming] = useState(false);
+  const confirming = props.confirming ?? internalConfirming;
+  if (!confirming) {
+    return (
+      <button
+        className="button-quiet is-danger run-abandon-button"
+        type="button"
+        title="Delete this unstarted todo task"
+        disabled={props.busy}
+        onClick={() => setInternalConfirming(true)}
+      >
+        <Trash2 size={14} />
+        Delete task
+      </button>
+    );
+  }
+  return (
+    <div className="abandon-confirm">
+      <p>Delete this unstarted todo task. The worktree will be removed.</p>
+      <div>
+        <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={props.onDelete}>Confirm delete</button>
+        <button className="button-quiet" type="button" disabled={props.busy} onClick={() => setInternalConfirming(false)}>Keep task</button>
+      </div>
+    </div>
+  );
 }
 
 function AbandonTaskControl(props: { busy: boolean; onAbandon(): void }): ReactElement {

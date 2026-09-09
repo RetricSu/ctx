@@ -704,6 +704,12 @@ export function registerDesktopIpc(
     return runService.abortToolCall(parsed);
   });
 
+  ipcMain.handle(DESKTOP_IPC.deleteTask, async (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    assertString(taskId, "taskId");
+    return runService.deleteTask(taskId);
+  });
+
   ipcMain.handle(DESKTOP_IPC.abandonTask, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");

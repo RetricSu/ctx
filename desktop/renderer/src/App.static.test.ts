@@ -28,6 +28,7 @@ const contextSource = readFileSync(path.join(rendererRoot, "components", "Contex
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const traySource = readFileSync(path.join(rendererRoot, "tray.tsx"), "utf8");
 const trayCardSource = readFileSync(path.join(rendererRoot, "components", "TrayPreviewCard.tsx"), "utf8");
+const ipcSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "ipc.ts"), "utf8");
 const sharedRemindersSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "reminders.ts"), "utf8");
 const threadAttachmentsSource = readFileSync(path.join(rendererRoot, "components", "thread-attachments.tsx"), "utf8");
 const deskConversationSource = readFileSync(path.join(rendererRoot, "components", "DeskConversation.tsx"), "utf8");
@@ -291,7 +292,7 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "status"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "permission"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "delivery-review"\)/);
-  assert.match(appSource, /if \(isLeaderEvent && !isDeskTaskId\(event\.taskId\) && \["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
+  assert.match(appSource, /if \(isLeaderEvent && !isDeskTaskId\(event\.taskId\) && \["status", "task-renamed", "task-deleted", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive/);
   assert.match(appSource, /hasLiveSideSession\(liveSessions, selectedTask\.id\)/);
   assert.match(appSource, /Finish or send the side chat before continuing with the main Agent/);
@@ -447,6 +448,8 @@ test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(workflowRailSource, /Send a follow-up, retry, or abandon the task/);
   assert.match(appSource, /latestRun\.status/);
   assert.match(appSource, /api\.abandonTask/);
+  assert.match(appSource, /api\.deleteTask/);
+  assert.match(workflowRailSource, /DeleteTaskControl/);
   assert.match(appSource, /Switch the model if the channel is down, then send to retry/);
   assert.match(appSource, /Send a follow-up to retry — or abandon this task from Agent actions/);
   assert.match(appSource, /task.status === "accepted" \|\| task.status === "abandoned"\) && event.status !== "accepted"/);
@@ -466,6 +469,33 @@ test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(appStyles, /\.abandon-control \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\) auto;/);
   assert.doesNotMatch(workflowRailSource, /agent-control-heading/);
   assert.match(appStyles, /\.agent-control-panel > \.agent-control-section:first-child/);
+});
+
+test("todo task deletion requires confirmation across all entry points, uses canDeleteTask, and awaits api before clearing state", () => {
+  // App.tsx awaits api.deleteTask BEFORE clearing selectedTaskId and composer draft
+  const start = appSource.indexOf("const deleteTask = useCallback");
+  const deleteTaskBody = appSource.slice(start, appSource.indexOf("}, [activeRepoId", start));
+  const apiCallIndex = deleteTaskBody.indexOf("await api.deleteTask(id)");
+  const selectNullIndex = deleteTaskBody.indexOf("setSelectedTaskId(null)");
+  const draftDeleteIndex = deleteTaskBody.indexOf("composerDraftsRef.current.delete");
+  assert.ok(apiCallIndex >= 0 && selectNullIndex > apiCallIndex, "api.deleteTask must complete before clearing selectedTaskId");
+  assert.ok(draftDeleteIndex > apiCallIndex, "api.deleteTask must complete before deleting composer draft");
+
+  // TaskTitleMenu has confirmation step
+  const taskTitleMenuBody = appSource.slice(appSource.indexOf("function TaskTitleMenu"), appSource.indexOf("function imageAttachmentInputs"));
+  assert.match(taskTitleMenuBody, /confirmingDelete/);
+  assert.match(taskTitleMenuBody, /Confirm delete/);
+
+  // WorkflowRail uses canDeleteTask and falls back to showLeaveTask / AbandonTaskControl
+  assert.match(workflowRailSource, /const showDeleteTask = canDeleteTask\(props\.task\) && Boolean\(props\.onDelete\);/);
+  assert.match(workflowRailSource, /showDeleteTask \? \([\s\S]*?<DeleteTaskControl[\s\S]*?: showLeaveTask \? \([\s\S]*?<AbandonTaskControl/);
+
+  // TaskStartNotice in Conversation has Confirm delete and Cancel
+  assert.match(conversationSource, /Confirm delete/);
+  assert.match(conversationSource, /Trash2/);
+
+  // canDeleteTask predicate is exported from shared/ipc
+  assert.match(ipcSource, /export function canDeleteTask/);
 });
 
 test("new project language uses Context rather than project memory", () => {

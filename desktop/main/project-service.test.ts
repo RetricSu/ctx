@@ -1915,6 +1915,90 @@ test("worktree context helpers execute on task worktree without hitting repo-roo
   assert.equal(clearedContext.nodes.length, 0);
 });
 
+test("deleteTask removes an unstarted queued todo task and cleans up worktree and state", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Todo to delete", checkCommand: "" });
+
+  assert.equal(task.status, "ready_to_run");
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  const deleted = await service.deleteTask(task.id);
+  assert.equal(deleted.id, task.id);
+  assert.equal(deleted.title, "Todo to delete");
+
+  // Task is no longer in state
+  await assert.rejects(() => service.getTask(task.id), /Unknown task/);
+  const remaining = await service.listTasks();
+  assert.equal(remaining.some((t) => t.id === task.id), false);
+
+  // Worktree path is cleaned up
+  assert.equal(fs.existsSync(task.worktreePath), false);
+
+  // Git branch was deleted
+  const branches = git(repo, "branch", "--list", task.branchName ?? "");
+  assert.equal(branches.trim(), "");
+});
+
+test("deleteTask removes a primary placement task without deleting repoRoot", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Primary todo to delete",
+    placement: "primary",
+  });
+
+  assert.equal(task.status, "ready_to_run");
+  assert.equal(task.placement, "primary");
+  assert.equal(fs.existsSync(repo), true);
+
+  await service.deleteTask(task.id);
+  await assert.rejects(() => service.getTask(task.id), /Unknown task/);
+
+  // Primary repo directory still exists!
+  assert.equal(fs.existsSync(repo), true);
+  assert.equal(fs.existsSync(path.join(repo, "README.md")), true);
+});
+
+test("deleteTask rejects deleting tasks with non-ready_to_run status or started tasks", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Running task" });
+
+  await service.setTaskStatus(task.id, "running");
+  await assert.rejects(() => service.deleteTask(task.id), /Only queued todo tasks \(ready_to_run\) can be deleted; found running/);
+
+  await service.setTaskStatus(task.id, "needs_attention");
+  await assert.rejects(() => service.deleteTask(task.id), /Only queued todo tasks \(ready_to_run\) can be deleted; found needs_attention/);
+
+  // Task with agentSnapshot !== null cannot be deleted even if status were ready_to_run
+  const store = service.getStateStore();
+  await store.update((state) => {
+    state.tasks[task.id] = {
+      ...state.tasks[task.id]!,
+      status: "ready_to_run",
+      agentSnapshot: {
+        agentId: "agent_generalist",
+        name: "Generalist",
+        instructions: "",
+        outputContract: "",
+        workspaceMode: "read_write",
+        accessCeiling: "full",
+        continuity: [],
+        capturedAt: new Date().toISOString(),
+      },
+    };
+  });
+  await assert.rejects(() => service.deleteTask(task.id), /Task has already started and cannot be deleted/);
+});
+
 function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, {
     cwd: repo,

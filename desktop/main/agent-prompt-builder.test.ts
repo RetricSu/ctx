@@ -209,6 +209,7 @@ test("desk prompt keeps Manager identity and forbids delivery without a task bri
   assert.match(prompt.system, /update_task/);
   assert.match(prompt.system, /update_task_owner/);
   assert.match(prompt.system, /start_task/);
+  assert.match(prompt.system, /delete_task/);
   assert.match(prompt.system, /Ask before splitting large work/);
   assert.doesNotMatch(prompt.system, /squad member assignment/);
   assert.match(prompt.prompt, /What's stuck\?/);

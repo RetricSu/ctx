@@ -88,6 +88,9 @@ import {
   SHOW_TEXT_NAME,
   startTaskTool,
   START_TASK_NAME,
+  deleteTaskTool,
+  DELETE_TASK_NAME,
+  parseDeleteTaskInput,
   steerSquadMemberTool,
   STEER_SQUAD_MEMBER_NAME,
   taskTitleNeedsRename,
@@ -195,6 +198,22 @@ test("selectTools hides start_task from side chats and members", () => {
   assert.equal(tool.policy.approval, "auto");
   assert.equal(tool.policy.risk, "low");
   assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("selectTools hides delete_task from side chats and members", () => {
+  const tool = deleteTaskTool(async (input) => input.taskId);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), DELETE_TASK_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("parseDeleteTaskInput requires a task id", () => {
+  assert.deepEqual(parseDeleteTaskInput({ taskId: "task_123" }), { taskId: "task_123" });
+  assert.throws(() => parseDeleteTaskInput({}), /taskId required/);
+  assert.throws(() => parseDeleteTaskInput({ taskId: "   " }), /taskId required/);
 });
 
 test("selectTools hides abort_tool_call from side chats and members", () => {
@@ -1690,6 +1709,16 @@ test("run-service registers abort_tool_call for desk callers too", () => {
   const toolsEnd = source.indexOf("], context);", toolsStart);
   const toolsBlock = source.slice(toolsStart, toolsEnd);
   assert.match(toolsBlock, /startTaskTool\([^)]*\)[\s\S]*abortToolCallTool\(/);
+});
+
+test("run-service registers delete_task for desk callers too, rejecting only desk targets", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /deleteTaskTool\(/);
+  assert.match(source, /executeDeleteTask/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /deleteTaskTool/);
 });
 
 test("task status machine stays closed: todo is ready_to_run, no new status or floor band", () => {

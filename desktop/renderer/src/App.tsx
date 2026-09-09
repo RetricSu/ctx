@@ -19,6 +19,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Trash2,
   TriangleAlert,
   Volume2,
   VolumeX,
@@ -67,6 +68,7 @@ import {
   canChangeTaskAccessMode,
   canChangeTaskOwner,
   canChangeTaskRuntime,
+  canDeleteTask,
   deskTaskId,
   hasLiveMainSession,
   hasLiveRun,
@@ -2229,6 +2231,30 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
+  const deleteTask = useCallback(async (taskId?: string) => {
+    const api = window.ctxDesktop;
+    const id = taskId ?? selectedTask?.id;
+    if (!api || !id) return;
+    beginTaskAction(id, "delete-task");
+    setNotice(null);
+    try {
+      await api.deleteTask(id);
+      if (selectedTaskId === id) {
+        setSelectedTaskId(null);
+      }
+      const draftKey = composerDraftKey(activeRepoId, id);
+      if (draftKey) {
+        composerDraftsRef.current.delete(draftKey);
+      }
+      await refreshWorkspace();
+      setFloorNowMs(Date.now());
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      endTaskAction(id, "delete-task");
+    }
+  }, [activeRepoId, beginTaskAction, endTaskAction, refreshWorkspace, selectedTask, selectedTaskId]);
+
   useEffect(() => {
     void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo()]);
   }, [inspectRuntime, loadAppInfo, refreshWorkspace]);
@@ -2492,6 +2518,10 @@ export function App(): ReactElement {
           ? { ...task, title: event.title, updatedAt: new Date().toISOString() }
           : task));
       }
+      if (isLeaderEvent && event.kind === "task-deleted") {
+        setTasks((current) => current.filter((task) => task.id !== event.taskId));
+        setSelectedTaskId((current) => current === event.taskId ? null : current);
+      }
       if (isLeaderEvent && event.kind === "permission") {
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "needs_permission", updatedAt: new Date().toISOString() }
@@ -2531,7 +2561,7 @@ export function App(): ReactElement {
           updatedAt: event.review.updatedAt,
         } : task));
       }
-      if (isLeaderEvent && !isDeskTaskId(event.taskId) && ["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
+      if (isLeaderEvent && !isDeskTaskId(event.taskId) && ["status", "task-renamed", "task-deleted", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
       }
     });
@@ -2897,7 +2927,9 @@ export function App(): ReactElement {
               title={selectedTask.title}
               icon={activeProject && isInboxProject(activeProject) ? <Inbox size={16} /> : <Folder size={16} />}
               locked={selectedTask.status === "accepted" || selectedTask.status === "abandoned"}
+              canDelete={selectedTask.status === "ready_to_run" && selectedTask.agentSnapshot === null}
               onCommit={renameTask}
+              onDelete={() => void deleteTask()}
             />
           ) : (
             <div className="main-titlebar-task is-placeholder">
@@ -2957,6 +2989,7 @@ export function App(): ReactElement {
                 }}
                 onRetry={(runId) => void retryRun(runId)}
                 onStop={(runId) => void stopRun(runId)}
+                onDelete={() => void deleteTask()}
                 onAbandon={() => void abandonTask()}
                 onVerifyImpact={(claimId) => void verifyImpact(claimId)}
                 onFinish={() => void finishTask()}
@@ -3109,6 +3142,7 @@ export function App(): ReactElement {
               onQuestion={respondQuestion}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
+              onDeleteTask={canDeleteTask(selectedTask) ? () => void deleteTask() : undefined}
               sideChatForwards={sideChatForwards}
               onOpenSideChatRun={openSideChat}
               onAbortToolCall={abortToolCall}
@@ -3635,6 +3669,7 @@ const TaskThread = memo(function TaskThread(props: {
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
+  onDeleteTask?: (() => void) | undefined;
   /** Recorded side-chat summaries the user forwarded; drives the source marker on matching user messages. */
   sideChatForwards: ReadonlyArray<{ runId: string; agentName: string; summary: string }>;
   onOpenSideChatRun(runId: string): void;
@@ -3818,6 +3853,7 @@ const TaskThread = memo(function TaskThread(props: {
           busy={props.busyAction === "run-task"}
           disabled={props.busyAction !== null}
           onStartTask={props.onStartTask}
+          onDeleteTask={props.onDeleteTask}
         />
       ) : null}
 
@@ -4290,11 +4326,19 @@ function clipboardImageName(file: File, index: number): string {
   return `Screenshot ${timestamp}${index > 0 ? ` ${index + 1}` : ""}.${extension}`;
 }
 
-function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boolean; onCommit: (title: string) => void }): ReactElement {
+function TaskTitleMenu(props: {
+  title: string;
+  icon: ReactElement;
+  locked: boolean;
+  canDelete?: boolean | undefined;
+  onCommit: (title: string) => void;
+  onDelete?: (() => void) | undefined;
+}): ReactElement {
   const menuRef = useRef<HTMLDetailsElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(props.title);
   const [renaming, setRenaming] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   useDismissibleDetails(menuRef);
 
   useEffect(() => {
@@ -4304,6 +4348,7 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
   const closeMenu = () => {
     menuRef.current?.removeAttribute("open");
     setRenaming(false);
+    setConfirmingDelete(false);
     setDraft(props.title);
   };
 
@@ -4311,6 +4356,7 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
     if (props.locked) return;
     setDraft(props.title);
     setRenaming(true);
+    setConfirmingDelete(false);
     requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -4343,6 +4389,7 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
         onToggle={(event) => {
           if (event.currentTarget.open) setDraft(props.title);
           setRenaming(false);
+          setConfirmingDelete(false);
         }}
       >
         <summary className="icon-button compact" aria-label={`Task actions for ${props.title}`} title="Task actions">
@@ -4374,6 +4421,23 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
                 <button className="button-primary" type="submit" disabled={props.locked || !draft.trim() || draft.trim() === props.title}>Save</button>
               </div>
             </form>
+          ) : confirmingDelete ? (
+            <div className="task-title-menu-confirm">
+              <p>Delete this unstarted todo task. The worktree will be removed.</p>
+              <div className="task-title-menu-actions">
+                <button className="button-quiet" type="button" onClick={() => setConfirmingDelete(false)}>Cancel</button>
+                <button
+                  className="button-quiet is-danger"
+                  type="button"
+                  onClick={() => {
+                    closeMenu();
+                    props.onDelete?.();
+                  }}
+                >
+                  Confirm delete
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="task-title-menu-list" role="menu" aria-label={`Task actions for ${props.title}`}>
               <button
@@ -4396,6 +4460,20 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
                 <Copy size={14} aria-hidden="true" />
                 <span>Copy title</span>
               </button>
+              {props.canDelete && props.onDelete ? (
+                <>
+                  <div className="project-menu-separator" role="separator" />
+                  <button
+                    className="task-title-menu-item is-destructive"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setConfirmingDelete(true)}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>Delete task</span>
+                  </button>
+                </>
+              ) : null}
             </div>
           )}
         </div>

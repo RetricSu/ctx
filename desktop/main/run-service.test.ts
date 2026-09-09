@@ -1162,6 +1162,19 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
   const afterAgent = await projectService.getTask(todoTask.id);
   assert.deepEqual(afterAgent.owner, { type: "agent", id: "agent_reviewer" });
 
+  // delete_task validation:
+  await assert.rejects(toolSession.invoke("delete_task", {}), /taskId required/);
+  await assert.rejects(toolSession.invoke("delete_task", { taskId: "task_missing" }), /Unknown task/);
+  await assert.rejects(toolSession.invoke("delete_task", { taskId: otherTask.id }), /Task is not in this project/);
+  await assert.rejects(toolSession.invoke("delete_task", { taskId: task.id }), /A task cannot delete itself/);
+  await assert.rejects(toolSession.invoke("delete_task", { taskId: queuedTask.id }), /Only unstarted ready_to_run tasks can be deleted/);
+
+  // Successfully delete queued todoTask
+  const deleteResult = await toolSession.invoke("delete_task", { taskId: todoTask.id });
+  assert.match(deleteResult, /Deleted task/);
+  await assert.rejects(() => projectService.getTask(todoTask.id), /Unknown task/);
+  assert.equal(fs.existsSync(todoTask.worktreePath), false);
+
   unsubscribe();
 
   for (const taskId of [task.id, created.id, sibling.id, squadTask.id, queuedTask.id, otherTask.id, todoTask.id, syncedTodo.id]) {

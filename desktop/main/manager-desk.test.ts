@@ -225,6 +225,23 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   const startedPatch = await deskSession.invoke("start_task", { taskId: queuedPatchTask.id });
   assert.match(startedPatch ?? "", /Started task Patched pass/);
   assert.equal((await projectService.getTask(queuedPatchTask.id)).status, "running");
+
+  // A desk session can queue another Todo and delete it with delete_task.
+  await fake.starts[0]?.toolSession?.invoke("create_task", { title: "Queued delete pass", autostart: false });
+  const queuedDeleteTask = (await projectService.listTasks()).find((task) => task.title === "Queued delete pass");
+  assert.ok(queuedDeleteTask);
+  assert.equal(queuedDeleteTask.status, "ready_to_run");
+
+  // Desk target is rejected for delete_task.
+  await assert.rejects(deskSession.invoke("delete_task", { taskId: deskId }), /Desk is not a construction task/);
+
+  // Deleting a running task is rejected.
+  await assert.rejects(deskSession.invoke("delete_task", { taskId: queuedPatchTask.id }), /Only unstarted ready_to_run tasks can be deleted/);
+
+  // Successfully delete the queued task.
+  const deletedResult = await deskSession.invoke("delete_task", { taskId: queuedDeleteTask.id });
+  assert.match(deletedResult ?? "", /Deleted task Queued delete pass/);
+  assert.equal((await projectService.listTasks()).some((t) => t.id === queuedDeleteTask.id), false);
 });
 
 test("an idle desk run survives shutdown and the next message starts fresh", async () => {
