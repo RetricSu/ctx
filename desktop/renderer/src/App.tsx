@@ -266,6 +266,7 @@ export function App(): ReactElement {
     message: "Checking agent runtimes…",
   });
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [appCommit, setAppCommit] = useState<string | null>(null);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [projects, setProjects] = useState<SavedProject[]>([]);
@@ -732,13 +733,16 @@ export function App(): ReactElement {
     setSelectedTaskId((current) => current && nextTasks.some((task) => task.id === current) ? current : null);
   }, []);
 
-  const loadAppVersion = useCallback(async () => {
+  const loadAppInfo = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api) return;
     try {
-      setAppVersion(await api.getAppVersion());
+      const info = await api.getAppInfo();
+      setAppVersion(info.version);
+      setAppCommit(info.commit);
     } catch {
       setAppVersion(null);
+      setAppCommit(null);
     }
   }, []);
 
@@ -2226,8 +2230,8 @@ export function App(): ReactElement {
   }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
   useEffect(() => {
-    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppVersion()]);
-  }, [inspectRuntime, loadAppVersion, refreshWorkspace]);
+    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo()]);
+  }, [inspectRuntime, loadAppInfo, refreshWorkspace]);
 
   useEffect(() => () => {
     disposeComposerDrafts(composerDraftsRef.current, releasePreviewUrl);
@@ -2849,6 +2853,7 @@ export function App(): ReactElement {
         selectedTaskId={selectedTaskId}
         runtime={runtime}
         appVersion={appVersion}
+        appCommit={appCommit}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         squads={squads}

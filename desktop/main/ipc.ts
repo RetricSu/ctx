@@ -116,9 +116,9 @@ export function registerDesktopIpc(
     }
   });
 
-  ipcMain.handle(DESKTOP_IPC.getAppVersion, (event) => {
+  ipcMain.handle(DESKTOP_IPC.getAppInfo, (event) => {
     assertTrustedSender(event);
-    return app.getVersion();
+    return { version: app.getVersion(), commit: __APP_COMMIT__ || null };
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event) => {
