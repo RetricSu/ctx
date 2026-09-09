@@ -1,7 +1,8 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { TrayPreview } from "../../shared/ipc.js";
+import type { TrayPreview, TrayHistoryWindow } from "../../shared/ipc.js";
 import { TrayPreviewCard } from "./components/TrayPreviewCard.js";
+import { affectsTrayPreview, createTrayRefresh } from "./tray-refresh.js";
 import "./app.css";
 
 document.documentElement.classList.add("is-tray");
@@ -13,54 +14,68 @@ const EMPTY_PREVIEW: TrayPreview = { tasks: [], task: null, tier: null, messages
 
 function TrayApp() {
   const [preview, setPreview] = useState<TrayPreview>(EMPTY_PREVIEW);
-  // Which task id the next inspect requests; null means "default to newest in tier".
-  const selectedRef = useRef<string | null>(null);
-  // Monotonic request token so a slow earlier response never overwrites a newer pick.
-  const seqRef = useRef(0);
-
-  const request = useCallback((taskId: string | null) => {
-    const seq = seqRef.current + 1;
-    seqRef.current = seq;
-    const api = window.ctxDesktop;
-    if (!api) {
-      setPreview(EMPTY_PREVIEW);
-      return;
-    }
-    void api.inspectTrayPreview(taskId).then((next) => {
-      if (seqRef.current !== seq) return;
-      selectedRef.current = next.task?.id ?? null;
-      setPreview(next);
-    }).catch(() => {
-      // Keep the last good preview on a transient refresh failure instead of
-      // flashing the empty placeholder.
-    });
-  }, []);
-
+  const refreshRef = useRef<ReturnType<typeof createTrayRefresh<TrayPreview>> | null>(null);
+  const previewRef = useRef(preview);
+  const historyRef = useRef<TrayHistoryWindow>({});
+  const readingRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     const api = window.ctxDesktop;
     if (!api) return;
-    let timer: number | null = null;
-    const schedule = () => {
-      if (timer != null) window.clearTimeout(timer);
-      timer = window.setTimeout(() => request(selectedRef.current), 80);
-    };
-    request(selectedRef.current);
-    const stopTask = api.onTaskEvent(schedule);
-    const stopLive = api.onLiveSessions(schedule);
-    const onFocus = () => request(selectedRef.current);
-    window.addEventListener("focus", onFocus);
+    const refresh = createTrayRefresh({
+      request: (taskId) => api.inspectTrayPreview(taskId, historyRef.current),
+      receive: (next) => {
+        if (next.task?.id !== previewRef.current.task?.id) readingRef.current = false;
+        previewRef.current = next;
+        historyRef.current = readingRef.current && next.messages[0] ? { fromId: next.messages[0].id } : {};
+        setPreview(next);
+        setError(null);
+        return next.task?.id ?? null;
+      },
+      onError: () => setError("Chat could not refresh. Retrying…"),
+    });
+    refreshRef.current = refresh;
+    const stopTask = api.onTaskEvent((event) => {
+      if (affectsTrayPreview(event, refresh.selected())) refresh.invalidate();
+    });
+    let liveKey = "";
+    const stopLive = api.onLiveSessions((snapshot) => {
+      const nextKey = JSON.stringify(snapshot.sessions.filter((session) => session.taskId === refresh.selected()));
+      if (nextKey !== liveKey) { liveKey = nextKey; refresh.invalidate(); }
+    });
+    const visibility = () => refresh.setActive(!document.hidden);
+    const focus = () => { visibility(); refresh.invalidate(); };
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("focus", focus);
+    visibility();
     return () => {
-      if (timer != null) window.clearTimeout(timer);
-      stopTask();
-      stopLive();
-      window.removeEventListener("focus", onFocus);
+      refresh.dispose();
+      refreshRef.current = null;
+      stopTask(); stopLive();
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("focus", focus);
     };
-  }, [request]);
-
+  }, []);
   const select = useCallback((taskId: string) => {
-    selectedRef.current = taskId;
-    request(taskId);
-  }, [request]);
+    historyRef.current = {};
+    readingRef.current = false;
+    refreshRef.current?.select(taskId);
+  }, []);
+  const follow = useCallback((following: boolean) => {
+    const current = previewRef.current;
+    if (refreshRef.current?.selected() !== current.task?.id) return;
+    readingRef.current = !following;
+    historyRef.current = !following && current.messages[0] ? { fromId: current.messages[0].id } : {};
+    // Supersede any in-flight request for the old reading window.
+    if (current.task) refreshRef.current?.select(current.task.id);
+  }, []);
+  const earlier = useCallback(() => {
+    const current = previewRef.current;
+    if (!current.task || !current.messages[0] || refreshRef.current?.selected() !== current.task.id) return;
+    readingRef.current = true;
+    historyRef.current = { beforeId: current.messages[0].id };
+    refreshRef.current?.select(current.task.id);
+  }, []);
 
   const open = useCallback(() => {
     const api = window.ctxDesktop;
@@ -76,7 +91,7 @@ function TrayApp() {
 
   return (
     <div className="tray-shell">
-      <TrayPreviewCard preview={preview} onSelect={select} onOpen={open} onOpenTask={openTask} />
+      <TrayPreviewCard preview={preview} onSelect={select} onOpen={open} onOpenTask={openTask} error={error} onLoadEarlier={earlier} onFollowChange={follow} />
     </div>
   );
 }

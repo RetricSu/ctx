@@ -381,7 +381,7 @@ export interface DesktopApi {
   cancelSpeechStream(): Promise<void>;
   onSpeechStreamEvent(listener: (event: SpeechStreamEvent) => void): () => void;
   getPreferredSystemLanguages(): Promise<string[]>;
-  inspectTrayPreview(selectedTaskId?: string | null): Promise<TrayPreview>;
+  inspectTrayPreview(selectedTaskId?: string | null, history?: TrayHistoryWindow): Promise<TrayPreview>;
   openTaskFromTray(taskId?: string | null): Promise<void>;
   onTrayTaskOpened(listener: (taskId: string) => void): () => void;
   markRemindersSeen(taskIds?: string[] | null): Promise<void>;
@@ -832,10 +832,18 @@ export interface TrayPreviewTask {
   projectName: string;
 }
 
+export interface TrayHistoryWindow {
+  /** Keep this first visible record while reading. */
+  fromId?: string;
+  /** Include another page preceding this record. */
+  beforeId?: string;
+}
+
 export interface TrayPreviewMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  tool?: { name: string; status: string; title: string | null; detail: string | null };
 }
 
 /** A task reminder surfaced by the tray bell. */
@@ -867,6 +875,7 @@ export interface TrayPreview {
   /** The active tier; null when there are no project tasks. */
   tier: TrayPreviewTier | null;
   messages: TrayPreviewMessage[];
+  hasEarlierMessages?: boolean;
   /** Waiting task reminders, ordered with the newest task first. */
   notifications: TrayNotification[];
   live: boolean;

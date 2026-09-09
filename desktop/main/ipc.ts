@@ -1,3 +1,4 @@
+import { affectsTrayPreview } from "../shared/tray-events.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import { stat } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -51,6 +52,8 @@ import {
   type RosterOwner,
   taskRosterOwner,
   type TrayPreviewAgent,
+  type RunEventRecord,
+  type TrayHistoryWindow,
   type VerifyImpactedClaimInput,
   type VerifyProjectClaimInput,
   type ListProjectFileTreeInput,
@@ -83,8 +86,16 @@ export function registerDesktopIpc(
   usageService: UsageService,
   options: DesktopIpcOptions = {},
 ): () => void {
+  const trayEvents = new Map<string, Promise<RunEventRecord[]>>();
+  let trayCachedTask: string | null = null;
+  const traySelections = new Map<number, string | null>();
+  const isTrayWindow = (window: BrowserWindow) => /(?:^|\/)tray\.html(?:[?#]|$)/.test(window.webContents.getURL());
   const unsubscribeRunEvents = runService.subscribe((event) => {
+    if (event.runId) trayEvents.delete(event.runId);
+    else trayEvents.clear();
     for (const window of BrowserWindow.getAllWindows()) {
+      if (isTrayWindow(window) && (!window.isVisible()
+        || !affectsTrayPreview(event, traySelections.get(window.webContents.id) ?? null))) continue;
       window.webContents.send(DESKTOP_IPC.taskEvent, event);
     }
   });
@@ -95,6 +106,7 @@ export function registerDesktopIpc(
   });
   const unsubscribeLiveSessions = runService.subscribeLiveSessions((snapshot) => {
     for (const window of BrowserWindow.getAllWindows()) {
+      if (isTrayWindow(window) && !window.isVisible()) continue;
       window.webContents.send(DESKTOP_IPC.liveSessionEvent, snapshot);
     }
   });
@@ -173,17 +185,42 @@ export function registerDesktopIpc(
     return preferredSystemLanguages();
   });
 
-  ipcMain.handle(DESKTOP_IPC.inspectTrayPreview, async (event, selectedTaskId: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.inspectTrayPreview, async (event, selectedTaskId: unknown, historyInput: unknown) => {
     assertTrustedSender(event);
     if (selectedTaskId != null && selectedTaskId !== "") assertString(selectedTaskId, "selectedTaskId");
-    return inspectTrayPreview({
+    const history: TrayHistoryWindow = {};
+    if (historyInput != null) {
+      const input = assertObject(historyInput, "Tray history", ["fromId", "beforeId"]);
+      for (const key of ["fromId", "beforeId"] as const) {
+        if (input[key] !== undefined) {
+          assertString(input[key], key);
+          history[key] = input[key];
+        }
+      }
+    }
+    traySelections.set(event.sender.id, typeof selectedTaskId === "string" ? selectedTaskId : null);
+    let projects: ReturnType<ProjectService["listProjects"]> | undefined;
+    const preview = await inspectTrayPreview({
       listTasks: () => projectService.listTasks(),
-      listTaskAgentRuns: (taskId) => runService.listTaskAgentRuns(taskId),
-      listRunEvents: (runId) => runService.listRunEvents(runId),
+      listTaskAgentRuns: (taskId) => {
+        if (trayCachedTask !== taskId) {
+          trayEvents.clear();
+          trayCachedTask = taskId;
+        }
+        return runService.listPersistedTaskAgentRuns(taskId);
+      },
+      listRunEvents: (runId) => {
+        let events = trayEvents.get(runId);
+        if (!events) {
+          events = runService.listRunEvents(runId).catch((error: unknown) => { trayEvents.delete(runId); throw error; });
+          trayEvents.set(runId, events);
+        }
+        return events;
+      },
       listLiveSessions: () => runService.listLiveSessions(),
       resolveProjectName: async (repoId) => {
-        const projects = await projectService.listProjects();
-        return projects.find((project) => project.repoId === repoId)?.name ?? repoId;
+        projects ??= projectService.listProjects();
+        return (await projects).find((project) => project.repoId === repoId)?.name ?? repoId;
       },
       resolveOwnerAgent: async (task): Promise<TrayPreviewAgent | null> => {
         const owner = taskRosterOwner(task);
@@ -198,7 +235,9 @@ export function registerDesktopIpc(
         if (!squad) return null;
         return { name: squad.name, icon: squad.icon, color: squad.color, avatar: null };
       },
-    }, selectedTaskId == null || selectedTaskId === "" ? null : selectedTaskId);
+    }, selectedTaskId == null || selectedTaskId === "" ? null : selectedTaskId, history);
+    traySelections.set(event.sender.id, preview.task?.id ?? null);
+    return preview;
   });
 
   ipcMain.handle(DESKTOP_IPC.openTaskFromTray, async (event, taskId: unknown) => {

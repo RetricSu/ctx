@@ -1,3 +1,5 @@
+import { pageTrayMessages } from "../../shared/tray-history.js";
+import type { TrayHistoryWindow } from "../../shared/ipc.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
@@ -155,8 +157,8 @@ const chattingTrayPreview: TrayPreview = {
   messages: [
     { id: "u1", role: "user", text: "Clicking the tray should show a small chat card." },
     { id: "a1", role: "assistant", text: "Left click toggles a preview of the latest task. Right click still shows Show Ctx and Quit." },
-    { id: "u2", role: "user", text: "Keep it to the last few turns." },
-    { id: "a2", role: "assistant", text: "The card stays a preview: title, status, and truncated chat. Open in Ctx focuses the task." },
+    { id: "u2", role: "user", text: "Can I read the earlier turns here?" },
+    { id: "a2", role: "assistant", text: "Yes. Load earlier messages above the conversation, or open the task in Ctx." },
   ],
   notifications: [
     { id: "task:task-fixture", title: "Tray preview card", detail: "Waiting for an answer · Product Lines", taskId: "task-fixture" },
@@ -177,6 +179,29 @@ const liveTrayPreview: TrayPreview = {
   live: true,
   agent: trayAgent,
 };
+
+function TrayHistoryFixture(): ReactElement {
+  const [tick, setTick] = useState(0);
+  const [history, setHistory] = useState<TrayHistoryWindow>({});
+  const [selected, setSelected] = useState("task-fixture");
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick((value) => value + 1), 500);
+    return () => window.clearInterval(timer);
+  }, []);
+  const messages: TrayPreview["messages"] = [
+    ...Array.from({ length: 65 }, (_, index) => ({ id: `history-${index}`, role: "assistant" as const, text: `History ${index + 1}: preserved conversation, available by loading earlier messages.` })),
+    { id: "long", role: "assistant", text: "## Complete response\n\n" + "This paragraph remains available in full, including its spacing and the final verification result. ".repeat(12) + "\n\nEND OF LONG RESPONSE" },
+    { id: "tool-done", role: "assistant", text: "", tool: { name: "bash", status: "completed", title: "pnpm run typecheck:desktop", detail: "Input:\npnpm run typecheck:desktop\n\nOutput:\nTypeScript checks passed.\nExit code: 0" } },
+    { id: "tool-error", role: "assistant", text: "", tool: { name: "read_file", status: "error", title: "missing-config.json", detail: "Error:\nFile not found. Select an existing configuration file." } },
+    { id: "tool-live", role: "assistant", text: "", tool: { name: "bash", status: "running", title: "pnpm run test:desktop", detail: `Output:\n${tick} test batches completed.` } },
+  ];
+  const tasks = chattingTrayPreview.tasks;
+  const page = pageTrayMessages(selected === "task-fixture" ? messages : [{ id: "other", role: "assistant", text: "A separate task conversation." }], history);
+  return <TrayPreviewCard preview={{ ...chattingTrayPreview, tasks, task: tasks.find((task) => task.id === selected) ?? tasks[0]!, ...page, live: true }}
+    onLoadEarlier={() => setHistory(page.messages[0] ? { beforeId: page.messages[0].id } : {})}
+    onFollowChange={(following) => setHistory(!following && page.messages[0] ? { fromId: page.messages[0].id } : {})}
+    onSelect={(id) => { setSelected(id); setHistory({}); }} onOpen={() => undefined} onOpenTask={() => undefined} />;
+}
 
 const queuedTrayPreview: TrayPreview = {
   tasks: [
@@ -3355,6 +3380,7 @@ const catalog: FixtureSection[] = [
     component: "TrayPreviewCard",
     files: ["TrayPreviewCard.tsx"],
     fixtures: [
+      { id: "history-tools", title: "History and live tools", note: "65 earlier messages, complete long text, live/completed/error tools", frame: "tray", render: () => <TrayHistoryFixture /> },
       {
         id: "empty",
         title: "Empty",

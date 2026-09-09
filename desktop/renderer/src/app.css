@@ -8704,3 +8704,12 @@ html.tray-anchor-above .tray-card {
     -webkit-text-fill-color: currentColor;
   }
 }
+
+/* Keep expanded tool output within the compact tray viewport. */
+.tray-chat > * { flex-shrink: 0; }
+.tray-chat .tool-event { min-width: 0; }
+.tray-chat .tool-event-content { margin-left: 0; }
+.tray-chat .tool-event pre { overflow: auto; }
+.tray-chat { overflow-anchor: none; }
+.tray-refresh-error { margin: 0; padding: var(--space-2) var(--space-5); color: var(--text-muted); font-size: var(--text-sm); }
+.tray-jump-latest { align-self: center; margin: var(--space-2); }

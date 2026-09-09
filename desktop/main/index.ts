@@ -360,7 +360,9 @@ app.whenReady().then(async () => {
   tray.on("click", () => toggleTrayPreview());
   void updateTrayBadge();
 
-  runService.subscribe(() => { void updateTrayBadge(); });
+  runService.subscribe((event) => {
+    if (event.kind === "status") void updateTrayBadge();
+  });
   runService.subscribeWorkflow(() => { void updateTrayBadge(); });
 
   app.on("activate", () => showMainWindow());

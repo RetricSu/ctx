@@ -290,6 +290,11 @@ export class TaskRunService {
     return request;
   }
 
+  /** Read persisted history without checking the worktree on passive tray refreshes. */
+  listPersistedTaskAgentRuns(taskId: string): Promise<AgentRun[]> {
+    return this.workflowService.listTaskAgentRuns(taskId);
+  }
+
   async listTaskAgentRuns(taskId: string): Promise<AgentRun[]> {
     if (isDeskTaskId(taskId)) return this.workflowService.listTaskAgentRuns(taskId);
     try {
