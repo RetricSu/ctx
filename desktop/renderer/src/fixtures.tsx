@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
-import { MessagesSquare, X } from "lucide-react";
+import { MessageCircleQuestion, MessagesSquare, X } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -13,6 +13,8 @@ import type {
   AgentSnapshot,
   CheckResult,
   DeliveryReview,
+  DesktopApi,
+  ProjectTerminalEvent,
   HandoffProgressPhase,
   LiveAgentSession,
   RosterOwner,
@@ -27,6 +29,7 @@ import type {
   TaskRunEvent,
   TaskStatus,
   TrayPreview,
+  TrayPreviewAgent,
   WorktreeDiffSummary,
 } from "../../shared/ipc.js";
 import { isAgentRunInProgress } from "../../shared/ipc.js";
@@ -35,7 +38,8 @@ import { deliveryCheckFeedback } from "./delivery-check.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
-import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, ThreadMessage, ToolEvent } from "./components/Conversation.js";
+import type { ComposerAvailability, ComposerModelState } from "./composer-availability.js";
+import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, TaskStartNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { FilePreview } from "./components/FilePreview.js";
@@ -131,36 +135,80 @@ function makeTask(status: TaskStatus): TaskRecord {
   };
 }
 
-const emptyTrayPreview: TrayPreview = { task: null, messages: [], live: false };
+const trayAgent: TrayPreviewAgent = {
+  name: generalist.name,
+  icon: generalist.icon,
+  color: generalist.color,
+  avatar: null,
+};
+
+const emptyTrayPreview: TrayPreview = { tasks: [], task: null, tier: null, messages: [], notifications: [], live: false, agent: null };
 
 const chattingTrayPreview: TrayPreview = {
-  task: {
-    id: "task-fixture",
-    title: "Tray preview card",
-    status: "needs_input",
-    updatedAt: now,
-  },
+  tasks: [
+    { id: "task-fixture", title: "Tray preview card", status: "needs_input", updatedAt: now, projectName: "Product Lines" },
+    { id: "task-second", title: "Polish the delivery check", status: "running", updatedAt: now, projectName: "Product Lines" },
+  ],
+  task: { id: "task-fixture", title: "Tray preview card", status: "needs_input", updatedAt: now, projectName: "Product Lines" },
+  tier: "running",
   messages: [
     { id: "u1", role: "user", text: "Clicking the tray should show a small chat card." },
     { id: "a1", role: "assistant", text: "Left click toggles a preview of the latest task. Right click still shows Show Ctx and Quit." },
     { id: "u2", role: "user", text: "Keep it to the last few turns." },
     { id: "a2", role: "assistant", text: "The card stays a preview: title, status, and truncated chat. Open in Ctx focuses the task." },
   ],
+  notifications: [
+    { id: "task:task-fixture", title: "Tray preview card", detail: "Waiting for an answer · Product Lines", taskId: "task-fixture" },
+  ],
   live: false,
+  agent: trayAgent,
 };
 
 const liveTrayPreview: TrayPreview = {
-  task: {
-    id: "task-fixture",
-    title: "Tray preview card",
-    status: "running",
-    updatedAt: now,
-  },
+  tasks: [{ id: "task-fixture", title: "Tray preview card", status: "running", updatedAt: now, projectName: "Product Lines" }],
+  task: { id: "task-fixture", title: "Tray preview card", status: "running", updatedAt: now, projectName: "Product Lines" },
+  tier: "running",
   messages: [
     { id: "u1", role: "user", text: "Clicking the tray should show a small chat card." },
     { id: "a1", role: "assistant", text: "Building the tray window and wiring inspectTrayPreview." },
   ],
+  notifications: [],
   live: true,
+  agent: trayAgent,
+};
+
+const queuedTrayPreview: TrayPreview = {
+  tasks: [
+    { id: "task-a", title: "Ship the tray popover", status: "ready_to_run", updatedAt: now, projectName: "Product Lines" },
+    { id: "task-b", title: "Fix a typo in the readme", status: "ready_to_run", updatedAt: now, projectName: "Product Lines" },
+  ],
+  task: { id: "task-a", title: "Ship the tray popover", status: "ready_to_run", updatedAt: now, projectName: "Product Lines" },
+  tier: "todo",
+  messages: [],
+  notifications: [],
+  live: false,
+  agent: trayAgent,
+};
+
+const doneTrayPreview: TrayPreview = {
+  tasks: [{ id: "task-done", title: "Land the sidebar refresh", status: "accepted", updatedAt: now, projectName: "Product Lines" }],
+  task: { id: "task-done", title: "Land the sidebar refresh", status: "accepted", updatedAt: now, projectName: "Product Lines" },
+  tier: "done",
+  messages: [
+    { id: "u1", role: "user", text: "The sidebar now refreshes after a new task is created." },
+    { id: "a1", role: "assistant", text: "Landed and verified against the follow-up fixtures." },
+  ],
+  notifications: [],
+  live: false,
+  agent: trayAgent,
+};
+
+const notificationTrayPreview: TrayPreview = {
+  ...chattingTrayPreview,
+  notifications: [
+    ...chattingTrayPreview.notifications,
+    { id: "task:task-second", title: "Polish the delivery check", detail: "Ready for delivery review · Product Lines", taskId: "task-second" },
+  ],
 };
 
 function makeFloorTask(id: string, status: TaskStatus, title: string, extra: Partial<TaskRecord> = {}): TaskRecord {
@@ -301,6 +349,7 @@ function FloorDeskPanel(props: {
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
         modelCatalog={null}
+        runtimeModelState="ready"
         onRuntimeTargetChange={noop}
         onUseInheritedRuntime={noop}
         onVoiceClick={noop}
@@ -532,6 +581,24 @@ const failedReview = makeReview(failedCheck, {
 });
 
 const impactReview = makeReview(noCheck, {
+  changedFiles: changedFiles.slice(0, 2),
+  canAccept: false,
+  acceptBlockers: ["A blocking Context claim needs your verification."],
+  impacts: [
+    {
+      claimId: "claim-deterministic-core",
+      policy: "blocking",
+      claim: "The ctx core must not call an LLM.",
+      why: "Context validity must be reproducible in CI and trusted by both humans and agents.",
+      causes: [
+        { reason: "Evidence file changed in this delivery", anchor: "src/core.ts", via: null },
+        { reason: "Evidence file changed in this delivery", anchor: "package.json", via: null },
+      ],
+    },
+  ],
+});
+
+const combinedReview = makeReview(pendingCheck, {
   changedFiles: changedFiles.slice(0, 2),
   canAccept: false,
   acceptBlockers: ["A blocking Context claim needs your verification."],
@@ -818,12 +885,30 @@ function ComposerPanel(props: {
   beforeComposer?: ReactNode;
   showContext?: boolean;
   onNewConversation?(): void;
+  disabled?: boolean;
+  runtimeDisabled?: boolean;
+  runtimeModelState?: ComposerModelState;
+  runtimeInherited?: boolean;
+  runtimeMenuOpen?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!props.agentMenuOpen) return;
-    hostRef.current?.querySelector("details.agent-picker")?.setAttribute("open", "");
-  }, [props.agentMenuOpen]);
+    if (props.agentMenuOpen) {
+      hostRef.current?.querySelector("details.agent-picker")?.setAttribute("open", "");
+    }
+    if (props.runtimeMenuOpen) {
+      hostRef.current?.querySelector("details.runtime-picker")?.setAttribute("open", "");
+    }
+  }, [props.agentMenuOpen, props.runtimeMenuOpen]);
+  const availability: ComposerAvailability = {
+    composerLocked: props.disabled === true,
+    accessLocked: props.accessDisabled === true,
+    ownerLocked: props.agentDisabled === true,
+    runtimeLocked: props.runtimeDisabled === true,
+    modelLoading: props.runtimeModelState === "loading",
+    modelError: props.runtimeModelState === "error",
+    startNowLocked: props.disabled === true,
+  };
   return (
     <div className="composer-dock" ref={hostRef}>
       {props.beforeComposer}
@@ -840,15 +925,16 @@ function ComposerPanel(props: {
         busy={false}
         canStop={props.canStop ?? true}
         accessMode={props.accessMode ?? "full"}
-        {...(props.accessDisabled !== undefined ? { accessDisabled: props.accessDisabled } : {})}
+        availability={availability}
         agents={props.agents ?? [generalist]}
         agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
-        {...(props.agentDisabled !== undefined ? { agentDisabled: props.agentDisabled } : {})}
         squads={props.squads ?? []}
         owner={props.owner ?? null}
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
+        {...(props.runtimeInherited !== undefined ? { runtimeInherited: props.runtimeInherited } : {})}
         modelCatalog={null}
+        runtimeModelState={props.runtimeModelState ?? "ready"}
         voiceStatus="idle"
         voiceElapsedSeconds={0}
         imageAttachments={props.imageAttachments ?? []}
@@ -1042,7 +1128,7 @@ const sidebarStatusTasks: TaskRecord[] = [
 ];
 
 function makeRuntimeInventory(compatible: boolean): RuntimeInventory {
-  const descriptor = (id: "opencode" | "codex" | "pi" | "dsh", label: string) => ({
+  const descriptor = (id: "opencode" | "codex" | "pi" | "omp" | "dsh", label: string) => ({
     id,
     label,
     profiles: [],
@@ -1054,7 +1140,7 @@ function makeRuntimeInventory(compatible: boolean): RuntimeInventory {
     issue: compatible ? null : `${label} needs an update.`,
   });
   return {
-    runtimes: [descriptor("opencode", "opencode"), descriptor("codex", "codex"), descriptor("pi", "pi"), descriptor("dsh", "dsh")],
+    runtimes: [descriptor("opencode", "opencode"), descriptor("codex", "codex"), descriptor("pi", "pi"), descriptor("omp", "Oh My Pi"), descriptor("dsh", "dsh")],
   };
 }
 
@@ -1062,8 +1148,11 @@ function AgentDockFixture(props: {
   agents?: AgentDefinition[];
   defaultAgentId?: string | null;
   blocked?: boolean;
+  checking?: boolean;
   usage?: UsageSnapshot | null;
   openUsage?: boolean;
+  usageLoading?: boolean;
+  openSettings?: boolean;
   tasks?: TaskRecord[];
   openDock?: boolean;
 }): ReactElement {
@@ -1075,6 +1164,9 @@ function AgentDockFixture(props: {
     if (props.openUsage) {
       hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="View agent usage"]')?.click();
     }
+    if (props.openSettings) {
+      hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Open settings"]')?.click();
+    }
   }, []);
   return (
     <div ref={hostRef} className="fixture-sidebar-host">
@@ -1083,13 +1175,15 @@ function AgentDockFixture(props: {
         tasks={props.tasks ?? sidebarTasks}
         activeRepoId="repo-fixture"
         selectedTaskId={null}
-        runtime={props.blocked
+        runtime={props.checking
+          ? { status: "checking", inspection: null }
+          : props.blocked
           ? { status: "blocked", inspection: makeRuntimeInventory(false) }
           : { status: "ready", inspection: makeRuntimeInventory(true) }}
+        appVersion="0.1.0"
         agents={props.agents ?? teamAgents}
         defaultAgentId={props.defaultAgentId === undefined ? generalist.id : props.defaultAgentId}
         collapsed={false}
-        onNewTask={noop}
         onOpenProject={noop}
         onSelectProject={noop}
         onRevealProject={noop}
@@ -1103,11 +1197,99 @@ function AgentDockFixture(props: {
         onSetDefaultAgent={noop}
         onManageAgents={noop}
         usage={props.usage === undefined ? null : props.usage}
-        usageLoading={false}
-        experimentalUsageEnabled={false}
+        usageLoading={props.usageLoading ?? false}
         onOpenUsage={noop}
         onRefreshUsage={noop}
-        onToggleExperimentalUsage={noop}
+        onConnectUsage={noop}
+      />
+    </div>
+  );
+}
+
+const reminderTasks: TaskRecord[] = [
+  {
+    ...makeTask("needs_input"),
+    id: "task-remind-question",
+    title: "Database schema migration",
+    issue: "Should we create a dedicated reminders module?",
+    updatedAt: new Date(Date.now() - 60_000).toISOString(),
+  },
+  {
+    ...makeTask("delivery_review"),
+    id: "task-remind-check-fail",
+    title: "Acceptance check runner",
+    issue: "Check command exited 1.",
+    updatedAt: new Date(Date.now() - 120_000).toISOString(),
+  },
+  {
+    ...makeTask("needs_permission"),
+    id: "task-remind-permission",
+    title: "Update project settings",
+    updatedAt: new Date(Date.now() - 180_000).toISOString(),
+  },
+];
+
+const reminderProjects: SavedProject[] = [
+  ...sidebarProjects,
+  {
+    repoId: "repo-needs-review",
+    repoRoot: "/repos/payments-sdk",
+    name: "Payments SDK",
+    kind: "repo",
+    branch: "main",
+    head: "1234567",
+    hasCommit: true,
+    dirty: false,
+    dirtySummary: [],
+    ctxStatus: "needs_attention",
+    ctxSummary: "2 claims impacted by recent commits",
+    canCreateTask: true,
+    issue: null,
+    checkedAt: now,
+    updatedAt: now,
+    acceptCheck: "pnpm test",
+    acceptCheckTimeoutMs: 30_000,
+  },
+];
+
+function RemindersFixture(props: {
+  empty?: boolean;
+  blocked?: boolean;
+}): ReactElement {
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    hostRef.current?.querySelector("details.reminders-control")?.setAttribute("open", "");
+  }, []);
+  return (
+    <div ref={hostRef} className="fixture-sidebar-host">
+      <Sidebar
+        projects={props.empty ? sidebarProjects : reminderProjects}
+        tasks={props.empty ? [] : reminderTasks}
+        activeRepoId="repo-fixture"
+        selectedTaskId={null}
+        runtime={props.blocked
+          ? { status: "blocked", inspection: makeRuntimeInventory(false) }
+          : { status: "ready", inspection: makeRuntimeInventory(true) }}
+        appVersion="0.1.0"
+        agents={teamAgents}
+        defaultAgentId={generalist.id}
+        collapsed={false}
+        onOpenProject={noop}
+        onSelectProject={noop}
+        onRevealProject={noop}
+        onRemoveProject={noop}
+        onUpdateAcceptCheck={noop}
+        onNewPrimaryTask={noop}
+        onSelectTask={noop}
+        onOpenCommands={noop}
+        onOpenContext={noop}
+        onInspectRuntime={noop}
+        onSetDefaultAgent={noop}
+        onManageAgents={noop}
+        usage={null}
+        usageLoading={false}
+        onOpenUsage={noop}
+        onRefreshUsage={noop}
         onConnectUsage={noop}
       />
     </div>
@@ -1143,30 +1325,30 @@ const usageSnapshot: UsageSnapshot = {
     makeUsageProvider({
       id: "grok",
       label: "Grok",
-      windows: [makeUsageWindow("grok-week", "Weekly window", 82, { resetsAt: Date.parse("2026-09-03T02:30:00.000Z") })],
+      windows: [makeUsageWindow("grok-week", "Weekly window", 82, { resetsAt: Date.parse("2026-09-03T02:30:00.000Z") / 1_000 })],
     }),
     makeUsageProvider({
       id: "kimi",
       label: "Kimi",
       plan: "Intermediate",
       windows: [
-        makeUsageWindow("kimi-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T11:30:00.000Z") }),
-        makeUsageWindow("kimi-week", "Weekly window", 91, { resetsAt: Date.parse("2026-09-03T01:30:00.000Z") }),
+        makeUsageWindow("kimi-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T11:30:00.000Z") / 1_000 }),
+        makeUsageWindow("kimi-week", "Weekly window", 91, { resetsAt: Date.parse("2026-09-03T01:30:00.000Z") / 1_000 }),
       ],
     }),
     makeUsageProvider({
       id: "deepseek",
       label: "DeepSeek",
-      balance: { amount: 28.57, currency: "CN¥" },
+      balance: { amount: 28.57, currency: "CNY" },
     }),
     makeUsageProvider({
       id: "opencode",
       label: "OpenCode",
       plan: "Go",
       windows: [
-        makeUsageWindow("oc-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") }),
-        makeUsageWindow("oc-week", "Weekly window", 6, { resetsAt: Date.parse("2026-09-07T09:30:00.000Z") }),
-        makeUsageWindow("oc-month", "Monthly window", 44, { resetsAt: Date.parse("2026-09-20T09:30:00.000Z") }),
+        makeUsageWindow("oc-5h", "5-hour window", 0, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") / 1_000 }),
+        makeUsageWindow("oc-week", "Weekly window", 6, { resetsAt: Date.parse("2026-09-07T09:30:00.000Z") / 1_000 }),
+        makeUsageWindow("oc-month", "Monthly window", 44, { resetsAt: Date.parse("2026-09-20T09:30:00.000Z") / 1_000 }),
       ],
     }),
     makeUsageProvider({
@@ -1174,8 +1356,8 @@ const usageSnapshot: UsageSnapshot = {
       label: "Codex",
       plan: "plus",
       windows: [
-        makeUsageWindow("codex-5h", "5-hour window", 24, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") }),
-        makeUsageWindow("codex-week", "Weekly window", 41, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") }),
+        makeUsageWindow("codex-5h", "5-hour window", 24, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") / 1_000 }),
+        makeUsageWindow("codex-week", "Weekly window", 41, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") / 1_000 }),
       ],
       profiles: [
         {
@@ -1208,8 +1390,17 @@ const usageSnapshot: UsageSnapshot = {
       id: "claude",
       label: "Claude",
       windows: [
-        makeUsageWindow("claude-5h", "5-hour window", 12, { resetsAt: Date.parse("2026-09-02T13:30:00.000Z") }),
-        makeUsageWindow("claude-week", "Weekly window", 34, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") }),
+        makeUsageWindow("claude-5h", "5-hour window", 12, { resetsAt: Date.parse("2026-09-02T13:30:00.000Z") / 1_000 }),
+        makeUsageWindow("claude-week", "Weekly window", 34, { resetsAt: Date.parse("2026-09-05T09:30:00.000Z") / 1_000 }),
+      ],
+    }),
+    makeUsageProvider({
+      id: "gemini",
+      label: "Gemini",
+      plan: "Google AI Pro",
+      windows: [
+        makeUsageWindow("gemini-pro", "Gemini Pro", 25, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") / 1_000 }),
+        makeUsageWindow("gemini-flash", "Gemini Flash", 5, { resetsAt: Date.parse("2026-09-02T14:30:00.000Z") / 1_000 }),
       ],
     }),
   ],
@@ -1329,15 +1520,55 @@ function FilePreviewFixture(props: {
 }
 
 function TerminalPanelFixture(props: { open: boolean }): ReactElement {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!props.open) { setReady(true); return; }
+    const previous = window.ctxDesktop;
+    const listeners = new Set<(event: ProjectTerminalEvent) => void>();
+    let input = "l";
+    const emit = (data: string) => listeners.forEach((listener) => listener({
+      kind: "data", sessionId: "terminal-fixture", data,
+    }));
+    const prompt = () => {
+      const hint = "ls".startsWith(input) ? "ls".slice(input.length) : "";
+      emit(`\r\x1b[2K$ ${input}\x1b[90m${hint}\x1b[0m${hint ? `\x1b[${hint.length}D` : ""}`);
+    };
+    const api: Pick<DesktopApi, "startProjectTerminal" | "onTerminalEvent" | "writeProjectTerminal" | "resizeProjectTerminal" | "stopProjectTerminal" | "pasteProjectTerminal"> = {
+      startProjectTerminal: async () => {
+        setTimeout(() => {
+          emit("Shell hint samples (typed prefix: l)\r\n\r\nANSI 90    $ l\x1b[90ms\x1b[0m\r\nANSI 244   $ l\x1b[38;5;244ms\x1b[0m\r\nDim        $ l\x1b[2ms\x1b[0m\r\n\r\nType, Backspace, or Right Arrow to accept:\r\n");
+          prompt();
+        }, 0);
+        return { sessionId: "terminal-fixture", cwd: "/Users/demo/ctx", shell: "/bin/zsh" };
+      },
+      onTerminalEvent: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      writeProjectTerminal: async ({ data }) => {
+        if (data === "\x1b[C" && "ls".startsWith(input)) input = "ls";
+        else if (data === "\x7f") input = input.slice(0, -1);
+        else if (data === "\r") { emit("\r\n"); input = ""; }
+        else if (!/[\x00-\x1f\x7f]/.test(data)) input += data;
+        prompt();
+      },
+      resizeProjectTerminal: async () => undefined,
+      stopProjectTerminal: async () => undefined,
+      pasteProjectTerminal: async () => undefined,
+    };
+    window.ctxDesktop = { ...previous, ...api } as DesktopApi;
+    setReady(true);
+    return () => {
+      if (previous) window.ctxDesktop = previous;
+      else delete window.ctxDesktop;
+    };
+  }, [props.open]);
   return (
     <div className="workspace-main" style={{ height: 420, width: "100%" }}>
       <div className="main-scroll" style={{ flex: 1, minHeight: 0, background: "var(--surface-subtle)" }} />
-      <ProjectTerminal
+      {ready && <ProjectTerminal
         open={props.open}
         repoId="repo-fixture"
         taskId="task-fixture"
         onClose={() => undefined}
-      />
+      />}
     </div>
   );
 }
@@ -1496,8 +1727,15 @@ const catalog: FixtureSection[] = [
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
+      { id: "checking", title: "Runtime checking", frame: "sidebar", render: () => <AgentDockFixture checking /> },
+      { id: "long-name", title: "Long agent name", frame: "sidebar", render: () => <AgentDockFixture agents={[{ ...generalist, name: "Generalist with a very long agent name" }]} /> },
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
+      { id: "settings", title: "Settings · About", note: "app version only", frame: "sidebar", render: () => <AgentDockFixture openSettings /> },
+      { id: "usage-connect", title: "Usage · sign in", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={{ fetchedAt: usageSnapshot.fetchedAt, providers: [makeUsageProvider({ id: "grok", label: "Grok", status: "auth-expired", message: "Sign in again." }), makeUsageProvider({ id: "kimi", label: "Kimi", status: "no-credentials" })] }} /> },
+      { id: "usage-empty", title: "Usage · empty", frame: "sidebar", render: () => <AgentDockFixture openUsage /> },
+      { id: "usage-loading", title: "Usage · loading", frame: "sidebar", render: () => <AgentDockFixture openUsage usageLoading /> },
+      { id: "usage-refreshing", title: "Usage · refreshing", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={usageSnapshot} usageLoading /> },
       { id: "usage", title: "Usage pane", note: "scrollable provider list", frame: "sidebar", render: () => <AgentDockFixture usage={usageSnapshot} openUsage /> },
       {
         id: "usage-api-default",
@@ -1534,6 +1772,28 @@ const catalog: FixtureSection[] = [
         note: "Todo, waiting, completed, and abandoned dots",
         frame: "sidebar",
         render: () => <AgentDockFixture openDock={false} tasks={sidebarStatusTasks} />,
+      },
+    ],
+  },
+  {
+    id: "reminders",
+    title: "Reminders",
+    component: "Sidebar",
+    files: ["Sidebar.tsx", "reminders.ts"],
+    fixtures: [
+      {
+        id: "waiting",
+        title: "Waiting items",
+        note: "agent question preview, check failure why, runtime, context",
+        frame: "sidebar",
+        render: () => <RemindersFixture blocked />,
+      },
+      {
+        id: "empty",
+        title: "Empty",
+        note: "all caught up",
+        frame: "sidebar",
+        render: () => <RemindersFixture empty />,
       },
     ],
   },
@@ -2040,6 +2300,7 @@ const catalog: FixtureSection[] = [
         ),
       },
       { id: "context-impacts", title: "Context impacts", note: "blocking claim", render: () => <DeliveryPanel status="delivery_review" review={impactReview} /> },
+      { id: "context-and-check", title: "Context + check", note: "blocking Context + configured check", render: () => <DeliveryPanel status="delivery_review" review={combinedReview} /> },
       { id: "accepted", title: "Accepted", note: "task complete", render: () => <DeliveryPanel status="accepted" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
       {
         id: "failed-attempts",
@@ -2141,6 +2402,32 @@ const catalog: FixtureSection[] = [
             onSend={noop}
             onDismiss={noop}
           />
+        ),
+      },
+      {
+        id: "agent-question",
+        title: "Agent question",
+        note: "preview with Open task action",
+        frame: "toast",
+        render: () => (
+          <div className="toast toast-acceptance toast-question" role="alert">
+            <div className="toast-acceptance-head">
+              <span className="toast-acceptance-icon" aria-hidden="true">
+                <MessageCircleQuestion size={15} />
+              </span>
+              <div className="toast-acceptance-copy">
+                <strong>Agent question</strong>
+                <span title="Database schema migration">Database schema migration</span>
+                <small>Should we create a dedicated reminders module?</small>
+              </div>
+              <button className="icon-button compact" type="button" onClick={noop} aria-label="Dismiss">
+                <X size={15} />
+              </button>
+            </div>
+            <div className="toast-acceptance-actions">
+              <button className="button-primary" type="button" onClick={noop}>Open task</button>
+            </div>
+          </div>
         ),
       },
     ],
@@ -2246,6 +2533,20 @@ const catalog: FixtureSection[] = [
     component: "TaskThread",
     files: ["App.tsx", "Conversation.tsx"],
     fixtures: [
+      {
+        id: "idle-start",
+        title: "Idle task start notice",
+        note: "never-started task: user bubble followed by a quiet status dot + Not started yet + compact Start button",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Idle task start notice">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice runtimeName="Claude" onStartTask={noop} />
+          </section>
+        ),
+      },
       {
         id: "delivered-check",
         title: "Delivered check",
@@ -2724,6 +3025,26 @@ const catalog: FixtureSection[] = [
           </div>
         ),
       },
+      {
+        id: "runtime-inherited",
+        title: "Agent default runtime",
+        note: "label shows inherited default prefix",
+        width: 520,
+        frame: "composer",
+        render: () => <ComposerPanel runtimeInherited />,
+      },
+      {
+        id: "runtime-menu-inherited",
+        title: "Agent default runtime menu",
+        note: "inherited note offers Customize for this task",
+        width: 520,
+        frame: "composer",
+        render: () => (
+          <div style={{ paddingTop: 180, paddingBottom: 60 }}>
+            <ComposerPanel runtimeInherited runtimeMenuOpen />
+          </div>
+        ),
+      },
     ],
   },
   {
@@ -2790,7 +3111,7 @@ const catalog: FixtureSection[] = [
       {
         id: "open",
         title: "Open",
-        note: "light heading, dark PTY, drag the top edge",
+        note: "paper-white PTY; l + ghost s in ANSI 90, ANSI 244, and dim; type or accept with Right Arrow",
         width: 720,
         frame: "terminal",
         render: () => <TerminalPanelFixture open />,
@@ -2909,21 +3230,42 @@ const catalog: FixtureSection[] = [
         title: "Empty",
         note: "no project tasks",
         frame: "tray",
-        render: () => <TrayPreviewCard preview={emptyTrayPreview} onOpen={() => undefined} />,
+        render: () => <TrayPreviewCard preview={emptyTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} />,
       },
       {
         id: "chatting",
         title: "Chatting",
-        note: "latest task, last turns",
+        note: "running selector, last turns",
         frame: "tray",
-        render: () => <TrayPreviewCard preview={chattingTrayPreview} onOpen={() => undefined} />,
+        render: () => <TrayPreviewCard preview={chattingTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} />,
       },
       {
         id: "live",
         title: "Live",
         note: "agent still running",
         frame: "tray",
-        render: () => <TrayPreviewCard preview={liveTrayPreview} onOpen={() => undefined} />,
+        render: () => <TrayPreviewCard preview={liveTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} />,
+      },
+      {
+        id: "queued",
+        title: "Queued",
+        note: "no running, todo fallback",
+        frame: "tray",
+        render: () => <TrayPreviewCard preview={queuedTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} />,
+      },
+      {
+        id: "done",
+        title: "Done",
+        note: "only finished history",
+        frame: "tray",
+        render: () => <TrayPreviewCard preview={doneTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} />,
+      },
+      {
+        id: "notifications",
+        title: "Reminders",
+        note: "separate view with unseen badge",
+        frame: "tray",
+        render: () => <TrayPreviewCard preview={notificationTrayPreview} onSelect={() => undefined} onOpen={() => undefined} onOpenTask={() => undefined} initialView="notifications" />,
       },
     ],
   },

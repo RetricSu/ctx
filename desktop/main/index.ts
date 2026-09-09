@@ -9,6 +9,7 @@ import { RuntimeRegistry } from "./runtime-registry.js";
 import { TaskRunService } from "./run-service.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
 import { AgentService } from "./agent-service.js";
+import { TrayBadgeTracker } from "./tray-badge.js";
 import {
   LocalSpeechService,
   KokoroSpeechProvider,
@@ -26,7 +27,9 @@ let quittingAfterCleanup = false;
 let tray: Tray | null = null;
 let trayWindow: BrowserWindow | null = null;
 let pendingTrayTaskId: string | null = null;
-let trayHideTimer: ReturnType<typeof setTimeout> | null = null;
+const trayBadgeTracker = new TrayBadgeTracker();
+let trayNormalImage: Electron.NativeImage | null = null;
+let trayAlertImage: Electron.NativeImage | null = null;
 const runtimeRegistry = new RuntimeRegistry();
 let projectService: ProjectService | null = null;
 let agentService: AgentService | null = null;
@@ -86,7 +89,11 @@ function lockRenderer(window: BrowserWindow): void {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
 }
 
-async function loadRenderer(window: BrowserWindow, page: "index.html" | "tray.html"): Promise<void> {
+async function loadRenderer(
+  window: BrowserWindow,
+  page: "index.html" | "tray.html",
+  anchor?: "below" | "above",
+): Promise<void> {
   const developmentUrl = process.env.ELECTRON_RENDERER_URL;
   if (!app.isPackaged && developmentUrl) {
     if (page === "index.html") {
@@ -94,21 +101,30 @@ async function loadRenderer(window: BrowserWindow, page: "index.html" | "tray.ht
       return;
     }
     const base = developmentUrl.endsWith("/") ? developmentUrl : `${developmentUrl}/`;
-    await window.loadURL(new URL(page, base).toString());
+    const url = new URL(page, base);
+    if (anchor) url.searchParams.set("anchor", anchor);
+    await window.loadURL(url.toString());
     return;
   }
-  await window.loadFile(path.join(import.meta.dirname, "../renderer", page));
-}
-
-function cancelTrayHide(): void {
-  if (!trayHideTimer) return;
-  clearTimeout(trayHideTimer);
-  trayHideTimer = null;
+  await window.loadFile(
+    path.join(import.meta.dirname, "../renderer", page),
+    anchor ? { query: { anchor } } : undefined,
+  );
 }
 
 function hideTrayPreview(): void {
-  cancelTrayHide();
   if (trayWindow && !trayWindow.isDestroyed()) trayWindow.hide();
+}
+
+/** Which edge of the tray the preview card attaches to, so the shell can sit flush. */
+function trayAnchor(): "below" | "above" {
+  if (!tray) return "below";
+  const trayBounds = tray.getBounds();
+  const display = screen.getDisplayNearestPoint({
+    x: Math.round(trayBounds.x),
+    y: Math.round(trayBounds.y),
+  });
+  return trayBounds.y <= display.workArea.y + 8 ? "below" : "above";
 }
 
 function positionTrayWindow(): void {
@@ -122,11 +138,13 @@ function positionTrayWindow(): void {
   const work = display.workArea;
   let x = Math.round(trayBounds.x + trayBounds.width / 2 - width / 2);
   x = Math.min(Math.max(x, work.x + 8), work.x + work.width - width - 8);
-  const preferBelow = trayBounds.y <= work.y + 8;
-  let y = preferBelow
-    ? Math.round(trayBounds.y + trayBounds.height + 6)
-    : Math.round(trayBounds.y - height - 6);
-  y = Math.min(Math.max(y, work.y + 8), work.y + work.height - height - 8);
+  // Sit flush against the tray: the shell drops the attached-side padding so the
+  // card reads as a connected dropdown instead of a floating gap.
+  const anchor = trayAnchor();
+  let y = anchor === "below"
+    ? Math.round(trayBounds.y + trayBounds.height)
+    : Math.round(trayBounds.y - height);
+  y = Math.min(Math.max(y, work.y), work.y + work.height - height);
   trayWindow.setPosition(x, y, false);
 }
 
@@ -151,31 +169,49 @@ async function createTrayWindow(): Promise<BrowserWindow> {
   });
   lockRenderer(window);
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  window.on("blur", () => {
-    cancelTrayHide();
-    trayHideTimer = setTimeout(() => hideTrayPreview(), 150);
-  });
   window.on("close", (event) => {
     if (quitting) return;
     event.preventDefault();
     hideTrayPreview();
   });
-  await loadRenderer(window, "tray.html");
+  await loadRenderer(window, "tray.html", trayAnchor());
   return window;
 }
 
+async function updateTrayBadge(): Promise<void> {
+  if (!tray || !projectService) return;
+  try {
+    const tasks = await projectService.listTasks();
+    trayBadgeTracker.prune(tasks);
+    const hasUnseen = trayBadgeTracker.hasUnseenReminders(tasks);
+    if (hasUnseen && trayAlertImage && !trayAlertImage.isEmpty()) {
+      tray.setImage(trayAlertImage);
+      tray.setToolTip("Ctx (Unread reminders)");
+    } else if (trayNormalImage) {
+      tray.setImage(trayNormalImage);
+      tray.setToolTip("Ctx");
+    }
+  } catch {
+    // Keep tray responsive on inspection error
+  }
+}
+
 async function showTrayPreview(): Promise<void> {
-  cancelTrayHide();
   if (!trayWindow || trayWindow.isDestroyed()) {
     trayWindow = await createTrayWindow();
   }
   positionTrayWindow();
   trayWindow.show();
   trayWindow.focus();
+  if (projectService) {
+    void projectService.listTasks().then((tasks) => {
+      trayBadgeTracker.markSeen(tasks);
+      return updateTrayBadge();
+    }).catch(() => undefined);
+  }
 }
 
 function toggleTrayPreview(): void {
-  cancelTrayHide();
   if (trayWindow && !trayWindow.isDestroyed() && trayWindow.isVisible()) {
     hideTrayPreview();
     return;
@@ -193,6 +229,17 @@ function flushPendingTrayTask(): void {
 function focusTaskFromTray(taskId: string | null): void {
   showMainWindow();
   hideTrayPreview();
+  if (projectService) {
+    void projectService.listTasks().then((tasks) => {
+      if (taskId) {
+        const task = tasks.find((item) => item.id === taskId);
+        if (task) trayBadgeTracker.markTaskSeen(task);
+      } else {
+        trayBadgeTracker.markSeen(tasks);
+      }
+      return updateTrayBadge();
+    }).catch(() => undefined);
+  }
   if (!taskId) return;
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
     mainWindow.webContents.send(DESKTOP_IPC.trayTaskOpened, taskId);
@@ -279,10 +326,26 @@ app.whenReady().then(async () => {
   });
   unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usage, {
     onOpenTaskFromTray: focusTaskFromTray,
+    onRemindersSeen: (taskIds) => {
+      if (projectService) {
+        void projectService.listTasks().then((tasks) => {
+          if (taskIds && taskIds.length > 0) {
+            trayBadgeTracker.markTaskIdsSeen(tasks, taskIds);
+          } else {
+            trayBadgeTracker.markSeen(tasks);
+          }
+          return updateTrayBadge();
+        }).catch(() => undefined);
+      }
+    },
   });
   await createWindow();
 
-  const trayImage = nativeImage.createFromPath(appIconPath).resize({ width: 18, height: 18 });
+  const trayIconPath = path.join(app.getAppPath(), "desktop", "resources", "tray.png");
+  const trayAlertIconPath = path.join(app.getAppPath(), "desktop", "resources", "tray-alert.png");
+  const trayImage = nativeImage.createFromPath(trayIconPath).resize({ width: 18, height: 18 });
+  trayNormalImage = trayImage;
+  trayAlertImage = nativeImage.createFromPath(trayAlertIconPath).resize({ width: 18, height: 18 });
   tray = new Tray(trayImage);
   tray.setToolTip("Ctx");
   const trayMenu = Menu.buildFromTemplate([
@@ -295,6 +358,10 @@ app.whenReady().then(async () => {
   ]);
   tray.on("right-click", () => tray?.popUpContextMenu(trayMenu));
   tray.on("click", () => toggleTrayPreview());
+  void updateTrayBadge();
+
+  runService.subscribe(() => { void updateTrayBadge(); });
+  runService.subscribeWorkflow(() => { void updateTrayBadge(); });
 
   app.on("activate", () => showMainWindow());
 });

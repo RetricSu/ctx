@@ -48,7 +48,7 @@ test("runtime catalog and selected target stay behind validated IPC", () => {
   assert.match(ipcSource, /return runService\.updateTaskRuntimeTarget\(assertUpdateTaskRuntimeTargetInput\(input\)\);/);
   assert.match(ipcSource, /runtimeTarget: assertRuntimeTarget\(input\.runtimeTarget\)/);
   assert.match(ipcSource, /runtimeTarget\.model\.modelId/);
-  assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex" && target\.runtimeId !== "pi" && target\.runtimeId !== "dsh"/);
+  assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex" && target\.runtimeId !== "pi" && target\.runtimeId !== "omp" && target\.runtimeId !== "dsh"/);
 });
 
 test("queued task owner changes stay behind validated IPC", () => {
@@ -66,6 +66,12 @@ test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.setUsageCredential/);
   assert.match(ipcSource, /usageService\.setConfiguredSecret\(parsed\.providerId, parsed\.secret\)/);
   assert.match(ipcSource, /import \{ UsageService \} from "\.\/usage-service\.js";/);
+});
+
+test("the renderer receives the running Electron app version through read-only IPC", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.getAppVersion/);
+  assert.match(ipcSource, /return app\.getVersion\(\);/);
+  assert.match(preloadSource, /getAppVersion: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.getAppVersion\)/);
 });
 
 test("context writes validate claim shape and keep project service as the mutation boundary", () => {
@@ -256,11 +262,12 @@ test("todo image attachments park through dedicated validated IPC and clear on f
 test("tray preview stays behind a bounded inspect/open IPC and trusts tray.html", () => {
   assert.match(ipcSource, /DESKTOP_IPC\.inspectTrayPreview/);
   assert.match(ipcSource, /return inspectTrayPreview\(\{/);
+  assert.match(ipcSource, /assertString\(selectedTaskId, "selectedTaskId"\)/);
   assert.match(ipcSource, /DESKTOP_IPC\.openTaskFromTray/);
   assert.match(ipcSource, /The tray can only open a project task/);
   assert.match(ipcSource, /channel !== DESKTOP_IPC\.trayTaskOpened/);
   assert.match(ipcSource, /senderPath === path\.join\(rendererDir, "tray.html"\)/);
-  assert.match(preloadSource, /inspectTrayPreview: \(\): Promise<TrayPreview> => ipcRenderer\.invoke\(DESKTOP_IPC\.inspectTrayPreview\)/);
+  assert.match(preloadSource, /inspectTrayPreview: \(selectedTaskId\?: string \| null\): Promise<TrayPreview> => ipcRenderer\.invoke\(DESKTOP_IPC\.inspectTrayPreview, selectedTaskId \?\? null\)/);
   assert.match(preloadSource, /openTaskFromTray: \(taskId\?: string \| null\) => ipcRenderer\.invoke\(DESKTOP_IPC\.openTaskFromTray, taskId \?\? null\)/);
   assert.match(preloadSource, /onTrayTaskOpened/);
 });

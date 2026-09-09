@@ -8,6 +8,7 @@ import type {
   RuntimeModelOption,
   RuntimeTarget,
 } from "../../../shared/ipc.js";
+import type { ComposerModelState } from "../composer-availability.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 
 const DEFAULT_MODEL_KEY = "__runtime_default__";
@@ -46,7 +47,10 @@ interface RuntimeTargetPickerProps {
   runtimeInventory: RuntimeInventory | null;
   runtimeTarget: RuntimeTarget;
   modelCatalog: RuntimeModelCatalog | null;
+  /** Policy lock: when true the whole picker is closed. Model-load state is separate (see modelState). */
   disabled?: boolean;
+  /** Model catalog readiness. Only the Model <select> is gated on this; Runtime/Profile stay usable. */
+  modelState?: ComposerModelState;
   summaryLabel?: string;
   menuHeader?: ReactNode;
   switchHint?: string | null;
@@ -59,6 +63,7 @@ export function RuntimeTargetPicker(props: RuntimeTargetPickerProps): ReactEleme
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;
   const label = props.summaryLabel ?? targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
+  const modelState = props.modelState ?? "ready";
   return (
     <details className={`runtime-picker${props.disabled ? " is-disabled" : ""}`} ref={menuRef}>
       <summary
@@ -71,11 +76,15 @@ export function RuntimeTargetPicker(props: RuntimeTargetPickerProps): ReactEleme
       <div className="runtime-menu">
         {props.menuHeader}
         {props.switchHint ? <div className="runtime-inherited-note">{props.switchHint}</div> : null}
+        {modelState === "error" ? (
+          <div className="runtime-inherited-note" role="status">Model list could not be loaded — choose a runtime now and you can pick the model later.</div>
+        ) : null}
         <RuntimeTargetFields
           runtimeInventory={props.runtimeInventory}
           runtimeTarget={props.runtimeTarget}
           modelCatalog={props.modelCatalog}
           disabled={props.disabled === true}
+          modelState={modelState}
           onChange={props.onChange}
         />
       </div>
@@ -88,6 +97,7 @@ interface RuntimeTargetFieldsProps {
   runtimeTarget: RuntimeTarget;
   modelCatalog: RuntimeModelCatalog | null;
   disabled?: boolean;
+  modelState?: ComposerModelState;
   noneOption?: boolean;
   noneSelected?: boolean;
   runtimeLabel?: string;
@@ -99,6 +109,9 @@ export function RuntimeTargetFields(props: RuntimeTargetFieldsProps): ReactEleme
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;
   const showDetails = !props.noneSelected;
+  const modelState = props.modelState ?? "ready";
+  const modelUnavailable = modelState === "loading" || modelState === "error";
+  const modelSelectDisabled = props.disabled === true || modelUnavailable;
   return (
     <>
       <label className={props.noneOption ? "span-two" : undefined}>
@@ -149,7 +162,7 @@ export function RuntimeTargetFields(props: RuntimeTargetFieldsProps): ReactEleme
           <span>Model</span>
           <select
             value={modelRefKey(props.runtimeTarget.model)}
-            disabled={props.disabled}
+            disabled={modelSelectDisabled}
             onChange={(event) => {
               const model = props.modelCatalog?.models.find((candidate) => modelKey(candidate) === event.target.value) ?? null;
               props.onChange({
@@ -159,12 +172,20 @@ export function RuntimeTargetFields(props: RuntimeTargetFieldsProps): ReactEleme
               });
             }}
           >
-            <option value={DEFAULT_MODEL_KEY}>Runtime default</option>
-            {groupModelsByProvider(props.modelCatalog?.models ?? []).map(([providerName, models]) => (
-              <optgroup key={providerName} label={providerName}>
-                {models.map((model) => <option key={modelKey(model)} value={modelKey(model)}>{model.modelName}</option>)}
-              </optgroup>
-            ))}
+            {modelState === "loading" ? (
+              <option value={DEFAULT_MODEL_KEY} disabled>Loading models…</option>
+            ) : modelState === "error" ? (
+              <option value={DEFAULT_MODEL_KEY} disabled>Models unavailable</option>
+            ) : (
+              <>
+                <option value={DEFAULT_MODEL_KEY}>Runtime default</option>
+                {groupModelsByProvider(props.modelCatalog?.models ?? []).map(([providerName, models]) => (
+                  <optgroup key={providerName} label={providerName}>
+                    {models.map((model) => <option key={modelKey(model)} value={modelKey(model)}>{model.modelName}</option>)}
+                  </optgroup>
+                ))}
+              </>
+            )}
           </select>
         </label>
       ) : null}

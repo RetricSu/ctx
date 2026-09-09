@@ -48,6 +48,8 @@ import {
   type CreateSquadInput,
   type UpdateSquadInput,
   type RosterOwner,
+  taskRosterOwner,
+  type TrayPreviewAgent,
   type VerifyImpactedClaimInput,
   type VerifyProjectClaimInput,
   type ListProjectFileTreeInput,
@@ -68,6 +70,7 @@ import { UsageService } from "./usage-service.js";
 
 export interface DesktopIpcOptions {
   onOpenTaskFromTray?: (taskId: string | null) => void;
+  onRemindersSeen?: (taskIds: string[] | null) => void;
 }
 
 export function registerDesktopIpc(
@@ -98,6 +101,11 @@ export function registerDesktopIpc(
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.speechStreamEvent, event);
     }
+  });
+
+  ipcMain.handle(DESKTOP_IPC.getAppVersion, (event) => {
+    assertTrustedSender(event);
+    return app.getVersion();
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event) => {
@@ -164,14 +172,32 @@ export function registerDesktopIpc(
     return preferredSystemLanguages();
   });
 
-  ipcMain.handle(DESKTOP_IPC.inspectTrayPreview, async (event) => {
+  ipcMain.handle(DESKTOP_IPC.inspectTrayPreview, async (event, selectedTaskId: unknown) => {
     assertTrustedSender(event);
+    if (selectedTaskId != null && selectedTaskId !== "") assertString(selectedTaskId, "selectedTaskId");
     return inspectTrayPreview({
       listTasks: () => projectService.listTasks(),
       listTaskAgentRuns: (taskId) => runService.listTaskAgentRuns(taskId),
       listRunEvents: (runId) => runService.listRunEvents(runId),
       listLiveSessions: () => runService.listLiveSessions(),
-    });
+      resolveProjectName: async (repoId) => {
+        const projects = await projectService.listProjects();
+        return projects.find((project) => project.repoId === repoId)?.name ?? repoId;
+      },
+      resolveOwnerAgent: async (task): Promise<TrayPreviewAgent | null> => {
+        const owner = taskRosterOwner(task);
+        if (owner.type === "agent") {
+          const agents = await agentService.listAgents();
+          const agent = agents.find((candidate) => candidate.id === owner.id);
+          if (!agent) return null;
+          return { name: agent.name, icon: agent.icon, color: agent.color, avatar: agent.avatar ?? null };
+        }
+        const squads = await agentService.listSquads();
+        const squad = squads.find((candidate) => candidate.id === owner.id);
+        if (!squad) return null;
+        return { name: squad.name, icon: squad.icon, color: squad.color, avatar: null };
+      },
+    }, selectedTaskId == null || selectedTaskId === "" ? null : selectedTaskId);
   });
 
   ipcMain.handle(DESKTOP_IPC.openTaskFromTray, async (event, taskId: unknown) => {
@@ -186,6 +212,14 @@ export function registerDesktopIpc(
       throw new Error("The tray can only open a project task.");
     }
     options.onOpenTaskFromTray?.(task.id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.markRemindersSeen, async (event, taskIds: unknown) => {
+    assertTrustedSender(event);
+    const parsed = Array.isArray(taskIds)
+      ? taskIds.filter((item): item is string => typeof item === "string" && item.length > 0 && item.length <= 128)
+      : null;
+    options.onRemindersSeen?.(parsed);
   });
 
   ipcMain.handle(DESKTOP_IPC.chooseProject, async (event) => {
@@ -991,7 +1025,7 @@ function assertStartSideChatInput(value: unknown): StartSideChatInput {
   const input = assertObject(value, "Side chat input", ["taskId", "agentId", "message", "runtimeOverride"]);
   assertString(input.taskId, "taskId");
   assertString(input.agentId, "agentId");
-  if (typeof input.message !== "string" || input.message.trim() === "" || input.message.length > 4_000) {
+  if (typeof input.message !== "string" || input.message.length > 4_000) {
     throw new Error("message must be text no longer than 4,000 characters.");
   }
   return {
@@ -1005,7 +1039,7 @@ function assertStartSideChatInput(value: unknown): StartSideChatInput {
 function assertResumeSideChatInput(value: unknown): ResumeSideChatInput {
   const input = assertObject(value, "Side chat resume input", ["runId", "message"]);
   assertString(input.runId, "runId");
-  if (typeof input.message !== "string" || input.message.trim() === "" || input.message.length > 4_000) {
+  if (typeof input.message !== "string" || input.message.length > 4_000) {
     throw new Error("message must be text no longer than 4,000 characters.");
   }
   return { runId: input.runId, message: input.message.trim() };
@@ -1061,14 +1095,14 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
   }
   if (typeof value !== "object" || Array.isArray(value)) throw new Error("runtimeTarget must be an object.");
   const target = value as Record<string, unknown>;
-  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex" && target.runtimeId !== "pi" && target.runtimeId !== "dsh") {
-    throw new Error("runtimeTarget.runtimeId must be opencode, codex, pi, or dsh.");
+  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex" && target.runtimeId !== "pi" && target.runtimeId !== "omp" && target.runtimeId !== "dsh") {
+    throw new Error("runtimeTarget.runtimeId must be opencode, codex, pi, omp, or dsh.");
   }
   if (target.profileId !== null && target.profileId !== undefined && typeof target.profileId !== "string") {
     throw new Error("runtimeTarget.profileId must be a string or null.");
   }
-  if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "dsh") && target.profileId) {
-    const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "dsh" ? "DeepSeek Harness" : "OpenCode";
+  if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "omp" || target.runtimeId === "dsh") && target.profileId) {
+    const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "omp" ? "Oh My Pi" : target.runtimeId === "dsh" ? "DeepSeek Harness" : "OpenCode";
     throw new Error(`${label} does not support custom profiles.`);
   }
   let model: RuntimeTarget["model"] = null;
@@ -1079,8 +1113,9 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
     if (rawModel.providerId !== null && rawModel.providerId !== undefined && typeof rawModel.providerId !== "string") {
       throw new Error("runtimeTarget.model.providerId must be a string or null.");
     }
-    if ((target.runtimeId === "opencode" || target.runtimeId === "pi") && typeof rawModel.providerId !== "string") {
-      throw new Error(`${target.runtimeId === "pi" ? "Pi" : "OpenCode"} models require a provider id.`);
+    if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "omp") && typeof rawModel.providerId !== "string") {
+      const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "omp" ? "Oh My Pi" : "OpenCode";
+      throw new Error(`${label} models require a provider id.`);
     }
     model = { providerId: typeof rawModel.providerId === "string" ? rawModel.providerId : null, modelId: rawModel.modelId };
   }
@@ -1115,6 +1150,7 @@ function assertSetUsageCredentialInput(value: unknown): SetUsageCredentialInput 
     && input.providerId !== "kimi"
     && input.providerId !== "deepseek"
     && input.providerId !== "opencode"
+    && input.providerId !== "gemini"
   ) {
     throw new Error("providerId is not configurable.");
   }

@@ -63,6 +63,7 @@ import {
   parseShowTextInput,
   parseStartTaskInput,
   parseUpdateAgentInput,
+  parseUpdateTaskOwnerInput,
   parseUseCandidateForTaskInput,
   parseVerifyClaimInput,
   protectCandidateTool,
@@ -82,6 +83,8 @@ import {
   taskTitleNeedsRename,
   updateAgentTool,
   UPDATE_AGENT_NAME,
+  updateTaskOwnerTool,
+  UPDATE_TASK_OWNER_NAME,
   useCandidateForTaskTool,
   USE_CANDIDATE_FOR_TASK_NAME,
   verifyClaimTool,
@@ -174,6 +177,16 @@ test("selectTools hides create_task from side chats and members", () => {
 test("selectTools hides start_task from side chats and members", () => {
   const tool = startTaskTool(async (input) => input.taskId);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), START_TASK_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("selectTools hides update_task_owner from side chats and members", () => {
+  const tool = updateTaskOwnerTool(async (input) => input.taskId);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), UPDATE_TASK_OWNER_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.equal(tool.policy.approval, "auto");
@@ -410,13 +423,13 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
     outputContract: "Report findings.",
     providerId: "openai",
     modelId: "gpt-5",
-  }), /runtimeId must be opencode, codex, pi, or dsh/);
+  }), /runtimeId must be opencode, codex, pi, omp, or dsh/);
   assert.throws(() => parseCreateAgentInput({
     name: "Scout",
     instructions: "Look around.",
     outputContract: "Report findings.",
     reasoningEffort: "xhigh",
-  }), /runtimeId must be opencode, codex, pi, or dsh/);
+  }), /runtimeId must be opencode, codex, pi, omp, or dsh/);
   assert.throws(() => parseCreateAgentInput({
     name: "Scout",
     instructions: "Look around.",
@@ -455,6 +468,16 @@ test("parseUpdateAgentInput requires id and patches listed fields", () => {
   assert.throws(() => parseUpdateAgentInput({ id: "   ", instructions: "Be brief." }), /id required/);
   assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", role: "nope" }), /at least one field to change/);
   assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", runtimeId: "pi", modelId: "grok-4.6" }), /OpenCode and Pi models require providerId/);
+  assert.deepEqual(parseUpdateAgentInput({ id: "agent_builder", runtimeId: "omp", providerId: "anthropic", modelId: "claude-sonnet-4" }), {
+    id: "agent_builder",
+    runtimeDefaults: {
+      runtimeId: "omp",
+      profileId: null,
+      model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+      reasoningEffort: null,
+    },
+  });
+  assert.throws(() => parseUpdateAgentInput({ id: "agent_builder", runtimeId: "omp", modelId: "claude-sonnet-4" }), /Oh My Pi models require providerId/);
 });
 
 test("applyAgentUpdate keeps unspecified roster fields", () => {
@@ -633,6 +656,22 @@ test("parseCreateTaskInput matches the human New Task composer fields", () => {
     runtimeId: "pi",
     modelId: "grok-4.6",
   }), /OpenCode and Pi models require providerId/);
+  assert.deepEqual(parseCreateTaskInput({
+    title: "Use Oh My Pi",
+    runtimeId: "omp",
+    providerId: "anthropic",
+    modelId: "claude-sonnet-4",
+  }).runtimeTarget, {
+    runtimeId: "omp",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+    reasoningEffort: null,
+  });
+  assert.throws(() => parseCreateTaskInput({
+    title: "Fix",
+    runtimeId: "omp",
+    modelId: "claude-sonnet-4",
+  }), /Oh My Pi models require providerId/);
 });
 
 test("parseCreateTaskInput autostart defaults true and accepts explicit booleans", () => {
@@ -650,6 +689,30 @@ test("parseStartTaskInput requires a task id", () => {
   assert.throws(() => parseStartTaskInput(null), /taskId required/);
   assert.throws(() => parseStartTaskInput({ taskId: "   " }), /taskId required/);
   assert.throws(() => parseStartTaskInput({ taskId: 12 }), /taskId required/);
+});
+
+test("parseUpdateTaskOwnerInput requires taskId and ownerId, aligns ownerType with create_task", () => {
+  assert.deepEqual(parseUpdateTaskOwnerInput({ taskId: " task_1 ", ownerId: " agent_1 " }), {
+    taskId: "task_1",
+    owner: { type: "agent", id: "agent_1" },
+  });
+  assert.deepEqual(parseUpdateTaskOwnerInput({ taskId: "task_1", ownerType: "squad", ownerId: "squad_1" }), {
+    taskId: "task_1",
+    owner: { type: "squad", id: "squad_1" },
+  });
+  assert.deepEqual(parseUpdateTaskOwnerInput({ taskId: "task_1", ownerType: "agent", ownerId: "agent_2" }), {
+    taskId: "task_1",
+    owner: { type: "agent", id: "agent_2" },
+  });
+  assert.equal(updateTaskOwnerTool(async (input) => input.taskId).inputSchema.required.sort().join(), "ownerId,taskId");
+  assert.throws(() => parseUpdateTaskOwnerInput({}), /taskId required/);
+  assert.throws(() => parseUpdateTaskOwnerInput(null), /taskId required/);
+  assert.throws(() => parseUpdateTaskOwnerInput({ taskId: "   " }), /taskId required/);
+  assert.throws(() => parseUpdateTaskOwnerInput({ taskId: 12 }), /taskId required/);
+  assert.throws(() => parseUpdateTaskOwnerInput({ taskId: "task_1" }), /ownerId required/);
+  assert.throws(() => parseUpdateTaskOwnerInput({ taskId: "task_1", ownerId: "   " }), /ownerId required/);
+  assert.throws(() => parseUpdateTaskOwnerInput({ taskId: "task_1", ownerId: 12 }), /ownerId required/);
+  assert.throws(() => parseUpdateTaskOwnerInput({ taskId: "task_1", ownerId: "agent_1", ownerType: "unknown" }), /ownerType must be agent, squad/);
 });
 
 test("parseListAgentsInput defaults to a short active list", () => {
@@ -673,6 +736,10 @@ test("parseInspectUsageInput defaults experimental off and accepts a provider fi
   assert.deepEqual(parseInspectUsageInput({ includeExperimental: true, providerId: "grok" }), {
     includeExperimental: true,
     providerId: "grok",
+  });
+  assert.deepEqual(parseInspectUsageInput({ providerId: "gemini" }), {
+    includeExperimental: false,
+    providerId: "gemini",
   });
   assert.equal(parseInspectUsageInput({ includeExperimental: "true" }).includeExperimental, true);
   assert.throws(() => parseInspectUsageInput({ includeExperimental: "yes" }), /includeExperimental must be true or false/);
@@ -1231,13 +1298,25 @@ test("run-service registers start_task for desk callers too, rejecting only desk
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
   assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
   assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /startTaskTool/);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /updateTaskOwnerTool/);
   const toolsStart = source.indexOf("const tools = selectTools([");
   const toolsEnd = source.indexOf("], context);", toolsStart);
   const toolsBlock = source.slice(toolsStart, toolsEnd);
-  assert.match(toolsBlock, /createTaskTool\([^)]*\)[\s\S]*startTaskTool\(/);
+  assert.match(toolsBlock, /createTaskTool\([^)]*\)[\s\S]*updateTaskOwnerTool\([^)]*\)[\s\S]*startTaskTool\(/);
   // Only the target is rejected as a desk, never the caller.
   assert.match(source, /Desk is not a construction task/);
   assert.doesNotMatch(source, /Desk cannot start construction tasks/);
+});
+
+test("run-service registers update_task_owner for desk callers too, rejecting only desk targets", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /updateTaskOwnerTool\(/);
+  assert.match(source, /executeUpdateTaskOwner/);
+  assert.match(source, /canChangeTaskOwner\(task\.status\)/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /updateTaskOwnerTool/);
 });
 
 test("task status machine stays closed: todo is ready_to_run, no new status or floor band", () => {

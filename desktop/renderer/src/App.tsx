@@ -10,6 +10,7 @@ import {
   Inbox,
   LayoutGrid,
   LoaderCircle,
+  MessageCircleQuestion,
   MessagesSquare,
   PanelBottom,
   PanelLeft,
@@ -64,6 +65,7 @@ import {
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
   canChangeTaskAccessMode,
   canChangeTaskOwner,
+  canChangeTaskRuntime,
   deskTaskId,
   hasLiveMainSession,
   hasLiveRun,
@@ -72,6 +74,7 @@ import {
   isDeskTaskId,
   isInboxProject,
   taskOccupiesPrimaryCheckout,
+  taskQuestionText,
   taskRosterOwner,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
@@ -91,6 +94,7 @@ import {
   isAnalysisMessage,
   MarkdownMessage,
   ReconnectNotice,
+  TaskStartNotice,
   isReconnectStatus,
   RuntimeSwitchNotice,
   PermissionPrompt,
@@ -144,6 +148,14 @@ import {
   switchComposerDraft,
   type ComposerDraft,
 } from "./composer-drafts.js";
+import {
+  DEFAULT_RUNTIME_TARGET,
+  readProjectComposerPrefs,
+  writeProjectComposerPrefs,
+  type ComposerPrefsStorage,
+  type ProjectComposerPrefs,
+} from "./composer-intent-store.js";
+import { resolveComposerAvailability } from "./composer-availability.js";
 import {
   MAX_FILE_ATTACHMENT_BYTES,
   MAX_FILE_ATTACHMENTS,
@@ -200,10 +212,16 @@ interface SideChatTransfer {
 
 type HandoffTransfer = HandoffProgressState;
 
+/** A single intent-level change the human makes in the composer. The write path
+ * routes this to draft state (new task) or the task API (existing task) in ONE
+ * place, instead of each picker owning its own draft-vs-task branch. */
+type ComposerPatch =
+  | { kind: "access"; accessMode: TaskAccessMode }
+  | { kind: "owner"; owner: RosterOwner }
+  | { kind: "runtime"; runtimeTarget: RuntimeTarget }
+  | { kind: "runtime-inherit" };
+
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
-const EXPERIMENTAL_USAGE_KEY = "ctx-desktop:usage-experimental";
-const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
-const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
 const EMPTY_IMAGE_ATTACHMENTS: ImageAttachmentMetadata[] = [];
 const SIDE_CHAT_BUSY_ACTIONS = new Set(["side-chat", "side-chat-message", "send-side-chat"]);
 
@@ -229,10 +247,10 @@ function sideChatForwardTarget(
   return null;
 }
 
-interface ProjectComposerPrefs {
-  accessMode: TaskAccessMode;
-  runtimeOverride: boolean;
-  runtimeTarget: RuntimeTarget;
+interface TaskQuestionNotice {
+  taskId: string;
+  taskTitle: string;
+  preview: string;
 }
 
 export function App(): ReactElement {
@@ -241,9 +259,9 @@ export function App(): ReactElement {
     inspection: null,
     message: "Checking agent runtimes…",
   });
+  const [appVersion, setAppVersion] = useState<string | null>(null);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
-  const [experimentalUsageEnabled, setExperimentalUsageEnabled] = useState(loadExperimentalUsagePreference);
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
@@ -309,6 +327,7 @@ export function App(): ReactElement {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [taskBusyActions, setTaskBusyActions] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  const [questionNotice, setQuestionNotice] = useState<TaskQuestionNotice | null>(null);
   const [acceptanceFailure, setAcceptanceFailure] = useState<AcceptanceFailureNotice | null>(null);
   const [verifyBlocker, setVerifyBlocker] = useState<{ dependencyId: string; claimId: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -335,8 +354,10 @@ export function App(): ReactElement {
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
   const selectedTaskIdRef = useRef<string | null>(null);
+  const tasksRef = useRef<TaskRecord[]>(tasks);
   const floorOpenRef = useRef(false);
   const openAgentPanelAfterSelectRef = useRef<string | null>(null);
+  const openContextAfterSelectRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
   const composerValueRef = useRef("");
   const composerImageAttachmentsRef = useRef<ComposerImageAttachment[]>([]);
@@ -654,6 +675,7 @@ export function App(): ReactElement {
 
   activeRepoRef.current = activeRepoId;
   selectedTaskIdRef.current = selectedTaskId;
+  tasksRef.current = tasks;
   floorOpenRef.current = floorOpen;
   composerValueRef.current = composerValue;
   composerImageAttachmentsRef.current = composerImageAttachments;
@@ -694,6 +716,16 @@ export function App(): ReactElement {
     setSelectedTaskId((current) => current && nextTasks.some((task) => task.id === current) ? current : null);
   }, []);
 
+  const loadAppVersion = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      setAppVersion(await api.getAppVersion());
+    } catch {
+      setAppVersion(null);
+    }
+  }, []);
+
   const inspectRuntime = useCallback(async () => {
     setRuntime({ status: "checking", inspection: null, message: "Checking agent runtimes…" });
     try {
@@ -718,31 +750,20 @@ export function App(): ReactElement {
     }
   }, []);
 
-  const inspectUsage = useCallback(async (includeExperimental = experimentalUsageEnabled) => {
+  const inspectUsage = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++usageRequestRef.current;
     setUsageLoading(true);
     try {
-      const snapshot = await api.inspectUsage({ includeExperimental });
+      const snapshot = await api.inspectUsage({ includeExperimental: true });
       if (requestId === usageRequestRef.current) setUsageSnapshot(snapshot);
     } catch (error) {
       if (requestId === usageRequestRef.current) setNotice(errorMessage(error));
     } finally {
       if (requestId === usageRequestRef.current) setUsageLoading(false);
     }
-  }, [experimentalUsageEnabled]);
-
-  const toggleExperimentalUsage = useCallback(() => {
-    const next = !experimentalUsageEnabled;
-    setExperimentalUsageEnabled(next);
-    try {
-      window.localStorage.setItem(EXPERIMENTAL_USAGE_KEY, String(next));
-    } catch {
-      // Preferences are best-effort; the current session still follows the toggle.
-    }
-    void inspectUsage(next);
-  }, [experimentalUsageEnabled, inspectUsage]);
+  }, []);
 
   const connectUsage = useCallback(async (providerId: UsageSnapshot["providers"][number]["id"], secret: string) => {
     const api = window.ctxDesktop;
@@ -847,6 +868,7 @@ export function App(): ReactElement {
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
     setFloorOpen(false);
+    setQuestionNotice((current) => current?.taskId === task.id ? null : current);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
 
@@ -1356,8 +1378,12 @@ export function App(): ReactElement {
       setPendingPrimaryTask(false);
       composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, task.id);
       retainComposerPreviews(pendingAttachments);
+      // Drop in-flight listTasks so a stale workspace refresh cannot hide this task.
+      workspaceRequestRef.current += 1;
       setSelectedTaskId(task.id);
-      setTasks((current) => [task, ...current]);
+      setTasks((current) => current.some((entry) => entry.id === task.id)
+        ? current.map((entry) => entry.id === task.id ? task : entry)
+        : [task, ...current]);
       // The Start now / Todo choice is one-shot: it resets after every submit.
       setNewTaskStartNow(true);
       if (pendingMetadata.length > 0) setOptimisticInitial({ taskId: task.id, attachments: pendingMetadata });
@@ -1385,6 +1411,8 @@ export function App(): ReactElement {
         setTasks((current) => current.map((entry) => entry.id === parked.id ? parked : entry));
         setOptimisticInitial((current) => current?.taskId === task.id ? null : current);
       }
+      await refreshWorkspace().catch(() => undefined);
+      setTasks((current) => current.some((entry) => entry.id === task.id) ? current : [task, ...current]);
     } catch (error) {
       releaseRetainedPreviews(pendingAttachments);
       setOptimisticInitial((current) => current?.attachments === pendingMetadata ? null : current);
@@ -1395,7 +1423,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, newTaskStartNow, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, newTaskStartNow, pendingPrimaryTask, refreshWorkspace, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1533,93 +1561,126 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace]);
 
-  const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
-    const owner = composerTask ? taskRosterOwner(composerTask) : draftOwner;
-    if (owner?.type === "squad") return;
-    if (!composerTask) {
-      setSelectedRuntimeTarget(target);
-      setNewTaskRuntimeOverride(true);
-      if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
-      return;
+  const applyComposerDraftPatch = useCallback((patch: ComposerPatch) => {
+    switch (patch.kind) {
+      case "access": {
+        const accessMode = patch.accessMode;
+        setSelectedAccessMode(accessMode);
+        persistProjectComposerPrefs(activeRepoId, { accessMode });
+        return;
+      }
+      case "owner": {
+        setSelectedOwner(patch.owner);
+        if (patch.owner.type === "agent") setSelectedAgentId(patch.owner.id);
+        else {
+          const squad = squads.find((item) => item.id === patch.owner.id);
+          if (squad) setSelectedAgentId(squad.leaderAgentId);
+          if (newTaskRuntimeOverride) {
+            setNewTaskRuntimeOverride(false);
+            persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+          }
+        }
+        return;
+      }
+      case "runtime": {
+        if (draftOwner?.type === "squad") return;
+        const target = patch.runtimeTarget;
+        setSelectedRuntimeTarget(target);
+        setNewTaskRuntimeOverride(true);
+        if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
+        return;
+      }
+      case "runtime-inherit":
+        setNewTaskRuntimeOverride(false);
+        if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+        return;
     }
+  }, [activeRepoId, draftOwner, floorOpen, newTaskRuntimeOverride, selectedRuntimeTarget, squads]);
+
+  const applyComposerTaskPatch = useCallback(async (task: TaskRecord, patch: ComposerPatch) => {
     const api = window.ctxDesktop;
     if (!api) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "update-runtime-target");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskRuntimeTarget({ taskId, runtimeTarget: target });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-      persistProjectComposerPrefs(updated.repoId, { runtimeOverride: true, runtimeTarget: target });
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "update-runtime-target");
+    switch (patch.kind) {
+      case "access": {
+        if (!canChangeTaskAccessMode(task.status)) return;
+        const accessMode = patch.accessMode;
+        const taskId = task.id;
+        beginTaskAction(taskId, "update-access");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskAccessMode({ taskId, accessMode });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+          persistProjectComposerPrefs(updated.repoId, { accessMode });
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "update-access");
+        }
+        return;
+      }
+      case "owner": {
+        if (!canChangeTaskOwner(task.status)) return;
+        const owner = patch.owner;
+        const taskId = task.id;
+        beginTaskAction(taskId, "update-owner");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskOwner({ taskId, owner });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "update-owner");
+        }
+        return;
+      }
+      case "runtime": {
+        const owner = taskRosterOwner(task);
+        if (owner?.type === "squad") return;
+        if (!canChangeTaskRuntime(task.status)) return;
+        const target = patch.runtimeTarget;
+        const taskId = task.id;
+        beginTaskAction(taskId, "update-runtime-target");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskRuntimeTarget({ taskId, runtimeTarget: target });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+          persistProjectComposerPrefs(updated.repoId, { runtimeOverride: true, runtimeTarget: target });
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "update-runtime-target");
+        }
+        return;
+      }
+      case "runtime-inherit": {
+        const taskId = task.id;
+        beginTaskAction(taskId, "inherit-runtime");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskRuntimeSelection({
+            taskId,
+            runtimeSelection: { mode: "inherit", target: null },
+          });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+          persistProjectComposerPrefs(updated.repoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "inherit-runtime");
+        }
+        return;
+      }
     }
-  }, [activeRepoId, beginTaskAction, composerTask, draftOwner, endTaskAction, floorOpen]);
+  }, [beginTaskAction, endTaskAction, selectedRuntimeTarget, setTasks]);
 
-  const changeTaskOwner = useCallback(async (owner: RosterOwner) => {
-    const api = window.ctxDesktop;
-    if (!api || !composerTask || !canChangeTaskOwner(composerTask.status)) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "update-owner");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskOwner({ taskId, owner });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "update-owner");
-    }
-  }, [beginTaskAction, composerTask, endTaskAction]);
-
-  const useInheritedRuntime = useCallback(async () => {
+  const applyComposerPatch = useCallback((patch: ComposerPatch) => {
     if (!composerTask) {
-      setNewTaskRuntimeOverride(false);
-      if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+      applyComposerDraftPatch(patch);
       return;
     }
-    const api = window.ctxDesktop;
-    if (!api) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "inherit-runtime");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskRuntimeSelection({
-        taskId,
-        runtimeSelection: { mode: "inherit", target: null },
-      });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-      persistProjectComposerPrefs(updated.repoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "inherit-runtime");
-    }
-  }, [activeRepoId, beginTaskAction, composerTask, endTaskAction, floorOpen, selectedRuntimeTarget]);
-
-  const changeAccessMode = useCallback(async (accessMode: TaskAccessMode) => {
-    if (!composerTask) {
-      setSelectedAccessMode(accessMode);
-      persistProjectComposerPrefs(activeRepoId, { accessMode });
-      return;
-    }
-    const api = window.ctxDesktop;
-    if (!api) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "update-access");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskAccessMode({ taskId, accessMode });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-      persistProjectComposerPrefs(updated.repoId, { accessMode });
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "update-access");
-    }
-  }, [activeRepoId, beginTaskAction, composerTask, endTaskAction]);
+    void applyComposerTaskPatch(composerTask, patch);
+  }, [applyComposerDraftPatch, applyComposerTaskPatch, composerTask]);
 
   const renameTask = useCallback(async (title: string) => {
     const api = window.ctxDesktop;
@@ -2051,11 +2112,8 @@ export function App(): ReactElement {
     }
   }, [selectedTask]);
 
-  const openAcceptanceFailureTask = useCallback(() => {
-    const failed = acceptanceFailure;
-    if (!failed) return;
-    const task = tasks.find((candidate) => candidate.id === failed.taskId);
-    setAcceptanceFailure(null);
+  const openTaskFromNotice = useCallback((taskId: string) => {
+    const task = tasks.find((candidate) => candidate.id === taskId);
     if (!task) {
       setNotice("That task is no longer available.");
       return;
@@ -2066,7 +2124,24 @@ export function App(): ReactElement {
     }
     openAgentPanelAfterSelectRef.current = task.id;
     selectTask(task);
-  }, [acceptanceFailure, selectedTaskId, selectTask, tasks]);
+  }, [selectedTaskId, selectTask, tasks]);
+
+  const openAcceptanceFailureTask = useCallback(() => {
+    const failed = acceptanceFailure;
+    if (!failed) return;
+    setAcceptanceFailure(null);
+    openTaskFromNotice(failed.taskId);
+  }, [acceptanceFailure, openTaskFromNotice]);
+
+  const openProjectContext = useCallback((repoId: string) => {
+    if (activeRepoId === repoId) {
+      setFloorOpen(false);
+      setContextPanelOpen(true);
+      return;
+    }
+    openContextAfterSelectRef.current = repoId;
+    selectProject(repoId);
+  }, [activeRepoId, selectProject]);
 
   const sendAcceptanceFailureFeedback = useCallback(() => {
     const failed = acceptanceFailure;
@@ -2108,8 +2183,8 @@ export function App(): ReactElement {
   }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
   useEffect(() => {
-    void Promise.all([inspectRuntime(), refreshWorkspace()]);
-  }, [inspectRuntime, refreshWorkspace]);
+    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppVersion()]);
+  }, [inspectRuntime, loadAppVersion, refreshWorkspace]);
 
   useEffect(() => () => {
     disposeComposerDrafts(composerDraftsRef.current, releasePreviewUrl);
@@ -2210,7 +2285,9 @@ export function App(): ReactElement {
     openAgentPanelAfterSelectRef.current = null;
     setAgentPanelOpen(openAgentPanel);
     setFocusedAgentRunId(null);
-    setContextPanelOpen(false);
+    const openContextPanel = Boolean(activeRepoId && openContextAfterSelectRef.current === activeRepoId);
+    openContextAfterSelectRef.current = null;
+    setContextPanelOpen(openContextPanel);
     setWorktreePanelOpen(false);
     if (!activeRepoId) {
       setTerminalOpen(false);
@@ -2372,11 +2449,21 @@ export function App(): ReactElement {
           : task));
       }
       if (isLeaderEvent && event.kind === "question") {
+        const preview = taskQuestionText(event.request) || "Waiting for an answer";
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
-          ? { ...task, status: "needs_input", issue: null, updatedAt: new Date().toISOString() }
+          ? { ...task, status: "needs_input", issue: preview, updatedAt: new Date().toISOString() }
           : task));
+        if (selectedTaskIdRef.current !== event.taskId && !isDeskTaskId(event.taskId)) {
+          const task = tasksRef.current.find((candidate) => candidate.id === event.taskId);
+          setQuestionNotice({
+            taskId: event.taskId,
+            taskTitle: task?.title ?? "Task",
+            preview,
+          });
+        }
       }
       if (isLeaderEvent && event.kind === "question-replied") {
+        setQuestionNotice((current) => current?.taskId === event.taskId ? null : current);
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "running", issue: null, updatedAt: new Date().toISOString() }
           : task));
@@ -2682,6 +2769,18 @@ export function App(): ReactElement {
     || (!floorOpen && sideChatActive)
     || Boolean(activeProject && !floorOpen && !composerTask && !(pendingPrimaryTask ? primaryCheckoutReady : activeProject.canCreateTask));
 
+  // Single source of truth for which composer pickers (and the runtime Model
+  // select) are locked. Replaces the previously scattered access/agent/runtime
+  // disabled booleans computed inline at each call site.
+  const composerAvailability = resolveComposerAvailability({
+    taskStatus: composerTask?.status ?? null,
+    selectedTaskBusy,
+    deskLive: floorOpen && deskLive,
+    modelState: modelCatalogState,
+    memoryLocked: memoryStage !== "idle",
+    composerLocked: composerDisabled,
+  });
+
   return (
     <div className={`desktop-shell${sidebarCollapsed ? " sidebar-hidden" : ""}`}>
       <button
@@ -2699,12 +2798,12 @@ export function App(): ReactElement {
         activeRepoId={activeRepoId}
         selectedTaskId={selectedTaskId}
         runtime={runtime}
+        appVersion={appVersion}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         squads={squads}
         defaultOwner={agentPreferences?.defaultOwner ?? null}
         collapsed={sidebarCollapsed}
-        onNewTask={startInboxTask}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onRevealProject={(repoId) => void revealProject(repoId)}
@@ -2718,12 +2817,12 @@ export function App(): ReactElement {
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
         onSetDefaultOwner={(owner) => void setDefaultOwner(owner)}
         onManageAgents={() => setAgentManagerOpen(true)}
+        onOpenTaskFromNotice={openTaskFromNotice}
+        onOpenProjectContext={openProjectContext}
         usage={usageSnapshot}
         usageLoading={usageLoading}
-        experimentalUsageEnabled={experimentalUsageEnabled}
         onOpenUsage={() => void inspectUsage()}
         onRefreshUsage={() => void inspectUsage()}
-        onToggleExperimentalUsage={toggleExperimentalUsage}
         onConnectUsage={(providerId, secret) => void connectUsage(providerId, secret)}
       />
 
@@ -3015,6 +3114,33 @@ export function App(): ReactElement {
             onSend={sendAcceptanceFailureFeedback}
             onDismiss={() => setAcceptanceFailure(null)}
           />
+        ) : questionNotice ? (
+          <div className="toast toast-acceptance toast-question" role="alert">
+            <div className="toast-acceptance-head">
+              <span className="toast-acceptance-icon" aria-hidden="true">
+                <MessageCircleQuestion size={15} />
+              </span>
+              <div className="toast-acceptance-copy">
+                <strong>Agent question</strong>
+                <span title={questionNotice.taskTitle}>{questionNotice.taskTitle}</span>
+                <small>{questionNotice.preview}</small>
+              </div>
+              <button className="icon-button compact" type="button" onClick={() => setQuestionNotice(null)} aria-label="Dismiss">
+                <X size={15} />
+              </button>
+            </div>
+            <div className="toast-acceptance-actions">
+              <button
+                className="button-primary"
+                type="button"
+                onClick={() => {
+                  const target = questionNotice;
+                  setQuestionNotice(null);
+                  openTaskFromNotice(target.taskId);
+                }}
+              >Open task</button>
+            </div>
+          </div>
         ) : notice ? (
           <div className="toast" role="status">
             <span>{notice}</span>
@@ -3102,9 +3228,10 @@ export function App(): ReactElement {
               runtimeTarget={effectiveRuntimeTarget}
               runtimeInherited={!newTaskRuntimeOverride}
               modelCatalog={modelCatalog}
-              runtimeDisabled={modelCatalogState !== "ready" || deskLive}
-              onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
-              onUseInheritedRuntime={() => void useInheritedRuntime()}
+              runtimeDisabled={composerAvailability.runtimeLocked}
+              runtimeModelState={modelCatalogState}
+              onRuntimeTargetChange={(target) => void applyComposerPatch({ kind: "runtime", runtimeTarget: target })}
+              onUseInheritedRuntime={() => void applyComposerPatch({ kind: "runtime-inherit" })}
               onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
             />
           ) : (
@@ -3152,38 +3279,17 @@ export function App(): ReactElement {
             busy={selectedTaskBusy}
             canStop={canStopTask}
             accessMode={composerTask?.accessMode ?? selectedAccessMode}
-            accessDisabled={selectedTaskBusy
-              || memoryStage !== "idle"
-              || Boolean(composerTask && !canChangeTaskAccessMode(composerTask.status))}
+            availability={composerAvailability}
             agents={agents}
             agentId={(composerTask ? currentAgent : selectedDraftAgent)?.id ?? null}
-            agentDisabled={Boolean(composerTask && !canChangeTaskOwner(composerTask.status)) || selectedTaskBusy || memoryStage !== "idle"}
             squads={squads}
             owner={composerOwner}
-            onOwnerChange={(owner) => {
-              if (composerTask) {
-                void changeTaskOwner(owner);
-                return;
-              }
-              setSelectedOwner(owner);
-              if (owner.type === "agent") setSelectedAgentId(owner.id);
-              else {
-                const squad = squads.find((item) => item.id === owner.id);
-                if (squad) setSelectedAgentId(squad.leaderAgentId);
-                if (!composerTask && newTaskRuntimeOverride) {
-                  setNewTaskRuntimeOverride(false);
-                  persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
-                }
-              }
-            }}
+            onOwnerChange={(owner) => void applyComposerPatch({ kind: "owner", owner })}
             runtimeInventory={runtime.inspection}
             runtimeTarget={effectiveRuntimeTarget}
             runtimeInherited={composerTask ? composerTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
             modelCatalog={modelCatalog}
-            runtimeDisabled={modelCatalogState !== "ready"
-              || deskLive
-              || selectedTaskBusy
-              || Boolean(composerTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(composerTask.status))}
+            runtimeModelState={modelCatalogState}
             runtimeSwitchHint={runtimeHandoffNotice
               ?? (composerTask?.conversation
                 ? "After you switch, the next session will include a context brief from the previous conversation."
@@ -3206,11 +3312,11 @@ export function App(): ReactElement {
             onRemoveFileAttachment={removeComposerFileAttachment}
             onSubmit={submitComposer}
             onStop={() => void stopTask()}
-            {...(composerMode === "new-task" ? { startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow, startNowDisabled: composerDisabled } : {})}
-            onAccessModeChange={(mode) => void changeAccessMode(mode)}
+            {...(composerMode === "new-task" ? { startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow } : {})}
+            onAccessModeChange={(mode) => void applyComposerPatch({ kind: "access", accessMode: mode })}
             onAgentChange={setSelectedAgentId}
-            onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
-            onUseInheritedRuntime={() => void useInheritedRuntime()}
+            onRuntimeTargetChange={(target) => void applyComposerPatch({ kind: "runtime", runtimeTarget: target })}
+            onUseInheritedRuntime={() => void applyComposerPatch({ kind: "runtime-inherit" })}
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
             showContext
           />
@@ -3644,14 +3750,12 @@ const TaskThread = memo(function TaskThread(props: {
             : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
         </ThreadMessage>
       ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 && !showAgentWorkingHint ? (
-        <ThreadMessage role="system">
-          <p>No agent is running on this task yet. Start it when you're ready.</p>
-          <div className="message-actions">
-            <button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>
-              {props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}
-            </button>
-          </div>
-        </ThreadMessage>
+        <TaskStartNotice
+          runtimeName={runtimeName}
+          busy={props.busyAction === "run-task"}
+          disabled={props.busyAction !== null}
+          onStartTask={props.onStartTask}
+        />
       ) : null}
 
       {renderTimeline(props)}
@@ -4067,6 +4171,7 @@ function taskRuntimeTarget(task: TaskRecord | null): RuntimeTarget | null {
 function runtimeDisplayName(runtimeId: string | undefined): string {
   if (runtimeId === "codex") return "Codex";
   if (runtimeId === "pi") return "Pi";
+  if (runtimeId === "omp") return "Oh My Pi";
   if (runtimeId === "dsh") return "DeepSeek Harness";
   return "OpenCode";
 }
@@ -4085,71 +4190,20 @@ function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
   return brief;
 }
 
-function defaultProjectComposerPrefs(): ProjectComposerPrefs {
-  return { accessMode: "ask", runtimeOverride: false, runtimeTarget: DEFAULT_RUNTIME_TARGET };
-}
-
-function projectComposerPrefsKey(repoId: string): string {
-  return `${PROJECT_COMPOSER_PREFS_KEY_PREFIX}${repoId}`;
-}
-
-function parseRuntimeTarget(value: unknown): RuntimeTarget {
-  if (!value || typeof value !== "object") return DEFAULT_RUNTIME_TARGET;
-  const parsed = value as Partial<RuntimeTarget>;
-  if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi" && parsed.runtimeId !== "dsh") return DEFAULT_RUNTIME_TARGET;
-  return {
-    runtimeId: parsed.runtimeId,
-    profileId: typeof parsed.profileId === "string" && parsed.profileId ? parsed.profileId : null,
-    model: parsed.model && typeof parsed.model === "object" && typeof parsed.model.modelId === "string"
-      ? { providerId: typeof parsed.model.providerId === "string" ? parsed.model.providerId : null, modelId: parsed.model.modelId }
-      : null,
-    reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : null,
-  };
+function composerPrefsStorage(): ComposerPrefsStorage {
+  return window.localStorage;
 }
 
 function loadProjectComposerPrefs(repoId: string | null | undefined): ProjectComposerPrefs {
-  if (!repoId) return defaultProjectComposerPrefs();
-  try {
-    const raw = window.localStorage.getItem(projectComposerPrefsKey(repoId));
-    if (!raw) return defaultProjectComposerPrefs();
-    const parsed = JSON.parse(raw) as Partial<ProjectComposerPrefs>;
-    const accessMode = parsed.accessMode === "ask" || parsed.accessMode === "auto" || parsed.accessMode === "full"
-      ? parsed.accessMode
-      : "ask";
-    return {
-      accessMode,
-      runtimeOverride: parsed.runtimeOverride === true,
-      runtimeTarget: parseRuntimeTarget(parsed.runtimeTarget),
-    };
-  } catch {
-    return defaultProjectComposerPrefs();
-  }
+  return readProjectComposerPrefs(composerPrefsStorage(), repoId);
 }
 
 function lastProjectComposerPrefs(): ProjectComposerPrefs {
-  try {
-    return loadProjectComposerPrefs(window.localStorage.getItem(LAST_PROJECT_KEY));
-  } catch {
-    return defaultProjectComposerPrefs();
-  }
-}
-
-function loadExperimentalUsagePreference(): boolean {
-  try {
-    return window.localStorage.getItem(EXPERIMENTAL_USAGE_KEY) === "true";
-  } catch {
-    return false;
-  }
+  return readProjectComposerPrefs(composerPrefsStorage(), window.localStorage.getItem(LAST_PROJECT_KEY));
 }
 
 function persistProjectComposerPrefs(repoId: string | null | undefined, patch: Partial<ProjectComposerPrefs>): void {
-  if (!repoId) return;
-  const current = loadProjectComposerPrefs(repoId);
-  window.localStorage.setItem(projectComposerPrefsKey(repoId), JSON.stringify({
-    accessMode: patch.accessMode ?? current.accessMode,
-    runtimeOverride: patch.runtimeOverride ?? current.runtimeOverride,
-    runtimeTarget: patch.runtimeTarget ?? current.runtimeTarget,
-  } satisfies ProjectComposerPrefs));
+  writeProjectComposerPrefs(composerPrefsStorage(), repoId, patch);
 }
 
 function clipboardImageName(file: File, index: number): string {

@@ -48,12 +48,20 @@ test("closing the main window hides it instead of exiting unless a real quit is 
   assert.doesNotMatch(mainSource, /mainWindow\.destroy\(\)/);
 });
 
-test("a menu-bar tray is created at ready from the existing logo, with Show Ctx and Quit Ctx", () => {
+test("a menu-bar tray is created at ready from the tray icon, with Show Ctx and Quit Ctx", () => {
   assert.match(mainSource, /new Tray\(/);
-  assert.match(mainSource, /nativeImage\.createFromPath\(appIconPath\)/);
+  assert.match(mainSource, /tray\.png/);
+  assert.match(mainSource, /nativeImage\.createFromPath\(trayIconPath\)/);
   assert.match(mainSource, /\.resize\(\{ width: 18, height: 18 \}\)/);
   assert.match(mainSource, /label: "Show Ctx"/);
   assert.match(mainSource, /label: "Quit Ctx"/);
+});
+
+test("the tray icon supports an alert red dot badge for unread reminders", () => {
+  assert.match(mainSource, /tray-alert\.png/);
+  assert.match(mainSource, /trayBadgeTracker/);
+  assert.match(mainSource, /tray\.setImage\(/);
+  assert.match(mainSource, /updateTrayBadge\(\)/);
 });
 
 test("tray Show, tray click, and app activate restore and focus the existing window", () => {
@@ -66,15 +74,25 @@ test("tray Show, tray click, and app activate restore and focus the existing win
   assert.match(mainSource, /app\.on\("activate", \(\) => showMainWindow\(\)\)/);
 });
 
-test("left-clicking the tray toggles a preview card instead of opening the main window", () => {
+test("left-clicking the tray toggles a connected preview card instead of opening the main window", () => {
   assert.match(mainSource, /function toggleTrayPreview\(\): void/);
-  assert.match(mainSource, /loadRenderer\(window, "tray.html"\)/);
+  assert.match(mainSource, /loadRenderer\(window, "tray\.html", trayAnchor\(\)\)/);
+  assert.match(mainSource, /function trayAnchor\(\): "below" \| "above"/);
   assert.match(mainSource, /positionTrayWindow\(\)/);
+  // The card attaches flush to the tray: no +6/-6 offset keeps a gap.
+  assert.doesNotMatch(mainSource, /trayBounds\.y \+ trayBounds\.height \+ 6/);
+  assert.doesNotMatch(mainSource, /trayBounds\.y - height - 6/);
   assert.match(mainSource, /tray\.on\("right-click", \(\) => tray\?\.popUpContextMenu\(trayMenu\)\)/);
   assert.doesNotMatch(mainSource, /setContextMenu/);
   assert.doesNotMatch(mainSource, /tray\.on\("click", \(\) => showMainWindow\(\)\)/);
   assert.match(mainSource, /onOpenTaskFromTray: focusTaskFromTray/);
   assert.match(mainSource, /DESKTOP_IPC\.trayTaskOpened, taskId/);
+});
+
+test("tray preview stays pinned until the tray icon is toggled again", () => {
+  assert.match(mainSource, /alwaysOnTop: true/);
+  assert.doesNotMatch(mainSource, /trayHideTimer/);
+  assert.doesNotMatch(mainSource, /window\.on\("blur"/);
 });
 
 test("tray Quit marks the real-quit flag before app.quit() so before-quit cleanup still runs", () => {

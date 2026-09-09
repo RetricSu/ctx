@@ -5,26 +5,62 @@ import {
   extractTrayPreviewMessages,
   inspectTrayPreview,
   selectLatestTrayTask,
+  selectTrayCandidates,
+  trayTierForStatus,
   TRAY_PREVIEW_MESSAGE_LIMIT,
 } from "./tray-preview.js";
 
 const NOW = "2026-09-07T10:00:00.000Z";
 
-test("selectLatestTrayTask prefers the newest unfinished non-desk task", () => {
-  assert.equal(selectLatestTrayTask([]), null);
-  const desk = task({ id: "desk:repo", status: "running", updatedAt: "2026-09-07T12:00:00.000Z" });
-  const accepted = task({ id: "task_old_done", status: "accepted", updatedAt: "2026-09-07T11:00:00.000Z" });
-  const queued = task({ id: "task_queued", status: "ready_to_run", updatedAt: "2026-09-07T09:00:00.000Z" });
-  const running = task({ id: "task_running", status: "running", updatedAt: "2026-09-07T10:30:00.000Z" });
-  assert.equal(selectLatestTrayTask([desk, accepted, queued, running])?.id, "task_running");
+test("trayTierForStatus classifies every task status into one tier", () => {
+  assert.equal(trayTierForStatus("running"), "running");
+  assert.equal(trayTierForStatus("checking"), "running");
+  assert.equal(trayTierForStatus("needs_permission"), "running");
+  assert.equal(trayTierForStatus("needs_input"), "running");
+  assert.equal(trayTierForStatus("needs_attention"), "running");
+  assert.equal(trayTierForStatus("context_review"), "running");
+  assert.equal(trayTierForStatus("delivery_review"), "running");
+  assert.equal(trayTierForStatus("ready_to_run"), "todo");
+  assert.equal(trayTierForStatus("accepted"), "done");
+  assert.equal(trayTierForStatus("abandoned"), "done");
 });
 
-test("selectLatestTrayTask falls back to the newest finished task when nothing is open", () => {
-  const abandoned = task({ id: "task_abandoned", status: "abandoned", updatedAt: "2026-09-07T09:00:00.000Z" });
-  const accepted = task({ id: "task_accepted", status: "accepted", updatedAt: "2026-09-07T11:00:00.000Z" });
+test("selectTrayCandidates prefers running work over todo and done", () => {
+  const desk = task({ id: "desk:repo", status: "running", updatedAt: "2026-09-07T12:00:00.000Z" });
+  const queued = task({ id: "task_queued", status: "ready_to_run", updatedAt: "2026-09-07T11:00:00.000Z" });
+  const running = task({ id: "task_running", status: "running", updatedAt: "2026-09-07T10:00:00.000Z" });
+  const running2 = task({ id: "task_running2", status: "needs_input", updatedAt: "2026-09-07T09:00:00.000Z" });
+  const done = task({ id: "task_done", status: "accepted", updatedAt: "2026-09-07T08:00:00.000Z" });
+
+  const selected = selectTrayCandidates([queued, done, running, desk, running2]);
+  assert.deepEqual(selected.tier, "running");
+  assert.deepEqual(
+    selected.candidates.map((item) => item.id).sort(),
+    ["task_running", "task_running2"],
+  );
+});
+
+test("selectTrayCandidates falls back to todo when nothing is running", () => {
+  const queued = task({ id: "task_queued", status: "ready_to_run", updatedAt: "2026-09-07T11:00:00.000Z" });
+  const done = task({ id: "task_done", status: "accepted", updatedAt: "2026-09-07T08:00:00.000Z" });
+  const selected = selectTrayCandidates([done, queued]);
+  assert.deepEqual(selected.tier, "todo");
+  assert.deepEqual(selected.candidates.map((item) => item.id), ["task_queued"]);
+});
+
+test("selectTrayCandidates falls back to done, then empties out", () => {
+  const done = task({ id: "task_done", status: "accepted", updatedAt: "2026-09-07T08:00:00.000Z" });
   const desk = task({ id: "desk:repo", status: "accepted", updatedAt: "2026-09-07T12:00:00.000Z" });
-  assert.equal(selectLatestTrayTask([abandoned, accepted, desk])?.id, "task_accepted");
-  assert.equal(selectLatestTrayTask([desk]), null);
+  assert.deepEqual(selectTrayCandidates([done, desk]).tier, "done");
+  assert.deepEqual(selectTrayCandidates([desk]), { tier: null, candidates: [] });
+  assert.deepEqual(selectTrayCandidates([]), { tier: null, candidates: [] });
+});
+
+test("selectLatestTrayTask keeps the newest task in a tier", () => {
+  assert.equal(selectLatestTrayTask([]), null);
+  const older = task({ id: "task_old", status: "running", updatedAt: "2026-09-07T09:00:00.000Z" });
+  const newer = task({ id: "task_new", status: "running", updatedAt: "2026-09-07T10:30:00.000Z" });
+  assert.equal(selectLatestTrayTask([older, newer])?.id, "task_new");
 });
 
 test("extractTrayPreviewMessages keeps the latest user/assistant turns and drops protocol noise", () => {
@@ -60,14 +96,23 @@ test("extractTrayPreviewMessages keeps only the last few turns", () => {
   assert.equal(messages.at(-1)?.text, "Line 9");
 });
 
+test("extractTrayPreviewMessages preserves markdown blocks for the shared renderer", () => {
+  const messages = extractTrayPreviewMessages([
+    record("text-markdown", "text", { sessionId: "s", text: "## Plan\n\n- Keep the tray open\n- Use the main thread" }, 1),
+  ]);
+  assert.deepEqual(messages, [
+    { id: "text-markdown", role: "assistant", text: "## Plan\n\n- Keep the tray open\n- Use the main thread" },
+  ]);
+});
+
 test("inspectTrayPreview returns an empty snapshot when there is no project task", async () => {
   const preview = await inspectTrayPreview(sources({
     tasks: [task({ id: "desk:repo", status: "running", updatedAt: NOW })],
   }));
-  assert.deepEqual(preview, { task: null, messages: [], live: false });
+  assert.deepEqual(preview, { tasks: [], task: null, tier: null, messages: [], notifications: [], live: false, agent: null });
 });
 
-test("inspectTrayPreview hydrates the latest main-lane chat and live flag", async () => {
+test("inspectTrayPreview defaults to the newest running task and hydrates its chat", async () => {
   const selected = task({
     id: "task_live",
     title: "Tray preview card",
@@ -77,7 +122,8 @@ test("inspectTrayPreview hydrates the latest main-lane chat and live flag", asyn
   });
   const preview = await inspectTrayPreview(sources({
     tasks: [
-      task({ id: "task_old", status: "ready_to_run", updatedAt: "2026-09-07T09:00:00.000Z" }),
+      task({ id: "task_old", status: "needs_input", updatedAt: "2026-09-07T09:00:00.000Z" }),
+      task({ id: "task_queued", status: "ready_to_run", updatedAt: "2026-09-07T08:00:00.000Z" }),
       selected,
     ],
     runs: [
@@ -93,13 +139,102 @@ test("inspectTrayPreview hydrates the latest main-lane chat and live flag", asyn
     },
     live: { revision: 1, sessions: [{ taskId: "task_live", runId: "run-main", lane: "main" }] },
   }));
+  assert.equal(preview.tier, "running");
   assert.equal(preview.task?.id, "task_live");
+  assert.equal(preview.task?.projectName, "Repo");
   assert.equal(preview.live, true);
+  assert.deepEqual(preview.tasks.map((item) => item.id), ["task_live", "task_old"]);
+  assert.deepEqual(preview.tasks[0]?.projectName, "Repo");
+  assert.deepEqual(preview.agent, { name: "Generalist", icon: "bot", color: "#5b6ee1", avatar: null });
   assert.deepEqual(preview.messages.map((message) => [message.role, message.text]), [
     ["user", "Build a tray preview card"],
     ["user", "How is it going?"],
     ["assistant", "The card is up."],
   ]);
+});
+
+test("inspectTrayPreview mirrors sidebar waiting-task reminders in the tray", async () => {
+  const input = task({
+    id: "task_input",
+    title: "Answer the question",
+    status: "needs_input",
+    updatedAt: "2026-09-07T10:00:00.000Z",
+  });
+  const failed = task({
+    id: "task_failed",
+    title: "Review the delivery",
+    status: "delivery_review",
+    updatedAt: "2026-09-07T11:00:00.000Z",
+    issue: "Check command exited with code 1",
+  });
+  const preview = await inspectTrayPreview(sources({ tasks: [input, failed] }));
+  assert.deepEqual(preview.notifications, [
+    {
+      id: "task:task_failed",
+      title: "Review the delivery",
+      detail: "Acceptance check failed · Repo · Check command exited with code 1",
+      taskId: "task_failed",
+    },
+    {
+      id: "task:task_input",
+      title: "Answer the question",
+      detail: "Waiting for an answer · Repo",
+      taskId: "task_input",
+    },
+  ]);
+});
+
+test("inspectTrayPreview honors an explicit selected task when it stays in the tier", async () => {
+  const selected = task({
+    id: "task_live",
+    title: "Tray preview card",
+    initialMessage: "Build a tray preview card",
+    status: "running",
+    updatedAt: "2026-09-07T11:00:00.000Z",
+  });
+  const older = task({ id: "task_older", title: "Older task", status: "running", updatedAt: "2026-09-07T09:00:00.000Z" });
+  const preview = await inspectTrayPreview(sources({
+    tasks: [older, selected],
+    runs: [run({ id: "run-main", lane: "main" })],
+    events: {
+      "run-main": [record("text-1", "text", { sessionId: "main", text: "Older thread." }, 1)],
+    },
+  }), "task_older");
+  assert.equal(preview.task?.id, "task_older");
+  assert.deepEqual(preview.tasks.map((item) => item.id), ["task_live", "task_older"]);
+  assert.deepEqual(preview.messages, [
+    { id: "task-opening:task_older", role: "user", text: "Older task" },
+    { id: "text-1", role: "assistant", text: "Older thread." },
+  ]);
+});
+
+test("inspectTrayPreview falls back to the newest task when the selected id left the tier", async () => {
+  // task_live was selected but finished; only todo tasks remain, so the preview
+  // should re-default to the newest todo task instead of the stale selection.
+  const finished = task({ id: "task_live", status: "accepted", updatedAt: "2026-09-07T11:00:00.000Z" });
+  const queued = task({ id: "task_queued", title: "Queued task", status: "ready_to_run", updatedAt: "2026-09-07T10:00:00.000Z" });
+  const preview = await inspectTrayPreview(sources({
+    tasks: [finished, queued],
+    runs: [run({ id: "run-main", lane: "main" })],
+    events: {
+      "run-main": [record("text-1", "text", { sessionId: "main", text: "Hello." }, 1)],
+    },
+  }), "task_live");
+  assert.equal(preview.tier, "todo");
+  assert.equal(preview.task?.id, "task_queued");
+  assert.deepEqual(preview.messages, [
+    { id: "task-opening:task_queued", role: "user", text: "Queued task" },
+    { id: "text-1", role: "assistant", text: "Hello." },
+  ]);
+});
+
+test("inspectTrayPreview shows the done tier when nothing is running or queued", async () => {
+  const done = task({ id: "task_done", title: "Done task", status: "accepted", updatedAt: "2026-09-07T10:00:00.000Z" });
+  const preview = await inspectTrayPreview(sources({
+    tasks: [done],
+  }));
+  assert.equal(preview.tier, "done");
+  assert.equal(preview.task?.id, "task_done");
 });
 
 function task(overrides: Partial<TaskRecord> & Pick<TaskRecord, "id" | "status" | "updatedAt">): TaskRecord {
@@ -179,5 +314,7 @@ function sources(input: {
     listTaskAgentRuns: async () => input.runs ?? [],
     listRunEvents: async (runId: string) => input.events?.[runId] ?? [],
     listLiveSessions: () => input.live ?? { revision: 0, sessions: [] },
+    resolveProjectName: async (repoId: string) => (repoId === "repo" ? "Repo" : repoId),
+    resolveOwnerAgent: async () => ({ name: "Generalist", icon: "bot", color: "#5b6ee1", avatar: null }),
   };
 }

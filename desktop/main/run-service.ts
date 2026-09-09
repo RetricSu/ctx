@@ -53,6 +53,7 @@ import {
   showTextTool,
   startTaskTool,
   updateAgentTool,
+  updateTaskOwnerTool,
   useCandidateForTaskTool,
   verifyClaimTool,
   type AssignSquadMemberInput,
@@ -71,17 +72,23 @@ import {
   type ShowTextInput,
   type StartTaskToolInput,
   type UpdateAgentToolInput,
+  type UpdateTaskOwnerToolInput,
   type UseCandidateForTaskInput,
   type VerifyClaimInput,
 } from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
+  canChangeTaskOwner,
   hasLiveMainSession,
   isDeskTaskId,
   MANAGER_AGENT_ID,
   MAX_IMAGE_ATTACHMENT_BYTES,
+  SIDE_CHAT_DEFAULT_FOLLOWUP,
+  SIDE_CHAT_DEFAULT_OPENING,
   deskTaskId,
   repoIdFromDeskTaskId,
+  taskQuestionText,
+  taskRosterOwner,
 } from "../shared/ipc.js";
 import {
   conversationRevealPath,
@@ -338,8 +345,7 @@ export class TaskRunService {
       if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before starting a side chat.");
       await this.completeAndReleaseActive(active, []);
     }
-    const message = input.message.trim();
-    if (!message) throw new Error("A side chat needs an opening message.");
+    const message = input.message.trim() || SIDE_CHAT_DEFAULT_OPENING;
     const inventory = await this.runtimeFactory.inspectAll();
     const base = await this.agentService.prepareAgentRun({
       taskId: input.taskId,
@@ -375,8 +381,7 @@ export class TaskRunService {
   async resumeSideChat(input: ResumeSideChatInput): Promise<AgentRun> {
     const run = await this.workflowService.getAgentRun(input.runId);
     if (run.lane !== "side") throw new Error("Only a side chat can be resumed.");
-    const message = input.message.trim();
-    if (!message) throw new Error("A message is required to resume the side chat.");
+    const message = input.message.trim() || SIDE_CHAT_DEFAULT_FOLLOWUP;
     const active = this.activeRun(run.taskId);
     if (active) {
       // The session is still live: a follow-up on the same side chat just queues.
@@ -1631,7 +1636,8 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_input" });
-      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_input");
+      const preview = taskQuestionText(event.request);
+      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_input", preview);
       await this.recordAndEmit(active, { ...identity, kind: "question", request: event.request });
       return;
     }
@@ -2779,6 +2785,7 @@ ${message}`;
       inspectUsageTool((input, ctx) => this.executeInspectUsage(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
+      updateTaskOwnerTool((input, ctx) => this.executeUpdateTaskOwner(ctx, input)),
       startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
     ], context);
     if (tools.length === 0) return;
@@ -2786,6 +2793,7 @@ ${message}`;
       context,
       tools,
       approve: (request) => this.approveToolCall(active, request),
+      ...(active.target.runtimeId === "omp" ? { piRuntimeId: "omp" } : {}),
     });
   }
 
@@ -3068,6 +3076,15 @@ ${message}`;
       ...(owner.type === "agent" ? { ownerAgentId: owner.id } : {}),
       placement: input.placement,
     });
+    // Notify the renderer on the NEW task id. Parent/desk status events are
+    // skipped by the sidebar refresh guard, so queued creates would otherwise
+    // never appear until a later navigation.
+    this.emit({
+      taskId: created.id,
+      kind: "status",
+      status: created.status,
+      message: `Created task ${created.title}.`,
+    });
     if (!input.autostart) {
       await this.recordAndEmit(active, {
         taskId: active.taskId,
@@ -3085,6 +3102,41 @@ ${message}`;
       message: `Created and started task ${created.title}.`,
     });
     return `Created task ${created.title} (${created.id}) and started its first run. It does not change this task.${ownerNote}`;
+  }
+
+  private async executeUpdateTaskOwner(context: ToolContext, input: UpdateTaskOwnerToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+    if (!canChangeTaskOwner(task.status)) {
+      throw new Error(`Task owner cannot be changed while the task is ${task.status}.`);
+    }
+    let owner = input.owner;
+    let ownerNote = "";
+    if (isDeskTaskId(active.taskId)) {
+      if (owner.type === "agent" && owner.id === MANAGER_AGENT_ID) {
+        const preferences = await this.agentService.getPreferences();
+        owner = preferences.defaultOwner;
+        ownerNote = ` Manager cannot own construction work; assigned to the project default owner ${owner.type}:${owner.id} instead.`;
+      }
+    }
+    const updated = await this.projectService.setTaskOwner(task.id, owner);
+    const updatedOwner = taskRosterOwner(updated);
+    this.emit({
+      taskId: updated.id,
+      kind: "status",
+      status: updated.status,
+      message: `Updated owner of task ${updated.title} to ${updatedOwner.type}:${updatedOwner.id}.`,
+    });
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Updated owner of task ${updated.title} to ${updatedOwner.type}:${updatedOwner.id}.`,
+    });
+    return `Updated owner of task ${updated.title} (${updated.id}) to ${updatedOwner.type}:${updatedOwner.id}. It does not change this task.${ownerNote}`;
   }
 
   private async executeStartTask(context: ToolContext, input: StartTaskToolInput): Promise<string> {
@@ -3446,6 +3498,7 @@ const RUNTIME_SWITCH_INSTRUCTIONS = "Continue this task after switching Agent ru
 function runtimeIdLabel(runtimeId: string): string {
   if (runtimeId === "codex") return "Codex";
   if (runtimeId === "pi") return "Pi";
+  if (runtimeId === "omp") return "Oh My Pi";
   if (runtimeId === "dsh") return "DeepSeek Harness";
   return "OpenCode";
 }

@@ -11,10 +11,11 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
   private shutdownPromise: Promise<void> | null = null;
 
   async inspectAll(): Promise<RuntimeInventory> {
-    const [openCode, codex, pi, dsh] = await Promise.all([
+    const [openCode, codex, pi, omp, dsh] = await Promise.all([
       inspectOpenCodeInstallation(),
       inspectCodexInstallation(),
       inspectPiInstallation(),
+      inspectPiInstallation({ runtimeId: "omp" }),
       inspectDshInstallation(),
     ]);
     return {
@@ -28,6 +29,7 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
         },
         codex,
         pi,
+        omp,
         dsh,
       ],
     };
@@ -39,9 +41,11 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
       ? new CodexCliService()
       : target.runtimeId === "pi"
         ? new PiCliService()
-        : target.runtimeId === "dsh"
-          ? new DshWebService()
-          : new OpenCodeService();
+        : target.runtimeId === "omp"
+          ? new PiCliService({ runtimeId: "omp" })
+          : target.runtimeId === "dsh"
+            ? new DshWebService()
+            : new OpenCodeService();
     this.services.add(service);
     const stop = service.stop.bind(service);
     service.stop = async () => {
