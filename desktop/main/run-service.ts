@@ -1464,6 +1464,7 @@ export class TaskRunService {
     const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, lane: active.lane };
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       if (active.reconnect) {
         active.reconnect.streamed = true;
         // Output started, so the channel is back and any queued retry is redundant.
@@ -1480,6 +1481,7 @@ export class TaskRunService {
     }
     if (event.kind === "tool") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       if (active.reconnect) {
         active.reconnect.streamed = true;
         if (active.reconnect.timer) {
@@ -1501,6 +1503,7 @@ export class TaskRunService {
     }
     if (event.kind === "permission") {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       const record = await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "permission", payload: { request: event.request } });
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
       if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_permission");
@@ -1531,6 +1534,7 @@ export class TaskRunService {
     }
     if (event.kind === "question") {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_input" });
       const preview = taskQuestionText(event.request);
@@ -1560,6 +1564,7 @@ export class TaskRunService {
       // review or complete the task while the replacement is being sent.
       if (active.sendingFollowup) {
         active.sessionIdle = true;
+        active.sendingFollowup = false;
         return;
       }
       // A pending handoff summary request owns this idle: capture everything the
@@ -2998,8 +3003,9 @@ ${message}`;
         status: "sent",
         source: "followup",
       });
-    } finally {
+    } catch (error) {
       target.sendingFollowup = false;
+      throw error;
     }
     return `Sent steering interruption to ${member.name} (${member.agentId}). The member continues running with this guidance.`;
   }

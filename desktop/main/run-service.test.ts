@@ -2989,6 +2989,7 @@ test("squad leader can steer a live member and records member followup", async (
   assert.equal(builder.steers[0]?.prompt, "Stop running tests; inspect types first.");
 
   // Assignment remains running
+  await pause();
   const assignments = await runService.listTaskAssignments(task.id);
   const assignment = assignments.find((item) => item.memberRunId === memberRun.id);
   assert.equal(assignment?.status, "running");
@@ -3001,6 +3002,14 @@ test("squad leader can steer a live member and records member followup", async (
 
   const persisted = await runService.listRunEvents(memberRun.id);
   assert.equal(persisted.some((event) => event.kind === "followup" && event.payload.message === "Stop running tests; inspect types first."), true);
+
+  // Output event from member clears sendingFollowup, allowing subsequent real idle to complete
+  builder.emit({ kind: "text", sessionId: "session-run", text: "Inspecting types first." });
+  await pause();
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((p) => p.prompt.includes("Squad assignment result")));
+  const assignmentsAfter = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsAfter.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
 });
 
 test("steer_squad_member ignores idle emitted during steer and leaves assignment running", async () => {
@@ -3058,6 +3067,9 @@ test("steer_squad_member ignores idle emitted during steer and leaves assignment
   assert.match(steerResult, /Sent steering interruption/);
   assert.equal(builder.steers.length, 1);
 
+  // Await to ensure the member event chain flushes the abort idle
+  await pause();
+
   // Assignment remains running and was not marked completed by the abort idle
   const assignments = await runService.listTaskAssignments(task.id);
   const assignment = assignments.find((item) => item.memberRunId === memberRun.id);
@@ -3070,6 +3082,71 @@ test("steer_squad_member ignores idle emitted during steer and leaves assignment
     leader.prompts.some((p) => p.prompt.includes("Squad assignment result")),
     false,
   );
+
+  // A later real member idle can still complete the assignment
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((p) => p.prompt.includes("Squad assignment result")));
+  const assignmentsAfter = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsAfter.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
+});
+
+test("steer_squad_member leaves sendingFollowup until tool event clears it allowing completion", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-steer-tool-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Steer Squad",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Steer member tool",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+
+  const leader = new FakeOpenCodeRun();
+  const builder = new FakeOpenCodeRun();
+  const services = [leader, builder];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  await tools.invoke("steer_squad_member", {
+    agentId: "agent_builder",
+    message: "Run diagnostics instead.",
+  });
+  await pause();
+
+  // Member emits a tool call, which clears sendingFollowup
+  builder.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "bash",
+    status: "completed",
+    title: "npm test",
+  });
+  await pause();
+
+  // Subsequent idle completes the assignment
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((p) => p.prompt.includes("Squad assignment result")));
+  const assignmentsAfter = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsAfter.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
 });
 
 test("steer_squad_member rejects when member is not live or runtime lacks steer", async () => {
