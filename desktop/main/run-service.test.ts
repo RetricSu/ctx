@@ -610,6 +610,74 @@ test("TaskRunService list tools return compact roster and project rows", async (
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService inspect_agent returns full contract and runtime defaults by id", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Inspect agent task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  // 1. inspect_agent on agent_generalist returns real instructions, outputContract, runtime, and compact header
+  const generalist = await toolSession.invoke("inspect_agent", { agentId: "agent_generalist" });
+  assert.match(generalist, /^agent_generalist  Generalist  active  rw\/full  default  current/);
+  assert.match(generalist, /Description: A flexible collaborator for planning, implementation, and everyday repository work\./);
+  assert.match(generalist, /Runtime defaults: inherit\n  runtimeId: inherit\n  profileId: -\n  providerId: -\n  modelId: -\n  reasoningEffort: -/);
+  assert.match(generalist, /Instructions:\nWork as a pragmatic generalist\. Inspect current evidence, keep changes scoped, and surface uncertainty clearly\./);
+  assert.match(generalist, /Output contract:\nReturn a concise summary of the work, changed files, checks run, and any unresolved risks\./);
+
+  // 2. list_agents still omits those bulky fields
+  const agentsList = await toolSession.invoke("list_agents", {});
+  assert.doesNotMatch(agentsList, /pragmatic generalist/i);
+  assert.doesNotMatch(agentsList, /Return a concise summary/);
+
+  // 3. Unknown agent id throws / rejects
+  await assert.rejects(
+    toolSession.invoke("inspect_agent", { agentId: "agent_unknown" }),
+    /Unknown Agent: agent_unknown/,
+  );
+
+  // 4. Inspect an agent with configured runtime defaults and archived agent
+  const agents = new AgentService(projectService.getStateStore());
+  const created = await agents.createAgent({
+    name: "Specialist",
+    description: "Deep specialist",
+    instructions: "Follow custom deep instructions.",
+    outputContract: "Deliver deep artifacts.",
+    icon: "search",
+    color: "#e07a3f",
+    workspaceMode: "read_only",
+    accessCeiling: "ask",
+    runtimeDefaults: {
+      runtimeId: "opencode",
+      profileId: "prod",
+      model: { providerId: "openai", modelId: "gpt-5" },
+      reasoningEffort: "high",
+    },
+  });
+  const custom = await toolSession.invoke("inspect_agent", { agentId: created.id });
+  assert.match(custom, new RegExp(`^${created.id}  Specialist  active  ro/ask`));
+  assert.match(custom, /Runtime defaults:\n  runtimeId: opencode\n  profileId: prod\n  providerId: openai\n  modelId: gpt-5\n  reasoningEffort: high/);
+  assert.match(custom, /Instructions:\nFollow custom deep instructions\./);
+  assert.match(custom, /Output contract:\nDeliver deep artifacts\./);
+
+  // Archive this agent and verify inspect_agent still loads it
+  await agents.archiveAgent(created.id);
+  const archived = await toolSession.invoke("inspect_agent", { agentId: created.id });
+  assert.match(archived, new RegExp(`^${created.id}  Specialist  archived  ro/ask`));
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService inspect_usage returns compact provider rows from UsageService.read", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

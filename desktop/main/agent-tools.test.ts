@@ -20,6 +20,7 @@ import {
   formatAgentList,
   formatCandidateList,
   formatContextList,
+  formatInspectAgent,
   formatInspectFloor,
   formatInspectTask,
   formatSquadList,
@@ -27,6 +28,8 @@ import {
   formatUsageSnapshot,
   ignoreCandidateTool,
   IGNORE_CANDIDATE_NAME,
+  inspectAgentTool,
+  INSPECT_AGENT_NAME,
   inspectFloorTool,
   INSPECT_FLOOR_NAME,
   inspectTaskTool,
@@ -52,6 +55,7 @@ import {
   parseCreateTaskInput,
   parseDeleteClaimInput,
   parseIgnoreCandidateInput,
+  parseInspectAgentInput,
   parseInspectTaskInput,
   parseInspectUsageInput,
   parseListAgentsInput,
@@ -280,6 +284,16 @@ test("selectTools hides inspect_floor and inspect_task from side chats and membe
   assert.deepEqual(tools[1]?.policy.lanes, ["main"]);
 });
 
+test("selectTools hides inspect_agent from side chats and members", () => {
+  const tool = inspectAgentTool(async (input) => input.agentId);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), INSPECT_AGENT_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
 test("parseReadCheckLogInput defaults and rejects unsafe windows", () => {
   assert.deepEqual(parseReadCheckLogInput({}), { startLine: 1, lineCount: CHECK_LOG_READ_DEFAULT_LINES });
   assert.deepEqual(parseReadCheckLogInput({ startLine: 40, lineCount: 20 }), { startLine: 40, lineCount: 20 });
@@ -314,6 +328,12 @@ test("run-service registers inspect_floor and inspect_task on main-lane sessions
   assert.match(source, /executeInspectTask/);
   assert.match(source, /hasLiveMainSession/);
   assert.doesNotMatch(source, /countFloorTasks/);
+});
+
+test("run-service registers inspect_agent on main-lane sessions", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /inspectAgentTool/);
+  assert.match(source, /executeInspectAgent/);
 });
 
 test("parseShowImageInput requires a path and normalizes the caption", () => {
@@ -1217,6 +1237,68 @@ test("parseInspectTaskInput requires a taskId", () => {
   assert.throws(() => parseInspectTaskInput(null), /taskId required/);
   assert.throws(() => parseInspectTaskInput({ taskId: "   " }), /taskId required/);
   assert.throws(() => parseInspectTaskInput({ taskId: 12 }), /taskId required/);
+});
+
+test("parseInspectAgentInput requires an agentId and trims", () => {
+  assert.deepEqual(parseInspectAgentInput({ agentId: "agent_generalist" }), { agentId: "agent_generalist" });
+  assert.deepEqual(parseInspectAgentInput({ agentId: "  agent_builder  " }), { agentId: "agent_builder" });
+  assert.throws(() => parseInspectAgentInput({}), /agentId required/);
+  assert.throws(() => parseInspectAgentInput(null), /agentId required/);
+  assert.throws(() => parseInspectAgentInput(undefined), /agentId required/);
+  assert.throws(() => parseInspectAgentInput({ agentId: "" }), /agentId required/);
+  assert.throws(() => parseInspectAgentInput({ agentId: "   " }), /agentId required/);
+  assert.throws(() => parseInspectAgentInput({ agentId: 123 }), /agentId required/);
+});
+
+test("formatInspectAgent includes full untruncated instructions, output contract, and expanded runtime", () => {
+  const longInstructions = "A".repeat(1500) + "\nLine two with special instructions.\n" + "B".repeat(1500);
+  const longContract = "C".repeat(800) + "\nOutput contract details.\n" + "D".repeat(800);
+  const agent = {
+    id: "agent_custom",
+    name: "Custom Specialist",
+    description: "Specialized in deep inspection and verification tasks.",
+    instructions: longInstructions,
+    outputContract: longContract,
+    icon: "sparkles",
+    color: "#5b6ee1",
+    status: "active" as const,
+    workspaceMode: "read_write" as const,
+    accessCeiling: "full" as const,
+    runtimeDefaults: {
+      runtimeId: "opencode" as const,
+      profileId: "custom-profile",
+      model: { providerId: "anthropic", modelId: "claude-3-7-sonnet" },
+      reasoningEffort: "high",
+    },
+    createdAt: "2026-09-01T00:00:00.000Z",
+    updatedAt: "2026-09-01T00:00:00.000Z",
+  };
+
+  const text = formatInspectAgent({
+    agent,
+    defaultOwner: { type: "agent", id: "agent_custom" },
+    currentAgentId: "agent_custom",
+  });
+
+  assert.match(text, /^agent_custom  Custom Specialist  active  rw\/full  default  current\n/);
+  assert.match(text, /Description: Specialized in deep inspection and verification tasks\./);
+  assert.match(text, /Runtime defaults:\n  runtimeId: opencode\n  profileId: custom-profile\n  providerId: anthropic\n  modelId: claude-3-7-sonnet\n  reasoningEffort: high/);
+  assert.doesNotMatch(text, /rt=/);
+  assert.ok(text.includes(longInstructions));
+  assert.ok(text.includes(longContract));
+
+  const inherited = formatInspectAgent({
+    agent: { ...agent, runtimeDefaults: null },
+    defaultOwner: null,
+    currentAgentId: null,
+  });
+  assert.match(inherited, /^agent_custom  Custom Specialist  active  rw\/full\n/);
+  assert.match(inherited, /Runtime defaults: inherit\n  runtimeId: inherit\n  profileId: -\n  providerId: -\n  modelId: -\n  reasoningEffort: -/);
+
+  const archived = formatInspectAgent({
+    agent: { ...agent, status: "archived" as const, workspaceMode: "read_only" as const, accessCeiling: "ask" as const, runtimeDefaults: null },
+  });
+  assert.match(archived, /^agent_custom  Custom Specialist  archived  ro\/ask\n/);
 });
 
 test("parseRenameTaskInput requires a string title", () => {
