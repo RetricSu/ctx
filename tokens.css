@@ -84,6 +84,7 @@
   --accent-text: #4d63b7;
   --accent-strong: #3f53a4;
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --todo: #7f8fbd;
   --success: #26835d;
   --success-soft: #eef7f2;
   --warning: #d46a24;
