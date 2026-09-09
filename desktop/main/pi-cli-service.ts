@@ -95,6 +95,8 @@ export class PiCliService implements AgentRuntimeService {
   private sessionKey: string | null = null;
   private streaming = false;
   private settled = false;
+  /** Error from the current assistant message, held until Pi decides whether to retry. */
+  private pendingTurnError: string | null = null;
   private stopping = false;
   private idleOnAgentEnd = true;
   private _status: AgentRuntimeStatus = "stopped";
@@ -138,6 +140,7 @@ export class PiCliService implements AgentRuntimeService {
     this.sessionKey = null;
     this.streaming = false;
     this.settled = false;
+    this.pendingTurnError = null;
     this.idleOnAgentEnd = this.runtimeId === "omp"
       || inspection.version == null
       || compareSemanticVersions(inspection.version, AGENT_SETTLED_MIN_VERSION) < 0;
@@ -379,6 +382,7 @@ export class PiCliService implements AgentRuntimeService {
     this.sessionKey = null;
     this.streaming = false;
     this.settled = false;
+    this.pendingTurnError = null;
     this.stdoutBuffer = "";
     this.stopping = false;
     this.setStatus("stopped");
@@ -405,6 +409,7 @@ export class PiCliService implements AgentRuntimeService {
     const alreadyStreaming = this.streaming;
     this.streaming = true;
     this.settled = false;
+    this.pendingTurnError = null;
     await this.request("prompt", {
       message,
       ...(attachments.length ? { images: attachments.map(piImage) } : {}),
@@ -529,6 +534,7 @@ export class PiCliService implements AgentRuntimeService {
     if (type === "agent_start") {
       this.streaming = true;
       this.settled = false;
+      this.pendingTurnError = null;
       this.emit({ kind: "session-status", sessionId, status: "running" });
       return;
     }
@@ -549,6 +555,10 @@ export class PiCliService implements AgentRuntimeService {
           status: "running",
           ...(callId ? { callId } : {}),
         });
+      }
+      if (deltaType === "message_end") {
+        const messageError = piTurnError(deltaEvent?.message);
+        if (messageError) this.pendingTurnError = messageError;
       }
       return;
     }
@@ -577,7 +587,12 @@ export class PiCliService implements AgentRuntimeService {
       // Modern Pi still emits agent_end before compaction/retry/follow-up, then
       // agent_settled. Treating agent_end as idle lets delivery-review jump any
       // in-flight text_deltas and split one sentence into two bubbles.
+      const messageError = piMessagesError(value.messages) ?? piTurnError(value);
+      if (messageError) this.pendingTurnError = messageError;
       if (value.willRetry === true) {
+        // The current error is expected to be retried by Pi. Do not surface it
+        // as a terminal failure; the next assistant message owns the result.
+        this.pendingTurnError = null;
         this.emit({ kind: "retrying", sessionId, message: "The model provider is reconnecting." });
         return;
       }
@@ -599,8 +614,18 @@ export class PiCliService implements AgentRuntimeService {
   private finishTurns(sessionId: string): void {
     this.streaming = false;
     this.settled = true;
+    const turnError = this.pendingTurnError;
+    this.pendingTurnError = null;
     const turns = [...this.synchronousTurns.entries()];
     this.synchronousTurns.clear();
+    if (turnError) {
+      for (const [, turn] of turns) {
+        clearTimeout(turn.timeout);
+        turn.reject(new Error(turnError));
+      }
+      this.emit({ kind: "error", sessionId, message: turnError });
+      return;
+    }
     for (const [, turn] of turns) {
       clearTimeout(turn.timeout);
       turn.resolve(turn.text);
@@ -872,6 +897,39 @@ function arrayField(value: unknown): unknown[] {
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
+}
+
+function piMessagesError(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  for (let index = value.length - 1; index >= 0; index -= 1) {
+    const message = value[index];
+    if (!isRecord(message) || message.role !== "assistant") continue;
+    const error = piTurnError(message);
+    if (error) return error;
+  }
+  return undefined;
+}
+
+function piTurnError(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined;
+  const detail = extractPiErrorText(value.errorMessage)
+    ?? extractPiErrorText(value.error)
+    ?? extractPiErrorText(value.message);
+  if (stringValue(value.stopReason) !== "error" && !detail) return undefined;
+  return detail ?? "Pi reported a model provider error.";
+}
+
+function extractPiErrorText(value: unknown, depth = 0): string | undefined {
+  if (depth > 5 || value == null) return undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed || undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  return extractPiErrorText(value.message, depth + 1)
+    ?? extractPiErrorText(value.error, depth + 1)
+    ?? extractPiErrorText(value.errorMessage, depth + 1)
+    ?? stringValue(value.name);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

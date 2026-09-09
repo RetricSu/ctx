@@ -1716,6 +1716,24 @@ test("TaskRunService clears a reconnect notice when recovery ends in idle", asyn
   await runService.stopTask(task.id);
 });
 
+test("TaskRunService does not report provider recovery for a normal idle", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-normal-idle-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Normal idle", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  assert.equal(runEvents.some((event) => event.kind === "status" && event.message === "Provider connection restored."), false);
+});
+
 test("TaskRunService stop aborts an in-flight delivery review check", async () => {
   const task = fakeTask("checking-task", "ready_to_run");
   const projectService = new AbortableProjectService(task);

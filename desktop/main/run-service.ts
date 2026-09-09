@@ -1955,7 +1955,7 @@ export class TaskRunService {
       if (active.reconnect?.timer) return;
       // A turn that is about to complete normally ends the reconnect watch; the
       // next prompt dispatch re-arms it with fresh content.
-      const reconnectWasActive = active.reconnect !== null;
+      const reconnectWasActive = active.reconnect !== null && active.lastReconnectKey !== null;
       if (reconnectWasActive) {
         await this.recordAndEmit(active, {
           ...identity,

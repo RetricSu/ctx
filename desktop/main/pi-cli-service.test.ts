@@ -415,6 +415,35 @@ test("Pi RPC relays a willRetry agent_end as a reconnect signal instead of silen
   }
 });
 
+test("Pi RPC surfaces provider errors instead of treating an error stop as idle", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-provider-error-"));
+  const binaryPath = path.join(root, "fake-pi");
+  writeFileSync(binaryPath, fakePiBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousMode = process.env.FAKE_PI_PROMPT_MODE;
+  process.env.FAKE_PI_PROMPT_MODE = "provider-error";
+
+  const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      target: { runtimeId: "pi", profileId: null, model: { providerId: "gemini-local", modelId: "gemini-3.8-flash-medium" }, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Pi provider error");
+    await assert.rejects(() => service.promptText(sessionId, "Run the task."), /Pi reported a model provider error/);
+
+    assert.equal(events.some((event) => event.kind === "error" && event.message === "Pi reported a model provider error."), true);
+    assert.equal(events.some((event) => event.kind === "idle"), false);
+  } finally {
+    await service.stop();
+    if (previousMode === undefined) delete process.env.FAKE_PI_PROMPT_MODE;
+    else process.env.FAKE_PI_PROMPT_MODE = previousMode;
+  }
+});
+
 function readLoggedRequests(logPath: string): Array<Record<string, unknown>> {
   return readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
 }
@@ -469,6 +498,13 @@ process.stdin.on("data", (chunk) => {
           emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ahead of \`origin" } });
           emit({ type: "agent_end", willRetry: false, messages: [] });
           emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "/master\` by 4). Not pushed." } });
+          emit({ type: "agent_settled" });
+          return;
+        }
+        if (mode === "provider-error") {
+          const message = { role: "assistant", content: [], stopReason: "error" };
+          emit({ type: "message_update", assistantMessageEvent: { type: "message_end", message } });
+          emit({ type: "agent_end", willRetry: false, messages: [message] });
           emit({ type: "agent_settled" });
           return;
         }
