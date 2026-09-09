@@ -57,6 +57,7 @@ import type {
   TaskAccessMode,
   TaskRecord,
   TaskRunEvent,
+  AbortToolCallInput,
 } from "../../shared/ipc.js";
 import {
   MANAGER_AGENT_ID,
@@ -2020,6 +2021,16 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
+  const abortToolCall = useCallback(async (input: AbortToolCallInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      await api.abortToolCall(input);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, []);
+
   const respondPermission = useCallback(async (
     event: Extract<TaskRunEvent, { kind: "permission" }>,
     reply: "once" | "reject",
@@ -3053,6 +3064,7 @@ export function App(): ReactElement {
               onOpenAgentDetails={openAgentDetails}
               sideChatForwards={sideChatForwards}
               onOpenSideChatRun={openSideChat}
+              onAbortToolCall={abortToolCall}
             />
           ) : memoryStage !== "idle" ? (
             <TaskThread
@@ -3200,6 +3212,7 @@ export function App(): ReactElement {
               onQuestion={respondQuestion}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
+              onAbortToolCall={abortToolCall}
               exchange={deskExchange}
               working={deskWorking}
               value={composerValue}
@@ -3362,6 +3375,7 @@ export function App(): ReactElement {
             onStop={() => void stopRun(sideChatRun.id)}
             onPermission={(event, reply) => void respondPermission(event, reply)}
             onQuestion={(event, answers, reject) => void respondQuestion(event, answers, reject)}
+            onAbortToolCall={abortToolCall}
           />
         ) : null}
         {activeProject && fileTreeOpen ? (
@@ -3576,6 +3590,7 @@ const TaskThread = memo(function TaskThread(props: {
   /** Recorded side-chat summaries the user forwarded; drives the source marker on matching user messages. */
   sideChatForwards: ReadonlyArray<{ runId: string; agentName: string; summary: string }>;
   onOpenSideChatRun(runId: string): void;
+  onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
 }): ReactElement {
   const currentQuestion = currentMemoryQuestion(props.memoryInterview);
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
@@ -3801,6 +3816,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           onPermission={props.onPermission}
           onQuestion={props.onQuestion}
           onStop={() => props.onStopMember?.(run.id)}
+          {...(props.onAbortToolCall ? { onAbortToolCall: props.onAbortToolCall } : {})}
         />,
       );
       nextMember += 1;
@@ -3962,6 +3978,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           title={event.title}
           detail={event.detail ?? null}
           status={event.status}
+          onAbort={props.onAbortToolCall ? () => {
+            props.onAbortToolCall?.({
+              taskId: props.task.id,
+              runId: event.runId ?? undefined,
+              callId: event.callId ?? undefined,
+              sessionId: event.sessionId ?? undefined,
+            });
+          } : undefined}
         />,
       );
       continue;

@@ -721,6 +721,40 @@ function SideChatHistoryFixture(): ReactElement {
 }
 
 /** Forwarded side-chat summary in the main thread, with the source chip under the bubble. */
+function ToolRunningForceEndFixture(): ReactElement {
+  const [tool1Status, setTool1Status] = useState<"running" | "error">("running");
+  const [tool1Detail, setTool1Detail] = useState("bash -c 'sleep 300'");
+  const [tool2Status, setTool2Status] = useState<"running" | "error">("running");
+  const [tool2Detail, setTool2Detail] = useState("");
+
+  return (
+    <section className="thread" aria-label="Running tool force end">
+      <div className="tool-event-stack">
+        <ToolEvent
+          tool="bash"
+          title="sleep 300"
+          detail={tool1Detail}
+          status={tool1Status}
+          onAbort={() => {
+            setTool1Status("error");
+            setTool1Detail((prev) => `${prev}\n\nForce-ended`);
+          }}
+        />
+        <ToolEvent
+          tool="read"
+          title="src/core.ts"
+          detail={tool2Detail}
+          status={tool2Status}
+          onAbort={() => {
+            setTool2Status("error");
+            setTool2Detail("Force-ended");
+          }}
+        />
+      </div>
+    </section>
+  );
+}
+
 function SideChatSourceFixture(): ReactElement {
   return (
     <div className="user-message-group">
@@ -2711,6 +2745,13 @@ const catalog: FixtureSection[] = [
             </ThreadMessage>
           </section>
         ),
+      },
+      {
+        id: "tool-running-force-end",
+        title: "Running tool: Force end",
+        note: "running tool expands even with empty detail; expanded body shows Force end button",
+        width: 720,
+        render: () => <ToolRunningForceEndFixture />,
       },
     ],
   },

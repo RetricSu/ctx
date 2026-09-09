@@ -101,6 +101,9 @@ export const UPDATE_TASK_OWNER_DESCRIPTION = "Update the owner of a queued ctx t
 export const START_TASK_NAME = "start_task";
 export const START_TASK_DESCRIPTION = "Start a queued ctx task in this project from the board. Use it for tasks created with autostart false, or any ready_to_run task that never started. taskId comes from list_tasks or inspect_floor. Does not change this task.";
 
+export const ABORT_TOOL_CALL_NAME = "abort_tool_call";
+export const ABORT_TOOL_CALL_DESCRIPTION = "Force-end a stuck running tool call. taskId defaults to the current task or can name another task in the same project. Optionally specify callId or runId. It does not stop the task.";
+
 export const LIST_AGENTS_NAME = "list_agents";
 export const LIST_AGENTS_DESCRIPTION = "List personal Agents as compact id/name/access rows. Active only by default; omits instructions and contracts. Use before update_agent if you need an id.";
 
@@ -155,6 +158,12 @@ export interface UpdateTaskOwnerToolInput {
 
 export interface StartTaskToolInput {
   taskId: string;
+}
+
+export interface AbortToolCallToolInput {
+  taskId?: string | undefined;
+  runId?: string | undefined;
+  callId?: string | undefined;
 }
 
 const WORKSPACE_MODES: AgentWorkspaceMode[] = ["read_only", "read_write"];
@@ -922,6 +931,53 @@ export function parseStartTaskInput(input: unknown): StartTaskToolInput {
   const taskId = record.taskId.trim();
   if (!taskId) throw new Error("taskId required");
   return { taskId };
+}
+
+export function abortToolCallTool(
+  execute: (input: AbortToolCallToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: ABORT_TOOL_CALL_NAME,
+    description: ABORT_TOOL_CALL_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Optional task id in this project. Defaults to the current task." },
+        runId: { type: "string", description: "Optional run id." },
+        callId: { type: "string", description: "Optional call id of the stuck running tool." },
+      },
+      required: [],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseAbortToolCallInput,
+    execute: (input, context) => execute(input as AbortToolCallToolInput, context),
+    pi: {
+      label: "Abort tool call",
+      promptSnippet: "Force-end a stuck running tool call",
+      promptGuidelines: [
+        "Use abort_tool_call to force-end a stuck running tool call. taskId defaults to the current task or can name another task in the same project. It does not stop the task.",
+      ],
+    },
+  };
+}
+
+export function parseAbortToolCallInput(input: unknown): AbortToolCallToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  const taskId = typeof record.taskId === "string" ? record.taskId.trim() : undefined;
+  const runId = typeof record.runId === "string" ? record.runId.trim() : undefined;
+  const callId = typeof record.callId === "string" ? record.callId.trim() : undefined;
+  return {
+    ...(taskId ? { taskId } : {}),
+    ...(runId ? { runId } : {}),
+    ...(callId ? { callId } : {}),
+  };
 }
 
 /** Omitted or empty means true (the create_task default), unlike optionalBoolean which defaults false. */

@@ -271,3 +271,11 @@ test("tray preview stays behind a bounded inspect/open IPC and trusts tray.html"
   assert.match(preloadSource, /openTaskFromTray: \(taskId\?: string \| null\) => ipcRenderer\.invoke\(DESKTOP_IPC\.openTaskFromTray, taskId \?\? null\)/);
   assert.match(preloadSource, /onTrayTaskOpened/);
 });
+
+test("tool call abort stays behind validated IPC and calls runService.abortToolCall", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.abortToolCall/);
+  assert.match(ipcSource, /const parsed = assertAbortToolCallInput\(input\);/);
+  assert.match(ipcSource, /return runService\.abortToolCall\(parsed\);/);
+  assert.match(ipcSource, /function assertAbortToolCallInput/);
+  assert.match(preloadSource, /abortToolCall: \(input: AbortToolCallInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.abortToolCall, input\)/);
+});

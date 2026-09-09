@@ -1773,3 +1773,24 @@ test("opening a task from the tray preview selects it in the main window", () =>
   assert.match(traySource, /onOpenTask={openTask}/);
   assert.doesNotMatch(traySource, /window\.close\(\)/);
 });
+
+test("running tool cards are expandable with empty detail and provide Force end button", () => {
+  // ToolEvent expandable on running, renders Force end button
+  assert.match(conversationSource, /const isRunning = props\.status === "running";/);
+  assert.match(conversationSource, /const hasDetails = sections\.length > 0 \|\| detail\.length > 0 \|\| isRunning;/);
+  assert.match(conversationSource, /isRunning && props\.onAbort \?/);
+  assert.match(conversationSource, /className="button-quiet is-danger"/);
+  assert.match(conversationSource, />\s*Force end\s*</);
+
+  // App, DeskConversation, SideChatDrawer, SquadMemberCard wire onAbort
+  assert.match(appSource, /const abortToolCall = useCallback/);
+  assert.match(appSource, /api\.abortToolCall\(input\)/);
+  assert.match(appSource, /onAbortToolCall=\{abortToolCall\}/);
+  assert.match(deskConversationSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+  assert.match(sideChatDrawerSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+  assert.match(squadMemberCardSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+
+  // Fixture thread/tool-running-force-end exists
+  assert.match(fixturesSource, /id:\s*"tool-running-force-end"/);
+  assert.match(fixturesSource, /ToolRunningForceEndFixture/);
+});

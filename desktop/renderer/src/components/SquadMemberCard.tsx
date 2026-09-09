@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { ChevronDown, CircleCheck, CircleX, LoaderCircle, ShieldAlert } from "lucide-react";
-import type { AgentRun, LiveAgentSession, TaskRunEvent } from "../../../shared/ipc.js";
+import type { AgentRun, LiveAgentSession, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
 import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
 import type { TaskTimelineItem } from "../task-timeline.js";
 import { stripContinuityCandidates } from "../task-timeline.js";
@@ -20,6 +20,7 @@ interface SquadMemberCardProps {
   onPermission(event: Extract<TaskRunEvent, { kind: "permission" }>, reply: "once" | "reject"): void;
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
   onStop(): void;
+  onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
 }
 
 export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
@@ -73,7 +74,23 @@ function renderMemberTimeline(props: SquadMemberCardProps): ReactElement[] {
       text = "";
     }
     if (event.kind === "tool") {
-      rendered.push(<ToolEvent key={item.id} tool={event.tool} title={event.title} detail={event.detail ?? null} status={event.status} />);
+      rendered.push(
+        <ToolEvent
+          key={item.id}
+          tool={event.tool}
+          title={event.title}
+          detail={event.detail ?? null}
+          status={event.status}
+          onAbort={props.onAbortToolCall ? () => {
+            props.onAbortToolCall?.({
+              taskId: event.taskId || props.run.taskId,
+              runId: event.runId ?? props.run.id,
+              callId: event.callId ?? undefined,
+              sessionId: event.sessionId ?? undefined,
+            });
+          } : undefined}
+        />,
+      );
     }
     if (event.kind === "permission" && !props.repliedPermissionIds.has(event.request.requestId)) {
       rendered.push(
