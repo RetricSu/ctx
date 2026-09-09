@@ -18,6 +18,7 @@ import {
   Search,
   ShieldCheck,
   SquareTerminal,
+  Trash2,
   TriangleAlert,
   Users,
   Wrench,
@@ -398,19 +399,61 @@ export function TaskStartNotice(props: {
   busy?: boolean;
   disabled?: boolean;
   onStartTask?(): void;
+  onDeleteTask?: (() => void) | undefined;
 }): ReactElement {
+  const [confirming, setConfirming] = useState(false);
   return (
     <div className="task-start-notice" role="status" aria-label="Not started yet">
       <span className="status-dot is-idle" aria-hidden="true" />
       <span className="task-start-notice-label">Not started yet</span>
-      <button
-        className="button-primary"
-        type="button"
-        onClick={props.onStartTask}
-        disabled={props.disabled}
-      >
-        {props.busy ? "Starting…" : `Start ${props.runtimeName}`}
-      </button>
+      <div className="task-start-notice-actions">
+        {confirming ? (
+          <span className="task-start-delete-confirm">
+            <button
+              className="button-quiet is-danger"
+              type="button"
+              disabled={props.disabled}
+              onClick={() => {
+                setConfirming(false);
+                props.onDeleteTask?.();
+              }}
+            >
+              Confirm delete
+            </button>
+            <button
+              className="button-quiet"
+              type="button"
+              disabled={props.disabled}
+              onClick={() => setConfirming(false)}
+            >
+              Cancel
+            </button>
+          </span>
+        ) : (
+          <>
+            <button
+              className="button-primary"
+              type="button"
+              onClick={props.onStartTask}
+              disabled={props.disabled}
+            >
+              {props.busy ? "Starting…" : `Start ${props.runtimeName}`}
+            </button>
+            {props.onDeleteTask ? (
+              <button
+                className="button-quiet is-danger"
+                type="button"
+                onClick={() => setConfirming(true)}
+                disabled={props.disabled}
+                title="Delete this todo task"
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                <span>Delete task</span>
+              </button>
+            ) : null}
+          </>
+        )}
+      </div>
     </div>
   );
 }

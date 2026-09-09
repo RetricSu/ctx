@@ -558,6 +558,70 @@ export class ProjectService {
     return task;
   }
 
+  async deleteTask(taskId: string): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (task.status !== "ready_to_run") {
+      throw new Error(`Only queued todo tasks (ready_to_run) can be deleted; found ${task.status}.`);
+    }
+    if (task.agentSnapshot !== null) {
+      throw new Error("Task has already started and cannot be deleted.");
+    }
+
+    if (task.placement === "isolated") {
+      const repo = state.repos[task.repoId];
+      if (repo) {
+        await git(repo.repoRoot, ["worktree", "remove", "--force", task.worktreePath]).catch(() => "");
+        await git(repo.repoRoot, ["worktree", "prune"]).catch(() => "");
+        if (task.branchName) {
+          await git(repo.repoRoot, ["branch", "-D", task.branchName]).catch(() => "");
+        }
+      }
+      const taskWorktreeDir = path.join(this.stateRoot, "worktrees", task.id);
+      await rm(taskWorktreeDir, { recursive: true, force: true }).catch(() => "");
+    }
+
+    const reviewDir = path.join(this.stateRoot, "reviews", task.id);
+    await rm(reviewDir, { recursive: true, force: true }).catch(() => "");
+    const reviewArchive = path.join(this.stateRoot, "reviews", "archive", `${task.id}.json`);
+    await rm(reviewArchive, { force: true }).catch(() => "");
+
+    if (task.handedOffFromTaskId && state.tasks[task.handedOffFromTaskId]) {
+      state.tasks[task.handedOffFromTaskId] = {
+        ...state.tasks[task.handedOffFromTaskId]!,
+        handedOffToTaskId: null,
+      };
+    }
+    if (task.handedOffToTaskId && state.tasks[task.handedOffToTaskId]) {
+      state.tasks[task.handedOffToTaskId] = {
+        ...state.tasks[task.handedOffToTaskId]!,
+        handedOffFromTaskId: null,
+      };
+    }
+
+    for (const [candidateId, candidate] of Object.entries(state.candidates)) {
+      if (candidate.taskId === taskId) delete state.candidates[candidateId];
+    }
+    delete state.briefings[taskId];
+    delete state.deliveryReviews[taskId];
+    delete state.deliveryReceipts[taskId];
+
+    for (const [runId, run] of Object.entries(state.agentRuns)) {
+      if (run.taskId === taskId) delete state.agentRuns[runId];
+    }
+    for (const [handoffId, handoff] of Object.entries(state.handoffs)) {
+      if (handoff.taskId === taskId) delete state.handoffs[handoffId];
+    }
+    for (const [assignmentId, assignment] of Object.entries(state.squadAssignments)) {
+      if (assignment.taskId === taskId) delete state.squadAssignments[assignmentId];
+    }
+
+    delete state.tasks[taskId];
+    await this.saveState(state);
+    return task;
+  }
+
   /**
    * Replays the source task's exact worktree change set (tracked diff plus
    * untracked files) into a freshly created target worktree, so a handoff task

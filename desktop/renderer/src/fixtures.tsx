@@ -2691,7 +2691,7 @@ const catalog: FixtureSection[] = [
             <div className="user-message-group">
               <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
             </div>
-            <TaskStartNotice runtimeName="Claude" onStartTask={noop} />
+            <TaskStartNotice runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} />
           </section>
         ),
       },

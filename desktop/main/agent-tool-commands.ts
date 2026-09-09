@@ -104,6 +104,9 @@ export const UPDATE_TASK_OWNER_DESCRIPTION = "Update the owner of a queued ctx t
 export const START_TASK_NAME = "start_task";
 export const START_TASK_DESCRIPTION = "Start a queued ctx task in this project from the board. Use it for tasks created with autostart false, or any ready_to_run task that never started. taskId comes from list_tasks or inspect_floor. Does not change this task.";
 
+export const DELETE_TASK_NAME = "delete_task";
+export const DELETE_TASK_DESCRIPTION = "Delete an unstarted queued (ready_to_run) Todo task from this project and clean up its worktree. taskId is required. Does not change this task.";
+
 export const ABORT_TOOL_CALL_NAME = "abort_tool_call";
 export const ABORT_TOOL_CALL_DESCRIPTION = "Force-end a stuck running tool call. taskId defaults to the current task or can name another task in the same project. Optionally specify callId or runId. It does not stop the task.";
 
@@ -1045,6 +1048,51 @@ export function startTaskTool(
 }
 
 export function parseStartTaskInput(input: unknown): StartTaskToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string") throw new Error("taskId required");
+  const taskId = record.taskId.trim();
+  if (!taskId) throw new Error("taskId required");
+  return { taskId };
+}
+
+export interface DeleteTaskToolInput {
+  taskId: string;
+}
+
+export function deleteTaskTool(
+  execute: (input: DeleteTaskToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: DELETE_TASK_NAME,
+    description: DELETE_TASK_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks. Must be in this project and queued (ready_to_run)." },
+      },
+      required: ["taskId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseDeleteTaskInput,
+    execute: (input, context) => execute(input as DeleteTaskToolInput, context),
+    pi: {
+      label: "Delete task",
+      promptSnippet: "Delete an unstarted queued Todo task from this project",
+      promptGuidelines: [
+        "Use delete_task to remove an unstarted queued task (ready_to_run Todo) in this project. taskId is required. Only ready_to_run tasks that have not started can be deleted. It removes the task, cleans up its worktree, and does not change the current task.",
+      ],
+    },
+  };
+}
+
+export function parseDeleteTaskInput(input: unknown): DeleteTaskToolInput {
   const record = input && typeof input === "object" && !Array.isArray(input)
     ? input as Record<string, unknown>
     : {};

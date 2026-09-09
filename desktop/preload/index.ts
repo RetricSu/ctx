@@ -168,6 +168,7 @@ const api: DesktopApi = Object.freeze({
   releaseManagerDesk: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.releaseManagerDesk, repoId),
   stopTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopTask, taskId),
   abortToolCall: (input: AbortToolCallInput) => ipcRenderer.invoke(DESKTOP_IPC.abortToolCall, input),
+  deleteTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.deleteTask, taskId),
   abandonTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.abandonTask, taskId),
   respondTaskPermission: (input: TaskPermissionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskPermission, input),
   respondTaskQuestion: (input: TaskQuestionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskQuestion, input),

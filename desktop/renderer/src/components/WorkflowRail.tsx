@@ -22,6 +22,7 @@ import {
   RotateCcw,
   ShieldAlert,
   SquareTerminal,
+  Trash2,
   TriangleAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -73,6 +74,7 @@ interface AgentControlPanelProps {
   onSelectLinkedTask(taskId: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
+  onDelete?: (() => void) | undefined;
   onAbandon(): void;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
@@ -343,7 +345,17 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             {...(props.onSendSideChatToMain ? { onSendToMain: props.onSendSideChatToMain } : {})}
           />
         ) : null}
-        {showLeaveTask ? (
+        {props.task.status === "ready_to_run" && props.onDelete ? (
+          <section className="agent-control-section delete-task-control">
+            <header>
+              <span className="agent-control-section-title">
+                <strong>Delete this task</strong>
+                <small>Delete this unstarted todo. The worktree will be removed.</small>
+              </span>
+            </header>
+            <DeleteTaskControl busy={props.busy} onDelete={props.onDelete} />
+          </section>
+        ) : showLeaveTask ? (
           <section className="agent-control-section abandon-control">
             <header>
               <span className="agent-control-section-title">
@@ -1127,6 +1139,33 @@ function failedRunGuidance(issue: string | null, canAcceptDelivery = false): str
   return canAcceptDelivery
     ? "This run failed. You can still accept delivery if the work is done, or send a follow-up, retry, or abandon."
     : "This run failed. Send a follow-up, retry, or abandon the task.";
+}
+
+function DeleteTaskControl(props: { busy: boolean; onDelete(): void }): ReactElement {
+  const [confirming, setConfirming] = useState(false);
+  if (!confirming) {
+    return (
+      <button
+        className="button-quiet is-danger run-abandon-button"
+        type="button"
+        title="Delete this unstarted todo task"
+        disabled={props.busy}
+        onClick={() => setConfirming(true)}
+      >
+        <Trash2 size={14} />
+        Delete task
+      </button>
+    );
+  }
+  return (
+    <div className="abandon-confirm">
+      <p>Delete this unstarted todo task. The worktree will be removed.</p>
+      <div>
+        <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={props.onDelete}>Confirm delete</button>
+        <button className="button-quiet" type="button" disabled={props.busy} onClick={() => setConfirming(false)}>Keep task</button>
+      </div>
+    </div>
+  );
 }
 
 function AbandonTaskControl(props: { busy: boolean; onAbandon(): void }): ReactElement {

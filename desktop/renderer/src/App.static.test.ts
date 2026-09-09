@@ -289,7 +289,7 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "status"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "permission"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "delivery-review"\)/);
-  assert.match(appSource, /if \(isLeaderEvent && !isDeskTaskId\(event\.taskId\) && \["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
+  assert.match(appSource, /if \(isLeaderEvent && !isDeskTaskId\(event\.taskId\) && \["status", "task-renamed", "task-deleted", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive/);
   assert.match(appSource, /hasLiveSideSession\(liveSessions, selectedTask\.id\)/);
   assert.match(appSource, /Finish or send the side chat before continuing with the main Agent/);
@@ -445,6 +445,8 @@ test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(workflowRailSource, /Send a follow-up, retry, or abandon the task/);
   assert.match(appSource, /latestRun\.status/);
   assert.match(appSource, /api\.abandonTask/);
+  assert.match(appSource, /api\.deleteTask/);
+  assert.match(workflowRailSource, /DeleteTaskControl/);
   assert.match(appSource, /Switch the model if the channel is down, then send to retry/);
   assert.match(appSource, /Send a follow-up to retry — or abandon this task from Agent actions/);
   assert.match(appSource, /task.status === "accepted" \|\| task.status === "abandoned"\) && event.status !== "accepted"/);
