@@ -5,8 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { initializeProject } from "../../src/core.js";
-import type { DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskRecord, TaskRunEvent } from "../shared/ipc.js";
+import { initializeProject, sha256Text } from "../../src/core.js";
+import type { CandidateDraft, ContextClaimDraft, DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskPermissionRequest, TaskRecord, TaskRunEvent } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
@@ -29,6 +29,7 @@ class FakeOpenCodeRun {
   permissionResult = true;
   throwOnPromptSessionIds: string[] = [];
   promptHook: ((sessionId: string, prompt: string) => void | Promise<void>) | null = null;
+  startHook: ((options: StartOptions) => void | Promise<void>) | null = null;
 
   setPromptRefusal(sessionIds: string[]): void {
     this.throwOnPromptSessionIds = sessionIds;
@@ -43,6 +44,7 @@ class FakeOpenCodeRun {
 
   async start(options: StartOptions): Promise<void> {
     this.starts.push(options);
+    await this.startHook?.(options);
   }
 
   async createSession(): Promise<string> {
@@ -3005,6 +3007,443 @@ test("restart recovery stops interrupted squad assignments", async () => {
   assert.equal(assignment?.status, "stopped");
   const memberRun = (await recovered.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
   assert.equal(memberRun?.status, "needs_attention");
+});
+
+test("TaskRunService manages Context tools with human approval, permission intercept, and fail-closed stop", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Context task",
+    checkCommand: "pnpm test",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const result = await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  // 1. list_context (auto-approved):
+  const contextList = await toolSession.invoke("list_context", {});
+  assert.match(contextList, /No Context claims found in this worktree/);
+
+  // 2. save_claim with rejection:
+  const rejectedSave = assert.rejects(
+    toolSession.invoke("save_claim", {
+      id: "test.claim",
+      claim: "A test claim",
+      type: "architecture_fact",
+      policy: "advisory",
+      anchors: "README.md",
+    }),
+    /save_claim requires human approval/,
+  );
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "save_claim"));
+  const savePermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "save_claim");
+  assert.ok(savePermEvent);
+  assert.equal(savePermEvent.request.resources[0], "test.claim");
+
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: savePermEvent.request.sessionId,
+    requestId: savePermEvent.request.requestId,
+    reply: "reject",
+  });
+  await rejectedSave;
+  await waitForStatus(projectService, task.id, "running");
+
+  // 3. save_claim with Allow once:
+  const allowedSave = toolSession.invoke("save_claim", {
+    id: "test.claim",
+    claim: "A test claim",
+    type: "architecture_fact",
+    policy: "advisory",
+    anchors: "README.md",
+  });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "save_claim" && e.request.requestId !== savePermEvent.request.requestId));
+  const savePermEvent2 = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "save_claim" && e.request.requestId !== savePermEvent.request.requestId);
+  assert.ok(savePermEvent2);
+  const respResult = await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: savePermEvent2.request.sessionId,
+    requestId: savePermEvent2.request.requestId,
+    reply: "once",
+  });
+  assert.equal(respResult, true);
+  const saveResult = await allowedSave;
+  assert.match(saveResult, /Saved claim test\.claim/);
+  await waitForStatus(projectService, task.id, "running");
+
+  // 4. list_context shows the saved claim:
+  const updatedContext = await toolSession.invoke("list_context", {});
+  assert.match(updatedContext, /test\.claim/);
+
+  // 5. verify_claim with Allow once:
+  const verifyCall = toolSession.invoke("verify_claim", { claimId: "test.claim" });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "verify_claim"));
+  const verifyPermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "verify_claim");
+  assert.ok(verifyPermEvent);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: verifyPermEvent.request.sessionId,
+    requestId: verifyPermEvent.request.requestId,
+    reply: "once",
+  });
+  const verifyResult = await verifyCall;
+  assert.match(verifyResult, /Verified claim test\.claim/);
+
+  // 6. import candidates, list_candidates, and protect_candidate:
+  const readmeContent = readFileSync(path.join(task.worktreePath, "README.md"), "utf8");
+  const importRes = await projectService.importCandidateDrafts(task.id, [{
+    claim: "Candidate claim",
+    risk: "high",
+    type: "decision",
+    policy: "blocking",
+    evidence: {
+      path: "README.md",
+      lineStart: 1,
+      lineEnd: 1,
+      quote: "# run",
+      fileSha256: sha256Text(readmeContent),
+    },
+  }]);
+  const candidate = importRes.candidates[0]!;
+  assert.ok(candidate);
+
+  const candList = await toolSession.invoke("list_candidates", {});
+  assert.match(candList, /Candidate claim/);
+
+  const protectCall = toolSession.invoke("protect_candidate", { candidateId: candidate.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "protect_candidate"));
+  const protectPermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "protect_candidate");
+  assert.ok(protectPermEvent);
+  assert.equal(protectPermEvent.request.resources[0], candidate.id);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: protectPermEvent.request.sessionId,
+    requestId: protectPermEvent.request.requestId,
+    reply: "once",
+  });
+  const protectResult = await protectCall;
+  assert.match(protectResult, /Protected candidate/);
+  const protectedCandidate = (await projectService.listCandidates(task.id)).find((c) => c.id === candidate.id);
+  assert.equal(protectedCandidate?.decision, "protected");
+
+  // 7. use_candidate_for_task and ignore_candidate:
+  const importMore = await projectService.importCandidateDrafts(task.id, [
+    {
+      claim: "Candidate task only",
+      risk: "medium",
+      type: "constraint",
+      policy: "advisory",
+      evidence: {
+        path: "README.md",
+        lineStart: 1,
+        lineEnd: 1,
+        quote: "# run",
+        fileSha256: sha256Text(readmeContent),
+      },
+    },
+    {
+      claim: "Candidate ignored",
+      risk: "low",
+      type: "architecture_fact",
+      policy: "advisory",
+      evidence: {
+        path: "README.md",
+        lineStart: 1,
+        lineEnd: 1,
+        quote: "# run",
+        fileSha256: sha256Text(readmeContent),
+      },
+    },
+  ]);
+  const taskOnlyCand = importMore.candidates[0]!;
+  const ignoredCand = importMore.candidates[1]!;
+  assert.ok(taskOnlyCand);
+  assert.ok(ignoredCand);
+
+  const useCall = toolSession.invoke("use_candidate_for_task", { candidateId: taskOnlyCand.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "use_candidate_for_task"));
+  const usePermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "use_candidate_for_task");
+  assert.ok(usePermEvent);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: usePermEvent.request.sessionId,
+    requestId: usePermEvent.request.requestId,
+    reply: "once",
+  });
+  const useResult = await useCall;
+  assert.match(useResult, /task-only context/);
+
+  const ignoreCall = toolSession.invoke("ignore_candidate", { candidateId: ignoredCand.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "ignore_candidate"));
+  const ignorePermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "ignore_candidate");
+  assert.ok(ignorePermEvent);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: ignorePermEvent.request.sessionId,
+    requestId: ignorePermEvent.request.requestId,
+    reply: "once",
+  });
+  const ignoreResult = await ignoreCall;
+  assert.match(ignoreResult, /Ignored candidate/);
+
+  // 8. delete_claim with fail closed on stop:
+  const deleteCall = assert.rejects(
+    toolSession.invoke("delete_claim", { claimId: "test.claim" }),
+    /delete_claim requires human approval/,
+  );
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "delete_claim"));
+  await runService.stopTask(task.id);
+  await deleteCall;
+  const lastReplyEvent = [...runEvents].reverse().find((e) => e.kind === "permission-replied");
+  assert.ok(lastReplyEvent);
+  assert.equal((lastReplyEvent as { reply?: string }).reply, "reject");
+});
+
+test("verify_claim during delivery_review records a resolution via verifyImpactedClaim", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Delivery review verify task",
+    checkCommand: "",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+  const result = await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+  try {
+    const claim: ContextClaimDraft = {
+      id: "delivery.blocking-claim",
+      claim: "Must hold across changes",
+      type: "decision",
+      lifecycle: "active",
+      policy: "blocking",
+      why: "Important",
+      owner: "Owner",
+      anchors: [{ path: "README.md", watch: "lines", lineStart: 1, lineEnd: 1, note: null }],
+      edges: [],
+      tags: [],
+    };
+    await projectService.saveTaskClaim(task.id, claim);
+    await projectService.verifyTaskClaim(task.id, claim.id);
+
+    writeFileSync(path.join(task.worktreePath, "README.md"), "# modified\n");
+    const reviewBefore = await projectService.runDeliveryReview(task.id);
+    assert.equal(reviewBefore.impacts.some((i) => i.claimId === claim.id), true);
+    assert.equal(reviewBefore.resolutions.length, 0);
+    assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+
+    const verifyCall = toolSession.invoke("verify_claim", { claimId: claim.id });
+    await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "verify_claim"));
+    const verifyPerm = [...runEvents].reverse().find(
+      (e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } =>
+        e.kind === "permission" && e.request.action === "verify_claim",
+    );
+    assert.ok(verifyPerm);
+
+    const approved = await runService.respondPermission({
+      taskId: task.id,
+      runId: result.runId!,
+      sessionId: verifyPerm.request.sessionId,
+      requestId: verifyPerm.request.requestId,
+      reply: "once",
+    });
+    assert.equal(approved, true);
+    const verifyResult = await verifyCall;
+    assert.match(verifyResult, /Verified claim delivery\.blocking-claim/);
+    assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+
+    const reviewAfter = await projectService.getLatestDeliveryReview(task.id);
+    assert.ok(reviewAfter);
+    assert.equal(reviewAfter.resolutions.length, 1);
+    assert.equal(reviewAfter.resolutions[0]?.claimId, claim.id);
+    assert.equal(reviewAfter.impacts.length, 0);
+  } finally {
+    await runService.stopTask(task.id).catch(() => undefined);
+  }
+});
+
+test("protect_candidate, use_candidate_for_task, and ignore_candidate reject candidate ids not on this task", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task1 = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Task 1",
+    checkCommand: "",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+  const task2 = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Task 2",
+    checkCommand: "",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+
+  const readmeContent = readFileSync(path.join(task2.worktreePath, "README.md"), "utf8");
+  const importOther = await projectService.importCandidateDrafts(task2.id, [{
+    claim: "Other task candidate",
+    risk: "high",
+    type: "decision",
+    policy: "blocking",
+    evidence: {
+      path: "README.md",
+      lineStart: 1,
+      lineEnd: 1,
+      quote: "# run",
+      fileSha256: sha256Text(readmeContent),
+    },
+  }]);
+  const candidateOther = importOther.candidates[0]!;
+  assert.ok(candidateOther);
+
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const result = await runService.runTask(task1.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  async function expectToolRejected(
+    toolName: "protect_candidate" | "use_candidate_for_task" | "ignore_candidate",
+    candidateId: string,
+  ) {
+    const seen = new Set(
+      runEvents
+        .filter((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } =>
+          e.kind === "permission" && e.request.action === toolName)
+        .map((e) => e.request.requestId),
+    );
+    const rejectedCall = assert.rejects(
+      toolSession!.invoke(toolName, { candidateId }),
+      new RegExp(`Candidate ${candidateId} does not belong to task ${task1.id}`),
+    );
+    await waitForCondition(() =>
+      runEvents.some((e) =>
+        e.kind === "permission" && e.request.action === toolName && !seen.has(e.request.requestId)),
+    );
+    const permEvent = [...runEvents].reverse().find(
+      (e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } =>
+        e.kind === "permission" && e.request.action === toolName && !seen.has(e.request.requestId),
+    );
+    assert.ok(permEvent);
+    await runService.respondPermission({
+      taskId: task1.id,
+      runId: result.runId!,
+      sessionId: permEvent.request.sessionId,
+      requestId: permEvent.request.requestId,
+      reply: "once",
+    });
+    await rejectedCall;
+  }
+
+  await expectToolRejected("protect_candidate", candidateOther.id);
+  await expectToolRejected("use_candidate_for_task", candidateOther.id);
+  await expectToolRejected("ignore_candidate", candidateOther.id);
+
+  await expectToolRejected("protect_candidate", "candidate_kickoff_fake");
+  await expectToolRejected("use_candidate_for_task", "candidate_kickoff_fake");
+  await expectToolRejected("ignore_candidate", "candidate_kickoff_fake");
+  await runService.stopTask(task1.id).catch(() => undefined);
+});
+
+test("approveToolCall fail-closes without sessionId and does not fall back to runId", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Session ID test",
+    checkCommand: "",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+
+  const fake = new FakeOpenCodeRun();
+  let invokeErrorWithoutSession: Error | null = null;
+  fake.startHook = async (options) => {
+    try {
+      await options.toolSession?.invoke("verify_claim", { claimId: "some.claim" });
+    } catch (err) {
+      invokeErrorWithoutSession = err as Error;
+    }
+  };
+
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const result = await runService.runTask(task.id);
+  assert.ok(invokeErrorWithoutSession);
+  assert.match((invokeErrorWithoutSession as Error).message, /verify_claim requires human approval/);
+  assert.equal(runEvents.some((e) => e.kind === "permission"), false);
+
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+  const claim: ContextClaimDraft = {
+    id: "session.claim",
+    claim: "Claim for session test",
+    type: "architecture_fact",
+    lifecycle: "active",
+    policy: "advisory",
+    why: null,
+    owner: null,
+    anchors: [{ path: "README.md", watch: "file", lineStart: null, lineEnd: null, note: null }],
+    edges: [],
+    tags: [],
+  };
+  await projectService.saveTaskClaim(task.id, claim);
+
+  const verifyCall = toolSession.invoke("verify_claim", { claimId: claim.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "verify_claim"));
+  const permEvent = [...runEvents].reverse().find(
+    (e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } =>
+      e.kind === "permission" && e.request.action === "verify_claim",
+  );
+  assert.ok(permEvent);
+  assert.equal(permEvent.request.sessionId, "session-run");
+  assert.notEqual(permEvent.request.sessionId, result.runId);
+
+  const replied = await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: permEvent.request.sessionId,
+    requestId: permEvent.request.requestId,
+    reply: "once",
+  });
+  assert.equal(replied, true);
+  const verifyResult = await verifyCall;
+  assert.match(verifyResult, /Verified claim session\.claim/);
+  await runService.stopTask(task.id).catch(() => undefined);
 });
 
 function makeRepo(): string {

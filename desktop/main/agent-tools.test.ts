@@ -4,7 +4,92 @@ import path from "node:path";
 import test from "node:test";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
-import { applyAgentUpdate, ASSIGN_SQUAD_MEMBER_GOAL_MAX, createAgentTool, CREATE_AGENT_NAME, createSquadTool, CREATE_SQUAD_NAME, createTaskTool, CREATE_TASK_NAME, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, INSPECT_FLOOR_NAME, inspectTaskTool, INSPECT_TASK_NAME, inspectUsageTool, INSPECT_USAGE_NAME, listAgentsTool, LIST_AGENTS_NAME, listSquadsTool, LIST_SQUADS_NAME, listTasksTool, LIST_TASKS_NAME, LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX, parseAssignSquadMemberInput, parseCreateAgentInput, parseCreateSquadInput, parseCreateTaskInput, parseInspectTaskInput, parseInspectUsageInput, parseListAgentsInput, parseListTasksInput, parseReadCheckLogInput, parseRenameTaskInput, parseShowImageInput, parseShowTextInput, parseStartTaskInput, parseUpdateAgentInput, parseUpdateTaskOwnerInput, readCheckLogTool, READ_CHECK_LOG_NAME, renameTaskTool, RENAME_TASK_NAME, showImageTool, SHOW_IMAGE_NAME, showTextTool, SHOW_TEXT_NAME, startTaskTool, START_TASK_NAME, taskTitleNeedsRename, updateAgentTool, UPDATE_AGENT_NAME, updateTaskOwnerTool, UPDATE_TASK_OWNER_NAME } from "./agent-tool-commands.js";
+import {
+  applyAgentUpdate,
+  ASSIGN_SQUAD_MEMBER_GOAL_MAX,
+  createAgentTool,
+  CREATE_AGENT_NAME,
+  createSquadTool,
+  CREATE_SQUAD_NAME,
+  createTaskTool,
+  CREATE_TASK_NAME,
+  deleteClaimTool,
+  DELETE_CLAIM_NAME,
+  formatAgentList,
+  formatCandidateList,
+  formatContextList,
+  formatInspectFloor,
+  formatInspectTask,
+  formatSquadList,
+  formatTaskList,
+  formatUsageSnapshot,
+  ignoreCandidateTool,
+  IGNORE_CANDIDATE_NAME,
+  inspectFloorTool,
+  INSPECT_FLOOR_NAME,
+  inspectTaskTool,
+  INSPECT_TASK_NAME,
+  inspectUsageTool,
+  INSPECT_USAGE_NAME,
+  listAgentsTool,
+  LIST_AGENTS_NAME,
+  listCandidatesTool,
+  LIST_CANDIDATES_NAME,
+  listContextTool,
+  LIST_CONTEXT_NAME,
+  listSquadsTool,
+  LIST_SQUADS_NAME,
+  listTasksTool,
+  LIST_TASKS_NAME,
+  LIST_TOOL_LIMIT_DEFAULT,
+  LIST_TOOL_LIMIT_MAX,
+  parseAssignSquadMemberInput,
+  parseCreateAgentInput,
+  parseCreateSquadInput,
+  parseCreateTaskInput,
+  parseDeleteClaimInput,
+  parseIgnoreCandidateInput,
+  parseInspectTaskInput,
+  parseInspectUsageInput,
+  parseListAgentsInput,
+  parseListCandidatesInput,
+  parseListContextInput,
+  parseListTasksInput,
+  parseProtectCandidateInput,
+  parseReadCheckLogInput,
+  parseRenameTaskInput,
+  parseSaveClaimInput,
+  parseShowImageInput,
+  parseShowTextInput,
+  parseStartTaskInput,
+  parseUpdateAgentInput,
+  parseUpdateTaskOwnerInput,
+  parseUseCandidateForTaskInput,
+  parseVerifyClaimInput,
+  protectCandidateTool,
+  PROTECT_CANDIDATE_NAME,
+  readCheckLogTool,
+  READ_CHECK_LOG_NAME,
+  renameTaskTool,
+  RENAME_TASK_NAME,
+  saveClaimTool,
+  SAVE_CLAIM_NAME,
+  showImageTool,
+  SHOW_IMAGE_NAME,
+  showTextTool,
+  SHOW_TEXT_NAME,
+  startTaskTool,
+  START_TASK_NAME,
+  taskTitleNeedsRename,
+  updateAgentTool,
+  UPDATE_AGENT_NAME,
+  updateTaskOwnerTool,
+  UPDATE_TASK_OWNER_NAME,
+  useCandidateForTaskTool,
+  USE_CANDIDATE_FOR_TASK_NAME,
+  verifyClaimTool,
+  VERIFY_CLAIM_NAME,
+} from "./agent-tool-commands.js";
 import type { UsageProviderSnapshot, UsageSnapshot } from "../shared/ipc.js";
 
 const context: ToolContext = {
@@ -1264,4 +1349,204 @@ test("Pi create_task schema keeps runtime fields optional", async () => {
 test("generated runtime plugin templates do not embed static import declarations", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop/main/agent-tool-adapters.ts"), "utf8");
   assert.doesNotMatch(source, /return `[ \t\n]*import\s/);
+});
+
+test("runtimeGate allow stays off ctx_tools_ask and in OpenCode allow", async () => {
+  const session = await openAgentToolSession({
+    context,
+    tools: [
+      protectCandidateTool(async (input) => input.candidateId),
+      verifyClaimTool(async (input) => input.claimId),
+      stubTool({
+        name: "unspecified_human_tool",
+        policy: { risk: "high", approval: "human" },
+      }),
+    ],
+  });
+  try {
+    assert.deepEqual(session.adapters.mcpServers.map((server) => [server.name, server.approvalMode]), [
+      ["ctx_tools", "approve"],
+      ["ctx_tools_ask", "review"],
+    ]);
+    assert.equal(session.adapters.opencodePermissions.protect_candidate, "allow");
+    assert.equal(session.adapters.opencodePermissions.verify_claim, "allow");
+    assert.equal(session.adapters.opencodePermissions.unspecified_human_tool, undefined);
+
+    const autoMcp = readFileSync(session.adapters.mcpServers[0]?.path ?? "", "utf8");
+    const askMcp = readFileSync(session.adapters.mcpServers[1]?.path ?? "", "utf8");
+
+    assert.match(autoMcp, /protect_candidate/);
+    assert.match(autoMcp, /verify_claim/);
+    assert.doesNotMatch(autoMcp, /unspecified_human_tool/);
+
+    assert.match(askMcp, /unspecified_human_tool/);
+    assert.doesNotMatch(askMcp, /protect_candidate/);
+    assert.doesNotMatch(askMcp, /verify_claim/);
+  } finally {
+    await session.close();
+  }
+});
+
+test("human-approval Context tools fail closed without Allow once, full/auto cannot bypass", async () => {
+  let approved = false;
+  const session = await openAgentToolSession({
+    context,
+    tools: [
+      protectCandidateTool(async (input) => `protected:${input.candidateId}`),
+      verifyClaimTool(async (input) => `verified:${input.claimId}`),
+    ],
+    approve: async () => approved,
+  });
+  try {
+    await assert.rejects(
+      session.invoke("protect_candidate", { candidateId: "cand_1" }),
+      /protect_candidate requires human approval/,
+    );
+    await assert.rejects(
+      session.invoke("verify_claim", { claimId: "claim_1" }),
+      /verify_claim requires human approval/,
+    );
+
+    approved = true;
+    assert.equal(
+      await session.invoke("protect_candidate", { candidateId: "cand_1" }),
+      "protected:cand_1",
+    );
+    assert.equal(
+      await session.invoke("verify_claim", { claimId: "claim_1" }),
+      "verified:claim_1",
+    );
+  } finally {
+    await session.close();
+  }
+});
+
+test("selectTools hides Context tools from side chats and squad members", () => {
+  const tools = [
+    listContextTool(async () => "context"),
+    listCandidatesTool(async () => "candidates"),
+    protectCandidateTool(async () => "protected"),
+    useCandidateForTaskTool(async () => "used"),
+    ignoreCandidateTool(async () => "ignored"),
+    verifyClaimTool(async () => "verified"),
+    saveClaimTool(async () => "saved"),
+    deleteClaimTool(async () => "deleted"),
+  ];
+  assert.equal(selectTools(tools, context).length, 8);
+  assert.deepEqual(selectTools(tools, { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools(tools, { ...context, lane: "member" }), []);
+});
+
+test("desk callers cannot see Context tools in run-service", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
+  const deskExclusionBlock = source.slice(deskExclusionStart, deskExclusionEnd);
+  assert.match(deskExclusionBlock, /listContextTool/);
+  assert.match(deskExclusionBlock, /listCandidatesTool/);
+  assert.match(deskExclusionBlock, /protectCandidateTool/);
+  assert.match(deskExclusionBlock, /useCandidateForTaskTool/);
+  assert.match(deskExclusionBlock, /ignoreCandidateTool/);
+  assert.match(deskExclusionBlock, /verifyClaimTool/);
+  assert.match(deskExclusionBlock, /saveClaimTool/);
+  assert.match(deskExclusionBlock, /deleteClaimTool/);
+});
+
+test("Context tool parsers validate required fields and normalize inputs", () => {
+  assert.deepEqual(parseListContextInput({ query: "core" }), { query: "core" });
+  assert.deepEqual(parseListContextInput({}), { query: null });
+
+  assert.deepEqual(parseListCandidatesInput({ query: "llm", decision: "pending" }), { query: "llm", decision: "pending" });
+
+  assert.deepEqual(parseProtectCandidateInput({ candidateId: "cand_1" }), { candidateId: "cand_1" });
+  assert.throws(() => parseProtectCandidateInput({}), /candidateId required/);
+
+  assert.deepEqual(parseUseCandidateForTaskInput({ candidateId: "cand_2" }), { candidateId: "cand_2" });
+  assert.throws(() => parseUseCandidateForTaskInput({}), /candidateId required/);
+
+  assert.deepEqual(parseIgnoreCandidateInput({ candidateId: "cand_3" }), { candidateId: "cand_3" });
+  assert.throws(() => parseIgnoreCandidateInput({}), /candidateId required/);
+
+  assert.deepEqual(parseVerifyClaimInput({ claimId: "claim_1" }), { claimId: "claim_1" });
+  assert.throws(() => parseVerifyClaimInput({}), /claimId required/);
+
+  assert.deepEqual(parseDeleteClaimInput({ claimId: "claim_1" }), { claimId: "claim_1" });
+  assert.throws(() => parseDeleteClaimInput({}), /claimId required/);
+
+  const saveInput = parseSaveClaimInput({
+    id: "product.deterministic-core",
+    claim: "No LLM in core",
+    type: "decision",
+    lifecycle: "active",
+    policy: "blocking",
+    why: "Determinism",
+    owner: "Core Team",
+    anchors: "src/core.ts, docs/adr/0001.md",
+    edges: "depends_on:repo.identity",
+    tags: "core, deterministic",
+  });
+  assert.equal(saveInput.id, "product.deterministic-core");
+  assert.equal(saveInput.claim, "No LLM in core");
+  assert.equal(saveInput.type, "decision");
+  assert.equal(saveInput.policy, "blocking");
+  assert.equal(saveInput.why, "Determinism");
+  assert.equal(saveInput.owner, "Core Team");
+  assert.throws(() => parseSaveClaimInput({ id: "foo" }), /claim required/);
+  assert.throws(() => parseSaveClaimInput({ claim: "bar" }), /id required/);
+});
+
+test("formatContextList and formatCandidateList render compact scannable rows", () => {
+  const contextOutput = formatContextList({
+    repoId: "repo_1",
+    repoRoot: "/repo",
+    status: "clean",
+    summary: "Graph is clean",
+    nodes: [{
+      id: "product.deterministic-core",
+      type: "decision",
+      lifecycle: "active",
+      policy: "blocking",
+      claim: "The ctx core must not call an LLM.",
+      why: "Validity",
+      owner: "Core",
+      anchors: [],
+      edges: [],
+      tags: [],
+      health: "clean",
+      causes: [],
+      filePath: ".ctx/claims/product.deterministic-core.json",
+      fileHash: "sha256:123",
+    }],
+    edges: [],
+    diagnostics: [],
+    counts: { total: 1, active: 1, impacted: 0, blockingImpacted: 0 },
+    loadedAt: "2026-08-26T00:00:00.000Z",
+  });
+  assert.match(contextOutput, /Context claims \(1 active, 0 impacted\):/);
+  assert.match(contextOutput, /product\.deterministic-core/);
+
+  const candidateOutput = formatCandidateList([{
+    id: "cand_1",
+    repoId: "repo_1",
+    taskId: "task_1",
+    claim: "The core must remain deterministic.",
+    risk: "high",
+    evidence: {
+      path: "docs/adr/0001.md",
+      lineStart: 1,
+      lineEnd: 5,
+      quote: "core must be deterministic",
+      fileSha256: "abc",
+    },
+    inventoryHash: "inv_1",
+    inventorySources: [],
+    decision: "pending",
+    origin: "imported",
+    acceptedClaimId: null,
+    createdAt: "2026-08-26T00:00:00.000Z",
+    updatedAt: "2026-08-26T00:00:00.000Z",
+  }]);
+  assert.match(candidateOutput, /Candidates \(1 shown, 1 total\):/);
+  assert.match(candidateOutput, /cand_1 \[pending\]: The core must remain deterministic/);
 });

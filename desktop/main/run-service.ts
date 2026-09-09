@@ -16,8 +16,66 @@ import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-
 import { RunEventStore } from "./run-event-store.js";
 import { WorkflowService } from "./workflow-service.js";
 import type { UsageService } from "./usage-service.js";
-import { openAgentToolSession, selectTools, type AgentToolSession, type ToolContext } from "./agent-tools.js";
-import { applyAgentUpdate, assignSquadMemberTool, createAgentTool, createSquadTool, createTaskTool, formatAgentList, formatInspectFloor, formatInspectTask, formatSquadList, formatTaskList, formatUsageSnapshot, inspectFloorTool, inspectTaskTool, inspectUsageTool, listAgentsTool, listSquadsTool, listTasksTool, readCheckLogTool, renameTaskTool, showImageTool, showTextTool, startTaskTool, updateAgentTool, updateTaskOwnerTool, type AssignSquadMemberInput, type CreateTaskToolInput, type InspectTaskToolInput, type InspectUsageToolInput, type ListFilterInput, type ReadCheckLogInput, type ShowImageInput, type ShowTextInput, type StartTaskToolInput, type UpdateAgentToolInput, type UpdateTaskOwnerToolInput } from "./agent-tool-commands.js";
+import { openAgentToolSession, selectTools, type AgentToolSession, type ToolApprovalRequest, type ToolContext } from "./agent-tools.js";
+import {
+  applyAgentUpdate,
+  assignSquadMemberTool,
+  createAgentTool,
+  createSquadTool,
+  createTaskTool,
+  deleteClaimTool,
+  formatAgentList,
+  formatCandidateList,
+  formatContextList,
+  formatInspectFloor,
+  formatInspectTask,
+  formatSquadList,
+  formatTaskList,
+  formatUsageSnapshot,
+  ignoreCandidateTool,
+  inspectFloorTool,
+  inspectTaskTool,
+  inspectUsageTool,
+  listAgentsTool,
+  listCandidatesTool,
+  listContextTool,
+  listSquadsTool,
+  listTasksTool,
+  parseAnchorList,
+  parseAnchorString,
+  parseEdgeList,
+  parseEdgeString,
+  protectCandidateTool,
+  readCheckLogTool,
+  renameTaskTool,
+  saveClaimTool,
+  showImageTool,
+  showTextTool,
+  startTaskTool,
+  updateAgentTool,
+  updateTaskOwnerTool,
+  useCandidateForTaskTool,
+  verifyClaimTool,
+  type AssignSquadMemberInput,
+  type CreateTaskToolInput,
+  type DeleteClaimInput,
+  type IgnoreCandidateInput,
+  type InspectTaskToolInput,
+  type InspectUsageToolInput,
+  type ListCandidatesInput,
+  type ListContextInput,
+  type ListFilterInput,
+  type ProtectCandidateInput,
+  type ReadCheckLogInput,
+  type SaveClaimInput,
+  type ShowImageInput,
+  type ShowTextInput,
+  type StartTaskToolInput,
+  type UpdateAgentToolInput,
+  type UpdateTaskOwnerToolInput,
+  type UseCandidateForTaskInput,
+  type VerifyClaimInput,
+} from "./agent-tool-commands.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
   canChangeTaskOwner,
@@ -43,6 +101,9 @@ import type {
   AgentRunConversationInsight,
   FloorRun,
   CreateHandoffTaskInput,
+  ContextAnchorDraft,
+  ContextClaimDraft,
+  ContextEdgeDraft,
   DeliveryReceipt,
   DeliveryReview,
   DeliveryCheckEvent,
@@ -66,10 +127,12 @@ import type {
   TaskConversationOutboxMessage,
   TaskConversationState,
   TaskFollowupInput,
+  TaskPermissionRequest,
   TaskPermissionResponseInput,
   TaskQuestionResponseInput,
   TaskAccessMode,
   TaskRecord,
+  TaskStatus,
   TaskRunEvent,
   TaskRunResult,
   UpdateTaskRuntimeSelectionInput,
@@ -103,6 +166,11 @@ interface ActiveRun {
   reconnect: ReconnectState | null;
   /** De-dupe key of the last reconnect status line emitted for this session. */
   lastReconnectKey: string | null;
+  pendingToolApprovals?: Map<string, {
+    resolve: (allowed: boolean) => void;
+    request: TaskPermissionRequest;
+    previousTaskStatus?: TaskStatus;
+  }>;
 }
 
 interface HandoffSummaryRequest {
@@ -972,6 +1040,29 @@ export class TaskRunService {
     const active = this.liveByRunId(input.runId);
     if (!active || active.taskId !== input.taskId) throw new Error("Permission response does not match the active Agent Run.");
     if (active.sessionId !== input.sessionId) throw new Error("Permission response does not match the active task session.");
+
+    const pending = active.pendingToolApprovals?.get(input.requestId);
+    if (pending && active.pendingToolApprovals) {
+      active.pendingToolApprovals.delete(input.requestId);
+      const allowed = input.reply === "once";
+      active.sessionIdle = false;
+      await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null });
+      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) {
+        const nextStatus = pending.previousTaskStatus === "delivery_review" ? "delivery_review" : "running";
+        await this.projectService.setTaskStatus(active.taskId, nextStatus);
+      }
+      pending.resolve(allowed);
+      const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId };
+      await this.recordAndEmit(active, {
+        ...identity,
+        kind: "permission-replied",
+        sessionId: input.sessionId,
+        requestId: input.requestId,
+        reply: input.reply,
+      });
+      return true;
+    }
+
     const reply = input.reply satisfies AgentRuntimePermissionReply;
     const result = await active.service.respondPermission(input.sessionId, input.requestId, reply);
     if (result) await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null });
@@ -1091,6 +1182,20 @@ export class TaskRunService {
     active.checkAbort?.abort();
     this.clearReconnect(active);
     await this.drainPendingFollowups(active);
+    if (active.pendingToolApprovals && active.pendingToolApprovals.size > 0) {
+      const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId };
+      for (const [requestId, pending] of active.pendingToolApprovals.entries()) {
+        pending.resolve(false);
+        void this.recordAndEmit(active, {
+          ...identity,
+          kind: "permission-replied",
+          sessionId: active.sessionId ?? "",
+          requestId,
+          reply: "reject",
+        }).catch(() => undefined);
+      }
+      active.pendingToolApprovals.clear();
+    }
     if (active.sessionId) await active.service.abort(active.sessionId).catch(() => false);
     await active.service.stop();
     active.unsubscribe();
@@ -2659,6 +2764,14 @@ ${message}`;
         renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
         readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
         assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
+        listContextTool((input, ctx) => this.executeListContext(ctx, input)),
+        listCandidatesTool((input, ctx) => this.executeListCandidates(ctx, input)),
+        protectCandidateTool((input, ctx) => this.executeProtectCandidate(ctx, input)),
+        useCandidateForTaskTool((input, ctx) => this.executeUseCandidateForTask(ctx, input)),
+        ignoreCandidateTool((input, ctx) => this.executeIgnoreCandidate(ctx, input)),
+        verifyClaimTool((input, ctx) => this.executeVerifyClaim(ctx, input)),
+        saveClaimTool((input, ctx) => this.executeSaveClaim(ctx, input)),
+        deleteClaimTool((input, ctx) => this.executeDeleteClaim(ctx, input)),
       ]),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       showTextTool((input, ctx) => this.executeShowText(ctx, input)),
@@ -2679,14 +2792,157 @@ ${message}`;
     active.toolSession = await openAgentToolSession({
       context,
       tools,
+      approve: (request) => this.approveToolCall(active, request),
       ...(active.target.runtimeId === "omp" ? { piRuntimeId: "omp" } : {}),
     });
   }
 
   private async closeToolSession(active: ActiveRun): Promise<void> {
+    if (active.pendingToolApprovals && active.pendingToolApprovals.size > 0) {
+      for (const [, pending] of active.pendingToolApprovals.entries()) {
+        pending.resolve(false);
+      }
+      active.pendingToolApprovals.clear();
+    }
     const session = active.toolSession;
     active.toolSession = null;
     if (session) await session.close().catch(() => undefined);
+  }
+
+  private async approveToolCall(active: ActiveRun, request: ToolApprovalRequest): Promise<boolean> {
+    if (active.stopping || !this.isCurrentActive(active) || !active.sessionId) return false;
+    if (active.lane === "main" && this.writableMemberLive(active.taskId) && isMutatingPermissionAction(request.name)) {
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "status",
+        status: "running",
+        message: "Write access is locked while a squad member is editing the worktree.",
+      });
+      return false;
+    }
+    const requestId = `perm_tool_${randomBytes(8).toString("hex")}`;
+    const resources = extractToolResources(request);
+    const permRequest: TaskPermissionRequest = {
+      requestId,
+      sessionId: active.sessionId,
+      action: request.name,
+      resources,
+      metadata: {
+        toolName: request.name,
+        arguments: request.arguments as Record<string, unknown>,
+        risk: request.risk,
+      },
+    };
+    if (!active.pendingToolApprovals) {
+      active.pendingToolApprovals = new Map();
+    }
+    const currentTask = await this.projectService.getTask(active.taskId).catch(() => null);
+    const previousTaskStatus = currentTask?.status;
+    const record = await this.eventStore.append({
+      runId: active.runId,
+      taskId: active.taskId,
+      kind: "permission",
+      payload: { request: permRequest },
+    });
+    await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
+    if (active.lane !== "side" && !isDeskTaskId(active.taskId)) {
+      await this.projectService.setTaskStatus(active.taskId, "needs_permission");
+    }
+    const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId };
+    this.emit({
+      ...identity,
+      kind: "permission",
+      request: permRequest,
+      recordId: record.id,
+      sequence: record.sequence,
+      occurredAt: record.createdAt,
+    });
+    return new Promise<boolean>((resolve) => {
+      active.pendingToolApprovals?.set(requestId, {
+        resolve,
+        request: permRequest,
+        ...(previousTaskStatus ? { previousTaskStatus } : {}),
+      });
+    });
+  }
+
+  private async executeListContext(context: ToolContext, input: ListContextInput): Promise<string> {
+    this.activeForTool(context);
+    const snapshot = await this.projectService.getTaskContext(context.taskId);
+    return formatContextList(snapshot, input.query ?? null);
+  }
+
+  private async executeListCandidates(context: ToolContext, input: ListCandidatesInput): Promise<string> {
+    this.activeForTool(context);
+    const candidates = await this.projectService.listCandidates(context.taskId);
+    return formatCandidateList(candidates, input.query ?? null, input.decision ?? null);
+  }
+
+  private async executeProtectCandidate(context: ToolContext, input: ProtectCandidateInput): Promise<string> {
+    this.activeForTool(context);
+    await this.requireTaskCandidate(context.taskId, input.candidateId);
+    const candidate = await this.projectService.protectCandidate(input.candidateId);
+    return `Protected candidate ${candidate.id} as claim ${candidate.acceptedClaimId ?? "accepted"}.`;
+  }
+
+  private async executeUseCandidateForTask(context: ToolContext, input: UseCandidateForTaskInput): Promise<string> {
+    this.activeForTool(context);
+    await this.requireTaskCandidate(context.taskId, input.candidateId);
+    const candidate = await this.projectService.useCandidateForTask(input.candidateId);
+    return `Marked candidate ${candidate.id} as task-only context.`;
+  }
+
+  private async executeIgnoreCandidate(context: ToolContext, input: IgnoreCandidateInput): Promise<string> {
+    this.activeForTool(context);
+    await this.requireTaskCandidate(context.taskId, input.candidateId);
+    const candidate = await this.projectService.ignoreCandidate(input.candidateId);
+    return `Ignored candidate ${candidate.id}.`;
+  }
+
+  private async requireTaskCandidate(taskId: string, candidateId: string): Promise<void> {
+    const candidates = await this.projectService.listCandidates(taskId);
+    if (!candidates.some((candidate) => candidate.id === candidateId)) {
+      throw new Error(`Candidate ${candidateId} does not belong to task ${taskId}.`);
+    }
+  }
+
+  private async executeVerifyClaim(context: ToolContext, input: VerifyClaimInput): Promise<string> {
+    this.activeForTool(context);
+    const verified = await this.projectService.verifyTaskClaim(context.taskId, input.claimId);
+    return `Verified claim ${input.claimId} (${verified.join(", ")}).`;
+  }
+
+  private async executeSaveClaim(context: ToolContext, input: SaveClaimInput): Promise<string> {
+    this.activeForTool(context);
+    const anchors: ContextAnchorDraft[] = typeof input.anchors === "string"
+      ? parseAnchorString(input.anchors)
+      : (Array.isArray(input.anchors) ? parseAnchorList(input.anchors) : []);
+    const edges: ContextEdgeDraft[] = typeof input.edges === "string"
+      ? parseEdgeString(input.edges)
+      : (Array.isArray(input.edges) ? parseEdgeList(input.edges) : []);
+    const tags: string[] = typeof input.tags === "string"
+      ? input.tags.split(/[\n,]/).map((t) => t.trim()).filter(Boolean)
+      : (Array.isArray(input.tags) ? input.tags : []);
+    const draft: ContextClaimDraft = {
+      id: input.id,
+      type: input.type ?? "architecture_fact",
+      lifecycle: input.lifecycle ?? "active",
+      policy: input.policy ?? "advisory",
+      claim: input.claim,
+      why: input.why ?? null,
+      owner: input.owner ?? null,
+      anchors,
+      edges,
+      tags,
+    };
+    await this.projectService.saveTaskClaim(context.taskId, draft, input.previousId ?? null);
+    return `Saved claim ${draft.id}.`;
+  }
+
+  private async executeDeleteClaim(context: ToolContext, input: DeleteClaimInput): Promise<string> {
+    this.activeForTool(context);
+    await this.projectService.deleteTaskClaim(context.taskId, input.claimId);
+    return `Deleted claim ${input.claimId}.`;
   }
 
   private async executeRenameTask(context: ToolContext, title: string): Promise<string> {
@@ -3227,6 +3483,15 @@ const LEADER_WRITE_LOCK_NOTICE = "A squad member currently has exclusive write a
 function isMutatingPermissionAction(action: string): boolean {
   const normalized = action.trim().toLowerCase();
   return ! ["read", "grep", "glob", "list", "webfetch", "websearch", "search"].includes(normalized);
+}
+
+function extractToolResources(request: ToolApprovalRequest): string[] {
+  const args = request.arguments && typeof request.arguments === "object"
+    ? request.arguments as Record<string, unknown>
+    : {};
+  const id = args.claimId ?? args.candidateId ?? args.id;
+  if (typeof id === "string" && id) return [id];
+  return [request.name];
 }
 const RUNTIME_SWITCH_INSTRUCTIONS = "Continue this task after switching Agent runtimes.";
 
