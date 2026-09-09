@@ -680,6 +680,8 @@ function DeliveryPanel(props: {
   onSendSideChatToMain?: (runId: string) => void;
   accepting?: boolean;
   skipping?: boolean;
+  deleteConfirming?: boolean;
+  onDelete?: () => void;
 }): ReactElement {
   return (
     <AgentControlPanel
@@ -709,6 +711,8 @@ function DeliveryPanel(props: {
       onSelectLinkedTask={noop}
       onRetry={noop}
       onStop={noop}
+      onDelete={props.onDelete ?? noop}
+      deleteConfirming={props.deleteConfirming}
       onAbandon={noop}
       onVerifyImpact={noop}
       onFinish={noop}
@@ -2643,6 +2647,18 @@ const catalog: FixtureSection[] = [
         note: "rows under run history",
         render: () => <SideChatHistoryFixture />,
       },
+      {
+        id: "todo-delete-task",
+        title: "Delete todo task",
+        note: "unstarted task shows Delete this task in Agent actions",
+        render: () => <DeliveryPanel status="ready_to_run" runs={[]} />,
+      },
+      {
+        id: "todo-delete-confirm",
+        title: "Delete todo confirm",
+        note: "two-step confirmation before deleting the task and worktree",
+        render: () => <DeliveryPanel status="ready_to_run" runs={[]} deleteConfirming />,
+      },
     ],
   },
   {
@@ -2692,6 +2708,20 @@ const catalog: FixtureSection[] = [
               <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
             </div>
             <TaskStartNotice runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} />
+          </section>
+        ),
+      },
+      {
+        id: "idle-start-confirm",
+        title: "Idle task delete confirm",
+        note: "two-step inline confirmation for deleting an unstarted task",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Idle task delete confirm">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} confirming />
           </section>
         ),
       },

@@ -398,10 +398,12 @@ export function TaskStartNotice(props: {
   runtimeName: string;
   busy?: boolean;
   disabled?: boolean;
+  confirming?: boolean | undefined;
   onStartTask?(): void;
   onDeleteTask?: (() => void) | undefined;
 }): ReactElement {
-  const [confirming, setConfirming] = useState(false);
+  const [internalConfirming, setInternalConfirming] = useState(false);
+  const confirming = props.confirming ?? internalConfirming;
   return (
     <div className="task-start-notice" role="status" aria-label="Not started yet">
       <span className="status-dot is-idle" aria-hidden="true" />
@@ -414,7 +416,7 @@ export function TaskStartNotice(props: {
               type="button"
               disabled={props.disabled}
               onClick={() => {
-                setConfirming(false);
+                setInternalConfirming(false);
                 props.onDeleteTask?.();
               }}
             >
@@ -424,7 +426,7 @@ export function TaskStartNotice(props: {
               className="button-quiet"
               type="button"
               disabled={props.disabled}
-              onClick={() => setConfirming(false)}
+              onClick={() => setInternalConfirming(false)}
             >
               Cancel
             </button>
@@ -443,7 +445,7 @@ export function TaskStartNotice(props: {
               <button
                 className="button-quiet is-danger"
                 type="button"
-                onClick={() => setConfirming(true)}
+                onClick={() => setInternalConfirming(true)}
                 disabled={props.disabled}
                 title="Delete this todo task"
               >

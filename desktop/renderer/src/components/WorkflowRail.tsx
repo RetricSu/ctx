@@ -38,7 +38,7 @@ import type {
   RuntimeTarget,
   TaskRecord,
 } from "../../../shared/ipc.js";
-import { hasLiveRun, hasLiveSideSession, isAgentRunInProgress, SIDE_CHAT_DEFAULT_OPENING } from "../../../shared/ipc.js";
+import { canDeleteTask, hasLiveRun, hasLiveSideSession, isAgentRunInProgress, SIDE_CHAT_DEFAULT_OPENING } from "../../../shared/ipc.js";
 import { deliveryCheckFailed, deliveryCheckFeedback, isAcceptanceCheckIssue } from "../delivery-check.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js";
@@ -75,6 +75,7 @@ interface AgentControlPanelProps {
   onRetry(runId: string): void;
   onStop(runId: string): void;
   onDelete?: (() => void) | undefined;
+  deleteConfirming?: boolean | undefined;
   onAbandon(): void;
   onVerifyImpact(claimId: string): void;
   onFinish(): void;
@@ -111,6 +112,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const memberLive = props.liveSessions.some((session) => session.taskId === props.task.id && session.lane === "member");
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
   const showLeaveTask = canAbandonTask(props.task.status);
+  const showDeleteTask = canDeleteTask(props.task) && Boolean(props.onDelete);
 
   useEffect(() => {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(defaultSideAgent?.id ?? "");
@@ -345,7 +347,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             {...(props.onSendSideChatToMain ? { onSendToMain: props.onSendSideChatToMain } : {})}
           />
         ) : null}
-        {props.task.status === "ready_to_run" && props.onDelete ? (
+        {showDeleteTask ? (
           <section className="agent-control-section delete-task-control">
             <header>
               <span className="agent-control-section-title">
@@ -353,7 +355,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                 <small>Delete this unstarted todo. The worktree will be removed.</small>
               </span>
             </header>
-            <DeleteTaskControl busy={props.busy} onDelete={props.onDelete} />
+            <DeleteTaskControl busy={props.busy} confirming={props.deleteConfirming} onDelete={props.onDelete!} />
           </section>
         ) : showLeaveTask ? (
           <section className="agent-control-section abandon-control">
@@ -1141,8 +1143,13 @@ function failedRunGuidance(issue: string | null, canAcceptDelivery = false): str
     : "This run failed. Send a follow-up, retry, or abandon the task.";
 }
 
-function DeleteTaskControl(props: { busy: boolean; onDelete(): void }): ReactElement {
-  const [confirming, setConfirming] = useState(false);
+export function DeleteTaskControl(props: {
+  busy: boolean;
+  confirming?: boolean | undefined;
+  onDelete(): void;
+}): ReactElement {
+  const [internalConfirming, setInternalConfirming] = useState(false);
+  const confirming = props.confirming ?? internalConfirming;
   if (!confirming) {
     return (
       <button
@@ -1150,7 +1157,7 @@ function DeleteTaskControl(props: { busy: boolean; onDelete(): void }): ReactEle
         type="button"
         title="Delete this unstarted todo task"
         disabled={props.busy}
-        onClick={() => setConfirming(true)}
+        onClick={() => setInternalConfirming(true)}
       >
         <Trash2 size={14} />
         Delete task
@@ -1162,7 +1169,7 @@ function DeleteTaskControl(props: { busy: boolean; onDelete(): void }): ReactEle
       <p>Delete this unstarted todo task. The worktree will be removed.</p>
       <div>
         <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={props.onDelete}>Confirm delete</button>
-        <button className="button-quiet" type="button" disabled={props.busy} onClick={() => setConfirming(false)}>Keep task</button>
+        <button className="button-quiet" type="button" disabled={props.busy} onClick={() => setInternalConfirming(false)}>Keep task</button>
       </div>
     </div>
   );

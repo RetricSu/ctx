@@ -89,6 +89,7 @@ import {
   canChangeTaskAccessMode,
   canChangeTaskOwner,
   canChangeTaskRuntime,
+  canDeleteTask,
   hasLiveMainSession,
   isDeskTaskId,
   MANAGER_AGENT_ID,
@@ -3547,7 +3548,7 @@ ${message}`;
     const task = await this.projectService.getTask(input.taskId);
     if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
     if (task.id === active.taskId) throw new Error("A task cannot delete itself.");
-    if (task.status !== "ready_to_run" || task.agentSnapshot !== null) {
+    if (!canDeleteTask(task)) {
       throw new Error(`Only unstarted ready_to_run tasks can be deleted; task is ${task.status}.`);
     }
     await this.deleteTask(task.id);

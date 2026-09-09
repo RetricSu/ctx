@@ -68,6 +68,7 @@ import {
   canChangeTaskAccessMode,
   canChangeTaskOwner,
   canChangeTaskRuntime,
+  canDeleteTask,
   deskTaskId,
   hasLiveMainSession,
   hasLiveRun,
@@ -2231,6 +2232,7 @@ export function App(): ReactElement {
     beginTaskAction(id, "delete-task");
     setNotice(null);
     try {
+      await api.deleteTask(id);
       if (selectedTaskId === id) {
         setSelectedTaskId(null);
       }
@@ -2238,7 +2240,6 @@ export function App(): ReactElement {
       if (draftKey) {
         composerDraftsRef.current.delete(draftKey);
       }
-      await api.deleteTask(id);
       await refreshWorkspace();
       setFloorNowMs(Date.now());
     } catch (error) {
@@ -3134,7 +3135,7 @@ export function App(): ReactElement {
               onQuestion={respondQuestion}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
-              onDeleteTask={() => void deleteTask()}
+              onDeleteTask={canDeleteTask(selectedTask) ? () => void deleteTask() : undefined}
               sideChatForwards={sideChatForwards}
               onOpenSideChatRun={openSideChat}
               onAbortToolCall={abortToolCall}
@@ -4338,6 +4339,7 @@ function TaskTitleMenu(props: {
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(props.title);
   const [renaming, setRenaming] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   useDismissibleDetails(menuRef);
 
   useEffect(() => {
@@ -4347,6 +4349,7 @@ function TaskTitleMenu(props: {
   const closeMenu = () => {
     menuRef.current?.removeAttribute("open");
     setRenaming(false);
+    setConfirmingDelete(false);
     setDraft(props.title);
   };
 
@@ -4354,6 +4357,7 @@ function TaskTitleMenu(props: {
     if (props.locked) return;
     setDraft(props.title);
     setRenaming(true);
+    setConfirmingDelete(false);
     requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -4386,6 +4390,7 @@ function TaskTitleMenu(props: {
         onToggle={(event) => {
           if (event.currentTarget.open) setDraft(props.title);
           setRenaming(false);
+          setConfirmingDelete(false);
         }}
       >
         <summary className="icon-button compact" aria-label={`Task actions for ${props.title}`} title="Task actions">
@@ -4417,6 +4422,23 @@ function TaskTitleMenu(props: {
                 <button className="button-primary" type="submit" disabled={props.locked || !draft.trim() || draft.trim() === props.title}>Save</button>
               </div>
             </form>
+          ) : confirmingDelete ? (
+            <div className="task-title-menu-confirm">
+              <p>Delete this unstarted todo task. The worktree will be removed.</p>
+              <div className="task-title-menu-actions">
+                <button className="button-quiet" type="button" onClick={() => setConfirmingDelete(false)}>Cancel</button>
+                <button
+                  className="button-quiet is-danger"
+                  type="button"
+                  onClick={() => {
+                    closeMenu();
+                    props.onDelete?.();
+                  }}
+                >
+                  Confirm delete
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="task-title-menu-list" role="menu" aria-label={`Task actions for ${props.title}`}>
               <button
@@ -4446,10 +4468,7 @@ function TaskTitleMenu(props: {
                     className="task-title-menu-item is-destructive"
                     type="button"
                     role="menuitem"
-                    onClick={() => {
-                      closeMenu();
-                      props.onDelete?.();
-                    }}
+                    onClick={() => setConfirmingDelete(true)}
                   >
                     <Trash2 size={14} aria-hidden="true" />
                     <span>Delete task</span>

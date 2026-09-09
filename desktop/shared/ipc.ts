@@ -556,6 +556,11 @@ export function canChangeTaskRuntime(status: TaskStatus): boolean {
   return canChangeTaskAccessMode(status);
 }
 
+/** Human or agent can delete unstarted queued tasks on the board. */
+export function canDeleteTask(task: { status: TaskStatus; agentSnapshot?: unknown | null }): boolean {
+  return task.status === "ready_to_run" && (task.agentSnapshot === null || task.agentSnapshot === undefined);
+}
+
 export type AgentStatus = "active" | "archived";
 export type AgentWorkspaceMode = "read_only" | "read_write";
 export type AgentContinuityKind = "collaboration_preference" | "working_pattern" | "role_lesson";
