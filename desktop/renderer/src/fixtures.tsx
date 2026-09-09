@@ -404,6 +404,7 @@ function FloorDeskPanel(props: {
         onStop={noop}
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
+        runtimeDisabled={deskRunning}
         modelCatalog={null}
         runtimeModelState="ready"
         onRuntimeTargetChange={noop}

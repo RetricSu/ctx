@@ -1350,9 +1350,9 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.doesNotMatch(appSource, /agentDisabled=\{floorOpen/);
   assert.match(appSource, /Talk to the project Manager/);
   assert.match(appSource, /Ask the Manager for a change or send a follow-up/);
-  // A live desk session (running or idle) locks the runtime picker until it is gone.
+  // An in-flight desk turn locks the runtime picker; an idle desk allows switching runtimes.
   assert.match(appSource, /const deskLive = Boolean\(deskId && hasLiveMainSession\(liveSessions, deskId\)\)/);
-  assert.match(appSource, /deskLive: floorOpen && deskLive/);
+  assert.match(appSource, /deskLive: floorOpen && deskWorking/);
   assert.match(deskComposerSource, /RuntimeTargetPicker/);
   assert.match(deskComposerSource, /runtimeDisabled/);
   // A live desk session is only stoppable while running, and the strip only

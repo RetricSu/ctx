@@ -644,8 +644,8 @@ export function App(): ReactElement {
     ? `${runtimeDisplayName(deskConversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
     : null;
   // A live desk session — running or idle — still owns the conversation: the
-  // runtime cannot be switched and the desk content is kept until it is gone
-  // (stop, crash, release, or restart).
+  // desk content is kept until it is gone (stop, crash, release, or restart).
+  // Mid-turn work locks the runtime picker; an idle desk allows switching models.
   const deskLive = Boolean(deskId && hasLiveMainSession(liveSessions, deskId));
   const deskLiveRun = useMemo(() => {
     if (!deskId) return null;
@@ -2828,8 +2828,8 @@ export function App(): ReactElement {
   // disabled booleans computed inline at each call site.
   const composerAvailability = resolveComposerAvailability({
     taskStatus: composerTask?.status ?? null,
-    selectedTaskBusy,
-    deskLive: floorOpen && deskLive,
+    selectedTaskBusy: floorOpen ? false : selectedTaskBusy,
+    deskLive: floorOpen && deskWorking,
     modelState: modelCatalogState,
     memoryLocked: memoryStage !== "idle",
     composerLocked: composerDisabled,

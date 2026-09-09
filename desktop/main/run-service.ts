@@ -950,19 +950,29 @@ export class TaskRunService {
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
     const live = this.liveMain(deskId);
+    const targetRunId = input.runId ?? (live ? live.runId : null);
     // A follow-up targets the selected conversation. When a different run is
-    // selected, the live one is released first — only one live desk at a time.
-    if (input.runId) {
-      if (live && live.runId !== input.runId) await this.releaseDeskLive(live);
-      if (live && live.runId === input.runId) {
+    // selected, or when switching Agent runtimes, the live one is released
+    // first — only one live desk at a time.
+    if (targetRunId) {
+      const switchedTarget = Boolean(
+        input.runtimeTarget && live && live.runId === targetRunId
+        && runtimeTargetKey(input.runtimeTarget) !== runtimeTargetKey(live.target),
+      );
+      if (switchedTarget && !live.sessionIdle) {
+        throw new Error("Wait for the Manager to finish this turn before switching runtimes.");
+      }
+      if (live && (live.runId !== targetRunId || switchedTarget)) {
+        await this.releaseDeskLive(live);
+      }
+      if (live && live.runId === targetRunId && !switchedTarget) {
         return this.sendDeskFollowup(live, message, attachments);
       }
-      const run = await this.workflowService.getAgentRun(input.runId);
+      const run = await this.workflowService.getAgentRun(targetRunId);
       if (run.taskId !== deskId) throw new Error("The selected Manager conversation does not belong to this project.");
       if (this.liveMain(deskId)) throw new Error("This desk already has a live conversation.");
       return this.resumeDeskRun(run, message, attachments, input.runtimeTarget ?? null);
     }
-    if (live) return this.sendDeskFollowup(live, message, attachments);
     const inventory = await this.runtimeFactory.inspectAll();
     const prepared = await this.agentService.prepareDeskRun({
       repoId,
