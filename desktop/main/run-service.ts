@@ -52,6 +52,7 @@ import {
   showImageTool,
   showTextTool,
   startTaskTool,
+  steerSquadMemberTool,
   updateAgentTool,
   updateTaskOwnerTool,
   useCandidateForTaskTool,
@@ -71,6 +72,7 @@ import {
   type ShowImageInput,
   type ShowTextInput,
   type StartTaskToolInput,
+  type SteerSquadMemberInput,
   type UpdateAgentToolInput,
   type UpdateTaskOwnerToolInput,
   type UseCandidateForTaskInput,
@@ -773,7 +775,8 @@ export class TaskRunService {
     const message = input.message.trim();
     const attachments = input.attachments ?? [];
     if (input.interrupt) {
-      const active = this.requireActive(input.taskId);
+      const active = this.liveMain(input.taskId) ?? this.live(input.taskId, "side");
+      if (!active) throw new Error("No active Agent session for this task.");
       if (!input.messageId) throw new Error("An interrupting follow-up must identify a queued message.");
       if (message || attachments.length) throw new Error("An interrupting follow-up cannot replace the queued message content.");
       const sent = await this.interruptPendingFollowup(active, input.messageId);
@@ -783,7 +786,7 @@ export class TaskRunService {
     if (input.discard) {
       if (!input.messageId) throw new Error("A discarded follow-up must identify a queued message.");
       if (message || attachments.length) throw new Error("A discarded follow-up cannot replace the queued message content.");
-      const active = this.activeRun(input.taskId);
+      const active = this.liveMain(input.taskId) ?? this.live(input.taskId, "side");
       if (active && await this.discardPendingFollowup(active, input.messageId)) {
         await this.removeOutboxFollowup(input.taskId, input.messageId);
         return;
@@ -868,7 +871,7 @@ export class TaskRunService {
       );
       await this.projectService.setTaskPendingInitialAttachments(input.taskId, []);
       await this.persistTaskConversation(run, result.sessionId);
-      const freshActive = this.activeRun(run.taskId);
+      const freshActive = this.liveMain(run.taskId);
       if (continuity.mode === "fresh" && (task.conversationOutbox?.length ?? 0) > 0) {
         await this.projectService.setTaskConversationOutbox(run.taskId, []);
       }
@@ -889,7 +892,8 @@ export class TaskRunService {
       }
       return;
     }
-    const active = this.requireActive(input.taskId);
+    const active = this.liveMain(input.taskId) ?? this.live(input.taskId, "side");
+    if (!active) throw new Error("No active Agent session for this task.");
     if (!active.sessionId) throw new Error("Agent session is not ready.");
     active.pendingFollowups.push(followup);
     await this.recordAndEmit(active, {
@@ -1567,6 +1571,7 @@ export class TaskRunService {
     const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId, lane: active.lane };
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       if (active.reconnect) {
         active.reconnect.streamed = true;
         // Output started, so the channel is back and any queued retry is redundant.
@@ -1583,6 +1588,7 @@ export class TaskRunService {
     }
     if (event.kind === "tool") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       if (active.reconnect) {
         active.reconnect.streamed = true;
         if (active.reconnect.timer) {
@@ -1604,6 +1610,7 @@ export class TaskRunService {
     }
     if (event.kind === "permission") {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       const record = await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "permission", payload: { request: event.request } });
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
       if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_permission");
@@ -1634,6 +1641,7 @@ export class TaskRunService {
     }
     if (event.kind === "question") {
       if (!this.isActiveSessionEvent(active, event.request.sessionId)) return;
+      if (active.lane === "member") active.sendingFollowup = false;
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_input" });
       const preview = taskQuestionText(event.request);
@@ -1663,6 +1671,7 @@ export class TaskRunService {
       // review or complete the task while the replacement is being sent.
       if (active.sendingFollowup) {
         active.sessionIdle = true;
+        active.sendingFollowup = false;
         return;
       }
       // A pending handoff summary request owns this idle: capture everything the
@@ -1881,7 +1890,6 @@ export class TaskRunService {
 
   private async dispatchNextFollowup(active: ActiveRun): Promise<boolean> {
     if (!this.isCurrentActive(active) || !active.sessionId || !active.sessionIdle || active.sendingFollowup) return false;
-    if (active.lane === "main" && this.writableMemberLive(active.taskId)) return false;
     const followup = active.pendingFollowups.shift();
     if (!followup) return false;
     active.sendingFollowup = true;
@@ -1927,7 +1935,6 @@ export class TaskRunService {
 
   private async interruptPendingFollowup(active: ActiveRun, messageId: string): Promise<boolean> {
     if (!this.isCurrentActive(active) || !active.sessionId || active.sendingFollowup) return false;
-    if (active.lane === "main" && this.writableMemberLive(active.taskId)) return false;
     const steer = active.service.steer;
     if (!steer) return false;
     const index = active.pendingFollowups.findIndex((followup) => followup.id === messageId);
@@ -2764,6 +2771,7 @@ ${message}`;
         renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
         readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
         assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
+        steerSquadMemberTool((input, ctx) => this.executeSteerSquadMember(ctx, input)),
         listContextTool((input, ctx) => this.executeListContext(ctx, input)),
         listCandidatesTool((input, ctx) => this.executeListCandidates(ctx, input)),
         protectCandidateTool((input, ctx) => this.executeProtectCandidate(ctx, input)),
@@ -3210,6 +3218,56 @@ ${message}`;
     return `Queued ${member.name} (${member.workspaceMode}). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
   }
 
+  private async executeSteerSquadMember(context: ToolContext, input: SteerSquadMemberInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (active.lane !== "main") throw new Error("Only the live squad leader can steer a member.");
+    const task = await this.projectService.getTask(context.taskId);
+    const squad = task.squadSnapshot;
+    if (!squad) throw new Error("This task is not owned by a squad.");
+    if (active.agentId !== squad.leaderAgentId) {
+      throw new Error("Only the squad leader can steer a member.");
+    }
+    if (input.agentId === squad.leaderAgentId || input.agentId === active.agentId) {
+      throw new Error("Steer a squad member, not the leader.");
+    }
+    const member = squad.members.find((item) => item.agentId === input.agentId);
+    if (!member) throw new Error("That Agent is not in this squad snapshot.");
+    const target = this.liveMembers(task.id).find((item) => item.agentId === input.agentId);
+    if (!target || !target.sessionId) {
+      throw new Error(`Squad member ${member.name} (${input.agentId}) is not currently running on this task.`);
+    }
+    const steer = target.service.steer;
+    if (!steer) {
+      throw new Error(`The runtime for squad member ${member.name} does not support steering interruptions.`);
+    }
+    if (target.sendingFollowup) {
+      throw new Error(`Squad member ${member.name} is already receiving guidance.`);
+    }
+    const messageId = `followup_${randomBytes(6).toString("hex")}`;
+    target.sendingFollowup = true;
+    target.sessionIdle = false;
+    try {
+      const sent = await steer.call(target.service, target.sessionId, input.message, undefined, target.target.model ?? undefined);
+      if (!sent) {
+        throw new Error(`The runtime for squad member ${member.name} did not accept the steering interruption.`);
+      }
+      target.sessionIdle = false;
+      await this.recordAndEmit(target, {
+        taskId: target.taskId,
+        kind: "followup",
+        messageId,
+        message: input.message,
+        attachments: [],
+        status: "sent",
+        source: "followup",
+      });
+    } catch (error) {
+      target.sendingFollowup = false;
+      throw error;
+    }
+    return `Sent steering interruption to ${member.name} (${member.agentId}). The member continues running with this guidance.`;
+  }
+
   private async hasQueuedWritableAssignment(leader: ActiveRun, taskId: string): Promise<boolean> {
     if (leader.pendingSquadAssignmentIds.length === 0) return false;
     const assignments = await this.workflowService.listTaskAssignments(taskId);
@@ -3329,7 +3387,7 @@ ${message}`;
     if (leader?.sessionId) {
       const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments: [] as ImageAttachmentInput[], source: "squad-assignment" as const };
       leader.pendingFollowups.push(followup);
-      if (!leader.sessionIdle || this.writableMemberLive(taskId)) {
+      if (!leader.sessionIdle) {
         await this.recordAndEmit(leader, {
           taskId,
           kind: "followup",
