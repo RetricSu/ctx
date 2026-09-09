@@ -1,3 +1,4 @@
+import { mergeToolDetail } from "../../shared/tool-detail.js";
 import type { AgentRun, ImageAttachmentMetadata, RunEventRecord, TaskPermissionRequest, TaskQuestionRequest, TaskRecord, TaskRunEvent, TaskStatus } from "../../shared/ipc.js";
 
 export interface MessageTiming {
@@ -415,12 +416,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function mergeToolDetail(previous?: string | null, next?: string | null): string | null | undefined {
-  if (!previous) return next;
-  if (!next || previous === next || previous.includes(next)) return previous;
-  if (next.includes(previous)) return next;
-  return `${previous}\n\n${next}`.slice(-20_000);
-}
 
 function findToolEvent(current: TaskTimelineItem[], event: Extract<TaskRunEvent, { kind: "tool" }>): number {
   if (event.callId) {
