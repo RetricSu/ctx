@@ -206,7 +206,7 @@ export function registerDesktopIpc(
           trayEvents.clear();
           trayCachedTask = taskId;
         }
-        return runService.listTaskAgentRuns(taskId);
+        return runService.listPersistedTaskAgentRuns(taskId);
       },
       listRunEvents: (runId) => {
         let events = trayEvents.get(runId);
