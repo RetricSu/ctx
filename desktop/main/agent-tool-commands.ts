@@ -87,6 +87,9 @@ export const CREATE_SQUAD_DESCRIPTION = "Create a personal Agent squad. Same fie
 export const ASSIGN_SQUAD_MEMBER_NAME = "assign_squad_member";
 export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this.";
 
+export const STEER_SQUAD_MEMBER_NAME = "steer_squad_member";
+export const STEER_SQUAD_MEMBER_DESCRIPTION = "Interrupt a currently running squad member on this task with a steering message. Use it when the member is stuck, off course, or needs immediate course correction. Leaves the assignment running. Only the squad leader may call this.";
+
 export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
 
 export const CREATE_TASK_NAME = "create_task";
@@ -131,6 +134,11 @@ export interface AssignSquadMemberInput {
   successCriteria: string[];
   /** Present when parse truncated `goal`; not persisted. */
   goalTruncatedFrom?: number;
+}
+
+export interface SteerSquadMemberInput {
+  agentId: string;
+  message: string;
 }
 
 export interface CreateTaskToolInput {
@@ -719,6 +727,51 @@ export function parseAssignSquadMemberInput(input: unknown): AssignSquadMemberIn
     goal: goal.slice(0, ASSIGN_SQUAD_MEMBER_GOAL_MAX),
     successCriteria,
     goalTruncatedFrom: goal.length,
+  };
+}
+
+export function steerSquadMemberTool(
+  execute: (input: SteerSquadMemberInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: STEER_SQUAD_MEMBER_NAME,
+    description: STEER_SQUAD_MEMBER_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", description: "Member Agent id from the squad snapshot who is currently running." },
+        message: { type: "string", description: "Interruption or steering guidance to send into the member's live turn." },
+      },
+      required: ["agentId", "message"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseSteerSquadMemberInput,
+    execute: (input, context) => execute(input as SteerSquadMemberInput, context),
+    pi: {
+      label: "Steer squad member",
+      promptSnippet: "Steer a live squad member on this task",
+      promptGuidelines: [
+        "Use steer_squad_member only as squad leader to interrupt a currently running member. Leaves the assignment running.",
+        "The target member must be currently live on this task.",
+      ],
+    },
+  };
+}
+
+export function parseSteerSquadMemberInput(input: unknown): SteerSquadMemberInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { agentId?: unknown; message?: unknown }
+    : {};
+  if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
+  if (typeof record.message !== "string" || !record.message.trim()) throw new Error("message required");
+  return {
+    agentId: record.agentId.trim(),
+    message: record.message.trim(),
   };
 }
 
