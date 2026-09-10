@@ -263,6 +263,17 @@ test("custom Agent avatars render through one shared mark with glyph fallback", 
   assert.match(appStyles, /\.side-chat-thread \.tool-event-stack \{[^}]*margin-left: 52px;/);
 });
 
+test("history avatars expose the model recorded on their Agent Run", () => {
+  assert.match(conversationSource, /modelAttributionTitle/);
+  assert.match(conversationSource, /title=\{avatarTitle\}/);
+  assert.match(appSource, /model=\{speakingModel\(props\.agentRuns, runId\)\}/);
+  assert.match(deskConversationSource, /model=\{modelForRun\(props\.runs, runId\)\}/);
+  assert.match(sideChatDrawerSource, /model=\{props\.run\.runtimeTarget\.model\?\.modelId \?\? null\}/);
+  assert.match(squadMemberCardSource, /title=\{memberAvatarTitle\}/);
+  assert.match(appSource, /squadAssignmentModel\(props\.assignments, props\.agents, props\.memberRuns, event\.message\)/);
+  assert.match(fixturesSource, /hover the assistant avatar for its model/);
+});
+
 test("Agent continuity requires an explicit retain or dismiss decision", () => {
   assert.match(agentManagerSource, /Agent continuity/);
   assert.match(agentManagerSource, /ctxDesktop[?!]\.listAgentContinuity/);
