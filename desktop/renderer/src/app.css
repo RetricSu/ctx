@@ -639,7 +639,7 @@ button.project-row {
 }
 
 .task-state.state-abandoned {
-  background: var(--danger);
+  background: var(--text-faint);
 }
 
 .empty-project {
@@ -8391,7 +8391,7 @@ button.composer-diff {
 }
 
 .floor-board-column.is-abandoned .floor-board-column-title::before {
-  background: var(--danger);
+  background: var(--text-faint);
 }
 
 .floor-board-column-hint {
@@ -8553,7 +8553,7 @@ button.composer-diff {
 }
 
 .floor-section.is-abandoned .floor-section-title::before {
-  background: var(--danger);
+  background: var(--text-faint);
 }
 
 .floor-section-hint {
@@ -8603,7 +8603,7 @@ button.composer-diff {
 }
 
 .floor-empty-chip.is-abandoned .floor-empty-dot {
-  background: var(--danger);
+  background: var(--text-faint);
 }
 
 .floor-empty-count {
