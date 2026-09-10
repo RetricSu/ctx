@@ -1688,6 +1688,42 @@ test("accept delivery runs the configured check command", async () => {
   assert.equal(fs.existsSync(path.join(ready.worktreePath, "generated.txt")), true);
 });
 
+test("concurrent acceptDelivery does not fail with diffText error when another task is accepted during check", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  const taskA = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Task A",
+    checkCommand: "node -e 'setTimeout(() => {}, 150)'",
+  });
+  const readyA = await service.confirmCtxInit(taskA.id);
+  writeFileSync(path.join(readyA.worktreePath, "a.txt"), "a\n");
+  await service.runDeliveryReview(readyA.id);
+
+  const taskB = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Task B",
+    checkCommand: "true",
+  });
+  const readyB = await service.confirmCtxInit(taskB.id);
+  writeFileSync(path.join(readyB.worktreePath, "b.txt"), "b\n");
+  await service.runDeliveryReview(readyB.id);
+
+  // Accept task A (whose check runs for 150ms) and task B concurrently.
+  const acceptA = service.acceptDelivery(readyA.id);
+  // Give task A a few ms to start its check and load its snapshot baseline:
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const acceptB = service.acceptDelivery(readyB.id);
+
+  const [receiptA, receiptB] = await Promise.all([acceptA, acceptB]);
+  assert.equal(receiptA.finalDecision, "accepted");
+  assert.equal(receiptB.finalDecision, "accepted");
+  assert.equal((await service.getTask(readyA.id)).status, "accepted");
+  assert.equal((await service.getTask(readyB.id)).status, "accepted");
+});
+
 test("delivery acceptance rejects changes made after the reviewed worktree fingerprint", async () => {
   const repo = makeRepo();
   const service = makeService();

@@ -211,6 +211,7 @@ export class DesktopStateStore {
   private async persistExternal(state: DesktopStateV4): Promise<DesktopStateV4> {
     const deliveryReviews: Record<string, DeliveryReview> = {};
     for (const [taskId, review] of Object.entries(state.deliveryReviews)) {
+      if (!review) continue;
       if (review.diffText) await this.atomicWriteText(reviewDiffPath(this.stateRoot, taskId), review.diffText);
       const stripped: DeliveryReview = review.diffText ? { ...review, diffText: "" } : review;
       const task = state.tasks[taskId];
@@ -222,6 +223,7 @@ export class DesktopStateStore {
     }
     const handoffs: Record<string, HandoffArtifact> = {};
     for (const [id, handoff] of Object.entries(state.handoffs)) {
+      if (!handoff) continue;
       if (handoff.exactDiff) await this.atomicWriteText(handoffDiffPath(this.stateRoot, id), handoff.exactDiff);
       handoffs[id] = handoff.exactDiff ? { ...handoff, exactDiff: "" } : handoff;
     }
@@ -542,6 +544,9 @@ export function assertDesktopStateV4(value: unknown): asserts value is DesktopSt
     "squadAssignments",
   ] as const) {
     if (!isRecord(value[key])) throw new Error(`Invalid desktop state ${key}.`);
+    for (const [id, record] of Object.entries(value[key] as Record<string, unknown>)) {
+      if (record === undefined) throw new Error(`Invalid desktop state ${key}: ${id} is undefined.`);
+    }
   }
   if (!isRecord(value.preferences) || typeof value.preferences.defaultAgentId !== "string" || !isRosterOwner(value.preferences.defaultOwner)) {
     throw new Error("Invalid desktop Agent preferences.");
@@ -627,7 +632,11 @@ export function assertDesktopStateV4(value: unknown): asserts value is DesktopSt
 
 function sortDesktopState(state: DesktopStateV4): DesktopStateV4 {
   const sort = <T>(records: Record<string, T>): Record<string, T> =>
-    Object.fromEntries(Object.entries(records).sort(([left], [right]) => left.localeCompare(right)));
+    Object.fromEntries(
+      Object.entries(records)
+        .filter(([, value]) => value !== undefined)
+        .sort(([left], [right]) => left.localeCompare(right)),
+    );
   return {
     schemaVersion: DESKTOP_STATE_SCHEMA_VERSION,
     repos: sort(state.repos),
@@ -910,17 +919,24 @@ function stripLegacyAgentFields(state: Record<string, unknown>): boolean {
 
 function needsExternalization(state: DesktopStateV4): boolean {
   for (const [taskId, review] of Object.entries(state.deliveryReviews)) {
+    if (!review) continue;
     if (review.diffText) return true;
     const task = state.tasks[taskId];
     if (task && COLD_TASK_STATUSES.has(task.status)) return true;
   }
-  return Object.values(state.handoffs).some((handoff) => Boolean(handoff.exactDiff));
+  return Object.values(state.handoffs).some((handoff) => Boolean(handoff?.exactDiff));
 }
 
 function mergeChangedFields(base: unknown, next: unknown, current: unknown): unknown {
   if (isDeepStrictEqual(base, next)) return structuredClone(current);
+  if (current === undefined) return structuredClone(next);
   if (isRecord(base) && isRecord(next)) {
-    const output: Record<string, unknown> = isRecord(current) ? structuredClone(current) : {};
+    const output: Record<string, unknown> = {};
+    if (isRecord(current)) {
+      for (const [key, value] of Object.entries(current)) {
+        if (value !== undefined) output[key] = structuredClone(value);
+      }
+    }
     const keys = new Set([...Object.keys(base), ...Object.keys(next)]);
     for (const key of keys) {
       if (!(key in next)) {
@@ -931,7 +947,13 @@ function mergeChangedFields(base: unknown, next: unknown, current: unknown): unk
         output[key] = structuredClone(next[key]);
         continue;
       }
-      output[key] = mergeChangedFields(base[key], next[key], isRecord(current) ? current[key] : undefined);
+      const currentVal = isRecord(current) && key in current && current[key] !== undefined ? current[key] : undefined;
+      const merged = mergeChangedFields(base[key], next[key], currentVal);
+      if (merged === undefined) {
+        delete output[key];
+      } else {
+        output[key] = merged;
+      }
     }
     return output;
   }
