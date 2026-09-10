@@ -301,11 +301,39 @@ test("TaskRunService starts a main-lane Agent, handles permissions, follow-up, a
   assert.equal(fake.prompts.at(-1)?.prompt, "Then run the focused tests.");
 
   const stopped = await runService.stopTask(task.id);
-  assert.equal(stopped.status, "needs_attention");
+  assert.equal(stopped.status, "delivery_review");
   assert.deepEqual(fake.aborts, ["session-run"]);
   assert.equal(fake.stopped, true);
   assert.equal(runEvents.some((event) => String(JSON.stringify(event)).includes("permission-one")), true);
   assert.deepEqual(events, []);
+});
+
+test("TaskRunService lets a user accept after manually stopping the Agent", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-stop-accept-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Accept stopped work", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "text", sessionId: "session-run", text: "The last response was stopped." });
+  await waitForCondition(() => runEvents.some((event) => event.kind === "text" && event.text.includes("last response")));
+
+  const stopped = await runService.stopTask(task.id);
+
+  assert.equal(stopped.status, "delivery_review");
+  assert.equal((await runService.listTaskAgentRuns(task.id)).at(-1)?.status, "stopped");
+  assert.ok(await projectService.getLatestDeliveryReview(task.id));
+  assert.equal(runEvents.some((event) => event.kind === "delivery-review"), true);
+
+  const receipt = await runService.acceptDelivery(task.id);
+
+  assert.equal(receipt.finalDecision, "accepted");
+  assert.equal((await projectService.getTask(task.id)).status, "accepted");
 });
 
 test("a named task can still be renamed on later Agent runs", async () => {

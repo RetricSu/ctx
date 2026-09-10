@@ -1214,14 +1214,21 @@ export class TaskRunService {
     const actives = this.livesForTask(taskId);
     // Idempotent: no live session means the process is already gone.
     if (actives.length === 0) return this.projectService.getTask(taskId);
+    // Stopping an Agent while its delivery review is already running is a
+    // different operation: the user stopped the acceptance check, so keep the
+    // task in needs_attention instead of immediately starting a second review.
+    const reviewWasInFlight = actives.some((active) => active.checkAbort !== null);
     for (const active of actives) {
       await this.haltActive(active, "Agent Run was stopped by the user.");
     }
     await this.workflowService.reconcileAssignments(taskId, "stopped", "Agent session was stopped by the user.");
-    const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "Agent session was stopped by the user.");
     const main = actives.find((active) => active.lane === "main") ?? actives[0]!;
-    await this.recordAndEmit(main, { taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
-    return task;
+    if (reviewWasInFlight) {
+      const task = await this.projectService.setTaskStatus(taskId, "needs_attention", "Agent session was stopped by the user.");
+      await this.recordAndEmit(main, { taskId, kind: "status", status: "needs_attention", message: task.issue ?? "Task needs attention." });
+      return task;
+    }
+    return this.reviewStoppedTask(main, "Agent session was stopped by the user.");
   }
 
   async abortToolCall(input: AbortToolCallInput): Promise<string> {
@@ -2995,6 +3002,29 @@ ${message}`;
       return await this.projectService.runDeliveryReview(active.taskId, { signal: checkAbort.signal });
     } finally {
       if (this.isCurrentActive(active)) active.checkAbort = null;
+    }
+  }
+
+  /** A manually stopped main run still leaves worktree evidence that can be delivered. */
+  private async reviewStoppedTask(active: ActiveRun, fallbackIssue: string): Promise<TaskRecord> {
+    try {
+      const review = await this.projectService.runDeliveryReview(active.taskId);
+      if (await this.taskIsTerminal(active.taskId)) return this.projectService.getTask(active.taskId);
+      await this.recordAndEmit(active, { taskId: active.taskId, kind: "delivery-review", review });
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "status",
+        status: "delivery_review",
+        message: deliveryReviewStatusMessage(review),
+      });
+      return this.projectService.getTask(active.taskId);
+    } catch (error) {
+      const message = errorMessage(error) || fallbackIssue;
+      const current = await this.projectService.getTask(active.taskId).catch(() => null);
+      if (current?.status === "accepted" || current?.status === "abandoned") return current;
+      const task = await this.projectService.setTaskStatus(active.taskId, "needs_attention", message);
+      await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "needs_attention", message: task.issue ?? message });
+      return task;
     }
   }
 
