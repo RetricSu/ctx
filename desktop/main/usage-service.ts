@@ -36,7 +36,10 @@ const GEMINI_ANTIGRAVITY_OAUTH_CLIENT_SECRET = "GOCSPX-K58FWR486LdLJ1mLB8sXC4z6q
 const GEMINI_CLI_OAUTH_CLIENT_ID = "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com";
 const GEMINI_CLI_OAUTH_CLIENT_SECRET = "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";
 const GEMINI_TOKEN_REFRESH_SKEW_SECONDS = 300;
-const CONFIGURABLE_USAGE_PROVIDERS = new Set<UsageProviderId>(["grok", "kimi", "deepseek", "opencode", "gemini"]);
+const CURSOR_USAGE_SUMMARY_ENDPOINT = "https://cursor.com/api/usage-summary";
+const CURSOR_TOKEN_MIN_REMAINING_SECONDS = 60;
+const CURSOR_SESSION_COOKIE_NAME = "WorkosCursorSessionToken";
+const CONFIGURABLE_USAGE_PROVIDERS = new Set<UsageProviderId>(["grok", "kimi", "deepseek", "opencode", "gemini", "cursor"]);
 const GROK_TOKEN_KEYS = ["key", "access_token", "accessToken", "token"];
 
 // Codex profile support matrix:
@@ -150,6 +153,7 @@ const PROVIDERS: Record<UsageProviderId, ProviderDefinition> = {
   deepseek: { id: "deepseek", label: "DeepSeek", mark: "DS", experimental: false },
   opencode: { id: "opencode", label: "OpenCode", mark: "O", experimental: false },
   gemini: { id: "gemini", label: "Gemini", mark: "Ge", experimental: false },
+  cursor: { id: "cursor", label: "Cursor", mark: "Cu", experimental: false },
 };
 
 export class UsageService {
@@ -209,6 +213,7 @@ export class UsageService {
       this.readDeepSeek(),
       this.readOpenCode(),
       this.readGemini(),
+      this.readCursor(),
     ]);
     return {
       fetchedAt: this.now().toISOString(),
@@ -427,6 +432,55 @@ export class UsageService {
         }
       }
       return this.errorSnapshot(PROVIDERS.gemini, error, "Gemini usage is unavailable.");
+    }
+  }
+
+  private async readCursor(): Promise<UsageProviderSnapshot> {
+    const cookieHeader = await this.readCursorCookieHeader();
+    if (!cookieHeader) {
+      return this.noCredentials(PROVIDERS.cursor, "Paste a Cursor cookie or JWT, or sign in with the Cursor app.");
+    }
+    try {
+      const data = await this.fetchJson(CURSOR_USAGE_SUMMARY_ENDPOINT, {
+        Cookie: cookieHeader,
+      });
+      const parsed = normalizeCursorUsage(data, this.timestamp());
+      if (parsed.windows.length === 0) {
+        return this.schemaChanged(PROVIDERS.cursor, "Cursor usage response changed.", false);
+      }
+      return parsed;
+    } catch (error) {
+      return this.errorSnapshot(PROVIDERS.cursor, error, "Cursor usage is unavailable.", false);
+    }
+  }
+
+  private async readCursorCookieHeader(): Promise<string | null> {
+    const configured = this.configuredSecrets.cursor?.trim();
+    if (configured) {
+      return cursorCookieHeaderFromSecret(configured);
+    }
+    const localToken = await this.readCursorAccessTokenFromStateDb();
+    if (!localToken) return null;
+    return cursorCookieHeaderFromJwt(localToken);
+  }
+
+  private async readCursorAccessTokenFromStateDb(): Promise<string | null> {
+    const dbPath = cursorStateDbPath(this.homeDir);
+    try {
+      const result = await execFileAsync("sqlite3", [
+        dbPath,
+        "SELECT value FROM ItemTable WHERE key = 'cursorAuth/accessToken' LIMIT 1;",
+      ], {
+        timeout: 2_000,
+        encoding: "utf8",
+        maxBuffer: 256 * 1024,
+      });
+      const token = String(result.stdout).trim();
+      if (!token) return null;
+      if (!isUsableCursorJwt(token, this.now())) return null;
+      return token;
+    } catch {
+      return null;
     }
   }
 
@@ -1462,6 +1516,205 @@ export function normalizeGeminiUsage(
     message: windows.length > 0 ? "Gemini subscription" : "Gemini usage response changed.",
     experimental: false,
   };
+}
+
+export function normalizeCursorUsage(value: unknown, fetchedAt: string): UsageProviderSnapshot {
+  const provider = PROVIDERS.cursor;
+  const root = isRecord(value) ? value : {};
+  const individual = recordByKeys(root, ["individualUsage", "individual_usage"]) ?? {};
+  const planUsage = recordByKeys(individual, ["plan"]) ?? {};
+  const onDemand = recordByKeys(individual, ["onDemand", "on_demand"]);
+  const membershipType = stringByKeys(root, ["membershipType", "membership_type"]);
+  const plan = cursorPlanLabel(membershipType);
+  const resetsAt = epochSeconds(valueAtKeys(root, ["billingCycleEnd", "billing_cycle_end"]));
+
+  const autoPercent = percentValue(numberByKeys(planUsage, ["autoPercentUsed", "auto_percent_used"]));
+  const apiPercent = percentValue(numberByKeys(planUsage, ["apiPercentUsed", "api_percent_used"]));
+  const totalPercentRaw = numberByKeys(planUsage, ["totalPercentUsed", "total_percent_used"]);
+  const used = numberByKeys(planUsage, ["used"]);
+  const limit = numberByKeys(planUsage, ["limit"]);
+
+  let totalPercent = percentValue(totalPercentRaw);
+  if (totalPercent === null && autoPercent !== null && apiPercent !== null) {
+    totalPercent = percentValue((autoPercent + apiPercent) / 2);
+  } else if (totalPercent === null && autoPercent !== null) {
+    totalPercent = autoPercent;
+  } else if (totalPercent === null && apiPercent !== null) {
+    totalPercent = apiPercent;
+  } else if (totalPercent === null && used !== null && limit !== null && limit > 0) {
+    totalPercent = percentValue((used / limit) * 100);
+  }
+
+  const windows: UsageWindow[] = [];
+  if (totalPercent !== null) {
+    windows.push({
+      id: "cursor-total",
+      label: "Total",
+      usedPercent: totalPercent,
+      resetsAt,
+      windowDurationMinutes: null,
+    });
+  }
+  if (autoPercent !== null) {
+    windows.push({
+      id: "cursor-auto",
+      label: "Auto+Composer",
+      usedPercent: autoPercent,
+      resetsAt,
+      windowDurationMinutes: null,
+    });
+  }
+  if (apiPercent !== null) {
+    windows.push({
+      id: "cursor-api",
+      label: "API",
+      usedPercent: apiPercent,
+      resetsAt,
+      windowDurationMinutes: null,
+    });
+  }
+
+  let consumption: UsageConsumption | null = null;
+  if (onDemand) {
+    const onDemandUsedCents = numberByKeys(onDemand, ["used"]);
+    if (onDemandUsedCents !== null) {
+      const onDemandLimitCents = numberByKeys(onDemand, ["limit"]);
+      consumption = {
+        periodLabel: onDemandLimitCents !== null && onDemandLimitCents > 0
+          ? "On-demand"
+          : "On-demand usage",
+        totalTokens: null,
+        estimatedCost: onDemandUsedCents / 100,
+        currency: "USD",
+        source: "account",
+      };
+    }
+  }
+
+  const ready = windows.length > 0;
+  return {
+    id: provider.id,
+    label: provider.label,
+    mark: provider.mark,
+    status: ready ? "ready" : "schema-changed",
+    plan,
+    windows,
+    consumption,
+    balance: null,
+    source: "private-api",
+    confidence: "reported",
+    fetchedAt,
+    message: ready ? "Cursor subscription" : "Cursor usage response changed.",
+    experimental: false,
+  };
+}
+
+function cursorPlanLabel(membershipType: string | null): string | null {
+  if (!membershipType) return null;
+  switch (membershipType.trim().toLowerCase()) {
+    case "pro":
+    case "pro_student":
+      return "Pro";
+    case "pro_plus":
+      return "Pro+";
+    case "ultra":
+      return "Ultra";
+    case "free":
+      return "Free";
+    case "free_trial":
+      return "Pro Trial";
+    case "team":
+      return "Team";
+    case "enterprise":
+      return "Enterprise";
+    case "hobby":
+      return "Hobby";
+    case "express":
+      return "Start";
+    default:
+      return membershipType.trim();
+  }
+}
+
+function cursorStateDbPath(homeDir: string): string {
+  if (process.platform === "darwin") {
+    return path.join(homeDir, "Library", "Application Support", "Cursor", "User", "globalStorage", "state.vscdb");
+  }
+  if (process.platform === "win32") {
+    return path.join(homeDir, "AppData", "Roaming", "Cursor", "User", "globalStorage", "state.vscdb");
+  }
+  return path.join(homeDir, ".config", "Cursor", "User", "globalStorage", "state.vscdb");
+}
+
+export function cursorCookieHeaderFromSecret(secret: string): string | null {
+  const trimmed = secret.trim();
+  if (!trimmed) return null;
+  const withoutPrefix = trimmed.replace(/^Cookie:\s*/i, "").trim();
+  if (!withoutPrefix) return null;
+  // Pasted Cookie header or session cookie name → use as Cookie header as-is.
+  if (
+    /WorkosCursorSessionToken/i.test(withoutPrefix)
+    || /(?:^|;\s*)[\w-]*session[\w-]*=/i.test(withoutPrefix)
+  ) {
+    return withoutPrefix;
+  }
+  if (looksLikeJwt(withoutPrefix)) {
+    const fromJwt = cursorCookieHeaderFromJwt(withoutPrefix);
+    if (fromJwt) return fromJwt;
+  }
+  // Bare session value userId::jwt without the cookie name.
+  if (withoutPrefix.includes("::") || withoutPrefix.includes("%3A%3A")) {
+    return CURSOR_SESSION_COOKIE_NAME + "=" + withoutPrefix;
+  }
+  return CURSOR_SESSION_COOKIE_NAME + "=" + withoutPrefix;
+}
+
+export function cursorCookieHeaderFromJwt(jwt: string): string | null {
+  const token = jwt.trim();
+  if (!looksLikeJwt(token)) return null;
+  const userId = cursorUserIdFromJwt(token);
+  if (!userId) return null;
+  return CURSOR_SESSION_COOKIE_NAME + "=" + userId + "%3A%3A" + token;
+}
+
+function looksLikeJwt(value: string): boolean {
+  const parts = value.split(".");
+  return parts.length === 3 && parts.every((part) => part.length > 0);
+}
+
+function cursorUserIdFromJwt(jwt: string): string | null {
+  const payload = decodeJwtPayload(jwt);
+  if (!payload) return null;
+  const subject = typeof payload.sub === "string" ? payload.sub.trim() : "";
+  if (!subject) return null;
+  const segments = subject.split("|").filter(Boolean);
+  const userId = segments[segments.length - 1] ?? "";
+  if (!userId || !/^[A-Za-z0-9._-]+$/.test(userId)) return null;
+  return userId;
+}
+
+function isUsableCursorJwt(jwt: string, now: Date): boolean {
+  if (!looksLikeJwt(jwt)) return false;
+  const payload = decodeJwtPayload(jwt);
+  if (!payload) return false;
+  if (!cursorUserIdFromJwt(jwt)) return false;
+  const exp = typeof payload.exp === "number" ? payload.exp : Number(payload.exp);
+  if (!Number.isFinite(exp)) return false;
+  return exp > Math.floor(now.getTime() / 1_000) + CURSOR_TOKEN_MIN_REMAINING_SECONDS;
+}
+
+function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
+  const parts = jwt.split(".");
+  if (parts.length < 2) return null;
+  try {
+    const normalized = parts[1]!.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+    const json = Buffer.from(padded, "base64").toString("utf8");
+    const value = JSON.parse(json) as unknown;
+    return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 async function readCodexAppServer(
