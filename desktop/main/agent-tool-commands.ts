@@ -62,7 +62,7 @@ export const DELETE_CLAIM_NAME = "delete_claim";
 export const DELETE_CLAIM_DESCRIPTION = "Delete a Context claim from this task's worktree. Requires human approval.";
 
 export const RENAME_TASK_NAME = "rename_task";
-export const RENAME_TASK_DESCRIPTION = "Rename this ctx task so the Projects sidebar shows a short name. After the first title, only rename if the overall conversation has shifted — consider every turn, not just the latest follow-up.";
+export const RENAME_TASK_DESCRIPTION = "Rename this ctx task with a required classification label (feat/bug/idea/docs/chore) so the Projects sidebar shows a short name. After the first title, only rename if the overall conversation has shifted — consider every turn, not just the latest follow-up.";
 
 /** True while the sidebar title is still the original first user message. */
 export function taskTitleNeedsRename(task: { title: string; initialMessage?: string }): boolean {

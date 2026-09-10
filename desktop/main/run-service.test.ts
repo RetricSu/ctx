@@ -327,6 +327,9 @@ test("a named task can still be renamed on later Agent runs", async () => {
   await runService.runTask(task.id);
   assert.match(fake.prompts[0]?.prompt ?? "", /rename_task/);
   assert.match(fake.prompts[0]?.prompt ?? "", /already a short name/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /lacks a category label/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /required label \(feat, bug, idea, docs, chore\)/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /current short title/);
   assert.match(fake.prompts[0]?.prompt ?? "", /not just this follow-up/);
   assert.equal(typeof fake.starts[0]?.toolSession?.invoke, "function");
   assert.equal(

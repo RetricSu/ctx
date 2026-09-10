@@ -90,17 +90,31 @@ test("AgentPromptBuilder keeps rename_task available and asks later turns to nam
   assert.match(unnamed.prompt, /whole conversation/);
   assert.match(unnamed.prompt, /not just the latest follow-up/);
 
-  const named = builder.build({
+  const namedUnlabeled = builder.build({
     task: { ...fakeTask(), title: "Fix sidebar", initialMessage: "Long first message" },
     briefing,
     agent,
   });
-  assert.match(named.prompt, /rename_task/);
-  assert.match(named.prompt, /already a short name/);
-  assert.match(named.prompt, /overall work has genuinely shifted/);
-  assert.match(named.prompt, /not just this follow-up/);
-  assert.doesNotMatch(named.prompt, /Do not rename it based on this turn/);
-  assert.doesNotMatch(named.prompt, /Call the rename_task tool once/);
+  assert.match(namedUnlabeled.prompt, /rename_task/);
+  assert.match(namedUnlabeled.prompt, /already a short name/);
+  assert.match(namedUnlabeled.prompt, /lacks a category label/);
+  assert.match(namedUnlabeled.prompt, /Call the rename_task tool once/);
+  assert.match(namedUnlabeled.prompt, /required label \(feat, bug, idea, docs, chore\)/);
+  assert.match(namedUnlabeled.prompt, /current short title/);
+  assert.match(namedUnlabeled.prompt, /do not paste the first message; do not invent a new title unless work shifted/);
+  assert.match(namedUnlabeled.prompt, /not just this follow-up/);
+
+  const namedLabeled = builder.build({
+    task: { ...fakeTask(), title: "Fix sidebar", initialMessage: "Long first message", label: "feat" },
+    briefing,
+    agent,
+  });
+  assert.match(namedLabeled.prompt, /rename_task/);
+  assert.match(namedLabeled.prompt, /already a short name/);
+  assert.match(namedLabeled.prompt, /overall work has genuinely shifted/);
+  assert.match(namedLabeled.prompt, /not just this follow-up/);
+  assert.doesNotMatch(namedLabeled.prompt, /Do not rename it based on this turn/);
+  assert.doesNotMatch(namedLabeled.prompt, /Call the rename_task tool once/);
 
   const legacy = builder.build({ task: fakeTask(), briefing, agent });
   assert.match(legacy.prompt, /rename_task/);
