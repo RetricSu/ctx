@@ -1158,6 +1158,7 @@ function assertSetUsageCredentialInput(value: unknown): SetUsageCredentialInput 
     && input.providerId !== "deepseek"
     && input.providerId !== "opencode"
     && input.providerId !== "gemini"
+    && input.providerId !== "cursor"
   ) {
     throw new Error("providerId is not configurable.");
   }

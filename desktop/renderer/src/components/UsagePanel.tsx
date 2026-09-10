@@ -215,7 +215,7 @@ function UsageConnectForm(props: {
 }
 
 function isConfigurableUsageProvider(id: UsageProviderId): boolean {
-  return id === "grok" || id === "kimi" || id === "deepseek" || id === "opencode" || id === "gemini";
+  return id === "grok" || id === "kimi" || id === "deepseek" || id === "opencode" || id === "gemini" || id === "cursor";
 }
 
 function connectPlaceholder(id: UsageProviderId): string {
@@ -223,6 +223,7 @@ function connectPlaceholder(id: UsageProviderId): string {
   if (id === "kimi") return "Kimi API key";
   if (id === "opencode") return "OpenCode Go API key";
   if (id === "gemini") return "Gemini token";
+  if (id === "cursor") return "Cursor cookie or JWT";
   return "API key";
 }
 
