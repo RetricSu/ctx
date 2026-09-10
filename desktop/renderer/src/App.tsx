@@ -3964,12 +3964,16 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       flushTools();
       if (isReconnectStatus(event.message)) {
         if (item.id !== lastReconnectNoticeId) continue;
+        const reconnectRun = event.runId
+          ? props.agentRuns.find((run) => run.id === event.runId) ?? null
+          : null;
         rendered.push(
           <ReconnectNotice
             key={item.id}
             message={event.message}
             occurredAt={item.createdAt}
             runId={event.runId ?? null}
+            runtimeTarget={reconnectRun?.runtimeTarget ?? null}
           />,
         );
         continue;

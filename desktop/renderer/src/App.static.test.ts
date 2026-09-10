@@ -1050,11 +1050,13 @@ test("switching runtime in an existing task chat shows a quiet pending hint and 
 test("provider reconnects surface a visible countdown notice instead of silent stops", () => {
   assert.match(appSource, /isReconnectStatus/);
   assert.match(appSource, /<ReconnectNotice/);
-  assert.match(conversationSource, /Reconnecting in \\d\+s/);
+  assert.match(conversationSource, /const reconnecting = target \? `Reconnecting to \$\{target\}` : "Reconnecting";/);
   assert.match(conversationSource, /Provider connection lost/);
   assert.match(conversationSource, /Provider connection restored/);
   assert.match(conversationSource, /parseReconnectStatus/);
+  assert.match(conversationSource, /reconnectTargetLabel/);
   assert.match(conversationSource, /reconnect-notice-label/);
+  assert.match(appSource, /runtimeTarget=\{reconnectRun\?\.runtimeTarget \?\? null\}/);
   assert.match(appStyles, /\.reconnect-notice-attempt/);
   assert.doesNotMatch(appSource, /<ThreadMessage role="system"[^>]*>\s*<ReconnectNotice/);
 });

@@ -3008,6 +3008,7 @@ const catalog: FixtureSection[] = [
               message="Provider connection lost. Reconnecting in 5s (attempt 1/3)… (unexpected status 503 Service Unavailable: 无可用渠道 (distributor))"
               occurredAt={new Date().toISOString()}
               runId="run-1"
+              runtimeTarget={runtimeTarget}
             />
           </section>
         ),
@@ -3026,6 +3027,7 @@ const catalog: FixtureSection[] = [
               message="Provider connection lost. Reconnecting the provider channel — Reconnecting... 1/5 stream disconnected before completion: stream closed before response.completed…"
               occurredAt={now}
               runId="run-1"
+              runtimeTarget={{ ...runtimeTarget, runtimeId: "pi", model: { providerId: "xai", modelId: "grok-4.6" } }}
             />
           </section>
         ),
