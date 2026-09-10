@@ -10,6 +10,7 @@ import { TaskRunService } from "./run-service.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
 import { AgentService } from "./agent-service.js";
 import { TrayBadgeTracker } from "./tray-badge.js";
+import { clampTrayHeight, DEFAULT_TRAY_HEIGHT } from "../shared/tray-geometry.js";
 import {
   LocalSpeechService,
   KokoroSpeechProvider,
@@ -28,6 +29,7 @@ let tray: Tray | null = null;
 let trayWindow: BrowserWindow | null = null;
 let pendingTrayTaskId: string | null = null;
 const trayBadgeTracker = new TrayBadgeTracker();
+let trayHeight = DEFAULT_TRAY_HEIGHT;
 let trayNormalImage: Electron.NativeImage | null = null;
 let trayAlertImage: Electron.NativeImage | null = null;
 const runtimeRegistry = new RuntimeRegistry();
@@ -127,10 +129,12 @@ function trayAnchor(): "below" | "above" {
   return trayBounds.y <= display.workArea.y + 8 ? "below" : "above";
 }
 
-function positionTrayWindow(): void {
+function positionTrayWindow(targetHeight?: number): void {
   if (!tray || !trayWindow || trayWindow.isDestroyed()) return;
   const trayBounds = tray.getBounds();
-  const { width, height } = trayWindow.getBounds();
+  const bounds = trayWindow.getBounds();
+  const width = bounds.width;
+  const height = typeof targetHeight === "number" ? targetHeight : bounds.height;
   const display = screen.getDisplayNearestPoint({
     x: Math.round(trayBounds.x),
     y: Math.round(trayBounds.y),
@@ -145,13 +149,28 @@ function positionTrayWindow(): void {
     ? Math.round(trayBounds.y + trayBounds.height)
     : Math.round(trayBounds.y - height);
   y = Math.min(Math.max(y, work.y), work.y + work.height - height);
-  trayWindow.setPosition(x, y, false);
+  trayWindow.setBounds({ x, y, width, height }, false);
+}
+
+function updateTrayHeight(requestedHeight: number): number {
+  if (!tray) return requestedHeight;
+  const trayBounds = tray.getBounds();
+  const display = screen.getDisplayNearestPoint({
+    x: Math.round(trayBounds.x),
+    y: Math.round(trayBounds.y),
+  });
+  const height = clampTrayHeight(requestedHeight, display.workArea, trayBounds, trayAnchor());
+  trayHeight = height;
+  if (trayWindow && !trayWindow.isDestroyed()) {
+    positionTrayWindow(height);
+  }
+  return height;
 }
 
 async function createTrayWindow(): Promise<BrowserWindow> {
   const window = new BrowserWindow({
     width: 384,
-    height: 508,
+    height: trayHeight,
     show: false,
     frame: false,
     resizable: false,
@@ -326,6 +345,7 @@ app.whenReady().then(async () => {
   });
   unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usage, {
     onOpenTaskFromTray: focusTaskFromTray,
+    onSetTrayHeight: updateTrayHeight,
     onRemindersSeen: (taskIds) => {
       if (projectService) {
         void projectService.listTasks().then((tasks) => {

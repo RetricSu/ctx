@@ -1938,6 +1938,7 @@ test("opening a task from the tray preview selects it in the main window", () =>
   assert.match(appSource, /if \(task\) selectTask\(task\)/);
   assert.match(appStyles, /html\.is-tray/);
   assert.match(appStyles, /\.tray-card \{/);
+  assert.match(appStyles, /\.tray-resize \{/);
   assert.match(fixturesSource, /id: "tray-preview"/);
   assert.match(fixturesSource, /id: "empty"/);
   assert.match(fixturesSource, /id: "chatting"/);
@@ -1946,8 +1947,10 @@ test("opening a task from the tray preview selects it in the main window", () =>
   assert.match(trayCardSource, /<ThreadMessage/);
   assert.match(trayCardSource, /<MarkdownMessage/);
   assert.match(trayCardSource, /tray-notifications-toggle/);
+  assert.match(trayCardSource, /className="tray-resize"/);
   assert.doesNotMatch(trayCardSource, /tray-msg/);
   assert.match(traySource, /onOpenTask={openTask}/);
+  assert.match(traySource, /api\.setTrayHeight/);
   assert.doesNotMatch(traySource, /window\.close\(\)/);
 });
 

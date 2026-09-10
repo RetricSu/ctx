@@ -79,6 +79,7 @@ import { UsageService } from "./usage-service.js";
 export interface DesktopIpcOptions {
   onOpenTaskFromTray?: (taskId: string | null) => void;
   onRemindersSeen?: (taskIds: string[] | null) => void;
+  onSetTrayHeight?: (height: number) => number;
 }
 
 export function registerDesktopIpc(
@@ -266,6 +267,12 @@ export function registerDesktopIpc(
       throw new Error("The tray can only open a project task.");
     }
     options.onOpenTaskFromTray?.(task.id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.setTrayHeight, async (event, heightInput: unknown) => {
+    assertTrustedSender(event);
+    assertIntegerInRange(heightInput, "tray height", 200, 4000);
+    return options.onSetTrayHeight?.(heightInput) ?? heightInput;
   });
 
   ipcMain.handle(DESKTOP_IPC.markRemindersSeen, async (event, taskIds: unknown) => {
