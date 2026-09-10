@@ -139,7 +139,7 @@ test("taskTitleNeedsRename is true only while the title is still the first messa
 });
 
 test("selectTools hides rename_task from side chats", () => {
-  const tool = renameTaskTool(async (title) => title);
+  const tool = renameTaskTool(async (input) => input.title);
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), RENAME_TASK_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
 });
@@ -1320,35 +1320,37 @@ test("formatInspectAgent includes full untruncated instructions, output contract
   assert.match(archived, /^agent_custom  Custom Specialist  archived  ro\/ask\n/);
 });
 
-test("parseRenameTaskInput requires a string title", () => {
-  assert.deepEqual(parseRenameTaskInput({ title: "  Hello  " }), { title: "  Hello  " });
+test("parseRenameTaskInput requires a string title and a valid label", () => {
+  assert.deepEqual(parseRenameTaskInput({ title: "  Hello  ", label: "feat" }), { title: "  Hello  ", label: "feat" });
   assert.throws(() => parseRenameTaskInput({}), /title required/);
   assert.throws(() => parseRenameTaskInput(null), /title required/);
-  assert.throws(() => parseRenameTaskInput({ title: 12 }), /title required/);
+  assert.throws(() => parseRenameTaskInput({ title: 12, label: "feat" }), /title required/);
+  assert.throws(() => parseRenameTaskInput({ title: "Hello" }), /label required/);
+  assert.throws(() => parseRenameTaskInput({ title: "Hello", label: "unknown" }), /label required and must be one of/);
 });
 
 test("ToolHost invokes rename_task, rejects bad auth, and ignores a closed session", async () => {
-  const titles: string[] = [];
+  const calls: Array<{ title: string; label: string }> = [];
   const session = await openAgentToolSession({
     context,
-    tools: [renameTaskTool(async (title) => {
-      titles.push(title);
-      return `Renamed to ${title.trim()}`;
+    tools: [renameTaskTool(async (input) => {
+      calls.push(input);
+      return `Renamed to ${input.title.trim()}`;
     })],
   });
   try {
-    assert.equal(await session.invoke("rename_task", { title: "  Sidebar buttons  " }), "Renamed to Sidebar buttons");
+    assert.equal(await session.invoke("rename_task", { title: "  Sidebar buttons  ", label: "feat" }), "Renamed to Sidebar buttons");
     const allowed = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
       method: "POST",
       headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ name: "rename_task", arguments: { title: "Via HTTP" } }),
+      body: JSON.stringify({ name: "rename_task", arguments: { title: "Via HTTP", label: "bug" } }),
     });
     assert.equal(allowed.status, 200);
     assert.equal(await allowed.text(), "Renamed to Via HTTP");
     const denied = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
       method: "POST",
       headers: { authorization: "Bearer wrong", "content-type": "application/json" },
-      body: JSON.stringify({ name: "rename_task", arguments: { title: "Nope" } }),
+      body: JSON.stringify({ name: "rename_task", arguments: { title: "Nope", label: "idea" } }),
     });
     assert.equal(denied.status, 404);
     const missing = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
@@ -1358,11 +1360,21 @@ test("ToolHost invokes rename_task, rejects bad auth, and ignores a closed sessi
     });
     assert.equal(missing.status, 400);
     assert.match(await missing.text(), /title required/);
-    assert.deepEqual(titles, ["  Sidebar buttons  ", "Via HTTP"]);
+    const missingLabel = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "rename_task", arguments: { title: "No label" } }),
+    });
+    assert.equal(missingLabel.status, 400);
+    assert.match(await missingLabel.text(), /label required/);
+    assert.deepEqual(calls, [
+      { title: "  Sidebar buttons  ", label: "feat" },
+      { title: "Via HTTP", label: "bug" },
+    ]);
   } finally {
     await session.close();
   }
-  await assert.rejects(session.invoke("rename_task", { title: "Too late" }), /no longer active/);
+  await assert.rejects(session.invoke("rename_task", { title: "Too late", label: "docs" }), /no longer active/);
 });
 
 test("ToolHost replays the same toolCallId and optional once policy", async () => {
@@ -1370,9 +1382,9 @@ test("ToolHost replays the same toolCallId and optional once policy", async () =
   const session = await openAgentToolSession({
     context,
     tools: [
-      renameTaskTool(async (title) => {
+      renameTaskTool(async (input) => {
         calls += 1;
-        return `Renamed to ${title.trim()}-${calls}`;
+        return `Renamed to ${input.title.trim()}-${calls}`;
       }),
       stubTool({
         name: "once_tool",
@@ -1386,9 +1398,9 @@ test("ToolHost replays the same toolCallId and optional once policy", async () =
     ],
   });
   try {
-    assert.equal(await session.invoke("rename_task", { title: "A" }, "call-1"), "Renamed to A-1");
-    assert.equal(await session.invoke("rename_task", { title: "B" }, "call-1"), "Renamed to A-1");
-    assert.equal(await session.invoke("rename_task", { title: "C" }, "call-2"), "Renamed to C-2");
+    assert.equal(await session.invoke("rename_task", { title: "A", label: "chore" }, "call-1"), "Renamed to A-1");
+    assert.equal(await session.invoke("rename_task", { title: "B", label: "chore" }, "call-1"), "Renamed to A-1");
+    assert.equal(await session.invoke("rename_task", { title: "C", label: "chore" }, "call-2"), "Renamed to C-2");
     assert.equal(await session.invoke("once_tool", {}), "once-3");
     assert.equal(await session.invoke("once_tool", {}), "once-3");
   } finally {
@@ -1525,7 +1537,7 @@ test("adapters split Codex MCP servers by approval and keep import out of templa
   const session = await openAgentToolSession({
     context,
     tools: [
-      renameTaskTool(async (title) => title),
+      renameTaskTool(async (input) => input.title),
       stubTool({
         name: "create_agent",
         description: "Create an Agent after human approval.",

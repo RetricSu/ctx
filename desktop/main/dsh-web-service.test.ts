@@ -156,7 +156,7 @@ test("DeepSeek Harness rejects releases older than the supported CLI contract", 
 test("DeepSeek Harness injects a ctx-tools patch when a tool session is provided", async () => {
   const session = await openAgentToolSession({
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
-    tools: [renameTaskTool(async (title) => title)],
+    tools: [renameTaskTool(async (input) => input.title)],
   });
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-dsh-tools-"));
   const logPath = path.join(root, "requests.jsonl");

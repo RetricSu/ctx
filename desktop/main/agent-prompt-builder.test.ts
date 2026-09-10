@@ -86,6 +86,7 @@ test("AgentPromptBuilder keeps rename_task available and asks later turns to nam
   });
   assert.match(unnamed.prompt, /rename_task/);
   assert.match(unnamed.prompt, /truncated first user message/);
+  assert.match(unnamed.prompt, /required label \(feat, bug, idea, docs, chore\)/);
   assert.match(unnamed.prompt, /whole conversation/);
   assert.match(unnamed.prompt, /not just the latest follow-up/);
 

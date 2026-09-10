@@ -236,8 +236,9 @@ test("TaskRunService starts a main-lane Agent, handles permissions, follow-up, a
   assert.equal(fake.starts[0]?.workspaceMode, "read_write");
   assert.deepEqual(fake.starts[0]?.target, task.runtimeTarget);
   assert.equal(typeof fake.starts[0]?.toolSession?.invoke, "function");
-  assert.equal(await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "  Sidebar buttons  " }), "Renamed to Sidebar buttons");
+  assert.equal(await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "  Sidebar buttons  ", label: "feat" }), "Renamed to Sidebar buttons");
   assert.equal((await projectService.getTask(task.id)).title, "Sidebar buttons");
+  assert.equal((await projectService.getTask(task.id)).label, "feat");
   assert.equal(fake.prompts[0]?.sessionId, "session-run");
   assert.equal(fake.prompts[0]?.prompt.includes("Accepted ctx claims"), true);
   assert.match(fake.prompts[0]?.prompt ?? "", /You are working on one ctx Desktop task/);
@@ -329,10 +330,11 @@ test("a named task can still be renamed on later Agent runs", async () => {
   assert.match(fake.prompts[0]?.prompt ?? "", /not just this follow-up/);
   assert.equal(typeof fake.starts[0]?.toolSession?.invoke, "function");
   assert.equal(
-    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Resolve merge conflict" }),
+    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Resolve merge conflict", label: "chore" }),
     "Renamed to Resolve merge conflict",
   );
   assert.equal((await projectService.getTask(task.id)).title, "Resolve merge conflict");
+  assert.equal((await projectService.getTask(task.id)).label, "chore");
   await runService.stopTask(task.id);
 });
 
@@ -354,14 +356,15 @@ test("rename_task can rename again after the first title", async () => {
   assert.match(fake.prompts[0]?.prompt ?? "", /rename_task/);
   assert.match(fake.prompts[0]?.prompt ?? "", /whole conversation/);
   assert.equal(
-    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Fix sidebar stickiness" }),
+    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Fix sidebar stickiness", label: "bug" }),
     "Renamed to Fix sidebar stickiness",
   );
   assert.equal(
-    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Resolve merge conflict" }),
+    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Resolve merge conflict", label: "chore" }),
     "Renamed to Resolve merge conflict",
   );
   assert.equal((await projectService.getTask(task.id)).title, "Resolve merge conflict");
+  assert.equal((await projectService.getTask(task.id)).label, "chore");
   await runService.stopTask(task.id);
 });
 

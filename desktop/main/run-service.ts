@@ -51,6 +51,7 @@ import {
   protectCandidateTool,
   readCheckLogTool,
   renameTaskTool,
+  type RenameTaskToolInput,
   saveClaimTool,
   showImageTool,
   showTextTool,
@@ -3076,7 +3077,7 @@ ${message}`;
     const desk = isDeskTaskId(active.taskId);
     const tools = selectTools([
       ...(desk ? [] : [
-        renameTaskTool((title, ctx) => this.executeRenameTask(ctx, title)),
+        renameTaskTool((input, ctx) => this.executeRenameTask(ctx, input)),
         readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
         assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
         steerSquadMemberTool((input, ctx) => this.executeSteerSquadMember(ctx, input)),
@@ -3265,14 +3266,19 @@ ${message}`;
     return `Deleted claim ${input.claimId}.`;
   }
 
-  private async executeRenameTask(context: ToolContext, title: string): Promise<string> {
-    return this.renameActiveTask(this.activeForTool(context), title);
+  private async executeRenameTask(context: ToolContext, input: RenameTaskToolInput): Promise<string> {
+    return this.renameActiveTask(this.activeForTool(context), input);
   }
 
-  private async renameActiveTask(active: ActiveRun, title: string): Promise<string> {
+  private async renameActiveTask(active: ActiveRun, input: RenameTaskToolInput): Promise<string> {
     if (!this.isCurrentActive(active)) throw new Error("Task is no longer active.");
-    const updated = await this.projectService.setTaskTitle(active.taskId, title);
-    await this.recordAndEmit(active, { taskId: active.taskId, kind: "task-renamed", title: updated.title });
+    const updated = await this.projectService.setTaskTitle(active.taskId, input.title, input.label);
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "task-renamed",
+      title: updated.title,
+      ...(updated.label ? { label: updated.label } : {}),
+    });
     return `Renamed to ${updated.title}`;
   }
 
@@ -3548,6 +3554,7 @@ ${message}`;
         taskId: task.id,
         kind: "task-renamed",
         title: task.title,
+        ...(task.label ? { label: task.label } : {}),
       });
     }
     await this.recordAndEmit(active, {
@@ -4305,7 +4312,7 @@ function imageMimeTypeForPath(filePath: string): ImageAttachmentMimeType | null 
 
 function eventPayload(event: TaskRunEvent): Record<string, unknown> {
   if (event.kind === "status") return { status: event.status, message: event.message };
-  if (event.kind === "task-renamed") return { title: event.title };
+  if (event.kind === "task-renamed") return { title: event.title, ...(event.label ? { label: event.label } : {}) };
   if (event.kind === "image") return { attachment: event.attachment, caption: event.caption };
   if (event.kind === "text-preview") {
     return { name: event.name, content: event.content, caption: event.caption, truncated: event.truncated };

@@ -288,7 +288,14 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           title={`${taskStatusLabel(task.status)}${taskHandoffLabel(task) ? ` · ${taskHandoffLabel(task)}` : ""}`}
                           onClick={() => props.onSelectTask(task)}
                         >
-                          <span title={task.title}>{task.title}</span>
+                          {task.label ? (
+                            <span className="task-link-main">
+                              <span className="chip task-label-chip">{task.label}</span>
+                              <span title={task.title}>{task.title}</span>
+                            </span>
+                          ) : (
+                            <span title={task.title}>{task.title}</span>
+                          )}
                           {taskHandoffLabel(task) ? <small className="task-link-handoff">{taskHandoffLabel(task)}</small> : null}
                           <i className={`task-state state-${taskStatusTone(task.status)}`} aria-hidden="true" />
                         </button>

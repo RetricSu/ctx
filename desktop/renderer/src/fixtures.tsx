@@ -1945,6 +1945,25 @@ const catalog: FixtureSection[] = [
         frame: "sidebar",
         render: () => <AgentDockFixture openDock={false} tasks={sidebarStatusTasks} />,
       },
+      {
+        id: "task-labels",
+        title: "Task labels",
+        note: "Structured label chips with short titles, mixed with unlabeled rows",
+        frame: "sidebar",
+        render: () => (
+          <AgentDockFixture
+            openDock={false}
+            tasks={[
+              { ...makeFloorTask("label-1", "running", "Add GitHub-style labels to tasks"), label: "feat" },
+              { ...makeFloorTask("label-2", "ready_to_run", "Fix sidebar label wrap on narrow windows"), label: "bug" },
+              { ...makeFloorTask("label-3", "delivery_review", "Explore structured metadata for task floor"), label: "idea" },
+              { ...makeFloorTask("label-4", "accepted", "Document task categorization guidelines"), label: "docs" },
+              { ...makeFloorTask("label-5", "ready_to_run", "Refactor task title parser and adapters"), label: "chore" },
+              { ...makeFloorTask("label-6", "running", "Legacy unlabeled task without category chip") },
+            ]}
+          />
+        ),
+      },
     ],
   },
   {

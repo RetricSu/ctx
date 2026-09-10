@@ -1845,6 +1845,32 @@ test("renames a task title and refuses empty names", async () => {
   await assert.rejects(() => service.setTaskTitle(task.id, "   "), /Task title is required/);
 });
 
+test("setTaskTitle persists label when provided and keeps existing label when omitted", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Original title" });
+  assert.equal(task.label, undefined);
+
+  // Set title with label
+  const withLabel = await service.setTaskTitle(task.id, "Feature work", "feat");
+  assert.equal(withLabel.title, "Feature work");
+  assert.equal(withLabel.label, "feat");
+  assert.equal((await service.getTask(task.id)).label, "feat");
+
+  // Human title-only rename (omits label) keeps existing label
+  const humanRename = await service.setTaskTitle(task.id, "Polished feature work");
+  assert.equal(humanRename.title, "Polished feature work");
+  assert.equal(humanRename.label, "feat");
+  assert.equal((await service.getTask(task.id)).label, "feat");
+
+  // Change label to bug
+  const updatedLabel = await service.setTaskTitle(task.id, "Bug fix work", "bug");
+  assert.equal(updatedLabel.title, "Bug fix work");
+  assert.equal(updatedLabel.label, "bug");
+  assert.equal((await service.getTask(task.id)).label, "bug");
+});
+
 test("setTaskInitialMessage updates initialMessage for ready_to_run unstarted tasks and rejects after start", async () => {
   const repo = makeRepo();
   const service = makeService();

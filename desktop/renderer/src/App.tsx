@@ -2532,7 +2532,12 @@ export function App(): ReactElement {
       }
       if (isLeaderEvent && event.kind === "task-renamed") {
         setTasks((current) => current.map((task) => task.id === event.taskId
-          ? { ...task, title: event.title, updatedAt: new Date().toISOString() }
+          ? {
+              ...task,
+              title: event.title,
+              ...(event.label !== undefined ? { label: event.label } : {}),
+              updatedAt: new Date().toISOString(),
+            }
           : task));
       }
       if (isLeaderEvent && event.kind === "task-deleted") {

@@ -383,7 +383,7 @@ test("a main-lane Agent injects a compact rename_task tool when a tool session i
   const { service, spawns } = createHarness();
   const session = await openAgentToolSession({
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
-    tools: [renameTaskTool(async (title) => title)],
+    tools: [renameTaskTool(async (input) => input.title)],
   });
   try {
     await service.start({
