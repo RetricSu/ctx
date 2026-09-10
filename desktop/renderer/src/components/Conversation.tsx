@@ -23,7 +23,7 @@ import {
   Users,
   Wrench,
 } from "lucide-react";
-import type { CandidateRecord, ChangedFileSummary, DeliveryImpactCard, HandoffArtifact, HandoffProgressPhase, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
+import type { CandidateRecord, ChangedFileSummary, DeliveryImpactCard, HandoffArtifact, HandoffProgressPhase, RuntimeTarget, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
 import { isTransportFailure as isTransportFailureShared } from "../../../shared/transport.js";
 import type { MessageTiming } from "../task-timeline.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
@@ -325,6 +325,43 @@ export interface ReconnectStatusView {
   detail: string | null;
 }
 
+/** Human-readable destination for a reconnect notice, based on the run snapshot. */
+export function reconnectTargetLabel(target: RuntimeTarget | null | undefined): string | null {
+  if (!target) return null;
+  const runtime = reconnectRuntimeName(target.runtimeId);
+  const providerId = target.model?.providerId?.trim();
+  if (!providerId) return runtime;
+  return `${reconnectProviderName(providerId)} via ${runtime}`;
+}
+
+function reconnectRuntimeName(runtimeId: RuntimeTarget["runtimeId"]): string {
+  if (runtimeId === "codex") return "Codex";
+  if (runtimeId === "pi") return "Pi";
+  if (runtimeId === "omp") return "Oh My Pi";
+  if (runtimeId === "dsh") return "DeepSeek Harness";
+  return "OpenCode";
+}
+
+function reconnectProviderName(providerId: string): string {
+  const knownNames: Record<string, string> = {
+    anthropic: "Anthropic",
+    cursor: "Cursor",
+    deepseek: "DeepSeek",
+    gemini: "Gemini",
+    github: "GitHub",
+    "github-copilot": "GitHub Copilot",
+    kimi: "Kimi",
+    "kimi-coding": "Kimi Coding",
+    moonshot: "Moonshot",
+    openai: "OpenAI",
+    openrouter: "OpenRouter",
+    tokenapi: "Token API",
+    xai: "xAI",
+  };
+  return knownNames[providerId.toLowerCase()]
+    ?? providerId.replaceAll(/[-_]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
 /** Pull countdown / attempt / reason out of the stored reconnect status line. */
 export function parseReconnectStatus(message: string): ReconnectStatusView {
   const text = message.replace(/\s+/g, " ").trim();
@@ -364,8 +401,9 @@ function cleanReconnectDetail(text: string): string | null {
 }
 
 /** Compact Codex/Claude-style reconnect chip. Technical detail stays in the tooltip. */
-export function ReconnectNotice(props: { message: string; occurredAt: string; runId?: string | null }): ReactElement | null {
+export function ReconnectNotice(props: { message: string; occurredAt: string; runId?: string | null; runtimeTarget?: RuntimeTarget | null }): ReactElement | null {
   const parsed = parseReconnectStatus(props.message);
+  const target = reconnectTargetLabel(props.runtimeTarget);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (parsed.restored || parsed.delaySeconds === null) return;
@@ -380,9 +418,10 @@ export function ReconnectNotice(props: { message: string; occurredAt: string; ru
   const remaining = parsed.delaySeconds !== null
     ? Math.max(0, parsed.delaySeconds - Math.floor((now - Date.parse(props.occurredAt)) / 1_000))
     : null;
+  const reconnecting = target ? `Reconnecting to ${target}` : "Reconnecting";
   const label = remaining !== null && remaining > 0
-    ? `Reconnecting in ${remaining}s`
-    : "Reconnecting…";
+    ? `${reconnecting} in ${remaining}s`
+    : `${reconnecting}…`;
   const attempt = parsed.attempt != null
     ? parsed.total != null ? `${parsed.attempt}/${parsed.total}` : String(parsed.attempt)
     : null;

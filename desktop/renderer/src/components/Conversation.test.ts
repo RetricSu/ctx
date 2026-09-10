@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { friendlyErrorMessage, isReconnectStatus, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseReconnectStatus, parseSquadAssignmentResult, parseToolSections, toolEventSubject } from "./Conversation.js";
+import { friendlyErrorMessage, isReconnectStatus, isTransportFailure, parseMarkdownBlocks, parseMarkdownInline, parseReconnectStatus, parseSquadAssignmentResult, parseToolSections, reconnectTargetLabel, toolEventSubject } from "./Conversation.js";
 
 test("tool detail parsing removes empty duplicate input and retains structured todos", () => {
   const sections = parseToolSections(`Input
@@ -141,6 +141,22 @@ test("reconnect status copy is parsed into a short chip, not the raw error dump"
     parseReconnectStatus("Provider connection restored."),
     { restored: true, delaySeconds: null, attempt: null, total: null, detail: null },
   );
+});
+
+test("reconnect notices name the provider and runtime being retried", () => {
+  assert.equal(
+    reconnectTargetLabel({ runtimeId: "opencode", profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null }),
+    "OpenAI via OpenCode",
+  );
+  assert.equal(
+    reconnectTargetLabel({ runtimeId: "pi", profileId: null, model: { providerId: "xai", modelId: "grok-4" }, reasoningEffort: null }),
+    "xAI via Pi",
+  );
+  assert.equal(
+    reconnectTargetLabel({ runtimeId: "dsh", profileId: null, model: null, reasoningEffort: null }),
+    "DeepSeek Harness",
+  );
+  assert.equal(reconnectTargetLabel(null), null);
 });
 
 test("markdown parsing turns headings, emphasis, lists, and nested code into structure", () => {

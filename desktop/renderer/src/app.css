@@ -4428,6 +4428,9 @@ button.composer-diff {
 }
 
 .reconnect-notice-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
 
