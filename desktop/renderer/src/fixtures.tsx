@@ -552,14 +552,14 @@ function SquadThreadFixture(): ReactElement {
       style={{ "--thread-leader-accent": "#5b6ee1" } as CSSProperties}
       aria-label="Squad thread"
     >
-      <ThreadMessage role="assistant" copyText="I'll send Forge after the three nits.">
+      <ThreadMessage role="assistant" model="gpt-5.2" copyText="I'll send Forge after the three nits.">
         <MarkdownMessage text="I'll send Forge after the three nits." />
       </ThreadMessage>
       <SquadMemberCardPanel
         status="completed"
         goal="Fix Sentinel's three nits on the vowel-nucleus reuse badge work. No new product behavior beyond these."
       />
-      <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} />
+      <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} model="gpt-5.2" />
     </section>
   );
 }
@@ -2953,7 +2953,7 @@ const catalog: FixtureSection[] = [
       {
         id: "markdown-table",
         title: "Markdown table",
-        note: "GFM pipe tables render as a real table, not raw pipes",
+        note: "GFM pipe tables render as a real table, not raw pipes; hover the assistant avatar for its model",
         width: 720,
         render: () => (
           <section className="thread" aria-label="Markdown table">
@@ -2962,7 +2962,7 @@ const catalog: FixtureSection[] = [
                 <MarkdownMessage text={"Need a compact grid.\n\n| check | result |\n|:--- | ---:|\n| typecheck | pass |\n| fixtures | **yes** |"} />
               </ThreadMessage>
             </div>
-            <ThreadMessage role="assistant" copyText={markdownTableCopy}>
+            <ThreadMessage role="assistant" model="gpt-5.2" copyText={markdownTableCopy}>
               <MarkdownMessage text={markdownTableCopy} />
             </ThreadMessage>
           </section>
@@ -3095,7 +3095,7 @@ const catalog: FixtureSection[] = [
         title: "Assignment result",
         note: "markdown delivery card with the member's own mark",
         width: 720,
-        render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} />,
+        render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} model="gpt-5.2" />,
       },
       {
         id: "leader-and-result",

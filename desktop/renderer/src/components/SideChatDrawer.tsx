@@ -128,7 +128,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
       <div className="side-chat-thread" ref={threadRef} onScroll={trackThreadStick}>
         {renderSideTimeline(props)}
         {ui.working ? (
-          <ThreadMessage role="assistant">
+          <ThreadMessage role="assistant" model={props.run.runtimeTarget.model?.modelId ?? null}>
             <p className="thinking-line" role="status">{agentName} is working</p>
           </ThreadMessage>
         ) : null}
@@ -233,7 +233,7 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
     const copyText = stripContinuityCandidates(textBuffer).trim();
     if (!copyText) { textBuffer = ""; textKey = ""; return; }
     rendered.push(
-      <ThreadMessage role="assistant" key={`text-${textKey}`} copyText={copyText}>
+      <ThreadMessage role="assistant" key={`text-${textKey}`} copyText={copyText} model={props.run.runtimeTarget.model?.modelId ?? null}>
         {isAnalysisMessage(copyText) ? <AnalysisMessage text={copyText} /> : <MarkdownMessage text={copyText} />}
       </ThreadMessage>,
     );
@@ -320,7 +320,7 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
     if (event.kind === "side-chat-summary" || event.kind === "side-review-report") {
       const summary = event.kind === "side-chat-summary" ? event.summary : event.report;
       rendered.push(
-        <ThreadMessage role="assistant" key={item.id} copyText={summary}>
+        <ThreadMessage role="assistant" key={item.id} copyText={summary} model={props.run.runtimeTarget.model?.modelId ?? null}>
           <div className="side-chat-summary">
             <small>Shared summary</small>
             <MarkdownMessage text={summary} />

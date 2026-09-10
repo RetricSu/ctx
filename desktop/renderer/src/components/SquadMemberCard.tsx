@@ -4,7 +4,7 @@ import type { AgentRun, LiveAgentSession, TaskRunEvent, AbortToolCallInput } fro
 import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
 import type { TaskTimelineItem } from "../task-timeline.js";
 import { stripContinuityCandidates } from "../task-timeline.js";
-import { friendlyErrorMessage, MarkdownMessage, PermissionPrompt, QuestionPrompt, ThreadMessage, ToolEvent } from "./Conversation.js";
+import { friendlyErrorMessage, MarkdownMessage, modelAttributionTitle, PermissionPrompt, QuestionPrompt, ThreadMessage, ToolEvent } from "./Conversation.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 
 interface SquadMemberCardProps {
@@ -30,11 +30,12 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
   const tone = live || pendingPermission ? "working" : props.run.status === "failed" || props.run.status === "needs_attention" ? "danger" : props.run.status === "completed" ? "success" : "muted";
   const StatusIcon = live ? LoaderCircle : props.run.status === "failed" ? CircleX : pendingPermission ? ShieldAlert : CircleCheck;
   const label = pendingPermission ? "Needs permission" : live ? "Working" : props.run.status === "completed" ? "Returned to leader" : props.run.status.replaceAll("_", " ");
+  const memberAvatarTitle = modelAttributionTitle(props.run.runtimeTarget.model?.modelId);
   return (
     <article className={`squad-member-card is-${tone}${open ? " is-open" : ""}`}>
       <button type="button" className="squad-member-card-header" onClick={() => setOpen((current) => !current)} aria-expanded={open}>
         {props.memberMark
-          ? <span className="squad-member-card-mark"><AgentAvatarMark agent={props.memberMark} glyphSize={15} /></span>
+          ? <span className="squad-member-card-mark" title={memberAvatarTitle}><AgentAvatarMark agent={props.memberMark} glyphSize={15} /></span>
           : <span className={`run-status-icon is-${tone}`}><StatusIcon size={13} className={live ? "run-status-spin" : undefined} /></span>}
         <span className="squad-member-card-copy">
           <strong>{props.run.agent.name}</strong>
