@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { rename } from "node:fs/promises";
-import type { TaskRecord } from "../shared/ipc.js";
+import type { DeliveryReview, TaskRecord } from "../shared/ipc.js";
 import {
   DesktopStateStore,
   GENERALIST_AGENT_ID,
@@ -176,6 +176,40 @@ test("DesktopStateStore serializes updates and merges commits from concurrent sn
   assert.equal(Object.keys(current.agents).length, 25);
   assert.equal(current.agents.agent_builder?.description, "left");
   assert.equal(current.agents.agent_reviewer?.description, "right");
+});
+
+test("DesktopStateStore safely merges concurrent commits when one snapshot archives a delivery review", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-review-race-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const initial = await store.read();
+  initial.tasks.task_a = sampleTask("task_a", "delivery_review");
+  initial.tasks.task_b = sampleTask("task_b", "delivery_review");
+  initial.deliveryReviews.task_a = sampleReview("task_a", "diff_a");
+  initial.deliveryReviews.task_b = sampleReview("task_b", "diff_b");
+  await store.commit(initial);
+
+  // Snapshot 1 reads state while both tasks are in delivery_review.
+  const snap1 = await store.read();
+  // Snapshot 2 reads state while both tasks are in delivery_review.
+  const snap2 = await store.read();
+
+  // Snapshot 2 accepts task_b, which sets status to accepted and archives task_b's review.
+  snap2.tasks.task_b!.status = "accepted";
+  await store.commit(snap2);
+
+  // Snapshot 1 accepts task_a, without modifying task_b's review.
+  // Before the fix, this commit threw:
+  // TypeError: Cannot read properties of undefined (reading 'diffText')
+  snap1.tasks.task_a!.status = "accepted";
+  await store.commit(snap1);
+
+  const reloaded = await store.read();
+  assert.equal(reloaded.tasks.task_a?.status, "accepted");
+  assert.equal(reloaded.tasks.task_b?.status, "accepted");
+  assert.equal(reloaded.deliveryReviews.task_a, undefined);
+  assert.equal(reloaded.deliveryReviews.task_b, undefined);
+  assert.equal("task_a" in reloaded.deliveryReviews, false);
+  assert.equal("task_b" in reloaded.deliveryReviews, false);
 });
 
 test("DesktopStateStore keeps the previous valid file when an atomic rename fails", async () => {
@@ -431,7 +465,7 @@ test("DesktopStateStore accepts optional pending initial attachments and rejects
   }
 });
 
-function sampleTask(id: string, status: "delivery_review" | "accepted") {
+function sampleTask(id: string, status: "delivery_review" | "accepted"): TaskRecord {
   return {
     id,
     repoId: "repo_one",
@@ -455,13 +489,13 @@ function sampleTask(id: string, status: "delivery_review" | "accepted") {
   };
 }
 
-function sampleReview(taskId: string, diffText: string) {
+function sampleReview(taskId: string, diffText: string): DeliveryReview {
   return {
     id: `review_${taskId}`,
     taskId,
     baseHead: "abc",
     worktreePath: "/tmp/worktree",
-    check: { command: "", ran: false, exitCode: 0, timedOut: false, stdout: "", stderr: "", startedAt: NOW, endedAt: NOW },
+    check: { command: "", ran: false, exitCode: 0, timedOut: false, stdout: "", stderr: "", startedAt: NOW, completedAt: NOW, durationMs: 0 },
     changedFiles: [],
     diffStat: "1 file",
     diffText,
