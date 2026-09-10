@@ -192,6 +192,35 @@ test("task timeline hydrates question events and follow-up source", () => {
   assert.equal(timeline[1]?.kind === "run" && timeline[1].event.kind === "followup" ? timeline[1].event.source : null, "initial");
 });
 
+test("task timeline preserves normalized runtime errors from persisted events", () => {
+  const timeline = appendRunEventRecords([], [{
+    id: "event-error",
+    runId: "run-1",
+    taskId: "task-1",
+    kind: "error",
+    payload: {
+      sessionId: "session-1",
+      message: "User location is not supported for the API use.",
+      runtimeError: {
+        runtimeId: "pi",
+        category: "provider",
+        message: "User location is not supported for the API use.",
+        retryable: false,
+      },
+    },
+    createdAt: "2026-08-28T00:00:00.000Z",
+  }]);
+
+  const item = timeline[0];
+  assert.equal(item?.kind, "run");
+  assert.deepEqual(item?.kind === "run" && item.event.kind === "error" ? item.event.runtimeError : null, {
+    runtimeId: "pi",
+    category: "provider",
+    message: "User location is not supported for the API use.",
+    retryable: false,
+  });
+});
+
 test("task timeline hydrates agent-shared image events and splits assistant text", () => {
   const timeline = appendRunEventRecords([], [
     persistedText("event-1", "run-1", "task-1", "Here is the screenshot."),

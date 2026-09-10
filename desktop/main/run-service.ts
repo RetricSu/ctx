@@ -5,6 +5,7 @@ import path from "node:path";
 import { isTransportFailure, reconnectResumedMessage, reconnectRuntimeMessage, reconnectStatusDetail } from "../shared/transport.js";
 import {
   runtimeTargetKey,
+  runtimeErrorFromUnknown,
   type AgentRuntimeEvent,
   type AgentRuntimeFactory,
   type AgentRuntimePermissionReply,
@@ -2005,7 +2006,7 @@ export class TaskRunService {
       if (event.kind === "error") {
         if (await this.retryOrFailActiveRun(active, failure)) return;
       }
-      await this.failActiveRun(active, failure);
+      await this.failActiveRun(active, failure, event.kind === "error" ? event.runtimeError : undefined);
       return;
     }
     if (event.kind === "retrying") {
@@ -3015,10 +3016,10 @@ ${message}`;
     return this.isCurrentActive(active) && active.sessionId === sessionId;
   }
 
-  private async failActiveRun(active: ActiveRun, error: unknown): Promise<void> {
+  private async failActiveRun(active: ActiveRun, error: unknown, runtimeError = runtimeErrorFromUnknown(error)): Promise<void> {
     if (!this.isCurrentActive(active) || active.stopping) return;
     active.stopping = true;
-    const message = errorMessage(error);
+    const message = runtimeError?.message ?? errorMessage(error);
     await this.drainPendingFollowups(active).catch(() => undefined);
     if (!this.isCurrentActive(active)) return;
     await this.workflowService.updateAgentRun(active.runId, { status: "failed", completedAt: new Date().toISOString(), issue: message }).catch(() => undefined);
@@ -3027,7 +3028,7 @@ ${message}`;
     // queued onto the session that releaseActive() is about to discard.
     await this.releaseActive(active);
     if (await this.taskIsTerminal(active.taskId)) return;
-    await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message });
+    await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message, ...(runtimeError ? { runtimeError } : {}) });
     if (isDeskTaskId(active.taskId) || active.lane === "side") return;
     if (active.lane === "member") {
       await this.closeMemberAssignment(active.taskId, active.runId, "failed", message);
@@ -4336,7 +4337,7 @@ function eventPayload(event: TaskRunEvent): Record<string, unknown> {
   };
   if (event.kind === "side-chat-summary") return { summary: event.summary };
   if (event.kind === "side-review-report") return { report: event.report };
-  if (event.kind === "error") return { sessionId: event.sessionId, message: event.message };
+  if (event.kind === "error") return { sessionId: event.sessionId, message: event.message, runtimeError: event.runtimeError };
   return {};
 }
 

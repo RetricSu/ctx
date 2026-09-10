@@ -7,11 +7,13 @@ import type {
   RuntimeModelCatalog,
   RuntimeModelOption,
   RuntimeModelRef,
+  RuntimeError,
   TaskPermissionRequest,
   TaskQuestion,
   TaskQuestionRequest,
 } from "../shared/ipc.js";
 import {
+  AgentRuntimeError,
   RuntimeStructuredOutputError,
   type AgentRuntimeEvent,
   type AgentRuntimePermissionReply,
@@ -21,6 +23,7 @@ import {
 } from "./agent-runtime.js";
 import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 import { runtimeToolAdapters } from "./agent-tools.js";
+import { isTransportFailure } from "../shared/transport.js";
 
 const execFileAsync = promisify(execFile);
 export const MINIMUM_PI_VERSION = "0.70.0";
@@ -96,7 +99,7 @@ export class PiCliService implements AgentRuntimeService {
   private streaming = false;
   private settled = false;
   /** Error from the current assistant message, held until Pi decides whether to retry. */
-  private pendingTurnError: string | null = null;
+  private pendingTurnError: RuntimeError | null = null;
   private stopping = false;
   private idleOnAgentEnd = true;
   private _status: AgentRuntimeStatus = "stopped";
@@ -557,7 +560,7 @@ export class PiCliService implements AgentRuntimeService {
         });
       }
       if (deltaType === "message_end") {
-        const messageError = piTurnError(deltaEvent?.message);
+        const messageError = piTurnError(deltaEvent?.message, this.runtimeId);
         if (messageError) this.pendingTurnError = messageError;
       }
       return;
@@ -587,7 +590,7 @@ export class PiCliService implements AgentRuntimeService {
       // Modern Pi still emits agent_end before compaction/retry/follow-up, then
       // agent_settled. Treating agent_end as idle lets delivery-review jump any
       // in-flight text_deltas and split one sentence into two bubbles.
-      const messageError = piMessagesError(value.messages) ?? piTurnError(value);
+      const messageError = piMessagesError(value.messages, this.runtimeId) ?? piTurnError(value, this.runtimeId);
       if (messageError) this.pendingTurnError = messageError;
       if (value.willRetry === true) {
         // The current error is expected to be retried by Pi. Do not surface it
@@ -601,7 +604,8 @@ export class PiCliService implements AgentRuntimeService {
       return;
     }
     if (type === "extension_error") {
-      this.emit({ kind: "error", sessionId, message: stringValue(value.error) ?? `${this.runtimeLabel} extension error.` });
+      const runtimeError = piExtensionError(this.runtimeId, value, `${this.runtimeLabel} extension error.`);
+      this.emit({ kind: "error", sessionId, message: runtimeError.message, runtimeError });
       return;
     }
     this.emit({ kind: "raw", type, sessionId });
@@ -621,9 +625,9 @@ export class PiCliService implements AgentRuntimeService {
     if (turnError) {
       for (const [, turn] of turns) {
         clearTimeout(turn.timeout);
-        turn.reject(new Error(turnError));
+        turn.reject(new AgentRuntimeError(turnError));
       }
-      this.emit({ kind: "error", sessionId, message: turnError });
+      this.emit({ kind: "error", sessionId, message: turnError.message, runtimeError: turnError });
       return;
     }
     for (const [, turn] of turns) {
@@ -899,30 +903,38 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function piMessagesError(value: unknown): string | undefined {
+function piMessagesError(value: unknown, runtimeId: PiCliRuntimeId): RuntimeError | undefined {
   if (!Array.isArray(value)) return undefined;
   for (let index = value.length - 1; index >= 0; index -= 1) {
     const message = value[index];
     if (!isRecord(message) || message.role !== "assistant") continue;
-    const error = piTurnError(message);
+    const error = piTurnError(message, runtimeId);
     if (error) return error;
   }
   return undefined;
 }
 
-function piTurnError(value: unknown): string | undefined {
+function piTurnError(value: unknown, runtimeId: PiCliRuntimeId): RuntimeError | undefined {
   if (!isRecord(value)) return undefined;
   const detail = extractPiErrorText(value.errorMessage)
     ?? extractPiErrorText(value.error)
     ?? extractPiErrorText(value.message);
   if (stringValue(value.stopReason) !== "error" && !detail) return undefined;
-  return detail ?? "Pi reported a model provider error.";
+  return piRuntimeError(runtimeId, detail ?? "Pi reported a model provider error.");
 }
 
 function extractPiErrorText(value: unknown, depth = 0): string | undefined {
-  if (depth > 5 || value == null) return undefined;
+  if (depth > 8 || value == null) return undefined;
   if (typeof value === "string") {
     const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.startsWith("{")) {
+      try {
+        return extractPiErrorText(JSON.parse(trimmed) as unknown, depth + 1) ?? trimmed;
+      } catch {
+        return trimmed;
+      }
+    }
     return trimmed || undefined;
   }
   if (!isRecord(value)) return undefined;
@@ -930,6 +942,20 @@ function extractPiErrorText(value: unknown, depth = 0): string | undefined {
     ?? extractPiErrorText(value.error, depth + 1)
     ?? extractPiErrorText(value.errorMessage, depth + 1)
     ?? stringValue(value.name);
+}
+
+function piExtensionError(runtimeId: PiCliRuntimeId, value: Record<string, unknown>, fallback: string): RuntimeError {
+  return piRuntimeError(runtimeId, extractPiErrorText(value.error) ?? fallback, "protocol");
+}
+
+function piRuntimeError(runtimeId: PiCliRuntimeId, message: string, category: RuntimeError["category"] = "provider"): RuntimeError {
+  const retryable = category !== "protocol" && isTransportFailure(message);
+  return {
+    runtimeId,
+    category: retryable ? "transport" : category,
+    message,
+    retryable,
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

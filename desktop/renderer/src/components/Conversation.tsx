@@ -256,7 +256,7 @@ export function isTransportFailure(issue: string): boolean {
 }
 
 function messageFromUnknown(value: unknown, depth = 0): string | null {
-  if (depth > 5 || value == null) return null;
+  if (depth > 8 || value == null) return null;
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (!trimmed) return null;

@@ -433,9 +433,16 @@ test("Pi RPC surfaces provider errors instead of treating an error stop as idle"
       target: { runtimeId: "pi", profileId: null, model: { providerId: "gemini-local", modelId: "gemini-3.8-flash-medium" }, reasoningEffort: null },
     });
     const sessionId = await service.createSession("Pi provider error");
-    await assert.rejects(() => service.promptText(sessionId, "Run the task."), /Pi reported a model provider error/);
+    await assert.rejects(() => service.promptText(sessionId, "Run the task."), /User location is not supported for the API use/);
 
-    assert.equal(events.some((event) => event.kind === "error" && event.message === "Pi reported a model provider error."), true);
+    const providerError = events.find((event): event is Extract<AgentRuntimeEvent, { kind: "error" }> => event.kind === "error");
+    assert.equal(providerError?.message, "User location is not supported for the API use.");
+    assert.deepEqual(providerError?.runtimeError, {
+      runtimeId: "pi",
+      category: "provider",
+      message: "User location is not supported for the API use.",
+      retryable: false,
+    });
     assert.equal(events.some((event) => event.kind === "idle"), false);
   } finally {
     await service.stop();
@@ -502,7 +509,19 @@ process.stdin.on("data", (chunk) => {
           return;
         }
         if (mode === "provider-error") {
-          const message = { role: "assistant", content: [], stopReason: "error" };
+          const message = {
+            role: "assistant",
+            content: [],
+            stopReason: "error",
+            errorMessage: JSON.stringify({
+              error: {
+                code: 400,
+                message: "User location is not supported for the API use.",
+                status: "FAILED_PRECONDITION",
+              },
+              status: "UPSTREAM_ERROR",
+            }),
+          };
           emit({ type: "message_update", assistantMessageEvent: { type: "message_end", message } });
           emit({ type: "agent_end", willRetry: false, messages: [message] });
           emit({ type: "agent_settled" });
