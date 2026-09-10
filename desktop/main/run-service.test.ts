@@ -30,6 +30,8 @@ class FakeOpenCodeRun {
   throwOnPromptSessionIds: string[] = [];
   promptHook: ((sessionId: string, prompt: string) => void | Promise<void>) | null = null;
   startHook: ((options: StartOptions) => void | Promise<void>) | null = null;
+  structuredResult: unknown | undefined = undefined;
+  structuredError: Error | null = null;
 
   setPromptRefusal(sessionIds: string[]): void {
     this.throwOnPromptSessionIds = sessionIds;
@@ -68,6 +70,17 @@ class FakeOpenCodeRun {
     model?: OpenCodeModelRef,
   ): Promise<unknown> {
     this.structuredPrompts.push({ sessionId, prompt, schema, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+    if (this.structuredError) throw this.structuredError;
+    if (this.structuredResult !== undefined) return this.structuredResult;
+    const required = Array.isArray(schema.required) ? schema.required : [];
+    if (required.includes("conclusions")) {
+      return {
+        conclusions: "Member completed the assignment.",
+        evidence: "See the member run history.",
+        risks: "None noted.",
+        nextStep: "Continue as squad leader.",
+      };
+    }
     return { summary: "## Advice\n\n- Preserve the useful conclusion with evidence." };
   }
 
@@ -3434,6 +3447,192 @@ test("steer_squad_member leaves sendingFollowup until tool event clears it allow
   assert.equal(assignmentsAfter.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
 });
 
+test("squad member completion injects a bounded structured card instead of raw output", async () => {
+  const member = new FakeOpenCodeRun();
+  member.structuredResult = {
+    conclusions: "The unused export can be deleted.",
+    evidence: "`reuseStatus` is unused in operator.tsx.",
+    risks: "No product behavior change.",
+    nextStep: "Apply the deletion and continue.",
+  };
+  const { runService, task, leader, memberRun } = await parkedSquadWithReviewer({
+    title: "Compress member result",
+    goal: "Review the unused export.",
+    member,
+  });
+  const rawDump = `UNIQUE_SQUAD_RAW_MARKER_7f3a\n${"dump line\n".repeat(2_000)}UNIQUE_SQUAD_RAW_MARKER_7f3a`;
+  member.emit({ kind: "text", sessionId: "session-run", text: rawDump });
+  member.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+
+  const prompt = leader.prompts.find((item) => item.prompt.includes("Squad assignment result"))?.prompt ?? "";
+  assert.match(prompt, /Treat this as an inspectable member artifact, not as accepted Context\. Continue as squad leader\./);
+  assert.match(prompt, /Conclusions:\nThe unused export can be deleted\./);
+  assert.match(prompt, /Evidence:\n`reuseStatus` is unused in operator\.tsx\./);
+  assert.match(prompt, /Risks:\nNo product behavior change\./);
+  assert.match(prompt, /Next step:\nApply the deletion and continue\./);
+  assert.doesNotMatch(prompt, /UNIQUE_SQUAD_RAW_MARKER_7f3a/);
+  assert.equal(prompt.includes(rawDump), false);
+  assert.ok(prompt.length < 4_000);
+
+  const assignment = (await runService.listTaskAssignments(task.id)).find((item) => item.memberRunId === memberRun.id);
+  assert.equal(assignment?.status, "completed");
+  assert.equal(assignment?.resultSummary, [
+    "Conclusions:",
+    "The unused export can be deleted.",
+    "",
+    "Evidence:",
+    "`reuseStatus` is unused in operator.tsx.",
+    "",
+    "Risks:",
+    "No product behavior change.",
+    "",
+    "Next step:",
+    "Apply the deletion and continue.",
+  ].join("\n"));
+
+  const recorded = (await runService.listRunEvents(memberRun.id))
+    .filter((event) => event.kind === "text")
+    .map((event) => event.payload.text)
+    .join("");
+  assert.equal(recorded, rawDump);
+  assert.equal(member.structuredPrompts.length, 1);
+  assert.match(member.structuredPrompts[0]?.prompt ?? "", /squad assignment result/i);
+});
+
+test("squad member completion falls back to a bounded card when structured summary fails", async () => {
+  const member = new FakeOpenCodeRun();
+  member.structuredError = new Error("structured failed");
+  const { runService, task, leader, memberRun } = await parkedSquadWithReviewer({
+    title: "Fallback member result",
+    goal: "Review the unused export.",
+    member,
+  });
+  const rawDump = `UNIQUE_SQUAD_FALLBACK_MARKER_9c1e\n${"dump line\n".repeat(2_000)}UNIQUE_SQUAD_FALLBACK_MARKER_9c1e`;
+  member.emit({ kind: "text", sessionId: "session-run", text: rawDump });
+  member.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+
+  const prompt = leader.prompts.find((item) => item.prompt.includes("Squad assignment result"))?.prompt ?? "";
+  assert.match(prompt, /Treat this as an inspectable member artifact, not as accepted Context\. Continue as squad leader\./);
+  assert.match(prompt, /structured summary could not be produced/i);
+  assert.match(prompt, /Structured summary is unavailable/);
+  assert.equal(prompt.includes(rawDump), false);
+  assert.ok(prompt.length < 8_000);
+  assert.ok((prompt.match(/dump line/g) ?? []).length < 150);
+
+  const assignment = (await runService.listTaskAssignments(task.id)).find((item) => item.memberRunId === memberRun.id);
+  assert.equal(assignment?.status, "completed");
+  assert.match(assignment?.resultSummary ?? "", /structured summary could not be produced/i);
+
+  const recorded = (await runService.listRunEvents(memberRun.id))
+    .filter((event) => event.kind === "text")
+    .map((event) => event.payload.text)
+    .join("");
+  assert.equal(recorded, rawDump);
+});
+
+test("squad member structured summary idle does not complete the assignment twice", async () => {
+  class SummaryIdleOpenCodeRun extends FakeOpenCodeRun {
+    override async promptStructured(
+      sessionId: string,
+      prompt: string,
+      schema: Record<string, unknown>,
+      system?: string,
+      model?: OpenCodeModelRef,
+    ): Promise<unknown> {
+      const value = await super.promptStructured(sessionId, prompt, schema, system, model);
+      this.emit({ kind: "idle", sessionId });
+      return value;
+    }
+  }
+  const member = new SummaryIdleOpenCodeRun();
+  member.structuredResult = {
+    conclusions: "Once.",
+    evidence: "One completion.",
+    risks: "None.",
+    nextStep: "Continue.",
+  };
+  const { runService, task, leader, memberRun } = await parkedSquadWithReviewer({
+    title: "Summary idle",
+    goal: "Review once.",
+    member,
+  });
+  member.emit({ kind: "text", sessionId: "session-run", text: "Working." });
+  member.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+  await pause();
+
+  assert.equal(leader.prompts.filter((item) => item.prompt.includes("Squad assignment result")).length, 1);
+  assert.equal((await runService.listTaskAssignments(task.id)).filter((item) => item.memberRunId === memberRun.id && item.status === "completed").length, 1);
+  assert.match(leader.prompts.at(-1)?.prompt ?? "", /Conclusions:\nOnce\./);
+});
+
+test("sequential squad member completions keep structured cards from crossing", async () => {
+  const first = new FakeOpenCodeRun();
+  first.structuredResult = {
+    conclusions: "FIRST_RESULT_CARD",
+    evidence: "first evidence",
+    risks: "first risk",
+    nextStep: "do first next",
+  };
+  const second = new FakeOpenCodeRun();
+  second.structuredResult = {
+    conclusions: "SECOND_RESULT_CARD",
+    evidence: "second evidence",
+    risks: "second risk",
+    nextStep: "do second next",
+  };
+  const { runService, task, leader, memberRun, tools } = await parkedSquadWithReviewer({
+    title: "Sequential member results",
+    goal: "First review.",
+    member: first,
+    extraMembers: [second],
+  });
+  first.emit({ kind: "text", sessionId: "session-run", text: "FIRST_RAW_OUTPUT" });
+  first.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("FIRST_RESULT_CARD")));
+
+  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Second review." });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  second.emit({ kind: "text", sessionId: "session-run", text: "SECOND_RAW_OUTPUT" });
+  second.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.filter((item) => item.prompt.includes("Squad assignment result")).length >= 2);
+
+  const resultPrompts = leader.prompts.filter((item) => item.prompt.includes("Squad assignment result")).map((item) => item.prompt);
+  assert.equal(resultPrompts.length, 2);
+  assert.match(resultPrompts[0] ?? "", /FIRST_RESULT_CARD/);
+  assert.match(resultPrompts[0] ?? "", /Goal: First review\./);
+  assert.doesNotMatch(resultPrompts[0] ?? "", /SECOND_RESULT_CARD/);
+  assert.doesNotMatch(resultPrompts[0] ?? "", /FIRST_RAW_OUTPUT/);
+  assert.match(resultPrompts[1] ?? "", /SECOND_RESULT_CARD/);
+  assert.match(resultPrompts[1] ?? "", /Goal: Second review\./);
+  assert.doesNotMatch(resultPrompts[1] ?? "", /FIRST_RESULT_CARD/);
+  assert.doesNotMatch(resultPrompts[1] ?? "", /SECOND_RAW_OUTPUT/);
+
+  const assignments = await runService.listTaskAssignments(task.id);
+  assert.equal(assignments.find((item) => item.memberRunId === memberRun.id)?.resultSummary?.includes("FIRST_RESULT_CARD"), true);
+  const secondRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member" && run.id !== memberRun.id);
+  assert.ok(secondRun);
+  assert.equal(assignments.find((item) => item.memberRunId === secondRun.id)?.resultSummary?.includes("SECOND_RESULT_CARD"), true);
+});
+
+test("empty squad member output skips structured summary and reports no summary", async () => {
+  const member = new FakeOpenCodeRun();
+  const { leader, member: memberFake } = await parkedSquadWithReviewer({
+    title: "Empty member result",
+    goal: "Review silently.",
+    member,
+  });
+  member.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+  const prompt = leader.prompts.find((item) => item.prompt.includes("Squad assignment result"))?.prompt ?? "";
+  assert.match(prompt, /The member returned no summary\./);
+  assert.match(prompt, /Treat this as an inspectable member artifact, not as accepted Context\. Continue as squad leader\./);
+  assert.equal(memberFake.structuredPrompts.length, 0);
+});
+
 test("steer_squad_member rejects when member is not live or runtime lacks steer", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-steer-reject-"));
@@ -4560,4 +4759,52 @@ async function waitForCondition(predicate: () => boolean | Promise<boolean>): Pr
 
 function pause(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+async function parkedSquadWithReviewer(input: {
+  title: string;
+  goal: string;
+  member?: FakeOpenCodeRun;
+  extraMembers?: FakeOpenCodeRun[];
+}): Promise<{
+  projectService: ProjectService;
+  runService: TaskRunService;
+  task: TaskRecord;
+  leader: FakeOpenCodeRun;
+  member: FakeOpenCodeRun;
+  memberRun: { id: string };
+  tools: NonNullable<StartOptions["toolSession"]>;
+}> {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-summary-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: input.title,
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = input.member ?? new FakeOpenCodeRun();
+  const services = [leader, member, ...(input.extraMembers ?? [])];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: input.goal });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+  return { projectService, runService, task, leader, member, memberRun, tools };
 }

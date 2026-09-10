@@ -3793,9 +3793,50 @@ ${message}`;
     return false;
   }
 
+  private async requestMemberAssignmentSummary(active: ActiveRun): Promise<string | null> {
+    const fallback = fallbackMemberAssignmentSummary(active.outputText);
+    if (!active.sessionId || !active.outputText.trim()) return fallback;
+    const prompt = [
+      "Create the concise squad assignment result that the squad leader can use.",
+      "Return only the structured value requested by the application.",
+      "Each field must be Markdown and preserve only useful information from this assignment:",
+      "- conclusions: what was done or found",
+      "- evidence: concrete files, commands, or behavior",
+      "- risks: caveats, disagreements, open questions, or residual risk",
+      "- nextStep: what the squad leader should do next",
+      "Do not include transcript filler, greetings, or commentary about this formatting request.",
+    ].join("\n");
+    const schema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["conclusions", "evidence", "risks", "nextStep"],
+      properties: {
+        conclusions: { type: "string", minLength: 1 },
+        evidence: { type: "string" },
+        risks: { type: "string" },
+        nextStep: { type: "string" },
+      },
+    };
+    active.suppressTextCapture = true;
+    try {
+      const value = await active.service.promptStructured(active.sessionId, prompt, schema, undefined, active.target.model ?? undefined);
+      return memberAssignmentCardFromStructured(value) ?? fallback;
+    } catch {
+      return fallback;
+    } finally {
+      active.suppressTextCapture = false;
+    }
+  }
+
   private async finishMemberAssignment(active: ActiveRun, status: "completed" | "failed"): Promise<void> {
     if (!this.isCurrentActive(active)) return;
-    const summary = active.outputText.trim().slice(-20_000) || null;
+    // Compress the member return into a bounded card before injecting it into
+    // the parked leader session. Raw member output stays on the member run
+    // events; the leader prompt must not accumulate 20KB dumps.
+    const rawOutput = active.outputText;
+    const summary = await this.requestMemberAssignmentSummary(active);
+    if (!this.isCurrentActive(active)) return;
+    active.outputText = rawOutput;
     const fingerprint = await this.projectService.getWorktreeFingerprint(active.taskId);
     await this.closeMemberAssignment(active.taskId, active.runId, status, summary);
     await this.completeAndReleaseActive(active, [], fingerprint);
@@ -4160,6 +4201,65 @@ function assertRunnableTask(task: TaskRecord, allowDeliveryReview: boolean): voi
   if (["accepted", "abandoned"].includes(task.status)) throw new Error(`Task is ${task.status}.`);
   const allowed = ["ready_to_run", "needs_attention", ...(allowDeliveryReview ? ["delivery_review"] : [])];
   if (!allowed.includes(task.status)) throw new Error(`Task is ${task.status} and cannot start another Agent Run.`);
+}
+
+const MEMBER_RESULT_FIELD_LIMIT = 1_500;
+const MEMBER_RESULT_CARD_LIMIT = 6_000;
+const MEMBER_RESULT_FALLBACK_EXCERPT = 1_200;
+
+function readStructuredText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function clipMemberResultField(value: string): string {
+  if (value.length <= MEMBER_RESULT_FIELD_LIMIT) return value;
+  return `${value.slice(0, MEMBER_RESULT_FIELD_LIMIT - 1)}…`;
+}
+
+function formatMemberAssignmentCard(fields: {
+  conclusions: string;
+  evidence: string;
+  risks: string;
+  nextStep: string;
+}): string {
+  const card = [
+    "Conclusions:",
+    clipMemberResultField(fields.conclusions) || "None.",
+    "",
+    "Evidence:",
+    clipMemberResultField(fields.evidence) || "None.",
+    "",
+    "Risks:",
+    clipMemberResultField(fields.risks) || "None.",
+    "",
+    "Next step:",
+    clipMemberResultField(fields.nextStep) || "None.",
+  ].join("\n");
+  return card.length <= MEMBER_RESULT_CARD_LIMIT ? card : `${card.slice(0, MEMBER_RESULT_CARD_LIMIT - 1)}…`;
+}
+
+function memberAssignmentCardFromStructured(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const conclusions = readStructuredText(record.conclusions);
+  if (!conclusions) return null;
+  return formatMemberAssignmentCard({
+    conclusions,
+    evidence: readStructuredText(record.evidence),
+    risks: readStructuredText(record.risks),
+    nextStep: readStructuredText(record.nextStep),
+  });
+}
+
+function fallbackMemberAssignmentSummary(outputText: string): string | null {
+  const excerpt = outputText.trim().slice(-MEMBER_RESULT_FALLBACK_EXCERPT);
+  if (!excerpt) return null;
+  return formatMemberAssignmentCard({
+    conclusions: "The member finished, but a structured summary could not be produced. Inspect the member run for full output.",
+    evidence: excerpt,
+    risks: "Structured summary is unavailable.",
+    nextStep: "Inspect the member run history, then continue as squad leader.",
+  });
 }
 
 function hashText(value: string): string {
