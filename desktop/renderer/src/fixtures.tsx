@@ -552,14 +552,14 @@ function SquadThreadFixture(): ReactElement {
       style={{ "--thread-leader-accent": "#5b6ee1" } as CSSProperties}
       aria-label="Squad thread"
     >
-      <ThreadMessage role="assistant" copyText="I'll send Forge after the three nits.">
+      <ThreadMessage role="assistant" model="gpt-5.2" copyText="I'll send Forge after the three nits.">
         <MarkdownMessage text="I'll send Forge after the three nits." />
       </ThreadMessage>
       <SquadMemberCardPanel
         status="completed"
         goal="Fix Sentinel's three nits on the vowel-nucleus reuse badge work. No new product behavior beyond these."
       />
-      <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} />
+      <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} model="gpt-5.2" />
     </section>
   );
 }
@@ -1945,6 +1945,25 @@ const catalog: FixtureSection[] = [
         frame: "sidebar",
         render: () => <AgentDockFixture openDock={false} tasks={sidebarStatusTasks} />,
       },
+      {
+        id: "task-labels",
+        title: "Task labels",
+        note: "Structured label chips with short titles, mixed with unlabeled rows",
+        frame: "sidebar",
+        render: () => (
+          <AgentDockFixture
+            openDock={false}
+            tasks={[
+              { ...makeFloorTask("label-1", "running", "Add GitHub-style labels to tasks"), label: "feat" },
+              { ...makeFloorTask("label-2", "ready_to_run", "Fix sidebar label wrap on narrow windows"), label: "bug" },
+              { ...makeFloorTask("label-3", "delivery_review", "Explore structured metadata for task floor"), label: "idea" },
+              { ...makeFloorTask("label-4", "accepted", "Document task categorization guidelines"), label: "docs" },
+              { ...makeFloorTask("label-5", "ready_to_run", "Refactor task title parser and adapters"), label: "chore" },
+              { ...makeFloorTask("label-6", "running", "Legacy unlabeled task without category chip") },
+            ]}
+          />
+        ),
+      },
     ],
   },
   {
@@ -2953,7 +2972,7 @@ const catalog: FixtureSection[] = [
       {
         id: "markdown-table",
         title: "Markdown table",
-        note: "GFM pipe tables render as a real table, not raw pipes",
+        note: "GFM pipe tables render as a real table, not raw pipes; hover the assistant avatar for its model",
         width: 720,
         render: () => (
           <section className="thread" aria-label="Markdown table">
@@ -2962,7 +2981,7 @@ const catalog: FixtureSection[] = [
                 <MarkdownMessage text={"Need a compact grid.\n\n| check | result |\n|:--- | ---:|\n| typecheck | pass |\n| fixtures | **yes** |"} />
               </ThreadMessage>
             </div>
-            <ThreadMessage role="assistant" copyText={markdownTableCopy}>
+            <ThreadMessage role="assistant" model="gpt-5.2" copyText={markdownTableCopy}>
               <MarkdownMessage text={markdownTableCopy} />
             </ThreadMessage>
           </section>
@@ -3097,7 +3116,7 @@ const catalog: FixtureSection[] = [
         title: "Assignment result",
         note: "markdown delivery card with the member's own mark",
         width: 720,
-        render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} />,
+        render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} model="gpt-5.2" />,
       },
       {
         id: "leader-and-result",

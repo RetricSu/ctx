@@ -263,6 +263,17 @@ test("custom Agent avatars render through one shared mark with glyph fallback", 
   assert.match(appStyles, /\.side-chat-thread \.tool-event-stack \{[^}]*margin-left: 52px;/);
 });
 
+test("history avatars expose the model recorded on their Agent Run", () => {
+  assert.match(conversationSource, /modelAttributionTitle/);
+  assert.match(conversationSource, /title=\{avatarTitle\}/);
+  assert.match(appSource, /model=\{speakingModel\(props\.agentRuns, runId\)\}/);
+  assert.match(deskConversationSource, /model=\{modelForRun\(props\.runs, runId\)\}/);
+  assert.match(sideChatDrawerSource, /model=\{props\.run\.runtimeTarget\.model\?\.modelId \?\? null\}/);
+  assert.match(squadMemberCardSource, /title=\{memberAvatarTitle\}/);
+  assert.match(appSource, /squadAssignmentModel\(props\.assignments, props\.agents, props\.memberRuns, event\.message\)/);
+  assert.match(fixturesSource, /hover the assistant avatar for its model/);
+});
+
 test("Agent continuity requires an explicit retain or dismiss decision", () => {
   assert.match(agentManagerSource, /Agent continuity/);
   assert.match(agentManagerSource, /ctxDesktop[?!]\.listAgentContinuity/);
@@ -415,6 +426,17 @@ test("handoff tasks stay distinguishable in the sidebar and runtime catalog can 
   assert.match(runtimePickerSource, /retry: \(\) =>/);
   assert.match(workflowRailSource, /Couldn&apos;t load models for this runtime/);
   assert.match(workflowRailSource, /onClick=\{actionCatalog\.retry\}/);
+});
+
+test("sidebar shows structured label chips for labeled tasks and preserves unlabeled rows", () => {
+  assert.match(sidebarSource, /task\.label \?/);
+  assert.match(sidebarSource, /className="task-link-main"/);
+  assert.match(sidebarSource, /className="chip task-label-chip"/);
+  assert.match(sidebarSource, /<span title=\{task\.title\}>\{task\.title\}<\/span>/);
+  assert.match(appStyles, /\.task-link-main \{/);
+  assert.match(appStyles, /\.task-label-chip \{/);
+  assert.match(appSource, /if \(isLeaderEvent && event\.kind === "task-renamed"\)/);
+  assert.match(appSource, /\.\.\.\(event\.label !== undefined \? \{ label: event\.label \} : \{\}\)/);
 });
 
 test("run controls expose conversation, retries, and stop without playbooks", () => {

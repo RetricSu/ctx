@@ -1,4 +1,6 @@
 import {
+  isTaskLabel,
+  TASK_LABELS,
   taskFloorBand,
   taskRosterOwner,
   type AgentDefinition,
@@ -20,6 +22,7 @@ import {
   type SquadEditableFields,
   type TaskAccessMode,
   type TaskFloorBand,
+  type TaskLabel,
   type TaskPlacement,
   type TaskRecord,
   type UpdateAgentInput,
@@ -59,7 +62,7 @@ export const DELETE_CLAIM_NAME = "delete_claim";
 export const DELETE_CLAIM_DESCRIPTION = "Delete a Context claim from this task's worktree. Requires human approval.";
 
 export const RENAME_TASK_NAME = "rename_task";
-export const RENAME_TASK_DESCRIPTION = "Rename this ctx task so the Projects sidebar shows a short name. After the first title, only rename if the overall conversation has shifted — consider every turn, not just the latest follow-up.";
+export const RENAME_TASK_DESCRIPTION = "Rename this ctx task with a required classification label (feat/bug/idea/docs/chore) so the Projects sidebar shows a short name. After the first title, only rename if the overall conversation has shifted — consider every turn, not just the latest follow-up.";
 
 /** True while the sidebar title is still the original first user message. */
 export function taskTitleNeedsRename(task: { title: string; initialMessage?: string }): boolean {
@@ -257,8 +260,13 @@ export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status"
  * - UpdateTaskOwner — update owner of a queued task before starting it
  * - StartTask — start a queued task in this project from the board
  */
+export interface RenameTaskToolInput {
+  title: string;
+  label: TaskLabel;
+}
+
 export function renameTaskTool(
-  execute: (title: string, context: ToolContext) => Promise<string>,
+  execute: (input: RenameTaskToolInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
   return {
     name: RENAME_TASK_NAME,
@@ -266,8 +274,15 @@ export function renameTaskTool(
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: { title: { type: "string", description: "New task title, max 80 chars." } },
-      required: ["title"],
+      properties: {
+        title: { type: "string", description: "New task title, max 80 chars." },
+        label: {
+          type: "string",
+          enum: [...TASK_LABELS],
+          description: "Category label: feat (feature/enhancement), bug (bug fix), idea (exploration/prototype/proposal), docs (documentation), chore (refactor/deps/maintenance).",
+        },
+      },
+      required: ["title", "label"],
     },
     policy: {
       lanes: ["main"],
@@ -275,23 +290,28 @@ export function renameTaskTool(
       approval: "auto",
     },
     parse: parseRenameTaskInput,
-    execute: (input, context) => execute((input as { title: string }).title, context),
+    execute: (input, context) => execute(input as RenameTaskToolInput, context),
     pi: {
       label: "Rename task",
-      promptSnippet: "Rename the ctx task sidebar title",
+      promptSnippet: "Rename the ctx task sidebar title with a structured label",
       promptGuidelines: [
-        "Use rename_task after you understand the user request. Keep the title under 80 characters and name the work, do not paste the first message. If the task already has a short name, only rename when the overall conversation has shifted — original request plus later turns, not just this follow-up.",
+        "Use rename_task after you understand the user request. Classify the task with a required label (feat, bug, idea, docs, chore) and keep the title under 80 characters. Name the work, do not paste the first message. If the task already has a short name, only rename when the overall conversation has shifted — original request plus later turns, not just this follow-up.",
       ],
     },
   };
 }
 
-export function parseRenameTaskInput(input: unknown): { title: string } {
-  const title = input && typeof input === "object" && !Array.isArray(input)
-    ? (input as { title?: unknown }).title
+export function parseRenameTaskInput(input: unknown): RenameTaskToolInput {
+  const obj = input && typeof input === "object" && !Array.isArray(input)
+    ? (input as { title?: unknown; label?: unknown })
     : undefined;
+  const title = obj?.title;
   if (typeof title !== "string") throw new Error("title required");
-  return { title };
+  const label = obj?.label;
+  if (typeof label !== "string" || !isTaskLabel(label)) {
+    throw new Error(`label required and must be one of: ${TASK_LABELS.join(", ")}`);
+  }
+  return { title, label };
 }
 
 export interface ShowImageInput {

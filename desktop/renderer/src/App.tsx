@@ -2532,7 +2532,12 @@ export function App(): ReactElement {
       }
       if (isLeaderEvent && event.kind === "task-renamed") {
         setTasks((current) => current.map((task) => task.id === event.taskId
-          ? { ...task, title: event.title, updatedAt: new Date().toISOString() }
+          ? {
+              ...task,
+              title: event.title,
+              ...(event.label !== undefined ? { label: event.label } : {}),
+              updatedAt: new Date().toISOString(),
+            }
           : task));
       }
       if (isLeaderEvent && event.kind === "task-deleted") {
@@ -3814,7 +3819,7 @@ const TaskThread = memo(function TaskThread(props: {
       ) : null}
 
       {showAgentWorkingHint ? (
-        <ThreadMessage role="assistant" agent={props.agent ?? null}><p className="thinking-line">{props.agentName} is working</p></ThreadMessage>
+        <ThreadMessage role="assistant" model={props.agentRuns.at(-1)?.runtimeTarget.model?.modelId ?? null} agent={props.agent ?? null}><p className="thinking-line">{props.agentName} is working</p></ThreadMessage>
       ) : null}
     </section>
   );
@@ -3884,6 +3889,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         copyText={copyText}
         timing={timings.get(textTimingKey) ?? null}
         runId={runId}
+        model={speakingModel(props.agentRuns, runId)}
         agent={speakingAgent(props.agentRuns, props.agents, runId) ?? props.agent ?? null}
         onQuote={props.onQuoteMessage}
         onOpenDetails={() => props.onOpenAgentDetails(runId)}
@@ -4050,6 +4056,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
             key={item.id}
             message={event.message}
             member={squadAssignmentMember(props.assignments, props.agents, event.message)}
+            model={squadAssignmentModel(props.assignments, props.agents, props.memberRuns, event.message)}
           />,
         );
         continue;
@@ -4068,14 +4075,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     }
     if (event.kind === "image") {
       rendered.push(
-        <ThreadMessage role="assistant" runId={event.runId ?? null} agent={speakingAgent(props.agentRuns, props.agents, event.runId ?? null) ?? props.agent ?? null} key={item.id}>
+        <ThreadMessage role="assistant" runId={event.runId ?? null} model={speakingModel(props.agentRuns, event.runId ?? null)} agent={speakingAgent(props.agentRuns, props.agents, event.runId ?? null) ?? props.agent ?? null} key={item.id}>
           <AgentSharedImage attachment={event.attachment} caption={event.caption} />
         </ThreadMessage>,
       );
     }
     if (event.kind === "text-preview") {
       rendered.push(
-        <ThreadMessage role="assistant" runId={event.runId ?? null} agent={speakingAgent(props.agentRuns, props.agents, event.runId ?? null) ?? props.agent ?? null} key={item.id}>
+        <ThreadMessage role="assistant" runId={event.runId ?? null} model={speakingModel(props.agentRuns, event.runId ?? null)} agent={speakingAgent(props.agentRuns, props.agents, event.runId ?? null) ?? props.agent ?? null} key={item.id}>
           <AgentSharedText name={event.name} content={event.content} caption={event.caption} truncated={event.truncated} />
         </ThreadMessage>,
       );
@@ -4130,6 +4137,12 @@ function speakingAgent(
   return agents.find((agent) => agent.id === run.agent.agentId) ?? null;
 }
 
+/** Resolves the model recorded on the run that produced a timeline message. */
+function speakingModel(runs: readonly AgentRun[], runId: string | null): string | null {
+  if (!runId) return null;
+  return runs.find((run) => run.id === runId)?.runtimeTarget.model?.modelId ?? null;
+}
+
 /**
  * Resolves the member Agent behind a squad assignment result so its own mark
  * (photo or glyph) can be shown. The followup message only carries the member
@@ -4149,6 +4162,19 @@ function squadAssignmentMember(
   return assignment
     ? agents.find((agent) => agent.id === assignment.toAgentId) ?? null
     : agents.find((agent) => agent.name === memberName) ?? null;
+}
+
+/** Resolves the member run model for the returned assignment card avatar. */
+function squadAssignmentModel(
+  assignments: readonly SquadAssignment[] | undefined,
+  agents: readonly AgentDefinition[],
+  memberRuns: readonly AgentRun[] | undefined,
+  message: string,
+): string | null {
+  const member = squadAssignmentMember(assignments, agents, message);
+  if (!member) return null;
+  const memberRunId = assignments?.find((assignment) => assignment.toAgentId === member.id)?.memberRunId;
+  return memberRunId ? speakingModel(memberRuns ?? [], memberRunId) : null;
 }
 
 function canComposePrimaryTask(project: SavedProject, tasks: TaskRecord[]): boolean {

@@ -833,10 +833,18 @@ export interface TaskConversationOutboxMessage {
   message: string;
 }
 
+export const TASK_LABELS = ["feat", "bug", "idea", "docs", "chore"] as const;
+export type TaskLabel = (typeof TASK_LABELS)[number];
+
+export function isTaskLabel(value: unknown): value is TaskLabel {
+  return typeof value === "string" && (TASK_LABELS as readonly string[]).includes(value);
+}
+
 export interface TaskRecord {
   id: string;
   repoId: string;
   title: string;
+  label?: TaskLabel;
   /** Immutable first user message. Legacy tasks fall back to title until their next rename. */
   initialMessage?: string;
   checkCommand: string;
@@ -982,6 +990,7 @@ export interface CreateTaskInput {
 export interface SetTaskTitleInput {
   taskId: string;
   title: string;
+  label?: TaskLabel;
 }
 
 export interface UpdateTaskOwnerInput {
@@ -1427,7 +1436,7 @@ export interface TaskRunEventIdentity {
 
 export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "status"; status: TaskStatus; message: string }
-  | { kind: "task-renamed"; title: string }
+  | { kind: "task-renamed"; title: string; label?: TaskLabel }
   | { kind: "task-deleted" }
   | { kind: "text"; sessionId: string; text: string }
   | { kind: "image"; attachment: ImageAttachmentMetadata; caption: string | null }

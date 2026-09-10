@@ -109,6 +109,7 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
           copyText={copyText}
           timing={timings.get(textTimingKey) ?? null}
           runId={runId}
+          model={modelForRun(props.runs, runId)}
           agent={props.agent ?? null}
           onQuote={props.onQuoteMessage}
           onOpenDetails={() => props.onOpenAgentDetails(runId)}
@@ -220,14 +221,14 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
       }
       if (event.kind === "image") {
         rendered.push(
-          <ThreadMessage role="assistant" runId={event.runId ?? null} agent={props.agent ?? null} key={item.id}>
+          <ThreadMessage role="assistant" runId={event.runId ?? null} model={modelForRun(props.runs, event.runId ?? null)} agent={props.agent ?? null} key={item.id}>
             <AgentSharedImage attachment={event.attachment} caption={event.caption} />
           </ThreadMessage>,
         );
       }
       if (event.kind === "text-preview") {
         rendered.push(
-          <ThreadMessage role="assistant" runId={event.runId ?? null} agent={props.agent ?? null} key={item.id}>
+          <ThreadMessage role="assistant" runId={event.runId ?? null} model={modelForRun(props.runs, event.runId ?? null)} agent={props.agent ?? null} key={item.id}>
             <AgentSharedText name={event.name} content={event.content} caption={event.caption} truncated={event.truncated} />
           </ThreadMessage>,
         );
@@ -296,7 +297,7 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
           busyAction: props.busyAction,
           runStatuses: session?.run ? [session.run.status] : [],
         }) ? (
-          <ThreadMessage role="assistant" agent={props.agent ?? null}>
+          <ThreadMessage role="assistant" model={session?.run?.runtimeTarget.model?.modelId ?? null} agent={props.agent ?? null}>
             <p className="thinking-line">{props.agentName} is working…</p>
           </ThreadMessage>
         ) : null}
@@ -306,4 +307,9 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
       {stateNotice ? <div className="desk-run-state-divider" aria-hidden="true" /> : null}
     </section>
   );
+}
+
+function modelForRun(runs: readonly AgentRun[], runId: string | null): string | null {
+  if (!runId) return null;
+  return runs.find((run) => run.id === runId)?.runtimeTarget.model?.modelId ?? null;
 }
