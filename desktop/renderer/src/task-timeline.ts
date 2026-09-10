@@ -1,5 +1,5 @@
 import { mergeToolDetail } from "../../shared/tool-detail.js";
-import type { AgentRun, ImageAttachmentMetadata, RunEventRecord, RuntimeError, TaskPermissionRequest, TaskQuestionRequest, TaskRecord, TaskRunEvent, TaskStatus } from "../../shared/ipc.js";
+import { isTaskLabel, type AgentRun, type ImageAttachmentMetadata, type RunEventRecord, type RuntimeError, type TaskPermissionRequest, type TaskQuestionRequest, type TaskRecord, type TaskRunEvent, type TaskStatus } from "../../shared/ipc.js";
 
 export interface MessageTiming {
   startedAt: string;
@@ -264,7 +264,12 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
     return { ...base, kind: "status", status: payload.status, message: payload.message };
   }
   if (record.kind === "task-renamed" && typeof payload.title === "string") {
-    return { ...base, kind: "task-renamed", title: payload.title };
+    return {
+      ...base,
+      kind: "task-renamed",
+      title: payload.title,
+      ...(isTaskLabel(payload.label) ? { label: payload.label } : {}),
+    };
   }
   if (record.kind === "image" && isImageAttachment(payload.attachment)) {
     return {

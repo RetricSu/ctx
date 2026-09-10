@@ -161,12 +161,24 @@ function contextToolInstructions(lane?: AgentRunLane): string[] {
 
 function taskTitleInstructions(task: TaskRecord, lane?: AgentRunLane): string[] {
   if (lane === "side" || lane === "member") return [];
+  if (taskTitleNeedsRename(task)) {
+    return [
+      "",
+      "Task title:",
+      "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Classify the work with a required label (feat, bug, idea, docs, chore) and provide a short title (max 80 chars) that names the work, not a paste of the first message. Later turns may rename again or change the label only if the overall work has shifted; name the whole conversation, not just the latest follow-up.",
+    ];
+  }
+  if (!task.label) {
+    return [
+      "",
+      "Task title:",
+      "The current title is already a short name for this task, but it lacks a category label. Call the rename_task tool once with a required label (feat, bug, idea, docs, chore) and the current short title (do not paste the first message; do not invent a new title unless work shifted). Later turns may rename again or change the label only if the overall work has shifted; name the whole conversation — original request plus later turns — not just this follow-up.",
+    ];
+  }
   return [
     "",
     "Task title:",
-    taskTitleNeedsRename(task)
-      ? "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Use a short title (max 80 chars) that names the work, not a paste of the first message. Later turns may rename again only if the overall work has shifted; name the whole conversation, not just the latest follow-up."
-      : "The current title is already a short name for this task. You may call rename_task if the overall work has genuinely shifted across turns. Name the whole conversation — original request plus later turns — not just this follow-up.",
+    "The current title is already a short name for this task. You may call rename_task if the overall work has genuinely shifted across turns (updating the label only if the nature of the work shifted). Name the whole conversation — original request plus later turns — not just this follow-up.",
   ];
 }
 

@@ -237,7 +237,7 @@ test("generated runtime plugin templates do not embed static import declarations
 test("Oh My Pi tool adapters use its native TypeBox shim", async () => {
   const session = await openAgentToolSession({
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
-    tools: [renameTaskTool(async (title) => `Renamed to ${title.trim()}`)],
+    tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
     piRuntimeId: "omp",
   });
   try {
@@ -261,7 +261,7 @@ test("Pi injects a rename_task extension for a main-lane Agent", async () => {
   const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
   const session = await openAgentToolSession({
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
-    tools: [renameTaskTool(async (title) => `Renamed to ${title.trim()}`)],
+    tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
   });
   try {
     await service.start({

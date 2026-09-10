@@ -48,6 +48,7 @@ import {
   type TaskDiffLedger,
   type ImageAttachmentMetadata,
   type TaskPlacement,
+  type TaskLabel,
   type TaskRecord,
   type TaskStatus,
   type AppSettings,
@@ -306,7 +307,7 @@ export class ProjectService {
     await this.saveState(state);
   }
 
-  async setTaskTitle(taskId: string, title: string): Promise<TaskRecord> {
+  async setTaskTitle(taskId: string, title: string, label?: TaskLabel): Promise<TaskRecord> {
     const trimmed = title.trim().replace(/\s+/g, " ").slice(0, 80);
     if (!trimmed) throw new Error("Task title is required.");
     const state = await this.loadState();
@@ -315,10 +316,12 @@ export class ProjectService {
     if (task.status === "accepted" || task.status === "abandoned") {
       throw new Error(`Task is ${task.status} and its title can no longer be changed.`);
     }
+    const nextLabel = label !== undefined ? label : task.label;
     const updated: TaskRecord = {
       ...task,
       title: trimmed,
       initialMessage: task.initialMessage ?? task.title,
+      ...(nextLabel !== undefined ? { label: nextLabel } : {}),
       updatedAt: this.isoNow(),
     };
     state.tasks[taskId] = updated;

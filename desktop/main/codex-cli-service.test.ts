@@ -127,7 +127,7 @@ test("Codex injects an auto-approved ctx_tools MCP server for a main-lane Agent"
   const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
   const session = await openAgentToolSession({
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
-    tools: [renameTaskTool(async (title) => `Renamed to ${title.trim()}`)],
+    tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
   });
   try {
     await service.start({
@@ -168,7 +168,7 @@ test("Codex ask MCP server is injected without auto-approval", async () => {
   const session = await openAgentToolSession({
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [
-      renameTaskTool(async (title) => title),
+      renameTaskTool(async (input) => input.title),
       {
         name: "create_agent",
         description: "Create an Agent.",

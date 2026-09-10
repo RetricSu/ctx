@@ -6,6 +6,9 @@ import path from "node:path";
 import {
   DESKTOP_IPC,
   isDeskTaskId,
+  isTaskLabel,
+  TASK_LABELS,
+  type TaskLabel,
   AGENT_AVATAR_MIME_TYPES,
   MAX_AGENT_AVATAR_BYTES,
   type AnswerProjectMemoryInterviewInput,
@@ -338,7 +341,7 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.setTaskTitle, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertSetTaskTitleInput(input);
-    return projectService.setTaskTitle(parsed.taskId, parsed.title);
+    return projectService.setTaskTitle(parsed.taskId, parsed.title, parsed.label);
   });
 
   ipcMain.handle(DESKTOP_IPC.updateTaskOwner, async (event, input: unknown) => {
@@ -1400,7 +1403,16 @@ function assertSetTaskTitleInput(value: unknown): SetTaskTitleInput {
   const input = value as Record<string, unknown>;
   assertString(input.taskId, "taskId");
   assertString(input.title, "title");
-  return { taskId: input.taskId, title: input.title };
+  if (input.label !== undefined) {
+    if (typeof input.label !== "string" || !isTaskLabel(input.label)) {
+      throw new Error(`label must be one of: ${TASK_LABELS.join(", ")}`);
+    }
+  }
+  return {
+    taskId: input.taskId,
+    title: input.title,
+    ...(input.label !== undefined ? { label: input.label as TaskLabel } : {}),
+  };
 }
 
 function assertUpdateTaskOwnerInput(value: unknown): UpdateTaskOwnerInput {
