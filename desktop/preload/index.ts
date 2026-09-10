@@ -87,6 +87,7 @@ const api: DesktopApi = Object.freeze({
   getPreferredSystemLanguages: () => ipcRenderer.invoke(DESKTOP_IPC.getPreferredSystemLanguages),
   inspectTrayPreview: (selectedTaskId?: string | null, history?: TrayHistoryWindow): Promise<TrayPreview> => ipcRenderer.invoke(DESKTOP_IPC.inspectTrayPreview, selectedTaskId ?? null, history),
   openTaskFromTray: (taskId?: string | null) => ipcRenderer.invoke(DESKTOP_IPC.openTaskFromTray, taskId ?? null),
+  setTrayHeight: (height: number): Promise<number> => ipcRenderer.invoke(DESKTOP_IPC.setTrayHeight, height),
   onTrayTaskOpened: (listener: (taskId: string) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, taskId: string) => listener(taskId);
     ipcRenderer.on(DESKTOP_IPC.trayTaskOpened, wrapped);

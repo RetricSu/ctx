@@ -79,6 +79,7 @@ export const DESKTOP_IPC = {
   getPreferredSystemLanguages: "ctx-desktop:system:preferred-languages",
   inspectTrayPreview: "ctx-desktop:tray:inspect-preview",
   openTaskFromTray: "ctx-desktop:tray:open-task",
+  setTrayHeight: "ctx-desktop:tray:set-height",
   trayTaskOpened: "ctx-desktop:tray:task-opened",
   markRemindersSeen: "ctx-desktop:reminders:mark-seen",
   chooseProject: "ctx-desktop:project:choose",
@@ -424,6 +425,7 @@ export interface DesktopApi {
   getPreferredSystemLanguages(): Promise<string[]>;
   inspectTrayPreview(selectedTaskId?: string | null, history?: TrayHistoryWindow): Promise<TrayPreview>;
   openTaskFromTray(taskId?: string | null): Promise<void>;
+  setTrayHeight(height: number): Promise<number>;
   onTrayTaskOpened(listener: (taskId: string) => void): () => void;
   markRemindersSeen(taskIds?: string[] | null): Promise<void>;
   chooseProject(): Promise<ProjectSelectionResult>;

@@ -86,6 +86,7 @@ test("left-clicking the tray toggles a connected preview card instead of opening
   assert.doesNotMatch(mainSource, /setContextMenu/);
   assert.doesNotMatch(mainSource, /tray\.on\("click", \(\) => showMainWindow\(\)\)/);
   assert.match(mainSource, /onOpenTaskFromTray: focusTaskFromTray/);
+  assert.match(mainSource, /onSetTrayHeight: updateTrayHeight/);
   assert.match(mainSource, /DESKTOP_IPC\.trayTaskOpened, taskId/);
 });
 

@@ -8697,6 +8697,7 @@ html.tray-anchor-above .tray-card {
 }
 
 .tray-card {
+  position: relative;
   display: flex;
   height: 100%;
   flex-direction: column;
@@ -8705,6 +8706,52 @@ html.tray-anchor-above .tray-card {
   border-radius: var(--radius-xl);
   background: var(--surface-popover);
   box-shadow: var(--shadow-popover);
+}
+
+.tray-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  height: 10px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.tray-resize::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 32px;
+  height: 3px;
+  transform: translateX(-50%);
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  opacity: 0.5;
+  transition: opacity 120ms var(--ease-out);
+}
+
+html.tray-anchor-above .tray-resize {
+  top: 0;
+  bottom: auto;
+}
+
+html.tray-anchor-above .tray-resize::after {
+  top: 4px;
+  bottom: auto;
+}
+
+.tray-resize:hover,
+.tray-card.is-resizing .tray-resize {
+  background: var(--accent-soft);
+}
+
+.tray-resize:hover::after,
+.tray-card.is-resizing .tray-resize::after {
+  opacity: 1;
+  background: var(--accent);
 }
 
 .tray-card-header {

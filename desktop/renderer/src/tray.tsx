@@ -1,6 +1,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { TrayPreview, TrayHistoryWindow } from "../../shared/ipc.js";
+import { MIN_TRAY_HEIGHT, TRAY_HEIGHT_KEY } from "../../shared/tray-geometry.js";
 import { TrayPreviewCard } from "./components/TrayPreviewCard.js";
 import { affectsTrayPreview, createTrayRefresh } from "./tray-refresh.js";
 import "./app.css";
@@ -19,6 +20,23 @@ function TrayApp() {
   const historyRef = useRef<TrayHistoryWindow>({});
   const readingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      const raw = window.localStorage.getItem(TRAY_HEIGHT_KEY);
+      if (raw !== null) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed >= MIN_TRAY_HEIGHT) {
+          void api.setTrayHeight(parsed);
+        }
+      }
+    } catch {
+      // Storage can be unavailable
+    }
+  }, []);
+
   useEffect(() => {
     const api = window.ctxDesktop;
     if (!api) return;

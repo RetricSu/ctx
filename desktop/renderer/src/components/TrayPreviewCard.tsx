@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ReactElement } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { Bell, ChevronLeft, ExternalLink, Folder } from "lucide-react";
 import { SEEN_REMINDERS_KEY } from "../../../shared/reminders.js";
+import { MIN_TRAY_HEIGHT, TRAY_HEIGHT_KEY } from "../../../shared/tray-geometry.js";
 import type { TaskStatus, TrayNotification, TrayPreview, TrayPreviewMessage, TrayPreviewAgent } from "../../../shared/ipc.js";
 import { MarkdownMessage, ThreadMessage, ToolEvent } from "./Conversation.js";
 
@@ -25,6 +26,9 @@ export function TrayPreviewCard(props: {
   const taskRef = useRef<string | null>(null);
   const [firstId, setFirstId] = useState<string | null>(null);
   const [following, setFollowing] = useState(true);
+  const [resizing, setResizing] = useState(false);
+  const [fixtureHeight, setFixtureHeight] = useState<number | null>(null);
+  const cardRef = useRef<HTMLElement>(null);
   const { tasks, task, tier, messages, notifications, agent } = props.preview;
   const [view, setView] = useState<TrayView>(props.initialView ?? "task");
   const [seenNotificationIds, setSeenNotificationIds] = useState<string[]>(() => loadSeenNotificationIds());
@@ -104,9 +108,79 @@ export function TrayPreviewCard(props: {
     setView("notifications");
   };
 
+  const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    const startScreenY = event.screenY;
+    const startHeight = typeof window !== "undefined" && window.ctxDesktop
+      ? window.innerHeight
+      : (cardRef.current?.getBoundingClientRect().height ?? 480);
+    const anchor = typeof document !== "undefined" && document.documentElement.classList.contains("tray-anchor-above") ? "above" : "below";
+    setResizing(true);
+    let moved = false;
+    let currentHeight = startHeight;
+    let pendingFrame: number | null = null;
+
+    const onMove = (move: PointerEvent) => {
+      moved = true;
+      const deltaY = move.screenY - startScreenY;
+      const target = anchor === "below" ? startHeight + deltaY : startHeight - deltaY;
+      currentHeight = Math.max(MIN_TRAY_HEIGHT, Math.round(target));
+      if (!window.ctxDesktop) {
+        setFixtureHeight(currentHeight);
+      } else if (pendingFrame === null) {
+        pendingFrame = requestAnimationFrame(() => {
+          pendingFrame = null;
+          void window.ctxDesktop?.setTrayHeight(currentHeight);
+        });
+      }
+    };
+
+    const onUp = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      if (pendingFrame !== null) {
+        cancelAnimationFrame(pendingFrame);
+        pendingFrame = null;
+      }
+      setResizing(false);
+      if (moved) {
+        if (window.ctxDesktop) {
+          void window.ctxDesktop.setTrayHeight(currentHeight);
+        }
+        try {
+          window.localStorage?.setItem(TRAY_HEIGHT_KEY, String(currentHeight));
+        } catch {
+          // Storage can be unavailable
+        }
+      }
+    };
+
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  };
+
+  const resizeHandle = (
+    <div
+      className="tray-resize"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Resize tray panel"
+      onPointerDown={onResizePointerDown}
+    />
+  );
+
   if (view === "notifications") {
     return (
-      <article className="tray-card">
+      <article
+        className={`tray-card${resizing ? " is-resizing" : ""}`}
+        ref={cardRef}
+        style={fixtureHeight !== null ? { height: fixtureHeight } : undefined}
+      >
         <header className="tray-notifications-header">
           <button
             className="icon-button compact"
@@ -142,13 +216,18 @@ export function TrayPreviewCard(props: {
             </button>
           ))}
         </div>
+        {resizeHandle}
       </article>
     );
   }
 
   if (!tier || !task) {
     return (
-      <article className="tray-card">
+      <article
+        className={`tray-card${resizing ? " is-resizing" : ""}`}
+        ref={cardRef}
+        style={fixtureHeight !== null ? { height: fixtureHeight } : undefined}
+      >
         <header className="tray-card-header">
           <span className="tray-card-heading">
             <span className="status-dot is-idle" aria-hidden="true" />
@@ -169,6 +248,7 @@ export function TrayPreviewCard(props: {
             Open Ctx
           </button>
         </footer>
+        {resizeHandle}
       </article>
     );
   }
@@ -176,7 +256,11 @@ export function TrayPreviewCard(props: {
   const openLabel = `Open ${task.title}`;
 
   return (
-    <article className="tray-card">
+    <article
+      className={`tray-card${resizing ? " is-resizing" : ""}`}
+      ref={cardRef}
+      style={fixtureHeight !== null ? { height: fixtureHeight } : undefined}
+    >
       <header className="tray-selector">
         <div className="tray-selector-top">
           <span className="tray-selector-project" title={task.projectName}>
@@ -233,6 +317,7 @@ export function TrayPreviewCard(props: {
         const scroller = scrollerRef.current;
         if (scroller) scroller.scrollTop = scroller.scrollHeight;
       }}>Jump to latest</button> : null}
+      {resizeHandle}
     </article>
   );
 }

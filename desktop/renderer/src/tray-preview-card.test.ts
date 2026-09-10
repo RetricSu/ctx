@@ -36,3 +36,10 @@ test("tray renders full long text and shared running/completed/error tool detail
   assert.match(html, /status-error/);
   assert.equal((html.match(/END_OF_TOOL/g) ?? []).length, 6);
 });
+
+test("tray preview card renders a resize separator for user height adjustment", () => {
+  const html = render([]);
+  assert.match(html, /class="tray-resize"/);
+  assert.match(html, /role="separator"/);
+  assert.match(html, /aria-label="Resize tray panel"/);
+});
