@@ -18,10 +18,12 @@ import {
   type RuntimeModelRef,
   type RuntimeTarget,
   type RuntimeInspection,
+  type RuntimeError,
   type TaskQuestionRequest,
 } from "../shared/ipc.js";
 import type { TaskAccessMode } from "../shared/ipc.js";
 import {
+  AgentRuntimeError,
   RuntimeStructuredOutputError,
   type AgentRuntimeEvent,
   type AgentRuntimePermissionReply,
@@ -30,6 +32,7 @@ import {
 } from "./agent-runtime.js";
 import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 import { runtimeToolAdapters, type AgentToolSession } from "./agent-tools.js";
+import { isTransportFailure } from "../shared/transport.js";
 
 const execFileAsync = promisify(execFile);
 const LOOPBACK_HOST = "127.0.0.1";
@@ -763,8 +766,7 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
         ...(model ? { model: { providerID: model.providerId, modelID: model.modelId } } : {}),
       }, { throwOnError: true });
       if (result.data.info.error) {
-        const detail = structuredOutputErrorDetail(result.data.info.error);
-        throw new Error(`OpenCode response failed${detail ? `: ${detail}` : "."}`);
+        throw new AgentRuntimeError(openCodeRuntimeError(result.data.info.error, "OpenCode response failed."));
       }
       return result.data.parts
         .filter((part): part is typeof part & { type: "text"; text: string } => part.type === "text" && typeof part.text === "string")
@@ -837,16 +839,8 @@ function structuredOutputErrorDetail(error: unknown): string | null {
   return extractErrorText(error) ?? null;
 }
 
-function sessionErrorMessage(properties: Record<string, unknown>): string {
-  return extractErrorText(properties.message)
-    ?? extractErrorText(properties.error)
-    ?? extractErrorText(properties)
-    ?? stringifyUnknown(properties.error ?? properties)
-    ?? "OpenCode reported an error.";
-}
-
 function extractErrorText(value: unknown, depth = 0): string | undefined {
-  if (depth > 5 || value == null) return undefined;
+  if (depth > 8 || value == null) return undefined;
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (!trimmed) return undefined;
@@ -867,12 +861,15 @@ function extractErrorText(value: unknown, depth = 0): string | undefined {
     ?? stringValue(value.name);
 }
 
-function stringifyUnknown(value: unknown): string | undefined {
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return undefined;
-  }
+function openCodeRuntimeError(value: unknown, fallback: string): RuntimeError {
+  const message = extractErrorText(value) ?? fallback;
+  const retryable = isTransportFailure(message);
+  return {
+    runtimeId: "opencode",
+    category: retryable ? "transport" : "provider",
+    message,
+    retryable,
+  };
 }
 
 async function reserveLoopbackPort(): Promise<number> {
@@ -999,8 +996,8 @@ function normalizeSdkEvent(input: unknown, state: SdkEventState): OpenCodeServic
     // completion. Surface it so TaskRunService fails (or reconnects) instead of
     // treating the following session.idle as a successful delivery.
     if (role === "assistant" && info.error !== undefined) {
-      const failed = extractErrorText(info.error) ?? extractErrorText(properties.error) ?? "The model provider failed this turn.";
-      return [{ kind: "error", ...(sessionId ? { sessionId } : {}), message: failed }];
+      const runtimeError = openCodeRuntimeError(info.error, "The model provider failed this turn.");
+      return [{ kind: "error", ...(sessionId ? { sessionId } : {}), message: runtimeError.message, runtimeError }];
     }
     return [{ kind: "raw", type }];
   }
@@ -1127,10 +1124,12 @@ function normalizeSdkEvent(input: unknown, state: SdkEventState): OpenCodeServic
     return [{ kind: "session-status", sessionId, status: statusValue }];
   }
   if (type === "session.error") {
+    const runtimeError = openCodeRuntimeError(properties, "OpenCode reported an error.");
     return [{
       kind: "error",
       ...(sessionId ? { sessionId } : {}),
-      message: sessionErrorMessage(properties),
+      message: runtimeError.message,
+      runtimeError,
     }];
   }
 

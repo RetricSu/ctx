@@ -1,5 +1,5 @@
 import { mergeToolDetail } from "../../shared/tool-detail.js";
-import type { AgentRun, ImageAttachmentMetadata, RunEventRecord, TaskPermissionRequest, TaskQuestionRequest, TaskRecord, TaskRunEvent, TaskStatus } from "../../shared/ipc.js";
+import type { AgentRun, ImageAttachmentMetadata, RunEventRecord, RuntimeError, TaskPermissionRequest, TaskQuestionRequest, TaskRecord, TaskRunEvent, TaskStatus } from "../../shared/ipc.js";
 
 export interface MessageTiming {
   startedAt: string;
@@ -341,13 +341,28 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
     return { ...base, kind: "side-chat-summary", summary: payload.summary };
   }
   if (record.kind === "error" && typeof payload.message === "string") {
-    return { ...base, kind: "error", sessionId: typeof payload.sessionId === "string" ? payload.sessionId : null, message: payload.message };
+    return {
+      ...base,
+      kind: "error",
+      sessionId: typeof payload.sessionId === "string" ? payload.sessionId : null,
+      message: payload.message,
+      ...(isRuntimeError(payload.runtimeError) ? { runtimeError: payload.runtimeError } : {}),
+    };
   }
   return null;
 }
 
 function isFollowupStatus(value: unknown): value is "queued" | "sent" | "cancelled" {
   return value === "queued" || value === "sent" || value === "cancelled";
+}
+
+function isRuntimeError(value: unknown): value is RuntimeError {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const error = value as Record<string, unknown>;
+  return typeof error.runtimeId === "string"
+    && typeof error.category === "string"
+    && typeof error.message === "string"
+    && typeof error.retryable === "boolean";
 }
 
 function isTaskStatus(value: unknown): value is TaskStatus {

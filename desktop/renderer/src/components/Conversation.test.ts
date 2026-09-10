@@ -80,6 +80,23 @@ test("runtime JSON error payloads render as a readable message", () => {
   );
   assert.equal(friendlyErrorMessage('{"name":"MessageAbortedError"}'), "Message Aborted");
   assert.equal(friendlyErrorMessage("Agent runtime crashed."), "Agent runtime crashed.");
+  assert.equal(
+    friendlyErrorMessage(JSON.stringify({
+      error: {
+        code: 400,
+        message: JSON.stringify({
+          error: {
+            code: 400,
+            message: "User location is not supported for the API use.",
+            status: "FAILED_PRECONDITION",
+          },
+          status: "UPSTREAM_ERROR",
+        }),
+        status: "UPSTREAM_ERROR",
+      },
+    })),
+    "User location is not supported for the API use.",
+  );
 });
 
 test("transport failures are classified separately from agent failures", () => {

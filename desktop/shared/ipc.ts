@@ -191,6 +191,22 @@ export interface RuntimeInspection {
 
 export type RuntimeId = "opencode" | "codex" | "pi" | "omp" | "dsh";
 
+/**
+ * Runtime-native failures normalized at the runtime boundary. The runtime
+ * adapter owns decoding and classification; consumers should not inspect the
+ * provider's raw payload again.
+ */
+export type RuntimeErrorCategory = "provider" | "transport" | "auth" | "protocol" | "tool" | "unknown";
+
+export interface RuntimeError {
+  runtimeId: RuntimeId;
+  category: RuntimeErrorCategory;
+  message: string;
+  code?: string | number;
+  status?: string | number;
+  retryable: boolean;
+}
+
 export interface RuntimeProfileOption {
   id: string;
   label: string;
@@ -1442,7 +1458,7 @@ export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "side-review-report"; report: string }
   | { kind: "idle"; sessionId: string }
   | { kind: "delivery-review"; review: DeliveryReview }
-  | { kind: "error"; sessionId: string | null; message: string }
+  | { kind: "error"; sessionId: string | null; message: string; runtimeError?: RuntimeError }
 );
 
 export interface TaskRunResult {

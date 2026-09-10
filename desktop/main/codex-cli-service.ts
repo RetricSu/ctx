@@ -11,11 +11,13 @@ import type {
   RuntimeModelOption,
   RuntimeModelRef,
   RuntimeTarget,
+  RuntimeError,
   TaskPermissionRequest,
   TaskQuestion,
   TaskQuestionRequest,
 } from "../shared/ipc.js";
 import {
+  AgentRuntimeError,
   RuntimeStructuredOutputError,
   type AgentRuntimeEvent,
   type AgentRuntimePermissionReply,
@@ -26,6 +28,7 @@ import {
 import { resolveRuntimeBinary, runtimeProcessEnvironment } from "./runtime-binary.js";
 import { runtimeToolAdapters } from "./agent-tools.js";
 import type { AgentToolMcpServer } from "./agent-tool-adapters.js";
+import { isTransportFailure } from "../shared/transport.js";
 
 const execFileAsync = promisify(execFile);
 export const MINIMUM_CODEX_VERSION = "0.149.0";
@@ -550,29 +553,33 @@ export class CodexCliService implements AgentRuntimeService {
       if (synchronous) {
         this.synchronousTurns.delete(turnId);
         clearTimeout(synchronous.timeout);
-        if (status === "failed") synchronous.reject(new Error(turnFailure(turn)));
+        if (status === "failed") synchronous.reject(new AgentRuntimeError(codexRuntimeError(turn, "Codex turn failed.")));
         else synchronous.resolve(synchronous.text);
       }
-      if (status === "failed") this.emit({ kind: "error", sessionId, message: turnFailure(turn) });
+      if (status === "failed") {
+        const runtimeError = codexRuntimeError(turn, "Codex turn failed.");
+        this.emit({ kind: "error", sessionId, message: runtimeError.message, runtimeError });
+      }
       else this.emit({ kind: "idle", sessionId });
       return;
     }
     if (notification.method === "error") {
-      const message = notificationErrorMessage(notification.params);
+      const runtimeError = codexRuntimeError(notification.params, "Codex reported an error.");
       // Codex will retry the request itself: relay the transient failure so the
       // task stays alive and the user sees a reconnect notice instead of silence.
       if (params.willRetry === true || params.will_retry === true) {
         this.emit({
           kind: "retrying",
           ...(sessionId ? { sessionId } : {}),
-          message: message || "The model provider is reconnecting.",
+          message: runtimeError.message || "The model provider is reconnecting.",
         });
         return;
       }
       this.emit({
         kind: "error",
         ...(sessionId ? { sessionId } : {}),
-        message,
+        message: runtimeError.message,
+        runtimeError,
       });
       return;
     }
@@ -888,10 +895,6 @@ function codexToolDetail(item: Record<string, unknown>): string | undefined {
   return sections.length ? sections.join("\n\n").slice(0, 20_000) : undefined;
 }
 
-function turnFailure(turn: Record<string, unknown>): string {
-  return extractErrorText(turn.error) ?? "Codex turn failed.";
-}
-
 function notificationErrorMessage(params: unknown): string {
   if (isRecord(params)) {
     return extractErrorText(params.error)
@@ -904,7 +907,7 @@ function notificationErrorMessage(params: unknown): string {
 }
 
 function extractErrorText(value: unknown, depth = 0): string | undefined {
-  if (depth > 5 || value == null) return undefined;
+  if (depth > 8 || value == null) return undefined;
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (!trimmed) return undefined;
@@ -937,6 +940,17 @@ function stringifyUnknown(value: unknown): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function codexRuntimeError(value: unknown, fallback: string): RuntimeError {
+  const message = notificationErrorMessage(value) || extractErrorText(value) || fallback;
+  const retryable = isTransportFailure(message);
+  return {
+    runtimeId: "codex",
+    category: retryable ? "transport" : "provider",
+    message,
+    retryable,
+  };
 }
 
 function jsonSafeRecord(value: unknown): Record<string, unknown> {
