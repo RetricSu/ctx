@@ -563,6 +563,46 @@ test("queued tasks can change owner and inherited runtime follows the new Agent"
   assert.equal((await service.getTask(task.id)).ownerAgentId, builder.id);
 });
 
+test("reassigning a queued task with runtime override to a squad resets runtime selection to inherit", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-squad-state-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date("2026-08-23T12:00:00.000Z") });
+  const agents = new AgentService(store);
+  const service = new ProjectService({
+    stateRoot,
+    store,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+  });
+  const preflight = await service.selectRepository(repo);
+  const customOverride = { runtimeId: "omp" as const, profileId: null, model: { providerId: "cursor", modelId: "default" }, reasoningEffort: null };
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Override to squad",
+    runtimeTarget: customOverride,
+  });
+  assert.equal(task.runtimeSelection.mode, "override");
+
+  const builder = (await agents.listAgents()).find((agent) => agent.id === "agent_builder");
+  assert.ok(builder);
+  const builderRuntime = { runtimeId: "pi" as const, profileId: null, model: null, reasoningEffort: null };
+  await agents.updateAgent({ ...builder, runtimeDefaults: builderRuntime });
+
+  const squad = await agents.createSquad({
+    name: "Dev Squad",
+    description: "Test squad",
+    icon: "sparkles",
+    color: "#5b6ee1",
+    leaderAgentId: builder.id,
+    memberAgentIds: [builder.id, "agent_generalist"],
+  });
+
+  const updated = await service.setTaskOwner(task.id, { type: "squad", id: squad.id });
+  assert.equal(updated.ownerAgentId, builder.id);
+  assert.deepEqual(updated.owner, { type: "squad", id: squad.id });
+  assert.deepEqual(updated.runtimeSelection, { mode: "inherit", target: null });
+  assert.deepEqual(updated.runtimeTarget, builderRuntime);
+});
+
 test("task owner cannot change after the queued state", async () => {
   const repo = makeRepo();
   const service = makeService();

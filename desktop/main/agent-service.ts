@@ -358,8 +358,13 @@ export class AgentService {
       const continuity = boundedRetainedContinuity(Object.values(state.agentContinuity), agent.id);
       const snapshot = task.agentSnapshot ?? snapshotAgent(agent, this.isoNow(), continuity);
       const effectiveAccessMode = intersectAccessModes(task.accessMode ?? "ask", snapshot.accessCeiling);
+      const isSquadTask = task.owner?.type === "squad";
+      const runtimeSelection: TaskRecord["runtimeSelection"] = isSquadTask && task.runtimeSelection.mode === "override"
+        ? { mode: "inherit", target: null }
+        : task.runtimeSelection;
       const updatedTask: TaskRecord = {
         ...task,
+        runtimeSelection,
         runtimeTarget,
         agentSnapshot: snapshot,
         updatedAt: this.isoNow(),
@@ -529,16 +534,18 @@ export function resolveRuntimeTarget(
   },
   inventory: RuntimeInventory,
 ): RuntimeTarget {
-  // An inherited squad task stores the leader's resolved target for its main
-  // lane. A member must resolve inheritance from its own Agent default.
-  const squadMemberInheritsAgentDefault = input.task.owner?.type === "squad"
+  // A squad task cannot override runtime: members use their own Agent default,
+  // and the leader uses the leader's Agent default (unless a workflow override
+  // like side chat is explicitly passed).
+  const isSquadTask = input.task.owner?.type === "squad";
+  const squadMemberInheritsAgentDefault = isSquadTask
     && input.agent.id !== input.task.ownerAgentId;
   const target = input.workflowOverride
-    ?? (input.task.runtimeSelection.mode === "override"
-      ? input.task.runtimeSelection.target
-      : squadMemberInheritsAgentDefault
-        ? input.agent.runtimeDefaults ?? input.workspaceDefault
-        : input.task.runtimeTarget ?? input.agent.runtimeDefaults ?? input.workspaceDefault);
+    ?? (squadMemberInheritsAgentDefault
+      ? input.agent.runtimeDefaults ?? input.workspaceDefault
+      : (!isSquadTask && input.task.runtimeSelection.mode === "override")
+        ? input.task.runtimeSelection.target
+        : (isSquadTask ? input.agent.runtimeDefaults ?? input.workspaceDefault : input.task.runtimeTarget ?? input.agent.runtimeDefaults ?? input.workspaceDefault));
   if (!target) throw new Error("Task runtime override is missing a target.");
   return resolveInventoryRuntimeTarget(target, inventory);
 }

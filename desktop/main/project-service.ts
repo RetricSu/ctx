@@ -369,14 +369,20 @@ export class ProjectService {
     if (!ownerAgent || ownerAgent.status !== "active") {
       throw new Error(`Task owner must be an active Agent: ${ownerAgentId}`);
     }
+    const squadOwner = owner.type === "squad";
+    const runtimeSelection: TaskRecord["runtimeSelection"] = squadOwner
+      ? { mode: "inherit", target: null }
+      : task.runtimeSelection;
+    const runtimeTarget = squadOwner || runtimeSelection.mode === "inherit"
+      ? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget()
+      : task.runtimeTarget ?? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget();
     const updated: TaskRecord = {
       ...task,
       owner: { ...owner },
       ownerAgentId,
       squadSnapshot,
-      ...(task.runtimeSelection.mode === "inherit"
-        ? { runtimeTarget: ownerAgent.runtimeDefaults ?? defaultRuntimeTarget() }
-        : {}),
+      runtimeTarget,
+      runtimeSelection,
       updatedAt: this.isoNow(),
     };
     state.tasks[taskId] = updated;
@@ -562,16 +568,21 @@ export class ProjectService {
       preflight.ctxStatus === "uninitialized" ? "pending" : "not_needed";
     const status: TaskStatus = "ready_to_run";
     const now = this.isoNow();
+    const squadOwner = owner?.type === "squad";
+    const runtimeTarget = squadOwner || !input.runtimeTarget
+      ? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget()
+      : input.runtimeTarget;
+    const runtimeSelection: TaskRecord["runtimeSelection"] = squadOwner || !input.runtimeTarget
+      ? { mode: "inherit", target: null }
+      : { mode: "override", target: input.runtimeTarget };
     const task: TaskRecord = {
       id: taskId,
       repoId: preflight.repoId,
       title,
       initialMessage: title,
       checkCommand: input.checkCommand?.trim() ?? "",
-      runtimeTarget: input.runtimeTarget ?? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget(),
-      runtimeSelection: input.runtimeTarget
-        ? { mode: "override", target: input.runtimeTarget }
-        : { mode: "inherit", target: null },
+      runtimeTarget,
+      runtimeSelection,
       accessMode: input.accessMode ?? "ask",
       ownerAgentId,
       owner,
