@@ -356,11 +356,10 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       title="Back to Agent team"
                       onClick={() => setAgentDockPane("team")}
                     >
-                      <ChevronLeft size={15} />
+                      <ChevronLeft size={16} />
                     </button>
                     <span>
                       <strong>Settings</strong>
-                      <small>Ctx Desktop</small>
                     </span>
                   </header>
                   <div className="agent-about">
@@ -374,34 +373,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
                     </span>
                   </div>
                   <div className="agent-settings-list">
-                    <span className="agent-settings-list-title">Settings</span>
                     <button
-                      className="menu-item agent-settings-row"
-                      type="button"
-                      onClick={() => { closeAgentDock(); props.onManageAgents(); }}
-                    >
-                      <Users size={15} aria-hidden="true" />
-                      <span className="agent-settings-copy">
-                        <strong>Manage Agents</strong>
-                        <small>Default agent · {defaultLabel}</small>
-                      </span>
-                      <ChevronRight size={15} aria-hidden="true" />
-                    </button>
-                    <button
-                      className="menu-item agent-settings-row"
-                      type="button"
-                      aria-label="View agent usage"
-                      onClick={() => { setAgentDockPane("usage"); props.onOpenUsage(); }}
-                    >
-                      <Gauge size={15} aria-hidden="true" />
-                      <span className="agent-settings-copy">
-                        <strong>Agent Usage</strong>
-                        <small>Providers and credits</small>
-                      </span>
-                      <ChevronRight size={15} aria-hidden="true" />
-                    </button>
-                    <button
-                      className="menu-item agent-settings-row worktree-policy-row"
+                      className="menu-item agent-dock-tool worktree-policy-row"
                       type="button"
                       role="switch"
                       aria-checked={props.appSettings.deleteWorktreeOnAccept}
@@ -412,12 +385,11 @@ export function Sidebar(props: SidebarProps): ReactElement {
                         deleteWorktreeOnAccept: !props.appSettings.deleteWorktreeOnAccept,
                       })}
                     >
-                      <FolderGit2 size={15} aria-hidden="true" />
-                      <span className="agent-settings-copy">
-                        <strong>Worktrees on accept</strong>
-                        <small>Remove an accepted task&apos;s worktree after delivery.</small>
+                      <FolderGit2 size={16} aria-hidden="true" />
+                      <span>Worktrees on accept</span>
+                      <span className={`settings-switch${props.appSettings.deleteWorktreeOnAccept ? " is-on" : ""}`} aria-hidden="true">
+                        <span />
                       </span>
-                      <span className={`settings-switch${props.appSettings.deleteWorktreeOnAccept ? " is-on" : ""}`} aria-hidden="true" />
                     </button>
                   </div>
                 </section>

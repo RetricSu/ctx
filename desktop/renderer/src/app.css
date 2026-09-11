@@ -825,17 +825,19 @@ button.project-row {
   stroke-width: 1.8;
 }
 
-.agent-dock-tool > .lucide:last-child {
+.agent-dock-tool > .lucide:last-child,
+.agent-dock-tool > .settings-switch {
   margin-left: auto;
 }
 
 .agent-dock-subpage-heading {
   display: grid;
+  min-height: 32px;
   grid-template-columns: var(--control-xs) minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   border-bottom: 1px solid var(--border-subtle);
-  padding-bottom: var(--space-3);
+  padding: 0 2px var(--space-3);
 }
 
 .agent-dock-subpage-heading > span,
@@ -854,7 +856,6 @@ button.project-row {
   white-space: nowrap;
 }
 
-.agent-dock-subpage-heading small,
 .agent-about small {
   color: var(--text-muted);
   font-size: var(--text-xs);
@@ -899,57 +900,6 @@ button.project-row {
   gap: var(--space-1);
   padding-top: var(--space-3);
   border-top: 1px solid var(--border-subtle);
-}
-
-.agent-settings-list-title {
-  padding: var(--space-1) var(--space-3);
-  color: var(--text-faint);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.agent-settings-row {
-  min-height: var(--control-md);
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  color: var(--text-primary);
-  font-weight: var(--weight-regular);
-}
-
-.agent-settings-row:active {
-  background: var(--surface-selected);
-}
-
-.agent-settings-row > .lucide {
-  flex: 0 0 auto;
-  color: var(--text-icon);
-  stroke-width: 1.8;
-}
-
-.agent-settings-row > .lucide:last-child,
-.agent-settings-row > .settings-switch {
-  margin-left: auto;
-}
-
-.agent-settings-copy {
-  display: grid;
-  min-width: 0;
-  gap: var(--space-1);
-}
-
-.agent-settings-copy strong {
-  overflow: hidden;
-  font-size: var(--text-md);
-  font-weight: var(--weight-semibold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-settings-copy small {
-  color: var(--text-muted);
-  font-size: var(--text-xs);
 }
 
 .settings-switch {
