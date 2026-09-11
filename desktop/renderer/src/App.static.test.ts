@@ -624,6 +624,7 @@ test("acceptance failure on another task names the task and offers open or send-
   assert.match(appSource, /selectedTaskIdRef\.current === taskId/);
   assert.match(appSource, /setAcceptanceFailure\(acceptanceFailureNotice\(/);
   assert.match(appSource, /openAgentPanelAfterSelectRef\.current = task\.id/);
+  assert.match(appSource, /openTaskFromNotice\(failed\.taskId, \{ openAgentPanel: true \}\)/);
   assert.match(appSource, /sendDeliveryFeedback\(failed\.taskId, failed\.feedback, failed\.taskTitle\)/);
   assert.match(appSource, /onSendDeliveryFeedback=\{\(message\) => void sendDeliveryFeedback\(selectedTask\.id, message\)\}/);
   assert.match(appSource, /<AcceptanceFailureToast/);
@@ -1905,11 +1906,12 @@ test("in-app notifications are specific and task-jumpable without OS notificatio
   assert.doesNotMatch(appSource, /Notification\.requestPermission/);
   assert.doesNotMatch(sidebarSource, /new Notification/);
 
-  // Jump helpers in App.tsx
+  // Jump helpers in App.tsx. Reminders and question toasts select the task
+  // without opening Agent controls over the conversation.
   assert.match(appSource, /const openTaskFromNotice = useCallback/);
-  assert.match(appSource, /openAgentPanelAfterSelectRef\.current = task\.id/);
   assert.match(appSource, /selectTask\(task\)/);
-  assert.match(appSource, /openTaskFromNotice\(failed\.taskId\)/);
+  assert.match(appSource, /if \(options\?\.openAgentPanel\) openAgentPanelAfterSelectRef\.current = task\.id/);
+  assert.doesNotMatch(appSource, /openTaskFromNotice\(target\.taskId, /);
 
   // Context jump helper avoids clobbering contextPanelOpen in selection effect
   assert.match(appSource, /const openContextAfterSelectRef = useRef/);

@@ -2178,17 +2178,19 @@ export function App(): ReactElement {
     }
   }, [selectedTask]);
 
-  const openTaskFromNotice = useCallback((taskId: string) => {
+  const openTaskFromNotice = useCallback((taskId: string, options?: { openAgentPanel?: boolean }) => {
     const task = tasks.find((candidate) => candidate.id === taskId);
     if (!task) {
       setNotice("That task is no longer available.");
       return;
     }
+    // Reminders and question toasts should land on the conversation. Only the
+    // acceptance-failure toast opens Agent controls, where the check UI lives.
     if (selectedTaskId === task.id) {
-      setAgentPanelOpen(true);
+      if (options?.openAgentPanel) setAgentPanelOpen(true);
       return;
     }
-    openAgentPanelAfterSelectRef.current = task.id;
+    if (options?.openAgentPanel) openAgentPanelAfterSelectRef.current = task.id;
     selectTask(task);
   }, [selectedTaskId, selectTask, tasks]);
 
@@ -2196,7 +2198,7 @@ export function App(): ReactElement {
     const failed = acceptanceFailure;
     if (!failed) return;
     setAcceptanceFailure(null);
-    openTaskFromNotice(failed.taskId);
+    openTaskFromNotice(failed.taskId, { openAgentPanel: true });
   }, [acceptanceFailure, openTaskFromNotice]);
 
   const openProjectContext = useCallback((repoId: string) => {
