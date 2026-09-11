@@ -223,6 +223,11 @@ test("Agent Dock settings show About/version and the accept-worktree policy togg
   assert.match(appSource, /api\.getAppSettings\(\)/);
   assert.match(appSource, /api\.updateAppSettings\(settings\)/);
   assert.match(fixturesSource, /id: "settings-worktree-on"/);
+  const settingsPaneSource = sidebarSource.match(/agentDockPane === "settings"\s*\?\s*\([\s\S]*?\)\s*:\s*\(/)?.[0] ?? "";
+  assert.ok(settingsPaneSource, "settings pane block must be found");
+  assert.doesNotMatch(settingsPaneSource, /Manage Agents/);
+  assert.doesNotMatch(settingsPaneSource, /Agent Usage/);
+  assert.doesNotMatch(appStyles, /\.agent-settings-list-title|\.agent-settings-copy|\.agent-settings-row/);
 });
 
 test("menu-like details dismiss on outside interaction and Escape", () => {
