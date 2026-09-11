@@ -14,6 +14,7 @@ import type {
   AgentRunStatus,
   AgentSnapshot,
   CheckResult,
+  DeliveryImpactCard,
   DeliveryReview,
   DesktopApi,
   ProjectTerminalEvent,
@@ -697,6 +698,7 @@ function DeliveryPanel(props: {
   runInsights?: Record<string, AgentRunConversationInsight>;
   sideChatSnippets?: Record<string, string | null>;
   onSendSideChatToMain?: (runId: string) => void;
+  onRequestClaimUpdate?: (impact: DeliveryImpactCard) => void;
   accepting?: boolean;
   skipping?: boolean;
   deleteConfirming?: boolean;
@@ -734,6 +736,7 @@ function DeliveryPanel(props: {
       deleteConfirming={props.deleteConfirming}
       onAbandon={noop}
       onVerifyImpact={noop}
+      onRequestClaimUpdate={props.onRequestClaimUpdate ?? noop}
       onFinish={noop}
       onSkipCheck={noop}
       onRerunReview={noop}

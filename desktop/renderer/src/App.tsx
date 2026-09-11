@@ -37,6 +37,7 @@ import type {
   SquadAssignment,
   UpdateSquadInput,
   CandidateRecord,
+  DeliveryImpactCard,
   DeliveryReview,
   HandoffArtifact,
   ImageAttachmentInput,
@@ -146,6 +147,7 @@ import {
   type TaskTimelineItem,
 } from "./task-timeline.js";
 import { acceptanceFailureNotice, type AcceptanceFailureNotice } from "./delivery-check.js";
+import { impactedClaimFeedback } from "./delivery-impact.js";
 import { mergeSidebarProjects } from "./project-list.js";
 import { countFloorTasks, formatFloorHeadline, mergeFloorAgentRuns, upsertFloorRun } from "./task-floor.js";
 import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
@@ -1590,15 +1592,25 @@ export function App(): ReactElement {
     }
   }, [activeRepoId, beginTaskAction, endTaskAction]);
 
-  const sendDeliveryFeedback = useCallback(async (taskId: string, message: string, taskTitle?: string) => {
+  const sendDeliveryFeedback = useCallback(async (
+    taskId: string,
+    message: string,
+    optionsOrTitle?: string | { taskTitle?: string; noticeText?: string },
+  ) => {
     const api = window.ctxDesktop;
     if (!api || !message.trim()) return;
+    const options = typeof optionsOrTitle === "string"
+      ? { taskTitle: optionsOrTitle }
+      : (optionsOrTitle ?? {});
     beginTaskAction(taskId, "delivery-feedback");
     setNotice(null);
     try {
       await api.sendTaskFollowup({ taskId, message });
       await refreshWorkspace();
-      setNotice(taskTitle ? `Failure feedback sent to ${taskTitle}.` : "Failure feedback sent to the main Agent.");
+      const defaultNotice = options.taskTitle
+        ? `Feedback sent to ${options.taskTitle}.`
+        : "Feedback sent to the main Agent.";
+      setNotice(options.noticeText ?? defaultNotice);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
@@ -2129,6 +2141,19 @@ export function App(): ReactElement {
       endTaskAction(taskId, claimId);
     }
   }, [beginTaskAction, endTaskAction, memberLive, refreshWorkspace, selectedTask]);
+
+  const requestClaimUpdate = useCallback(async (impact: DeliveryImpactCard) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask || memberLive) return;
+    const feedback = impactedClaimFeedback(impact);
+    const taskTitle = selectedTask.title;
+    await sendDeliveryFeedback(selectedTask.id, feedback, {
+      taskTitle,
+      noticeText: taskTitle
+        ? `Claim update request sent to ${taskTitle}.`
+        : "Claim update request sent to the main Agent.",
+    });
+  }, [memberLive, selectedTask, sendDeliveryFeedback]);
 
   const finishTask = useCallback(async (options?: { skipCheck?: boolean }) => {
     const api = window.ctxDesktop;
@@ -2968,6 +2993,7 @@ export function App(): ReactElement {
                 onDelete={() => void deleteTask()}
                 onAbandon={() => void abandonTask()}
                 onVerifyImpact={(claimId) => void verifyImpact(claimId)}
+                onRequestClaimUpdate={(impact) => void requestClaimUpdate(impact)}
                 onFinish={() => void finishTask()}
                 onSkipCheck={() => void finishTask({ skipCheck: true })}
                 onRerunReview={() => void rerunDeliveryReview()}

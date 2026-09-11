@@ -21,6 +21,7 @@ const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "W
 const acceptanceFailureToastSource = readFileSync(path.join(rendererRoot, "components", "AcceptanceFailureToast.tsx"), "utf8");
 const fixturesStyles = readFileSync(path.join(rendererRoot, "fixtures.css"), "utf8");
 const deliveryCheckSource = readFileSync(path.join(rendererRoot, "delivery-check.ts"), "utf8");
+const deliveryImpactSource = readFileSync(path.join(rendererRoot, "delivery-impact.ts"), "utf8");
 const sideChatDrawerSource = readFileSync(path.join(rendererRoot, "components", "SideChatDrawer.tsx"), "utf8");
 const sideChatStateSource = readFileSync(path.join(rendererRoot, "side-chat-state.ts"), "utf8");
 const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
@@ -1094,8 +1095,21 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
   assert.doesNotMatch(appSource, /TaskCompletionEvent/);
   assert.doesNotMatch(appSource, /className="result-summary"/);
   assert.match(conversationSource, /Confirm still true/);
+  assert.match(conversationSource, /Claim is outdated · tell Agent/);
+  assert.match(workflowRailSource, /onRequestClaimUpdate/);
   assert.doesNotMatch(appSource, /deliveryReview\.diffText|deliveryReview\.diffStat|deliveryReview\.check\./);
   assert.match(workflowRailSource, /Accept delivery/);
+});
+
+test("impacted Context claims provide negative update-or-revoke feedback without core mutation", () => {
+  assert.match(conversationSource, /onRequestUpdate/);
+  assert.match(conversationSource, /Claim is outdated · tell Agent/);
+  assert.match(workflowRailSource, /onRequestClaimUpdate/);
+  assert.match(appSource, /requestClaimUpdate/);
+  assert.match(appSource, /impactedClaimFeedback/);
+  assert.match(deliveryImpactSource, /export function impactedClaimFeedback/);
+  assert.doesNotMatch(workflowRailSource, /function impactedClaimFeedback/);
+  assert.doesNotMatch(appSource, /function impactedClaimFeedback/);
 });
 
 test("Agent controls stay in the titlebar while the transcript remains conversational", () => {

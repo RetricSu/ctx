@@ -32,6 +32,7 @@ import type {
   AgentRunConversationInsight,
   AgentRunStatus,
   CheckResult,
+  DeliveryImpactCard,
   DeliveryReview,
   LiveAgentSession,
   RuntimeInventory,
@@ -78,6 +79,7 @@ interface AgentControlPanelProps {
   deleteConfirming?: boolean | undefined;
   onAbandon(): void;
   onVerifyImpact(claimId: string): void;
+  onRequestClaimUpdate(impact: DeliveryImpactCard): void;
   onFinish(): void;
   onSkipCheck(): void;
   /** True while an accept-without-check (skip) delivery is in flight. */
@@ -312,6 +314,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             acceptingDelivery={props.deliveryAccepting}
             canResolve={props.canResolveDelivery}
             onVerifyImpact={props.onVerifyImpact}
+            onRequestClaimUpdate={props.onRequestClaimUpdate}
             onFinish={props.onFinish}
             onSkipCheck={props.onSkipCheck}
             skipping={props.deliverySkippingCheck}
@@ -406,6 +409,7 @@ function DeliveryControl(props: {
   acceptingDelivery: boolean;
   canResolve: boolean;
   onVerifyImpact(claimId: string): void;
+  onRequestClaimUpdate(impact: DeliveryImpactCard): void;
   onFinish(): void;
   onSkipCheck(): void;
   skipping: boolean;
@@ -477,6 +481,7 @@ function DeliveryControl(props: {
               busy={props.busy}
               canResolve={props.canResolve}
               onConfirm={() => props.onVerifyImpact(impact.claimId)}
+              onRequestUpdate={() => props.onRequestClaimUpdate(impact)}
             />
           ))}
         </div>
