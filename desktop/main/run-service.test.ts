@@ -3156,6 +3156,12 @@ test("agent-owned task leader pulls a roster Agent into an ad-hoc team by assign
   // The ad-hoc leader can steer the invited member.
   const steer = await tools.invoke("steer_squad_member", { agentId: "agent_reviewer", message: "Focus on the diff ledger." });
   assert.match(steer, /Sent steering interruption to Reviewer/);
+
+  // The leader cannot assign themself.
+  await assert.rejects(
+    () => tools.invoke("assign_squad_member", { agentId: task.ownerAgentId, goal: "Do it all" }),
+    /not the leader/,
+  );
 });
 
 test("fixed squads cannot invite roster Agents outside the snapshot", async () => {

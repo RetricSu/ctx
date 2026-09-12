@@ -652,6 +652,30 @@ test("inviteTaskAgent rejects unknown or archived Agents", async () => {
   assert.equal((await service.getTask(task.id)).squadSnapshot ?? null, null);
 });
 
+test("inviteTaskAgent short-circuits the owner Agent and survives parallel invites", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-adhoc-race-"));
+  const service = new ProjectService({
+    stateRoot,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Race invites" });
+
+  const self = await service.inviteTaskAgent(task.id, task.ownerAgentId);
+  assert.equal(self.alreadyMember, true);
+  assert.equal(self.task.squadSnapshot ?? null, null);
+
+  const [left, right] = await Promise.all([
+    service.inviteTaskAgent(task.id, "agent_reviewer"),
+    service.inviteTaskAgent(task.id, "agent_builder"),
+  ]);
+  assert.equal(left.alreadyMember, false);
+  assert.equal(right.alreadyMember, false);
+  const members = (await service.getTask(task.id)).squadSnapshot?.members.map((member) => member.agentId) ?? [];
+  assert.deepEqual([...members].sort(), [task.ownerAgentId, "agent_builder", "agent_reviewer"].sort());
+});
+
 test("reassigning a queued task with runtime override to a squad resets runtime selection to inherit", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-squad-state-"));
