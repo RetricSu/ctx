@@ -1577,6 +1577,7 @@ export function ImpactCard(props: {
   busy: boolean;
   canResolve: boolean;
   onConfirm(): void;
+  onRequestUpdate?(): void;
 }): ReactElement {
   return (
     <div className={`inline-card impact-card policy-${props.impact.policy}`}>
@@ -1588,6 +1589,17 @@ export function ImpactCard(props: {
       <p className="impact-reason">{props.impact.causes.map((cause) => cause.reason).join(" · ")}</p>
       <div className="inline-actions">
         <button className="button-primary" type="button" onClick={props.onConfirm} disabled={props.busy || !props.canResolve}>Confirm still true</button>
+        {props.onRequestUpdate ? (
+          <button
+            className="button-secondary"
+            type="button"
+            onClick={props.onRequestUpdate}
+            disabled={props.busy || !props.canResolve}
+            title="Ask Agent to review, update, or revoke this claim in the task worktree"
+          >
+            Disagree · send to Agent
+          </button>
+        ) : null}
       </div>
     </div>
   );
