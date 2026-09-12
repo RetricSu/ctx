@@ -52,7 +52,7 @@ function makeTask(
   };
 }
 
-test("searchOpenTasks returns only unfinished tasks belonging to sidebar projects", () => {
+test("searchOpenTasks returns only unfinished tasks belonging to sidebar projects when query is empty", () => {
   const p1 = makeProject("repo-1", "ctx-core");
   const p2 = makeProject("repo-2", "ctx-desktop");
 
@@ -72,6 +72,39 @@ test("searchOpenTasks returns only unfinished tasks belonging to sidebar project
   assert.equal(resultIds.includes("t3"), false);
   assert.equal(resultIds.includes("t4"), false);
   assert.equal(resultIds.includes("t5"), false);
+});
+
+test("searchOpenTasks includes finished tasks when querying", () => {
+  const p1 = makeProject("repo-1", "ctx-core");
+  const p2 = makeProject("repo-2", "ctx-desktop");
+
+  const openTask = makeTask("t1", "repo-1", "Add search indexing", "running");
+  const acceptedTask = makeTask("t3", "repo-1", "Old accepted search", "accepted");
+  const abandonedTask = makeTask("t4", "repo-2", "Old abandoned search", "abandoned");
+  const foreignProjectTask = makeTask("t5", "repo-foreign", "Foreign search", "accepted");
+  const unrelated = makeTask("t6", "repo-1", "Unrelated finished", "accepted");
+
+  const results = searchOpenTasks(
+    [openTask, acceptedTask, abandonedTask, foreignProjectTask, unrelated],
+    [p1, p2],
+    "search",
+  );
+
+  assert.deepEqual(results.map((r) => r.task.id), ["t1", "t3", "t4"]);
+});
+
+test("searchOpenTasks ranks open matches ahead of finished matches with the same score", () => {
+  const p = makeProject("repo-1", "ctx");
+  const finished = makeTask("t-fin", "repo-1", "Fix navigation", "accepted", {
+    updatedAt: "2026-09-10T10:00:00.000Z",
+    statusChangedAt: "2026-09-10T10:00:00.000Z",
+  });
+  const open = makeTask("t-open", "repo-1", "Fix navigation", "ready_to_run", {
+    updatedAt: "2026-09-01T10:00:00.000Z",
+  });
+
+  const results = searchOpenTasks([finished, open], [p], "navigation");
+  assert.deepEqual(results.map((r) => r.task.id), ["t-open", "t-fin"]);
 });
 
 test("searchOpenTasks sorts open tasks by recency when query is empty", () => {

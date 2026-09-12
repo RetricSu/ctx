@@ -1877,7 +1877,7 @@ test("project acceptance check opens in a standalone modal and is surfaced in th
   assert.match(appStyles, /\.delivery-blockers/);
 });
 
-test("sidebar search button and Cmd+K trigger task search only across open tasks", () => {
+test("sidebar search button and Cmd+K trigger task search across projects", () => {
   assert.match(sidebarSource, /aria-label="Search tasks"/);
   assert.match(sidebarSource, /title="Search tasks \(Cmd\+K\)"/);
   assert.match(sidebarSource, /onOpenTaskSearch/);
@@ -1897,6 +1897,9 @@ test("sidebar search button and Cmd+K trigger task search only across open tasks
   assert.match(appStyles, /\.task-search-dialog/);
   assert.match(appStyles, /\.task-search-panel/);
   assert.match(appStyles, /\.task-search-item/);
+  assert.match(appStyles, /\.task-search-input:focus-visible/);
+  assert.match(taskSearchSource, /No tasks match/);
+  assert.match(taskSearchSource, /matching task/);
   assert.match(fixturesSource, /id: "task-search"/);
 });
 

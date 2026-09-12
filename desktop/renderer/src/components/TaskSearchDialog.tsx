@@ -62,28 +62,28 @@ export function searchOpenTasks(
     projectMap.set(project.repoId, project);
   }
 
-  const openTasks: Array<{ task: TaskRecord; project: SavedProject }> = [];
+  const trimmed = query.trim().toLowerCase();
+  const candidates: Array<{ task: TaskRecord; project: SavedProject }> = [];
   for (const task of tasks) {
     const project = projectMap.get(task.repoId);
-    if (project && !isFinishedTask(task)) {
-      openTasks.push({ task, project });
-    }
+    if (!project) continue;
+    if (trimmed === "" && isFinishedTask(task)) continue;
+    candidates.push({ task, project });
   }
 
-  const trimmed = query.trim().toLowerCase();
   if (trimmed === "") {
-    openTasks.sort((left, right) => {
+    candidates.sort((left, right) => {
       const timeRight = right.task.statusChangedAt ?? right.task.updatedAt ?? right.task.createdAt;
       const timeLeft = left.task.statusChangedAt ?? left.task.updatedAt ?? left.task.createdAt;
       return timeRight.localeCompare(timeLeft);
     });
-    return openTasks.map(({ task, project }) => ({ task, project, matchScore: 0 }));
+    return candidates.map(({ task, project }) => ({ task, project, matchScore: 0 }));
   }
 
   const tokens = trimmed.split(/\s+/).filter(Boolean);
   const matched: TaskSearchResult[] = [];
 
-  for (const { task, project } of openTasks) {
+  for (const { task, project } of candidates) {
     const titleLower = task.title.toLowerCase();
     const projectNameLower = project.name.toLowerCase();
     const branchLower = (task.branchName ?? "").toLowerCase();
@@ -120,6 +120,9 @@ export function searchOpenTasks(
     if (right.matchScore !== left.matchScore) {
       return right.matchScore - left.matchScore;
     }
+    const leftFinished = isFinishedTask(left.task) ? 1 : 0;
+    const rightFinished = isFinishedTask(right.task) ? 1 : 0;
+    if (leftFinished !== rightFinished) return leftFinished - rightFinished;
     const timeRight = right.task.statusChangedAt ?? right.task.updatedAt ?? right.task.createdAt;
     const timeLeft = left.task.statusChangedAt ?? left.task.updatedAt ?? left.task.createdAt;
     return timeRight.localeCompare(timeLeft);
@@ -221,8 +224,11 @@ export function TaskSearchDialog(props: TaskSearchDialogProps): ReactElement | n
     props.onClose();
   };
 
+  const hasQuery = query.trim() !== "";
+  const showEmptyNoOpen = !hasQuery && totalOpenTaskCount === 0;
+
   const content = (
-    <div className="task-search-panel command-panel">
+    <div className="task-search-panel">
       <div className="task-search-header">
         <Search size={16} className="task-search-icon" aria-hidden="true" />
         <input
@@ -245,12 +251,12 @@ export function TaskSearchDialog(props: TaskSearchDialogProps): ReactElement | n
       </div>
 
       <div
-        className="task-search-list command-list"
+        className="task-search-list"
         id={resultsId}
         role="listbox"
         ref={listRef}
       >
-        {totalOpenTaskCount === 0 ? (
+        {showEmptyNoOpen ? (
           <div className="task-search-empty" role="status">
             <p className="task-search-empty-title">No open tasks</p>
             <p className="task-search-empty-detail">Open tasks across sidebar projects will show up here.</p>
@@ -258,7 +264,7 @@ export function TaskSearchDialog(props: TaskSearchDialogProps): ReactElement | n
         ) : results.length === 0 ? (
           <div className="task-search-empty" role="status">
             <p className="task-search-empty-title">No matching tasks</p>
-            <p className="task-search-empty-detail">No open tasks match “{query}”.</p>
+            <p className="task-search-empty-detail">No tasks match “{query}”.</p>
           </div>
         ) : (
           results.map(({ task, project }, index) => {
@@ -297,7 +303,9 @@ export function TaskSearchDialog(props: TaskSearchDialogProps): ReactElement | n
 
       <div className="task-search-footer">
         <span className="task-search-count">
-          {results.length} open task{results.length === 1 ? "" : "s"}
+          {hasQuery
+            ? `${results.length} matching task${results.length === 1 ? "" : "s"}`
+            : `${results.length} open task${results.length === 1 ? "" : "s"}`}
         </span>
         <div className="task-search-hints" aria-hidden="true">
           <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
@@ -315,7 +323,7 @@ export function TaskSearchDialog(props: TaskSearchDialogProps): ReactElement | n
   return (
     <dialog
       ref={dialogRef}
-      className="task-search-dialog command-dialog"
+      className="task-search-dialog"
       onCancel={(event) => {
         event.preventDefault();
         props.onClose();
