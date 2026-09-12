@@ -2144,7 +2144,7 @@ export function App(): ReactElement {
 
   const requestClaimUpdate = useCallback(async (impact: DeliveryImpactCard) => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || memberLive) return;
+    if (!api || !selectedTask || !canResolveDelivery || selectedTaskBusy) return;
     const feedback = impactedClaimFeedback(impact);
     const taskTitle = selectedTask.title;
     await sendDeliveryFeedback(selectedTask.id, feedback, {
@@ -2153,7 +2153,7 @@ export function App(): ReactElement {
         ? `Claim update request sent to ${taskTitle}.`
         : "Claim update request sent to the main Agent.",
     });
-  }, [memberLive, selectedTask, sendDeliveryFeedback]);
+  }, [canResolveDelivery, selectedTask, selectedTaskBusy, sendDeliveryFeedback]);
 
   const finishTask = useCallback(async (options?: { skipCheck?: boolean }) => {
     const api = window.ctxDesktop;

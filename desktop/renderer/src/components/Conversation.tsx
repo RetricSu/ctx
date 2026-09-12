@@ -1594,10 +1594,10 @@ export function ImpactCard(props: {
             className="button-secondary"
             type="button"
             onClick={props.onRequestUpdate}
-            disabled={props.busy}
-            title="Tell Agent to update or revoke this claim in the task worktree"
+            disabled={props.busy || !props.canResolve}
+            title="Ask Agent to review, update, or revoke this claim in the task worktree"
           >
-            Claim is outdated · tell Agent
+            Disagree · send to Agent
           </button>
         ) : null}
       </div>

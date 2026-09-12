@@ -1095,7 +1095,7 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
   assert.doesNotMatch(appSource, /TaskCompletionEvent/);
   assert.doesNotMatch(appSource, /className="result-summary"/);
   assert.match(conversationSource, /Confirm still true/);
-  assert.match(conversationSource, /Claim is outdated · tell Agent/);
+  assert.match(conversationSource, /Disagree · send to Agent/);
   assert.match(workflowRailSource, /onRequestClaimUpdate/);
   assert.doesNotMatch(appSource, /deliveryReview\.diffText|deliveryReview\.diffStat|deliveryReview\.check\./);
   assert.match(workflowRailSource, /Accept delivery/);
@@ -1103,10 +1103,14 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
 
 test("impacted Context claims provide negative update-or-revoke feedback without core mutation", () => {
   assert.match(conversationSource, /onRequestUpdate/);
-  assert.match(conversationSource, /Claim is outdated · tell Agent/);
+  assert.match(conversationSource, /Disagree · send to Agent/);
+  assert.match(conversationSource, /disabled=\{props\.busy \|\| !props\.canResolve\}/);
+  assert.match(conversationSource, /Ask Agent to review, update, or revoke this claim/);
   assert.match(workflowRailSource, /onRequestClaimUpdate/);
   assert.match(appSource, /requestClaimUpdate/);
   assert.match(appSource, /impactedClaimFeedback/);
+  assert.match(appSource, /if \(!api \|\| !selectedTask \|\| !canResolveDelivery \|\| selectedTaskBusy\) return;/);
+  assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive && !memberLive/);
   assert.match(deliveryImpactSource, /export function impactedClaimFeedback/);
   assert.doesNotMatch(workflowRailSource, /function impactedClaimFeedback/);
   assert.doesNotMatch(appSource, /function impactedClaimFeedback/);
