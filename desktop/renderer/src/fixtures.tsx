@@ -1699,12 +1699,12 @@ function TerminalPanelFixture(props: { open: boolean }): ReactElement {
     }));
     const prompt = () => {
       const hint = "ls".startsWith(input) ? "ls".slice(input.length) : "";
-      emit(`\r\x1b[2K$ ${input}\x1b[90m${hint}\x1b[0m${hint ? `\x1b[${hint.length}D` : ""}`);
+      emit(`\r\x1b[2K$ \x1b[1m${input}\x1b[0m\x1b[90m${hint}\x1b[0m${hint ? `\x1b[${hint.length}D` : ""}`);
     };
     const api: Pick<DesktopApi, "startProjectTerminal" | "onTerminalEvent" | "writeProjectTerminal" | "resizeProjectTerminal" | "stopProjectTerminal" | "pasteProjectTerminal"> = {
       startProjectTerminal: async () => {
         setTimeout(() => {
-          emit("Shell hint samples (typed prefix: l)\r\n\r\nANSI 90    $ l\x1b[90ms\x1b[0m\r\nANSI 244   $ l\x1b[38;5;244ms\x1b[0m\r\nDim        $ l\x1b[2ms\x1b[0m\r\n\r\nType, Backspace, or Right Arrow to accept:\r\n");
+          emit("Shell hint samples (typed prefix: l)\r\n\r\nANSI 90    $ l\x1b[90ms\x1b[0m\r\nANSI 244   $ l\x1b[38;5;244ms\x1b[0m\r\nDim        $ l\x1b[2ms\x1b[0m\r\nBold typed $ \x1b[1ml\x1b[0m\x1b[90ms\x1b[0m (bold input stays dark)\r\nPrompt     ~/ctx \ue0b0 master \ue0a0 (Nerd/Powerline glyphs)\r\n\r\nType, Backspace, or Right Arrow to accept:\r\n");
           prompt();
         }, 0);
         return { sessionId: "terminal-fixture", cwd: "/Users/demo/ctx", shell: "/bin/zsh" };
@@ -3474,7 +3474,7 @@ const catalog: FixtureSection[] = [
       {
         id: "open",
         title: "Open",
-        note: "paper-white PTY; l + ghost s in ANSI 90, ANSI 244, and dim; type or accept with Right Arrow",
+        note: "paper-white PTY; l + ghost s in ANSI 90, ANSI 244, dim, and bold typed; type or accept with Right Arrow",
         width: 720,
         frame: "terminal",
         render: () => <TerminalPanelFixture open />,

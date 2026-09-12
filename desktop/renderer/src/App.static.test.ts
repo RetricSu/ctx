@@ -1367,6 +1367,16 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.doesNotMatch(terminalSource, /terminal-input-row/);
   assert.doesNotMatch(terminalSource, /addon-web-links/);
   assert.doesNotMatch(terminalSource, /Split|split-pane|new tab/i);
+  assert.match(terminalSource, /cursorStyle:\s*"bar"/);
+  assert.match(terminalSource, /cursorInactiveStyle:\s*"bar"/);
+  assert.match(terminalSource, /drawBoldTextInBrightColors:\s*false/);
+  assert.match(terminalSource, /rescaleOverlappingGlyphs:\s*true/);
+  assert.match(terminalSource, /minimumContrastRatio:\s*1/);
+  assert.match(terminalSource, /SFMono-Regular, Menlo, "Meslo LG S for Powerline", "Meslo LG M for Powerline"/);
+  assert.match(terminalSource, /"MesloLGS NF"/);
+  assert.match(terminalSource, /"Hack Nerd Font Mono"/);
+  assert.match(terminalSource, /"Symbols Nerd Font Mono"/);
+  assert.doesNotMatch(terminalSource, /lineHeight/);
   assert.match(appSource, /Backquote/);
   assert.match(appSource, /\(event\.metaKey \|\| event\.ctrlKey\)/);
   assert.doesNotMatch(appSource, /event\.ctrlKey\s*&&\s*!event\.metaKey/);
