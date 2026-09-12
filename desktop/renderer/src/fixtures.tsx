@@ -1699,7 +1699,7 @@ function TerminalPanelFixture(props: { open: boolean }): ReactElement {
     }));
     const prompt = () => {
       const hint = "ls".startsWith(input) ? "ls".slice(input.length) : "";
-      emit(`\r\x1b[2K$ ${input}\x1b[90m${hint}\x1b[0m${hint ? `\x1b[${hint.length}D` : ""}`);
+      emit(`\r\x1b[2K$ \x1b[1m${input}\x1b[0m\x1b[90m${hint}\x1b[0m${hint ? `\x1b[${hint.length}D` : ""}`);
     };
     const api: Pick<DesktopApi, "startProjectTerminal" | "onTerminalEvent" | "writeProjectTerminal" | "resizeProjectTerminal" | "stopProjectTerminal" | "pasteProjectTerminal"> = {
       startProjectTerminal: async () => {

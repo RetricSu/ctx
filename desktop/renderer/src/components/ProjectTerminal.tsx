@@ -78,7 +78,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
       // Preserve shell-provided ghost colors (ANSI gray and dim).
       minimumContrastRatio: 1,
       fontFamily:
-        'SFMono-Regular, Menlo, "MesloLGS NF", "MesloLGS Nerd Font Mono", "Hack Nerd Font Mono", "JetBrainsMono Nerd Font Mono", "Symbols Nerd Font Mono", Consolas, "Liberation Mono", monospace',
+        'SFMono-Regular, Menlo, "Meslo LG S for Powerline", "Meslo LG M for Powerline", "MesloLGS NF", "MesloLGS Nerd Font Mono", "Hack Nerd Font Mono", "JetBrainsMono Nerd Font Mono", "Symbols Nerd Font Mono", Consolas, "Liberation Mono", monospace',
       fontSize: 13,
       scrollback: 5_000,
       theme: {

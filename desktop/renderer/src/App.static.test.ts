@@ -1365,6 +1365,8 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(terminalSource, /cursorInactiveStyle:\s*"bar"/);
   assert.match(terminalSource, /drawBoldTextInBrightColors:\s*false/);
   assert.match(terminalSource, /rescaleOverlappingGlyphs:\s*true/);
+  assert.match(terminalSource, /minimumContrastRatio:\s*1/);
+  assert.match(terminalSource, /SFMono-Regular, Menlo, "Meslo LG S for Powerline", "Meslo LG M for Powerline"/);
   assert.match(terminalSource, /"MesloLGS NF"/);
   assert.match(terminalSource, /"Hack Nerd Font Mono"/);
   assert.match(terminalSource, /"Symbols Nerd Font Mono"/);
