@@ -6447,10 +6447,25 @@ button.composer-diff {
   min-width: 0;
   flex: 1;
   border: 0;
+  padding: 0;
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--text-base);
+  outline: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.task-search-input::-webkit-search-decoration,
+.task-search-input::-webkit-search-cancel-button,
+.task-search-input::-webkit-search-results-button,
+.task-search-input::-webkit-search-results-decoration {
+  appearance: none;
+}
+
+.task-search-input:focus,
+.task-search-input:focus-visible {
   outline: 0;
 }
 

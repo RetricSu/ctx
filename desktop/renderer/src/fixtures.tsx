@@ -1226,6 +1226,8 @@ function TaskSearchFixture(props: {
     makeFloorTask("task-3", "ready_to_run", "Refactor agent manager and continuity", { repoId: "repo-desktop" }),
     makeFloorTask("task-4", "delivery_review", "Add architecture documentation for context graph", { repoId: "repo-docs" }),
     makeFloorTask("task-5", "needs_input", "Clarify kickoff memory questions", { repoId: "repo-ctx" }),
+    makeFloorTask("task-6", "accepted", "Ship task search across finished history", { repoId: "repo-ctx" }),
+    makeFloorTask("task-7", "abandoned", "Abandoned search prototype", { repoId: "repo-docs" }),
   ];
 
   return (
@@ -1997,7 +1999,7 @@ const catalog: FixtureSection[] = [
       {
         id: "results",
         title: "Query results",
-        note: "matches tasks across sidebar projects",
+        note: "matches open and finished tasks across sidebar projects",
         width: 560,
         render: () => <TaskSearchFixture initialQuery="search" />,
       },
