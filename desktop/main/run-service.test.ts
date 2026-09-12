@@ -3117,6 +3117,85 @@ class HoldDeliveryReview extends ProjectService {
   }
 }
 
+test("agent-owned task leader pulls a roster Agent into an ad-hoc team by assigning them", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-adhoc-assign-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Ad-hoc teaming",
+    checkCommand: "",
+  });
+  assert.equal(task.squadSnapshot ?? null, null);
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  const result = await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review the diff" });
+  assert.match(result, /Started Reviewer/);
+  assert.match(result, /Invited Reviewer into the ad-hoc team/);
+
+  const updated = await projectService.getTask(task.id);
+  assert.equal(updated.squadSnapshot?.squadId, `adhoc_${task.id}`);
+  assert.equal(updated.squadSnapshot?.leaderAgentId, task.ownerAgentId);
+  assert.deepEqual(
+    updated.squadSnapshot?.members.map((item) => item.agentId),
+    [task.ownerAgentId, "agent_reviewer"],
+  );
+
+  const assignments = await runService.listTaskAssignments(task.id);
+  assert.equal(assignments[0]?.status, "running");
+  assert.equal(assignments[0]?.toAgentId, "agent_reviewer");
+  assert.equal(assignments[0]?.squadId, `adhoc_${task.id}`);
+  assert.equal(runService.listLiveSessions().sessions.filter((session) => session.taskId === task.id).length, 2);
+
+  // The ad-hoc leader can steer the invited member.
+  const steer = await tools.invoke("steer_squad_member", { agentId: "agent_reviewer", message: "Focus on the diff ledger." });
+  assert.match(steer, /Sent steering interruption to Reviewer/);
+
+  // The leader cannot assign themself.
+  await assert.rejects(
+    () => tools.invoke("assign_squad_member", { agentId: task.ownerAgentId, goal: "Do it all" }),
+    /not the leader/,
+  );
+});
+
+test("fixed squads cannot invite roster Agents outside the snapshot", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-fixed-squad-assign-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Fixed squad",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => leader));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await assert.rejects(
+    () => tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement the fix" }),
+    /not in this squad snapshot/,
+  );
+  assert.equal((await projectService.getTask(task.id)).squadSnapshot?.members.length, 2);
+});
+
 test("squad member permission is answered on the member run while the leader stays live", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-perm-"));

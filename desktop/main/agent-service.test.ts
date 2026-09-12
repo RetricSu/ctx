@@ -234,6 +234,43 @@ test("squad members inherit their own runtime default even if the task has an ov
   assert.deepEqual(preparedLeader.runtimeTarget, { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null });
 });
 
+test("ad-hoc teammates inherit their own runtime default while the leader keeps the task target", async () => {
+  const store = makeStore();
+  const service = new AgentService(store, { now: () => new Date(NOW) });
+  const task = {
+    ...fakeTask(),
+    squadSnapshot: {
+      squadId: "adhoc_task_agent",
+      name: "Ad-hoc team",
+      leaderAgentId: GENERALIST_AGENT_ID,
+      members: [
+        { agentId: GENERALIST_AGENT_ID, name: "Generalist", workspaceMode: "read_write" as const },
+        { agentId: "agent_builder", name: "Forge", workspaceMode: "read_write" as const },
+      ],
+      protocol: "leader_dispatch" as const,
+      capturedAt: NOW,
+    },
+  };
+  await store.update((state) => { state.tasks[task.id] = task; });
+  const builder = (await service.listAgents()).find((agent) => agent.id === "agent_builder");
+  assert.ok(builder);
+  await service.updateAgent({ ...builder, runtimeDefaults: DSH_TARGET });
+
+  const preparedMember = await service.prepareAgentRun({
+    taskId: task.id,
+    agentId: "agent_builder",
+    inventory: DSH_INVENTORY,
+  });
+  assert.deepEqual(preparedMember.runtimeTarget, DSH_TARGET);
+
+  const preparedLeader = await service.prepareAgentRun({
+    taskId: task.id,
+    agentId: GENERALIST_AGENT_ID,
+    inventory: OPENCODE_INVENTORY,
+  });
+  assert.deepEqual(preparedLeader.runtimeTarget, task.runtimeTarget);
+});
+
 test("Agent continuity stays candidate-only until retained and is bounded in future snapshots", async () => {
   const store = makeStore();
   const service = new AgentService(store, { now: () => new Date(NOW), idGenerator: () => "lesson" });

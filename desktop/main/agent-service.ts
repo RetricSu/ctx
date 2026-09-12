@@ -536,12 +536,14 @@ export function resolveRuntimeTarget(
 ): RuntimeTarget {
   // A squad task cannot override runtime: members use their own Agent default,
   // and the leader uses the leader's Agent default (unless a workflow override
-  // like side chat is explicitly passed).
+  // like side chat is explicitly passed). An Agent-owned task that teamed up
+  // ad hoc keeps its own runtime selection for the leader, while invited
+  // members still inherit their own Agent defaults.
   const isSquadTask = input.task.owner?.type === "squad";
-  const squadMemberInheritsAgentDefault = isSquadTask
+  const teamedMemberInheritsAgentDefault = (isSquadTask || input.task.squadSnapshot != null)
     && input.agent.id !== input.task.ownerAgentId;
   const target = input.workflowOverride
-    ?? (squadMemberInheritsAgentDefault
+    ?? (teamedMemberInheritsAgentDefault
       ? input.agent.runtimeDefaults ?? input.workspaceDefault
       : (!isSquadTask && input.task.runtimeSelection.mode === "override")
         ? input.task.runtimeSelection.target

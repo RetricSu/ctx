@@ -1,6 +1,6 @@
 # Personal Agent Squad Implementation Design
 
-- Status: S0–S1 implemented; S2 parallel read-only members in one chat (accordion cards, serial writers) implemented; `create_squad` agent tool (same fields as human Create Squad) implemented; not accepted ctx context
+- Status: S0–S1 implemented; S2 parallel read-only members in one chat (accordion cards, serial writers) implemented; `create_squad` agent tool (same fields as human Create Squad) implemented; ad-hoc teaming on Agent-owned tasks implemented (`assign_squad_member` invites any roster Agent on the fly); not accepted ctx context
 - Date: 2026-09-03
 - Depends on: [`agent-team-product-principles.md`](agent-team-product-principles.md),
   [`agent-team-implementation-design.md`](agent-team-implementation-design.md)
@@ -604,6 +604,28 @@ Acceptance:
 Parallel Reviewer/QA or file-scoped member writes need isolated worktrees or
 locks, plus a new live-session map. That is the deferred A5 problem. Do not
 prebuild it in S0–S1.
+
+### S3: Ad-hoc teaming on Agent-owned tasks — implemented
+
+A task owned by a single Agent no longer needs a preconfigured squad. The lead
+Agent (main lane) can pull **any active roster Agent** into the task by calling
+`assign_squad_member` with their id (discoverable via `list_agents`):
+
+- The first invite synthesizes an ad-hoc `SquadSnapshot` on the task
+  (`squadId = adhoc_<taskId>`, name "Ad-hoc team", leader = `ownerAgentId`,
+  members = leader + invitee). Later invites append to it. The ad-hoc team
+  never joins the squad roster and is not reusable across tasks.
+- Squad-owned tasks keep the fixed snapshot captured at creation; assigning an
+  Agent outside the snapshot fails with a pointer to ad-hoc teaming.
+- Invited members inherit their **own** Agent runtime defaults (the leader of
+  an ad-hoc team keeps the task's runtime selection, unlike fixed squads where
+  everyone falls back to Agent defaults).
+- All other S1/S2 rules apply unchanged: read-only members run in parallel,
+  writable members serialize after the leader's turn, results return as
+  inspectable artifacts, `steer_squad_member` interrupts live members, and the
+  user keeps talking only to the leader.
+- Solo main-lane prompts advertise the capability; once a snapshot exists, the
+  leader contract notes further invites are allowed.
 
 ## 12. Decisions that need a human
 

@@ -10,6 +10,7 @@ import type {
   TaskBriefing,
   TaskRecord,
 } from "../shared/ipc.js";
+import { isAdHocSquadId } from "../shared/ipc.js";
 import { taskTitleNeedsRename } from "./agent-tool-commands.js";
 
 export interface AgentPromptInput {
@@ -59,7 +60,14 @@ export class AgentPromptBuilder {
       "",
       "Retained Agent continuity (non-authoritative):",
       continuity,
-      ...(input.squad && (!input.lane || input.lane === "main") ? formatSquadLeaderContract(input.squad) : []),
+      ...(input.squad && (!input.lane || input.lane === "main")
+        ? formatSquadLeaderContract(input.squad, isAdHocSquadId(input.squad.squadId) ? "adhoc" : "fixed")
+        : []),
+      ...(!input.squad && (!input.lane || input.lane === "main") ? [
+        "",
+        "You lead this task solo, but you are not limited to working alone.",
+        "If the work calls for it, pull any roster Agent into an ad-hoc team with assign_squad_member (use list_agents to discover who exists). Invited teammates run assignments you define and report back to you; the user keeps talking only to you.",
+      ] : []),
       ...(input.lane === "member" ? [
         "",
         "This is a squad member assignment. Report to the squad leader, not the human.",
@@ -182,18 +190,21 @@ function taskTitleInstructions(task: TaskRecord, lane?: AgentRunLane): string[] 
   ];
 }
 
-function formatSquadLeaderContract(squad: SquadSnapshot): string[] {
+function formatSquadLeaderContract(squad: SquadSnapshot, kind: "fixed" | "adhoc" = "fixed"): string[] {
   const members = squad.members
     .map((member) => `- ${member.name} (${member.workspaceMode}, ${member.agentId})${member.agentId === squad.leaderAgentId ? " — leader" : ""}`)
     .join("\n");
   return [
     "",
-    `You are the leader of squad ${squad.name}. You remain accountable for the task output contract.`,
+    `You are the leader of ${kind === "adhoc" ? "an ad-hoc team" : `squad ${squad.name}`}. You remain accountable for the task output contract.`,
     "You may assign a member with assign_squad_member. You do not silently become them.",
     "When you assign, goal is a short slice of work — a few sentences for what that member should do. Do not paste the user message; the member already receives the task briefing.",
     "User messages arrive while members run. Answer them in conversation; no writes while a writer holds the lock.",
     "Use steer_squad_member to interrupt a stuck member with immediate guidance.",
     "Members return inspectable artifacts. They are not accepted Context and cannot accept delivery.",
+    ...(kind === "adhoc" ? [
+      "This team was assembled on the fly for this task. You may invite additional roster Agents by assigning them; use list_agents to discover who exists.",
+    ] : []),
     "Squad members:",
     members,
   ];
