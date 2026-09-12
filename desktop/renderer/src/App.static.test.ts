@@ -708,6 +708,18 @@ test("new-task composer offers Start now / Todo without a new task status", () =
   assert.match(appStyles, /\.start-now-menu/);
 });
 
+test("Todo exposes manual and one-shot scheduled start modes", () => {
+  assert.match(composerSource, /Run when I start it/);
+  assert.match(composerSource, /Run at a scheduled time/);
+  assert.match(composerSource, /type="datetime-local"/);
+  assert.match(appSource, /newTaskTodoStartMode/);
+  assert.match(appSource, /startMode: newTaskTodoStartMode/);
+  assert.match(appSource, /scheduledAtFromLocalInput/);
+  assert.match(appSource, /onTodoStartModeChange: setNewTaskTodoStartMode/);
+  assert.match(fixturesSource, /id: "todo-scheduled"/);
+  assert.match(appStyles, /\.todo-schedule-field/);
+});
+
 test("queued tasks get a human Start even without kickoff candidates", () => {
   // The never-started Start card is reserved for ready_to_run; needs_attention with history must not get it.
   assert.match(appSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0 && !showAgentWorkingHint/);

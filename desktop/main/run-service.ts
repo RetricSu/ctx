@@ -72,6 +72,8 @@ import type {
   WorkflowEvent,
 } from "../shared/ipc.js";
 
+const MAX_SCHEDULE_DELAY_MS = 2_147_483_647;
+
 interface ActiveRun {
   taskId: string;
   runId: string;
@@ -135,6 +137,8 @@ export interface TaskRunServiceOptions {
   /** Bounded auto-reconnect for retryable provider/server failures. */
   reconnectAttempts?: number;
   reconnectDelayMs?: number;
+  /** Clock used by the queued-task scheduler; production defaults to Date.now. */
+  nowMs?: () => number;
   /** Shared UsageService singleton from desktop startup. Do not construct another. */
   usageService?: Pick<UsageService, "read">;
 }
@@ -155,6 +159,9 @@ export class TaskRunService {
   private readonly reconnectAttempts: number;
   private readonly reconnectDelayMs: number;
   private readonly usageService: Pick<UsageService, "read"> | null;
+  private readonly nowMs: () => number;
+  private readonly scheduledTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly startingTaskPromises = new Map<string, Promise<TaskRunResult>>();
 
   constructor(
     private readonly projectService: ProjectService,
@@ -172,6 +179,7 @@ export class TaskRunService {
     this.reconnectAttempts = options.reconnectAttempts ?? DEFAULT_RECONNECT_ATTEMPTS;
     this.reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
     this.usageService = options.usageService ?? null;
+    this.nowMs = options.nowMs ?? (() => Date.now());
   }
 
   subscribe(listener: (event: TaskRunEvent) => void): () => void {
@@ -652,7 +660,59 @@ export class TaskRunService {
     return this.projectService.setTaskPendingInitialAttachments(input.taskId, metadata);
   }
 
+  /** Schedule a queued task's one-shot first run in the main process. */
+  scheduleTask(task: TaskRecord): void {
+    this.clearScheduledTask(task.id);
+    if (task.startMode !== "scheduled" || task.status !== "ready_to_run" || !task.scheduledAt) return;
+    const scheduledAt = Date.parse(task.scheduledAt);
+    if (!Number.isFinite(scheduledAt)) return;
+    const delay = Math.max(0, Math.min(scheduledAt - this.nowMs(), MAX_SCHEDULE_DELAY_MS));
+    const timer = setTimeout(() => {
+      this.scheduledTimers.delete(task.id);
+      void this.startScheduledTask(task.id);
+    }, delay);
+    timer.unref?.();
+    this.scheduledTimers.set(task.id, timer);
+  }
+
+  private async startScheduledTask(taskId: string): Promise<void> {
+    const task = await this.projectService.getTask(taskId).catch(() => null);
+    if (!task || task.startMode !== "scheduled" || task.status !== "ready_to_run" || !task.scheduledAt) return;
+    const scheduledAt = Date.parse(task.scheduledAt);
+    if (!Number.isFinite(scheduledAt)) return;
+    if (scheduledAt > this.nowMs()) {
+      this.scheduleTask(task);
+      return;
+    }
+    await this.runTask(taskId).catch((error: unknown) => {
+      console.error(`Scheduled task ${taskId} could not start: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
+  private clearScheduledTask(taskId: string): void {
+    const timer = this.scheduledTimers.get(taskId);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.scheduledTimers.delete(taskId);
+  }
+
+  private async recoverScheduledTasks(): Promise<void> {
+    const tasks = await this.projectService.listTasks();
+    for (const task of tasks) this.scheduleTask(task);
+  }
+
   async runTask(taskId: string, attachments: ImageAttachmentInput[] = []): Promise<TaskRunResult> {
+    const inFlight = this.startingTaskPromises.get(taskId);
+    if (inFlight) return inFlight;
+    this.clearScheduledTask(taskId);
+    const request = this.startTaskRun(taskId, attachments).finally(() => {
+      if (this.startingTaskPromises.get(taskId) === request) this.startingTaskPromises.delete(taskId);
+    });
+    this.startingTaskPromises.set(taskId, request);
+    return request;
+  }
+
+  private async startTaskRun(taskId: string, attachments: ImageAttachmentInput[] = []): Promise<TaskRunResult> {
     const existing = this.liveMain(taskId);
     const task = await this.projectService.getTask(taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and cannot be started again.`);
@@ -1105,9 +1165,12 @@ export class TaskRunService {
 
   async recoverAfterRestart(): Promise<void> {
     await this.workflowService.recoverInterruptedRuns();
+    await this.recoverScheduledTasks();
   }
 
   async shutdown(): Promise<void> {
+    for (const timer of this.scheduledTimers.values()) clearTimeout(timer);
+    this.scheduledTimers.clear();
     const actives = [...this.activeRuns.values()];
     if (actives.length === 0) return;
     await Promise.all(actives.map(async (active) => {

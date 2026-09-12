@@ -11,6 +11,7 @@ import {
   type AgentEditableFields,
   type CreateAgentInput,
   type CreateTaskInput,
+  type TaskStartMode,
   type SetTaskTitleInput,
   type SetAgentAvatarInput,
   type CompleteMemoryInterviewInput,
@@ -216,7 +217,9 @@ export function registerDesktopIpc(
 
   ipcMain.handle(DESKTOP_IPC.createTask, async (event, input: unknown) => {
     assertTrustedSender(event);
-    return projectService.createTask(assertCreateTaskInput(input));
+    const task = await projectService.createTask(assertCreateTaskInput(input));
+    runService.scheduleTask(task);
+    return task;
   });
 
   ipcMain.handle(DESKTOP_IPC.setTaskTitle, async (event, input: unknown) => {
@@ -823,6 +826,11 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
   if (input.ownerAgentId !== undefined) assertString(input.ownerAgentId, "ownerAgentId");
   const owner = input.owner === undefined ? undefined : assertRosterOwner(input.owner);
   const placement = assertTaskPlacement(input.placement);
+  const startMode = assertTaskStartMode(input.startMode);
+  const scheduledAt = input.scheduledAt === undefined ? undefined : assertScheduledAt(input.scheduledAt);
+  if (scheduledAt !== undefined && startMode !== "scheduled") {
+    throw new Error("scheduledAt requires startMode scheduled.");
+  }
   return {
     repoId: input.repoId,
     title: input.title,
@@ -832,7 +840,24 @@ function assertCreateTaskInput(value: unknown): CreateTaskInput {
     ...(typeof input.ownerAgentId === "string" ? { ownerAgentId: input.ownerAgentId } : {}),
     ...(owner ? { owner } : {}),
     ...(placement ? { placement } : {}),
+    ...(startMode ? { startMode } : {}),
+    ...(scheduledAt ? { scheduledAt } : {}),
   };
+}
+
+function assertTaskStartMode(value: unknown): TaskStartMode | undefined {
+  if (value === undefined) return undefined;
+  if (value !== "manual" && value !== "scheduled") {
+    throw new Error("startMode must be manual or scheduled.");
+  }
+  return value;
+}
+
+function assertScheduledAt(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || !Number.isFinite(Date.parse(value))) {
+    throw new Error("scheduledAt must be a valid date-time.");
+  }
+  return value;
 }
 
 function assertRosterOwner(value: unknown): RosterOwner {

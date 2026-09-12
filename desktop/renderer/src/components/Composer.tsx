@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Hand, Image as ImageIcon, Laptop, ListTodo, LoaderCircle, Mic, Pencil, Play, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronRight, Circle, Clock3, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Hand, Image as ImageIcon, Laptop, ListTodo, LoaderCircle, Mic, Pencil, Play, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
   AgentSquad,
@@ -10,6 +10,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeTarget,
   TaskAccessMode,
+  TaskStartMode,
   WorktreeDiffSummary,
 } from "../../../shared/ipc.js";
 import { rosterOwnersEqual } from "../../../shared/ipc.js";
@@ -76,6 +77,12 @@ interface ComposerProps {
   /** New-task mode only: undefined hides the picker; true starts the run now, false queues a todo. */
   startNow?: boolean;
   onStartNowChange?(value: boolean): void;
+  /** New-task mode only: controls the first run after a task is queued. */
+  todoStartMode?: TaskStartMode;
+  onTodoStartModeChange?(value: TaskStartMode): void;
+  /** Local datetime-local value used by the one-shot scheduled mode. */
+  scheduledAt?: string;
+  onScheduledAtChange?(value: string): void;
   startNowDisabled?: boolean;
   onAccessModeChange(value: TaskAccessMode): void;
   onAgentChange(agentId: string): void;
@@ -94,6 +101,11 @@ export interface QueuedFollowupPreview {
   messageId: string;
   message: string;
   attachments: ImageAttachmentMetadata[];
+}
+
+function localDateTimeInputValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function Composer(props: ComposerProps): ReactElement {
@@ -153,6 +165,8 @@ export function Composer(props: ComposerProps): ReactElement {
     && props.voiceStatus === "idle"
     && (props.value.trim() !== "" || hasAttachments);
   const showStop = Boolean(props.canStop && props.value.trim() === "" && !hasAttachments);
+  const todoLabel = props.startNow ? "Start now" : "Todo";
+  const todoStartMode = props.todoStartMode ?? "manual";
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -350,11 +364,11 @@ export function Composer(props: ComposerProps): ReactElement {
                 ref={startNowMenuRef}
               >
                 <summary
-                  aria-label="Start this new task now or queue it"
+                  aria-label="Choose when this new task should start"
                   onClick={(event) => { if (props.startNowDisabled) event.preventDefault(); }}
                 >
-                  {props.startNow ? <Play size={14} /> : <ListTodo size={14} />}
-                  <span>{props.startNow ? "Start now" : "Todo"}</span>
+                  {props.startNow ? <Play size={14} /> : todoStartMode === "scheduled" ? <Clock3 size={14} /> : <ListTodo size={14} />}
+                  <span>{todoStartMode === "scheduled" && !props.startNow ? "Scheduled" : todoLabel}</span>
                   <ChevronDown size={14} />
                 </summary>
                 <div className="start-now-menu" role="menu" aria-label="When should this new task start?">
@@ -366,6 +380,8 @@ export function Composer(props: ComposerProps): ReactElement {
                     aria-checked={props.startNow}
                     onClick={() => {
                       props.onStartNowChange?.(true);
+                      props.onTodoStartModeChange?.("manual");
+                      props.onScheduledAtChange?.("");
                       startNowMenuRef.current?.removeAttribute("open");
                     }}
                   >
@@ -373,20 +389,64 @@ export function Composer(props: ComposerProps): ReactElement {
                     <span><strong>Start now</strong><small>Run the agent immediately</small></span>
                     {props.startNow ? <Check size={17} /> : null}
                   </button>
-                  <button
-                    className={!props.startNow ? "is-selected" : ""}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={!props.startNow}
-                    onClick={() => {
-                      props.onStartNowChange?.(false);
-                      startNowMenuRef.current?.removeAttribute("open");
-                    }}
-                  >
-                    <ListTodo size={15} />
-                    <span><strong>Todo</strong><small>Queue it on the board to start later</small></span>
-                    {!props.startNow ? <Check size={17} /> : null}
-                  </button>
+                  {props.startNow ? (
+                    <button
+                      className="todo-entry"
+                      type="button"
+                      onClick={() => {
+                        props.onStartNowChange?.(false);
+                        props.onTodoStartModeChange?.("manual");
+                        props.onScheduledAtChange?.("");
+                      }}
+                    >
+                      <ListTodo size={15} />
+                      <span><strong>Todo</strong><small>Choose when it should run</small></span>
+                      <ChevronRight size={16} />
+                    </button>
+                  ) : (
+                    <div className="todo-start-options" role="group" aria-label="Todo start mode">
+                      <div className="todo-start-heading">Todo</div>
+                      <button
+                        className={todoStartMode === "manual" ? "is-selected" : ""}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={todoStartMode === "manual"}
+                        onClick={() => {
+                          props.onTodoStartModeChange?.("manual");
+                          props.onScheduledAtChange?.("");
+                          startNowMenuRef.current?.removeAttribute("open");
+                        }}
+                      >
+                        <ListTodo size={15} />
+                        <span><strong>Run when I start it</strong><small>Keep it on the board until you start it</small></span>
+                        {todoStartMode === "manual" ? <Check size={17} /> : null}
+                      </button>
+                      <div className={`todo-schedule-option${todoStartMode === "scheduled" ? " is-selected" : ""}`}>
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={todoStartMode === "scheduled"}
+                          onClick={() => props.onTodoStartModeChange?.("scheduled")}
+                        >
+                          <Clock3 size={15} />
+                          <span><strong>Run at a scheduled time</strong><small>Start the agent automatically once</small></span>
+                          {todoStartMode === "scheduled" ? <Check size={17} /> : null}
+                        </button>
+                        {todoStartMode === "scheduled" ? (
+                          <label className="todo-schedule-field">
+                            <span>Start at</span>
+                            <input
+                              aria-label="Schedule task for"
+                              type="datetime-local"
+                              value={props.scheduledAt ?? ""}
+                              min={localDateTimeInputValue(new Date())}
+                              onChange={(event) => props.onScheduledAtChange?.(event.target.value)}
+                            />
+                          </label>
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </details>
             ) : null}

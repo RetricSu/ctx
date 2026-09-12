@@ -46,6 +46,34 @@ test("persists task conversation and outbox across service restarts", async () =
   ]);
 });
 
+test("persists one-shot task scheduling and rejects incomplete schedules", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-scheduled-task-state-"));
+  const service = makeService(stateRoot);
+  const preflight = await service.selectRepository(repo);
+  const scheduledAt = "2026-08-23T12:05:00.000Z";
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Scheduled task",
+    startMode: "scheduled",
+    scheduledAt,
+  });
+
+  assert.equal(task.startMode, "scheduled");
+  assert.equal(task.scheduledAt, scheduledAt);
+  const reloaded = await new ProjectService({ stateRoot }).getTask(task.id);
+  assert.equal(reloaded.startMode, "scheduled");
+  assert.equal(reloaded.scheduledAt, scheduledAt);
+  await assert.rejects(
+    () => service.createTask({ repoId: preflight.repoId, title: "Missing schedule", startMode: "scheduled" }),
+    /needs a start time/,
+  );
+  await assert.rejects(
+    () => service.createTask({ repoId: preflight.repoId, title: "Past schedule", startMode: "scheduled", scheduledAt: "2026-08-23T11:59:00.000Z" }),
+    /must be in the future/,
+  );
+});
+
 function makeRepo(prefix = "ctx-desktop-repo-"): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), prefix));
   git(repo, "init");

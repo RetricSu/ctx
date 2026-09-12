@@ -129,6 +129,42 @@ test("keeps task run history listable after its worktree is removed", async () =
   assert.equal((await projectService.listTasks()).some((candidate) => candidate.id === task.id), true);
 });
 
+test("scheduled tasks recover in the main process and start only once", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-scheduled-run-state-"));
+  const clock = { now: Date.now() };
+  const projectService = new ProjectService({
+    stateRoot,
+    now: () => new Date(clock.now),
+    idGenerator: deterministicIds(),
+  });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Run later",
+    checkCommand: "",
+    startMode: "scheduled",
+    scheduledAt: new Date(clock.now + 40).toISOString(),
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => fake),
+    undefined,
+    undefined,
+    undefined,
+    { nowMs: () => clock.now },
+  );
+
+  await runService.recoverAfterRestart();
+  clock.now += 100;
+  await waitForCondition(() => fake.starts.length === 1);
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+  await runService.runTask(task.id);
+  assert.equal(fake.starts.length, 1);
+  await runService.shutdown();
+});
+
 function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
   return {
     inspectAll: async () => ({ runtimes: [{
