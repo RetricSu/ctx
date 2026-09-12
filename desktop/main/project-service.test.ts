@@ -563,6 +563,95 @@ test("queued tasks can change owner and inherited runtime follows the new Agent"
   assert.equal((await service.getTask(task.id)).ownerAgentId, builder.id);
 });
 
+test("agent-owned tasks assemble an ad-hoc team as Agents are invited", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-adhoc-team-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date("2026-08-23T12:00:00.000Z") });
+  const service = new ProjectService({
+    stateRoot,
+    store,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Ad-hoc teaming" });
+  assert.equal(task.squadSnapshot ?? null, null);
+
+  const first = await service.inviteTaskAgent(task.id, "agent_reviewer");
+  assert.equal(first.alreadyMember, false);
+  const snapshot = first.task.squadSnapshot;
+  assert.equal(snapshot?.squadId, `adhoc_${task.id}`);
+  assert.equal(snapshot?.name, "Ad-hoc team");
+  assert.equal(snapshot?.protocol, "leader_dispatch");
+  assert.equal(snapshot?.leaderAgentId, task.ownerAgentId);
+  assert.deepEqual(snapshot?.members.map((member) => member.agentId), [task.ownerAgentId, "agent_reviewer"]);
+
+  const second = await service.inviteTaskAgent(task.id, "agent_builder");
+  assert.equal(second.alreadyMember, false);
+  assert.deepEqual(
+    second.task.squadSnapshot?.members.map((member) => member.agentId),
+    [task.ownerAgentId, "agent_reviewer", "agent_builder"],
+  );
+
+  const again = await service.inviteTaskAgent(task.id, "agent_reviewer");
+  assert.equal(again.alreadyMember, true);
+  assert.equal(again.task.squadSnapshot?.members.length, 3);
+
+  const freshService = new ProjectService({ stateRoot });
+  const persisted = await freshService.getTask(task.id);
+  assert.equal(persisted.squadSnapshot?.squadId, `adhoc_${task.id}`);
+  assert.equal(persisted.squadSnapshot?.members.length, 3);
+});
+
+test("squad-owned tasks keep a fixed snapshot and reject ad-hoc invites", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-fixed-squad-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date("2026-08-23T12:00:00.000Z") });
+  const agents = new AgentService(store);
+  const service = new ProjectService({
+    stateRoot,
+    store,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+  });
+  const preflight = await service.selectRepository(repo);
+  const squad = await agents.createSquad({
+    name: "Dev Squad",
+    description: "Test squad",
+    icon: "sparkles",
+    color: "#5b6ee1",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Fixed squad",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+
+  await assert.rejects(
+    () => service.inviteTaskAgent(task.id, "agent_builder"),
+    /fixed snapshot/,
+  );
+  assert.equal((await service.getTask(task.id)).squadSnapshot?.members.length, 2);
+});
+
+test("inviteTaskAgent rejects unknown or archived Agents", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-adhoc-unknown-"));
+  const service = new ProjectService({
+    stateRoot,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Unknown invite" });
+
+  await assert.rejects(
+    () => service.inviteTaskAgent(task.id, "agent_missing"),
+    /active Agent/,
+  );
+  assert.equal((await service.getTask(task.id)).squadSnapshot ?? null, null);
+});
+
 test("reassigning a queued task with runtime override to a squad resets runtime selection to inherit", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-squad-state-"));

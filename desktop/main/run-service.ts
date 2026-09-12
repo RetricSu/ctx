@@ -3655,14 +3655,32 @@ ${message}`;
   private async executeAssignSquadMember(context: ToolContext, input: AssignSquadMemberInput): Promise<string> {
     const active = this.activeForTool(context);
     if (active.lane !== "main") throw new Error("Only the live squad leader can assign a member.");
-    const task = await this.projectService.getTask(context.taskId);
-    const squad = task.squadSnapshot;
-    if (!squad) throw new Error("This task is not owned by a squad.");
-    if (input.agentId === squad.leaderAgentId || input.agentId === active.agentId) {
-      throw new Error("Assign a squad member, not the leader.");
+    let task = await this.projectService.getTask(context.taskId);
+    const fixedSquad = task.owner?.type === "squad";
+    let squad = task.squadSnapshot ?? null;
+    if (fixedSquad && !squad) throw new Error("This task is not owned by a squad.");
+    if (input.agentId === active.agentId || (squad && input.agentId === squad.leaderAgentId)) {
+      throw new Error("Assign a teammate, not the leader.");
     }
-    const member = squad.members.find((item) => item.agentId === input.agentId);
-    if (!member) throw new Error("That Agent is not in this squad snapshot.");
+    let invited: string | null = null;
+    if (squad && squad.members.some((item) => item.agentId === input.agentId)) {
+      // Already on the team; assign directly.
+    } else if (fixedSquad) {
+      throw new Error("That Agent is not in this squad snapshot. Squads keep a fixed roster; for ad-hoc teaming, run the task under a single Agent owner and assign any roster Agent.");
+    } else {
+      const result = await this.projectService.inviteTaskAgent(task.id, input.agentId);
+      task = result.task;
+      squad = task.squadSnapshot ?? null;
+      invited = result.memberName;
+      await this.recordAndEmit(active, {
+        taskId: task.id,
+        kind: "status",
+        status: "running",
+        message: `Invited ${result.memberName} into an ad-hoc team on this task.`,
+      });
+    }
+    const member = squad?.members.find((item) => item.agentId === input.agentId);
+    if (!squad || !member) throw new Error(`Agent ${input.agentId} could not join this task's team.`);
     const inventory = await this.runtimeFactory.inspectAll();
     const prepared = await this.agentService.prepareAgentRun({
       taskId: task.id,
@@ -3690,9 +3708,10 @@ ${message}`;
     const truncation = input.goalTruncatedFrom
       ? ` Goal truncated from ${input.goalTruncatedFrom} to ${input.goal.length} characters; rewrite if the cut lost the slice.`
       : "";
+    const inviteNote = invited ? ` Invited ${invited} into the ad-hoc team; list_agents shows who else is available.` : "";
     if (!writable) {
       await this.launchMemberAssignment(active, assignment.id, prepared, member.name);
-      return `Started ${member.name} (${member.workspaceMode}) on this task. Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.${truncation}`;
+      return `Started ${member.name} (${member.workspaceMode}) on this task.${inviteNote} Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.${truncation}`;
     }
     active.pendingSquadAssignmentIds.push(assignment.id);
     await this.recordAndEmit(active, {
@@ -3701,7 +3720,7 @@ ${message}`;
       status: "running",
       message: `Queued assignment to ${member.name}. They take exclusive write access after this turn.`,
     });
-    return `Queued ${member.name} (${member.workspaceMode}). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
+    return `Queued ${member.name} (${member.workspaceMode}).${inviteNote} Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
   }
 
   private async executeSteerSquadMember(context: ToolContext, input: SteerSquadMemberInput): Promise<string> {
@@ -3709,7 +3728,11 @@ ${message}`;
     if (active.lane !== "main") throw new Error("Only the live squad leader can steer a member.");
     const task = await this.projectService.getTask(context.taskId);
     const squad = task.squadSnapshot;
-    if (!squad) throw new Error("This task is not owned by a squad.");
+    if (!squad) {
+      throw new Error(task.owner?.type === "squad"
+        ? "This task is not owned by a squad."
+        : "No teammate on this task yet. Assign a roster Agent first with assign_squad_member.");
+    }
     if (active.agentId !== squad.leaderAgentId) {
       throw new Error("Only the squad leader can steer a member.");
     }

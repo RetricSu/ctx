@@ -88,7 +88,7 @@ export const CREATE_SQUAD_NAME = "create_squad";
 export const CREATE_SQUAD_DESCRIPTION = "Create a personal Agent squad. Same fields as the Agent Manager New Squad form: name, description, icon, color, leaderAgentId, and memberAgentIds. Adds it to the roster; does not start a run or change the default owner. Members must be existing Agent ids and include the leader.";
 
 export const ASSIGN_SQUAD_MEMBER_NAME = "assign_squad_member";
-export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this.";
+export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. On an Agent-owned task, assigning any roster Agent pulls them into an ad-hoc team on the fly — no preconfigured squad needed; use list_agents to discover who exists. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this.";
 
 export const STEER_SQUAD_MEMBER_NAME = "steer_squad_member";
 export const STEER_SQUAD_MEMBER_DESCRIPTION = "Interrupt a currently running squad member on this task with a steering message. Use it when the member is stuck, off course, or needs immediate course correction. Leaves the assignment running. Only the squad leader may call this.";
@@ -731,7 +731,7 @@ export function assignSquadMemberTool(
       type: "object",
       additionalProperties: false,
       properties: {
-        agentId: { type: "string", description: "Member Agent id from the squad snapshot." },
+        agentId: { type: "string", description: "Member Agent id from the squad snapshot, or any roster Agent id to invite into an ad-hoc team on an Agent-owned task." },
         goal: { type: "string", description: "Short slice of what the member should do, not the user message. Max 2000 chars; longer text is truncated." },
         successCriteria: { type: "string", description: "Optional newline-separated success criteria." },
       },
@@ -750,6 +750,7 @@ export function assignSquadMemberTool(
       promptGuidelines: [
         "Use assign_squad_member only as squad leader. Read-only members start immediately in parallel. Writable members start after this turn, one at a time. Do not treat their output as accepted Context.",
         "Write goal as a short slice (a few sentences), not the user message. The member already has the task briefing. Goals longer than 2000 characters are truncated.",
+        "On an Agent-owned task you may assign any roster Agent (see list_agents); they join the ad-hoc team automatically.",
       ],
     },
   };

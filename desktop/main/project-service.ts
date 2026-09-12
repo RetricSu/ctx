@@ -77,7 +77,7 @@ import { DesktopStateStore, reviewCheckLogPath, type DesktopStateV4, type Projec
 import { AppSettingsStore } from "./app-settings-store.js";
 import { CHECK_RESULT_STREAM_CHARS, formatCheckLogRead, splitLogLines, truncateTailWithNotice } from "../shared/check-log.js";
 import { assertSquadRunnable, snapshotSquad } from "./agent-service.js";
-import { isRosterOwner, type RosterOwner, type SquadSnapshot } from "../shared/ipc.js";
+import { AD_HOC_SQUAD_ID_PREFIX, AD_HOC_SQUAD_NAME, isRosterOwner, type RosterOwner, type SquadSnapshot } from "../shared/ipc.js";
 import {
   bulkRemovableWorktrees,
   inspectProjectFilePreview,
@@ -391,6 +391,50 @@ export class ProjectService {
     state.tasks[taskId] = updated;
     await this.saveState(state);
     return updated;
+  }
+
+  /**
+   * Pulls a roster Agent into a task's ad-hoc team. Agent-owned tasks carry no
+   * squad snapshot until the lead Agent invites someone; the first invite
+   * synthesizes an ad-hoc snapshot led by the task owner Agent. Squad-owned
+   * tasks keep the fixed snapshot captured at creation.
+   */
+  async inviteTaskAgent(taskId: string, agentId: string): Promise<{ task: TaskRecord; memberName: string; alreadyMember: boolean }> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (task.owner?.type === "squad") {
+      throw new Error("This task is owned by a squad with a fixed snapshot. Start a task owned by a single Agent for ad-hoc teaming.");
+    }
+    if (task.status === "accepted" || task.status === "abandoned") {
+      throw new Error(`Task is ${task.status} and its team can no longer be changed.`);
+    }
+    const agent = state.agents[agentId];
+    if (!agent || agent.status !== "active") throw new Error(`Invite an active Agent from the roster: ${agentId}`);
+    const leaderAgent = state.agents[task.ownerAgentId];
+    if (!leaderAgent) throw new Error(`Task ${taskId} references an unknown Agent.`);
+    const existing = task.squadSnapshot ?? null;
+    if (existing?.members.some((member) => member.agentId === agentId)) {
+      return { task, memberName: agent.name, alreadyMember: true };
+    }
+    const members = existing
+      ? [...existing.members]
+      : [{ agentId: leaderAgent.id, name: leaderAgent.name, workspaceMode: leaderAgent.workspaceMode }];
+    members.push({ agentId: agent.id, name: agent.name, workspaceMode: agent.workspaceMode });
+    const squadSnapshot: SquadSnapshot = existing
+      ? { ...existing, members }
+      : {
+        squadId: `${AD_HOC_SQUAD_ID_PREFIX}${taskId}`,
+        name: AD_HOC_SQUAD_NAME,
+        leaderAgentId: leaderAgent.id,
+        members,
+        protocol: "leader_dispatch",
+        capturedAt: this.isoNow(),
+      };
+    const updated: TaskRecord = { ...task, squadSnapshot, updatedAt: this.isoNow() };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return { task: updated, memberName: agent.name, alreadyMember: false };
   }
 
   async setTaskStatus(taskId: string, status: TaskStatus, issue: string | null = null): Promise<TaskRecord> {

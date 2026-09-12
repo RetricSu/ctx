@@ -697,6 +697,14 @@ export interface SquadSnapshot {
   capturedAt: string;
 }
 
+/** Ad-hoc teams are assembled on the fly by the lead Agent of an Agent-owned task; they never join the squad roster. */
+export const AD_HOC_SQUAD_ID_PREFIX = "adhoc_";
+export const AD_HOC_SQUAD_NAME = "Ad-hoc team";
+
+export function isAdHocSquadId(squadId: string | null | undefined): boolean {
+  return Boolean(squadId?.startsWith(AD_HOC_SQUAD_ID_PREFIX));
+}
+
 export interface SquadEditableFields {
   name: string;
   description: string;

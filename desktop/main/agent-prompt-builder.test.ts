@@ -198,6 +198,67 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   assert.match(side.system, /advisory side chat/i);
 });
 
+test("AgentPromptBuilder offers ad-hoc teaming to a solo Agent and describes an assembled ad-hoc team", () => {
+  const builder = new AgentPromptBuilder();
+  const task = fakeTask();
+  const briefing: TaskBriefing = {
+    taskId: task.id,
+    title: task.title,
+    worktreePath: task.worktreePath,
+    acceptedClaims: [],
+    taskOnlyCandidates: [],
+    prompt: "Accepted ctx claims:\n- product.boundary: Keep Context authoritative.",
+    createdAt: "2026-08-26T08:00:00.000Z",
+  };
+  const agent: AgentSnapshot = {
+    agentId: "agent_builder",
+    name: "Builder",
+    instructions: "Implement the smallest complete change.",
+    outputContract: "Return changed files and checks.",
+    workspaceMode: "read_write",
+    accessCeiling: "auto",
+    continuity: [],
+    capturedAt: "2026-08-26T08:00:00.000Z",
+  };
+
+  const solo = builder.build({ task, briefing, agent });
+  assert.match(solo.system, /lead this task solo/);
+  assert.match(solo.system, /pull any roster Agent into an ad-hoc team with assign_squad_member/);
+  assert.match(solo.system, /user keeps talking only to you/);
+  assert.doesNotMatch(solo.system, /leader of squad/);
+
+  const adHocSquad = {
+    squadId: `adhoc_${task.id}`,
+    name: "Ad-hoc team",
+    leaderAgentId: "agent_builder",
+    protocol: "leader_dispatch" as const,
+    capturedAt: "2026-08-26T08:00:00.000Z",
+    members: [
+      { agentId: "agent_builder", name: "Builder", workspaceMode: "read_write" as const },
+      { agentId: "agent_reviewer", name: "Reviewer", workspaceMode: "read_only" as const },
+    ],
+  };
+  const teamed = builder.build({ task, briefing, agent, squad: adHocSquad });
+  assert.match(teamed.system, /leader of an ad-hoc team/);
+  assert.match(teamed.system, /assembled on the fly/);
+  assert.match(teamed.system, /invite additional roster Agents/);
+  assert.doesNotMatch(teamed.system, /lead this task solo/);
+
+  const member = builder.build({
+    task,
+    briefing,
+    agent: { ...agent, agentId: "agent_reviewer", name: "Reviewer", workspaceMode: "read_only" },
+    lane: "member",
+    squad: adHocSquad,
+  });
+  assert.match(member.system, /squad member assignment/);
+  assert.doesNotMatch(member.system, /ad-hoc team/);
+  assert.doesNotMatch(member.system, /lead this task solo/);
+
+  const side = builder.build({ task, briefing, agent, lane: "side" });
+  assert.doesNotMatch(side.system, /lead this task solo/);
+});
+
 test("desk prompt keeps Manager identity and forbids delivery without a task briefing", () => {
   const builder = new AgentPromptBuilder();
   const prompt = builder.buildDesk({
