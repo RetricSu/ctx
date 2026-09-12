@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
-import { Check, ChevronDown, Hand, ListTodo, Play, Search, Shield, ShieldAlert } from "lucide-react";
-import type { AgentDefinition, AgentSquad, RosterOwner, TaskAccessMode } from "../../../shared/ipc.js";
+import { Check, ChevronDown, ChevronRight, Clock3, Hand, ListTodo, Play, Search, Shield, ShieldAlert } from "lucide-react";
+import type { AgentDefinition, AgentSquad, RosterOwner, TaskAccessMode, TaskStartMode } from "../../../shared/ipc.js";
 import { rosterOwnersEqual } from "../../../shared/ipc.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { AgentAvatarMark, agentGlyph, agentTileStyle } from "./agent-glyphs.js";
@@ -21,12 +21,23 @@ export interface ComposerControlsProps {
   /** New-task mode only: undefined hides the Start now / Todo picker. */
   startNow?: boolean;
   onStartNowChange?(value: boolean): void;
+  /** New-task mode only: controls the first run after a task is queued. */
+  todoStartMode?: TaskStartMode;
+  onTodoStartModeChange?(value: TaskStartMode): void;
+  /** Local datetime-local value used by the one-shot scheduled mode. */
+  scheduledAt?: string;
+  onScheduledAtChange?(value: string): void;
   agents: AgentDefinition[];
   squads?: AgentSquad[];
   owner: RosterOwner | null;
   agentId?: string | null;
   onOwnerChange?(owner: RosterOwner): void;
   onAgentChange?(agentId: string): void;
+}
+
+function localDateTimeInputValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function ComposerControls(props: ComposerControlsProps): ReactElement {
@@ -51,6 +62,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
     : props.agents.find((agent) => agent.id === selectedOwner?.id) ?? null;
   const selectedOwnerColor = selectedSquad?.color ?? selectedAgent?.color ?? "#5b6ee1";
   const selectedOwnerName = selectedSquad?.name ?? selectedAgent?.name ?? "Choose Agent";
+  const todoStartMode = props.todoStartMode ?? "manual";
   const chooseOwner = (owner: RosterOwner) => {
     if (props.onOwnerChange) props.onOwnerChange(owner);
     else if (owner.type === "agent") props.onAgentChange?.(owner.id);
@@ -90,26 +102,89 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
           ref={startNowMenuRef}
         >
           <summary
-            aria-label="Start this new task now or queue it"
+            aria-label="Choose when this new task should start"
             onClick={(event) => { if (props.availability.startNowLocked) event.preventDefault(); }}
           >
-            {props.startNow ? <Play size={14} /> : <ListTodo size={14} />}
-            <span>{props.startNow ? "Start now" : "Todo"}</span>
+            {props.startNow ? <Play size={14} /> : todoStartMode === "scheduled" ? <Clock3 size={14} /> : <ListTodo size={14} />}
+            <span>{todoStartMode === "scheduled" && !props.startNow ? "Scheduled" : props.startNow ? "Start now" : "Todo"}</span>
             <ChevronDown size={14} />
           </summary>
           <div className="start-now-menu" role="menu" aria-label="When should this new task start?">
-            <MenuOptions
-              heading="When should this new task start?"
-              selectedValue={String(props.startNow)}
-              onSelect={(value) => {
-                props.onStartNowChange?.(value === "true");
+            <div className="access-menu-heading">When should this new task start?</div>
+            <button
+              className={props.startNow ? "is-selected" : ""}
+              type="button"
+              role="menuitemradio"
+              aria-checked={props.startNow}
+              onClick={() => {
+                props.onStartNowChange?.(true);
+                props.onTodoStartModeChange?.("manual");
+                props.onScheduledAtChange?.("");
                 startNowMenuRef.current?.removeAttribute("open");
               }}
-              options={[
-                { value: "true", icon: <Play size={15} />, label: "Start now", detail: "Run the agent immediately" },
-                { value: "false", icon: <ListTodo size={15} />, label: "Todo", detail: "Queue it on the board to start later" },
-              ]}
-            />
+            >
+              <Play size={15} />
+              <span><strong>Start now</strong><small>Run the agent immediately</small></span>
+              {props.startNow ? <Check size={17} /> : null}
+            </button>
+            {props.startNow ? (
+              <button
+                className="todo-entry"
+                type="button"
+                onClick={() => {
+                  props.onStartNowChange?.(false);
+                  props.onTodoStartModeChange?.("manual");
+                  props.onScheduledAtChange?.("");
+                }}
+              >
+                <ListTodo size={15} />
+                <span><strong>Todo</strong><small>Choose when it should run</small></span>
+                <ChevronRight size={16} />
+              </button>
+            ) : (
+              <div className="todo-start-options" role="group" aria-label="Todo start mode">
+                <div className="todo-start-heading">Todo</div>
+                <button
+                  className={todoStartMode === "manual" ? "is-selected" : ""}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={todoStartMode === "manual"}
+                  onClick={() => {
+                    props.onTodoStartModeChange?.("manual");
+                    props.onScheduledAtChange?.("");
+                    startNowMenuRef.current?.removeAttribute("open");
+                  }}
+                >
+                  <ListTodo size={15} />
+                  <span><strong>Run when I start it</strong><small>Keep it on the board until you start it</small></span>
+                  {todoStartMode === "manual" ? <Check size={17} /> : null}
+                </button>
+                <div className={`todo-schedule-option${todoStartMode === "scheduled" ? " is-selected" : ""}`}>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={todoStartMode === "scheduled"}
+                    onClick={() => props.onTodoStartModeChange?.("scheduled")}
+                  >
+                    <Clock3 size={15} />
+                    <span><strong>Run at a scheduled time</strong><small>Start the agent automatically once</small></span>
+                    {todoStartMode === "scheduled" ? <Check size={17} /> : null}
+                  </button>
+                  {todoStartMode === "scheduled" ? (
+                    <label className="todo-schedule-field">
+                      <span>Start at</span>
+                      <input
+                        aria-label="Schedule task for"
+                        type="datetime-local"
+                        value={props.scheduledAt ?? ""}
+                        min={localDateTimeInputValue(new Date())}
+                        onChange={(event) => props.onScheduledAtChange?.(event.target.value)}
+                      />
+                    </label>
+                  ) : null}
+                </div>
+              </div>
+            )}
           </div>
         </details>
       ) : null}

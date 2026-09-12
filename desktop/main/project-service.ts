@@ -578,6 +578,21 @@ export class ProjectService {
 
     const title = input.title.trim();
     if (!title) throw new Error("Task title is required.");
+    const startMode = input.startMode ?? "manual";
+    if (startMode !== "manual" && startMode !== "scheduled") {
+      throw new Error("Task start mode must be manual or scheduled.");
+    }
+    const requestedSchedule = input.scheduledAt?.trim() ?? "";
+    let scheduledAt: string | undefined;
+    if (startMode === "scheduled") {
+      if (!requestedSchedule) throw new Error("A scheduled task needs a start time.");
+      const timestamp = Date.parse(requestedSchedule);
+      if (!Number.isFinite(timestamp)) throw new Error("The scheduled start time is invalid.");
+      if (timestamp <= this.now().getTime()) throw new Error("The scheduled start time must be in the future.");
+      scheduledAt = new Date(timestamp).toISOString();
+    } else if (requestedSchedule) {
+      throw new Error("Only scheduled tasks may include a start time.");
+    }
     const owner = resolveCreateTaskOwner(input.owner, input.ownerAgentId, state.preferences.defaultOwner, state.preferences.defaultAgentId);
     let ownerAgentId: string;
     let squadSnapshot: SquadSnapshot | null = null;
@@ -648,6 +663,8 @@ export class ProjectService {
       createdAt: now,
       updatedAt: now,
       statusChangedAt: now,
+      startMode,
+      ...(scheduledAt ? { scheduledAt } : {}),
       issue: null,
     };
 

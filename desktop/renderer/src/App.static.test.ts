@@ -804,11 +804,12 @@ test("new-task composer remembers runtime and access preferences per project", (
 
 test("new-task composer offers Start now / Todo without a new task status", () => {
   assert.match(composerControlsSource, /Start now/);
-  assert.match(composerControlsSource, /props\.startNow \? "Start now" : "Todo"/);
+  assert.match(composerControlsSource, /todoStartMode === "scheduled" && !props\.startNow \? "Scheduled" : props\.startNow \? "Start now" : "Todo"/);
   assert.match(composerControlsSource, /start-now-picker/);
   assert.match(composerControlsSource, /props\.startNow !== undefined/);
-  assert.match(composerControlsSource, /onStartNowChange\?\.\(value === "true"\)/);
-  assert.match(composerControlsSource, /\{ value: "false", icon: <ListTodo size=\{15\} \/>/);
+  assert.match(composerControlsSource, /props\.onStartNowChange\?\.\(true\)/);
+  assert.match(composerControlsSource, /props\.onStartNowChange\?\.\(false\)/);
+  assert.match(composerControlsSource, /className="todo-entry"/);
   assert.match(appSource, /newTaskStartNow/);
   assert.match(appSource, /composerMode === "new-task" \? \{ startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow \} : \{\}/);
   // The lock is folded into the shared availability model, not a per-site boolean.
@@ -820,6 +821,18 @@ test("new-task composer offers Start now / Todo without a new task status", () =
   assert.doesNotMatch(appSource, /taskStatus.*"todo"/);
   assert.match(appStyles, /\.start-now-picker/);
   assert.match(appStyles, /\.start-now-menu/);
+});
+
+test("Todo exposes manual and one-shot scheduled start modes", () => {
+  assert.match(composerControlsSource, /Run when I start it/);
+  assert.match(composerControlsSource, /Run at a scheduled time/);
+  assert.match(composerControlsSource, /type="datetime-local"/);
+  assert.match(appSource, /newTaskTodoStartMode/);
+  assert.match(appSource, /startMode: newTaskTodoStartMode/);
+  assert.match(appSource, /scheduledAtFromLocalInput/);
+  assert.match(appSource, /onTodoStartModeChange: setNewTaskTodoStartMode/);
+  assert.match(fixturesSource, /id: "todo-scheduled"/);
+  assert.match(appStyles, /\.todo-schedule-field/);
 });
 
 test("queued tasks get a human Start even without kickoff candidates", () => {

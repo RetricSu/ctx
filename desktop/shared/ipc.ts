@@ -579,6 +579,8 @@ export function taskFloorBand(status: TaskStatus): TaskFloorBand | null {
 export type CtxInitState = "not_needed" | "pending" | "initialized";
 export type TaskAccessMode = "ask" | "auto" | "full";
 export type TaskPlacement = "isolated" | "primary";
+/** How a queued task's first run should be started. Missing on legacy tasks means manual. */
+export type TaskStartMode = "manual" | "scheduled";
 
 /** Human can change the responsible Agent before a task has started. */
 export function canChangeTaskOwner(status: TaskStatus): boolean {
@@ -879,6 +881,10 @@ export interface TaskRecord {
   updatedAt: string;
   /** When the task last entered its current floor band. Legacy tasks fall back to updatedAt. */
   statusChangedAt?: string;
+  /** Queued task start policy. Legacy records without this field are manual. */
+  startMode?: TaskStartMode;
+  /** ISO timestamp for a one-shot scheduled first run. */
+  scheduledAt?: string;
   issue: string | null;
   conversation?: TaskConversationState | null;
   conversationOutbox?: TaskConversationOutboxMessage[];
@@ -995,6 +1001,8 @@ export interface CreateTaskInput {
   ownerAgentId?: string;
   owner?: RosterOwner;
   placement?: TaskPlacement;
+  startMode?: TaskStartMode;
+  scheduledAt?: string;
 }
 
 export interface SetTaskTitleInput {

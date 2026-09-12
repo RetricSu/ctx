@@ -30,6 +30,7 @@ import type {
   SavedProject,
   TaskRecord,
   TaskRunEvent,
+  TaskStartMode,
   TaskStatus,
   TrayPreview,
   TrayPreviewAgent,
@@ -977,6 +978,8 @@ function ComposerPanel(props: {
   accessMode?: "ask" | "auto" | "full";
   accessDisabled?: boolean;
   startNow?: boolean;
+  todoStartMode?: TaskStartMode;
+  scheduledAt?: string;
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
   agentMenuOpen?: boolean;
@@ -1049,6 +1052,12 @@ function ComposerPanel(props: {
         onSubmit={noop}
         onStop={noop}
         {...(props.startNow !== undefined ? { startNow: props.startNow, onStartNowChange: noop } : {})}
+        {...(props.startNow !== undefined ? {
+          todoStartMode: props.todoStartMode,
+          scheduledAt: props.scheduledAt,
+          onTodoStartModeChange: noop,
+          onScheduledAtChange: noop,
+        } : {})}
         onAccessModeChange={noop}
         onAgentChange={noop}
         onRuntimeTargetChange={noop}
@@ -3249,6 +3258,14 @@ const catalog: FixtureSection[] = [
         width: 520,
         frame: "composer",
         render: () => <ComposerPanel startNow={false} />,
+      },
+      {
+        id: "todo-scheduled",
+        title: "Scheduled Todo",
+        note: "Todo can run once at a chosen local time",
+        width: 560,
+        frame: "composer",
+        render: () => <ComposerPanel startNow={false} todoStartMode="scheduled" scheduledAt="2026-09-12T18:00" />,
       },
       {
         id: "multiline-image",

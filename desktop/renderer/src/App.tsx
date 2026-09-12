@@ -57,6 +57,7 @@ import type {
   SavedProject,
   SourceInventory,
   TaskAccessMode,
+  TaskStartMode,
   TaskRecord,
   TaskRunEvent,
   AbortToolCallInput,
@@ -181,6 +182,13 @@ import {
   type ComposerFileAttachment,
 } from "./composer-files.js";
 import ctxLogoUrl from "./assets/ctx-logo.png";
+
+function scheduledAtFromLocalInput(value: string): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  return date.toISOString();
+}
 
 type RuntimeState =
   | { status: "checking"; inspection: null; message: string }
@@ -312,8 +320,11 @@ export function App(): ReactElement {
   const [composerImageAttachments, setComposerImageAttachments] = useState<ComposerImageAttachment[]>([]);
   const [composerFileAttachments, setComposerFileAttachments] = useState<ComposerFileAttachment[]>([]);
   const [optimisticInitial, setOptimisticInitial] = useState<{ taskId: string; attachments: ImageAttachmentMetadata[] } | null>(null);
-  // New-task composer only: true starts the run immediately, false queues a todo. Never persisted.
+  // New-task composer only: true starts immediately; false queues a todo. The
+  // todo mode and local schedule are converted into the persisted task contract.
   const [newTaskStartNow, setNewTaskStartNow] = useState(true);
+  const [newTaskTodoStartMode, setNewTaskTodoStartMode] = useState<TaskStartMode>("manual");
+  const [newTaskScheduledAt, setNewTaskScheduledAt] = useState("");
   const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>(() => lastProjectComposerPrefs().accessMode);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
@@ -1401,6 +1412,19 @@ export function App(): ReactElement {
     const attachments = imageAttachmentInputs(pendingAttachments);
     const pendingMetadata = imageAttachmentMetadata(pendingAttachments);
     const title = formatFileAttachmentsForMessage(prompt, pendingFiles) || composerTaskTitle(prompt, pendingFiles, pendingAttachments.length);
+    const scheduledAt = !newTaskStartNow && newTaskTodoStartMode === "scheduled"
+      ? scheduledAtFromLocalInput(newTaskScheduledAt)
+      : null;
+    if (!newTaskStartNow && newTaskTodoStartMode === "scheduled") {
+      if (!scheduledAt) {
+        setNotice("Choose a time for the scheduled task.");
+        return;
+      }
+      if (Date.parse(scheduledAt) <= Date.now()) {
+        setNotice("The scheduled start time must be in the future.");
+        return;
+      }
+    }
     setBusyAction("create-task");
     setNotice(null);
     // Clear the composer right away so sending feels instant, then restore the draft if the send fails.
@@ -1421,6 +1445,10 @@ export function App(): ReactElement {
         ownerAgentId: selectedDraftAgent.id,
         owner: draftOwner ?? { type: "agent", id: selectedDraftAgent.id },
         placement: pendingPrimaryTask ? "primary" : "isolated",
+        ...(!newTaskStartNow ? {
+          startMode: newTaskTodoStartMode,
+          ...(scheduledAt ? { scheduledAt } : {}),
+        } : {}),
       });
       setPendingPrimaryTask(false);
       composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, task.id);
@@ -1433,6 +1461,8 @@ export function App(): ReactElement {
         : [task, ...current]);
       // The Start now / Todo choice is one-shot: it resets after every submit.
       setNewTaskStartNow(true);
+      setNewTaskTodoStartMode("manual");
+      setNewTaskScheduledAt("");
       if (pendingMetadata.length > 0) setOptimisticInitial({ taskId: task.id, attachments: pendingMetadata });
       if (newTaskStartNow) {
         if (attachments.length > 0) await yieldForPaint();
@@ -1470,7 +1500,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, newTaskStartNow, pendingPrimaryTask, refreshWorkspace, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, newTaskScheduledAt, newTaskStartNow, newTaskTodoStartMode, pendingPrimaryTask, refreshWorkspace, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -3412,6 +3442,12 @@ export function App(): ReactElement {
             onSubmit={submitComposer}
             onStop={() => void stopTask()}
             {...(composerMode === "new-task" ? { startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow } : {})}
+            {...(composerMode === "new-task" ? {
+              todoStartMode: newTaskTodoStartMode,
+              onTodoStartModeChange: setNewTaskTodoStartMode,
+              scheduledAt: newTaskScheduledAt,
+              onScheduledAtChange: setNewTaskScheduledAt,
+            } : {})}
             onAccessModeChange={(mode) => void applyComposerPatch({ kind: "access", accessMode: mode })}
             onAgentChange={setSelectedAgentId}
             onRuntimeTargetChange={(target) => void applyComposerPatch({ kind: "runtime", runtimeTarget: target })}

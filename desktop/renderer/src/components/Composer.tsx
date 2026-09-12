@@ -10,6 +10,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeTarget,
   TaskAccessMode,
+  TaskStartMode,
   WorktreeDiffSummary,
 } from "../../../shared/ipc.js";
 import { useWorktreeDiffSummary } from "../hooks/useWorktreeDiffSummary.js";
@@ -77,6 +78,12 @@ interface ComposerProps {
   /** New-task mode only: undefined hides the picker; true starts the run now, false queues a todo. */
   startNow?: boolean;
   onStartNowChange?(value: boolean): void;
+  /** New-task mode only: controls the first run after a task is queued. */
+  todoStartMode?: TaskStartMode;
+  onTodoStartModeChange?(value: TaskStartMode): void;
+  /** Local datetime-local value used by the one-shot scheduled mode. */
+  scheduledAt?: string;
+  onScheduledAtChange?(value: string): void;
   onAccessModeChange(value: TaskAccessMode): void;
   onAgentChange(agentId: string): void;
   onRuntimeTargetChange(value: RuntimeTarget): void;
@@ -294,7 +301,14 @@ export function Composer(props: ComposerProps): ReactElement {
               availability={props.availability}
               accessMode={props.accessMode}
               onAccessModeChange={props.onAccessModeChange}
-              {...(props.startNow !== undefined ? { startNow: props.startNow, onStartNowChange: props.onStartNowChange } : {})}
+              {...(props.startNow !== undefined ? {
+                startNow: props.startNow,
+                onStartNowChange: props.onStartNowChange,
+                todoStartMode: props.todoStartMode,
+                onTodoStartModeChange: props.onTodoStartModeChange,
+                scheduledAt: props.scheduledAt,
+                onScheduledAtChange: props.onScheduledAtChange,
+              } : {})}
               agents={props.agents}
               squads={props.squads ?? []}
               owner={props.owner ?? null}
