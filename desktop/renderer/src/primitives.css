@@ -116,6 +116,10 @@
   background: var(--accent);
 }
 
+.status-dot.is-todo {
+  background: var(--todo);
+}
+
 .status-dot.is-attention {
   background: var(--warning);
 }

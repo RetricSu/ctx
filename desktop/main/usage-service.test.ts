@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { classifyCodexProfiles, normalizeClaudeUsage, normalizeCodexUsage, normalizeGrokUsage, normalizeKimiUsage, normalizeOpenCodeGoUsage, UsageService } from "./usage-service.js";
+import {
+  classifyCodexProfiles,
+  cursorCookieHeaderFromJwt,
+  cursorCookieHeaderFromSecret,
+  normalizeClaudeUsage,
+  normalizeCodexUsage,
+  normalizeCursorUsage,
+  normalizeGeminiUsage,
+  normalizeGrokUsage,
+  normalizeKimiUsage,
+  normalizeOpenCodeGoUsage,
+  UsageService,
+} from "./usage-service.js";
 
 test("classifies Codex profiles: missing model_provider shares the ChatGPT account", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-share-"));
@@ -300,6 +313,7 @@ test("does not read experimental credentials or call private sources by default"
   assert.equal(snapshot.providers.find((provider) => provider.id === "grok")?.status, "no-credentials");
   assert.equal(snapshot.providers.find((provider) => provider.id === "kimi")?.status, "no-credentials");
   assert.equal(snapshot.providers.find((provider) => provider.id === "opencode")?.status, "no-credentials");
+  assert.equal(snapshot.providers.find((provider) => provider.id === "cursor")?.status, "no-credentials");
 });
 
 test("normalizes Codex account windows and daily activity without mixing the two", () => {
@@ -777,4 +791,533 @@ test("does not treat Grok wrapped-zero monthly credits as a schema change", asyn
   assert.equal(grok?.status, "ready");
   assert.equal(grok?.windows.length, 0);
   assert.equal(grok?.message, "No monthly credit quota this period.");
+});
+
+test("normalizes Gemini subscription buckets from retrieveUserQuota", () => {
+  const codeAssist = {
+    paidTier: { id: "g1-pro-tier", name: "Google AI Pro" },
+    cloudaicompanionProject: "aicode-consumers",
+  };
+  const quota = {
+    buckets: [
+      { modelId: "gemini-2.5-pro", remainingFraction: 0.8, resetTime: "2026-09-09T05:00:00.000Z" },
+      { modelId: "gemini-3.1-pro-high", remainingFraction: 0.85, resetTime: "2026-09-09T05:00:00.000Z" },
+      { modelId: "gemini-3.6-flash-high", remainingFraction: 0.95, resetTime: "2026-09-09T05:00:00.000Z" },
+      { modelId: "gemini-3.1-flash-lite", remainingFraction: 1.0, resetTime: "2026-09-09T05:00:00.000Z" },
+      { modelId: "claude-sonnet-4-6", remainingFraction: 0.7, resetTime: "2026-09-09T05:00:00.000Z" },
+    ],
+  };
+  const snapshot = normalizeGeminiUsage(quota, codeAssist, "2026-09-09T00:00:00.000Z");
+
+  assert.equal(snapshot.id, "gemini");
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.plan, "Google AI Pro");
+  assert.equal(snapshot.source, "official-api");
+  assert.deepEqual(snapshot.windows.map((w) => ({
+    id: w.id,
+    label: w.label,
+    usedPercent: w.usedPercent,
+  })), [
+    { id: "gemini-pro", label: "Gemini Pro", usedPercent: 20 },
+    { id: "gemini-flash", label: "Gemini Flash", usedPercent: 5 },
+    { id: "gemini-flash-lite", label: "Gemini Flash Lite", usedPercent: 0 },
+    { id: "claude-and-others", label: "Claude & other models", usedPercent: 30 },
+  ]);
+  assert.equal(snapshot.windows[0]?.resetsAt, 1_788_930_000);
+});
+
+test("normalizes Gemini subscription models from fetchAvailableModels", () => {
+  const codeAssist = {
+    currentTier: { id: "standard-tier", name: "Antigravity" },
+  };
+  const models = {
+    models: {
+      "gemini-pro-agent": {
+        displayName: "Gemini Pro",
+        quotaInfo: { remainingFraction: 0.75, resetTime: "2026-09-09T06:00:00Z" },
+      },
+      "gemini-3-flash": {
+        displayName: "Gemini Flash",
+        quotaInfo: { remainingFraction: 0.9, resetTime: "2026-09-09T06:00:00Z" },
+      },
+    },
+  };
+  const snapshot = normalizeGeminiUsage(models, codeAssist, "2026-09-09T00:00:00.000Z");
+
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.plan, "Antigravity");
+  assert.deepEqual(snapshot.windows.map((w) => ({
+    id: w.id,
+    label: w.label,
+    usedPercent: w.usedPercent,
+  })), [
+    { id: "gemini-pro", label: "Gemini Pro", usedPercent: 25 },
+    { id: "gemini-flash", label: "Gemini Flash", usedPercent: 10 },
+  ]);
+});
+
+test("treats an unrecognized Gemini payload as a schema change", () => {
+  const snapshot = normalizeGeminiUsage({ unexpected: {} }, {}, "2026-09-09T00:00:00.000Z");
+  assert.equal(snapshot.status, "schema-changed");
+  assert.equal(snapshot.windows.length, 0);
+  assert.equal(snapshot.message, "Gemini usage response changed.");
+});
+
+test("reads Gemini usage from a pasted token", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-pasted-"));
+  let requestedToken: string | null = null;
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      requestedToken = headers.get("authorization");
+      if (String(url).includes("loadCodeAssist")) {
+        return new Response(JSON.stringify({
+          paidTier: { name: "Google AI Pro" },
+          cloudaicompanionProject: "aicode-consumers",
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("retrieveUserQuota")) {
+        return new Response(JSON.stringify({
+          buckets: [
+            { modelId: "gemini-2.5-pro", remainingFraction: 0.9, resetTime: "2026-09-09T05:00:00Z" },
+          ],
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  await service.setConfiguredSecret("gemini", "pasted-gemini-token");
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(requestedToken, "Bearer pasted-gemini-token");
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.plan, "Google AI Pro");
+  assert.equal(gemini?.windows[0]?.id, "gemini-pro");
+  assert.equal(gemini?.windows[0]?.usedPercent, 10);
+});
+
+test("reads Gemini usage from ~/.gemini/oauth_creds.json", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-oauth-"));
+  const geminiDir = path.join(homeDir, ".gemini");
+  await mkdir(geminiDir, { recursive: true });
+  await writeFile(path.join(geminiDir, "oauth_creds.json"), JSON.stringify({
+    access_token: "stored-gemini-access-token",
+    expiry_date: Date.now() + 3600 * 1000,
+  }));
+
+  let requestedToken: string | null = null;
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      requestedToken = headers.get("authorization");
+      if (String(url).includes("loadCodeAssist")) {
+        return new Response(JSON.stringify({
+          paidTier: { name: "Google AI Pro" },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("retrieveUserQuota")) {
+        return new Response(JSON.stringify({
+          buckets: [
+            { modelId: "gemini-2.5-pro", remainingFraction: 0.7, resetTime: "2026-09-09T05:00:00Z" },
+          ],
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(requestedToken, "Bearer stored-gemini-access-token");
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.windows[0]?.usedPercent, 30);
+});
+
+test("refreshes an expired Gemini OAuth token and persists the rotated credential", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-refresh-"));
+  const geminiDir = path.join(homeDir, ".gemini");
+  await mkdir(geminiDir, { recursive: true });
+  const credPath = path.join(geminiDir, "oauth_creds.json");
+  await writeFile(credPath, JSON.stringify({
+    access_token: "expired-token",
+    refresh_token: "test-refresh-token",
+    expiry_date: 1_000,
+  }));
+
+  const requests: Array<{ url: string; init: RequestInit }> = [];
+  const service = new UsageService({
+    homeDir,
+    now: () => new Date("2026-09-09T00:00:00.000Z"),
+    fetchImpl: async (url, init) => {
+      requests.push({ url: String(url), init: init ?? {} });
+      if (String(url) === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({
+          access_token: "refreshed-access-token",
+          refresh_token: "refreshed-refresh-token",
+          expires_in: 3_600,
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("loadCodeAssist")) {
+        return new Response(JSON.stringify({
+          currentTier: { id: "standard-tier", name: "Paid" },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("retrieveUserQuota")) {
+        return new Response(JSON.stringify({
+          buckets: [
+            { modelId: "gemini-3.6-flash-high", remainingFraction: 0.88, resetTime: "2026-09-09T05:00:00Z" },
+          ],
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.windows[0]?.usedPercent, 12);
+  assert.equal(requests[0]?.url, "https://oauth2.googleapis.com/token");
+  assert.match(String(requests[0]?.init.body), /refresh_token=test-refresh-token/);
+
+  const updatedCreds = JSON.parse(await readFile(credPath, "utf8")) as Record<string, unknown>;
+  assert.equal(updatedCreds.access_token, "refreshed-access-token");
+  assert.equal(updatedCreds.refresh_token, "refreshed-refresh-token");
+});
+
+test("falls back to fetchAvailableModels when retrieveUserQuota fails", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-fallback-"));
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (url) => {
+      if (String(url).includes("loadCodeAssist")) {
+        return new Response(JSON.stringify({
+          currentTier: { id: "standard-tier" },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("retrieveUserQuota")) {
+        return new Response(JSON.stringify({ error: { code: 403, message: "PERMISSION_DENIED" } }), { status: 403 });
+      }
+      if (String(url).includes("fetchAvailableModels")) {
+        return new Response(JSON.stringify({
+          models: {
+            "gemini-3-flash": {
+              displayName: "Gemini Flash",
+              quotaInfo: { remainingFraction: 0.92, resetTime: "2026-09-09T05:00:00Z" },
+            },
+          },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  await service.setConfiguredSecret("gemini", "test-token");
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.windows[0]?.id, "gemini-flash");
+  assert.equal(gemini?.windows[0]?.usedPercent, 8);
+});
+
+test("returns no-credentials for Gemini when credentials are missing", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-empty-"));
+  const service = new UsageService({
+    homeDir,
+    geminiApiKey: "",
+    geminiToken: "",
+  });
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+  assert.equal(gemini?.status, "no-credentials");
+});
+
+test("does not silently fall back to ~/.gemini/oauth_creds.json when configured token expires", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-no-switch-"));
+  const geminiDir = path.join(homeDir, ".gemini");
+  await mkdir(geminiDir, { recursive: true });
+  await writeFile(path.join(geminiDir, "oauth_creds.json"), JSON.stringify({
+    access_token: "account-b-token",
+    refresh_token: "account-b-refresh-token",
+    expiry_date: Date.now() + 3600 * 1000,
+  }));
+
+  const requestedTokens: string[] = [];
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (_url, init) => {
+      const headers = new Headers(init?.headers);
+      const auth = headers.get("authorization");
+      if (auth) requestedTokens.push(auth);
+      return new Response(JSON.stringify({ error: { code: 401, message: "UNAUTHENTICATED" } }), { status: 401 });
+    },
+  });
+  await service.setConfiguredSecret("gemini", "expired-account-a-token");
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(gemini?.status, "auth-expired");
+  assert.deepEqual(requestedTokens, ["Bearer expired-account-a-token"]);
+});
+
+test("reports network-error on connection failures instead of schema-changed", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-network-error-"));
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async () => {
+      throw new Error("fetch failed: connect ECONNREFUSED");
+    },
+  });
+  await service.setConfiguredSecret("gemini", "valid-token");
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((p) => p.id === "gemini");
+
+  assert.equal(gemini?.status, "network-error");
+  assert.equal(gemini?.windows.length, 0);
+});
+
+function makeTestJwt(sub = "auth0|user_123", exp = Math.floor(Date.now() / 1_000) + 3_600): string {
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ sub, exp })).toString("base64url");
+  return `${header}.${payload}.signature`;
+}
+
+test("normalizes Cursor subscription usage windows and on-demand consumption", () => {
+  const snapshot = normalizeCursorUsage(
+    {
+      membershipType: "pro",
+      billingCycleEnd: "2026-04-15T00:00:00.000Z",
+      individualUsage: {
+        plan: {
+          autoPercentUsed: 45.5,
+          apiPercentUsed: 12.0,
+          totalPercentUsed: 28.75,
+          used: 50,
+          limit: 100,
+        },
+        onDemand: {
+          used: 1250,
+          limit: 5000,
+        },
+      },
+    },
+    "2026-03-31T00:00:00.000Z",
+  );
+
+  assert.equal(snapshot.id, "cursor");
+  assert.equal(snapshot.label, "Cursor");
+  assert.equal(snapshot.mark, "Cu");
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.plan, "Pro");
+  assert.equal(snapshot.source, "private-api");
+  assert.equal(snapshot.experimental, false);
+  assert.equal(snapshot.message, "Cursor subscription");
+  assert.deepEqual(snapshot.windows, [
+    {
+      id: "cursor-total",
+      label: "Total",
+      usedPercent: 28.75,
+      resetsAt: 1776211200,
+      windowDurationMinutes: null,
+    },
+    {
+      id: "cursor-auto",
+      label: "Auto+Composer",
+      usedPercent: 45.5,
+      resetsAt: 1776211200,
+      windowDurationMinutes: null,
+    },
+    {
+      id: "cursor-api",
+      label: "API",
+      usedPercent: 12,
+      resetsAt: 1776211200,
+      windowDurationMinutes: null,
+    },
+  ]);
+  assert.deepEqual(snapshot.consumption, {
+    periodLabel: "On-demand",
+    totalTokens: null,
+    estimatedCost: 12.5,
+    currency: "USD",
+    source: "account",
+  });
+});
+
+test("treats an unrecognized Cursor payload as a schema change", () => {
+  const snapshot = normalizeCursorUsage({ unexpected: true }, "2026-03-31T00:00:00.000Z");
+  assert.equal(snapshot.id, "cursor");
+  assert.equal(snapshot.status, "schema-changed");
+  assert.equal(snapshot.windows.length, 0);
+  assert.equal(snapshot.message, "Cursor usage response changed.");
+});
+
+test("returns no-credentials for Cursor when credentials are missing", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-cursor-empty-"));
+  let fetchCalls = 0;
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      throw new Error("unexpected fetch");
+    },
+  });
+
+  const snapshot = await service.read();
+  const cursor = snapshot.providers.find((p) => p.id === "cursor");
+
+  assert.equal(cursor?.status, "no-credentials");
+  assert.equal(cursor?.experimental, false);
+  assert.equal(fetchCalls, 0);
+});
+
+test("reads Cursor usage from pasted cookie or JWT with Cookie header", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-cursor-pasted-"));
+  const requestedHeaders: Headers[] = [];
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (url, init) => {
+      assert.equal(url, "https://cursor.com/api/usage-summary");
+      const headers = new Headers(init?.headers);
+      requestedHeaders.push(headers);
+      return new Response(JSON.stringify({
+        membershipType: "pro_plus",
+        billingCycleEnd: 1776211200,
+        individualUsage: {
+          plan: {
+            autoPercentUsed: 20,
+            apiPercentUsed: 10,
+            totalPercentUsed: 15,
+          },
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+
+  // Test pasted cookie string
+  await service.setConfiguredSecret("cursor", "WorkosCursorSessionToken=user_123%3A%3Apasted_token");
+  const snapshot1 = await service.read();
+  const cursor1 = snapshot1.providers.find((p) => p.id === "cursor");
+  assert.equal(cursor1?.status, "ready");
+  assert.equal(cursor1?.plan, "Pro+");
+  assert.equal(requestedHeaders[0]?.get("cookie"), "WorkosCursorSessionToken=user_123%3A%3Apasted_token");
+
+  // Test pasted JWT
+  const jwt = makeTestJwt("auth0|user_456");
+  await service.setConfiguredSecret("cursor", jwt);
+  const snapshot2 = await service.read();
+  const cursor2 = snapshot2.providers.find((p) => p.id === "cursor");
+  assert.equal(cursor2?.status, "ready");
+  assert.equal(requestedHeaders[1]?.get("cookie"), `WorkosCursorSessionToken=user_456%3A%3A${jwt}`);
+});
+
+test("does not fall back to local Cursor state.vscdb when configured secret is present", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-cursor-no-fallback-"));
+  const cursorDir = process.platform === "darwin"
+    ? path.join(homeDir, "Library", "Application Support", "Cursor", "User", "globalStorage")
+    : process.platform === "win32"
+      ? path.join(homeDir, "AppData", "Roaming", "Cursor", "User", "globalStorage")
+      : path.join(homeDir, ".config", "Cursor", "User", "globalStorage");
+  await mkdir(cursorDir, { recursive: true });
+
+  const localJwt = makeTestJwt("auth0|local_user_789");
+  const dbPath = path.join(cursorDir, "state.vscdb");
+  execFileSync("sqlite3", [
+    dbPath,
+    `CREATE TABLE ItemTable (key TEXT, value TEXT); INSERT INTO ItemTable VALUES ('cursorAuth/accessToken', '${localJwt}');`,
+  ]);
+
+  const requestedCookies: string[] = [];
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (_url, init) => {
+      const headers = new Headers(init?.headers);
+      const cookie = headers.get("cookie");
+      if (cookie) requestedCookies.push(cookie);
+      return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
+    },
+  });
+  await service.setConfiguredSecret("cursor", "WorkosCursorSessionToken=expired_configured_token");
+
+  const snapshot = await service.read();
+  const cursor = snapshot.providers.find((p) => p.id === "cursor");
+
+  assert.equal(cursor?.status, "auth-expired");
+  assert.deepEqual(requestedCookies, ["WorkosCursorSessionToken=expired_configured_token"]);
+});
+
+test("reads Cursor usage from local state.vscdb when no secret is configured", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-cursor-local-db-"));
+  const cursorDir = process.platform === "darwin"
+    ? path.join(homeDir, "Library", "Application Support", "Cursor", "User", "globalStorage")
+    : process.platform === "win32"
+      ? path.join(homeDir, "AppData", "Roaming", "Cursor", "User", "globalStorage")
+      : path.join(homeDir, ".config", "Cursor", "User", "globalStorage");
+  await mkdir(cursorDir, { recursive: true });
+
+  const localJwt = makeTestJwt("auth0|local_user_456");
+  const dbPath = path.join(cursorDir, "state.vscdb");
+  execFileSync("sqlite3", [
+    dbPath,
+    `CREATE TABLE ItemTable (key TEXT, value TEXT); INSERT INTO ItemTable VALUES ('cursorAuth/accessToken', '${localJwt}');`,
+  ]);
+
+  const requestedCookies: string[] = [];
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (_url, init) => {
+      const headers = new Headers(init?.headers);
+      const cookie = headers.get("cookie");
+      if (cookie) requestedCookies.push(cookie);
+      return new Response(JSON.stringify({
+        membershipType: "pro",
+        individualUsage: {
+          plan: {
+            totalPercentUsed: 50,
+          },
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+
+  const snapshot = await service.read();
+  const cursor = snapshot.providers.find((p) => p.id === "cursor");
+
+  assert.equal(cursor?.status, "ready");
+  assert.deepEqual(requestedCookies, [`WorkosCursorSessionToken=local_user_456%3A%3A${localJwt}`]);
+});
+
+test("cursorCookieHeaderFromSecret formats various secret shapes", () => {
+  assert.equal(
+    cursorCookieHeaderFromSecret("WorkosCursorSessionToken=foo"),
+    "WorkosCursorSessionToken=foo",
+  );
+  assert.equal(
+    cursorCookieHeaderFromSecret("Cookie: WorkosCursorSessionToken=bar"),
+    "WorkosCursorSessionToken=bar",
+  );
+  assert.equal(
+    cursorCookieHeaderFromSecret("user_123::token_abc"),
+    "WorkosCursorSessionToken=user_123::token_abc",
+  );
+  assert.equal(
+    cursorCookieHeaderFromSecret("user_123%3A%3Atoken_abc"),
+    "WorkosCursorSessionToken=user_123%3A%3Atoken_abc",
+  );
+  const jwt = makeTestJwt("auth0|user_777");
+  assert.equal(
+    cursorCookieHeaderFromSecret(jwt),
+    `WorkosCursorSessionToken=user_777%3A%3A${jwt}`,
+  );
+  assert.equal(cursorCookieHeaderFromSecret("   "), null);
 });

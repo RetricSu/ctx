@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isFinishedTask, nextSidebarTaskCount, orderSidebarTasks } from "./task-list.js";
+import { taskStatusLabel, taskStatusTone } from "./task-status.js";
 
 test("sidebar puts unfinished tasks first and preserves order within each group", () => {
   const tasks = [
@@ -24,6 +25,17 @@ test("only terminal task statuses are finished", () => {
   assert.equal(isFinishedTask({ status: "abandoned" }), true);
   assert.equal(isFinishedTask({ status: "delivery_review" }), false);
   assert.equal(isFinishedTask({ status: "needs_attention" }), false);
+});
+
+test("task status presentation separates todo, working, completed, and abandoned work", () => {
+  assert.equal(taskStatusTone("ready_to_run"), "todo");
+  assert.equal(taskStatusTone("running"), "working");
+  assert.equal(taskStatusTone("delivery_review"), "attention");
+  assert.equal(taskStatusTone("accepted"), "completed");
+  assert.equal(taskStatusTone("abandoned"), "abandoned");
+  assert.equal(taskStatusLabel("ready_to_run"), "Todo");
+  assert.equal(taskStatusLabel("accepted"), "Completed");
+  assert.equal(taskStatusLabel("abandoned"), "Abandoned");
 });
 
 test("sidebar reveals one task page at a time and caps at the total", () => {

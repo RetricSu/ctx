@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Check, ChevronDown, ChevronRight, Circle, Clock3, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Hand, Image as ImageIcon, Laptop, ListTodo, LoaderCircle, Mic, Pencil, Play, Plus, Search, Shield, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
   AgentSquad,
@@ -13,12 +13,12 @@ import type {
   TaskStartMode,
   WorktreeDiffSummary,
 } from "../../../shared/ipc.js";
-import { rosterOwnersEqual } from "../../../shared/ipc.js";
-import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { useWorktreeDiffSummary } from "../hooks/useWorktreeDiffSummary.js";
-import { AgentAvatarMark, agentGlyph, agentTileStyle } from "./agent-glyphs.js";
+import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
 import type { ComposerFileAttachment } from "../composer-files.js";
+import type { ComposerAvailability, ComposerModelState } from "../composer-availability.js";
+import { ComposerControls } from "./ComposerControls.js";
 import { ImagePreview } from "./ImagePreview.js";
 import { RuntimeTargetPicker, targetLabel } from "./RuntimeTargetPicker.js";
 import { dataTransferHasFiles, filesFromDataTransfer, syncTextareaHeight } from "./composer-input.js";
@@ -39,10 +39,10 @@ interface ComposerProps {
   busy?: boolean;
   canStop?: boolean;
   accessMode: TaskAccessMode;
-  accessDisabled?: boolean;
+  /** Single source of truth for which pickers (and the composer input) are locked. */
+  availability: ComposerAvailability;
   agents: AgentDefinition[];
   agentId: string | null;
-  agentDisabled?: boolean;
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
   onOwnerChange?(owner: RosterOwner): void;
@@ -50,7 +50,8 @@ interface ComposerProps {
   runtimeTarget: RuntimeTarget;
   runtimeInherited?: boolean;
   modelCatalog: RuntimeModelCatalog | null;
-  runtimeDisabled?: boolean;
+  /** Raw model-catalog readiness; only the Model select of the runtime picker is gated on it. */
+  runtimeModelState: ComposerModelState;
   runtimeSwitchHint?: string | null;
   runtimeHandoffNotice?: string | null;
   voiceStatus: VoiceInputStatus;
@@ -83,7 +84,6 @@ interface ComposerProps {
   /** Local datetime-local value used by the one-shot scheduled mode. */
   scheduledAt?: string;
   onScheduledAtChange?(value: string): void;
-  startNowDisabled?: boolean;
   onAccessModeChange(value: TaskAccessMode): void;
   onAgentChange(agentId: string): void;
   onRuntimeTargetChange(value: RuntimeTarget): void;
@@ -103,22 +103,12 @@ export interface QueuedFollowupPreview {
   attachments: ImageAttachmentMetadata[];
 }
 
-function localDateTimeInputValue(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 export function Composer(props: ComposerProps): ReactElement {
-  const accessMenuRef = useRef<HTMLDetailsElement>(null);
-  const startNowMenuRef = useRef<HTMLDetailsElement>(null);
-  const agentMenuRef = useRef<HTMLDetailsElement>(null);
-  const ownerSearchRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composingRef = useRef(false);
   const lastEmittedValueRef = useRef(props.value);
   const [dragDepth, setDragDepth] = useState(0);
-  const [ownerQuery, setOwnerQuery] = useState("");
   useLayoutEffect(() => {
     const node = textareaRef.current;
     if (!node) return;
@@ -128,7 +118,6 @@ export function Composer(props: ComposerProps): ReactElement {
     }
     syncTextareaHeight(node);
   }, [props.value, props.imageAttachments.length, props.fileAttachments.length, props.runtimeHandoffNotice]);
-  useDismissibleDetails(accessMenuRef, startNowMenuRef, agentMenuRef);
   const liveDiffSummary = useWorktreeDiffSummary(
     props.diffSummary !== undefined ? null : props.repoId,
     props.taskId,
@@ -137,25 +126,7 @@ export function Composer(props: ComposerProps): ReactElement {
   const diffSummary = props.diffSummary !== undefined ? props.diffSummary : liveDiffSummary;
   const attachmentsDisabled = props.attachmentsDisabled === true || props.disabled === true;
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
-  const activeSquads = (props.squads ?? []).filter((squad) => squad.status === "active");
-  const ownerFilter = ownerQuery.trim().toLowerCase();
-  const visibleAgents = props.agents.filter((agent) => agent.status === "active" && matchesOwnerFilter(ownerFilter, agent.name, agent.description, agent.workspaceMode));
-  const visibleSquads = activeSquads.filter((squad) => {
-    const leader = props.agents.find((agent) => agent.id === squad.leaderAgentId);
-    return matchesOwnerFilter(ownerFilter, squad.name, squad.description, leader?.name);
-  });
   const selectedOwner = props.owner ?? (props.agentId ? { type: "agent" as const, id: props.agentId } : null);
-  const selectedSquad = selectedOwner?.type === "squad" ? activeSquads.find((squad) => squad.id === selectedOwner.id) ?? null : null;
-  const selectedAgent = selectedSquad
-    ? props.agents.find((agent) => agent.id === selectedSquad.leaderAgentId) ?? null
-    : props.agents.find((agent) => agent.id === selectedOwner?.id || agent.id === props.agentId) ?? null;
-  const selectedOwnerColor = selectedSquad?.color ?? selectedAgent?.color ?? "#5b6ee1";
-  const selectedOwnerName = selectedSquad?.name ?? selectedAgent?.name ?? "Choose Agent";
-  const chooseOwner = (owner: RosterOwner) => {
-    if (props.onOwnerChange) props.onOwnerChange(owner);
-    else if (owner.type === "agent") props.onAgentChange(owner.id);
-    agentMenuRef.current?.removeAttribute("open");
-  };
   const selectedModel = props.modelCatalog?.models.find((model) => `${model.providerId ?? ""}/${model.modelId}` === `${props.runtimeTarget.model?.providerId ?? ""}/${props.runtimeTarget.model?.modelId}`) ?? null;
   const resolvedRuntimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
   const runtimeLabel = props.runtimeInherited ? `Agent default · ${resolvedRuntimeLabel}` : resolvedRuntimeLabel;
@@ -165,8 +136,6 @@ export function Composer(props: ComposerProps): ReactElement {
     && props.voiceStatus === "idle"
     && (props.value.trim() !== "" || hasAttachments);
   const showStop = Boolean(props.canStop && props.value.trim() === "" && !hasAttachments);
-  const todoLabel = props.startNow ? "Start now" : "Todo";
-  const todoStartMode = props.todoStartMode ?? "manual";
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -328,204 +297,25 @@ export function Composer(props: ComposerProps): ReactElement {
             >
               <Plus size={20} />
             </button>
-            <details className={`access-picker access-${props.accessMode}${props.accessDisabled ? " is-disabled" : ""}`} ref={accessMenuRef}>
-              <summary
-                aria-label="Agent access permissions"
-                onClick={(event) => { if (props.accessDisabled) event.preventDefault(); }}
-              >
-                {accessIcon(props.accessMode)}
-                <span>{accessLabel(props.accessMode)}</span>
-                <ChevronDown size={14} />
-              </summary>
-              <div className="access-menu" role="menu" aria-label="How should agent actions be approved?">
-                <div className="access-menu-heading">How should agent actions be approved?</div>
-                {ACCESS_OPTIONS.map((option) => (
-                  <button
-                    className={option.value === props.accessMode ? "is-selected" : ""}
-                    key={option.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={option.value === props.accessMode}
-                    onClick={() => {
-                      props.onAccessModeChange(option.value);
-                      accessMenuRef.current?.removeAttribute("open");
-                    }}
-                  >
-                    {accessIcon(option.value)}
-                    <span><strong>{option.label}</strong><small>{option.detail}</small></span>
-                    {option.value === props.accessMode ? <Check size={17} /> : null}
-                  </button>
-                ))}
-              </div>
-            </details>
-            {props.startNow !== undefined ? (
-              <details
-                className={`start-now-picker${props.startNow ? " is-start-now" : " is-todo"}${props.startNowDisabled ? " is-disabled" : ""}`}
-                ref={startNowMenuRef}
-              >
-                <summary
-                  aria-label="Choose when this new task should start"
-                  onClick={(event) => { if (props.startNowDisabled) event.preventDefault(); }}
-                >
-                  {props.startNow ? <Play size={14} /> : todoStartMode === "scheduled" ? <Clock3 size={14} /> : <ListTodo size={14} />}
-                  <span>{todoStartMode === "scheduled" && !props.startNow ? "Scheduled" : todoLabel}</span>
-                  <ChevronDown size={14} />
-                </summary>
-                <div className="start-now-menu" role="menu" aria-label="When should this new task start?">
-                  <div className="access-menu-heading">When should this new task start?</div>
-                  <button
-                    className={props.startNow ? "is-selected" : ""}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={props.startNow}
-                    onClick={() => {
-                      props.onStartNowChange?.(true);
-                      props.onTodoStartModeChange?.("manual");
-                      props.onScheduledAtChange?.("");
-                      startNowMenuRef.current?.removeAttribute("open");
-                    }}
-                  >
-                    <Play size={15} />
-                    <span><strong>Start now</strong><small>Run the agent immediately</small></span>
-                    {props.startNow ? <Check size={17} /> : null}
-                  </button>
-                  {props.startNow ? (
-                    <button
-                      className="todo-entry"
-                      type="button"
-                      onClick={() => {
-                        props.onStartNowChange?.(false);
-                        props.onTodoStartModeChange?.("manual");
-                        props.onScheduledAtChange?.("");
-                      }}
-                    >
-                      <ListTodo size={15} />
-                      <span><strong>Todo</strong><small>Choose when it should run</small></span>
-                      <ChevronRight size={16} />
-                    </button>
-                  ) : (
-                    <div className="todo-start-options" role="group" aria-label="Todo start mode">
-                      <div className="todo-start-heading">Todo</div>
-                      <button
-                        className={todoStartMode === "manual" ? "is-selected" : ""}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={todoStartMode === "manual"}
-                        onClick={() => {
-                          props.onTodoStartModeChange?.("manual");
-                          props.onScheduledAtChange?.("");
-                          startNowMenuRef.current?.removeAttribute("open");
-                        }}
-                      >
-                        <ListTodo size={15} />
-                        <span><strong>Run when I start it</strong><small>Keep it on the board until you start it</small></span>
-                        {todoStartMode === "manual" ? <Check size={17} /> : null}
-                      </button>
-                      <div className={`todo-schedule-option${todoStartMode === "scheduled" ? " is-selected" : ""}`}>
-                        <button
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={todoStartMode === "scheduled"}
-                          onClick={() => props.onTodoStartModeChange?.("scheduled")}
-                        >
-                          <Clock3 size={15} />
-                          <span><strong>Run at a scheduled time</strong><small>Start the agent automatically once</small></span>
-                          {todoStartMode === "scheduled" ? <Check size={17} /> : null}
-                        </button>
-                        {todoStartMode === "scheduled" ? (
-                          <label className="todo-schedule-field">
-                            <span>Start at</span>
-                            <input
-                              aria-label="Schedule task for"
-                              type="datetime-local"
-                              value={props.scheduledAt ?? ""}
-                              min={localDateTimeInputValue(new Date())}
-                              onChange={(event) => props.onScheduledAtChange?.(event.target.value)}
-                            />
-                          </label>
-                        ) : null}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </details>
-            ) : null}
-            <details
-              className={`agent-picker${props.agentDisabled ? " is-disabled" : ""}`}
-              ref={agentMenuRef}
-              onToggle={(event) => {
-                if (!event.currentTarget.open) {
-                  setOwnerQuery("");
-                  return;
-                }
-                ownerSearchRef.current?.focus({ preventScroll: true });
-                event.currentTarget.querySelector<HTMLElement>("button.is-selected")?.scrollIntoView({ block: "nearest" });
-              }}
-            >
-              <summary aria-label="Responsible Agent" onClick={(event) => { if (props.agentDisabled) event.preventDefault(); }}>
-                <span className="agent-picker-dot" style={{ background: selectedOwnerColor }} />
-                <span>{selectedOwnerName}</span>
-                <ChevronDown size={14} />
-              </summary>
-              <div className="agent-picker-menu">
-                <label className="agent-picker-search">
-                  <Search size={14} />
-                  <input
-                    ref={ownerSearchRef}
-                    type="search"
-                    aria-label="Filter agents and squads"
-                    placeholder="Filter"
-                    value={ownerQuery}
-                    autoComplete="off"
-                    spellCheck={false}
-                    onChange={(event) => setOwnerQuery(event.target.value)}
-                  />
-                </label>
-                <div className="agent-picker-menu-scroller" role="menu" aria-label="Choose the Agent or squad for this new task">
-                {visibleAgents.length > 0 ? <div className="access-menu-heading">Responsible Agent</div> : null}
-                {visibleAgents.map((agent) => {
-                  const selected = rosterOwnersEqual(selectedOwner, { type: "agent", id: agent.id });
-                  return (
-                  <button
-                    className={selected ? "is-selected" : ""}
-                    key={agent.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={selected}
-                    onClick={() => chooseOwner({ type: "agent", id: agent.id })}
-                  >
-                    <AgentAvatarMark agent={agent} glyphSize={14} />
-                    <span><strong>{agent.name}</strong><small>{agent.description || (agent.workspaceMode === "read_only" ? "Read only" : "Read and write")}</small></span>
-                    {selected ? <Check size={17} /> : null}
-                  </button>
-                  );
-                })}
-                {visibleSquads.length > 0 ? <div className="access-menu-heading">Squads</div> : null}
-                {visibleSquads.map((squad) => {
-                  const SquadGlyph = agentGlyph(squad.icon);
-                  const selected = rosterOwnersEqual(selectedOwner, { type: "squad", id: squad.id });
-                  const leader = props.agents.find((agent) => agent.id === squad.leaderAgentId);
-                  return (
-                  <button
-                    className={selected ? "is-selected" : ""}
-                    key={squad.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={selected}
-                    onClick={() => chooseOwner({ type: "squad", id: squad.id })}
-                  >
-                    <i style={agentTileStyle(squad.color)}><SquadGlyph size={14} /></i>
-                    <span><strong>{squad.name}</strong><small>Leader {leader?.name ?? "unknown"} · {squad.memberAgentIds.length} members</small></span>
-                    {selected ? <Check size={17} /> : null}
-                  </button>
-                  );
-                })}
-                {ownerFilter && visibleAgents.length === 0 && visibleSquads.length === 0 ? (
-                  <p className="agent-picker-empty">No matching agents</p>
-                ) : null}
-                </div>
-              </div>
-            </details>
+            <ComposerControls
+              availability={props.availability}
+              accessMode={props.accessMode}
+              onAccessModeChange={props.onAccessModeChange}
+              {...(props.startNow !== undefined ? {
+                startNow: props.startNow,
+                onStartNowChange: props.onStartNowChange,
+                todoStartMode: props.todoStartMode,
+                onTodoStartModeChange: props.onTodoStartModeChange,
+                scheduledAt: props.scheduledAt,
+                onScheduledAtChange: props.onScheduledAtChange,
+              } : {})}
+              agents={props.agents}
+              squads={props.squads ?? []}
+              owner={props.owner ?? null}
+              agentId={props.agentId}
+              {...(props.onOwnerChange ? { onOwnerChange: props.onOwnerChange } : {})}
+              {...(props.onAgentChange ? { onAgentChange: props.onAgentChange } : {})}
+            />
           </div>
 
           <div className="composer-toolbar-right">
@@ -534,10 +324,20 @@ export function Composer(props: ComposerProps): ReactElement {
               runtimeInventory={props.runtimeInventory}
               runtimeTarget={props.runtimeTarget}
               modelCatalog={props.modelCatalog}
-              disabled={props.runtimeDisabled === true}
+              disabled={props.availability.runtimeLocked}
+              modelState={props.runtimeModelState}
               summaryLabel={runtimeLabel}
               menuHeader={props.runtimeInherited ? (
-                <div className="runtime-inherited-note">Using the Agent or workspace runtime default.</div>
+                <div className="runtime-inherited-header">
+                  <div className="runtime-inherited-note">Using the Agent or workspace runtime default.</div>
+                  <button
+                    className="runtime-inherit-button"
+                    type="button"
+                    onClick={() => props.onRuntimeTargetChange(props.runtimeTarget)}
+                  >
+                    Customize for this task
+                  </button>
+                </div>
               ) : (
                 <button className="runtime-inherit-button" type="button" onClick={() => props.onUseInheritedRuntime()}>Use Agent default</button>
               )}
@@ -710,27 +510,6 @@ function AttachmentPreview(props: { attachment: ComposerImageAttachment }): Reac
       onError={() => setFailed(true)}
     />
   );
-}
-
-const ACCESS_OPTIONS: Array<{ value: TaskAccessMode; label: string; detail: string }> = [
-  { value: "ask", label: "Ask for approval", detail: "Ask before edits, commands, internet, and external files" },
-  { value: "auto", label: "Approve for me", detail: "Allow project work; ask for external files or unsafe loops" },
-  { value: "full", label: "Full access", detail: "Unrestricted access to the internet and any file" },
-];
-
-function matchesOwnerFilter(query: string, ...parts: Array<string | null | undefined>): boolean {
-  if (!query) return true;
-  return parts.some((part) => part?.toLowerCase().includes(query));
-}
-
-function accessLabel(mode: TaskAccessMode): string {
-  return ACCESS_OPTIONS.find((option) => option.value === mode)?.label ?? "Ask for approval";
-}
-
-function accessIcon(mode: TaskAccessMode): ReactElement {
-  if (mode === "ask") return <Hand size={17} />;
-  if (mode === "auto") return <Shield size={17} />;
-  return <ShieldAlert size={17} />;
 }
 
 function voiceLabel(status: VoiceInputStatus, elapsedSeconds: number): string {

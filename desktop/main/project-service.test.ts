@@ -591,6 +591,159 @@ test("queued tasks can change owner and inherited runtime follows the new Agent"
   assert.equal((await service.getTask(task.id)).ownerAgentId, builder.id);
 });
 
+test("agent-owned tasks assemble an ad-hoc team as Agents are invited", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-adhoc-team-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date("2026-08-23T12:00:00.000Z") });
+  const service = new ProjectService({
+    stateRoot,
+    store,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Ad-hoc teaming" });
+  assert.equal(task.squadSnapshot ?? null, null);
+
+  const first = await service.inviteTaskAgent(task.id, "agent_reviewer");
+  assert.equal(first.alreadyMember, false);
+  const snapshot = first.task.squadSnapshot;
+  assert.equal(snapshot?.squadId, `adhoc_${task.id}`);
+  assert.equal(snapshot?.name, "Ad-hoc team");
+  assert.equal(snapshot?.protocol, "leader_dispatch");
+  assert.equal(snapshot?.leaderAgentId, task.ownerAgentId);
+  assert.deepEqual(snapshot?.members.map((member) => member.agentId), [task.ownerAgentId, "agent_reviewer"]);
+
+  const second = await service.inviteTaskAgent(task.id, "agent_builder");
+  assert.equal(second.alreadyMember, false);
+  assert.deepEqual(
+    second.task.squadSnapshot?.members.map((member) => member.agentId),
+    [task.ownerAgentId, "agent_reviewer", "agent_builder"],
+  );
+
+  const again = await service.inviteTaskAgent(task.id, "agent_reviewer");
+  assert.equal(again.alreadyMember, true);
+  assert.equal(again.task.squadSnapshot?.members.length, 3);
+
+  const freshService = new ProjectService({ stateRoot });
+  const persisted = await freshService.getTask(task.id);
+  assert.equal(persisted.squadSnapshot?.squadId, `adhoc_${task.id}`);
+  assert.equal(persisted.squadSnapshot?.members.length, 3);
+});
+
+test("squad-owned tasks keep a fixed snapshot and reject ad-hoc invites", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-fixed-squad-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date("2026-08-23T12:00:00.000Z") });
+  const agents = new AgentService(store);
+  const service = new ProjectService({
+    stateRoot,
+    store,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+  });
+  const preflight = await service.selectRepository(repo);
+  const squad = await agents.createSquad({
+    name: "Dev Squad",
+    description: "Test squad",
+    icon: "sparkles",
+    color: "#5b6ee1",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Fixed squad",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+
+  await assert.rejects(
+    () => service.inviteTaskAgent(task.id, "agent_builder"),
+    /fixed snapshot/,
+  );
+  assert.equal((await service.getTask(task.id)).squadSnapshot?.members.length, 2);
+});
+
+test("inviteTaskAgent rejects unknown or archived Agents", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-adhoc-unknown-"));
+  const service = new ProjectService({
+    stateRoot,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Unknown invite" });
+
+  await assert.rejects(
+    () => service.inviteTaskAgent(task.id, "agent_missing"),
+    /active Agent/,
+  );
+  assert.equal((await service.getTask(task.id)).squadSnapshot ?? null, null);
+});
+
+test("inviteTaskAgent short-circuits the owner Agent and survives parallel invites", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-adhoc-race-"));
+  const service = new ProjectService({
+    stateRoot,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+  });
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Race invites" });
+
+  const self = await service.inviteTaskAgent(task.id, task.ownerAgentId);
+  assert.equal(self.alreadyMember, true);
+  assert.equal(self.task.squadSnapshot ?? null, null);
+
+  const [left, right] = await Promise.all([
+    service.inviteTaskAgent(task.id, "agent_reviewer"),
+    service.inviteTaskAgent(task.id, "agent_builder"),
+  ]);
+  assert.equal(left.alreadyMember, false);
+  assert.equal(right.alreadyMember, false);
+  const members = (await service.getTask(task.id)).squadSnapshot?.members.map((member) => member.agentId) ?? [];
+  assert.deepEqual([...members].sort(), [task.ownerAgentId, "agent_builder", "agent_reviewer"].sort());
+});
+
+test("reassigning a queued task with runtime override to a squad resets runtime selection to inherit", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-squad-state-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date("2026-08-23T12:00:00.000Z") });
+  const agents = new AgentService(store);
+  const service = new ProjectService({
+    stateRoot,
+    store,
+    now: () => new Date("2026-08-23T12:00:00.000Z"),
+  });
+  const preflight = await service.selectRepository(repo);
+  const customOverride = { runtimeId: "omp" as const, profileId: null, model: { providerId: "cursor", modelId: "default" }, reasoningEffort: null };
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Override to squad",
+    runtimeTarget: customOverride,
+  });
+  assert.equal(task.runtimeSelection.mode, "override");
+
+  const builder = (await agents.listAgents()).find((agent) => agent.id === "agent_builder");
+  assert.ok(builder);
+  const builderRuntime = { runtimeId: "pi" as const, profileId: null, model: null, reasoningEffort: null };
+  await agents.updateAgent({ ...builder, runtimeDefaults: builderRuntime });
+
+  const squad = await agents.createSquad({
+    name: "Dev Squad",
+    description: "Test squad",
+    icon: "sparkles",
+    color: "#5b6ee1",
+    leaderAgentId: builder.id,
+    memberAgentIds: [builder.id, "agent_generalist"],
+  });
+
+  const updated = await service.setTaskOwner(task.id, { type: "squad", id: squad.id });
+  assert.equal(updated.ownerAgentId, builder.id);
+  assert.deepEqual(updated.owner, { type: "squad", id: squad.id });
+  assert.deepEqual(updated.runtimeSelection, { mode: "inherit", target: null });
+  assert.deepEqual(updated.runtimeTarget, builderRuntime);
+});
+
 test("task owner cannot change after the queued state", async () => {
   const repo = makeRepo();
   const service = makeService();
@@ -1485,6 +1638,56 @@ test("a task check command overrides the project acceptance check", async () => 
   assert.equal(receipt.checkExitCode, 0);
 });
 
+test("app settings default to retain and round-trip through the service", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  assert.deepEqual(await service.getAppSettings(), { deleteWorktreeOnAccept: false });
+  const saved = await service.updateAppSettings({ deleteWorktreeOnAccept: true });
+  assert.deepEqual(saved, { deleteWorktreeOnAccept: true });
+  const fresh = new ProjectService({ stateRoot: (service as unknown as { stateRoot: string }).stateRoot });
+  assert.deepEqual(await fresh.getAppSettings(), { deleteWorktreeOnAccept: true });
+  void preflight;
+});
+
+test("removeAcceptedTaskWorktree removes an accepted isolated worktree but never the primary checkout", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const isolated = await service.createTask({ repoId: preflight.repoId, title: "Delete me", checkCommand: "true" });
+  assert.ok(isolated.worktreePath.includes("worktrees"));
+  assert.equal(fs.existsSync(isolated.worktreePath), true);
+  await service.runDeliveryReview(isolated.id);
+  await service.acceptDelivery(isolated.id);
+  assert.equal((await service.getTask(isolated.id)).status, "accepted");
+  assert.equal(fs.existsSync(isolated.worktreePath), true);
+
+  await service.removeAcceptedTaskWorktree(isolated.id);
+
+  assert.equal(fs.existsSync(isolated.worktreePath), false);
+
+  // Primary-placement tasks resolve to the repo root and must never be removed.
+  const primary = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Primary task",
+    checkCommand: "true",
+    placement: "primary",
+  });
+  assert.equal(primary.worktreePath, preflight.repoRoot);
+  await service.runDeliveryReview(primary.id);
+  await service.acceptDelivery(primary.id);
+  await service.removeAcceptedTaskWorktree(primary.id);
+  assert.equal(fs.existsSync(preflight.repoRoot), true);
+});
+
+test("removeAcceptedTaskWorktree is a no-op for a task that is not accepted", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Still running", checkCommand: "true" });
+  await assert.rejects(() => service.removeAcceptedTaskWorktree(task.id), /accepted/);
+});
+
 test("acceptance check finds cargo on a Finder-style PATH", async () => {
   const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-check-home-"));
   const cargoDir = path.join(homeDir, ".cargo", "bin");
@@ -1666,6 +1869,42 @@ test("accept delivery runs the configured check command", async () => {
   assert.equal(fs.existsSync(path.join(ready.worktreePath, "generated.txt")), true);
 });
 
+test("concurrent acceptDelivery does not fail with diffText error when another task is accepted during check", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  const taskA = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Task A",
+    checkCommand: "node -e 'setTimeout(() => {}, 150)'",
+  });
+  const readyA = await service.confirmCtxInit(taskA.id);
+  writeFileSync(path.join(readyA.worktreePath, "a.txt"), "a\n");
+  await service.runDeliveryReview(readyA.id);
+
+  const taskB = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Task B",
+    checkCommand: "true",
+  });
+  const readyB = await service.confirmCtxInit(taskB.id);
+  writeFileSync(path.join(readyB.worktreePath, "b.txt"), "b\n");
+  await service.runDeliveryReview(readyB.id);
+
+  // Accept task A (whose check runs for 150ms) and task B concurrently.
+  const acceptA = service.acceptDelivery(readyA.id);
+  // Give task A a few ms to start its check and load its snapshot baseline:
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const acceptB = service.acceptDelivery(readyB.id);
+
+  const [receiptA, receiptB] = await Promise.all([acceptA, acceptB]);
+  assert.equal(receiptA.finalDecision, "accepted");
+  assert.equal(receiptB.finalDecision, "accepted");
+  assert.equal((await service.getTask(readyA.id)).status, "accepted");
+  assert.equal((await service.getTask(readyB.id)).status, "accepted");
+});
+
 test("delivery acceptance rejects changes made after the reviewed worktree fingerprint", async () => {
   const repo = makeRepo();
   const service = makeService();
@@ -1823,6 +2062,48 @@ test("renames a task title and refuses empty names", async () => {
   await assert.rejects(() => service.setTaskTitle(task.id, "   "), /Task title is required/);
 });
 
+test("setTaskTitle persists label when provided and keeps existing label when omitted", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Original title" });
+  assert.equal(task.label, undefined);
+
+  // Set title with label
+  const withLabel = await service.setTaskTitle(task.id, "Feature work", "feat");
+  assert.equal(withLabel.title, "Feature work");
+  assert.equal(withLabel.label, "feat");
+  assert.equal((await service.getTask(task.id)).label, "feat");
+
+  // Human title-only rename (omits label) keeps existing label
+  const humanRename = await service.setTaskTitle(task.id, "Polished feature work");
+  assert.equal(humanRename.title, "Polished feature work");
+  assert.equal(humanRename.label, "feat");
+  assert.equal((await service.getTask(task.id)).label, "feat");
+
+  // Change label to bug
+  const updatedLabel = await service.setTaskTitle(task.id, "Bug fix work", "bug");
+  assert.equal(updatedLabel.title, "Bug fix work");
+  assert.equal(updatedLabel.label, "bug");
+  assert.equal((await service.getTask(task.id)).label, "bug");
+});
+
+test("setTaskInitialMessage updates initialMessage for ready_to_run unstarted tasks and rejects after start", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Original title" });
+  const updated = await service.setTaskInitialMessage(task.id, "  New initial message  ");
+  assert.equal(updated.initialMessage, "New initial message");
+  assert.equal(updated.title, "Original title");
+  assert.equal((await service.getTask(task.id)).initialMessage, "New initial message");
+  await assert.rejects(() => service.setTaskInitialMessage(task.id, "   "), /Task initial message is required/);
+
+  // Rejects when not ready_to_run
+  await service.setTaskStatus(task.id, "running");
+  await assert.rejects(() => service.setTaskInitialMessage(task.id, "Changed"), /before the task has started/);
+});
+
 test("captures the original title as the first message when renaming a legacy task", async () => {
   const repo = makeRepo();
   const service = makeService();
@@ -1883,6 +2164,132 @@ test("provisions a pinned inbox for tasks that do not belong to a project", asyn
   assert.equal(dirty.kind, "inbox");
   const second = await service.createTask({ repoId: inbox.repoId, title: "Another scratch" });
   assert.equal(second.repoId, inbox.repoId);
+});
+
+test("worktree context helpers execute on task worktree without hitting repo-root idle lock", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Worktree claims", checkCommand: "" });
+
+  // Set task status to running (which normally causes assertProjectContextIdle to throw on repoRoot)
+  await service.setTaskStatus(task.id, "running");
+
+  // getTaskContext works on worktree
+  const initialContext = await service.getTaskContext(task.id);
+  assert.equal(initialContext.nodes.length, 0);
+
+  // saveTaskClaim works on worktree
+  await service.saveTaskClaim(task.id, {
+    id: "task.claim-one",
+    claim: "Claim in worktree",
+    type: "architecture_fact",
+    lifecycle: "active",
+    policy: "advisory",
+    why: "Evidence in worktree",
+    owner: null,
+    anchors: [{ path: "README.md", watch: "file", lineStart: null, lineEnd: null, note: null }],
+    edges: [],
+    tags: ["worktree"],
+  });
+
+  const updatedContext = await service.getTaskContext(task.id);
+  assert.equal(updatedContext.nodes.length, 1);
+  assert.equal(updatedContext.nodes[0]?.id, "task.claim-one");
+
+  // verifyTaskClaim works on worktree
+  const verified = await service.verifyTaskClaim(task.id, "task.claim-one");
+  assert.deepEqual(verified, ["task.claim-one"]);
+
+  // deleteTaskClaim works on worktree
+  await service.deleteTaskClaim(task.id, "task.claim-one");
+  const clearedContext = await service.getTaskContext(task.id);
+  assert.equal(clearedContext.nodes.length, 0);
+});
+
+test("deleteTask removes an unstarted queued todo task and cleans up worktree and state", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Todo to delete", checkCommand: "" });
+
+  assert.equal(task.status, "ready_to_run");
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  const deleted = await service.deleteTask(task.id);
+  assert.equal(deleted.id, task.id);
+  assert.equal(deleted.title, "Todo to delete");
+
+  // Task is no longer in state
+  await assert.rejects(() => service.getTask(task.id), /Unknown task/);
+  const remaining = await service.listTasks();
+  assert.equal(remaining.some((t) => t.id === task.id), false);
+
+  // Worktree path is cleaned up
+  assert.equal(fs.existsSync(task.worktreePath), false);
+
+  // Git branch was deleted
+  const branches = git(repo, "branch", "--list", task.branchName ?? "");
+  assert.equal(branches.trim(), "");
+});
+
+test("deleteTask removes a primary placement task without deleting repoRoot", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Primary todo to delete",
+    placement: "primary",
+  });
+
+  assert.equal(task.status, "ready_to_run");
+  assert.equal(task.placement, "primary");
+  assert.equal(fs.existsSync(repo), true);
+
+  await service.deleteTask(task.id);
+  await assert.rejects(() => service.getTask(task.id), /Unknown task/);
+
+  // Primary repo directory still exists!
+  assert.equal(fs.existsSync(repo), true);
+  assert.equal(fs.existsSync(path.join(repo, "README.md")), true);
+});
+
+test("deleteTask rejects deleting tasks with non-ready_to_run status or started tasks", async () => {
+  const repo = makeRepo();
+  initializeCtx(repo);
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Running task" });
+
+  await service.setTaskStatus(task.id, "running");
+  await assert.rejects(() => service.deleteTask(task.id), /Only queued todo tasks \(ready_to_run\) can be deleted; found running/);
+
+  await service.setTaskStatus(task.id, "needs_attention");
+  await assert.rejects(() => service.deleteTask(task.id), /Only queued todo tasks \(ready_to_run\) can be deleted; found needs_attention/);
+
+  // Task with agentSnapshot !== null cannot be deleted even if status were ready_to_run
+  const store = service.getStateStore();
+  await store.update((state) => {
+    state.tasks[task.id] = {
+      ...state.tasks[task.id]!,
+      status: "ready_to_run",
+      agentSnapshot: {
+        agentId: "agent_generalist",
+        name: "Generalist",
+        instructions: "",
+        outputContract: "",
+        workspaceMode: "read_write",
+        accessCeiling: "full",
+        continuity: [],
+        capturedAt: new Date().toISOString(),
+      },
+    };
+  });
+  await assert.rejects(() => service.deleteTask(task.id), /Task has already started and cannot be deleted/);
 });
 
 function git(repo: string, ...args: string[]): string {

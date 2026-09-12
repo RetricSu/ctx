@@ -16,23 +16,28 @@ export interface AgentToolAdapterFiles {
   dshPatchPath: string;
 }
 
+export type PiAdapterRuntimeId = "pi" | "omp";
+
 export async function writeAgentToolAdapters(
   dir: string,
   port: number,
   token: string,
   tools: ToolDefinition[],
+  piRuntimeId: PiAdapterRuntimeId = "pi",
 ): Promise<AgentToolAdapterFiles> {
-  const autoTools = tools.filter((tool) => tool.policy.approval === "auto");
-  const askTools = tools.filter((tool) => tool.policy.approval !== "auto");
+  const toolGate = (tool: ToolDefinition): "allow" | "ask" =>
+    tool.policy.runtimeGate ?? (tool.policy.approval === "auto" ? "allow" : "ask");
+  const allowTools = tools.filter((tool) => toolGate(tool) === "allow");
+  const askTools = tools.filter((tool) => toolGate(tool) === "ask");
   const opencodePluginDir = path.join(dir, "opencode");
   const dshPluginPath = path.join(dir, "dsh-tools.mjs");
   const dshPatchPath = path.join(dir, "dsh-tools.patch.yml");
   const piExtensionPath = path.join(dir, "pi-tools.ts");
   await mkdir(path.join(opencodePluginDir, "tools"), { recursive: true });
   const mcpServers: AgentToolMcpServer[] = [];
-  if (autoTools.length > 0) {
+  if (allowTools.length > 0) {
     const mcpPath = path.join(dir, "mcp-ctx_tools.mjs");
-    await writeFile(mcpPath, mcpServerSource(port, token, autoTools, "ctx-tools"));
+    await writeFile(mcpPath, mcpServerSource(port, token, allowTools, "ctx-tools"));
     mcpServers.push({ name: "ctx_tools", path: mcpPath, approvalMode: "approve" });
   }
   if (askTools.length > 0) {
@@ -43,11 +48,11 @@ export async function writeAgentToolAdapters(
   for (const tool of tools) {
     await writeFile(path.join(opencodePluginDir, "tools", `${tool.name}.js`), opencodeToolSource(port, token, tool));
   }
-  await writeFile(piExtensionPath, piExtensionSource(port, token, tools));
+  await writeFile(piExtensionPath, piExtensionSource(port, token, tools, piRuntimeId));
   await writeFile(dshPluginPath, dshPluginSource(port, token, tools));
   await writeFile(dshPatchPath, dshPatchSource(dshPluginPath));
   const opencodePermissions: Record<string, "allow"> = {};
-  for (const tool of autoTools) opencodePermissions[tool.name] = "allow";
+  for (const tool of allowTools) opencodePermissions[tool.name] = "allow";
   return {
     mcpServers,
     opencodePluginDir,
@@ -129,7 +134,7 @@ ${invokeHelperSource()}
 `;
 }
 
-function piExtensionSource(port: number, token: string, tools: ToolDefinition[]): string {
+function piExtensionSource(port: number, token: string, tools: ToolDefinition[], runtimeId: PiAdapterRuntimeId): string {
   // Keep the keyword `import` out of this template. electron-vite's esm-shim
   // regex-matches `import ... from` anywhere in the main chunk and injects CJS
   // shims after the last hit; a match here crashes the packaged app on launch.
@@ -151,10 +156,13 @@ function piExtensionSource(port: number, token: string, tools: ToolDefinition[])
     },
   });`;
   }).join("\n");
-  return `${im} { Type } from "@earendil-works/pi-ai";
+  const header = runtimeId === "omp"
+    ? "export default function (pi) {\n  const Type = pi.typebox;"
+    : `${im} { Type } from "@earendil-works/pi-ai";
 ${im} type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-export default function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI) {`;
+  return `${header}
 ${registrations}
 }
 ${invokeHelperSource()}

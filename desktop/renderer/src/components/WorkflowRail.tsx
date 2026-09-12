@@ -22,6 +22,7 @@ import {
   RotateCcw,
   ShieldAlert,
   SquareTerminal,
+  Trash2,
   TriangleAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -31,14 +32,15 @@ import type {
   AgentRunConversationInsight,
   AgentRunStatus,
   CheckResult,
+  DeliveryImpactCard,
   DeliveryReview,
   LiveAgentSession,
   RuntimeInventory,
   RuntimeTarget,
   TaskRecord,
 } from "../../../shared/ipc.js";
-import { hasLiveRun, hasLiveSideSession, isAgentRunInProgress } from "../../../shared/ipc.js";
-import { deliveryCheckFeedback } from "../delivery-check.js";
+import { canDeleteTask, hasLiveRun, hasLiveSideSession, isAgentRunInProgress, SIDE_CHAT_DEFAULT_OPENING } from "../../../shared/ipc.js";
+import { deliveryCheckFailed, deliveryCheckFeedback, isAcceptanceCheckIssue } from "../delivery-check.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js";
 import { ImpactCard, isTransportFailure, type HandoffProgressState } from "./Conversation.js";
@@ -73,8 +75,11 @@ interface AgentControlPanelProps {
   onSelectLinkedTask(taskId: string): void;
   onRetry(runId: string): void;
   onStop(runId: string): void;
+  onDelete?: (() => void) | undefined;
+  deleteConfirming?: boolean | undefined;
   onAbandon(): void;
   onVerifyImpact(claimId: string): void;
+  onRequestClaimUpdate(impact: DeliveryImpactCard): void;
   onFinish(): void;
   onSkipCheck(): void;
   /** True while an accept-without-check (skip) delivery is in flight. */
@@ -109,6 +114,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const memberLive = props.liveSessions.some((session) => session.taskId === props.task.id && session.lane === "member");
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
   const showLeaveTask = canAbandonTask(props.task.status);
+  const showDeleteTask = canDeleteTask(props.task) && Boolean(props.onDelete);
 
   useEffect(() => {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(defaultSideAgent?.id ?? "");
@@ -139,8 +145,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         event.preventDefault();
         if (props.busy || !mainInactive || sideChatActive || actionCatalog.state !== "ready") return;
         if (actionForm === "side") {
-          if (!sideChatMessage.trim()) return;
-          props.onStartSideChat(actionAgent.id, sideChatMessage.trim(), actionRuntimeTarget);
+          props.onStartSideChat(actionAgent.id, sideChatMessage.trim() || SIDE_CHAT_DEFAULT_OPENING, actionRuntimeTarget);
           setSideChatMessage("");
           setActionForm(null);
           return;
@@ -190,11 +195,10 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         </div>
       </div>
       <label className="agent-action-prompt">
-        <small>{actionForm === "side" ? "Opening message" : "Handoff note"}{actionForm === "handoff" ? <em>Optional</em> : null}</small>
+        <small>{actionForm === "side" ? "Opening message" : "Handoff note"}<em>Optional</em></small>
         {actionForm === "side" ? (
           <textarea
             rows={3}
-            required
             maxLength={4000}
             placeholder={`What do you want to discuss with ${actionAgent.name}?`}
             value={sideChatMessage}
@@ -216,7 +220,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       <button
         className="button-primary"
         type="submit"
-        disabled={props.busy || !mainInactive || sideChatActive || actionCatalog.state !== "ready" || (actionForm === "side" && !sideChatMessage.trim())}
+        disabled={props.busy || !mainInactive || sideChatActive || actionCatalog.state !== "ready"}
       >
         {actionForm === "side" ? "Start side chat" : handoffConfirming ? `Hand off to ${actionAgent.name}?` : "Open new chat"}
       </button>
@@ -310,6 +314,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             acceptingDelivery={props.deliveryAccepting}
             canResolve={props.canResolveDelivery}
             onVerifyImpact={props.onVerifyImpact}
+            onRequestClaimUpdate={props.onRequestClaimUpdate}
             onFinish={props.onFinish}
             onSkipCheck={props.onSkipCheck}
             skipping={props.deliverySkippingCheck}
@@ -345,7 +350,17 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             {...(props.onSendSideChatToMain ? { onSendToMain: props.onSendSideChatToMain } : {})}
           />
         ) : null}
-        {showLeaveTask ? (
+        {showDeleteTask ? (
+          <section className="agent-control-section delete-task-control">
+            <header>
+              <span className="agent-control-section-title">
+                <strong>Delete this task</strong>
+                <small>Delete this unstarted todo. The worktree will be removed.</small>
+              </span>
+            </header>
+            <DeleteTaskControl busy={props.busy} confirming={props.deleteConfirming} onDelete={props.onDelete!} />
+          </section>
+        ) : showLeaveTask ? (
           <section className="agent-control-section abandon-control">
             <header>
               <span className="agent-control-section-title">
@@ -372,6 +387,20 @@ function HandoffPanelStatus(props: { progress: HandoffProgressState }): ReactEle
   );
 }
 
+function isRestatedBlocker(blocker: string, review: DeliveryReview): boolean {
+  const checkFailed = deliveryCheckFailed(review.check);
+  if (checkFailed && (isAcceptanceCheckIssue(blocker) || /acceptance check failed/i.test(blocker) || /check failed/i.test(blocker))) {
+    return true;
+  }
+  const hasContextIssues =
+    review.impacts.length > 0 ||
+    review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error");
+  if (hasContextIssues && (/ctx (error|impact)/i.test(blocker) || /context claim/i.test(blocker))) {
+    return true;
+  }
+  return false;
+}
+
 function DeliveryControl(props: {
   task: TaskRecord;
   review: DeliveryReview | null;
@@ -380,6 +409,7 @@ function DeliveryControl(props: {
   acceptingDelivery: boolean;
   canResolve: boolean;
   onVerifyImpact(claimId: string): void;
+  onRequestClaimUpdate(impact: DeliveryImpactCard): void;
   onFinish(): void;
   onSkipCheck(): void;
   skipping: boolean;
@@ -411,20 +441,35 @@ function DeliveryControl(props: {
       </section>
     );
   }
+  const checkFailed = deliveryCheckFailed(props.review.check);
+  const hasDiagnosticErrors = props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error");
+  const hasBlockingImpacts = props.review.impacts.some((impact) => impact.policy === "blocking");
+  const contextBlocking = hasDiagnosticErrors || hasBlockingImpacts;
+  const isBlocked = !props.review.canAccept || checkFailed;
   const noChanges = props.review.changedFiles.length === 0 && props.review.impacts.length === 0;
   const heading = props.acceptingDelivery
     ? "Accepting delivery"
-    : props.review.canAccept
-    ? "Delivery ready"
-    : props.review.impacts.length > 0 ? "Context review needed" : "Delivery blocked";
+    : isBlocked
+    ? "Delivery blocked"
+    : "Delivery ready";
   const detail = props.acceptingDelivery
     ? "Running the final acceptance steps"
-    : noChanges ? "No project changes" : `${props.review.changedFiles.length} files · ${props.review.impacts.length} Context impacts`;
+    : contextBlocking
+    ? "Context review first"
+    : props.review.check.stopped
+    ? "Acceptance check stopped"
+    : props.review.check.timedOut
+    ? "Acceptance check timed out"
+    : checkFailed
+    ? "Acceptance check failed"
+    : noChanges
+    ? "No project changes"
+    : `${props.review.changedFiles.length} files · ${props.review.impacts.length} Context impacts`;
+  const residualBlockers = props.review.acceptBlockers.filter((blocker) => !isRestatedBlocker(blocker, props.review!));
   return (
     <section className={`agent-control-section delivery-control${props.acceptingDelivery ? " is-running" : ""}`}>
       <DeliveryControlHeader heading={heading} detail={detail} running={props.acceptingDelivery} />
-      <DeliveryCheckBlock check={props.review.check} live={props.liveDeliveryCheck} busy={props.busy} acceptingDelivery={props.acceptingDelivery} skipping={props.skipping} onRerun={props.onRerun} onSendDeliveryFeedback={props.onSendDeliveryFeedback} onStop={props.onStop} />
-      {props.review.ctxDiagnostics.some((diagnostic) => diagnostic.level === "error") ? (
+      {hasDiagnosticErrors ? (
         <p className="agent-control-warning"><TriangleAlert size={14} />ctx found an invalid Context claim. Ask the Agent to fix it.</p>
       ) : null}
       {props.review.impacts.length > 0 ? (
@@ -436,13 +481,31 @@ function DeliveryControl(props: {
               busy={props.busy}
               canResolve={props.canResolve}
               onConfirm={() => props.onVerifyImpact(impact.claimId)}
+              onRequestUpdate={() => props.onRequestClaimUpdate(impact)}
             />
           ))}
         </div>
       ) : null}
-      {!props.review.canAccept && props.review.acceptBlockers.length > 0 ? (
+      {props.review.impacts.length === 0 && !hasDiagnosticErrors ? (
+        <div className="delivery-context-clear">
+          <CircleCheck size={13} />
+          <span>Context is clear</span>
+        </div>
+      ) : null}
+      <DeliveryCheckBlock
+        check={props.review.check}
+        live={props.liveDeliveryCheck}
+        busy={props.busy}
+        acceptingDelivery={props.acceptingDelivery}
+        skipping={props.skipping}
+        contextBlocking={contextBlocking}
+        onRerun={props.onRerun}
+        onSendDeliveryFeedback={props.onSendDeliveryFeedback}
+        onStop={props.onStop}
+      />
+      {!props.review.canAccept && residualBlockers.length > 0 ? (
         <ul className="delivery-blockers">
-          {props.review.acceptBlockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
+          {residualBlockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
         </ul>
       ) : null}
       <div className="agent-control-finish">
@@ -466,7 +529,7 @@ function DeliveryControlHeader(props: { heading: string; detail: string; running
   return (
     <header className="delivery-control-header">
       <span className="agent-control-section-title">
-        {props.running ? <small className="delivery-control-kicker"><span aria-hidden="true" />CI acceptance</small> : null}
+        {props.running ? <small className="delivery-control-kicker"><span aria-hidden="true" />Delivery gate</small> : null}
         <strong>{props.heading}</strong>
         <small>{props.detail}</small>
       </span>
@@ -569,6 +632,7 @@ function DeliveryCheckBlock(props: {
   busy: boolean;
   acceptingDelivery: boolean;
   skipping: boolean;
+  contextBlocking?: boolean;
   onRerun(): void;
   onSendDeliveryFeedback(message: string): void;
   onStop(): void;
@@ -648,7 +712,7 @@ function DeliveryCheckBlock(props: {
     return (
       <div className="delivery-check is-pending">
         <div className="delivery-check-head">
-          <span className="run-status-pill">{running ? "Running check" : "Runs on Accept"}</span>
+          <span className="run-status-pill">{running ? "Running check" : props.contextBlocking ? "Runs after Context" : "Runs on Accept"}</span>
           <code title={command}>{command}</code>
           {running ? <small>{formatCheckTimeout(props.live!.timeoutMs)}</small> : null}
           <button className="button-quiet delivery-check-rerun" type="button" disabled={props.busy} onClick={props.onRerun}>
@@ -973,9 +1037,11 @@ function runTargetLabel(run: AgentRun): string {
     ? "Codex"
     : run.runtimeTarget.runtimeId === "pi"
       ? "Pi"
-      : run.runtimeTarget.runtimeId === "dsh"
-        ? "DeepSeek Harness"
-        : "OpenCode";
+      : run.runtimeTarget.runtimeId === "omp"
+        ? "Oh My Pi"
+        : run.runtimeTarget.runtimeId === "dsh"
+          ? "DeepSeek Harness"
+          : "OpenCode";
   const model = run.runtimeTarget.model?.modelId;
   const reasoning = run.runtimeTarget.reasoningEffort ? `${run.runtimeTarget.reasoningEffort} reasoning` : null;
   return [runtime, model, reasoning].filter(Boolean).join(" · ");
@@ -1080,6 +1146,38 @@ function failedRunGuidance(issue: string | null, canAcceptDelivery = false): str
   return canAcceptDelivery
     ? "This run failed. You can still accept delivery if the work is done, or send a follow-up, retry, or abandon."
     : "This run failed. Send a follow-up, retry, or abandon the task.";
+}
+
+export function DeleteTaskControl(props: {
+  busy: boolean;
+  confirming?: boolean | undefined;
+  onDelete(): void;
+}): ReactElement {
+  const [internalConfirming, setInternalConfirming] = useState(false);
+  const confirming = props.confirming ?? internalConfirming;
+  if (!confirming) {
+    return (
+      <button
+        className="button-quiet is-danger run-abandon-button"
+        type="button"
+        title="Delete this unstarted todo task"
+        disabled={props.busy}
+        onClick={() => setInternalConfirming(true)}
+      >
+        <Trash2 size={14} />
+        Delete task
+      </button>
+    );
+  }
+  return (
+    <div className="abandon-confirm">
+      <p>Delete this unstarted todo task. The worktree will be removed.</p>
+      <div>
+        <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={props.onDelete}>Confirm delete</button>
+        <button className="button-quiet" type="button" disabled={props.busy} onClick={() => setInternalConfirming(false)}>Keep task</button>
+      </div>
+    </div>
+  );
 }
 
 function AbandonTaskControl(props: { busy: boolean; onAbandon(): void }): ReactElement {

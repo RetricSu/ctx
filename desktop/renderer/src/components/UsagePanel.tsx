@@ -5,10 +5,8 @@ import type { UsageProfileSnapshot, UsageProviderId, UsageProviderSnapshot, Usag
 interface UsagePanelProps {
   snapshot: UsageSnapshot | null;
   loading: boolean;
-  experimentalEnabled: boolean;
   onRefresh(): void;
   onBack(): void;
-  onToggleExperimental(): void;
   onConnect?(providerId: UsageProviderId, secret: string): void;
 }
 
@@ -32,7 +30,7 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
   const { found, missing } = partitionUsageProviders(props.snapshot?.providers ?? []);
 
   return (
-    <section className="usage-panel" aria-label="Agent usage">
+    <section className="usage-panel" aria-label="Agent usage" aria-busy={props.loading}>
       <header className="usage-panel-header">
         <button className="icon-button compact" type="button" onClick={props.onBack} aria-label="Back to Agent team">
           <ChevronLeft size={16} />
@@ -57,7 +55,7 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
           <UsageSkeleton />
           <UsageSkeleton />
         </div>
-      ) : props.snapshot ? (
+      ) : props.snapshot && props.snapshot.providers.length > 0 ? (
         <div className="usage-provider-list">
           {found.map((provider) => (
             <UsageProviderRow key={provider.id} provider={provider} onConnect={props.onConnect} />
@@ -69,28 +67,13 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
         </div>
       ) : (
         <div className="usage-empty">
-          <strong>Nothing checked yet</strong>
+          <strong>{props.snapshot ? "No usage sources found" : "Nothing checked yet"}</strong>
           <p>Account limits appear here when you refresh.</p>
           <button className="button-secondary" type="button" onClick={props.onRefresh} disabled={props.loading}>
             Check now
           </button>
         </div>
       )}
-
-      <div className="usage-panel-footer">
-        <div className="usage-experimental-toggle">
-          <strong>Experimental sources</strong>
-          <button
-            className={props.experimentalEnabled ? "is-enabled" : ""}
-            type="button"
-            aria-pressed={props.experimentalEnabled}
-            onClick={props.onToggleExperimental}
-          >
-            {props.experimentalEnabled ? "On" : "Off"}
-          </button>
-        </div>
-        {props.snapshot ? <small>Checked {formatCheckedAt(props.snapshot.fetchedAt)}</small> : null}
-      </div>
     </section>
   );
 }
@@ -103,7 +86,7 @@ function UsageProviderRow(props: {
   const found = hasUsageData(provider);
   const canConnect = Boolean(props.onConnect) && isConfigurableUsageProvider(provider.id)
     && (provider.status === "no-credentials" || provider.status === "auth-expired");
-  const meta = [provider.plan, provider.experimental ? "experimental" : null].filter(Boolean).join(" · ");
+  const meta = provider.plan;
 
   return (
     <article className={"usage-provider" + (found ? "" : " is-missing")} data-provider={provider.id}>
@@ -171,7 +154,7 @@ function UsageProfileStrip(props: { profiles: UsageProfileSnapshot[] }): ReactEl
   return (
     <div className="usage-profile-strip" aria-label="Codex profiles">
       <span className="status-dot is-idle" aria-hidden="true" />
-      <span className="usage-profile-strip-label">{labels}</span>
+      <span className="usage-profile-strip-label" title={labels}>{labels}</span>
       <span className="usage-profile-strip-reason">API key · limits unavailable</span>
     </div>
   );
@@ -184,9 +167,10 @@ function UsageWindowRow(props: { window: UsageWindow }): ReactElement {
   return (
     <div className="usage-window">
       <div className="usage-window-meta">
-        <span>{props.window.label}{reset ? " · " + reset : ""}</span>
+        <span>{props.window.label}</span>
         <strong>{used === null ? "No data" : String(Math.round(used)) + "%"}</strong>
       </div>
+      {reset ? <small className="usage-window-reset">Resets {reset}</small> : null}
       <div
         className={"usage-progress " + tone}
         role="progressbar"
@@ -216,6 +200,7 @@ function UsageConnectForm(props: {
   return (
     <form className="usage-connect" onSubmit={submit}>
       <input
+        className="field-input"
         type="password"
         autoComplete="off"
         spellCheck={false}
@@ -224,19 +209,21 @@ function UsageConnectForm(props: {
         onChange={(event) => setSecret(event.target.value)}
         aria-label={connectPlaceholder(props.providerId)}
       />
-      <button type="submit" disabled={!secret.trim()}>Connect</button>
+      <button className="button-primary" type="submit" disabled={!secret.trim()}>Connect</button>
     </form>
   );
 }
 
 function isConfigurableUsageProvider(id: UsageProviderId): boolean {
-  return id === "grok" || id === "kimi" || id === "deepseek" || id === "opencode";
+  return id === "grok" || id === "kimi" || id === "deepseek" || id === "opencode" || id === "gemini" || id === "cursor";
 }
 
 function connectPlaceholder(id: UsageProviderId): string {
   if (id === "grok") return "Grok token";
   if (id === "kimi") return "Kimi API key";
   if (id === "opencode") return "OpenCode Go API key";
+  if (id === "gemini") return "Gemini token";
+  if (id === "cursor") return "Cursor cookie or JWT";
   return "API key";
 }
 
@@ -266,12 +253,6 @@ function formatResetAt(value: number | null): string {
   const hours = Math.round(difference / 3_600_000);
   if (hours < 24) return "in " + Math.max(1, hours) + "h";
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-function formatCheckedAt(value: string): string {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return "unknown";
-  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 function formatBalance(amount: number, currency: string): string {

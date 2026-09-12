@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Activity, Bell, ChevronDown, ChevronRight, Ellipsis, Folder, Gauge, Inbox, Plus, Search, ShieldCheck, SquareArrowOutUpRight, SquarePen, Trash2 } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
   type AgentDefinition,
   type AgentSquad,
+  type AppSettings,
   type RosterOwner,
   type RuntimeInventory,
   type SavedProject,
@@ -13,10 +14,13 @@ import {
   type UsageProviderId,
   type UsageSnapshot,
 } from "../../../shared/ipc.js";
+import { SEEN_REMINDERS_KEY } from "../../../shared/reminders.js";
 import ctxLogoUrl from "../assets/ctx-logo.png";
+import ctxHorizontalLogoUrl from "../assets/ctx-horizontal-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
-import { isAcceptanceCheckIssue } from "../delivery-check.js";
+import { buildReminders } from "../reminders.js";
 import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
+import { taskStatusLabel, taskStatusTone } from "../task-status.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 import { UsagePanel } from "./UsagePanel.js";
@@ -31,99 +35,40 @@ interface SidebarProps {
   defaultAgentId: string | null;
   squads?: AgentSquad[];
   defaultOwner?: RosterOwner | null;
+  appVersion: string | null;
+  appCommit: string | null;
+  appSettings: AppSettings;
   collapsed: boolean;
-  onNewTask(): void;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
   onRevealProject(repoId: string): void;
   onRemoveProject(repoId: string): void;
   onUpdateAcceptCheck(repoId: string, acceptCheck: string, acceptCheckTimeoutMs: number): void;
+  onUpdateAppSettings(settings: AppSettings): void;
   onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
-  onOpenCommands(): void;
+  onOpenTaskSearch?(): void;
+  onOpenCommands?(): void;
   onOpenContext(): void;
   onInspectRuntime(): void;
   onSetDefaultAgent(agentId: string): void;
   onSetDefaultOwner?(owner: RosterOwner): void;
   onManageAgents(): void;
+  onOpenTaskFromNotice?(taskId: string): void;
+  onOpenProjectContext?(repoId: string): void;
   usage: UsageSnapshot | null;
   usageLoading: boolean;
-  experimentalUsageEnabled: boolean;
   onOpenUsage(): void;
   onRefreshUsage(): void;
-  onToggleExperimentalUsage(): void;
   onConnectUsage(providerId: UsageProviderId, secret: string): void;
 }
 
-const SEEN_REMINDERS_KEY = "ctx-desktop:seen-reminders";
 const SIDEBAR_TASK_PREVIEW_COUNT = SIDEBAR_TASK_PAGE_SIZE;
-const WAITING_TASK_STATUSES: TaskRecord["status"][] = [
-  "needs_permission",
-  "needs_input",
-  "delivery_review",
-  "needs_attention",
-];
-
-interface ReminderItem {
-  id: string;
-  title: string;
-  detail: string;
-  action(): void;
-}
-
-function waitingTaskLabel(task: TaskRecord): string {
-  if (task.status === "needs_permission") return "Waiting for permission";
-  if (task.status === "needs_input") return "Waiting for an answer";
-  if (task.status === "delivery_review") {
-    return isAcceptanceCheckIssue(task.issue) ? "Acceptance check failed" : "Ready for delivery review";
-  }
-  if (task.status === "needs_attention") return "Needs attention";
-  return task.status;
-}
 
 function taskHandoffLabel(task: TaskRecord): string | null {
   if (task.handedOffFromTaskId) return "Handoff in";
   if (task.handedOffToTaskId) return "Handoff out";
   return null;
-}
-
-/** Live inbox of work that still needs a human. The bell badge is unseen-only and clears when the panel opens. */
-function buildReminders(props: SidebarProps): ReminderItem[] {
-  const reminders: ReminderItem[] = [];
-  if (props.runtime.status === "blocked") {
-    const issue = props.runtime.inspection?.runtimes.map((runtime) => runtime.issue).filter(Boolean).join(" ");
-    reminders.push({
-      id: "runtime",
-      title: "Runtime needs attention",
-      detail: issue || "No compatible agent runtime was found.",
-      action: props.onInspectRuntime,
-    });
-  }
-  for (const project of props.projects) {
-    if (project.ctxStatus !== "needs_attention") continue;
-    reminders.push({
-      id: `ctx:${project.repoId}`,
-      title: `${project.name} needs review`,
-      detail: project.ctxSummary || "Protected context may be impacted.",
-      action: () => {
-        props.onSelectProject(project.repoId);
-        props.onOpenContext();
-      },
-    });
-  }
-  const waitingTasks = props.tasks
-    .filter((task) => WAITING_TASK_STATUSES.includes(task.status))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  for (const task of waitingTasks) {
-    const project = props.projects.find((candidate) => candidate.repoId === task.repoId);
-    reminders.push({
-      id: `task:${task.id}`,
-      title: task.title,
-      detail: [waitingTaskLabel(task), project?.name, task.issue].filter(Boolean).join(" · "),
-      action: () => props.onSelectTask(task),
-    });
-  }
-  return reminders;
 }
 
 export function Sidebar(props: SidebarProps): ReactElement {
@@ -132,21 +77,13 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const [visibleTaskCounts, setVisibleTaskCounts] = useState<Record<string, number>>({});
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
   const [acceptCheckProject, setAcceptCheckProject] = useState<SavedProject | null>(null);
-  const [agentDockPane, setAgentDockPane] = useState<"team" | "usage">("team");
+  const [agentDockPane, setAgentDockPane] = useState<"team" | "usage" | "settings">("team");
   const [seenReminderIds, setSeenReminderIds] = useState<string[]>(() => loadSeenReminderIds());
   const projectMenuRef = useRef<HTMLDetailsElement>(null);
   useDismissibleDetails(agentDockRef, remindersRef, projectMenuRef);
   const closeAgentDock = () => agentDockRef.current?.removeAttribute("open");
+  const openAgentDock = () => agentDockRef.current?.setAttribute("open", "");
   const closeReminders = () => remindersRef.current?.removeAttribute("open");
-  const runtimes = props.runtime.inspection?.runtimes ?? [];
-  const readyRuntimeCount = runtimes.filter((runtime) => runtime.compatible).length;
-  const runtimeSummary = props.runtime.status === "checking"
-    ? "Checking status"
-    : runtimes.length === 0
-      ? "No runtimes found"
-      : readyRuntimeCount === runtimes.length
-        ? `${readyRuntimeCount} ready`
-        : `${readyRuntimeCount} of ${runtimes.length} ready`;
   const activeAgents = props.agents.filter((agent) => agent.status === "active");
   const activeSquads = (props.squads ?? []).filter((squad) => squad.status === "active");
   const defaultOwner = props.defaultOwner ?? (props.defaultAgentId ? { type: "agent" as const, id: props.defaultAgentId } : null);
@@ -177,6 +114,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
     if (next.length === seenReminderIds.length && next.every((id, index) => id === seenReminderIds[index])) return;
     setSeenReminderIds(next);
     persistSeenReminderIds(next);
+    const taskIds = reminders.map((r) => r.id.startsWith("task:") ? r.id.slice("task:".length) : r.id);
+    void window.ctxDesktop?.markRemindersSeen?.(taskIds).catch(() => undefined);
   };
 
   return (
@@ -189,11 +128,16 @@ export function Sidebar(props: SidebarProps): ReactElement {
 
         <div className="sidebar-brand-row">
           <div className="brand">
-            <img className="brand-logo" src={ctxLogoUrl} alt="" aria-hidden="true" />
-            <span>CTX</span>
+            <img className="brand-logo" src={ctxHorizontalLogoUrl} alt="Ctx" />
           </div>
           <div className="sidebar-brand-actions">
-            <button className="icon-button" type="button" onClick={props.onOpenCommands} aria-label="Search actions">
+            <button
+              className="icon-button"
+              type="button"
+              onClick={props.onOpenTaskSearch ?? props.onOpenCommands}
+              aria-label="Search tasks"
+              title="Search tasks (Cmd+K)"
+            >
               <Search size={15} />
             </button>
             <details className="reminders-control" ref={remindersRef} onToggle={(event) => { if (event.currentTarget.open) markCurrentRemindersSeen(); }}>
@@ -215,7 +159,28 @@ export function Sidebar(props: SidebarProps): ReactElement {
                       <button
                         key={reminder.id}
                         type="button"
-                        onClick={() => { closeReminders(); reminder.action(); }}
+                        onClick={() => {
+                          closeReminders();
+                          const destination = reminder.destination;
+                          if (destination.kind === "runtime") {
+                            openAgentDock();
+                            props.onInspectRuntime();
+                          } else if (destination.kind === "context") {
+                            if (props.onOpenProjectContext) {
+                              props.onOpenProjectContext(destination.repoId);
+                            } else {
+                              props.onSelectProject(destination.repoId);
+                              props.onOpenContext();
+                            }
+                          } else if (destination.kind === "task") {
+                            if (props.onOpenTaskFromNotice) {
+                              props.onOpenTaskFromNotice(destination.taskId);
+                            } else {
+                              const task = props.tasks.find((candidate) => candidate.id === destination.taskId);
+                              if (task) props.onSelectTask(task);
+                            }
+                          }
+                        }}
                       >
                         <strong>{reminder.title}</strong>
                         <small>{reminder.detail}</small>
@@ -231,11 +196,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
         </div>
 
         <nav className="sidebar-scroll">
-          <button className="sidebar-action" type="button" onClick={props.onNewTask}>
-            <SquarePen size={19} />
-            <span>New task</span>
-          </button>
-
           <div className="sidebar-section-heading">
             <span>Projects</span>
             <button className="icon-button compact" type="button" onClick={props.onOpenProject} aria-label="Open project">
@@ -278,7 +238,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           <summary className="icon-button compact" aria-label={`More actions for ${project.name}`}>
                             <Ellipsis size={15} />
                           </summary>
-                          <div className="project-menu-panel">
+                          <div className="menu-panel project-menu-panel">
                             <div className="project-menu-group">
                               <PrimaryTaskMenuButton
                                 project={project}
@@ -286,6 +246,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
                               />
                               <button
+                                className="menu-item"
                                 type="button"
                                 onClick={() => {
                                   setOpenProjectMenu(null);
@@ -296,9 +257,9 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
                               </button>
                             </div>
-                            <div className="project-menu-separator" role="separator" />
+                            <div className="menu-separator" role="separator" />
                             <div className="project-menu-group">
-                              <button className="is-destructive" type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                              <button className="menu-item is-destructive" type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
                                 <Trash2 size={14} />
                                 <span>Remove from sidebar</span>
                               </button>
@@ -323,12 +284,20 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           className={`task-link${props.selectedTaskId === task.id ? " is-selected" : ""}`}
                           key={task.id}
                           type="button"
-                          aria-label={`${task.title}${taskHandoffLabel(task) ? `, ${taskHandoffLabel(task)}` : ""}`}
+                          aria-label={`${task.title}, ${taskStatusLabel(task.status)}${taskHandoffLabel(task) ? `, ${taskHandoffLabel(task)}` : ""}`}
+                          title={`${taskStatusLabel(task.status)}${taskHandoffLabel(task) ? ` · ${taskHandoffLabel(task)}` : ""}`}
                           onClick={() => props.onSelectTask(task)}
                         >
-                          <span title={task.title}>{task.title}</span>
+                          {task.label ? (
+                            <span className="task-link-main">
+                              <span className="chip task-label-chip">{task.label}</span>
+                              <span title={task.title}>{task.title}</span>
+                            </span>
+                          ) : (
+                            <span title={task.title}>{task.title}</span>
+                          )}
                           {taskHandoffLabel(task) ? <small className="task-link-handoff">{taskHandoffLabel(task)}</small> : null}
-                          <i className={`task-state state-${task.status}`} aria-hidden="true" />
+                          <i className={`task-state state-${taskStatusTone(task.status)}`} aria-hidden="true" />
                         </button>
                       ))}
                       {hiddenCount > 0 ? (
@@ -361,100 +330,107 @@ export function Sidebar(props: SidebarProps): ReactElement {
         <div className="sidebar-footer">
           <details className={`agent-dock runtime-${props.runtime.status}`} ref={agentDockRef}>
             <summary className={defaultMark ? "has-mark" : undefined}>
-              {defaultMark ? <AgentAvatarMark agent={defaultMark} glyphSize={16} /> : null}
+              {defaultMark ? <AgentAvatarMark agent={defaultMark} glyphSize={20} /> : null}
               <span className="runtime-copy">
                 <strong>{defaultLabel}</strong>
                 <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>
               </span>
               <ChevronDown size={16} />
             </summary>
-            <div className="agent-dock-panel">
+            <div className={"menu-panel agent-dock-panel" + (agentDockPane === "usage" ? " is-usage" : "")}>
               {agentDockPane === "usage" ? (
                 <UsagePanel
                   snapshot={props.usage}
                   loading={props.usageLoading}
-                  experimentalEnabled={props.experimentalUsageEnabled}
                   onRefresh={props.onRefreshUsage}
                   onBack={() => setAgentDockPane("team")}
-                  onToggleExperimental={props.onToggleExperimentalUsage}
                   onConnect={props.onConnectUsage}
                 />
-              ) : (
-                <>
-              <div className="agent-dock-heading">
-                <strong>Agent team</strong>
-                <button className="agent-dock-manage" type="button" aria-label="Manage Agents" onClick={() => { closeAgentDock(); props.onManageAgents(); }}>Manage</button>
-              </div>
-              <label className="agent-default-select">
-                <span>Default for new tasks</span>
-                <span className="agent-default-select-control">
-                  <select
-                    aria-label="Default agent or squad"
-                    disabled={activeAgents.length === 0}
-                    value={defaultOwner ? `${defaultOwner.type}:${defaultOwner.id}` : defaultAgent ? `agent:${defaultAgent.id}` : ""}
-                    onChange={(event) => {
-                      const next = parseOwnerSelectValue(event.target.value);
-                      if (!next) return;
-                      if (props.onSetDefaultOwner) props.onSetDefaultOwner(next);
-                      else if (next.type === "agent") props.onSetDefaultAgent(next.id);
-                    }}
-                  >
-                    {activeAgents.length === 0 ? <option value="">No active agents</option> : (
-                      <>
-                        {activeAgents.map((agent) => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name}</option>)}
-                        {activeSquads.map((squad) => <option key={squad.id} value={`squad:${squad.id}`}>{squad.name} (squad)</option>)}
-                      </>
-                    )}
-                  </select>
-                  <ChevronDown size={14} aria-hidden="true" />
-                </span>
-              </label>
-              <div className="agent-dock-tools">
-                <button
-                  className="agent-dock-tool"
-                  type="button"
-                  aria-label="View agent usage"
-                  onClick={() => {
-                    setAgentDockPane("usage");
-                    props.onOpenUsage();
-                  }}
-                >
-                  <Gauge size={15} />
-                  <span className="agent-dock-tool-copy"><strong>Usage</strong><small>{usageSummary(props.usage)}</small></span>
-                  <ChevronRight size={15} aria-hidden="true" />
-                </button>
-                <button
-                  className="agent-dock-tool"
-                  type="button"
-                  onClick={() => { closeAgentDock(); props.onInspectRuntime(); }}
-                  aria-label={`Check runtimes, ${runtimeSummary}`}
-                >
-                  <Activity size={15} />
-                  <span className="agent-dock-tool-copy">
-                    <strong>Runtimes</strong>
-                    <span className="runtime-status-line">
-                      <span className="runtime-status-list" aria-hidden="true">
-                        {runtimes.length > 0 ? runtimes.map((runtime) => (
-                          <span
-                            className="runtime-status-dot"
-                            key={runtime.id}
-                            title={`${runtime.label}: ${props.runtime.status === "checking" ? "Checking" : runtime.compatible ? "Ready" : runtime.issue ?? "Unavailable"}`}
-                          >
-                            <span className={`runtime-dot ${props.runtime.status === "checking" ? "checking" : runtime.compatible ? "ready" : "blocked"}`} />
-                          </span>
-                        )) : (
-                          <span className="runtime-status-dot" title={runtimeSummary}>
-                            <span className={`runtime-dot ${props.runtime.status === "checking" ? "checking" : "blocked"}`} />
-                          </span>
-                        )}
-                      </span>
-                      <small>{runtimeSummary}</small>
+              ) : agentDockPane === "settings" ? (
+                <section className="agent-settings-pane" aria-label="Settings">
+                  <header className="agent-dock-subpage-heading">
+                    <button
+                      className="icon-button compact"
+                      type="button"
+                      aria-label="Back to Agent team"
+                      title="Back to Agent team"
+                      onClick={() => setAgentDockPane("team")}
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <span>
+                      <strong>Settings</strong>
                     </span>
-                  </span>
-                  <ChevronRight size={15} aria-hidden="true" />
-                </button>
-              </div>
-                </>
+                  </header>
+                  <div className="agent-about">
+                    <img src={ctxLogoUrl} alt="" aria-hidden="true" />
+                    <span>
+                      <strong>Ctx Desktop</strong>
+                      <small className="agent-version-line">
+                        Version {props.appVersion ?? "…"}
+                        {props.appCommit ? <> · <span className="agent-version-commit">{props.appCommit}</span></> : null}
+                      </small>
+                    </span>
+                  </div>
+                  <div className="agent-settings-list">
+                    <button
+                      className="menu-item agent-dock-tool worktree-policy-row"
+                      type="button"
+                      role="switch"
+                      aria-checked={props.appSettings.deleteWorktreeOnAccept}
+                      aria-label="Delete accepted task worktree"
+                      title={props.appSettings.deleteWorktreeOnAccept ? "Delete accepted task worktree" : "Keep accepted task worktree"}
+                      onClick={() => props.onUpdateAppSettings({
+                        ...props.appSettings,
+                        deleteWorktreeOnAccept: !props.appSettings.deleteWorktreeOnAccept,
+                      })}
+                    >
+                      <FolderGit2 size={16} aria-hidden="true" />
+                      <span>Worktrees on accept</span>
+                      <span className={`settings-switch${props.appSettings.deleteWorktreeOnAccept ? " is-on" : ""}`} aria-hidden="true">
+                        <span />
+                      </span>
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <div className="agent-dock-team">
+                  <div className="agent-dock-tools">
+                    <button
+                      className="menu-item agent-dock-tool"
+                      type="button"
+                      aria-label="Manage Agents"
+                      onClick={() => { closeAgentDock(); props.onManageAgents(); }}
+                    >
+                      <Users size={16} aria-hidden="true" />
+                      <span>Agents</span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                    <button
+                      className="menu-item agent-dock-tool"
+                      type="button"
+                      aria-label="View agent usage"
+                      onClick={() => {
+                        setAgentDockPane("usage");
+                        props.onOpenUsage();
+                      }}
+                    >
+                      <Gauge size={16} aria-hidden="true" />
+                      <span>Usage</span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                    <button
+                      className="menu-item agent-dock-tool"
+                      type="button"
+                      aria-label="Open settings"
+                      onClick={() => setAgentDockPane("settings")}
+                    >
+                      <Settings size={16} aria-hidden="true" />
+                      <span>Settings</span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           </details>
@@ -468,23 +444,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
       />
     </>
   );
-}
-
-function usageSummary(snapshot: UsageSnapshot | null): string {
-  if (!snapshot) return "Check subscription limits";
-  const ready = snapshot.providers.filter((provider) => provider.status === "ready").length;
-  return ready > 0
-    ? String(ready) + " provider" + (ready === 1 ? "" : "s") + " live"
-    : "No providers connected";
-}
-
-function parseOwnerSelectValue(value: string): RosterOwner | null {
-  const split = value.indexOf(":");
-  if (split <= 0) return null;
-  const type = value.slice(0, split);
-  const id = value.slice(split + 1);
-  if ((type !== "agent" && type !== "squad") || !id) return null;
-  return { type, id };
 }
 
 function PrimaryTaskMenuButton(props: {
@@ -502,7 +461,7 @@ function PrimaryTaskMenuButton(props: {
         ? `“${occupant.title}” is already using this checkout.`
         : null;
   return (
-    <button type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
+    <button className="menu-item" type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
       <Folder size={14} />
       <span>{label}</span>
     </button>

@@ -50,7 +50,7 @@ export function conversationRevealPath(insight: AgentRunConversationInsight): st
 }
 
 export function parseSessionUsage(runtimeId: RuntimeId, contents: string): { usedTokens: number | null; windowTokens: number | null } {
-  if (runtimeId === "pi") return parsePiSessionUsage(contents);
+  if (runtimeId === "pi" || runtimeId === "omp") return parsePiSessionUsage(contents);
   if (runtimeId === "codex") return parseCodexSessionUsage(contents);
   if (runtimeId === "opencode") return parseOpenCodeSessionUsage(contents);
   return emptyUsage();

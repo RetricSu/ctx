@@ -10,6 +10,7 @@ import {
   Inbox,
   LayoutGrid,
   LoaderCircle,
+  MessageCircleQuestion,
   MessagesSquare,
   PanelBottom,
   PanelLeft,
@@ -18,6 +19,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Trash2,
   TriangleAlert,
   Volume2,
   VolumeX,
@@ -35,6 +37,7 @@ import type {
   SquadAssignment,
   UpdateSquadInput,
   CandidateRecord,
+  DeliveryImpactCard,
   DeliveryReview,
   HandoffArtifact,
   ImageAttachmentInput,
@@ -57,14 +60,19 @@ import type {
   TaskStartMode,
   TaskRecord,
   TaskRunEvent,
+  AbortToolCallInput,
+  AppSettings,
 } from "../../shared/ipc.js";
 import {
   MANAGER_AGENT_ID,
+  DEFAULT_APP_SETTINGS,
   MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES,
   canChangeTaskAccessMode,
   canChangeTaskOwner,
+  canChangeTaskRuntime,
+  canDeleteTask,
   deskTaskId,
   hasLiveMainSession,
   hasLiveRun,
@@ -73,6 +81,7 @@ import {
   isDeskTaskId,
   isInboxProject,
   taskOccupiesPrimaryCheckout,
+  taskQuestionText,
   taskRosterOwner,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
@@ -92,7 +101,10 @@ import {
   isAnalysisMessage,
   MarkdownMessage,
   ReconnectNotice,
+  TaskStartNotice,
   isReconnectStatus,
+  isVisibleRuntimeSwitchStatus,
+  isCompletedRuntimeSwitchStatus,
   RuntimeSwitchNotice,
   PermissionPrompt,
   QuestionPrompt,
@@ -104,6 +116,7 @@ import {
   parseSquadAssignmentResult,
 } from "./components/Conversation.js";
 import { Sidebar } from "./components/Sidebar.js";
+import { TaskSearchDialog } from "./components/TaskSearchDialog.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
@@ -135,6 +148,7 @@ import {
   type TaskTimelineItem,
 } from "./task-timeline.js";
 import { acceptanceFailureNotice, type AcceptanceFailureNotice } from "./delivery-check.js";
+import { impactedClaimFeedback } from "./delivery-impact.js";
 import { mergeSidebarProjects } from "./project-list.js";
 import { countFloorTasks, formatFloorHeadline, mergeFloorAgentRuns, upsertFloorRun } from "./task-floor.js";
 import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
@@ -145,6 +159,17 @@ import {
   switchComposerDraft,
   type ComposerDraft,
 } from "./composer-drafts.js";
+import {
+  DEFAULT_RUNTIME_TARGET,
+  readProjectComposerPrefs,
+  readProjectDeskPrefs,
+  writeProjectComposerPrefs,
+  writeProjectDeskPrefs,
+  type ComposerPrefsStorage,
+  type ProjectComposerPrefs,
+  type ProjectDeskPrefs,
+} from "./composer-intent-store.js";
+import { resolveComposerAvailability } from "./composer-availability.js";
 import {
   MAX_FILE_ATTACHMENT_BYTES,
   MAX_FILE_ATTACHMENTS,
@@ -180,14 +205,6 @@ interface LiveDeliveryCheck {
 
 type MemoryStage = "idle" | "discovering" | "preview" | "planning" | "asking" | "thinking" | "synthesizing" | "candidates";
 
-interface CommandItem {
-  id: string;
-  label: string;
-  detail: string;
-  disabled?: boolean;
-  action(): void;
-}
-
 interface ComposerImageAttachment extends ImageAttachmentInput {
   id: string;
   previewUrl: string;
@@ -208,10 +225,16 @@ interface SideChatTransfer {
 
 type HandoffTransfer = HandoffProgressState;
 
+/** A single intent-level change the human makes in the composer. The write path
+ * routes this to draft state (new task) or the task API (existing task) in ONE
+ * place, instead of each picker owning its own draft-vs-task branch. */
+type ComposerPatch =
+  | { kind: "access"; accessMode: TaskAccessMode }
+  | { kind: "owner"; owner: RosterOwner }
+  | { kind: "runtime"; runtimeTarget: RuntimeTarget }
+  | { kind: "runtime-inherit" };
+
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
-const EXPERIMENTAL_USAGE_KEY = "ctx-desktop:usage-experimental";
-const PROJECT_COMPOSER_PREFS_KEY_PREFIX = "ctx-desktop:project-composer-prefs:";
-const DEFAULT_RUNTIME_TARGET: RuntimeTarget = { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null };
 const EMPTY_IMAGE_ATTACHMENTS: ImageAttachmentMetadata[] = [];
 const SIDE_CHAT_BUSY_ACTIONS = new Set(["side-chat", "side-chat-message", "send-side-chat"]);
 
@@ -237,10 +260,10 @@ function sideChatForwardTarget(
   return null;
 }
 
-interface ProjectComposerPrefs {
-  accessMode: TaskAccessMode;
-  runtimeOverride: boolean;
-  runtimeTarget: RuntimeTarget;
+interface TaskQuestionNotice {
+  taskId: string;
+  taskTitle: string;
+  preview: string;
 }
 
 export function App(): ReactElement {
@@ -249,9 +272,11 @@ export function App(): ReactElement {
     inspection: null,
     message: "Checking agent runtimes…",
   });
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [appCommit, setAppCommit] = useState<string | null>(null);
+  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
-  const [experimentalUsageEnabled, setExperimentalUsageEnabled] = useState(loadExperimentalUsagePreference);
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
@@ -273,6 +298,8 @@ export function App(): ReactElement {
   const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [selectedRuntimeTarget, setSelectedRuntimeTarget] = useState<RuntimeTarget>(() => lastProjectComposerPrefs().runtimeTarget);
   const [newTaskRuntimeOverride, setNewTaskRuntimeOverride] = useState(() => lastProjectComposerPrefs().runtimeOverride);
+  const [deskRuntimeTarget, setDeskRuntimeTarget] = useState<RuntimeTarget>(() => lastProjectDeskPrefs().runtimeTarget);
+  const [deskRuntimeOverride, setDeskRuntimeOverride] = useState(() => lastProjectDeskPrefs().runtimeOverride);
   const [contextPanelOpen, setContextPanelOpen] = useState(false);
   const [worktreePanelOpen, setWorktreePanelOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -320,17 +347,14 @@ export function App(): ReactElement {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [taskBusyActions, setTaskBusyActions] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  const [questionNotice, setQuestionNotice] = useState<TaskQuestionNotice | null>(null);
   const [acceptanceFailure, setAcceptanceFailure] = useState<AcceptanceFailureNotice | null>(null);
   const [verifyBlocker, setVerifyBlocker] = useState<{ dependencyId: string; claimId: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [commandQuery, setCommandQuery] = useState("");
-  const [activeCommand, setActiveCommand] = useState(0);
+  const [taskSearchOpen, setTaskSearchOpen] = useState(false);
   const [agentPanelOpen, setAgentPanelOpen] = useState(false);
   const [focusedAgentRunId, setFocusedAgentRunId] = useState<string | null>(null);
 
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const commandInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const memoryRequestRef = useRef(0);
   const usageRequestRef = useRef(0);
@@ -346,8 +370,10 @@ export function App(): ReactElement {
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
   const selectedTaskIdRef = useRef<string | null>(null);
+  const tasksRef = useRef<TaskRecord[]>(tasks);
   const floorOpenRef = useRef(false);
   const openAgentPanelAfterSelectRef = useRef<string | null>(null);
+  const openContextAfterSelectRef = useRef<string | null>(null);
   const spokenKickoffQuestionRef = useRef<string | null>(null);
   const composerValueRef = useRef("");
   const composerImageAttachmentsRef = useRef<ComposerImageAttachment[]>([]);
@@ -517,9 +543,11 @@ export function App(): ReactElement {
     : composerTask ? taskRosterOwner(composerTask) : draftOwner;
   const taskAgent = selectedTask ? agents.find((agent) => agent.id === selectedTask.ownerAgentId) ?? null : null;
   const currentAgent = floorOpen ? managerAgent : (taskAgent ?? selectedDraftAgent);
-  const inheritedRuntimeTarget = (floorOpen ? managerAgent : selectedDraftAgent)?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
-  const effectiveRuntimeTarget = taskRuntimeTarget(composerTask)
-    ?? (newTaskRuntimeOverride && composerOwner?.type !== "squad" ? selectedRuntimeTarget : inheritedRuntimeTarget);
+  const inheritedRuntimeTarget = selectedDraftAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET;
+  const effectiveRuntimeTarget = floorOpen
+    ? (deskRuntimeOverride ? deskRuntimeTarget : managerAgent?.runtimeDefaults ?? DEFAULT_RUNTIME_TARGET)
+    : (taskRuntimeTarget(composerTask)
+      ?? (newTaskRuntimeOverride && composerOwner?.type !== "squad" ? selectedRuntimeTarget : inheritedRuntimeTarget));
   const conversationRuntimeId = composerTask?.conversation?.runtimeId;
   const runtimeHandoffNotice = conversationRuntimeId && conversationRuntimeId !== effectiveRuntimeTarget.runtimeId
     ? `${runtimeDisplayName(conversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
@@ -616,19 +644,25 @@ export function App(): ReactElement {
   // and composer always speak to this one session.
   const deskTargetSessionKey = deskSessionKey ?? deskRuns.at(-1)?.id ?? DESK_LOCAL_SESSION_KEY;
   const deskTargetRunId = deskTargetSessionKey === DESK_LOCAL_SESSION_KEY ? null : deskTargetSessionKey;
+  const deskConversationRuntimeId = deskTargetRunId
+    ? deskRuns.find((run) => run.id === deskTargetRunId)?.runtimeTarget.runtimeId
+    : undefined;
+  const deskRuntimeHandoffNotice = deskConversationRuntimeId && deskConversationRuntimeId !== effectiveRuntimeTarget.runtimeId
+    ? `${runtimeDisplayName(deskConversationRuntimeId)} → ${runtimeDisplayName(effectiveRuntimeTarget.runtimeId)} on next send`
+    : null;
   // A live desk session — running or idle — still owns the conversation: the
-  // runtime cannot be switched and the composer can stop it until it is gone
-  // (stop, crash, release, or restart).
+  // desk content is kept until it is gone (stop, crash, release, or restart).
+  // Mid-turn work locks the runtime picker; an idle desk allows switching models.
   const deskLive = Boolean(deskId && hasLiveMainSession(liveSessions, deskId));
   const deskLiveRun = useMemo(() => {
     if (!deskId) return null;
     const live = liveSessions.find((session) => session.taskId === deskId && session.lane === "main");
     return live ? deskRuns.find((run) => run.id === live.runId) ?? null : null;
   }, [deskId, deskRuns, liveSessions]);
-  const canStopDesk = deskLive;
+  const canStopDesk = Boolean(deskLive && deskLiveRun && isAgentRunInProgress(deskLiveRun.status));
   // Split the floor from the desk only when there is a desk thread to show;
   // collapsed by default — the desk is a strip above the composer until opened.
-  const deskHasContent = floorOpen && (deskTimeline.length > 0 || canStopDesk || deskRunsLoading);
+  const deskHasContent = floorOpen && (deskTimeline.length > 0 || deskLive || deskRunsLoading);
   const deskExchange = useMemo(() => latestDeskExchange(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
   // "Manager is working" only while a turn is in flight or a desk message is
   // being sent — an idle live desk is waiting for the next message, not working.
@@ -665,6 +699,7 @@ export function App(): ReactElement {
 
   activeRepoRef.current = activeRepoId;
   selectedTaskIdRef.current = selectedTaskId;
+  tasksRef.current = tasks;
   floorOpenRef.current = floorOpen;
   composerValueRef.current = composerValue;
   composerImageAttachmentsRef.current = composerImageAttachments;
@@ -705,6 +740,43 @@ export function App(): ReactElement {
     setSelectedTaskId((current) => current && nextTasks.some((task) => task.id === current) ? current : null);
   }, []);
 
+  const loadAppInfo = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      const info = await api.getAppInfo();
+      setAppVersion(info.version);
+      setAppCommit(info.commit);
+    } catch {
+      setAppVersion(null);
+      setAppCommit(null);
+    }
+  }, []);
+
+  const loadAppSettings = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      setAppSettings(await api.getAppSettings());
+    } catch {
+      setAppSettings(DEFAULT_APP_SETTINGS);
+    }
+  }, []);
+
+  const updateAppSettings = useCallback(async (settings: AppSettings) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      const saved = await api.updateAppSettings(settings);
+      setAppSettings(saved);
+      setNotice(saved.deleteWorktreeOnAccept
+        ? "Worktrees will be removed when a delivery is accepted."
+        : "Accepted task worktrees will be kept.");
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, []);
+
   const inspectRuntime = useCallback(async () => {
     setRuntime({ status: "checking", inspection: null, message: "Checking agent runtimes…" });
     try {
@@ -724,36 +796,30 @@ export function App(): ReactElement {
         const fallback = compatible[0];
         return fallback ? { runtimeId: fallback.id, profileId: null, model: null, reasoningEffort: null } : current;
       });
+      setDeskRuntimeTarget((current) => {
+        if (inspection.runtimes.some((candidate) => candidate.id === current.runtimeId && candidate.compatible)) return current;
+        const fallback = compatible[0];
+        return fallback ? { runtimeId: fallback.id, profileId: null, model: null, reasoningEffort: null } : current;
+      });
     } catch (error) {
       setRuntime({ status: "blocked", inspection: null, message: errorMessage(error) });
     }
   }, []);
 
-  const inspectUsage = useCallback(async (includeExperimental = experimentalUsageEnabled) => {
+  const inspectUsage = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++usageRequestRef.current;
     setUsageLoading(true);
     try {
-      const snapshot = await api.inspectUsage({ includeExperimental });
+      const snapshot = await api.inspectUsage({ includeExperimental: true });
       if (requestId === usageRequestRef.current) setUsageSnapshot(snapshot);
     } catch (error) {
       if (requestId === usageRequestRef.current) setNotice(errorMessage(error));
     } finally {
       if (requestId === usageRequestRef.current) setUsageLoading(false);
     }
-  }, [experimentalUsageEnabled]);
-
-  const toggleExperimentalUsage = useCallback(() => {
-    const next = !experimentalUsageEnabled;
-    setExperimentalUsageEnabled(next);
-    try {
-      window.localStorage.setItem(EXPERIMENTAL_USAGE_KEY, String(next));
-    } catch {
-      // Preferences are best-effort; the current session still follows the toggle.
-    }
-    void inspectUsage(next);
-  }, [experimentalUsageEnabled, inspectUsage]);
+  }, []);
 
   const connectUsage = useCallback(async (providerId: UsageSnapshot["providers"][number]["id"], secret: string) => {
     const api = window.ctxDesktop;
@@ -858,9 +924,25 @@ export function App(): ReactElement {
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
     setFloorOpen(false);
+    setDeskPanelOpen(false);
+    setQuestionNotice((current) => current?.taskId === task.id ? null : current);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
 
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    return api.onTrayTaskOpened((taskId) => {
+      void (async () => {
+        await refreshWorkspace();
+        const listed = await api.listTasks();
+        const task = listed.find((item) => item.id === taskId);
+        if (task) selectTask(task);
+      })();
+    });
+  }, [refreshWorkspace, selectTask]);
+
+  /** Start in Inbox: new tasks target the default inbox repository. */
   const startInboxTask = useCallback(() => {
     if (inboxProject) {
       setActiveRepoId(inboxProject.repoId);
@@ -1371,8 +1453,12 @@ export function App(): ReactElement {
       setPendingPrimaryTask(false);
       composerSessionKeyRef.current = composerDraftKey(activeProject.repoId, task.id);
       retainComposerPreviews(pendingAttachments);
+      // Drop in-flight listTasks so a stale workspace refresh cannot hide this task.
+      workspaceRequestRef.current += 1;
       setSelectedTaskId(task.id);
-      setTasks((current) => [task, ...current]);
+      setTasks((current) => current.some((entry) => entry.id === task.id)
+        ? current.map((entry) => entry.id === task.id ? task : entry)
+        : [task, ...current]);
       // The Start now / Todo choice is one-shot: it resets after every submit.
       setNewTaskStartNow(true);
       setNewTaskTodoStartMode("manual");
@@ -1402,6 +1488,8 @@ export function App(): ReactElement {
         setTasks((current) => current.map((entry) => entry.id === parked.id ? parked : entry));
         setOptimisticInitial((current) => current?.taskId === task.id ? null : current);
       }
+      await refreshWorkspace().catch(() => undefined);
+      setTasks((current) => current.some((entry) => entry.id === task.id) ? current : [task, ...current]);
     } catch (error) {
       releaseRetainedPreviews(pendingAttachments);
       setOptimisticInitial((current) => current?.attachments === pendingMetadata ? null : current);
@@ -1412,7 +1500,7 @@ export function App(): ReactElement {
     } finally {
       setBusyAction(null);
     }
-  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, newTaskScheduledAt, newTaskStartNow, newTaskTodoStartMode, pendingPrimaryTask, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
+  }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, newTaskScheduledAt, newTaskStartNow, newTaskTodoStartMode, pendingPrimaryTask, refreshWorkspace, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
   const sendFollowup = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1473,9 +1561,9 @@ export function App(): ReactElement {
       const run = await api.sendManagerDesk({
         repoId: activeRepoId,
         message: text,
+        runtimeTarget: effectiveRuntimeTarget,
         ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
         ...(attachments.length ? { attachments } : {}),
-        ...(newTaskRuntimeOverride ? { runtimeTarget: selectedRuntimeTarget } : {}),
       });
       setDeskRuns((current) => upsertAgentRun(current, run));
       // The real event stream owns the message from here: drop the optimistic
@@ -1496,7 +1584,7 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, "desk-send");
     }
-  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskTargetRunId, endTaskAction, newTaskRuntimeOverride, selectedRuntimeTarget]);
+  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
 
   const newDeskConversation = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -1534,15 +1622,25 @@ export function App(): ReactElement {
     }
   }, [activeRepoId, beginTaskAction, endTaskAction]);
 
-  const sendDeliveryFeedback = useCallback(async (taskId: string, message: string, taskTitle?: string) => {
+  const sendDeliveryFeedback = useCallback(async (
+    taskId: string,
+    message: string,
+    optionsOrTitle?: string | { taskTitle?: string; noticeText?: string },
+  ) => {
     const api = window.ctxDesktop;
     if (!api || !message.trim()) return;
+    const options = typeof optionsOrTitle === "string"
+      ? { taskTitle: optionsOrTitle }
+      : (optionsOrTitle ?? {});
     beginTaskAction(taskId, "delivery-feedback");
     setNotice(null);
     try {
       await api.sendTaskFollowup({ taskId, message });
       await refreshWorkspace();
-      setNotice(taskTitle ? `Failure feedback sent to ${taskTitle}.` : "Failure feedback sent to the main Agent.");
+      const defaultNotice = options.taskTitle
+        ? `Feedback sent to ${options.taskTitle}.`
+        : "Feedback sent to the main Agent.";
+      setNotice(options.noticeText ?? defaultNotice);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
@@ -1550,93 +1648,137 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace]);
 
-  const changeRuntimeTarget = useCallback(async (target: RuntimeTarget) => {
-    const owner = composerTask ? taskRosterOwner(composerTask) : draftOwner;
-    if (owner?.type === "squad") return;
-    if (!composerTask) {
-      setSelectedRuntimeTarget(target);
-      setNewTaskRuntimeOverride(true);
-      if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
-      return;
+  const applyComposerDraftPatch = useCallback((patch: ComposerPatch) => {
+    switch (patch.kind) {
+      case "access": {
+        const accessMode = patch.accessMode;
+        setSelectedAccessMode(accessMode);
+        persistProjectComposerPrefs(activeRepoId, { accessMode });
+        return;
+      }
+      case "owner": {
+        setSelectedOwner(patch.owner);
+        if (patch.owner.type === "agent") setSelectedAgentId(patch.owner.id);
+        else {
+          const squad = squads.find((item) => item.id === patch.owner.id);
+          if (squad) setSelectedAgentId(squad.leaderAgentId);
+          if (newTaskRuntimeOverride) {
+            setNewTaskRuntimeOverride(false);
+            persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+          }
+        }
+        return;
+      }
+      case "runtime": {
+        const target = patch.runtimeTarget;
+        if (floorOpen) {
+          setDeskRuntimeTarget(target);
+          setDeskRuntimeOverride(true);
+          persistProjectDeskPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
+          return;
+        }
+        if (draftOwner?.type === "squad") return;
+        setSelectedRuntimeTarget(target);
+        setNewTaskRuntimeOverride(true);
+        persistProjectComposerPrefs(activeRepoId, { runtimeOverride: true, runtimeTarget: target });
+        return;
+      }
+      case "runtime-inherit":
+        if (floorOpen) {
+          setDeskRuntimeOverride(false);
+          persistProjectDeskPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: deskRuntimeTarget });
+          return;
+        }
+        setNewTaskRuntimeOverride(false);
+        persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+        return;
     }
+  }, [activeRepoId, deskRuntimeTarget, draftOwner, floorOpen, newTaskRuntimeOverride, selectedRuntimeTarget, squads]);
+
+  const applyComposerTaskPatch = useCallback(async (task: TaskRecord, patch: ComposerPatch) => {
     const api = window.ctxDesktop;
     if (!api) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "update-runtime-target");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskRuntimeTarget({ taskId, runtimeTarget: target });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-      persistProjectComposerPrefs(updated.repoId, { runtimeOverride: true, runtimeTarget: target });
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "update-runtime-target");
+    switch (patch.kind) {
+      case "access": {
+        if (!canChangeTaskAccessMode(task.status)) return;
+        const accessMode = patch.accessMode;
+        const taskId = task.id;
+        beginTaskAction(taskId, "update-access");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskAccessMode({ taskId, accessMode });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+          persistProjectComposerPrefs(updated.repoId, { accessMode });
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "update-access");
+        }
+        return;
+      }
+      case "owner": {
+        if (!canChangeTaskOwner(task.status)) return;
+        const owner = patch.owner;
+        const taskId = task.id;
+        beginTaskAction(taskId, "update-owner");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskOwner({ taskId, owner });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "update-owner");
+        }
+        return;
+      }
+      case "runtime": {
+        const owner = taskRosterOwner(task);
+        if (owner?.type === "squad") return;
+        if (!canChangeTaskRuntime(task.status)) return;
+        const target = patch.runtimeTarget;
+        const taskId = task.id;
+        beginTaskAction(taskId, "update-runtime-target");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskRuntimeTarget({ taskId, runtimeTarget: target });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+          persistProjectComposerPrefs(updated.repoId, { runtimeOverride: true, runtimeTarget: target });
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "update-runtime-target");
+        }
+        return;
+      }
+      case "runtime-inherit": {
+        const taskId = task.id;
+        beginTaskAction(taskId, "inherit-runtime");
+        setNotice(null);
+        try {
+          const updated = await api.updateTaskRuntimeSelection({
+            taskId,
+            runtimeSelection: { mode: "inherit", target: null },
+          });
+          setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+          persistProjectComposerPrefs(updated.repoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+        } catch (error) {
+          setNotice(errorMessage(error));
+        } finally {
+          endTaskAction(taskId, "inherit-runtime");
+        }
+        return;
+      }
     }
-  }, [activeRepoId, beginTaskAction, composerTask, draftOwner, endTaskAction, floorOpen]);
+  }, [beginTaskAction, endTaskAction, selectedRuntimeTarget, setTasks]);
 
-  const changeTaskOwner = useCallback(async (owner: RosterOwner) => {
-    const api = window.ctxDesktop;
-    if (!api || !composerTask || !canChangeTaskOwner(composerTask.status)) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "update-owner");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskOwner({ taskId, owner });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "update-owner");
-    }
-  }, [beginTaskAction, composerTask, endTaskAction]);
-
-  const useInheritedRuntime = useCallback(async () => {
+  const applyComposerPatch = useCallback((patch: ComposerPatch) => {
     if (!composerTask) {
-      setNewTaskRuntimeOverride(false);
-      if (!floorOpen) persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+      applyComposerDraftPatch(patch);
       return;
     }
-    const api = window.ctxDesktop;
-    if (!api) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "inherit-runtime");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskRuntimeSelection({
-        taskId,
-        runtimeSelection: { mode: "inherit", target: null },
-      });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-      persistProjectComposerPrefs(updated.repoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "inherit-runtime");
-    }
-  }, [activeRepoId, beginTaskAction, composerTask, endTaskAction, floorOpen, selectedRuntimeTarget]);
-
-  const changeAccessMode = useCallback(async (accessMode: TaskAccessMode) => {
-    if (!composerTask) {
-      setSelectedAccessMode(accessMode);
-      persistProjectComposerPrefs(activeRepoId, { accessMode });
-      return;
-    }
-    const api = window.ctxDesktop;
-    if (!api) return;
-    const taskId = composerTask.id;
-    beginTaskAction(taskId, "update-access");
-    setNotice(null);
-    try {
-      const updated = await api.updateTaskAccessMode({ taskId, accessMode });
-      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
-      persistProjectComposerPrefs(updated.repoId, { accessMode });
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "update-access");
-    }
-  }, [activeRepoId, beginTaskAction, composerTask, endTaskAction]);
+    void applyComposerTaskPatch(composerTask, patch);
+  }, [applyComposerDraftPatch, applyComposerTaskPatch, composerTask]);
 
   const renameTask = useCallback(async (title: string) => {
     const api = window.ctxDesktop;
@@ -1976,6 +2118,16 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
+  const abortToolCall = useCallback(async (input: AbortToolCallInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      await api.abortToolCall(input);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, []);
+
   const respondPermission = useCallback(async (
     event: Extract<TaskRunEvent, { kind: "permission" }>,
     reply: "once" | "reject",
@@ -2019,6 +2171,19 @@ export function App(): ReactElement {
       endTaskAction(taskId, claimId);
     }
   }, [beginTaskAction, endTaskAction, memberLive, refreshWorkspace, selectedTask]);
+
+  const requestClaimUpdate = useCallback(async (impact: DeliveryImpactCard) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask || !canResolveDelivery || selectedTaskBusy) return;
+    const feedback = impactedClaimFeedback(impact);
+    const taskTitle = selectedTask.title;
+    await sendDeliveryFeedback(selectedTask.id, feedback, {
+      taskTitle,
+      noticeText: taskTitle
+        ? `Claim update request sent to ${taskTitle}.`
+        : "Claim update request sent to the main Agent.",
+    });
+  }, [canResolveDelivery, selectedTask, selectedTaskBusy, sendDeliveryFeedback]);
 
   const finishTask = useCallback(async (options?: { skipCheck?: boolean }) => {
     const api = window.ctxDesktop;
@@ -2068,22 +2233,38 @@ export function App(): ReactElement {
     }
   }, [selectedTask]);
 
-  const openAcceptanceFailureTask = useCallback(() => {
-    const failed = acceptanceFailure;
-    if (!failed) return;
-    const task = tasks.find((candidate) => candidate.id === failed.taskId);
-    setAcceptanceFailure(null);
+  const openTaskFromNotice = useCallback((taskId: string, options?: { openAgentPanel?: boolean }) => {
+    const task = tasks.find((candidate) => candidate.id === taskId);
     if (!task) {
       setNotice("That task is no longer available.");
       return;
     }
+    // Reminders and question toasts should land on the conversation. Only the
+    // acceptance-failure toast opens Agent controls, where the check UI lives.
     if (selectedTaskId === task.id) {
-      setAgentPanelOpen(true);
+      if (options?.openAgentPanel) setAgentPanelOpen(true);
       return;
     }
-    openAgentPanelAfterSelectRef.current = task.id;
+    if (options?.openAgentPanel) openAgentPanelAfterSelectRef.current = task.id;
     selectTask(task);
-  }, [acceptanceFailure, selectedTaskId, selectTask, tasks]);
+  }, [selectedTaskId, selectTask, tasks]);
+
+  const openAcceptanceFailureTask = useCallback(() => {
+    const failed = acceptanceFailure;
+    if (!failed) return;
+    setAcceptanceFailure(null);
+    openTaskFromNotice(failed.taskId, { openAgentPanel: true });
+  }, [acceptanceFailure, openTaskFromNotice]);
+
+  const openProjectContext = useCallback((repoId: string) => {
+    if (activeRepoId === repoId) {
+      setFloorOpen(false);
+      setContextPanelOpen(true);
+      return;
+    }
+    openContextAfterSelectRef.current = repoId;
+    selectProject(repoId);
+  }, [activeRepoId, selectProject]);
 
   const sendAcceptanceFailureFeedback = useCallback(() => {
     const failed = acceptanceFailure;
@@ -2124,9 +2305,33 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
+  const deleteTask = useCallback(async (taskId?: string) => {
+    const api = window.ctxDesktop;
+    const id = taskId ?? selectedTask?.id;
+    if (!api || !id) return;
+    beginTaskAction(id, "delete-task");
+    setNotice(null);
+    try {
+      await api.deleteTask(id);
+      if (selectedTaskId === id) {
+        setSelectedTaskId(null);
+      }
+      const draftKey = composerDraftKey(activeRepoId, id);
+      if (draftKey) {
+        composerDraftsRef.current.delete(draftKey);
+      }
+      await refreshWorkspace();
+      setFloorNowMs(Date.now());
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      endTaskAction(id, "delete-task");
+    }
+  }, [activeRepoId, beginTaskAction, endTaskAction, refreshWorkspace, selectedTask, selectedTaskId]);
+
   useEffect(() => {
-    void Promise.all([inspectRuntime(), refreshWorkspace()]);
-  }, [inspectRuntime, refreshWorkspace]);
+    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo(), loadAppSettings()]);
+  }, [inspectRuntime, loadAppInfo, loadAppSettings, refreshWorkspace]);
 
   useEffect(() => () => {
     disposeComposerDrafts(composerDraftsRef.current, releasePreviewUrl);
@@ -2192,12 +2397,19 @@ export function App(): ReactElement {
   }, [activeRepoId, refreshProjectById]);
 
   useEffect(() => {
-    if (!activeRepoId || (selectedTaskId && !floorOpen)) return;
+    if (!activeRepoId || selectedTaskId) return;
     const prefs = loadProjectComposerPrefs(activeRepoId);
     setSelectedAccessMode(prefs.accessMode);
     setNewTaskRuntimeOverride(prefs.runtimeOverride);
     setSelectedRuntimeTarget(prefs.runtimeTarget);
-  }, [activeRepoId, floorOpen, selectedTaskId]);
+  }, [activeRepoId, selectedTaskId]);
+
+  useEffect(() => {
+    if (!activeRepoId) return;
+    const prefs = loadProjectDeskPrefs(activeRepoId);
+    setDeskRuntimeOverride(prefs.runtimeOverride);
+    setDeskRuntimeTarget(prefs.runtimeTarget);
+  }, [activeRepoId]);
 
   useEffect(() => {
     if (!activeRepoId) {
@@ -2227,7 +2439,9 @@ export function App(): ReactElement {
     openAgentPanelAfterSelectRef.current = null;
     setAgentPanelOpen(openAgentPanel);
     setFocusedAgentRunId(null);
-    setContextPanelOpen(false);
+    const openContextPanel = Boolean(activeRepoId && openContextAfterSelectRef.current === activeRepoId);
+    openContextAfterSelectRef.current = null;
+    setContextPanelOpen(openContextPanel);
     setWorktreePanelOpen(false);
     if (!activeRepoId) {
       setTerminalOpen(false);
@@ -2375,8 +2589,17 @@ export function App(): ReactElement {
       }
       if (isLeaderEvent && event.kind === "task-renamed") {
         setTasks((current) => current.map((task) => task.id === event.taskId
-          ? { ...task, title: event.title, updatedAt: new Date().toISOString() }
+          ? {
+              ...task,
+              title: event.title,
+              ...(event.label !== undefined ? { label: event.label } : {}),
+              updatedAt: new Date().toISOString(),
+            }
           : task));
+      }
+      if (isLeaderEvent && event.kind === "task-deleted") {
+        setTasks((current) => current.filter((task) => task.id !== event.taskId));
+        setSelectedTaskId((current) => current === event.taskId ? null : current);
       }
       if (isLeaderEvent && event.kind === "permission") {
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
@@ -2389,11 +2612,21 @@ export function App(): ReactElement {
           : task));
       }
       if (isLeaderEvent && event.kind === "question") {
+        const preview = taskQuestionText(event.request) || "Waiting for an answer";
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
-          ? { ...task, status: "needs_input", issue: null, updatedAt: new Date().toISOString() }
+          ? { ...task, status: "needs_input", issue: preview, updatedAt: new Date().toISOString() }
           : task));
+        if (selectedTaskIdRef.current !== event.taskId && !isDeskTaskId(event.taskId)) {
+          const task = tasksRef.current.find((candidate) => candidate.id === event.taskId);
+          setQuestionNotice({
+            taskId: event.taskId,
+            taskTitle: task?.title ?? "Task",
+            preview,
+          });
+        }
       }
       if (isLeaderEvent && event.kind === "question-replied") {
+        setQuestionNotice((current) => current?.taskId === event.taskId ? null : current);
         setTasks((current) => current.map((task) => task.id === event.taskId && task.status !== "accepted" && task.status !== "abandoned"
           ? { ...task, status: "running", issue: null, updatedAt: new Date().toISOString() }
           : task));
@@ -2407,7 +2640,7 @@ export function App(): ReactElement {
           updatedAt: event.review.updatedAt,
         } : task));
       }
-      if (isLeaderEvent && !isDeskTaskId(event.taskId) && ["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
+      if (isLeaderEvent && !isDeskTaskId(event.taskId) && ["status", "task-renamed", "task-deleted", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
       }
     });
@@ -2599,17 +2832,6 @@ export function App(): ReactElement {
   }, [floorDeskTimelineLength, floorDeskTimelineTail]);
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (paletteOpen && !dialog.open) {
-      dialog.showModal();
-      requestAnimationFrame(() => commandInputRef.current?.focus());
-    } else if (!paletteOpen && dialog.open) {
-      dialog.close();
-    }
-  }, [paletteOpen]);
-
-  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         (event.metaKey || event.ctrlKey)
@@ -2624,55 +2846,18 @@ export function App(): ReactElement {
       if (event.target instanceof Element && event.target.closest(".xterm")) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setPaletteOpen((current) => !current);
+        setTaskSearchOpen((current) => !current);
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
         startInboxTask();
       }
-      if (event.key === "Escape") setPaletteOpen(false);
+      if (event.key === "Escape") setTaskSearchOpen(false);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [activeRepoId, startInboxTask]);
 
-  const commands = useMemo<CommandItem[]>(() => [
-    {
-      id: "new-task",
-      label: "New task",
-      detail: inboxProject ? "Start in Inbox" : "Inbox is not ready",
-      disabled: !inboxProject,
-      action: () => { startInboxTask(); setPaletteOpen(false); },
-    },
-    {
-      id: "context",
-      label: "Open project context",
-      detail: activeProject ? `Claims and evidence in ${activeProject.name}` : "Select a project first",
-      disabled: !activeProject,
-      action: () => { setPaletteOpen(false); if (activeProject) openContext(); },
-    },
-    {
-      id: "open-project",
-      label: "Open project",
-      detail: "Choose a local Git repository",
-      action: () => { setPaletteOpen(false); void chooseProject(); },
-    },
-    {
-      id: "learn-project",
-      label: "Start project kickoff",
-      detail: "Let ctx ask one adaptive question at a time",
-      disabled: !activeProject || isInboxProject(activeProject) || !canStartProjectKickoff(activeProject) || hasActiveRun,
-      action: () => { setPaletteOpen(false); if (activeProject) void beginMemoryLearning(activeProject); },
-    },
-    {
-      id: "runtime",
-      label: "Check runtimes",
-      detail: runtime.message,
-      action: () => { setPaletteOpen(false); void inspectRuntime(); },
-    },
-  ], [activeProject, beginMemoryLearning, chooseProject, hasActiveRun, inboxProject, inspectRuntime, openContext, runtime.message, startInboxTask]);
-
-  const filteredCommands = commands.filter((command) => `${command.label} ${command.detail}`.toLowerCase().includes(commandQuery.toLowerCase()));
   const composerMode = getComposerMode(activeProject, composerTask, memoryStage, floorOpen);
   const currentQuestion = currentMemoryQuestion(memoryInterview);
 
@@ -2699,6 +2884,18 @@ export function App(): ReactElement {
     || (!floorOpen && sideChatActive)
     || Boolean(activeProject && !floorOpen && !composerTask && !(pendingPrimaryTask ? primaryCheckoutReady : activeProject.canCreateTask));
 
+  // Single source of truth for which composer pickers (and the runtime Model
+  // select) are locked. Replaces the previously scattered access/agent/runtime
+  // disabled booleans computed inline at each call site.
+  const composerAvailability = resolveComposerAvailability({
+    taskStatus: composerTask?.status ?? null,
+    selectedTaskBusy: floorOpen ? false : selectedTaskBusy,
+    deskLive: floorOpen && deskWorking,
+    modelState: modelCatalogState,
+    memoryLocked: memoryStage !== "idle",
+    composerLocked: composerDisabled,
+  });
+
   return (
     <div className={`desktop-shell${sidebarCollapsed ? " sidebar-hidden" : ""}`}>
       <button
@@ -2716,31 +2913,34 @@ export function App(): ReactElement {
         activeRepoId={activeRepoId}
         selectedTaskId={selectedTaskId}
         runtime={runtime}
+        appVersion={appVersion}
+        appCommit={appCommit}
+        appSettings={appSettings}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         squads={squads}
         defaultOwner={agentPreferences?.defaultOwner ?? null}
         collapsed={sidebarCollapsed}
-        onNewTask={startInboxTask}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onRevealProject={(repoId) => void revealProject(repoId)}
         onRemoveProject={(repoId) => void removeProject(repoId)}
         onUpdateAcceptCheck={(repoId, acceptCheck, acceptCheckTimeoutMs) => void updateAcceptCheck(repoId, acceptCheck, acceptCheckTimeoutMs)}
+        onUpdateAppSettings={(settings) => void updateAppSettings(settings)}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
-        onOpenCommands={() => setPaletteOpen(true)}
+        onOpenTaskSearch={() => setTaskSearchOpen(true)}
         onOpenContext={openContext}
         onInspectRuntime={() => void inspectRuntime()}
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
         onSetDefaultOwner={(owner) => void setDefaultOwner(owner)}
         onManageAgents={() => setAgentManagerOpen(true)}
+        onOpenTaskFromNotice={openTaskFromNotice}
+        onOpenProjectContext={openProjectContext}
         usage={usageSnapshot}
         usageLoading={usageLoading}
-        experimentalUsageEnabled={experimentalUsageEnabled}
         onOpenUsage={() => void inspectUsage()}
         onRefreshUsage={() => void inspectUsage()}
-        onToggleExperimentalUsage={toggleExperimentalUsage}
         onConnectUsage={(providerId, secret) => void connectUsage(providerId, secret)}
       />
 
@@ -2760,7 +2960,9 @@ export function App(): ReactElement {
               title={selectedTask.title}
               icon={activeProject && isInboxProject(activeProject) ? <Inbox size={16} /> : <Folder size={16} />}
               locked={selectedTask.status === "accepted" || selectedTask.status === "abandoned"}
+              canDelete={selectedTask.status === "ready_to_run" && selectedTask.agentSnapshot === null}
               onCommit={renameTask}
+              onDelete={() => void deleteTask()}
             />
           ) : (
             <div className="main-titlebar-task is-placeholder">
@@ -2820,8 +3022,10 @@ export function App(): ReactElement {
                 }}
                 onRetry={(runId) => void retryRun(runId)}
                 onStop={(runId) => void stopRun(runId)}
+                onDelete={() => void deleteTask()}
                 onAbandon={() => void abandonTask()}
                 onVerifyImpact={(claimId) => void verifyImpact(claimId)}
+                onRequestClaimUpdate={(impact) => void requestClaimUpdate(impact)}
                 onFinish={() => void finishTask()}
                 onSkipCheck={() => void finishTask({ skipCheck: true })}
                 onRerunReview={() => void rerunDeliveryReview()}
@@ -2926,6 +3130,9 @@ export function App(): ReactElement {
                 selectedTaskId={selectedTaskId}
                 nowMs={floorNowMs}
                 onSelectTask={selectTask}
+                onFloorClick={() => {
+                  if (deskPanelOpen) setDeskPanelOpen(false);
+                }}
               />
           </div>
         ) : (
@@ -2969,8 +3176,10 @@ export function App(): ReactElement {
               onQuestion={respondQuestion}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
+              onDeleteTask={canDeleteTask(selectedTask) ? () => void deleteTask() : undefined}
               sideChatForwards={sideChatForwards}
               onOpenSideChatRun={openSideChat}
+              onAbortToolCall={abortToolCall}
             />
           ) : memoryStage !== "idle" ? (
             <TaskThread
@@ -3032,6 +3241,33 @@ export function App(): ReactElement {
             onSend={sendAcceptanceFailureFeedback}
             onDismiss={() => setAcceptanceFailure(null)}
           />
+        ) : questionNotice ? (
+          <div className="toast toast-acceptance toast-question" role="alert">
+            <div className="toast-acceptance-head">
+              <span className="toast-acceptance-icon" aria-hidden="true">
+                <MessageCircleQuestion size={15} />
+              </span>
+              <div className="toast-acceptance-copy">
+                <strong>Agent question</strong>
+                <span title={questionNotice.taskTitle}>{questionNotice.taskTitle}</span>
+                <small>{questionNotice.preview}</small>
+              </div>
+              <button className="icon-button compact" type="button" onClick={() => setQuestionNotice(null)} aria-label="Dismiss">
+                <X size={15} />
+              </button>
+            </div>
+            <div className="toast-acceptance-actions">
+              <button
+                className="button-primary"
+                type="button"
+                onClick={() => {
+                  const target = questionNotice;
+                  setQuestionNotice(null);
+                  openTaskFromNotice(target.taskId);
+                }}
+              >Open task</button>
+            </div>
+          </div>
         ) : notice ? (
           <div className="toast" role="status">
             <span>{notice}</span>
@@ -3091,6 +3327,7 @@ export function App(): ReactElement {
               onQuestion={respondQuestion}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
+              onAbortToolCall={abortToolCall}
               exchange={deskExchange}
               working={deskWorking}
               value={composerValue}
@@ -3117,11 +3354,13 @@ export function App(): ReactElement {
               onStop={() => void stopDesk()}
               runtimeInventory={runtime.inspection}
               runtimeTarget={effectiveRuntimeTarget}
-              runtimeInherited={!newTaskRuntimeOverride}
+              runtimeInherited={!deskRuntimeOverride}
+              runtimeHandoffNotice={deskRuntimeHandoffNotice}
               modelCatalog={modelCatalog}
-              runtimeDisabled={modelCatalogState !== "ready" || deskLive}
-              onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
-              onUseInheritedRuntime={() => void useInheritedRuntime()}
+              runtimeDisabled={composerAvailability.runtimeLocked}
+              runtimeModelState={modelCatalogState}
+              onRuntimeTargetChange={(target) => void applyComposerPatch({ kind: "runtime", runtimeTarget: target })}
+              onUseInheritedRuntime={() => void applyComposerPatch({ kind: "runtime-inherit" })}
               onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
             />
           ) : (
@@ -3169,38 +3408,17 @@ export function App(): ReactElement {
             busy={selectedTaskBusy}
             canStop={canStopTask}
             accessMode={composerTask?.accessMode ?? selectedAccessMode}
-            accessDisabled={selectedTaskBusy
-              || memoryStage !== "idle"
-              || Boolean(composerTask && !canChangeTaskAccessMode(composerTask.status))}
+            availability={composerAvailability}
             agents={agents}
             agentId={(composerTask ? currentAgent : selectedDraftAgent)?.id ?? null}
-            agentDisabled={Boolean(composerTask && !canChangeTaskOwner(composerTask.status)) || selectedTaskBusy || memoryStage !== "idle"}
             squads={squads}
             owner={composerOwner}
-            onOwnerChange={(owner) => {
-              if (composerTask) {
-                void changeTaskOwner(owner);
-                return;
-              }
-              setSelectedOwner(owner);
-              if (owner.type === "agent") setSelectedAgentId(owner.id);
-              else {
-                const squad = squads.find((item) => item.id === owner.id);
-                if (squad) setSelectedAgentId(squad.leaderAgentId);
-                if (!composerTask && newTaskRuntimeOverride) {
-                  setNewTaskRuntimeOverride(false);
-                  persistProjectComposerPrefs(activeRepoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
-                }
-              }
-            }}
+            onOwnerChange={(owner) => void applyComposerPatch({ kind: "owner", owner })}
             runtimeInventory={runtime.inspection}
             runtimeTarget={effectiveRuntimeTarget}
             runtimeInherited={composerTask ? composerTask.runtimeSelection.mode === "inherit" : !newTaskRuntimeOverride}
             modelCatalog={modelCatalog}
-            runtimeDisabled={modelCatalogState !== "ready"
-              || deskLive
-              || selectedTaskBusy
-              || Boolean(composerTask && ["running", "needs_permission", "needs_input", "checking", "accepted", "abandoned"].includes(composerTask.status))}
+            runtimeModelState={modelCatalogState}
             runtimeSwitchHint={runtimeHandoffNotice
               ?? (composerTask?.conversation
                 ? "After you switch, the next session will include a context brief from the previous conversation."
@@ -3223,17 +3441,17 @@ export function App(): ReactElement {
             onRemoveFileAttachment={removeComposerFileAttachment}
             onSubmit={submitComposer}
             onStop={() => void stopTask()}
-            {...(composerMode === "new-task" ? { startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow, startNowDisabled: composerDisabled } : {})}
+            {...(composerMode === "new-task" ? { startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow } : {})}
             {...(composerMode === "new-task" ? {
               todoStartMode: newTaskTodoStartMode,
               onTodoStartModeChange: setNewTaskTodoStartMode,
               scheduledAt: newTaskScheduledAt,
               onScheduledAtChange: setNewTaskScheduledAt,
             } : {})}
-            onAccessModeChange={(mode) => void changeAccessMode(mode)}
+            onAccessModeChange={(mode) => void applyComposerPatch({ kind: "access", accessMode: mode })}
             onAgentChange={setSelectedAgentId}
-            onRuntimeTargetChange={(target) => void changeRuntimeTarget(target)}
-            onUseInheritedRuntime={() => void useInheritedRuntime()}
+            onRuntimeTargetChange={(target) => void applyComposerPatch({ kind: "runtime", runtimeTarget: target })}
+            onUseInheritedRuntime={() => void applyComposerPatch({ kind: "runtime-inherit" })}
             onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
             showContext
           />
@@ -3279,6 +3497,7 @@ export function App(): ReactElement {
             onStop={() => void stopRun(sideChatRun.id)}
             onPermission={(event, reply) => void respondPermission(event, reply)}
             onQuestion={(event, answers, reject) => void respondQuestion(event, answers, reject)}
+            onAbortToolCall={abortToolCall}
           />
         ) : null}
         {activeProject && fileTreeOpen ? (
@@ -3312,41 +3531,13 @@ export function App(): ReactElement {
         onSetDefaultOwner={setDefaultOwner}
       />
 
-      <dialog
-        className="command-dialog"
-        ref={dialogRef}
-        onCancel={(event) => { event.preventDefault(); setPaletteOpen(false); }}
-        onClick={(event) => { if (event.target === dialogRef.current) setPaletteOpen(false); }}
-      >
-        <div className="command-panel">
-          <input
-            ref={commandInputRef}
-            type="search"
-            placeholder="Search actions"
-            value={commandQuery}
-            onChange={(event) => { setCommandQuery(event.target.value); setActiveCommand(0); }}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") { event.preventDefault(); setActiveCommand((current) => Math.min(current + 1, filteredCommands.length - 1)); }
-              if (event.key === "ArrowUp") { event.preventDefault(); setActiveCommand((current) => Math.max(current - 1, 0)); }
-              if (event.key === "Enter") { event.preventDefault(); const command = filteredCommands[activeCommand]; if (command && !command.disabled) command.action(); }
-            }}
-          />
-          <div className="command-list">
-            {filteredCommands.map((command, index) => (
-              <button
-                key={command.id}
-                className={activeCommand === index ? "is-active" : ""}
-                type="button"
-                disabled={command.disabled}
-                onMouseEnter={() => setActiveCommand(index)}
-                onClick={command.action}
-              >
-                <span>{command.label}</span><small>{command.detail}</small>
-              </button>
-            ))}
-          </div>
-        </div>
-      </dialog>
+      <TaskSearchDialog
+        open={taskSearchOpen}
+        projects={projects}
+        tasks={tasks}
+        onSelectTask={selectTask}
+        onClose={() => setTaskSearchOpen(false)}
+      />
     </div>
   );
 }
@@ -3490,9 +3681,11 @@ const TaskThread = memo(function TaskThread(props: {
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
+  onDeleteTask?: (() => void) | undefined;
   /** Recorded side-chat summaries the user forwarded; drives the source marker on matching user messages. */
   sideChatForwards: ReadonlyArray<{ runId: string; agentName: string; summary: string }>;
   onOpenSideChatRun(runId: string): void;
+  onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
 }): ReactElement {
   const currentQuestion = currentMemoryQuestion(props.memoryInterview);
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
@@ -3667,14 +3860,13 @@ const TaskThread = memo(function TaskThread(props: {
             : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
         </ThreadMessage>
       ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 && !showAgentWorkingHint ? (
-        <ThreadMessage role="system">
-          <p>No agent is running on this task yet. Start it when you're ready.</p>
-          <div className="message-actions">
-            <button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>
-              {props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}
-            </button>
-          </div>
-        </ThreadMessage>
+        <TaskStartNotice
+          runtimeName={runtimeName}
+          busy={props.busyAction === "run-task"}
+          disabled={props.busyAction !== null}
+          onStartTask={props.onStartTask}
+          onDeleteTask={props.onDeleteTask}
+        />
       ) : null}
 
       {renderTimeline(props)}
@@ -3691,7 +3883,7 @@ const TaskThread = memo(function TaskThread(props: {
       ) : null}
 
       {showAgentWorkingHint ? (
-        <ThreadMessage role="assistant" agent={props.agent ?? null}><p className="thinking-line">{props.agentName} is working</p></ThreadMessage>
+        <ThreadMessage role="assistant" model={props.agentRuns.at(-1)?.runtimeTarget.model?.modelId ?? null} agent={props.agent ?? null}><p className="thinking-line">{props.agentName} is working</p></ThreadMessage>
       ) : null}
     </section>
   );
@@ -3720,6 +3912,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           onPermission={props.onPermission}
           onQuestion={props.onQuestion}
           onStop={() => props.onStopMember?.(run.id)}
+          {...(props.onAbortToolCall ? { onAbortToolCall: props.onAbortToolCall } : {})}
         />,
       );
       nextMember += 1;
@@ -3760,6 +3953,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         copyText={copyText}
         timing={timings.get(textTimingKey) ?? null}
         runId={runId}
+        model={speakingModel(props.agentRuns, runId)}
         agent={speakingAgent(props.agentRuns, props.agents, runId) ?? props.agent ?? null}
         onQuote={props.onQuoteMessage}
         onOpenDetails={() => props.onOpenAgentDetails(runId)}
@@ -3834,12 +4028,16 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       flushTools();
       if (isReconnectStatus(event.message)) {
         if (item.id !== lastReconnectNoticeId) continue;
+        const reconnectRun = event.runId
+          ? props.agentRuns.find((run) => run.id === event.runId) ?? null
+          : null;
         rendered.push(
           <ReconnectNotice
             key={item.id}
             message={event.message}
             occurredAt={item.createdAt}
             runId={event.runId ?? null}
+            runtimeTarget={reconnectRun?.runtimeTarget ?? null}
           />,
         );
         continue;
@@ -3881,6 +4079,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           title={event.title}
           detail={event.detail ?? null}
           status={event.status}
+          onAbort={props.onAbortToolCall ? () => {
+            props.onAbortToolCall?.({
+              taskId: props.task.id,
+              runId: event.runId ?? undefined,
+              callId: event.callId ?? undefined,
+              sessionId: event.sessionId ?? undefined,
+            });
+          } : undefined}
         />,
       );
       continue;
@@ -3914,6 +4120,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
             key={item.id}
             message={event.message}
             member={squadAssignmentMember(props.assignments, props.agents, event.message)}
+            model={squadAssignmentModel(props.assignments, props.agents, props.memberRuns, event.message)}
           />,
         );
         continue;
@@ -3932,14 +4139,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     }
     if (event.kind === "image") {
       rendered.push(
-        <ThreadMessage role="assistant" runId={event.runId ?? null} agent={speakingAgent(props.agentRuns, props.agents, event.runId ?? null) ?? props.agent ?? null} key={item.id}>
+        <ThreadMessage role="assistant" runId={event.runId ?? null} model={speakingModel(props.agentRuns, event.runId ?? null)} agent={speakingAgent(props.agentRuns, props.agents, event.runId ?? null) ?? props.agent ?? null} key={item.id}>
           <AgentSharedImage attachment={event.attachment} caption={event.caption} />
         </ThreadMessage>,
       );
     }
     if (event.kind === "text-preview") {
       rendered.push(
-        <ThreadMessage role="assistant" runId={event.runId ?? null} agent={speakingAgent(props.agentRuns, props.agents, event.runId ?? null) ?? props.agent ?? null} key={item.id}>
+        <ThreadMessage role="assistant" runId={event.runId ?? null} model={speakingModel(props.agentRuns, event.runId ?? null)} agent={speakingAgent(props.agentRuns, props.agents, event.runId ?? null) ?? props.agent ?? null} key={item.id}>
           <AgentSharedText name={event.name} content={event.content} caption={event.caption} truncated={event.truncated} />
         </ThreadMessage>,
       );
@@ -3994,6 +4201,12 @@ function speakingAgent(
   return agents.find((agent) => agent.id === run.agent.agentId) ?? null;
 }
 
+/** Resolves the model recorded on the run that produced a timeline message. */
+function speakingModel(runs: readonly AgentRun[], runId: string | null): string | null {
+  if (!runId) return null;
+  return runs.find((run) => run.id === runId)?.runtimeTarget.model?.modelId ?? null;
+}
+
 /**
  * Resolves the member Agent behind a squad assignment result so its own mark
  * (photo or glyph) can be shown. The followup message only carries the member
@@ -4013,6 +4226,19 @@ function squadAssignmentMember(
   return assignment
     ? agents.find((agent) => agent.id === assignment.toAgentId) ?? null
     : agents.find((agent) => agent.name === memberName) ?? null;
+}
+
+/** Resolves the member run model for the returned assignment card avatar. */
+function squadAssignmentModel(
+  assignments: readonly SquadAssignment[] | undefined,
+  agents: readonly AgentDefinition[],
+  memberRuns: readonly AgentRun[] | undefined,
+  message: string,
+): string | null {
+  const member = squadAssignmentMember(assignments, agents, message);
+  if (!member) return null;
+  const memberRunId = assignments?.find((assignment) => assignment.toAgentId === member.id)?.memberRunId;
+  return memberRunId ? speakingModel(memberRuns ?? [], memberRunId) : null;
 }
 
 function canComposePrimaryTask(project: SavedProject, tasks: TaskRecord[]): boolean {
@@ -4090,16 +4316,9 @@ function taskRuntimeTarget(task: TaskRecord | null): RuntimeTarget | null {
 function runtimeDisplayName(runtimeId: string | undefined): string {
   if (runtimeId === "codex") return "Codex";
   if (runtimeId === "pi") return "Pi";
+  if (runtimeId === "omp") return "Oh My Pi";
   if (runtimeId === "dsh") return "DeepSeek Harness";
   return "OpenCode";
-}
-
-function isVisibleRuntimeSwitchStatus(message: string): boolean {
-  return /switching runtimes|runtime changed|handoff brief|Switched from /i.test(message);
-}
-
-function isCompletedRuntimeSwitchStatus(message: string): boolean {
-  return /Switched from |runtime changed/i.test(message);
 }
 
 function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
@@ -4108,71 +4327,32 @@ function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
   return brief;
 }
 
-function defaultProjectComposerPrefs(): ProjectComposerPrefs {
-  return { accessMode: "ask", runtimeOverride: false, runtimeTarget: DEFAULT_RUNTIME_TARGET };
-}
-
-function projectComposerPrefsKey(repoId: string): string {
-  return `${PROJECT_COMPOSER_PREFS_KEY_PREFIX}${repoId}`;
-}
-
-function parseRuntimeTarget(value: unknown): RuntimeTarget {
-  if (!value || typeof value !== "object") return DEFAULT_RUNTIME_TARGET;
-  const parsed = value as Partial<RuntimeTarget>;
-  if (parsed.runtimeId !== "opencode" && parsed.runtimeId !== "codex" && parsed.runtimeId !== "pi" && parsed.runtimeId !== "dsh") return DEFAULT_RUNTIME_TARGET;
-  return {
-    runtimeId: parsed.runtimeId,
-    profileId: typeof parsed.profileId === "string" && parsed.profileId ? parsed.profileId : null,
-    model: parsed.model && typeof parsed.model === "object" && typeof parsed.model.modelId === "string"
-      ? { providerId: typeof parsed.model.providerId === "string" ? parsed.model.providerId : null, modelId: parsed.model.modelId }
-      : null,
-    reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : null,
-  };
+function composerPrefsStorage(): ComposerPrefsStorage {
+  return window.localStorage;
 }
 
 function loadProjectComposerPrefs(repoId: string | null | undefined): ProjectComposerPrefs {
-  if (!repoId) return defaultProjectComposerPrefs();
-  try {
-    const raw = window.localStorage.getItem(projectComposerPrefsKey(repoId));
-    if (!raw) return defaultProjectComposerPrefs();
-    const parsed = JSON.parse(raw) as Partial<ProjectComposerPrefs>;
-    const accessMode = parsed.accessMode === "ask" || parsed.accessMode === "auto" || parsed.accessMode === "full"
-      ? parsed.accessMode
-      : "ask";
-    return {
-      accessMode,
-      runtimeOverride: parsed.runtimeOverride === true,
-      runtimeTarget: parseRuntimeTarget(parsed.runtimeTarget),
-    };
-  } catch {
-    return defaultProjectComposerPrefs();
-  }
+  return readProjectComposerPrefs(composerPrefsStorage(), repoId);
 }
 
 function lastProjectComposerPrefs(): ProjectComposerPrefs {
-  try {
-    return loadProjectComposerPrefs(window.localStorage.getItem(LAST_PROJECT_KEY));
-  } catch {
-    return defaultProjectComposerPrefs();
-  }
-}
-
-function loadExperimentalUsagePreference(): boolean {
-  try {
-    return window.localStorage.getItem(EXPERIMENTAL_USAGE_KEY) === "true";
-  } catch {
-    return false;
-  }
+  return readProjectComposerPrefs(composerPrefsStorage(), window.localStorage.getItem(LAST_PROJECT_KEY));
 }
 
 function persistProjectComposerPrefs(repoId: string | null | undefined, patch: Partial<ProjectComposerPrefs>): void {
-  if (!repoId) return;
-  const current = loadProjectComposerPrefs(repoId);
-  window.localStorage.setItem(projectComposerPrefsKey(repoId), JSON.stringify({
-    accessMode: patch.accessMode ?? current.accessMode,
-    runtimeOverride: patch.runtimeOverride ?? current.runtimeOverride,
-    runtimeTarget: patch.runtimeTarget ?? current.runtimeTarget,
-  } satisfies ProjectComposerPrefs));
+  writeProjectComposerPrefs(composerPrefsStorage(), repoId, patch);
+}
+
+function loadProjectDeskPrefs(repoId: string | null | undefined): ProjectDeskPrefs {
+  return readProjectDeskPrefs(composerPrefsStorage(), repoId);
+}
+
+function lastProjectDeskPrefs(): ProjectDeskPrefs {
+  return readProjectDeskPrefs(composerPrefsStorage(), window.localStorage.getItem(LAST_PROJECT_KEY));
+}
+
+function persistProjectDeskPrefs(repoId: string | null | undefined, patch: Partial<ProjectDeskPrefs>): void {
+  writeProjectDeskPrefs(composerPrefsStorage(), repoId, patch);
 }
 
 function clipboardImageName(file: File, index: number): string {
@@ -4183,11 +4363,19 @@ function clipboardImageName(file: File, index: number): string {
   return `Screenshot ${timestamp}${index > 0 ? ` ${index + 1}` : ""}.${extension}`;
 }
 
-function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boolean; onCommit: (title: string) => void }): ReactElement {
+function TaskTitleMenu(props: {
+  title: string;
+  icon: ReactElement;
+  locked: boolean;
+  canDelete?: boolean | undefined;
+  onCommit: (title: string) => void;
+  onDelete?: (() => void) | undefined;
+}): ReactElement {
   const menuRef = useRef<HTMLDetailsElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(props.title);
   const [renaming, setRenaming] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   useDismissibleDetails(menuRef);
 
   useEffect(() => {
@@ -4197,6 +4385,7 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
   const closeMenu = () => {
     menuRef.current?.removeAttribute("open");
     setRenaming(false);
+    setConfirmingDelete(false);
     setDraft(props.title);
   };
 
@@ -4204,6 +4393,7 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
     if (props.locked) return;
     setDraft(props.title);
     setRenaming(true);
+    setConfirmingDelete(false);
     requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -4236,6 +4426,7 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
         onToggle={(event) => {
           if (event.currentTarget.open) setDraft(props.title);
           setRenaming(false);
+          setConfirmingDelete(false);
         }}
       >
         <summary className="icon-button compact" aria-label={`Task actions for ${props.title}`} title="Task actions">
@@ -4267,6 +4458,23 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
                 <button className="button-primary" type="submit" disabled={props.locked || !draft.trim() || draft.trim() === props.title}>Save</button>
               </div>
             </form>
+          ) : confirmingDelete ? (
+            <div className="task-title-menu-confirm">
+              <p>Delete this unstarted todo task. The worktree will be removed.</p>
+              <div className="task-title-menu-actions">
+                <button className="button-quiet" type="button" onClick={() => setConfirmingDelete(false)}>Cancel</button>
+                <button
+                  className="button-quiet is-danger"
+                  type="button"
+                  onClick={() => {
+                    closeMenu();
+                    props.onDelete?.();
+                  }}
+                >
+                  Confirm delete
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="task-title-menu-list" role="menu" aria-label={`Task actions for ${props.title}`}>
               <button
@@ -4289,6 +4497,20 @@ function TaskTitleMenu(props: { title: string; icon: ReactElement; locked: boole
                 <Copy size={14} aria-hidden="true" />
                 <span>Copy title</span>
               </button>
+              {props.canDelete && props.onDelete ? (
+                <>
+                  <div className="project-menu-separator" role="separator" />
+                  <button
+                    className="task-title-menu-item is-destructive"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setConfirmingDelete(true)}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>Delete task</span>
+                  </button>
+                </>
+              ) : null}
             </div>
           )}
         </div>

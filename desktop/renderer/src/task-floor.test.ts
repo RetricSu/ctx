@@ -10,13 +10,16 @@ import {
   FLOOR_BRICK_MAX_WIDTH_PX,
   FLOOR_BRICK_MIN_WIDTH_PX,
   FLOOR_BRICK_PX_PER_MINUTE,
+  FLOOR_VIEW_KEY,
   floorBrickWidthPx,
   formatFloorDuration,
   formatFloorHeadline,
   mainLaneDurationMs,
   mergeFloorAgentRuns,
+  readFloorView,
   taskStatusChangedAt,
   upsertFloorRun,
+  writeFloorView,
 } from "./task-floor.js";
 
 const NOW = "2026-09-04T12:00:00.000Z";
@@ -95,11 +98,11 @@ test("floor keeps finished tasks and lays every task as one brick", () => {
 
   assert.deepEqual(bricks.map((brick) => [brick.task.id, brick.task.status, brick.tone]), [
     ["done", "accepted", "muted"],
-    ["gone", "abandoned", "border"],
+    ["gone", "abandoned", "danger"],
     ["ship", "delivery_review", "warning"],
     ["ask", "needs_input", "warning"],
     ["live", "running", "success"],
-    ["wait", "ready_to_run", "muted"],
+    ["wait", "ready_to_run", "todo"],
   ]);
   assert.ok(bricks.every((brick) => brick.widthPx === FLOOR_BRICK_MIN_WIDTH_PX));
 });
@@ -163,7 +166,7 @@ test("hour-scale main runs keep lengthening until a far cap", () => {
   assert.ok(floorBrickWidthPx(20 * 60_000) < FLOOR_BRICK_MAX_WIDTH_PX);
 });
 
-test("floor groups into delivery, running, and completed lanes sorted by createdAt newest first", () => {
+test("floor gives todo, running, delivery, completed, and abandoned their own lanes", () => {
   const bricks = buildTaskFloor([
     task("done-short", "accepted", { createdAt: "2026-09-04T10:00:00.000Z" }),
     task("run-long", "running", { createdAt: "2026-09-04T11:30:00.000Z" }),
@@ -179,11 +182,13 @@ test("floor groups into delivery, running, and completed lanes sorted by created
   ], new Set(), NOW_MS);
 
   const sections = buildTaskFloorSections(bricks);
-  assert.deepEqual(sections.map((section) => section.id), ["delivery", "running", "completed"]);
+  assert.deepEqual(sections.map((section) => section.id), ["todo", "running", "delivery", "completed", "abandoned"]);
   assert.deepEqual(sections.map((section) => section.bricks.map((brick) => brick.task.id)), [
+    ["run-short"],
+    ["run-long"],
     ["delivery"],
-    ["run-long", "run-short"],
-    ["done-long", "done-short"],
+    ["done-short"],
+    ["done-long"],
   ]);
 });
 
@@ -204,10 +209,12 @@ test("floor lanes order newest first and tie-break equal createdAt by id", () =>
   const sections = buildTaskFloorSections(bricks);
   const running = sections.find((section) => section.id === "running");
   const completed = sections.find((section) => section.id === "completed");
+  const abandoned = sections.find((section) => section.id === "abandoned");
   assert.equal(running?.bricks[0]?.durationMs, sameDuration);
   assert.equal(running?.bricks[1]?.durationMs, sameDuration);
   assert.deepEqual(running?.bricks.map((brick) => brick.task.id), ["newer", "older"]);
-  assert.deepEqual(completed?.bricks.map((brick) => brick.task.id), ["twin-a", "twin-b"]);
+  assert.deepEqual(completed?.bricks.map((brick) => brick.task.id), ["twin-b"]);
+  assert.deepEqual(abandoned?.bricks.map((brick) => brick.task.id), ["twin-a"]);
 });
 
 test("newest createdAt wins inside a lane and same createdAt stays stable by id", () => {
@@ -244,7 +251,13 @@ test("floor lane order does not depend on brick input order", () => {
   const rotated = [...makeBricks()];
   rotated.push(rotated.shift()!);
   assert.deepEqual(idsOf(buildTaskFloorSections(rotated)), expected);
-  assert.equal(idsOf(buildTaskFloorSections(makeBricks()))[0]?.[0], "c");
+  assert.deepEqual(idsOf(buildTaskFloorSections(makeBricks())), [
+    [],
+    ["b", "a"],
+    ["c"],
+    ["d"],
+    [],
+  ]);
 });
 
 test("list snapshots upsert by id and do not clobber a newer live run", () => {
@@ -345,10 +358,10 @@ test("headline counts waiting versus running and reports finished work", () => {
     task("d", "ready_to_run"),
     task("e", "accepted"),
   ]);
-  assert.deepEqual(counts, { waiting: 2, running: 1, active: 4, completed: 1 });
-  assert.equal(formatFloorHeadline(counts), "2 waiting · 1 running · 1 completed");
-  assert.equal(formatFloorHeadline({ waiting: 0, running: 0, active: 0, completed: 0 }), "No active tasks");
-  assert.equal(formatFloorHeadline({ waiting: 0, running: 0, active: 0, completed: 6 }), "No active tasks · 6 completed");
+  assert.deepEqual(counts, { todo: 1, waiting: 2, running: 1, active: 4, completed: 1, abandoned: 0 });
+  assert.equal(formatFloorHeadline(counts), "1 todo · 2 waiting · 1 running · 1 completed");
+  assert.equal(formatFloorHeadline({ todo: 0, waiting: 0, running: 0, active: 0, completed: 0, abandoned: 0 }), "No active tasks");
+  assert.equal(formatFloorHeadline({ todo: 0, waiting: 0, running: 0, active: 0, completed: 6, abandoned: 2 }), "No active tasks · 6 completed · 2 abandoned");
 });
 
 test("legacy tasks without statusChangedAt fall back to updatedAt", () => {
@@ -391,7 +404,7 @@ test("aria copy names status and duration without a brick title", () => {
   const idle = buildTaskFloor([task("wait", "ready_to_run")], [], new Set(), NOW_MS)[0]!;
   assert.equal(brickAriaDetail(waiting), "Waiting for an answer, 3 minutes");
   assert.equal(brickAriaDetail(live), "Running, 1 minute");
-  assert.equal(brickAriaDetail(idle), "Queued, no run");
+  assert.equal(brickAriaDetail(idle), "Todo, no run");
   assert.equal(formatFloorDuration(0), "no run");
 });
 
@@ -528,4 +541,64 @@ test("floor merge and upsert keep only slim duration fields", () => {
   assert.equal("agent" in upserted[0]!, false);
   assert.equal(upserted[0]?.id, "r1");
   assert.equal(upsertFloorRun(upserted, { ...fat, lane: "side" }).length, 1);
+});
+
+test("floor view storage defaults to global and persists board", () => {
+  assert.equal(FLOOR_VIEW_KEY, "ctx-desktop:task-floor-view");
+
+  const map = new Map<string, string>();
+  const mockStorage = {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, val: string) => { map.set(key, val); },
+  };
+
+  assert.equal(readFloorView(mockStorage), "global");
+
+  mockStorage.setItem(FLOOR_VIEW_KEY, "invalid");
+  assert.equal(readFloorView(mockStorage), "global");
+
+  mockStorage.setItem(FLOOR_VIEW_KEY, "");
+  assert.equal(readFloorView(mockStorage), "global");
+
+  mockStorage.setItem(FLOOR_VIEW_KEY, "global");
+  assert.equal(readFloorView(mockStorage), "global");
+
+  writeFloorView("board", mockStorage);
+  assert.equal(mockStorage.getItem(FLOOR_VIEW_KEY), "board");
+  assert.equal(readFloorView(mockStorage), "board");
+
+  writeFloorView("global", mockStorage);
+  assert.equal(mockStorage.getItem(FLOOR_VIEW_KEY), "global");
+  assert.equal(readFloorView(mockStorage), "global");
+
+  const throwingStorage = {
+    getItem: () => { throw new Error("storage access denied"); },
+    setItem: () => { throw new Error("storage access denied"); },
+  };
+  assert.equal(readFloorView(throwingStorage), "global");
+  assert.doesNotThrow(() => writeFloorView("board", throwingStorage));
+});
+
+test("board always provides 5 columns in todo, running, delivery, completed, abandoned order", () => {
+  const emptySections = buildTaskFloorSections([]);
+  assert.deepEqual(
+    emptySections.map((s) => s.id),
+    ["todo", "running", "delivery", "completed", "abandoned"],
+  );
+  assert.ok(emptySections.every((s) => s.bricks.length === 0));
+
+  const populated = buildTaskFloorSections(
+    buildTaskFloor([
+      task("d1", "delivery_review"),
+      task("r1", "running"),
+      task("t1", "ready_to_run"),
+      task("c1", "accepted"),
+      task("a1", "abandoned"),
+    ], [], new Set(), NOW_MS),
+  );
+  assert.deepEqual(
+    populated.map((s) => s.id),
+    ["todo", "running", "delivery", "completed", "abandoned"],
+  );
+  assert.ok(populated.every((s) => s.bricks.length === 1));
 });

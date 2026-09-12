@@ -67,10 +67,19 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     const term = new Terminal({
       convertEol: false,
       cursorBlink: true,
-      cursorStyle: "block",
-      fontFamily: 'SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
+      // A blinking block cursor repaints the first ghost character as input.
+      // Keep the insertion boundary visible without recoloring shell hints.
+      cursorStyle: "bar",
+      cursorInactiveStyle: "bar",
+      // Avoid mapping bold shell input to bright white on paper-white background.
+      drawBoldTextInBrightColors: false,
+      // Allow Powerline / Nerd font icons to render without clipping across cells.
+      rescaleOverlappingGlyphs: true,
+      // Preserve shell-provided ghost colors (ANSI gray and dim).
+      minimumContrastRatio: 1,
+      fontFamily:
+        'SFMono-Regular, Menlo, "Meslo LG S for Powerline", "Meslo LG M for Powerline", "MesloLGS NF", "MesloLGS Nerd Font Mono", "Hack Nerd Font Mono", "JetBrainsMono Nerd Font Mono", "Symbols Nerd Font Mono", Consolas, "Liberation Mono", monospace',
       fontSize: 13,
-      lineHeight: 1.2,
       scrollback: 5_000,
       theme: {
         background: terminalColor("--terminal-background"),

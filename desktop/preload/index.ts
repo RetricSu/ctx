@@ -38,6 +38,7 @@ import {
   type TaskPermissionResponseInput,
   type TaskQuestionResponseInput,
   type TaskRunInput,
+  type AbortToolCallInput,
   type SetTaskPendingInitialAttachmentsInput,
   type LiveSessionSnapshot,
   type TaskRunEvent,
@@ -55,9 +56,15 @@ import {
   type StartSpeechStreamInput,
   type WriteProjectTerminalInput,
   type WorkflowEvent,
+  type TrayPreview,
+  type AppSettings,
+  type TrayHistoryWindow,
 } from "../shared/ipc.js";
 
 const api: DesktopApi = Object.freeze({
+  getAppInfo: () => ipcRenderer.invoke(DESKTOP_IPC.getAppInfo),
+  getAppSettings: () => ipcRenderer.invoke(DESKTOP_IPC.getAppSettings),
+  updateAppSettings: (settings: AppSettings) => ipcRenderer.invoke(DESKTOP_IPC.updateAppSettings, settings),
   inspectRuntimes: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntimes),
   listRuntimeModels: (input: ListRuntimeModelsInput) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, input),
   inspectUsage: (input: InspectUsageInput) => ipcRenderer.invoke(DESKTOP_IPC.inspectUsage, input),
@@ -78,6 +85,15 @@ const api: DesktopApi = Object.freeze({
     return () => ipcRenderer.removeListener(DESKTOP_IPC.speechStreamEvent, wrapped);
   },
   getPreferredSystemLanguages: () => ipcRenderer.invoke(DESKTOP_IPC.getPreferredSystemLanguages),
+  inspectTrayPreview: (selectedTaskId?: string | null, history?: TrayHistoryWindow): Promise<TrayPreview> => ipcRenderer.invoke(DESKTOP_IPC.inspectTrayPreview, selectedTaskId ?? null, history),
+  openTaskFromTray: (taskId?: string | null) => ipcRenderer.invoke(DESKTOP_IPC.openTaskFromTray, taskId ?? null),
+  setTrayHeight: (height: number): Promise<number> => ipcRenderer.invoke(DESKTOP_IPC.setTrayHeight, height),
+  onTrayTaskOpened: (listener: (taskId: string) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, taskId: string) => listener(taskId);
+    ipcRenderer.on(DESKTOP_IPC.trayTaskOpened, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.trayTaskOpened, wrapped);
+  },
+  markRemindersSeen: (taskIds?: string[] | null) => ipcRenderer.invoke(DESKTOP_IPC.markRemindersSeen, taskIds ?? null),
   chooseProject: () => ipcRenderer.invoke(DESKTOP_IPC.chooseProject),
   listProjects: () => ipcRenderer.invoke(DESKTOP_IPC.listProjects),
   refreshProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.refreshProject, repoId),
@@ -155,6 +171,8 @@ const api: DesktopApi = Object.freeze({
   stopManagerDesk: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopManagerDesk, repoId),
   releaseManagerDesk: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.releaseManagerDesk, repoId),
   stopTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopTask, taskId),
+  abortToolCall: (input: AbortToolCallInput) => ipcRenderer.invoke(DESKTOP_IPC.abortToolCall, input),
+  deleteTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.deleteTask, taskId),
   abandonTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.abandonTask, taskId),
   respondTaskPermission: (input: TaskPermissionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskPermission, input),
   respondTaskQuestion: (input: TaskQuestionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskQuestion, input),

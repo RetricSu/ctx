@@ -16,6 +16,14 @@ export const AGENT_AVATAR_MIME_TYPES: readonly ImageAttachmentMimeType[] = [
 export const MANAGER_AGENT_ID = "agent_manager";
 export const DESK_TASK_PREFIX = "desk:";
 
+/** Prompt used when a side chat is opened without a message: the Agent already has
+ * the task context (briefing, snapshot, instructions) and should offer advice on its own. */
+export const SIDE_CHAT_DEFAULT_OPENING = "Review the task and offer your advice.";
+
+/** Prompt used when a side chat follow-up is sent without text: nudge the Agent to
+ * continue with what it already knows from the advisory conversation. */
+export const SIDE_CHAT_DEFAULT_FOLLOWUP = "Continue.";
+
 export function deskTaskId(repoId: string): string {
   return `${DESK_TASK_PREFIX}${repoId}`;
 }
@@ -53,6 +61,9 @@ export interface ImageAttachmentMetadata {
 }
 
 export const DESKTOP_IPC = {
+  getAppInfo: "ctx-desktop:app:info",
+  getAppSettings: "ctx-desktop:app:get-settings",
+  updateAppSettings: "ctx-desktop:app:update-settings",
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectUsage: "ctx-desktop:usage:inspect",
@@ -66,6 +77,11 @@ export const DESKTOP_IPC = {
   cancelSpeechStream: "ctx-desktop:speech:stream-cancel",
   speechStreamEvent: "ctx-desktop:speech:stream-event",
   getPreferredSystemLanguages: "ctx-desktop:system:preferred-languages",
+  inspectTrayPreview: "ctx-desktop:tray:inspect-preview",
+  openTaskFromTray: "ctx-desktop:tray:open-task",
+  setTrayHeight: "ctx-desktop:tray:set-height",
+  trayTaskOpened: "ctx-desktop:tray:task-opened",
+  markRemindersSeen: "ctx-desktop:reminders:mark-seen",
   chooseProject: "ctx-desktop:project:choose",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
@@ -135,6 +151,8 @@ export const DESKTOP_IPC = {
   stopManagerDesk: "ctx-desktop:desk:stop",
   releaseManagerDesk: "ctx-desktop:desk:release",
   stopTask: "ctx-desktop:task:stop",
+  abortToolCall: "ctx-desktop:run:abort-tool-call",
+  deleteTask: "ctx-desktop:task:delete",
   abandonTask: "ctx-desktop:task:abandon",
   respondTaskPermission: "ctx-desktop:task:respond-permission",
   respondTaskQuestion: "ctx-desktop:task:respond-question",
@@ -172,7 +190,23 @@ export interface RuntimeInspection {
   issue: string | null;
 }
 
-export type RuntimeId = "opencode" | "codex" | "pi" | "dsh";
+export type RuntimeId = "opencode" | "codex" | "pi" | "omp" | "dsh";
+
+/**
+ * Runtime-native failures normalized at the runtime boundary. The runtime
+ * adapter owns decoding and classification; consumers should not inspect the
+ * provider's raw payload again.
+ */
+export type RuntimeErrorCategory = "provider" | "transport" | "auth" | "protocol" | "tool" | "unknown";
+
+export interface RuntimeError {
+  runtimeId: RuntimeId;
+  category: RuntimeErrorCategory;
+  message: string;
+  code?: string | number;
+  status?: string | number;
+  retryable: boolean;
+}
 
 export interface RuntimeProfileOption {
   id: string;
@@ -191,7 +225,7 @@ export interface RuntimeInventory {
   runtimes: RuntimeDescriptor[];
 }
 
-export type UsageProviderId = "codex" | "claude" | "grok" | "kimi" | "deepseek" | "opencode";
+export type UsageProviderId = "codex" | "claude" | "grok" | "kimi" | "deepseek" | "opencode" | "gemini" | "cursor";
 
 export type UsageProviderStatus =
   | "ready"
@@ -352,7 +386,30 @@ export interface SpeechSynthesis {
   model: string;
 }
 
+/** Global app-level preferences that apply to every project. */
+export interface AppSettings {
+  /**
+   * When true, accepting a delivery removes the task's isolated worktree right
+   * after the run is released. Default false (the worktree is retained and stays
+   * visible in Worktrees). Never removes the primary checkout.
+   */
+  deleteWorktreeOnAccept: boolean;
+}
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  deleteWorktreeOnAccept: false,
+};
+
+/** Bleeding-edge app metadata shown in the Settings panel: the packaged version and the source SHA it was built from. */
+export interface AppInfo {
+  version: string;
+  commit: string | null;
+}
+
 export interface DesktopApi {
+  getAppInfo(): Promise<AppInfo>;
+  getAppSettings(): Promise<AppSettings>;
+  updateAppSettings(settings: AppSettings): Promise<AppSettings>;
   inspectRuntimes(): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;
@@ -366,6 +423,11 @@ export interface DesktopApi {
   cancelSpeechStream(): Promise<void>;
   onSpeechStreamEvent(listener: (event: SpeechStreamEvent) => void): () => void;
   getPreferredSystemLanguages(): Promise<string[]>;
+  inspectTrayPreview(selectedTaskId?: string | null, history?: TrayHistoryWindow): Promise<TrayPreview>;
+  openTaskFromTray(taskId?: string | null): Promise<void>;
+  setTrayHeight(height: number): Promise<number>;
+  onTrayTaskOpened(listener: (taskId: string) => void): () => void;
+  markRemindersSeen(taskIds?: string[] | null): Promise<void>;
   chooseProject(): Promise<ProjectSelectionResult>;
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
@@ -435,6 +497,8 @@ export interface DesktopApi {
   stopManagerDesk(repoId: string): Promise<AgentRun | null>;
   releaseManagerDesk(repoId: string): Promise<AgentRun | null>;
   stopTask(taskId: string): Promise<TaskRecord>;
+  abortToolCall(input: AbortToolCallInput): Promise<string>;
+  deleteTask(taskId: string): Promise<TaskRecord>;
   abandonTask(taskId: string): Promise<TaskRecord>;
   respondTaskPermission(input: TaskPermissionResponseInput): Promise<boolean>;
   respondTaskQuestion(input: TaskQuestionResponseInput): Promise<boolean>;
@@ -531,6 +595,16 @@ export function canChangeTaskAccessMode(status: TaskStatus): boolean {
     || status === "delivery_review";
 }
 
+/** Human can change the runtime/provider between turns, including before the first run. */
+export function canChangeTaskRuntime(status: TaskStatus): boolean {
+  return canChangeTaskAccessMode(status);
+}
+
+/** Human or agent can delete unstarted queued tasks on the board. */
+export function canDeleteTask(task: { status: TaskStatus; agentSnapshot?: unknown | null }): boolean {
+  return task.status === "ready_to_run" && (task.agentSnapshot === null || task.agentSnapshot === undefined);
+}
+
 export type AgentStatus = "active" | "archived";
 export type AgentWorkspaceMode = "read_only" | "read_write";
 export type AgentContinuityKind = "collaboration_preference" | "working_pattern" | "role_lesson";
@@ -623,6 +697,14 @@ export interface SquadSnapshot {
   }>;
   protocol: SquadProtocol;
   capturedAt: string;
+}
+
+/** Ad-hoc teams are assembled on the fly by the lead Agent of an Agent-owned task; they never join the squad roster. */
+export const AD_HOC_SQUAD_ID_PREFIX = "adhoc_";
+export const AD_HOC_SQUAD_NAME = "Ad-hoc team";
+
+export function isAdHocSquadId(squadId: string | null | undefined): boolean {
+  return Boolean(squadId?.startsWith(AD_HOC_SQUAD_ID_PREFIX));
 }
 
 export interface SquadEditableFields {
@@ -763,10 +845,18 @@ export interface TaskConversationOutboxMessage {
   message: string;
 }
 
+export const TASK_LABELS = ["feat", "bug", "idea", "docs", "chore"] as const;
+export type TaskLabel = (typeof TASK_LABELS)[number];
+
+export function isTaskLabel(value: unknown): value is TaskLabel {
+  return typeof value === "string" && (TASK_LABELS as readonly string[]).includes(value);
+}
+
 export interface TaskRecord {
   id: string;
   repoId: string;
   title: string;
+  label?: TaskLabel;
   /** Immutable first user message. Legacy tasks fall back to title until their next rename. */
   initialMessage?: string;
   checkCommand: string;
@@ -802,6 +892,66 @@ export interface TaskRecord {
   diffLedger?: TaskDiffLedger | null;
   /** Queued todo image attachments parked in main so the first run still sends them after a reload. */
   pendingInitialAttachments?: ImageAttachmentMetadata[];
+}
+
+export interface TrayPreviewTask {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  updatedAt: string;
+  /** Display name of the project (repo) this task belongs to. */
+  projectName: string;
+}
+
+export interface TrayHistoryWindow {
+  /** Keep this first visible record while reading. */
+  fromId?: string;
+  /** Include another page preceding this record. */
+  beforeId?: string;
+}
+
+export interface TrayPreviewMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  tool?: { name: string; status: string; title: string | null; detail: string | null };
+}
+
+/** A task reminder surfaced by the tray bell. */
+export interface TrayNotification {
+  id: string;
+  title: string;
+  detail: string;
+  taskId: string | null;
+}
+
+/** Which tray selector band is being shown; running falls back to todo, then done. */
+export type TrayPreviewTier = "running" | "todo" | "done";
+
+/** The owner mark shown beside assistant bubbles in the tray preview. */
+export interface TrayPreviewAgent {
+  name: string;
+  /** Store the glyph name; missing or null keeps the glyph+color default. */
+  icon: string;
+  color: string;
+  /** Custom avatar; null keeps the glyph+color default. Never contains image bytes. */
+  avatar: AgentAvatarRef | null;
+}
+
+export interface TrayPreview {
+  /** Selector candidates for the active tier, newest first. Empty when there are no project tasks. */
+  tasks: TrayPreviewTask[];
+  /** The selected task whose chat is rendered below; null when there are no project tasks. */
+  task: TrayPreviewTask | null;
+  /** The active tier; null when there are no project tasks. */
+  tier: TrayPreviewTier | null;
+  messages: TrayPreviewMessage[];
+  hasEarlierMessages?: boolean;
+  /** Waiting task reminders, ordered with the newest task first. */
+  notifications: TrayNotification[];
+  live: boolean;
+  /** Owner mark for the selected task, used to badge assistant bubbles. */
+  agent: TrayPreviewAgent | null;
 }
 
 export type TaskDiffLedgerSource = "inspect" | "accept" | "abandon";
@@ -858,6 +1008,7 @@ export interface CreateTaskInput {
 export interface SetTaskTitleInput {
   taskId: string;
   title: string;
+  label?: TaskLabel;
 }
 
 export interface UpdateTaskOwnerInput {
@@ -1036,7 +1187,7 @@ export interface RunEventRecord {
   sequence?: number | undefined;
   runId: string;
   taskId: string;
-  kind: "status" | "task-renamed" | "text" | "tool" | "image" | "text-preview" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "side-chat-summary" | "side-review-report" | "error" | "terminal";
+  kind: "status" | "task-renamed" | "task-deleted" | "text" | "tool" | "image" | "text-preview" | "followup" | "permission" | "permission-replied" | "question" | "question-replied" | "side-chat-summary" | "side-review-report" | "error" | "terminal";
   payload: Record<string, unknown>;
   createdAt: string;
 }
@@ -1271,6 +1422,25 @@ export interface TaskQuestionRequest {
   protocol?: "legacy" | "v2";
 }
 
+/**
+ * Extract question preview text (question text first, falling back to header).
+ */
+export function taskQuestionText(
+  input: TaskQuestionRequest | TaskQuestion | readonly TaskQuestion[] | null | undefined,
+): string | null {
+  if (!input) return null;
+  const item = Array.isArray(input)
+    ? input[0]
+    : "questions" in input && Array.isArray(input.questions)
+      ? input.questions[0]
+      : (input as TaskQuestion);
+  if (!item) return null;
+  const question = typeof item.question === "string" ? item.question.trim() : "";
+  if (question) return question;
+  const header = typeof item.header === "string" ? item.header.trim() : "";
+  return header || null;
+}
+
 export interface TaskRunEventIdentity {
   taskId: string;
   runId?: string;
@@ -1284,7 +1454,8 @@ export interface TaskRunEventIdentity {
 
 export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "status"; status: TaskStatus; message: string }
-  | { kind: "task-renamed"; title: string }
+  | { kind: "task-renamed"; title: string; label?: TaskLabel }
+  | { kind: "task-deleted" }
   | { kind: "text"; sessionId: string; text: string }
   | { kind: "image"; attachment: ImageAttachmentMetadata; caption: string | null }
   | { kind: "text-preview"; name: string; content: string; caption: string | null; truncated: boolean }
@@ -1314,7 +1485,7 @@ export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "side-review-report"; report: string }
   | { kind: "idle"; sessionId: string }
   | { kind: "delivery-review"; review: DeliveryReview }
-  | { kind: "error"; sessionId: string | null; message: string }
+  | { kind: "error"; sessionId: string | null; message: string; runtimeError?: RuntimeError }
 );
 
 export interface TaskRunResult {
@@ -1327,6 +1498,13 @@ export interface TaskRunResult {
 export interface TaskRunInput {
   taskId: string;
   attachments?: ImageAttachmentInput[];
+}
+
+export interface AbortToolCallInput {
+  taskId: string;
+  runId?: string | undefined;
+  callId?: string | undefined;
+  sessionId?: string | undefined;
 }
 
 export interface SetTaskPendingInitialAttachmentsInput {

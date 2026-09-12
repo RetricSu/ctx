@@ -37,6 +37,7 @@ test("task result IPC transitions are owned by TaskRunService", () => {
   assert.match(ipcSource, /return runService\.verifyImpactedClaim\(parsed\.taskId, parsed\.claimId\);/);
   assert.match(ipcSource, /return runService\.acceptDelivery\(taskId, \{/);
   assert.match(ipcSource, /return runService\.stopDeliveryCheck\(taskId\)/);
+  assert.match(ipcSource, /return runService\.deleteTask\(taskId\)/);
   assert.match(ipcSource, /return runService\.abandonTask\(taskId\)/);
   assert.doesNotMatch(ipcSource, /return projectService\.(runDeliveryReview|verifyImpactedClaim|acceptDelivery|setTaskStatus)/);
   assert.doesNotMatch(ipcSource, /recordProvisionalDecision/);
@@ -48,7 +49,7 @@ test("runtime catalog and selected target stay behind validated IPC", () => {
   assert.match(ipcSource, /return runService\.updateTaskRuntimeTarget\(assertUpdateTaskRuntimeTargetInput\(input\)\);/);
   assert.match(ipcSource, /runtimeTarget: assertRuntimeTarget\(input\.runtimeTarget\)/);
   assert.match(ipcSource, /runtimeTarget\.model\.modelId/);
-  assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex" && target\.runtimeId !== "pi" && target\.runtimeId !== "dsh"/);
+  assert.match(ipcSource, /target\.runtimeId !== "opencode" && target\.runtimeId !== "codex" && target\.runtimeId !== "pi" && target\.runtimeId !== "omp" && target\.runtimeId !== "dsh"/);
 });
 
 test("queued task owner changes stay behind validated IPC", () => {
@@ -66,6 +67,23 @@ test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.setUsageCredential/);
   assert.match(ipcSource, /usageService\.setConfiguredSecret\(parsed\.providerId, parsed\.secret\)/);
   assert.match(ipcSource, /import \{ UsageService \} from "\.\/usage-service\.js";/);
+});
+
+test("the renderer receives the running Electron app version and source commit through read-only IPC", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.getAppInfo/);
+  assert.match(ipcSource, /return \{ version: app\.getVersion\(\), commit: __APP_COMMIT__ \|\| null \};/);
+  assert.match(preloadSource, /getAppInfo: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.getAppInfo\)/);
+});
+
+test("global app settings are read and written through the project service", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.getAppSettings/);
+  assert.match(ipcSource, /return projectService\.getAppSettings\(\);/);
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.updateAppSettings/);
+  assert.match(ipcSource, /projectService\.updateAppSettings\(assertAppSettingsInput\(input\)\)/);
+  assert.match(ipcSource, /function assertAppSettingsInput/);
+  assert.match(ipcSource, /deleteWorktreeOnAccept must be a boolean/);
+  assert.match(preloadSource, /getAppSettings: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.getAppSettings\)/);
+  assert.match(preloadSource, /updateAppSettings: \(settings: AppSettings\) => ipcRenderer\.invoke\(DESKTOP_IPC\.updateAppSettings, settings\)/);
 });
 
 test("context writes validate claim shape and keep project service as the mutation boundary", () => {
@@ -251,4 +269,28 @@ test("todo image attachments park through dedicated validated IPC and clear on f
   assert.match(ipcSource, /At least one image attachment is required/);
   assert.match(ipcSource, /runService\.runTask\(input\.taskId, input\.attachments\)/);
   assert.match(preloadSource, /setTaskPendingInitialAttachments: \(input: SetTaskPendingInitialAttachmentsInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.setTaskPendingInitialAttachments, input\)/);
+});
+
+test("tray preview stays behind a bounded inspect/open IPC and trusts tray.html", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.inspectTrayPreview/);
+  assert.match(ipcSource, /await inspectTrayPreview\(\{/);
+  assert.match(ipcSource, /assertString\(selectedTaskId, "selectedTaskId"\)/);
+  assert.match(ipcSource, /DESKTOP_IPC\.openTaskFromTray/);
+  assert.match(ipcSource, /The tray can only open a project task/);
+  assert.match(ipcSource, /channel !== DESKTOP_IPC\.trayTaskOpened/);
+  assert.match(ipcSource, /senderPath === path\.join\(rendererDir, "tray.html"\)/);
+  assert.match(preloadSource, /inspectTrayPreview: \(selectedTaskId\?: string \| null, history\?: TrayHistoryWindow\): Promise<TrayPreview> => ipcRenderer\.invoke\(DESKTOP_IPC\.inspectTrayPreview, selectedTaskId \?\? null, history\)/);
+  assert.match(preloadSource, /openTaskFromTray: \(taskId\?: string \| null\) => ipcRenderer\.invoke\(DESKTOP_IPC\.openTaskFromTray, taskId \?\? null\)/);
+  assert.match(preloadSource, /setTrayHeight: \(height: number\): Promise<number> => ipcRenderer\.invoke\(DESKTOP_IPC\.setTrayHeight, height\)/);
+  assert.match(preloadSource, /onTrayTaskOpened/);
+  assert.match(ipcSource, /DESKTOP_IPC\.setTrayHeight/);
+  assert.match(ipcSource, /assertIntegerInRange\(heightInput, "tray height", 200, 4000\)/);
+});
+
+test("tool call abort stays behind validated IPC and calls runService.abortToolCall", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.abortToolCall/);
+  assert.match(ipcSource, /const parsed = assertAbortToolCallInput\(input\);/);
+  assert.match(ipcSource, /return runService\.abortToolCall\(parsed\);/);
+  assert.match(ipcSource, /function assertAbortToolCallInput/);
+  assert.match(preloadSource, /abortToolCall: \(input: AbortToolCallInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.abortToolCall, input\)/);
 });

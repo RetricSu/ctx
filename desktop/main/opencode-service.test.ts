@@ -383,7 +383,7 @@ test("a main-lane Agent injects a compact rename_task tool when a tool session i
   const { service, spawns } = createHarness();
   const session = await openAgentToolSession({
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
-    tools: [renameTaskTool(async (title) => title)],
+    tools: [renameTaskTool(async (input) => input.title)],
   });
   try {
     await service.start({
@@ -477,7 +477,12 @@ test("parses session.error payloads instead of dumping raw JSON", async () => {
 
   assert.deepEqual(
     emitted.filter((event) => event.kind === "error"),
-    [{ kind: "error", sessionId: "s1", message: "Aborted" }],
+    [{
+      kind: "error",
+      sessionId: "s1",
+      message: "Aborted",
+      runtimeError: { runtimeId: "opencode", category: "provider", message: "Aborted", retryable: false },
+    }],
   );
 
   await service.stop();
@@ -567,7 +572,17 @@ test("surfaces assistant message errors so failed turns never look like silent s
 
   assert.deepEqual(
     emitted.filter((event) => event.kind === "error"),
-    [{ kind: "error", sessionId: "s1", message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)" }],
+    [{
+      kind: "error",
+      sessionId: "s1",
+      message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)",
+      runtimeError: {
+        runtimeId: "opencode",
+        category: "transport",
+        message: "unexpected status 503 Service Unavailable: 无可用渠道 (distributor)",
+        retryable: true,
+      },
+    }],
   );
 
   await service.stop();

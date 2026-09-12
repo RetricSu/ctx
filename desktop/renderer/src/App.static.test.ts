@@ -7,7 +7,10 @@ const rendererRoot = path.join(process.cwd(), "desktop", "renderer", "src");
 const appSource = readFileSync(path.join(rendererRoot, "App.tsx"), "utf8");
 const appStyles = readFileSync(path.join(rendererRoot, "app.css"), "utf8");
 const composerSource = readFileSync(path.join(rendererRoot, "components", "Composer.tsx"), "utf8");
+const composerControlsSource = readFileSync(path.join(rendererRoot, "components", "ComposerControls.tsx"), "utf8");
 const composerInputSource = readFileSync(path.join(rendererRoot, "components", "composer-input.ts"), "utf8");
+const composerIntentStoreSource = readFileSync(path.join(rendererRoot, "composer-intent-store.ts"), "utf8");
+const composerAvailabilitySource = readFileSync(path.join(rendererRoot, "composer-availability.ts"), "utf8");
 const imagePreviewSource = readFileSync(path.join(rendererRoot, "components", "ImagePreview.tsx"), "utf8");
 const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "RuntimeTargetPicker.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
@@ -18,11 +21,16 @@ const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "W
 const acceptanceFailureToastSource = readFileSync(path.join(rendererRoot, "components", "AcceptanceFailureToast.tsx"), "utf8");
 const fixturesStyles = readFileSync(path.join(rendererRoot, "fixtures.css"), "utf8");
 const deliveryCheckSource = readFileSync(path.join(rendererRoot, "delivery-check.ts"), "utf8");
+const deliveryImpactSource = readFileSync(path.join(rendererRoot, "delivery-impact.ts"), "utf8");
 const sideChatDrawerSource = readFileSync(path.join(rendererRoot, "components", "SideChatDrawer.tsx"), "utf8");
 const sideChatStateSource = readFileSync(path.join(rendererRoot, "side-chat-state.ts"), "utf8");
 const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
 const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
+const traySource = readFileSync(path.join(rendererRoot, "tray.tsx"), "utf8");
+const trayCardSource = readFileSync(path.join(rendererRoot, "components", "TrayPreviewCard.tsx"), "utf8");
+const ipcSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "ipc.ts"), "utf8");
+const sharedRemindersSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "reminders.ts"), "utf8");
 const threadAttachmentsSource = readFileSync(path.join(rendererRoot, "components", "thread-attachments.tsx"), "utf8");
 const deskConversationSource = readFileSync(path.join(rendererRoot, "components", "DeskConversation.tsx"), "utf8");
 const deskPanelSource = readFileSync(path.join(rendererRoot, "components", "DeskPanel.tsx"), "utf8");
@@ -31,10 +39,12 @@ const deskStripSource = readFileSync(path.join(rendererRoot, "components", "Desk
 const deskComposerSource = readFileSync(path.join(rendererRoot, "components", "DeskComposer.tsx"), "utf8");
 const taskFloorComponentSource = readFileSync(path.join(rendererRoot, "components", "TaskFloor.tsx"), "utf8");
 const taskFloorSource = readFileSync(path.join(rendererRoot, "task-floor.ts"), "utf8");
+const taskSearchSource = readFileSync(path.join(rendererRoot, "components", "TaskSearchDialog.tsx"), "utf8");
 const squadMemberCardSource = readFileSync(path.join(rendererRoot, "components", "SquadMemberCard.tsx"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
 const dismissibleDetailsSource = readFileSync(path.join(rendererRoot, "hooks", "useDismissibleDetails.ts"), "utf8");
+const remindersSource = readFileSync(path.join(rendererRoot, "reminders.ts"), "utf8");
 
 test("Codex-style shell is project-first and keeps one composer for tasks and follow-ups", () => {
   assert.match(appSource, /<Sidebar/);
@@ -67,14 +77,16 @@ test("the ctx brand mark replaces the generic brain icon throughout the shell", 
   assert.doesNotMatch(appSource, /BrainCircuit/);
 });
 
-test("the sidebar brand is uppercase CTX without a dummy dropdown, and reminders are live", () => {
-  assert.match(sidebarSource, />CTX</);
+test("the sidebar brand uses the horizontal logo without a dummy dropdown, and reminders are live", () => {
+  assert.match(sidebarSource, /ctx-horizontal-logo\.png/);
+  assert.match(sidebarSource, /className="brand-logo"/);
+  assert.doesNotMatch(sidebarSource, />CTX</);
   assert.doesNotMatch(sidebarSource, /className="brand-button"/);
   assert.match(sidebarSource, /className="reminders-control"/);
   assert.match(sidebarSource, /Nothing needs you right now/);
   assert.match(sidebarSource, /<Search size=\{15\}/);
   assert.match(sidebarSource, /<Bell size=\{15\}/);
-  assert.match(sidebarSource, /ctx-desktop:seen-reminders/);
+  assert.match(sharedRemindersSource, /ctx-desktop:seen-reminders/);
   assert.match(sidebarSource, /markCurrentRemindersSeen/);
   assert.match(sidebarSource, /unseenCount > 0 \? <i aria-hidden="true" \/> : null/);
   assert.match(sidebarSource, /if \(event\.currentTarget\.open\) markCurrentRemindersSeen\(\)/);
@@ -113,7 +125,7 @@ test("saved projects and tasks drive the sidebar instead of a single transient p
 
 test("New task uses the default inbox instead of the selected project", () => {
   assert.match(appSource, /const startInboxTask = useCallback/);
-  assert.match(appSource, /onNewTask=\{startInboxTask\}/);
+  assert.doesNotMatch(sidebarSource, /onNewTask/);
   assert.match(appSource, /Start in Inbox/);
   assert.match(appSource, /What should we do\?/);
   assert.match(appSource, /isInboxProject\(props\.project\)/);
@@ -130,7 +142,7 @@ test("Agent Dock separates the new-task default from task ownership and runtime 
   assert.match(appSource, /if \(!selectedTaskId\) \{\s*setSelectedAgentId\(agentId\);\s*setSelectedOwner\(\{ type: "agent", id: agentId \}\);/);
   assert.match(appSource, /owner: draftOwner/);
   assert.match(agentManagerSource, /New Squad/);
-  assert.match(composerSource, /Responsible Agent/);
+  assert.match(composerControlsSource, /Responsible Agent/);
   assert.match(agentManagerSource, /Create Agent/);
   assert.match(agentManagerSource, /Archive size=\{15\}/);
   assert.match(appSource, /api\.updateTaskRuntimeTarget/);
@@ -142,20 +154,22 @@ test("Agent Dock popover stays inside the sidebar and keeps its controls visible
   assert.doesNotMatch(appStyles, /\.agent-dock-panel \{[^}]*width: 272px;/);
   assert.doesNotMatch(sidebarSource, /Read only|Read\/write/);
   assert.doesNotMatch(sidebarSource, /agent-dock-avatar|agent-default-action|agentGlyph/);
-  assert.match(sidebarSource, /className="agent-default-select"/);
-  assert.match(sidebarSource, /className="agent-default-select-control"/);
-  assert.match(sidebarSource, /aria-label="Default agent or squad"/);
-  assert.match(appStyles, /\.agent-default-select \{[^}]*display: grid;/);
-  assert.match(appStyles, /\.agent-default-select-control select \{[^}]*appearance: none;/);
-  assert.match(sidebarSource, />Manage<\/button>/);
-  assert.match(sidebarSource, /className="runtime-status-list"/);
-  assert.match(sidebarSource, /className="runtime-status-dot"/);
-  assert.match(sidebarSource, /title={`\$\{runtime\.label}: \$\{/);
-  assert.match(sidebarSource, /readyRuntimeCount === runtimes\.length/);
+  assert.doesNotMatch(sidebarSource, /agent-default-select|Default agent or squad/);
+  assert.match(sidebarSource, /className="agent-dock-tools"/);
+  assert.match(sidebarSource, /className="menu-item agent-dock-tool"/);
+  assert.doesNotMatch(sidebarSource, /providers live|No providers connected/);
+  assert.doesNotMatch(appStyles, /\.agent-default-select/);
+  assert.match(sidebarSource, /aria-label="Manage Agents"/);
+  assert.match(sidebarSource, /<span>Agents<\/span>/);
+  assert.match(sidebarSource, /closeAgentDock\(\); props\.onManageAgents\(\)/);
+  assert.doesNotMatch(sidebarSource, /className="runtime-status-list"/);
+  assert.doesNotMatch(sidebarSource, /className="runtime-status-dot"/);
+  assert.doesNotMatch(sidebarSource, /className="agent-dock-runtime"/);
+  assert.doesNotMatch(sidebarSource, /readyRuntimeCount/);
+  assert.doesNotMatch(appStyles, /\.agent-dock-footer|\.agent-dock-runtime|\.agent-dock-version/);
   assert.doesNotMatch(sidebarSource, /availableRuntimes\.map/);
   assert.doesNotMatch(sidebarSource, /join\(" \+ "\)/);
   assert.doesNotMatch(sidebarSource, /<Star/);
-  assert.doesNotMatch(sidebarSource, /<Settings/);
   assert.match(sidebarSource, /<ChevronRight size=\{15\}/);
   assert.doesNotMatch(sidebarSource, /Set default/);
 });
@@ -169,10 +183,10 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.match(appSource, /api\.setUsageCredential\(\{ providerId, secret \}\)/);
   assert.match(usagePanelSource, /Grok token/);
   assert.match(usagePanelSource, /OpenCode Go API key/);
-  assert.match(appSource, /experimentalUsageEnabled/);
+  assert.match(appSource, /api\.inspectUsage\(\{ includeExperimental: true \}\)/);
+  assert.doesNotMatch(appSource, /experimentalUsageEnabled|loadExperimentalUsagePreference/);
   assert.match(appSource, /usage=\{usageSnapshot\}/);
-  assert.match(usagePanelSource, /Experimental sources/);
-  assert.match(usagePanelSource, /aria-pressed=\{props\.experimentalEnabled\}/);
+  assert.doesNotMatch(usagePanelSource, /Experimental sources|Checked |usage-panel-footer/);
   assert.match(usagePanelSource, /partitionUsageProviders/);
   assert.match(usagePanelSource, /schema-changed/);
   assert.match(usagePanelSource, /Codex profiles/);
@@ -184,17 +198,41 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.doesNotMatch(usagePanelSource, /usage-provider-mark/);
   assert.doesNotMatch(usagePanelSource, /Read-only compatibility source/);
   assert.match(appStyles, /\.usage-provider \{/);
-  assert.match(appStyles, /\.usage-experimental-toggle \{/);
+  assert.doesNotMatch(appStyles, /\.usage-experimental-toggle|\.usage-panel-footer/);
   assert.match(appStyles, /\.usage-progress \{/);
   assert.match(appStyles, /\.usage-profile-strip \{/);
   assert.doesNotMatch(appStyles, /\.usage-profiles \{/);
   assert.doesNotMatch(appStyles, /\.usage-profile-message \{/);
-  assert.match(appStyles, /\.usage-provider-list \{[^}]*max-height: none;[^}]*overflow: visible;/);
+  assert.match(appStyles, /\.usage-provider-list \{[^}]*min-height: 0;[^}]*overflow-y: auto;/);
   assert.doesNotMatch(appStyles, /\.usage-provider-mark/);
 });
 
+test("Agent Dock settings show About/version and the accept-worktree policy toggle", () => {
+  assert.doesNotMatch(sidebarSource, /className="agent-dock-runtime"/);
+  assert.match(sidebarSource, /aria-label="Open settings"/);
+  assert.match(sidebarSource, /agentDockPane === "settings"/);
+  assert.match(sidebarSource, /Version \{props\.appVersion \?\? "…"\}/);
+  assert.match(sidebarSource, /props\.appCommit \?/);
+  assert.match(sidebarSource, /agent-version-commit/);
+  assert.doesNotMatch(sidebarSource, /className="runtime-status-line"/);
+  assert.match(appSource, /api\.getAppInfo\(\)/);
+  assert.match(fixturesSource, /id: "settings"/);
+  // The app-global worktree retention policy lives in the Settings pane.
+  assert.match(sidebarSource, /appSettings\.deleteWorktreeOnAccept/);
+  assert.match(sidebarSource, /settings-switch/);
+  assert.match(sidebarSource, /role="switch"/);
+  assert.match(appSource, /api\.getAppSettings\(\)/);
+  assert.match(appSource, /api\.updateAppSettings\(settings\)/);
+  assert.match(fixturesSource, /id: "settings-worktree-on"/);
+  const settingsPaneSource = sidebarSource.match(/agentDockPane === "settings"\s*\?\s*\([\s\S]*?\)\s*:\s*\(/)?.[0] ?? "";
+  assert.ok(settingsPaneSource, "settings pane block must be found");
+  assert.doesNotMatch(settingsPaneSource, /Manage Agents/);
+  assert.doesNotMatch(settingsPaneSource, /Agent Usage/);
+  assert.doesNotMatch(appStyles, /\.agent-settings-list-title|\.agent-settings-copy|\.agent-settings-row/);
+});
+
 test("menu-like details dismiss on outside interaction and Escape", () => {
-  assert.match(composerSource, /useDismissibleDetails\(accessMenuRef, startNowMenuRef, agentMenuRef\)/);
+  assert.match(composerControlsSource, /useDismissibleDetails\(accessMenuRef, startNowMenuRef, agentMenuRef\)/);
   assert.match(runtimePickerSource, /useDismissibleDetails\(menuRef\)/);
   assert.match(sidebarSource, /useDismissibleDetails\(agentDockRef, remindersRef, projectMenuRef\)/);
   assert.match(contextSource, /useDismissibleDetails\(panelRef\)/);
@@ -209,8 +247,8 @@ test("custom Agent avatars render through one shared mark with glyph fallback", 
   assert.match(glyphSource, /readAgentAvatar/);
   assert.match(glyphSource, /onError/);
   assert.match(glyphSource, /agentGlyph\(props\.agent\.icon\)/);
-  assert.match(composerSource, /<AgentAvatarMark agent=\{agent\}/);
-  assert.doesNotMatch(composerSource, /<AgentAvatarMark agent=\{squad\}/);
+  assert.match(composerControlsSource, /<AgentAvatarMark agent=\{agent\}/);
+  assert.doesNotMatch(composerControlsSource, /<AgentAvatarMark agent=\{squad\}/);
   assert.match(conversationSource, /<AgentAvatarMark agent=\{props\.agent\}/);
   assert.match(conversationSource, /agent\?: AgentMarkSource \| null/);
   assert.match(agentManagerSource, /<AgentAvatarMark/);
@@ -229,6 +267,17 @@ test("custom Agent avatars render through one shared mark with glyph fallback", 
   // Side-chat user bubbles align with the 44px avatar + 8px gap used by tool stacks.
   assert.match(appStyles, /\.side-chat-thread \.thread-message\.role-user \{[^}]*padding-left: 52px;/);
   assert.match(appStyles, /\.side-chat-thread \.tool-event-stack \{[^}]*margin-left: 52px;/);
+});
+
+test("history avatars expose the model recorded on their Agent Run", () => {
+  assert.match(conversationSource, /modelAttributionTitle/);
+  assert.match(conversationSource, /title=\{avatarTitle\}/);
+  assert.match(appSource, /model=\{speakingModel\(props\.agentRuns, runId\)\}/);
+  assert.match(deskConversationSource, /model=\{modelForRun\(props\.runs, runId\)\}/);
+  assert.match(sideChatDrawerSource, /model=\{props\.run\.runtimeTarget\.model\?\.modelId \?\? null\}/);
+  assert.match(squadMemberCardSource, /title=\{memberAvatarTitle\}/);
+  assert.match(appSource, /squadAssignmentModel\(props\.assignments, props\.agents, props\.memberRuns, event\.message\)/);
+  assert.match(fixturesSource, /hover the assistant avatar for its model/);
 });
 
 test("Agent continuity requires an explicit retain or dismiss decision", () => {
@@ -268,7 +317,7 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "status"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "permission"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "delivery-review"\)/);
-  assert.match(appSource, /if \(isLeaderEvent && !isDeskTaskId\(event\.taskId\) && \["status", "task-renamed", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
+  assert.match(appSource, /if \(isLeaderEvent && !isDeskTaskId\(event\.taskId\) && \["status", "task-renamed", "task-deleted", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive/);
   assert.match(appSource, /hasLiveSideSession\(liveSessions, selectedTask\.id\)/);
   assert.match(appSource, /Finish or send the side chat before continuing with the main Agent/);
@@ -305,6 +354,16 @@ test("side chat follow-ups appear immediately and can be queued while the Agent 
   assert.match(sideChatStateSource, /status === "completed" \|\| \(canCompose && !working\)/);
   assert.match(sideChatDrawerSource, /event\.kind === "followup" && event\.status !== "cancelled"/);
   assert.doesNotMatch(sideChatDrawerSource, /event\.source !== "initial"/);
+});
+
+test("side chat lets an empty message through so the Agent acts on its own context", () => {
+  // The composer submit no longer needs text; an empty send substitutes the shared default.
+  assert.match(sideChatDrawerSource, /disabled=\{props\.busy \|\| sending\}/);
+  assert.match(sideChatDrawerSource, /message\.trim\(\) \|\| SIDE_CHAT_DEFAULT_FOLLOWUP/);
+  assert.doesNotMatch(sideChatDrawerSource, /disabled=\{props\.busy \|\| sending \|\| !message\.trim\(\)\}/);
+  // The launch form opens a side chat without typing, sending the shared default opening.
+  assert.match(workflowRailSource, /sideChatMessage\.trim\(\) \|\| SIDE_CHAT_DEFAULT_OPENING/);
+  assert.doesNotMatch(workflowRailSource, /\(actionForm === "side" && !sideChatMessage\.trim\(\)\)/);
 });
 
 test("opening a side chat from history reloads that run's events", () => {
@@ -375,6 +434,17 @@ test("handoff tasks stay distinguishable in the sidebar and runtime catalog can 
   assert.match(workflowRailSource, /onClick=\{actionCatalog\.retry\}/);
 });
 
+test("sidebar shows structured label chips for labeled tasks and preserves unlabeled rows", () => {
+  assert.match(sidebarSource, /task\.label \?/);
+  assert.match(sidebarSource, /className="task-link-main"/);
+  assert.match(sidebarSource, /className="chip task-label-chip"/);
+  assert.match(sidebarSource, /<span title=\{task\.title\}>\{task\.title\}<\/span>/);
+  assert.match(appStyles, /\.task-link-main \{/);
+  assert.match(appStyles, /\.task-label-chip \{/);
+  assert.match(appSource, /if \(isLeaderEvent && event\.kind === "task-renamed"\)/);
+  assert.match(appSource, /\.\.\.\(event\.label !== undefined \? \{ label: event\.label \} : \{\}\)/);
+});
+
 test("run controls expose conversation, retries, and stop without playbooks", () => {
   assert.doesNotMatch(sidebarSource, /Playbooks/);
   assert.doesNotMatch(appSource, /WorkflowManager|listWorkflows|startWorkflow|respondWorkflowGate/);
@@ -414,6 +484,8 @@ test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(workflowRailSource, /Send a follow-up, retry, or abandon the task/);
   assert.match(appSource, /latestRun\.status/);
   assert.match(appSource, /api\.abandonTask/);
+  assert.match(appSource, /api\.deleteTask/);
+  assert.match(workflowRailSource, /DeleteTaskControl/);
   assert.match(appSource, /Switch the model if the channel is down, then send to retry/);
   assert.match(appSource, /Send a follow-up to retry — or abandon this task from Agent actions/);
   assert.match(appSource, /task.status === "accepted" \|\| task.status === "abandoned"\) && event.status !== "accepted"/);
@@ -435,6 +507,33 @@ test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(appStyles, /\.agent-control-panel > \.agent-control-section:first-child/);
 });
 
+test("todo task deletion requires confirmation across all entry points, uses canDeleteTask, and awaits api before clearing state", () => {
+  // App.tsx awaits api.deleteTask BEFORE clearing selectedTaskId and composer draft
+  const start = appSource.indexOf("const deleteTask = useCallback");
+  const deleteTaskBody = appSource.slice(start, appSource.indexOf("}, [activeRepoId", start));
+  const apiCallIndex = deleteTaskBody.indexOf("await api.deleteTask(id)");
+  const selectNullIndex = deleteTaskBody.indexOf("setSelectedTaskId(null)");
+  const draftDeleteIndex = deleteTaskBody.indexOf("composerDraftsRef.current.delete");
+  assert.ok(apiCallIndex >= 0 && selectNullIndex > apiCallIndex, "api.deleteTask must complete before clearing selectedTaskId");
+  assert.ok(draftDeleteIndex > apiCallIndex, "api.deleteTask must complete before deleting composer draft");
+
+  // TaskTitleMenu has confirmation step
+  const taskTitleMenuBody = appSource.slice(appSource.indexOf("function TaskTitleMenu"), appSource.indexOf("function imageAttachmentInputs"));
+  assert.match(taskTitleMenuBody, /confirmingDelete/);
+  assert.match(taskTitleMenuBody, /Confirm delete/);
+
+  // WorkflowRail uses canDeleteTask and falls back to showLeaveTask / AbandonTaskControl
+  assert.match(workflowRailSource, /const showDeleteTask = canDeleteTask\(props\.task\) && Boolean\(props\.onDelete\);/);
+  assert.match(workflowRailSource, /showDeleteTask \? \([\s\S]*?<DeleteTaskControl[\s\S]*?: showLeaveTask \? \([\s\S]*?<AbandonTaskControl/);
+
+  // TaskStartNotice in Conversation has Confirm delete and Cancel
+  assert.match(conversationSource, /Confirm delete/);
+  assert.match(conversationSource, /Trash2/);
+
+  // canDeleteTask predicate is exported from shared/ipc
+  assert.match(ipcSource, /export function canDeleteTask/);
+});
+
 test("new project language uses Context rather than project memory", () => {
   assert.doesNotMatch(appSource, /project memory|durable memory|protected project memory|invalid memory/i);
   assert.doesNotMatch(conversationSource, /ctx memory|Remembered across tasks/i);
@@ -449,6 +548,11 @@ test("normal task submission starts OpenCode immediately while project kickoff i
   assert.match(appSource, /api\.discoverProjectSources\(project\.repoId\)/);
   assert.doesNotMatch(appSource, /learnBeforeRun/);
   assert.doesNotMatch(appSource, /Setup required|Initialize ctx in worktree/);
+});
+
+test("creating a task keeps it in the sidebar if a stale workspace refresh fails", () => {
+  assert.match(appSource, /workspaceRequestRef\.current \+= 1/);
+  assert.match(appSource, /await refreshWorkspace\(\)\.catch\(\(\) => undefined\);\s*setTasks\(\(current\) => current\.some\(\(entry\) => entry\.id === task\.id\) \? current : \[task, \.\.\.current\]\);/);
 });
 
 test("new tasks can start while another Agent Run is still active", () => {
@@ -492,7 +596,7 @@ test("switching back to an accepting task keeps its in-progress state visible", 
   assert.match(workflowRailSource, /props\.acceptingDelivery \? "Accepting delivery…" : "Accept delivery"/);
   assert.match(workflowRailSource, /Running for/);
   assert.match(workflowRailSource, /formatElapsedDuration/);
-  assert.match(workflowRailSource, /CI acceptance/);
+  assert.match(workflowRailSource, /Delivery gate/);
   assert.match(workflowRailSource, /Stop acceptance check/);
   assert.match(workflowRailSource, /onStopDeliveryCheck/);
   assert.match(appSource, /api\.stopDeliveryCheck\(selectedTask\.id\)/);
@@ -526,6 +630,7 @@ test("acceptance failure on another task names the task and offers open or send-
   assert.match(appSource, /selectedTaskIdRef\.current === taskId/);
   assert.match(appSource, /setAcceptanceFailure\(acceptanceFailureNotice\(/);
   assert.match(appSource, /openAgentPanelAfterSelectRef\.current = task\.id/);
+  assert.match(appSource, /openTaskFromNotice\(failed\.taskId, \{ openAgentPanel: true \}\)/);
   assert.match(appSource, /sendDeliveryFeedback\(failed\.taskId, failed\.feedback, failed\.taskTitle\)/);
   assert.match(appSource, /onSendDeliveryFeedback=\{\(message\) => void sendDeliveryFeedback\(selectedTask\.id, message\)\}/);
   assert.match(appSource, /<AcceptanceFailureToast/);
@@ -534,7 +639,8 @@ test("acceptance failure on another task names the task and offers open or send-
   assert.match(acceptanceFailureToastSource, /props\.notice\.taskTitle/);
   assert.match(deliveryCheckSource, /Acceptance check failed/);
   assert.match(deliveryCheckSource, /read_check_log/);
-  assert.match(sidebarSource, /Acceptance check failed/);
+  assert.match(remindersSource, /Ready for delivery review/);
+  assert.match(sharedRemindersSource, /Acceptance check failed/);
   assert.match(appStyles, /\.toast-acceptance \{/);
   assert.match(workflowRailSource, /deliveryCheckFeedback/);
   assert.doesNotMatch(workflowRailSource, /function deliveryCheckFeedback/);
@@ -662,43 +768,52 @@ test("task title is read-only in the titlebar and can be renamed from its Codex-
 });
 
 test("composer access control is persisted per task and maps to three permission levels", () => {
-  assert.match(composerSource, /Ask for approval/);
-  assert.match(composerSource, /Approve for me/);
-  assert.match(composerSource, /Full access/);
-  assert.match(appSource, /accessMode: selectedAccessMode/);
+  assert.match(composerControlsSource, /Ask for approval/);
+  assert.match(composerControlsSource, /Approve for me/);
+  assert.match(composerControlsSource, /Full access/);
+  assert.match(appSource, /accessMode=\{composerTask\?\.accessMode \?\? selectedAccessMode\}/);
   assert.match(appSource, /api\.updateTaskAccessMode/);
-  assert.match(appSource, /canChangeTaskAccessMode\(composerTask\.status\)/);
+  // The "may change by task status" rule lives in the shared availability selector.
+  assert.match(composerAvailabilitySource, /canChangeTaskAccessMode\(input\.taskStatus\)/);
+  assert.match(appSource, /canChangeTaskRuntime\(task\.status\)/);
   assert.match(appSource, /api\.updateTaskOwner/);
-  assert.match(appSource, /canChangeTaskOwner\(composerTask\.status\)/);
-  assert.match(appSource, /agentDisabled=\{Boolean\(composerTask && !canChangeTaskOwner\(composerTask\.status\)\) \|\| selectedTaskBusy \|\| memoryStage !== "idle"\}/);
+  assert.match(appSource, /canChangeTaskOwner\(task\.status\)/);
+  // Picker lock state is now derived once from composerAvailability, not inline per picker.
+  assert.match(appSource, /availability=\{composerAvailability\}/);
 });
 
 test("queued tasks can update their responsible Agent without changing the new-task default", () => {
-  assert.match(appSource, /const changeTaskOwner = useCallback/);
+  assert.match(appSource, /case "owner": \{\s*if \(!canChangeTaskOwner\(task\.status\)\) return;/);
   assert.match(appSource, /api\.updateTaskOwner\(\{ taskId, owner \}\)/);
-  assert.match(appSource, /if \(composerTask\) \{\s*void changeTaskOwner\(owner\);\s*return;/);
+  assert.match(appSource, /applyComposerPatch\(\{ kind: "owner", owner \}\)/);
 });
 
 test("new-task composer remembers runtime and access preferences per project", () => {
-  assert.match(appSource, /ctx-desktop:project-composer-prefs:/);
+  assert.match(appSource, /readProjectComposerPrefs\(composerPrefsStorage\(\), repoId\)/);
+  assert.match(appSource, /writeProjectComposerPrefs\(composerPrefsStorage\(\), repoId, patch\)/);
+  // Per-project keying lives in the composer intent store module.
+  assert.match(composerIntentStoreSource, /ctx-desktop:project-composer-prefs:/);
   assert.match(appSource, /loadProjectComposerPrefs\(activeRepoId\)/);
   assert.match(appSource, /setNewTaskRuntimeOverride\(prefs\.runtimeOverride\)/);
   assert.match(appSource, /setSelectedAccessMode\(prefs\.accessMode\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeProject\.repoId/);
-  assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
   assert.match(appSource, /persistProjectComposerPrefs\(activeRepoId, \{ accessMode \}\)/);
   assert.doesNotMatch(appSource, /ctx-desktop:last-runtime-target/);
 });
 
 test("new-task composer offers Start now / Todo without a new task status", () => {
-  assert.match(composerSource, /Start now/);
-  assert.match(composerSource, /props\.startNow \? "Start now" : "Todo"/);
-  assert.match(composerSource, /start-now-picker/);
-  assert.match(composerSource, /props\.startNow !== undefined/);
-  assert.match(composerSource, /onStartNowChange\?\.\(true\)/);
-  assert.match(composerSource, /onStartNowChange\?\.\(false\)/);
+  assert.match(composerControlsSource, /Start now/);
+  assert.match(composerControlsSource, /todoStartMode === "scheduled" && !props\.startNow \? "Scheduled" : props\.startNow \? "Start now" : "Todo"/);
+  assert.match(composerControlsSource, /start-now-picker/);
+  assert.match(composerControlsSource, /props\.startNow !== undefined/);
+  assert.match(composerControlsSource, /props\.onStartNowChange\?\.\(true\)/);
+  assert.match(composerControlsSource, /props\.onStartNowChange\?\.\(false\)/);
+  assert.match(composerControlsSource, /className="todo-entry"/);
   assert.match(appSource, /newTaskStartNow/);
-  assert.match(appSource, /composerMode === "new-task" \? \{ startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow, startNowDisabled: composerDisabled \} : \{\}/);
+  assert.match(appSource, /composerMode === "new-task" \? \{ startNow: newTaskStartNow, onStartNowChange: setNewTaskStartNow \} : \{\}/);
+  // The lock is folded into the shared availability model, not a per-site boolean.
+  assert.match(composerControlsSource, /props\.availability\.startNowLocked/);
   // The choice is one-shot: it resets after every submit and is never persisted.
   assert.match(appSource, /The Start now \/ Todo choice is one-shot/);
   assert.match(appSource, /setNewTaskStartNow\(true\)/);
@@ -709,9 +824,9 @@ test("new-task composer offers Start now / Todo without a new task status", () =
 });
 
 test("Todo exposes manual and one-shot scheduled start modes", () => {
-  assert.match(composerSource, /Run when I start it/);
-  assert.match(composerSource, /Run at a scheduled time/);
-  assert.match(composerSource, /type="datetime-local"/);
+  assert.match(composerControlsSource, /Run when I start it/);
+  assert.match(composerControlsSource, /Run at a scheduled time/);
+  assert.match(composerControlsSource, /type="datetime-local"/);
   assert.match(appSource, /newTaskTodoStartMode/);
   assert.match(appSource, /startMode: newTaskTodoStartMode/);
   assert.match(appSource, /scheduledAtFromLocalInput/);
@@ -722,10 +837,16 @@ test("Todo exposes manual and one-shot scheduled start modes", () => {
 
 test("queued tasks get a human Start even without kickoff candidates", () => {
   // The never-started Start card is reserved for ready_to_run; needs_attention with history must not get it.
-  assert.match(appSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0 && !showAgentWorkingHint/);
+  assert.match(appSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0 && !showAgentWorkingHint \?\s*\(\s*<TaskStartNotice/);
   assert.doesNotMatch(appSource, /\) : props\.canStartTask && props\.memoryStage/);
-  assert.match(appSource, /No agent is running on this task yet\. Start it when you're ready\./);
-  assert.match(appSource, /`Start \$\{runtimeName\}`/);
+  assert.doesNotMatch(appSource, /No agent is running on this task yet\. Start it when you're ready\./);
+  assert.match(conversationSource, /export function TaskStartNotice/);
+  assert.match(conversationSource, /status-dot is-idle/);
+  assert.match(conversationSource, /Not started yet/);
+  assert.match(conversationSource, /props\.busy \? "Starting…" : `Start \$\{props\.runtimeName\}`/);
+  assert.match(appStyles, /\.task-start-notice/);
+  assert.match(appStyles, /\.task-start-notice \.button-primary/);
+  assert.match(fixturesSource, /id: "idle-start"/);
   // Todo image attachments park in main so they survive a reload and reach the first Start.
   assert.match(appSource, /api\.setTaskPendingInitialAttachments/);
   assert.match(appSource, /park the images in main so they survive a reload/);
@@ -949,11 +1070,13 @@ test("switching runtime in an existing task chat shows a quiet pending hint and 
 test("provider reconnects surface a visible countdown notice instead of silent stops", () => {
   assert.match(appSource, /isReconnectStatus/);
   assert.match(appSource, /<ReconnectNotice/);
-  assert.match(conversationSource, /Reconnecting in \\d\+s/);
+  assert.match(conversationSource, /const reconnecting = target \? `Reconnecting to \$\{target\}` : "Reconnecting";/);
   assert.match(conversationSource, /Provider connection lost/);
   assert.match(conversationSource, /Provider connection restored/);
   assert.match(conversationSource, /parseReconnectStatus/);
+  assert.match(conversationSource, /reconnectTargetLabel/);
   assert.match(conversationSource, /reconnect-notice-label/);
+  assert.match(appSource, /runtimeTarget=\{reconnectRun\?\.runtimeTarget \?\? null\}/);
   assert.match(appStyles, /\.reconnect-notice-attempt/);
   assert.doesNotMatch(appSource, /<ThreadMessage role="system"[^>]*>\s*<ReconnectNotice/);
 });
@@ -991,8 +1114,25 @@ test("task result exposes only change counts and actionable ctx impacts", () => 
   assert.doesNotMatch(appSource, /TaskCompletionEvent/);
   assert.doesNotMatch(appSource, /className="result-summary"/);
   assert.match(conversationSource, /Confirm still true/);
+  assert.match(conversationSource, /Disagree · send to Agent/);
+  assert.match(workflowRailSource, /onRequestClaimUpdate/);
   assert.doesNotMatch(appSource, /deliveryReview\.diffText|deliveryReview\.diffStat|deliveryReview\.check\./);
   assert.match(workflowRailSource, /Accept delivery/);
+});
+
+test("impacted Context claims provide negative update-or-revoke feedback without core mutation", () => {
+  assert.match(conversationSource, /onRequestUpdate/);
+  assert.match(conversationSource, /Disagree · send to Agent/);
+  assert.match(conversationSource, /disabled=\{props\.busy \|\| !props\.canResolve\}/);
+  assert.match(conversationSource, /Ask Agent to review, update, or revoke this claim/);
+  assert.match(workflowRailSource, /onRequestClaimUpdate/);
+  assert.match(appSource, /requestClaimUpdate/);
+  assert.match(appSource, /impactedClaimFeedback/);
+  assert.match(appSource, /if \(!api \|\| !selectedTask \|\| !canResolveDelivery \|\| selectedTaskBusy\) return;/);
+  assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive && !memberLive/);
+  assert.match(deliveryImpactSource, /export function impactedClaimFeedback/);
+  assert.doesNotMatch(workflowRailSource, /function impactedClaimFeedback/);
+  assert.doesNotMatch(appSource, /function impactedClaimFeedback/);
 });
 
 test("Agent controls stay in the titlebar while the transcript remains conversational", () => {
@@ -1072,26 +1212,32 @@ test("runtime target remains project-scoped and runtime, profile, model stay swi
   assert.match(appSource, /runtimeTarget: selectedRuntimeTarget/);
   assert.match(appSource, /api\.updateTaskRuntimeTarget\(\{ taskId, runtimeTarget: target \}\)/);
   assert.match(composerSource, /<RuntimeTargetPicker/);
+  assert.match(composerSource, /Customize for this task/);
+  assert.match(composerSource, /Use Agent default/);
+  assert.match(deskComposerSource, /Customize for this desk/);
+  assert.match(deskComposerSource, /Use Manager default/);
   assert.match(runtimePickerSource, /aria-label="Runtime, profile, and model"/);
   assert.match(runtimePickerSource, />Profile</);
   assert.doesNotMatch(runtimePickerSource, /selected-model/);
   assert.match(runtimePickerSource, /<optgroup key=\{providerName\} label=\{providerName\}>/);
+  assert.match(appStyles, /\.runtime-inherited-header \{ display: flex; flex-direction: column; gap: 8px; \}/);
   assert.match(appStyles, /\.agent-control-panel \.runtime-picker \.runtime-menu \{[^}]*top: calc\(100% \+ 10px\);[^}]*bottom: auto;[^}]*z-index: 80;/);
 });
 
 test("composer owner menu scrolls a long roster and hides runtime switching for squads", () => {
   assert.match(appStyles, /\.agent-picker-menu-scroller \{[^}]*max-height: min\(340px, calc\(100vh - 180px\)\);[^}]*overflow-y: auto;/);
   assert.match(appStyles, /\.agent-picker-search \{[^}]*background: var\(--surface-subtle\);/);
-  assert.match(composerSource, /agent-picker-menu-scroller/);
-  assert.match(composerSource, /className="agent-picker-search"/);
-  assert.match(composerSource, /aria-label="Filter agents and squads"/);
-  assert.match(composerSource, /matchesOwnerFilter/);
-  assert.match(composerSource, /scrollIntoView\(\{ block: "nearest" \}\)/);
+  assert.match(composerControlsSource, /agent-picker-menu-scroller/);
+  assert.match(composerControlsSource, /className="agent-picker-search"/);
+  assert.match(composerControlsSource, /aria-label="Filter agents and squads"/);
+  assert.match(composerControlsSource, /matchesOwnerFilter/);
+  assert.match(composerControlsSource, /scrollIntoView\(\{ block: "nearest" \}\)/);
   assert.match(composerSource, /selectedOwner\?\.type === "squad" \? null : \(/);
   assert.match(appSource, /if \(owner\?\.type === "squad"\) return;/);
   assert.match(appSource, /newTaskRuntimeOverride && draftOwner\?\.type !== "squad"/);
   assert.match(appSource, /newTaskRuntimeOverride && composerOwner\?\.type !== "squad"/);
-  assert.match(appSource, /if \(!composerTask && newTaskRuntimeOverride\)/);
+  // Choosing a squad as the new-task owner drops any explicit runtime override.
+  assert.match(appSource, /if \(newTaskRuntimeOverride\) \{\s*setNewTaskRuntimeOverride\(false\);/);
 });
 
 test("project context opens as a titlebar card with list-first claim management", () => {
@@ -1252,6 +1398,16 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.doesNotMatch(terminalSource, /terminal-input-row/);
   assert.doesNotMatch(terminalSource, /addon-web-links/);
   assert.doesNotMatch(terminalSource, /Split|split-pane|new tab/i);
+  assert.match(terminalSource, /cursorStyle:\s*"bar"/);
+  assert.match(terminalSource, /cursorInactiveStyle:\s*"bar"/);
+  assert.match(terminalSource, /drawBoldTextInBrightColors:\s*false/);
+  assert.match(terminalSource, /rescaleOverlappingGlyphs:\s*true/);
+  assert.match(terminalSource, /minimumContrastRatio:\s*1/);
+  assert.match(terminalSource, /SFMono-Regular, Menlo, "Meslo LG S for Powerline", "Meslo LG M for Powerline"/);
+  assert.match(terminalSource, /"MesloLGS NF"/);
+  assert.match(terminalSource, /"Hack Nerd Font Mono"/);
+  assert.match(terminalSource, /"Symbols Nerd Font Mono"/);
+  assert.doesNotMatch(terminalSource, /lineHeight/);
   assert.match(appSource, /Backquote/);
   assert.match(appSource, /\(event\.metaKey \|\| event\.ctrlKey\)/);
   assert.doesNotMatch(appSource, /event\.ctrlKey\s*&&\s*!event\.metaKey/);
@@ -1303,13 +1459,14 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.doesNotMatch(appSource, /agentDisabled=\{floorOpen/);
   assert.match(appSource, /Talk to the project Manager/);
   assert.match(appSource, /Ask the Manager for a change or send a follow-up/);
-  // A live desk session (running or idle) locks the runtime picker until it is gone.
+  // An in-flight desk turn locks the runtime picker; an idle desk allows switching runtimes.
   assert.match(appSource, /const deskLive = Boolean\(deskId && hasLiveMainSession\(liveSessions, deskId\)\)/);
+  assert.match(appSource, /deskLive: floorOpen && deskWorking/);
   assert.match(deskComposerSource, /RuntimeTargetPicker/);
   assert.match(deskComposerSource, /runtimeDisabled/);
-  // An idle live desk is still stoppable from the composer, and the strip only
+  // A live desk session is only stoppable while running, and the strip only
   // claims the Manager is working while a turn is in flight or a message is sending.
-  assert.match(appSource, /const canStopDesk = deskLive;/);
+  assert.match(appSource, /const canStopDesk = Boolean\(deskLive && deskLiveRun && isAgentRunInProgress\(deskLiveRun\.status\)\);/);
   assert.match(appSource, /const deskLiveRun = useMemo\(\(\) => \{[\s\S]*?liveSessions\.find\(\([\s\S]*?deskRuns\.find\(\([\s\S]*?\}, \[deskId, deskRuns, liveSessions\]\);/);
   assert.match(appSource, /const deskWorking = Boolean\(deskLiveRun && isAgentRunInProgress\(deskLiveRun\.status\)\)\s*\|\| taskBusyAction\(taskBusyActions, deskId\) === "desk-send"/);
   // The selected session key is the only cursor: a run id, the local key after
@@ -1326,7 +1483,18 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /selectedKey=\{deskTargetSessionKey\}/);
   assert.match(appSource, /onSelectSession=\{\(key\) => setDeskSessionKey\(key\)\}/);
   assert.match(appSource, /floorOpen \? deskTimeline\.length : 0/);
-  assert.match(appSource, /if \(!floorOpen\) persistProjectComposerPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  // Floor writes desk prefs, not project composer prefs.
+  assert.match(appSource, /persistProjectDeskPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
+  assert.match(appSource, /persistProjectDeskPrefs\(activeRepoId, \{ runtimeOverride: false, runtimeTarget: deskRuntimeTarget \}\)/);
+  // Opening the floor does not load project prefs into selectedRuntimeTarget.
+  assert.match(appSource, /useEffect\(\(\) => \{\s*if \(!activeRepoId \|\| selectedTaskId\) return;\s*const prefs = loadProjectComposerPrefs\(activeRepoId\);/);
+  assert.doesNotMatch(appSource, /loadProjectComposerPrefs[\s\S]{0,250}floorOpen/);
+  // Desk send uses the picker's resolved runtime, including follow-ups to an existing conversation.
+  assert.match(appSource, /api\.sendManagerDesk\(\{[\s\S]*?runtimeTarget: effectiveRuntimeTarget/);
+  assert.match(appSource, /<DeskComposer[\s\S]*?runtimeInherited=\{!deskRuntimeOverride\}/);
+  assert.match(appSource, /<DeskComposer[\s\S]*?runtimeHandoffNotice=\{deskRuntimeHandoffNotice\}/);
+  assert.match(deskComposerSource, /composer-handoff-notice/);
+  assert.match(appSource, /deskConversationRuntimeId && deskConversationRuntimeId !== effectiveRuntimeTarget\.runtimeId/);
   // The floor is a workspace-main sibling of main-scroll, never its child.
   assert.match(appSource, /<div className="floor-workspace">/);
   assert.match(appSource, /onToggleOpen=\{setDeskPanelOpen\}/);
@@ -1389,7 +1557,7 @@ test("the floor and the Manager desk are mutually exclusive regions inside works
   assert.match(composerDock, /<DeskComposer[\s\S]*selectedKey=\{deskTargetSessionKey\}/);
   assert.match(composerDock, /\) : \(\s*<>[\s\S]*?<Composer/);
   // No desk content: the floor fills the workspace with no empty chat box.
-  assert.match(appSource, /const deskHasContent = floorOpen && \(deskTimeline\.length > 0 \|\| canStopDesk \|\| deskRunsLoading\);/);
+  assert.match(appSource, /const deskHasContent = floorOpen && \(deskTimeline\.length > 0 \|\| deskLive \|\| deskRunsLoading\);/);
 });
 
 test("the floor keeps the workspace and the desk hinges on the strip", () => {
@@ -1404,14 +1572,14 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   assert.match(floorCss, /\.desk-anchor \{\s*position: relative;\s*display: flex;\s*flex-direction: column;/);
   assert.match(floorCss, /\.desk-panel \{\s*position: absolute;\s*z-index: 2;\s*inset-inline: 0;\s*bottom: 100%;\s*display: flex;\s*height: 45cqh;/);
   assert.match(floorCss, /\.desk-panel \{[^}]*border-radius: var\(--radius-xl\) var\(--radius-xl\) 0 0;/);
-  assert.match(floorCss, /\.desk-panel \{[^}]*box-shadow: var\(--shadow-composer\);/);
+  assert.match(floorCss, /\.desk-panel \{[^}]*box-shadow: var\(--shadow-popover\);/);
   assert.match(floorCss, /\.desk-panel \{[^}]*overflow: hidden;/);
   assert.doesNotMatch(floorCss, /desk-panel[^}]*backdrop-filter/);
   assert.doesNotMatch(floorCss, /\.desk-panel \{[^}]*height: 45%;/);
   // The workspace region is the size container the panel measures against.
   assert.match(appStyles, /\.workspace-main \{\s*container: workspace \/ size;/);
-  // The desk thread is a flex column: messages scroll, the state line is a
-  // pinned footer that stays visible above the composer even when long.
+  // The desk thread is a flex column: messages scroll, and a quiet divider
+  // stays visible above the composer even when the thread is long.
   assert.match(floorCss, /\.floor-desk-thread \{\s*display: flex;\s*min-height: 0;\s*flex: 1 1 auto;\s*flex-direction: column;\s*overflow: hidden;/);
   assert.match(floorCss, /\.floor-desk-scroll \{\s*display: grid;\s*align-content: start;\s*min-height: 0;\s*flex: 1 1 auto;\s*overflow-y: auto;/);
   // Inside the panel the conversation drops the full-page gutter and 54px tail.
@@ -1425,6 +1593,9 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{\s*border-top: 0;\s*border-radius: 0 0 var\(--radius-xl\) var\(--radius-xl\);/);
   assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{[^}]*background: var\(--surface-main\);/);
   assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{[^}]*box-shadow: none;/);
+  // The runtime menu lives inside the composer card, so the open card must
+  // paint above the floating desk panel's local stacking context.
+  assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{[^}]*box-shadow: none;[^}]*z-index: 3;/);
   // Collapsed, the desk is one quiet strip fused as the top of the composer card.
   assert.match(appStyles, /\.desk-strip \{/);
   assert.match(appStyles, /\.desk-strip \{[^}]*border-bottom: 0;/);
@@ -1434,7 +1605,7 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   assert.match(appStyles, /\.desk-strip:hover \{\s*border-color: var\(--border-strong\);/);
   assert.match(appStyles, /\.desk-strip-dot\.is-live \{\s*background: var\(--accent\);/);
   // Open: the panel owns the chrome — head with the conversation state and
-  // New conversation, one session ledger, then the thread. Queued rows fuse below.
+  // New conversation, one history selector, then the thread. Queued rows fuse below.
   assert.match(appStyles, /\.desk-card-head \{/);
   assert.match(appStyles, /\.desk-card-close \{/);
   assert.match(appStyles, /\.desk-new-conversation \{/);
@@ -1477,7 +1648,7 @@ test("the desk panel top edge drags to resize and remembers the height globally"
   assert.match(appStyles, /\.desk-panel \{\s*position: absolute;\s*z-index: 2;\s*inset-inline: 0;\s*bottom: 100%;/);
 });
 
-test("the open desk lists conversations as rows and renders only the selected thread", () => {
+test("the open desk picks conversations from one compact selector and renders only the selected thread", () => {
   assert.match(deskConversationSource, /groupDeskSessions\(props\.timeline, props\.runs\)/);
   assert.match(deskConversationSource, /sessions\.find\(\(candidate\) => candidate\.key === props\.sessionKey\)/);
   assert.match(deskConversationSource, /const items = session\?\.items \?\? \[\]/);
@@ -1487,9 +1658,15 @@ test("the open desk lists conversations as rows and renders only the selected th
   assert.match(deskConversationSource, /desk-empty-state/);
   assert.match(deskConversationSource, /New conversation/);
   assert.match(deskConversationSource, /No conversations yet/);
-  // Running / stopped / failed / completed states read as one pinned footer
-  // below the scrolling messages, never below the fold.
-  assert.match(deskConversationSource, /desk-run-state/);
+  // Running / stopped / failed / completed states read in the panel head, and
+  // the thread ends with a quiet divider instead of a second card.
+  assert.match(deskConversationSource, /desk-run-state-divider/);
+  assert.doesNotMatch(deskConversationSource, /className=\{`desk-run-state/);
+  assert.doesNotMatch(deskComposerSource, /desk-card-state-detail/);
+  // The conversation state moved onto the session selector in the head row:
+  // the generic "Waiting for your next message" copy is replaced by the real
+  // first-message preview, status word, and last activity (see DeskSessions).
+  assert.match(deskComposerSource, /<div className="desk-card-head">[\s\S]*<DeskSessions/);
   assert.match(deskConversationSource, /className="floor-desk-scroll"/);
   assert.match(deskConversationSource, /<div className="floor-desk-scroll" ref=\{props\.threadRef\}>/);
   assert.match(deskConversationSource, /Stopped/);
@@ -1500,12 +1677,27 @@ test("the open desk lists conversations as rows and renders only the selected th
   // ordinary send still resumes the selected conversation as a follow-up.
   assert.match(deskConversationSource, /label: "Completed", detail: "This conversation is finished\. Your next message continues it here\."/);
   assert.doesNotMatch(deskConversationSource, /Start a new one to ask something fresh/);
+  // A runtime-switch handoff must not look like a blank wait: the summarizing /
+  // switched status events surface in the thread as a RuntimeSwitchNotice so the
+  // desk shows what it is doing while the brief is captured.
+  assert.match(deskConversationSource, /RuntimeSwitchNotice/);
+  assert.match(deskConversationSource, /isVisibleRuntimeSwitchStatus/);
+  assert.match(deskConversationSource, /isCompletedRuntimeSwitchStatus/);
+  assert.match(deskConversationSource, /lastRuntimeSwitchNoticeId/);
   assert.match(appStyles, /\.desk-empty-state \{/);
-  assert.match(appStyles, /\.desk-run-state \{/);
+  assert.match(appStyles, /\.desk-run-state-divider \{/);
+  assert.doesNotMatch(appStyles, /\.desk-card-state-detail \{/);
+  // The selector is the head's flexible middle element and carries the state dot.
+  assert.match(appStyles, /\.desk-session-picker \{[^}]*flex: 1 1 auto;/);
+  assert.match(deskSessionsSource, /status-dot/);
   assert.match(appStyles, /\.desk-loading-line \{/);
   assert.doesNotMatch(deskConversationSource, /expandedSessions/);
   assert.doesNotMatch(deskConversationSource, /formatDeskSessionMeta/);
-  // The session ledger lives in its own compact component above the thread.
+  // The session history lives in one compact details selector above the thread;
+  // its menu retains the row-level status and time metadata.
+  assert.match(deskSessionsSource, /useDismissibleDetails\(menuRef\)/);
+  assert.match(deskSessionsSource, /className="desk-session-picker"/);
+  assert.match(deskSessionsSource, /className="desk-session-picker-label"/);
   assert.match(deskSessionsSource, /desk-session-row/);
   assert.match(deskSessionsSource, /session\.firstUserMessage/);
   assert.match(deskSessionsSource, /DESK_LOCAL_SESSION_KEY/);
@@ -1513,6 +1705,9 @@ test("the open desk lists conversations as rows and renders only the selected th
   assert.match(deskSessionsSource, /deskRunStatusLabel/);
   assert.match(appStyles, /\.desk-session-row \{/);
   assert.match(appStyles, /\.desk-session-row\.is-selected \{/);
+  assert.match(appStyles, /\.desk-session-picker \{/);
+  assert.match(appStyles, /\.desk-session-picker > summary \{/);
+  assert.match(appStyles, /\.desk-session-list \{[^}]*position: absolute;[^}]*z-index: var\(--z-popover\);/);
   assert.doesNotMatch(appStyles, /\.desk-session-chip/);
   // The strip is the collapsed affordance only; it no longer carries an open state.
   assert.match(deskStripSource, /aria-expanded=\{false\}/);
@@ -1549,8 +1744,68 @@ test("empty floor sections collapse into chips and the headline reports complete
   assert.match(taskFloorComponentSource, /chip floor-empty-chip is-\$\{section\.id\}/);
   assert.match(appStyles, /\.floor-empty-sections \{/);
   assert.match(appStyles, /\.floor-empty-chip\.is-delivery \.floor-empty-dot/);
+  assert.match(appStyles, /\.floor-empty-chip\.is-todo \.floor-empty-dot/);
+  assert.match(appStyles, /\.floor-empty-chip\.is-abandoned \.floor-empty-dot/);
   assert.match(taskFloorSource, /completed \+= 1/);
-  assert.match(taskFloorSource, /`\$\{base\} · \$\{counts\.completed\} completed`/);
+  assert.match(taskFloorSource, /counts\.todo > 0 \? `\$\{counts\.todo\} todo`/);
+  assert.match(taskFloorSource, /counts\.abandoned > 0 \? `\$\{counts\.abandoned\} abandoned`/);
+});
+
+test("task floor supports view toggle between global floor and board", () => {
+  // Key and storage functions
+  assert.match(taskFloorSource, /FLOOR_VIEW_KEY = "ctx-desktop:task-floor-view"/);
+  assert.match(taskFloorSource, /function readFloorView/);
+  assert.match(taskFloorSource, /function writeFloorView/);
+
+  // Component interface and initialView
+  assert.match(taskFloorComponentSource, /initialView\?: FloorView/);
+  assert.match(taskFloorComponentSource, /props\.initialView \?\? readFloorView\(\)/);
+  assert.match(taskFloorComponentSource, /writeFloorView\(nextView\)/);
+
+  // View toggle in component
+  assert.match(taskFloorComponentSource, /className="floor-view-toggle"/);
+  assert.match(taskFloorComponentSource, /role="group"/);
+  assert.match(taskFloorComponentSource, /aria-label="Floor view"/);
+  assert.match(taskFloorComponentSource, />\s*Floor\s*</);
+  assert.match(taskFloorComponentSource, />\s*Board\s*</);
+  assert.doesNotMatch(taskFloorComponentSource, /context-view-toggle/);
+
+  // Empty project keeps copy AND renders the toggle
+  const emptyBranch = taskFloorComponentSource.slice(
+    taskFloorComponentSource.indexOf("if (props.tasks.length === 0) {"),
+    taskFloorComponentSource.indexOf("return (\n    <div className={`task-floor is-${view}`"),
+  );
+  assert.match(emptyBranch, /No tasks in this project/);
+  assert.match(emptyBranch, /renderToolbar\(\)|floor-view-toggle/);
+
+  // Board view structure: columns and cards
+  assert.match(taskFloorComponentSource, /floor-board/);
+  assert.match(taskFloorComponentSource, /floor-board-column/);
+  assert.match(taskFloorComponentSource, /floor-board-card/);
+  assert.match(taskFloorComponentSource, /props\.onSelectTask\(brick\.task\)/);
+  assert.match(taskFloorComponentSource, /floor-board-card-title/);
+  assert.match(taskFloorComponentSource, /floor-board-card-owner/);
+  assert.match(taskFloorComponentSource, /floor-board-card-status/);
+  assert.match(taskFloorComponentSource, /floor-board-card-duration/);
+  assert.match(taskFloorComponentSource, /brick\.live/);
+  assert.match(taskFloorComponentSource, /props\.selectedTaskId === brick\.task\.id/);
+
+  // CSS rules: tokens only, no rgba shadow on toggle
+  assert.match(appStyles, /\.floor-view-toggle\s*\{/);
+  const toggleCssStart = appStyles.indexOf(".floor-view-toggle {");
+  const toggleCssEnd = appStyles.indexOf(".floor-board {", toggleCssStart);
+  assert.ok(toggleCssStart >= 0 && toggleCssEnd > toggleCssStart);
+  const toggleCss = appStyles.slice(toggleCssStart, toggleCssEnd);
+  assert.doesNotMatch(toggleCss, /rgba\(/);
+  assert.match(appStyles, /\.floor-board\s*\{/);
+  assert.match(appStyles, /\.floor-board-column\s*\{/);
+  assert.match(appStyles, /\.floor-board-card\s*\{/);
+
+  // Fixtures include board-empty, board-healthy, board-bottleneck
+  assert.match(fixturesSource, /id: "board-empty"/);
+  assert.match(fixturesSource, /id: "board-healthy"/);
+  assert.match(fixturesSource, /id: "board-bottleneck"/);
+  assert.match(fixturesSource, /initialView="board"/);
 });
 
 test("the desk scroller, not main-scroll, follows new Manager messages", () => {
@@ -1565,7 +1820,7 @@ test("the desk scroller, not main-scroll, follows new Manager messages", () => {
   assert.match(deskScrollEffects, /scroller\.scrollTo\(\{ top: scroller\.scrollHeight, behavior: "smooth" \}\)/);
   // The task-thread effects no longer scroll on desk growth.
   const mainStickStart = appSource.indexOf("stickToBottomRef.current = true;");
-  const mainStickEnd = appSource.indexOf("\n  }, [activeRepoId, selectedTaskId]);");
+  const mainStickEnd = appSource.indexOf("\n  }, [activeRepoId, selectedTaskId]);", mainStickStart);
   assert.ok(mainStickStart >= 0 && mainStickEnd > mainStickStart);
   assert.doesNotMatch(appSource.slice(mainStickStart, mainStickEnd), /floorDeskTimeline/);
   const mainFollowStart = appSource.indexOf("if (stickToBottomRef.current) {", mainStickEnd);
@@ -1586,6 +1841,21 @@ test("switching projects while the floor is open re-pins the desk and remounts t
   assert.match(appSource, /<DeskComposer\s+key=\{deskId\}\s+hasContent=\{deskHasContent\}/);
 });
 
+test("the floor chat panel expands on composer focus and collapses when clicking the task floor lanes", () => {
+  // 1. When the chat panel is collapsed, focusing in the input box automatically expands it.
+  assert.match(deskComposerSource, /onFocus=\{\(\) => \{\s*if \(!props\.open\) \{\s*props\.onToggleOpen\(true\);/);
+  assert.match(deskComposerSource, /className=\{`composer-card desk-composer-card[\s\S]*?textareaRef\.current\?\.focus\(\)/);
+
+  // 2. When the user clicks the task floor lanes in the background, the panel automatically collapses.
+  assert.match(taskFloorComponentSource, /onFloorClick\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
+  assert.match(taskFloorComponentSource, /className=\{`task-floor is-\$\{view\}`\}/);
+  assert.match(taskFloorComponentSource, /className=\{`task-floor is-empty is-\$\{view\}`\}/);
+  assert.match(taskFloorComponentSource, /onClick=\{props\.onFloorClick\}/);
+  assert.match(taskFloorComponentSource, /floor-toolbar" onClick=\{\(event\) => event\.stopPropagation\(\)\}/);
+  assert.match(appSource, /<TaskFloor[\s\S]*?onFloorClick=\{\(\) => \{\s*if \(deskPanelOpen\) setDeskPanelOpen\(false\);\s*\}\}/);
+  assert.match(appSource, /selectTask = useCallback[\s\S]*?setDeskPanelOpen\(false\);/);
+});
+
 test("floor fixtures mirror the desk card and prove bricks keep the floor", () => {
   assert.match(fixturesSource, /const hasContent = timeline\.length > 0 \|\| deskRunning;/);
   assert.match(fixturesSource, /<DeskComposer/);
@@ -1604,8 +1874,8 @@ test("floor fixtures mirror the desk card and prove bricks keep the floor", () =
   assert.match(fixturesSource, /id: "desk-failed"/);
   assert.match(fixturesSource, /id: "desk-empty"/);
   assert.match(fixturesSource, /id: "desk-loading"/);
-  assert.match(fixturesSource, /session ledger above the thread; selecting one shows only that conversation/);
-  assert.match(fixturesSource, /panel and composer are one fused card: state up top, ledger, thread, then input/);
+  assert.match(fixturesSource, /one-line history selector above the thread; selecting one shows only that conversation/);
+  assert.match(fixturesSource, /panel and composer are one fused card: state up top, history selector, thread, then input/);
   // The fixture frame is the same column as workspace-main: named container, pinned dock, full-height floor.
   assert.match(fixturesStyles, /\.floor-dispatch \{\s*container: workspace \/ size;\s*--main-content-gutter: 16px;\s*display: flex;\s*height: 520px;/);
   assert.match(fixturesStyles, /\.floor-dispatch \.floor-workspace \{\s*min-height: 0;\s*flex: 1;/);
@@ -1651,4 +1921,107 @@ test("project acceptance check opens in a standalone modal and is surfaced in th
   assert.doesNotMatch(appStyles, /\.accept-check-form/);
   assert.match(appStyles, /\.delivery-check/);
   assert.match(appStyles, /\.delivery-blockers/);
+});
+
+test("sidebar search button and Cmd+K trigger task search across projects", () => {
+  assert.match(sidebarSource, /aria-label="Search tasks"/);
+  assert.match(sidebarSource, /title="Search tasks \(Cmd\+K\)"/);
+  assert.match(sidebarSource, /onOpenTaskSearch/);
+  assert.doesNotMatch(sidebarSource, /aria-label="Search actions"/);
+  assert.match(appSource, /<TaskSearchDialog/);
+  assert.match(appSource, /onOpenTaskSearch=\{/);
+  assert.match(appSource, /event\.key\.toLowerCase\(\) === "k"/);
+  assert.match(appSource, /setTaskSearchOpen/);
+  assert.doesNotMatch(appSource, /Search actions/);
+  assert.doesNotMatch(appSource, /filteredCommands/);
+  assert.match(taskSearchSource, /placeholder="Search tasks…"/);
+  assert.match(taskSearchSource, /searchOpenTasks/);
+  assert.match(taskSearchSource, /isFinishedTask/);
+  assert.match(taskSearchSource, /No open tasks/);
+  assert.match(taskSearchSource, /No matching tasks/);
+  assert.match(taskSearchSource, /task-search-dialog/);
+  assert.match(appStyles, /\.task-search-dialog/);
+  assert.match(appStyles, /\.task-search-panel/);
+  assert.match(appStyles, /\.task-search-item/);
+  assert.match(appStyles, /\.task-search-input:focus-visible/);
+  assert.match(taskSearchSource, /No tasks match/);
+  assert.match(taskSearchSource, /matching task/);
+  assert.match(fixturesSource, /id: "task-search"/);
+});
+
+test("in-app notifications are specific and task-jumpable without OS notifications", () => {
+  // No OS Notification APIs or permission flows
+  assert.doesNotMatch(appSource, /new Notification/);
+  assert.doesNotMatch(appSource, /Notification\.requestPermission/);
+  assert.doesNotMatch(sidebarSource, /new Notification/);
+
+  // Jump helpers in App.tsx. Reminders and question toasts select the task
+  // without opening Agent controls over the conversation.
+  assert.match(appSource, /const openTaskFromNotice = useCallback/);
+  assert.match(appSource, /selectTask\(task\)/);
+  assert.match(appSource, /if \(options\?\.openAgentPanel\) openAgentPanelAfterSelectRef\.current = task\.id/);
+  assert.doesNotMatch(appSource, /openTaskFromNotice\(target\.taskId, /);
+
+  // Context jump helper avoids clobbering contextPanelOpen in selection effect
+  assert.match(appSource, /const openContextAfterSelectRef = useRef/);
+  assert.match(appSource, /openContextAfterSelectRef\.current = repoId/);
+  assert.match(appSource, /openContextAfterSelectRef\.current === activeRepoId/);
+
+  // Question on non-selected task creates jumpable toast with preview and Open task
+  assert.match(appSource, /questionNotice \? \(/);
+  assert.match(appSource, /openTaskFromNotice\(target\.taskId\)/);
+  assert.match(appSource, />Open task</);
+
+  // Reminders extraction and destination tagging
+  assert.match(remindersSource, /export function buildReminders/);
+  assert.match(remindersSource, /kind: "task"/);
+  assert.match(remindersSource, /kind: "runtime"/);
+  assert.match(remindersSource, /kind: "context"/);
+  assert.match(remindersSource, /Waiting for an answer/);
+  assert.match(sidebarSource, /buildReminders/);
+  assert.match(sidebarSource, /openAgentDock\(\)/);
+  assert.match(sidebarSource, /props\.onOpenTaskFromNotice/);
+});
+
+test("opening a task from the tray preview selects it in the main window", () => {
+  assert.match(appSource, /api\.onTrayTaskOpened/);
+  assert.match(appSource, /listed\.find\(\(item\) => item\.id === taskId\)/);
+  assert.match(appSource, /if \(task\) selectTask\(task\)/);
+  assert.match(appStyles, /html\.is-tray/);
+  assert.match(appStyles, /\.tray-card \{/);
+  assert.match(appStyles, /\.tray-resize \{/);
+  assert.match(fixturesSource, /id: "tray-preview"/);
+  assert.match(fixturesSource, /id: "empty"/);
+  assert.match(fixturesSource, /id: "chatting"/);
+  assert.match(fixturesSource, /id: "live"/);
+  assert.match(fixturesSource, /id: "notifications"/);
+  assert.match(trayCardSource, /<ThreadMessage/);
+  assert.match(trayCardSource, /<MarkdownMessage/);
+  assert.match(trayCardSource, /tray-notifications-toggle/);
+  assert.match(trayCardSource, /className="tray-resize"/);
+  assert.doesNotMatch(trayCardSource, /tray-msg/);
+  assert.match(traySource, /onOpenTask={openTask}/);
+  assert.match(traySource, /api\.setTrayHeight/);
+  assert.doesNotMatch(traySource, /window\.close\(\)/);
+});
+
+test("running tool cards are expandable with empty detail and provide Force end button", () => {
+  // ToolEvent expandable on running, renders Force end button
+  assert.match(conversationSource, /const isRunning = props\.status === "running";/);
+  assert.match(conversationSource, /const hasDetails = sections\.length > 0 \|\| detail\.length > 0 \|\| isRunning;/);
+  assert.match(conversationSource, /isRunning && props\.onAbort \?/);
+  assert.match(conversationSource, /className="button-quiet is-danger"/);
+  assert.match(conversationSource, />\s*Force end\s*</);
+
+  // App, DeskConversation, SideChatDrawer, SquadMemberCard wire onAbort
+  assert.match(appSource, /const abortToolCall = useCallback/);
+  assert.match(appSource, /api\.abortToolCall\(input\)/);
+  assert.match(appSource, /onAbortToolCall=\{abortToolCall\}/);
+  assert.match(deskConversationSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+  assert.match(sideChatDrawerSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+  assert.match(squadMemberCardSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+
+  // Fixture thread/tool-running-force-end exists
+  assert.match(fixturesSource, /id:\s*"tool-running-force-end"/);
+  assert.match(fixturesSource, /ToolRunningForceEndFixture/);
 });

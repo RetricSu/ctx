@@ -4,11 +4,11 @@ import { ArrowUp, Ellipsis, FileText, Image as ImageIcon, LoaderCircle, MessageS
 import type {
   AgentDefinition,
   AgentRun,
-  AgentRunStatus,
   RuntimeInventory,
   RuntimeModelCatalog,
   RuntimeTarget,
   TaskRunEvent,
+  AbortToolCallInput,
 } from "../../../shared/ipc.js";
 import type { ComposerFileAttachment } from "../composer-files.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
@@ -23,6 +23,7 @@ import { DeskStrip } from "./DeskStrip.js";
 import { ImagePreview } from "./ImagePreview.js";
 import { RuntimeTargetPicker, targetLabel } from "./RuntimeTargetPicker.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
+import type { ComposerModelState } from "../composer-availability.js";
 import { dataTransferHasFiles, filesFromDataTransfer, syncTextareaHeight } from "./composer-input.js";
 
 // The floor's Manager composer is its own product piece, not the task
@@ -59,6 +60,7 @@ interface DeskComposerProps {
   onQuestion(event: Extract<TaskRunEvent, { kind: "question" }>, answers: Record<string, string[]>, reject?: boolean): void;
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
+  onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
   // Collapsed strip
   exchange: DeskExchangeSummary | null;
   working: boolean;
@@ -88,8 +90,12 @@ interface DeskComposerProps {
   runtimeInventory: RuntimeInventory | null;
   runtimeTarget: RuntimeTarget;
   runtimeInherited?: boolean;
+  runtimeHandoffNotice?: string | null;
   modelCatalog: RuntimeModelCatalog | null;
+  /** Policy lock for the whole runtime picker (desk live / busy). Model-load state is separate. */
   runtimeDisabled?: boolean;
+  /** Raw model-catalog readiness; only the Model select of the runtime picker is gated on it. */
+  runtimeModelState: ComposerModelState;
   onRuntimeTargetChange(value: RuntimeTarget): void;
   onUseInheritedRuntime(): void;
   onVoiceClick(): void;
@@ -185,9 +191,20 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           ))}
         </div>
       ) : null}
-      <div className={`composer-card desk-composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}>
+      <div
+        className={`composer-card desk-composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}
+        onClick={(event) => {
+          const target = event.target as HTMLElement | null;
+          if (target && !target.closest("button, input, select, textarea, a, [role='button']")) {
+            textareaRef.current?.focus();
+          }
+        }}
+      >
         {dragDepth > 0 ? (
           <div className="composer-drop-hint" role="status">Drop files to attach</div>
+        ) : null}
+        {props.runtimeHandoffNotice ? (
+          <p className="composer-handoff-notice" role="status">{props.runtimeHandoffNotice}</p>
         ) : null}
         {hasAttachments ? (
           <div className="composer-attachments" aria-label="Attachments">
@@ -228,6 +245,11 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           ref={textareaRef}
           aria-label="Message to the Manager"
           disabled={props.disabled}
+          onFocus={() => {
+            if (!props.open) {
+              props.onToggleOpen(true);
+            }
+          }}
           onChange={(event) => {
             lastEmittedValueRef.current = event.target.value;
             syncTextareaHeight(event.currentTarget);
@@ -295,9 +317,20 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
               runtimeTarget={props.runtimeTarget}
               modelCatalog={props.modelCatalog}
               disabled={props.runtimeDisabled === true}
+              modelState={props.runtimeModelState}
               summaryLabel={runtimeLabel}
+              switchHint={props.runtimeHandoffNotice ?? null}
               menuHeader={props.runtimeInherited ? (
-                <div className="runtime-inherited-note">Using the Manager's workspace runtime default.</div>
+                <div className="runtime-inherited-header">
+                  <div className="runtime-inherited-note">Using the Manager's workspace runtime default.</div>
+                  <button
+                    className="runtime-inherit-button"
+                    type="button"
+                    onClick={() => props.onRuntimeTargetChange(props.runtimeTarget)}
+                  >
+                    Customize for this desk
+                  </button>
+                </div>
               ) : (
                 <button className="runtime-inherit-button" type="button" onClick={props.onUseInheritedRuntime}>Use Manager default</button>
               )}
@@ -343,12 +376,20 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
     <div className={`desk-anchor${props.open ? " is-open" : ""}`}>
       {props.open ? (
         <DeskPanel>
+          {/* The conversation state now lives on the session selector: the
+              leading dot carries the tone and the row already shows the live
+              status word and last activity, so the generic "Waiting for your
+              next message" copy is dropped rather than duplicated. */}
           <div className="desk-card-head">
             <span className="desk-card-title">Manager</span>
-            <span className={`desk-card-state${props.working ? " is-live" : ""}`}>
-              <span className="desk-card-state-dot" aria-hidden="true" />
-              {props.working ? "Working" : deskRunStatusLabel(selectedRunStatus(props.sessions, props.selectedKey))}
-            </span>
+            <DeskSessions
+              sessions={props.sessions}
+              selectedKey={props.selectedKey}
+              onSelect={(key) => {
+                if (key === DESK_LOCAL_SESSION_KEY) return;
+                props.onSelectSession(key);
+              }}
+            />
             <div className="desk-card-actions">
               <button
                 className="desk-card-close"
@@ -361,14 +402,6 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
               </button>
             </div>
           </div>
-          <DeskSessions
-            sessions={props.sessions}
-            selectedKey={props.selectedKey}
-            onSelect={(key) => {
-              if (key === DESK_LOCAL_SESSION_KEY) return;
-              props.onSelectSession(key);
-            }}
-          />
           <DeskConversation
             threadRef={props.threadRef}
             timeline={props.timeline}
@@ -385,6 +418,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
             onQuestion={props.onQuestion}
             onQuoteMessage={props.onQuoteMessage}
             onOpenAgentDetails={props.onOpenAgentDetails}
+            {...(props.onAbortToolCall ? { onAbortToolCall: props.onAbortToolCall } : {})}
           />
         </DeskPanel>
       ) : (
@@ -400,11 +434,6 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
       {inputCard}
     </div>
   );
-}
-
-function selectedRunStatus(sessions: DeskSession[], selectedKey: string): AgentRunStatus | null {
-  const session = sessions.find((candidate) => candidate.key === selectedKey) ?? null;
-  return session?.status ?? null;
 }
 
 function DeskAttachmentPreview(props: { attachment: ComposerImageAttachment }): ReactElement {

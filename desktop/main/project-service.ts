@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -48,11 +48,14 @@ import {
   type TaskDiffLedger,
   type ImageAttachmentMetadata,
   type TaskPlacement,
+  type TaskLabel,
   type TaskRecord,
   type TaskStatus,
+  type AppSettings,
   applyTaskStatus,
   canChangeTaskAccessMode,
   canChangeTaskOwner,
+  canDeleteTask,
   taskOccupiesPrimaryCheckout,
 } from "../shared/ipc.js";
 import { deleteClaimObject, initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
@@ -71,9 +74,10 @@ import {
 } from "./candidates.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { DesktopStateStore, reviewCheckLogPath, type DesktopStateV4, type ProjectRecord } from "./desktop-state-store.js";
+import { AppSettingsStore } from "./app-settings-store.js";
 import { CHECK_RESULT_STREAM_CHARS, formatCheckLogRead, splitLogLines, truncateTailWithNotice } from "../shared/check-log.js";
 import { assertSquadRunnable, snapshotSquad } from "./agent-service.js";
-import { isRosterOwner, type RosterOwner, type SquadSnapshot } from "../shared/ipc.js";
+import { AD_HOC_SQUAD_ID_PREFIX, AD_HOC_SQUAD_NAME, isRosterOwner, type RosterOwner, type SquadSnapshot } from "../shared/ipc.js";
 import {
   bulkRemovableWorktrees,
   inspectProjectFilePreview,
@@ -105,6 +109,7 @@ interface MemoryInterviewSession {
 export interface ProjectServiceOptions {
   stateRoot: string;
   store?: DesktopStateStore;
+  appSettingsStore?: AppSettingsStore;
   now?: () => Date;
   idGenerator?: () => string;
   candidateGenerator?: CandidateGeneratorPort;
@@ -129,6 +134,7 @@ export interface CapturedDeliverySnapshot {
 export class ProjectService {
   private readonly stateRoot: string;
   private readonly store: DesktopStateStore;
+  private readonly appSettingsStore: AppSettingsStore;
   private readonly now: () => Date;
   private readonly idGenerator: () => string;
   private readonly candidateGenerator: CandidateGeneratorPort | null;
@@ -146,10 +152,42 @@ export class ProjectService {
     this.stateRoot = options.stateRoot;
     this.now = options.now ?? (() => new Date());
     this.store = options.store ?? new DesktopStateStore({ stateRoot: options.stateRoot, now: this.now });
+    this.appSettingsStore = options.appSettingsStore ?? new AppSettingsStore({ stateRoot: options.stateRoot });
     this.idGenerator = options.idGenerator ?? (() => randomBytes(5).toString("hex"));
     this.candidateGenerator = options.candidateGenerator ?? null;
     this.checkTimeoutMs = options.checkTimeoutMs ?? 120_000;
     this.checkEnvironment = options.checkEnvironment;
+  }
+
+  async getAppSettings(): Promise<AppSettings> {
+    return this.appSettingsStore.read();
+  }
+
+  async updateAppSettings(settings: AppSettings): Promise<AppSettings> {
+    return this.appSettingsStore.update(settings);
+  }
+
+  /**
+   * Removes an accepted task's isolated worktree. A no-op when the task uses the
+   * primary checkout (which can never be removed) or when called on a task that
+   * is not yet accepted. Callers should invoke this only after the run is
+   * released so the acceptance evidence can still be read from the worktree.
+   */
+  async removeAcceptedTaskWorktree(taskId: string): Promise<void> {
+    const task = await this.requireTask(taskId);
+    if (task.status !== "accepted") throw new Error("Only accepted tasks can have their worktree removed.");
+    const snapshot = await this.listProjectWorktrees(task.repoId);
+    const requested = await realpath(task.worktreePath).catch(() => path.resolve(task.worktreePath));
+    const target = snapshot.worktrees.find((worktree) => worktree.path === requested
+      || path.resolve(worktree.path) === path.resolve(task.worktreePath));
+    if (!target) return; // Already gone.
+    if (target.kind === "primary" || task.placement === "primary") return; // The primary checkout can never be removed.
+    await removeInspectedWorktree({
+      repoRoot: snapshot.repoRoot,
+      snapshot,
+      worktreePath: task.worktreePath,
+      force: true,
+    });
   }
 
   async selectRepository(inputPath: string): Promise<ProjectPreflight> {
@@ -269,7 +307,7 @@ export class ProjectService {
     await this.saveState(state);
   }
 
-  async setTaskTitle(taskId: string, title: string): Promise<TaskRecord> {
+  async setTaskTitle(taskId: string, title: string, label?: TaskLabel): Promise<TaskRecord> {
     const trimmed = title.trim().replace(/\s+/g, " ").slice(0, 80);
     if (!trimmed) throw new Error("Task title is required.");
     const state = await this.loadState();
@@ -278,10 +316,31 @@ export class ProjectService {
     if (task.status === "accepted" || task.status === "abandoned") {
       throw new Error(`Task is ${task.status} and its title can no longer be changed.`);
     }
+    const nextLabel = label !== undefined ? label : task.label;
     const updated: TaskRecord = {
       ...task,
       title: trimmed,
       initialMessage: task.initialMessage ?? task.title,
+      ...(nextLabel !== undefined ? { label: nextLabel } : {}),
+      updatedAt: this.isoNow(),
+    };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
+  async setTaskInitialMessage(taskId: string, initialMessage: string): Promise<TaskRecord> {
+    const trimmed = initialMessage.trim();
+    if (!trimmed) throw new Error("Task initial message is required.");
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (task.status !== "ready_to_run" || task.agentSnapshot !== null) {
+      throw new Error(`Task initial message can only be changed before the task has started; task is ${task.status}.`);
+    }
+    const updated: TaskRecord = {
+      ...task,
+      initialMessage: trimmed,
       updatedAt: this.isoNow(),
     };
     state.tasks[taskId] = updated;
@@ -313,19 +372,73 @@ export class ProjectService {
     if (!ownerAgent || ownerAgent.status !== "active") {
       throw new Error(`Task owner must be an active Agent: ${ownerAgentId}`);
     }
+    const squadOwner = owner.type === "squad";
+    const runtimeSelection: TaskRecord["runtimeSelection"] = squadOwner
+      ? { mode: "inherit", target: null }
+      : task.runtimeSelection;
+    const runtimeTarget = squadOwner || runtimeSelection.mode === "inherit"
+      ? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget()
+      : task.runtimeTarget ?? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget();
     const updated: TaskRecord = {
       ...task,
       owner: { ...owner },
       ownerAgentId,
       squadSnapshot,
-      ...(task.runtimeSelection.mode === "inherit"
-        ? { runtimeTarget: ownerAgent.runtimeDefaults ?? defaultRuntimeTarget() }
-        : {}),
+      runtimeTarget,
+      runtimeSelection,
       updatedAt: this.isoNow(),
     };
     state.tasks[taskId] = updated;
     await this.saveState(state);
     return updated;
+  }
+
+  /**
+   * Pulls a roster Agent into a task's ad-hoc team. Agent-owned tasks carry no
+   * squad snapshot until the lead Agent invites someone; the first invite
+   * synthesizes an ad-hoc snapshot led by the task owner Agent. Squad-owned
+   * tasks keep the fixed snapshot captured at creation. Runs inside
+   * store.update so parallel invites cannot lose members.
+   */
+  async inviteTaskAgent(taskId: string, agentId: string): Promise<{ task: TaskRecord; memberName: string; alreadyMember: boolean }> {
+    return this.store.update((state) => {
+      const task = state.tasks[taskId];
+      if (!task) throw new Error(`Unknown task: ${taskId}`);
+      if (task.owner?.type === "squad") {
+        throw new Error("This task is owned by a squad with a fixed snapshot. Start a task owned by a single Agent for ad-hoc teaming.");
+      }
+      if (task.status === "accepted" || task.status === "abandoned") {
+        throw new Error(`Task is ${task.status} and its team can no longer be changed.`);
+      }
+      const agent = state.agents[agentId];
+      if (!agent || agent.status !== "active") throw new Error(`Invite an active Agent from the roster: ${agentId}`);
+      if (agentId === task.ownerAgentId) {
+        return { task: structuredClone(task), memberName: agent.name, alreadyMember: true };
+      }
+      const leaderAgent = state.agents[task.ownerAgentId];
+      if (!leaderAgent) throw new Error(`Task ${taskId} references an unknown Agent.`);
+      const existing = task.squadSnapshot ?? null;
+      if (existing?.members.some((member) => member.agentId === agentId)) {
+        return { task: structuredClone(task), memberName: agent.name, alreadyMember: true };
+      }
+      const members = existing
+        ? [...existing.members]
+        : [{ agentId: leaderAgent.id, name: leaderAgent.name, workspaceMode: leaderAgent.workspaceMode }];
+      members.push({ agentId: agent.id, name: agent.name, workspaceMode: agent.workspaceMode });
+      const squadSnapshot: SquadSnapshot = existing
+        ? { ...existing, members }
+        : {
+          squadId: `${AD_HOC_SQUAD_ID_PREFIX}${taskId}`,
+          name: AD_HOC_SQUAD_NAME,
+          leaderAgentId: leaderAgent.id,
+          members,
+          protocol: "leader_dispatch",
+          capturedAt: this.isoNow(),
+        };
+      const updated: TaskRecord = { ...task, squadSnapshot, updatedAt: this.isoNow() };
+      state.tasks[taskId] = updated;
+      return { task: structuredClone(updated), memberName: agent.name, alreadyMember: false };
+    });
   }
 
   async setTaskStatus(taskId: string, status: TaskStatus, issue: string | null = null): Promise<TaskRecord> {
@@ -521,16 +634,21 @@ export class ProjectService {
       preflight.ctxStatus === "uninitialized" ? "pending" : "not_needed";
     const status: TaskStatus = "ready_to_run";
     const now = this.isoNow();
+    const squadOwner = owner?.type === "squad";
+    const runtimeTarget = squadOwner || !input.runtimeTarget
+      ? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget()
+      : input.runtimeTarget;
+    const runtimeSelection: TaskRecord["runtimeSelection"] = squadOwner || !input.runtimeTarget
+      ? { mode: "inherit", target: null }
+      : { mode: "override", target: input.runtimeTarget };
     const task: TaskRecord = {
       id: taskId,
       repoId: preflight.repoId,
       title,
       initialMessage: title,
       checkCommand: input.checkCommand?.trim() ?? "",
-      runtimeTarget: input.runtimeTarget ?? ownerAgent.runtimeDefaults ?? defaultRuntimeTarget(),
-      runtimeSelection: input.runtimeTarget
-        ? { mode: "override", target: input.runtimeTarget }
-        : { mode: "inherit", target: null },
+      runtimeTarget,
+      runtimeSelection,
       accessMode: input.accessMode ?? "ask",
       ownerAgentId,
       owner,
@@ -553,6 +671,70 @@ export class ProjectService {
     state.repos[preflight.repoId] = this.projectRecordFromPreflight(preflight, state.repos[preflight.repoId], now);
     state.tasks[task.id] = task;
     await this.saveState(state);
+    return task;
+  }
+
+  async deleteTask(taskId: string): Promise<TaskRecord> {
+    const { task, repoRoot } = await this.store.update((state) => {
+      const current = state.tasks[taskId];
+      if (!current) throw new Error(`Unknown task: ${taskId}`);
+      if (!canDeleteTask(current)) {
+        if (current.status !== "ready_to_run") {
+          throw new Error(`Only queued todo tasks (ready_to_run) can be deleted; found ${current.status}.`);
+        }
+        throw new Error("Task has already started and cannot be deleted.");
+      }
+
+      if (current.handedOffFromTaskId && state.tasks[current.handedOffFromTaskId]) {
+        state.tasks[current.handedOffFromTaskId] = {
+          ...state.tasks[current.handedOffFromTaskId]!,
+          handedOffToTaskId: null,
+        };
+      }
+      if (current.handedOffToTaskId && state.tasks[current.handedOffToTaskId]) {
+        state.tasks[current.handedOffToTaskId] = {
+          ...state.tasks[current.handedOffToTaskId]!,
+          handedOffFromTaskId: null,
+        };
+      }
+
+      for (const [candidateId, candidate] of Object.entries(state.candidates)) {
+        if (candidate.taskId === taskId) delete state.candidates[candidateId];
+      }
+      delete state.briefings[taskId];
+      delete state.deliveryReviews[taskId];
+      delete state.deliveryReceipts[taskId];
+
+      for (const [runId, run] of Object.entries(state.agentRuns)) {
+        if (run.taskId === taskId) delete state.agentRuns[runId];
+      }
+      for (const [handoffId, handoff] of Object.entries(state.handoffs)) {
+        if (handoff.taskId === taskId) delete state.handoffs[handoffId];
+      }
+      for (const [assignmentId, assignment] of Object.entries(state.squadAssignments)) {
+        if (assignment.taskId === taskId) delete state.squadAssignments[assignmentId];
+      }
+
+      delete state.tasks[taskId];
+      const repo = state.repos[current.repoId];
+      return { task: current, repoRoot: repo?.repoRoot ?? null };
+    });
+
+    if (task.placement === "isolated" && repoRoot) {
+      await git(repoRoot, ["worktree", "remove", "--force", task.worktreePath]).catch(() => "");
+      await git(repoRoot, ["worktree", "prune"]).catch(() => "");
+      if (task.branchName) {
+        await git(repoRoot, ["branch", "-D", task.branchName]).catch(() => "");
+      }
+      const taskWorktreeDir = path.join(this.stateRoot, "worktrees", task.id);
+      await rm(taskWorktreeDir, { recursive: true, force: true }).catch(() => "");
+    }
+
+    const reviewDir = path.join(this.stateRoot, "reviews", task.id);
+    await rm(reviewDir, { recursive: true, force: true }).catch(() => "");
+    const reviewArchive = path.join(this.stateRoot, "reviews", "archive", `${task.id}.json`);
+    await rm(reviewArchive, { force: true }).catch(() => "");
+
     return task;
   }
 
@@ -1077,6 +1259,45 @@ export class ProjectService {
     const state = await this.loadState();
     if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
     return structuredClone(state.briefings[taskId] ?? null);
+  }
+
+  async getTaskContext(taskId: string): Promise<ProjectContextSnapshot> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    return projectContextSnapshot(task.repoId, task.worktreePath, this.isoNow());
+  }
+
+  async verifyTaskClaim(taskId: string, claimId: string): Promise<string[]> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "verify a claim");
+    if (task.status === "delivery_review") {
+      await this.verifyImpactedClaim(taskId, claimId);
+      return [claimId];
+    }
+    return verifyClaims(task.worktreePath, [claimId]);
+  }
+
+  async saveTaskClaim(
+    taskId: string,
+    claim: ContextClaimDraft,
+    previousId: string | null = null,
+  ): Promise<string> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "save a claim");
+    return upsertClaimObject(task.worktreePath, contextClaimFromDraft(claim), previousId);
+  }
+
+  async deleteTaskClaim(taskId: string, claimId: string): Promise<string> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    assertTaskContextMutable(task, "delete a claim");
+    return deleteClaimObject(task.worktreePath, claimId);
   }
 
   async getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null> {

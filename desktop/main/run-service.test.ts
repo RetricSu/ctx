@@ -5,8 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { initializeProject } from "../../src/core.js";
-import type { DeliveryReview, ImageAttachmentInput, OpenCodeModelRef, RunEventRecord, RuntimeTarget, TaskRecord, TaskRunEvent } from "../shared/ipc.js";
+import { initializeProject, sha256Text } from "../../src/core.js";
+import { deskTaskId, type CandidateDraft, type ContextClaimDraft, type DeliveryReview, type ImageAttachmentInput, type OpenCodeModelRef, type RunEventRecord, type RuntimeTarget, type TaskPermissionRequest, type TaskRecord, type TaskRunEvent } from "../shared/ipc.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
@@ -29,6 +29,9 @@ class FakeOpenCodeRun {
   permissionResult = true;
   throwOnPromptSessionIds: string[] = [];
   promptHook: ((sessionId: string, prompt: string) => void | Promise<void>) | null = null;
+  startHook: ((options: StartOptions) => void | Promise<void>) | null = null;
+  structuredResult: unknown | undefined = undefined;
+  structuredError: Error | null = null;
 
   setPromptRefusal(sessionIds: string[]): void {
     this.throwOnPromptSessionIds = sessionIds;
@@ -43,6 +46,7 @@ class FakeOpenCodeRun {
 
   async start(options: StartOptions): Promise<void> {
     this.starts.push(options);
+    await this.startHook?.(options);
   }
 
   async createSession(): Promise<string> {
@@ -66,6 +70,17 @@ class FakeOpenCodeRun {
     model?: OpenCodeModelRef,
   ): Promise<unknown> {
     this.structuredPrompts.push({ sessionId, prompt, schema, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+    if (this.structuredError) throw this.structuredError;
+    if (this.structuredResult !== undefined) return this.structuredResult;
+    const required = Array.isArray(schema.required) ? schema.required : [];
+    if (required.includes("conclusions")) {
+      return {
+        conclusions: "Member completed the assignment.",
+        evidence: "See the member run history.",
+        risks: "None noted.",
+        nextStep: "Continue as squad leader.",
+      };
+    }
     return { summary: "## Advice\n\n- Preserve the useful conclusion with evidence." };
   }
 
@@ -85,11 +100,11 @@ class FakeOpenCodeRun {
     return true;
   }
 
-  async steer(sessionId: string, prompt: string): Promise<boolean> {
+  steer?: ((sessionId: string, prompt: string) => Promise<boolean>) | undefined = async (sessionId: string, prompt: string) => {
     this.steers.push({ sessionId, prompt });
     this.prompts.push({ sessionId, prompt });
     return true;
-  }
+  };
 
   async resumeSession(sessionId: string): Promise<void> {
     this.resumes.push(sessionId);
@@ -222,7 +237,7 @@ function fakeSwitchFactory(
     inspectAll: async () => ({
       runtimes: [
         fakeRuntimeDescriptor("opencode", "OpenCode"),
-        fakeRuntimeDescriptor(nextRuntimeId, nextRuntimeId === "pi" ? "Pi" : nextRuntimeId === "dsh" ? "DeepSeek Harness" : nextRuntimeId),
+        fakeRuntimeDescriptor(nextRuntimeId, nextRuntimeId === "pi" ? "Pi" : nextRuntimeId === "omp" ? "Oh My Pi" : nextRuntimeId === "dsh" ? "DeepSeek Harness" : nextRuntimeId),
       ],
     }),
     createService: (target) => (target.runtimeId === nextRuntimeId ? next : previous) as unknown as AgentRuntimeService,
@@ -257,8 +272,9 @@ test("TaskRunService starts a main-lane Agent, handles permissions, follow-up, a
   assert.equal(fake.starts[0]?.workspaceMode, "read_write");
   assert.deepEqual(fake.starts[0]?.target, task.runtimeTarget);
   assert.equal(typeof fake.starts[0]?.toolSession?.invoke, "function");
-  assert.equal(await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "  Sidebar buttons  " }), "Renamed to Sidebar buttons");
+  assert.equal(await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "  Sidebar buttons  ", label: "feat" }), "Renamed to Sidebar buttons");
   assert.equal((await projectService.getTask(task.id)).title, "Sidebar buttons");
+  assert.equal((await projectService.getTask(task.id)).label, "feat");
   assert.equal(fake.prompts[0]?.sessionId, "session-run");
   assert.equal(fake.prompts[0]?.prompt.includes("Accepted ctx claims"), true);
   assert.match(fake.prompts[0]?.prompt ?? "", /You are working on one ctx Desktop task/);
@@ -322,11 +338,39 @@ test("TaskRunService starts a main-lane Agent, handles permissions, follow-up, a
   assert.equal(fake.prompts.at(-1)?.prompt, "Then run the focused tests.");
 
   const stopped = await runService.stopTask(task.id);
-  assert.equal(stopped.status, "needs_attention");
+  assert.equal(stopped.status, "delivery_review");
   assert.deepEqual(fake.aborts, ["session-run"]);
   assert.equal(fake.stopped, true);
   assert.equal(runEvents.some((event) => String(JSON.stringify(event)).includes("permission-one")), true);
   assert.deepEqual(events, []);
+});
+
+test("TaskRunService lets a user accept after manually stopping the Agent", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-stop-accept-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Accept stopped work", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "text", sessionId: "session-run", text: "The last response was stopped." });
+  await waitForCondition(() => runEvents.some((event) => event.kind === "text" && event.text.includes("last response")));
+
+  const stopped = await runService.stopTask(task.id);
+
+  assert.equal(stopped.status, "delivery_review");
+  assert.equal((await runService.listTaskAgentRuns(task.id)).at(-1)?.status, "stopped");
+  assert.ok(await projectService.getLatestDeliveryReview(task.id));
+  assert.equal(runEvents.some((event) => event.kind === "delivery-review"), true);
+
+  const receipt = await runService.acceptDelivery(task.id);
+
+  assert.equal(receipt.finalDecision, "accepted");
+  assert.equal((await projectService.getTask(task.id)).status, "accepted");
 });
 
 test("a named task can still be renamed on later Agent runs", async () => {
@@ -347,13 +391,17 @@ test("a named task can still be renamed on later Agent runs", async () => {
   await runService.runTask(task.id);
   assert.match(fake.prompts[0]?.prompt ?? "", /rename_task/);
   assert.match(fake.prompts[0]?.prompt ?? "", /already a short name/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /lacks a category label/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /required label \(feat, bug, idea, docs, chore\)/);
+  assert.match(fake.prompts[0]?.prompt ?? "", /current short title/);
   assert.match(fake.prompts[0]?.prompt ?? "", /not just this follow-up/);
   assert.equal(typeof fake.starts[0]?.toolSession?.invoke, "function");
   assert.equal(
-    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Resolve merge conflict" }),
+    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Resolve merge conflict", label: "chore" }),
     "Renamed to Resolve merge conflict",
   );
   assert.equal((await projectService.getTask(task.id)).title, "Resolve merge conflict");
+  assert.equal((await projectService.getTask(task.id)).label, "chore");
   await runService.stopTask(task.id);
 });
 
@@ -375,14 +423,15 @@ test("rename_task can rename again after the first title", async () => {
   assert.match(fake.prompts[0]?.prompt ?? "", /rename_task/);
   assert.match(fake.prompts[0]?.prompt ?? "", /whole conversation/);
   assert.equal(
-    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Fix sidebar stickiness" }),
+    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Fix sidebar stickiness", label: "bug" }),
     "Renamed to Fix sidebar stickiness",
   );
   assert.equal(
-    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Resolve merge conflict" }),
+    await fake.starts[0]?.toolSession?.invoke("rename_task", { title: "Resolve merge conflict", label: "chore" }),
     "Renamed to Resolve merge conflict",
   );
   assert.equal((await projectService.getTask(task.id)).title, "Resolve merge conflict");
+  assert.equal((await projectService.getTask(task.id)).label, "chore");
   await runService.stopTask(task.id);
 });
 
@@ -644,6 +693,74 @@ test("TaskRunService list tools return compact roster and project rows", async (
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService inspect_agent returns full contract and runtime defaults by id", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Inspect agent task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  // 1. inspect_agent on agent_generalist returns real instructions, outputContract, runtime, and compact header
+  const generalist = await toolSession.invoke("inspect_agent", { agentId: "agent_generalist" });
+  assert.match(generalist, /^agent_generalist  Generalist  active  rw\/full  default  current/);
+  assert.match(generalist, /Description: A flexible collaborator for planning, implementation, and everyday repository work\./);
+  assert.match(generalist, /Runtime defaults: inherit\n  runtimeId: inherit\n  profileId: -\n  providerId: -\n  modelId: -\n  reasoningEffort: -/);
+  assert.match(generalist, /Instructions:\nWork as a pragmatic generalist\. Inspect current evidence, keep changes scoped, and surface uncertainty clearly\./);
+  assert.match(generalist, /Output contract:\nReturn a concise summary of the work, changed files, checks run, and any unresolved risks\./);
+
+  // 2. list_agents still omits those bulky fields
+  const agentsList = await toolSession.invoke("list_agents", {});
+  assert.doesNotMatch(agentsList, /pragmatic generalist/i);
+  assert.doesNotMatch(agentsList, /Return a concise summary/);
+
+  // 3. Unknown agent id throws / rejects
+  await assert.rejects(
+    toolSession.invoke("inspect_agent", { agentId: "agent_unknown" }),
+    /Unknown Agent: agent_unknown/,
+  );
+
+  // 4. Inspect an agent with configured runtime defaults and archived agent
+  const agents = new AgentService(projectService.getStateStore());
+  const created = await agents.createAgent({
+    name: "Specialist",
+    description: "Deep specialist",
+    instructions: "Follow custom deep instructions.",
+    outputContract: "Deliver deep artifacts.",
+    icon: "search",
+    color: "#e07a3f",
+    workspaceMode: "read_only",
+    accessCeiling: "ask",
+    runtimeDefaults: {
+      runtimeId: "opencode",
+      profileId: "prod",
+      model: { providerId: "openai", modelId: "gpt-5" },
+      reasoningEffort: "high",
+    },
+  });
+  const custom = await toolSession.invoke("inspect_agent", { agentId: created.id });
+  assert.match(custom, new RegExp(`^${created.id}  Specialist  active  ro/ask`));
+  assert.match(custom, /Runtime defaults:\n  runtimeId: opencode\n  profileId: prod\n  providerId: openai\n  modelId: gpt-5\n  reasoningEffort: high/);
+  assert.match(custom, /Instructions:\nFollow custom deep instructions\./);
+  assert.match(custom, /Output contract:\nDeliver deep artifacts\./);
+
+  // Archive this agent and verify inspect_agent still loads it
+  await agents.archiveAgent(created.id);
+  const archived = await toolSession.invoke("inspect_agent", { agentId: created.id });
+  assert.match(archived, new RegExp(`^${created.id}  Specialist  archived  ro/ask`));
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService inspect_usage returns compact provider rows from UsageService.read", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
@@ -779,6 +896,8 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
   });
   const fake = new FakeOpenCodeRun();
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const runEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => runEvents.push(event));
   await runService.runTask(task.id);
   const toolSession = fake.starts[0]?.toolSession;
   assert.ok(toolSession);
@@ -857,18 +976,92 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
   assert.ok(queuedTask);
   assert.equal(queuedTask.status, "ready_to_run");
   assert.equal(fake.starts.length, 4);
+  assert.equal(
+    runEvents.some((event) => event.kind === "status" && event.taskId === queuedTask.id && event.status === "ready_to_run"),
+    true,
+  );
+
+  const reviewer = (await agents.listAgents()).find((item) => item.id === "agent_reviewer");
+  assert.ok(reviewer);
+  const reviewerRuntime: RuntimeTarget = {
+    runtimeId: "opencode",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-3-5-sonnet" },
+    reasoningEffort: null,
+  };
+  await agents.updateAgent({ ...reviewer, runtimeDefaults: reviewerRuntime });
+
+  // Update queued task to squad
+  const updatedToSquad = await toolSession.invoke("update_task_owner", {
+    taskId: queuedTask.id,
+    ownerType: "squad",
+    ownerId: squad.id,
+  });
+  assert.match(updatedToSquad, /Updated owner of task Queue docs pass \(task_/);
+  assert.match(updatedToSquad, new RegExp(`to squad:${squad.id}`));
+  assert.match(updatedToSquad, /It does not change this task/);
+  const queuedAfterSquad = await projectService.getTask(queuedTask.id);
+  assert.equal(queuedAfterSquad.ownerAgentId, squad.leaderAgentId);
+  assert.deepEqual(queuedAfterSquad.owner, { type: "squad", id: squad.id });
+  assert.ok(queuedAfterSquad.squadSnapshot);
+  assert.equal(queuedAfterSquad.squadSnapshot?.squadId, squad.id);
+  assert.equal(queuedAfterSquad.status, "ready_to_run");
+  // Caller task is untouched
+  const callerAfterSquad = await projectService.getTask(task.id);
+  assert.equal(callerAfterSquad.title, "Create task tool");
+  assert.equal(callerAfterSquad.ownerAgentId, "agent_generalist");
+  assert.deepEqual(callerAfterSquad.owner, { type: "agent", id: "agent_generalist" });
+
+  // Update queued task to agent (agent_reviewer)
+  const updatedToAgent = await toolSession.invoke("update_task_owner", {
+    taskId: queuedTask.id,
+    ownerType: "agent",
+    ownerId: "agent_reviewer",
+  });
+  assert.match(updatedToAgent, /Updated owner of task Queue docs pass \(task_/);
+  assert.match(updatedToAgent, /to agent:agent_reviewer/);
+  assert.match(updatedToAgent, /It does not change this task/);
+  const queuedAfterAgent = await projectService.getTask(queuedTask.id);
+  assert.equal(queuedAfterAgent.ownerAgentId, "agent_reviewer");
+  assert.deepEqual(queuedAfterAgent.owner, { type: "agent", id: "agent_reviewer" });
+  assert.equal(queuedAfterAgent.squadSnapshot, null);
+  // inherit runtime follows the new Agent
+  assert.deepEqual(queuedAfterAgent.runtimeTarget, reviewerRuntime);
+  assert.deepEqual(queuedAfterAgent.runtimeSelection, { mode: "inherit", target: null });
+  assert.equal(queuedAfterAgent.status, "ready_to_run");
+  // Caller task is untouched
+  const callerAfterAgent = await projectService.getTask(task.id);
+  assert.equal(callerAfterAgent.title, "Create task tool");
+  assert.equal(callerAfterAgent.ownerAgentId, "agent_generalist");
+  assert.deepEqual(callerAfterAgent.owner, { type: "agent", id: "agent_generalist" });
 
   const started = await toolSession.invoke("start_task", { taskId: queuedTask.id });
   assert.match(started, /Started task Queue docs pass \(task_/);
   assert.equal((await projectService.getTask(queuedTask.id)).status, "running");
+  assert.equal((await projectService.getTask(queuedTask.id)).ownerAgentId, "agent_reviewer");
+  assert.deepEqual((await projectService.getTask(queuedTask.id)).owner, { type: "agent", id: "agent_reviewer" });
   assert.equal(fake.starts.length, 5);
   assert.equal(fake.starts[4]?.cwd, queuedTask.worktreePath);
   // start_task does not switch the caller's task.
   assert.equal((await projectService.getTask(task.id)).title, "Create task tool");
+  assert.deepEqual((await projectService.getTask(task.id)).owner, { type: "agent", id: "agent_generalist" });
 
   await assert.rejects(toolSession.invoke("start_task", { taskId: queuedTask.id }), /must be ready_to_run or needs_attention/);
   await assert.rejects(toolSession.invoke("start_task", {}), /taskId required/);
   await assert.rejects(toolSession.invoke("start_task", { taskId: "task_missing" }), /Unknown task/);
+
+  // update_task_owner rejects running tasks
+  await assert.rejects(
+    toolSession.invoke("update_task_owner", { taskId: queuedTask.id, ownerId: "agent_generalist" }),
+    /Task owner cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task_owner", { taskId: created.id, ownerId: "agent_reviewer" }),
+    /Task owner cannot be changed while the task is running/,
+  );
+  await assert.rejects(toolSession.invoke("update_task_owner", {}), /taskId required/);
+  await assert.rejects(toolSession.invoke("update_task_owner", { taskId: queuedTask.id }), /ownerId required/);
+  await assert.rejects(toolSession.invoke("update_task_owner", { taskId: "task_missing", ownerId: "agent_reviewer" }), /Unknown task/);
 
   const otherRepo = makeRepo();
   const otherPreflight = await projectService.selectRepository(otherRepo);
@@ -881,6 +1074,13 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
   await assert.rejects(toolSession.invoke("start_task", { taskId: otherTask.id }), /Task is not in this project/);
   assert.equal((await projectService.getTask(otherTask.id)).status, "ready_to_run");
 
+  // update_task_owner rejects tasks in other projects
+  await assert.rejects(
+    toolSession.invoke("update_task_owner", { taskId: otherTask.id, ownerId: "agent_reviewer" }),
+    /Task is not in this project/,
+  );
+  assert.equal((await projectService.getTask(otherTask.id)).ownerAgentId, "agent_generalist");
+
   await assert.rejects(toolSession.invoke("create_task", {}), /title required/);
   await assert.rejects(toolSession.invoke("create_task", {
     title: "Nope",
@@ -891,7 +1091,176 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
     modelId: "gpt-5",
   }), /Squad owners cannot override runtime/);
 
-  for (const taskId of [task.id, created.id, sibling.id, squadTask.id, queuedTask.id, otherTask.id]) {
+  // update_task validation: requires taskId and at least one field
+  await assert.rejects(toolSession.invoke("update_task", {}), /taskId required/);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: otherTask.id }), /at least one field to change/);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: "task_missing", title: "Missing" }), /Unknown task/);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: otherTask.id, title: "Nope" }), /Task is not in this project/);
+
+  // update_task rejects desk targets
+  const deskId = deskTaskId(preflight.repoId);
+  await assert.rejects(toolSession.invoke("update_task", { taskId: deskId, title: "Desk patch" }), /Desk is not a construction task/);
+
+  // update_task rejects running tasks for owner, accessMode, runtime, message
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, ownerId: "agent_generalist" }),
+    /Task owner cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, accessMode: "full" }),
+    /Task access mode cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, runtimeId: "opencode" }),
+    /Task runtime cannot be changed while the task is running/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: queuedTask.id, message: "New prompt" }),
+    /Task initial message can only be changed before the task has started/,
+  );
+
+  // update_task rejects squad owner with runtime override
+  await assert.rejects(toolSession.invoke("update_task", {
+    taskId: otherTask.id,
+    ownerType: "squad",
+    ownerId: squad.id,
+    runtimeId: "opencode",
+    providerId: "openai",
+    modelId: "gpt-5",
+  }), /Squad owners cannot override runtime/);
+
+  // Create a queued Todo task to test update_task fields and events
+  const todoTask = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Original todo title",
+    checkCommand: "",
+    accessMode: "ask",
+  });
+  assert.equal(todoTask.status, "ready_to_run");
+  assert.equal(todoTask.title, "Original todo title");
+  assert.equal(todoTask.initialMessage, "Original todo title");
+
+  const emittedEvents: TaskRunEvent[] = [];
+  const unsubscribe = runService.subscribe((event) => emittedEvents.push(event));
+
+  // 1. Update title only: emits status and task-renamed on target, caller task unchanged
+  const titleResult = await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    title: "Custom renamed title",
+  });
+  assert.match(titleResult, /Updated task Custom renamed title \(task_/);
+  assert.match(titleResult, /It does not change this task/);
+  const afterRename = await projectService.getTask(todoTask.id);
+  assert.equal(afterRename.title, "Custom renamed title");
+  assert.equal(afterRename.initialMessage, "Original todo title");
+  // Caller task is untouched
+  const callerAfterTitle = await projectService.getTask(task.id);
+  assert.equal(callerAfterTitle.title, "Create task tool");
+  assert.equal(callerAfterTitle.accessMode, "auto");
+  assert.ok(emittedEvents.some((e) => e.taskId === todoTask.id && e.kind === "task-renamed" && (e as { title: string }).title === "Custom renamed title"));
+  assert.ok(emittedEvents.some((e) => e.taskId === todoTask.id && e.kind === "status"));
+
+  // 2. Update message when title was already customized: title stays customized
+  const messageResult = await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    message: "Brand new initial prompt",
+  });
+  assert.match(messageResult, /Updated task Custom renamed title \(task_/);
+  const afterMessage = await projectService.getTask(todoTask.id);
+  assert.equal(afterMessage.title, "Custom renamed title");
+  assert.equal(afterMessage.initialMessage, "Brand new initial prompt");
+
+  // 3. Update message when title still equals old initialMessage: syncs title with message
+  const syncedTodo = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Sync title and message",
+    checkCommand: "",
+    accessMode: "ask",
+  });
+  emittedEvents.length = 0;
+  const syncedResult = await toolSession.invoke("update_task", {
+    taskId: syncedTodo.id,
+    message: "Brand new synced message",
+  });
+  assert.match(syncedResult, /Updated task Brand new synced message/);
+  const afterSynced = await projectService.getTask(syncedTodo.id);
+  assert.equal(afterSynced.title, "Brand new synced message");
+  assert.equal(afterSynced.initialMessage, "Brand new synced message");
+  assert.ok(emittedEvents.some((e) => e.taskId === syncedTodo.id && e.kind === "task-renamed" && (e as { title: string }).title === "Brand new synced message"));
+
+  // 4. Update accessMode: changes target, caller accessMode unchanged
+  const accessResult = await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    accessMode: "full",
+  });
+  assert.match(accessResult, /Updated task Custom renamed title/);
+  const afterAccess = await projectService.getTask(todoTask.id);
+  assert.equal(afterAccess.accessMode, "full");
+  const callerAfterAccess = await projectService.getTask(task.id);
+  assert.equal(callerAfterAccess.accessMode, "auto");
+
+  // 5. Update runtime override and inheritRuntime
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    runtimeId: "opencode",
+    providerId: "anthropic",
+    modelId: "claude-3-5-sonnet",
+  });
+  const afterRuntimeOverride = await projectService.getTask(todoTask.id);
+  assert.equal(afterRuntimeOverride.runtimeSelection.mode, "override");
+  assert.equal(afterRuntimeOverride.runtimeTarget?.model?.modelId, "claude-3-5-sonnet");
+
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    inheritRuntime: true,
+  });
+  const afterInherit = await projectService.getTask(todoTask.id);
+  assert.equal(afterInherit.runtimeSelection.mode, "inherit");
+
+  // 6. Update owner to squad, and verify squad cannot override runtime
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    ownerType: "squad",
+    ownerId: squad.id,
+  });
+  const afterSquad = await projectService.getTask(todoTask.id);
+  assert.deepEqual(afterSquad.owner, { type: "squad", id: squad.id });
+  assert.equal(afterSquad.ownerAgentId, squad.leaderAgentId);
+
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: todoTask.id, runtimeId: "opencode", providerId: "openai", modelId: "gpt-5" }),
+    /Squad owners cannot override runtime/,
+  );
+  await assert.rejects(
+    toolSession.invoke("update_task", { taskId: todoTask.id, inheritRuntime: true }),
+    /Squad owners cannot override runtime/,
+  );
+
+  // 7. Update owner back to agent
+  await toolSession.invoke("update_task", {
+    taskId: todoTask.id,
+    ownerType: "agent",
+    ownerId: "agent_reviewer",
+  });
+  const afterAgent = await projectService.getTask(todoTask.id);
+  assert.deepEqual(afterAgent.owner, { type: "agent", id: "agent_reviewer" });
+
+  // delete_task validation:
+  await assert.rejects(toolSession.invoke("delete_task", {}), /taskId required/);
+  await assert.rejects(toolSession.invoke("delete_task", { taskId: "task_missing" }), /Unknown task/);
+  await assert.rejects(toolSession.invoke("delete_task", { taskId: otherTask.id }), /Task is not in this project/);
+  await assert.rejects(toolSession.invoke("delete_task", { taskId: task.id }), /A task cannot delete itself/);
+  await assert.rejects(toolSession.invoke("delete_task", { taskId: queuedTask.id }), /Only unstarted ready_to_run tasks can be deleted/);
+
+  // Successfully delete queued todoTask
+  const deleteResult = await toolSession.invoke("delete_task", { taskId: todoTask.id });
+  assert.match(deleteResult, /Deleted task/);
+  await assert.rejects(() => projectService.getTask(todoTask.id), /Unknown task/);
+  assert.equal(fs.existsSync(todoTask.worktreePath), false);
+
+  unsubscribe();
+
+  for (const taskId of [task.id, created.id, sibling.id, squadTask.id, queuedTask.id, otherTask.id, todoTask.id, syncedTodo.id]) {
     await runService.stopTask(taskId).catch(() => undefined);
   }
 });
@@ -974,6 +1343,51 @@ test("TaskRunService shutdown parks idle delivery sessions instead of interrupti
   await runService.acceptDelivery(task.id);
   assert.equal((await projectService.getTask(task.id)).status, "accepted");
 });
+
+test("acceptDelivery removes an accepted worktree when the app setting is enabled", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Delete on accept", checkCommand: "" });
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  await projectService.updateAppSettings({ deleteWorktreeOnAccept: true });
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  const receipt = await runService.acceptDelivery(task.id);
+  assert.equal(receipt.finalDecision, "accepted");
+  assert.equal((await projectService.getTask(task.id)).status, "accepted");
+  assert.equal(fs.existsSync(task.worktreePath), false);
+
+  await runService.shutdown();
+});
+
+test("acceptDelivery keeps the worktree by default (retain)", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Retain on accept", checkCommand: "" });
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  await runService.acceptDelivery(task.id);
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  await runService.shutdown();
+});
+
 
 test("TaskRunService shutdown lets a parked delivery session resume on follow-up", async () => {
   const repo = makeRepo();
@@ -1385,6 +1799,24 @@ test("TaskRunService clears a reconnect notice when recovery ends in idle", asyn
   await runService.stopTask(task.id);
 });
 
+test("TaskRunService does not report provider recovery for a normal idle", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-normal-idle-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Normal idle", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  assert.equal(runEvents.some((event) => event.kind === "status" && event.message === "Provider connection restored."), false);
+});
+
 test("TaskRunService stop aborts an in-flight delivery review check", async () => {
   const task = fakeTask("checking-task", "ready_to_run");
   const projectService = new AbortableProjectService(task);
@@ -1556,6 +1988,29 @@ test("side chat is multi-turn, read-only, role-agnostic, and isolated until expl
   const summaryEvent = events.find((event) => event.kind === "side-chat-summary");
   assert.equal(summaryEvent?.payload.summary, summary);
   assert.equal((await projectService.getTask(task.id)).ownerAgentId, "agent_generalist");
+});
+
+test("side chat lets an empty opening message and an empty follow-up through with a default prompt", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ask another Agent", checkCommand: "" });
+  writeFileSync(path.join(task.worktreePath, "consultation.ts"), "export const evidence = true;\n");
+  const sideAgent = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => sideAgent));
+
+  // An empty opening message still opens the side chat and gives the Agent a default kick-off.
+  const run = await runService.startSideChat({ taskId: task.id, agentId: "agent_builder", message: "   " });
+  assert.equal(run.lane, "side");
+  assert.match(sideAgent.prompts[0]?.prompt ?? "", /Review the task and offer your advice\./);
+
+  sideAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+
+  // An empty follow-up nudge keeps the conversation going.
+  await runService.resumeSideChat({ runId: run.id, message: "   " });
+  assert.equal(sideAgent.prompts.at(-1)?.prompt, "Continue.");
 });
 
 test("side chat resumes after app shutdown by rejoining the persisted provider session", async () => {
@@ -2698,6 +3153,85 @@ class HoldDeliveryReview extends ProjectService {
   }
 }
 
+test("agent-owned task leader pulls a roster Agent into an ad-hoc team by assigning them", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-adhoc-assign-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Ad-hoc teaming",
+    checkCommand: "",
+  });
+  assert.equal(task.squadSnapshot ?? null, null);
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  const result = await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review the diff" });
+  assert.match(result, /Started Reviewer/);
+  assert.match(result, /Invited Reviewer into the ad-hoc team/);
+
+  const updated = await projectService.getTask(task.id);
+  assert.equal(updated.squadSnapshot?.squadId, `adhoc_${task.id}`);
+  assert.equal(updated.squadSnapshot?.leaderAgentId, task.ownerAgentId);
+  assert.deepEqual(
+    updated.squadSnapshot?.members.map((item) => item.agentId),
+    [task.ownerAgentId, "agent_reviewer"],
+  );
+
+  const assignments = await runService.listTaskAssignments(task.id);
+  assert.equal(assignments[0]?.status, "running");
+  assert.equal(assignments[0]?.toAgentId, "agent_reviewer");
+  assert.equal(assignments[0]?.squadId, `adhoc_${task.id}`);
+  assert.equal(runService.listLiveSessions().sessions.filter((session) => session.taskId === task.id).length, 2);
+
+  // The ad-hoc leader can steer the invited member.
+  const steer = await tools.invoke("steer_squad_member", { agentId: "agent_reviewer", message: "Focus on the diff ledger." });
+  assert.match(steer, /Sent steering interruption to Reviewer/);
+
+  // The leader cannot assign themself.
+  await assert.rejects(
+    () => tools.invoke("assign_squad_member", { agentId: task.ownerAgentId, goal: "Do it all" }),
+    /not the leader/,
+  );
+});
+
+test("fixed squads cannot invite roster Agents outside the snapshot", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-fixed-squad-assign-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Fixed squad",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => leader));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await assert.rejects(
+    () => tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement the fix" }),
+    /not in this squad snapshot/,
+  );
+  assert.equal((await projectService.getTask(task.id)).squadSnapshot?.members.length, 2);
+});
+
 test("squad member permission is answered on the member run while the leader stays live", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-perm-"));
@@ -2828,7 +3362,7 @@ test("side chat on a squad task does not receive the leader contract", async () 
   assert.doesNotMatch(side.prompts[0]?.system ?? "", /assign_squad_member/);
 });
 
-test("writable squad members stay serial and lock leader follow-ups", async () => {
+test("writable squad members stay serial while leader receives follow-ups", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-write-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -2863,10 +3397,477 @@ test("writable squad members stay serial and lock leader follow-ups", async () =
   assert.equal((await projectService.getTask(task.id)).status, "running");
   const promptsBefore = leader.prompts.length;
   await runService.sendFollowup({ taskId: task.id, message: "Keep going on the plan." });
-  assert.equal(leader.prompts.length, promptsBefore);
+  assert.equal(leader.prompts.length, promptsBefore + 1);
+  const prompt = leader.prompts.at(-1)?.prompt ?? "";
+  assert.match(prompt, /A squad member currently has exclusive write access to the worktree/);
+  assert.match(prompt, /Keep going on the plan\./);
   await assert.rejects(
     tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Another write" }),
     /already running or queued/,
+  );
+});
+
+test("squad leader can steer a live member and records member followup", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-steer-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Steer Squad",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Steer member",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const builder = new FakeOpenCodeRun();
+  const services = [leader, builder];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  const steerResult = await tools.invoke("steer_squad_member", {
+    agentId: "agent_builder",
+    message: "Stop running tests; inspect types first.",
+  });
+  assert.match(steerResult, /Sent steering interruption/);
+  assert.equal(builder.steers.length, 1);
+  assert.equal(builder.steers[0]?.prompt, "Stop running tests; inspect types first.");
+
+  // Assignment remains running
+  await pause();
+  const assignments = await runService.listTaskAssignments(task.id);
+  const assignment = assignments.find((item) => item.memberRunId === memberRun.id);
+  assert.equal(assignment?.status, "running");
+
+  // Followup event recorded and emitted on member run
+  const memberFollowup = emittedEvents.find(
+    (event) => event.lane === "member" && event.kind === "followup" && event.status === "sent" && event.message === "Stop running tests; inspect types first.",
+  );
+  assert.ok(memberFollowup);
+
+  const persisted = await runService.listRunEvents(memberRun.id);
+  assert.equal(persisted.some((event) => event.kind === "followup" && event.payload.message === "Stop running tests; inspect types first."), true);
+
+  // Output event from member clears sendingFollowup, allowing subsequent real idle to complete
+  builder.emit({ kind: "text", sessionId: "session-run", text: "Inspecting types first." });
+  await pause();
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((p) => p.prompt.includes("Squad assignment result")));
+  const assignmentsAfter = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsAfter.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
+});
+
+test("steer_squad_member ignores idle emitted during steer and leaves assignment running", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-steer-idle-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Steer Squad",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Steer member abort idle",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+
+  class SteerIdleOpenCodeRun extends FakeOpenCodeRun {
+    override steer = async (sessionId: string, prompt: string): Promise<boolean> => {
+      this.steers.push({ sessionId, prompt });
+      this.prompts.push({ sessionId, prompt });
+      this.emit({ kind: "idle", sessionId });
+      return true;
+    };
+  }
+
+  const leader = new FakeOpenCodeRun();
+  const builder = new SteerIdleOpenCodeRun();
+  const services = [leader, builder];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  const leaderPromptsBefore = leader.prompts.length;
+
+  const steerResult = await tools.invoke("steer_squad_member", {
+    agentId: "agent_builder",
+    message: "Refocus on the core issue first.",
+  });
+  assert.match(steerResult, /Sent steering interruption/);
+  assert.equal(builder.steers.length, 1);
+
+  // Await to ensure the member event chain flushes the abort idle
+  await pause();
+
+  // Assignment remains running and was not marked completed by the abort idle
+  const assignments = await runService.listTaskAssignments(task.id);
+  const assignment = assignments.find((item) => item.memberRunId === memberRun.id);
+  assert.equal(assignment?.status, "running");
+
+  // finishMemberAssignment did not feed results back to the leader
+  assert.equal(leader.prompts.length, leaderPromptsBefore);
+  assert.equal(emittedEvents.some((event) => event.kind === "followup" && event.source === "squad-assignment"), false);
+  assert.equal(
+    leader.prompts.some((p) => p.prompt.includes("Squad assignment result")),
+    false,
+  );
+
+  // A later real member idle can still complete the assignment
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((p) => p.prompt.includes("Squad assignment result")));
+  const assignmentsAfter = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsAfter.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
+});
+
+test("steer_squad_member leaves sendingFollowup until tool event clears it allowing completion", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-steer-tool-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Steer Squad",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Steer member tool",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+
+  const leader = new FakeOpenCodeRun();
+  const builder = new FakeOpenCodeRun();
+  const services = [leader, builder];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  await tools.invoke("steer_squad_member", {
+    agentId: "agent_builder",
+    message: "Run diagnostics instead.",
+  });
+  await pause();
+
+  // Member emits a tool call, which clears sendingFollowup
+  builder.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "bash",
+    status: "completed",
+    title: "npm test",
+  });
+  await pause();
+
+  // Subsequent idle completes the assignment
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((p) => p.prompt.includes("Squad assignment result")));
+  const assignmentsAfter = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsAfter.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
+});
+
+test("squad member completion injects a bounded structured card instead of raw output", async () => {
+  const member = new FakeOpenCodeRun();
+  member.structuredResult = {
+    conclusions: "The unused export can be deleted.",
+    evidence: "`reuseStatus` is unused in operator.tsx.",
+    risks: "No product behavior change.",
+    nextStep: "Apply the deletion and continue.",
+  };
+  const { runService, task, leader, memberRun } = await parkedSquadWithReviewer({
+    title: "Compress member result",
+    goal: "Review the unused export.",
+    member,
+  });
+  const rawDump = `UNIQUE_SQUAD_RAW_MARKER_7f3a\n${"dump line\n".repeat(2_000)}UNIQUE_SQUAD_RAW_MARKER_7f3a`;
+  member.emit({ kind: "text", sessionId: "session-run", text: rawDump });
+  member.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+
+  const prompt = leader.prompts.find((item) => item.prompt.includes("Squad assignment result"))?.prompt ?? "";
+  assert.match(prompt, /Treat this as an inspectable member artifact, not as accepted Context\. Continue as squad leader\./);
+  assert.match(prompt, /Conclusions:\nThe unused export can be deleted\./);
+  assert.match(prompt, /Evidence:\n`reuseStatus` is unused in operator\.tsx\./);
+  assert.match(prompt, /Risks:\nNo product behavior change\./);
+  assert.match(prompt, /Next step:\nApply the deletion and continue\./);
+  assert.doesNotMatch(prompt, /UNIQUE_SQUAD_RAW_MARKER_7f3a/);
+  assert.equal(prompt.includes(rawDump), false);
+  assert.ok(prompt.length < 4_000);
+
+  const assignment = (await runService.listTaskAssignments(task.id)).find((item) => item.memberRunId === memberRun.id);
+  assert.equal(assignment?.status, "completed");
+  assert.equal(assignment?.resultSummary, [
+    "Conclusions:",
+    "The unused export can be deleted.",
+    "",
+    "Evidence:",
+    "`reuseStatus` is unused in operator.tsx.",
+    "",
+    "Risks:",
+    "No product behavior change.",
+    "",
+    "Next step:",
+    "Apply the deletion and continue.",
+  ].join("\n"));
+
+  const recorded = (await runService.listRunEvents(memberRun.id))
+    .filter((event) => event.kind === "text")
+    .map((event) => event.payload.text)
+    .join("");
+  assert.equal(recorded, rawDump);
+  assert.equal(member.structuredPrompts.length, 1);
+  assert.match(member.structuredPrompts[0]?.prompt ?? "", /squad assignment result/i);
+});
+
+test("squad member completion falls back to a bounded card when structured summary fails", async () => {
+  const member = new FakeOpenCodeRun();
+  member.structuredError = new Error("structured failed");
+  const { runService, task, leader, memberRun } = await parkedSquadWithReviewer({
+    title: "Fallback member result",
+    goal: "Review the unused export.",
+    member,
+  });
+  const rawDump = `UNIQUE_SQUAD_FALLBACK_MARKER_9c1e\n${"dump line\n".repeat(2_000)}UNIQUE_SQUAD_FALLBACK_MARKER_9c1e`;
+  member.emit({ kind: "text", sessionId: "session-run", text: rawDump });
+  member.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+
+  const prompt = leader.prompts.find((item) => item.prompt.includes("Squad assignment result"))?.prompt ?? "";
+  assert.match(prompt, /Treat this as an inspectable member artifact, not as accepted Context\. Continue as squad leader\./);
+  assert.match(prompt, /structured summary could not be produced/i);
+  assert.match(prompt, /Structured summary is unavailable/);
+  assert.equal(prompt.includes(rawDump), false);
+  assert.ok(prompt.length < 8_000);
+  assert.ok((prompt.match(/dump line/g) ?? []).length < 150);
+
+  const assignment = (await runService.listTaskAssignments(task.id)).find((item) => item.memberRunId === memberRun.id);
+  assert.equal(assignment?.status, "completed");
+  assert.match(assignment?.resultSummary ?? "", /structured summary could not be produced/i);
+
+  const recorded = (await runService.listRunEvents(memberRun.id))
+    .filter((event) => event.kind === "text")
+    .map((event) => event.payload.text)
+    .join("");
+  assert.equal(recorded, rawDump);
+});
+
+test("squad member structured summary idle does not complete the assignment twice", async () => {
+  class SummaryIdleOpenCodeRun extends FakeOpenCodeRun {
+    override async promptStructured(
+      sessionId: string,
+      prompt: string,
+      schema: Record<string, unknown>,
+      system?: string,
+      model?: OpenCodeModelRef,
+    ): Promise<unknown> {
+      const value = await super.promptStructured(sessionId, prompt, schema, system, model);
+      this.emit({ kind: "idle", sessionId });
+      return value;
+    }
+  }
+  const member = new SummaryIdleOpenCodeRun();
+  member.structuredResult = {
+    conclusions: "Once.",
+    evidence: "One completion.",
+    risks: "None.",
+    nextStep: "Continue.",
+  };
+  const { runService, task, leader, memberRun } = await parkedSquadWithReviewer({
+    title: "Summary idle",
+    goal: "Review once.",
+    member,
+  });
+  member.emit({ kind: "text", sessionId: "session-run", text: "Working." });
+  member.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+  await pause();
+
+  assert.equal(leader.prompts.filter((item) => item.prompt.includes("Squad assignment result")).length, 1);
+  assert.equal((await runService.listTaskAssignments(task.id)).filter((item) => item.memberRunId === memberRun.id && item.status === "completed").length, 1);
+  assert.match(leader.prompts.at(-1)?.prompt ?? "", /Conclusions:\nOnce\./);
+});
+
+test("sequential squad member completions keep structured cards from crossing", async () => {
+  const first = new FakeOpenCodeRun();
+  first.structuredResult = {
+    conclusions: "FIRST_RESULT_CARD",
+    evidence: "first evidence",
+    risks: "first risk",
+    nextStep: "do first next",
+  };
+  const second = new FakeOpenCodeRun();
+  second.structuredResult = {
+    conclusions: "SECOND_RESULT_CARD",
+    evidence: "second evidence",
+    risks: "second risk",
+    nextStep: "do second next",
+  };
+  const { runService, task, leader, memberRun, tools } = await parkedSquadWithReviewer({
+    title: "Sequential member results",
+    goal: "First review.",
+    member: first,
+    extraMembers: [second],
+  });
+  first.emit({ kind: "text", sessionId: "session-run", text: "FIRST_RAW_OUTPUT" });
+  first.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("FIRST_RESULT_CARD")));
+
+  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Second review." });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  second.emit({ kind: "text", sessionId: "session-run", text: "SECOND_RAW_OUTPUT" });
+  second.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.filter((item) => item.prompt.includes("Squad assignment result")).length >= 2);
+
+  const resultPrompts = leader.prompts.filter((item) => item.prompt.includes("Squad assignment result")).map((item) => item.prompt);
+  assert.equal(resultPrompts.length, 2);
+  assert.match(resultPrompts[0] ?? "", /FIRST_RESULT_CARD/);
+  assert.match(resultPrompts[0] ?? "", /Goal: First review\./);
+  assert.doesNotMatch(resultPrompts[0] ?? "", /SECOND_RESULT_CARD/);
+  assert.doesNotMatch(resultPrompts[0] ?? "", /FIRST_RAW_OUTPUT/);
+  assert.match(resultPrompts[1] ?? "", /SECOND_RESULT_CARD/);
+  assert.match(resultPrompts[1] ?? "", /Goal: Second review\./);
+  assert.doesNotMatch(resultPrompts[1] ?? "", /FIRST_RESULT_CARD/);
+  assert.doesNotMatch(resultPrompts[1] ?? "", /SECOND_RAW_OUTPUT/);
+
+  const assignments = await runService.listTaskAssignments(task.id);
+  assert.equal(assignments.find((item) => item.memberRunId === memberRun.id)?.resultSummary?.includes("FIRST_RESULT_CARD"), true);
+  const secondRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member" && run.id !== memberRun.id);
+  assert.ok(secondRun);
+  assert.equal(assignments.find((item) => item.memberRunId === secondRun.id)?.resultSummary?.includes("SECOND_RESULT_CARD"), true);
+});
+
+test("empty squad member output skips structured summary and reports no summary", async () => {
+  const member = new FakeOpenCodeRun();
+  const { leader, member: memberFake } = await parkedSquadWithReviewer({
+    title: "Empty member result",
+    goal: "Review silently.",
+    member,
+  });
+  member.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+  const prompt = leader.prompts.find((item) => item.prompt.includes("Squad assignment result"))?.prompt ?? "";
+  assert.match(prompt, /The member returned no summary\./);
+  assert.match(prompt, /Treat this as an inspectable member artifact, not as accepted Context\. Continue as squad leader\./);
+  assert.equal(memberFake.structuredPrompts.length, 0);
+});
+
+test("steer_squad_member rejects when member is not live or runtime lacks steer", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-steer-reject-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Steer Squad",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Steer nobody",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => leader));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+
+  // When no member is running at all
+  await assert.rejects(
+    tools.invoke("steer_squad_member", { agentId: "agent_builder", message: "Hello" }),
+    /not currently running/,
+  );
+
+  // When agentId is not in squad
+  await assert.rejects(
+    tools.invoke("steer_squad_member", { agentId: "agent_unknown", message: "Hello" }),
+    /not in this squad snapshot/,
+  );
+
+  // When steering the leader
+  await assert.rejects(
+    tools.invoke("steer_squad_member", { agentId: "agent_generalist", message: "Hello" }),
+    /Steer a squad member, not the leader/,
+  );
+
+  // When member runtime does not support steer
+  const task2 = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Steer unsteerable",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  class UnsteerableRun extends FakeOpenCodeRun {
+    override steer = undefined;
+  }
+  const unsteerableLeader = new FakeOpenCodeRun();
+  const unsteerableMember = new UnsteerableRun();
+  const unsteerableServices = [unsteerableLeader, unsteerableMember];
+  const unsteerableRunService = new TaskRunService(projectService, fakeRuntimeFactory(() => unsteerableServices.shift()!));
+  await unsteerableRunService.runTask(task2.id);
+  const unsteerableTools = unsteerableLeader.starts[0]?.toolSession;
+  assert.ok(unsteerableTools);
+  await unsteerableTools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  unsteerableLeader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await unsteerableRunService.listTaskAgentRuns(task2.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  await assert.rejects(
+    unsteerableTools.invoke("steer_squad_member", { agentId: "agent_builder", message: "Hello" }),
+    /does not support steering interruptions/,
   );
 });
 
@@ -2937,6 +3938,930 @@ test("restart recovery stops interrupted squad assignments", async () => {
   assert.equal(memberRun?.status, "needs_attention");
 });
 
+test("squad member usage-limit does not fail leader, emits error on member run only, and prepends failure note on next user followup", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-limit-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Member limit task",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review changes" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  const usageLimitMessage = "You've hit your usage limit. Visit https://platform.openai.com to upgrade.";
+  member.emit({ kind: "error", sessionId: "session-run", message: usageLimitMessage });
+
+  await waitForCondition(async () => {
+    const runs = await runService.listTaskAgentRuns(task.id);
+    return runs.some((run) => run.lane === "member" && run.status === "failed");
+  });
+
+  // Leader stays live and idle
+  const liveSessions = runService.listLiveSessions().sessions;
+  const liveLeader = liveSessions.find((s) => s.taskId === task.id && s.lane === "main");
+  assert.ok(liveLeader);
+  const leaderRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "main")!;
+  assert.equal(leaderRun.status, "idle");
+
+  // Task issue is not set from member error
+  const currentTask = await projectService.getTask(task.id);
+  assert.notEqual(currentTask.issue, usageLimitMessage);
+
+  // No main-timeline kind:error with usage limit message
+  const mainErrorEvent = emittedEvents.find(
+    (e) => e.kind === "error" && (e.lane === "main" || !e.lane) && e.message.includes(usageLimitMessage),
+  );
+  assert.equal(mainErrorEvent, undefined);
+
+  // Error emitted on member run only
+  const memberErrorEvent = emittedEvents.find(
+    (e) => e.kind === "error" && e.lane === "member" && e.message.includes(usageLimitMessage),
+  );
+  assert.ok(memberErrorEvent);
+
+  // Assignment followup sent (source=squad-assignment, status=sent)
+  const assignmentFollowup = emittedEvents.find(
+    (e) => e.kind === "followup" && e.source === "squad-assignment" && e.status === "sent",
+  );
+  assert.ok(assignmentFollowup && assignmentFollowup.kind === "followup");
+  assert.match(assignmentFollowup.message, /Squad assignment failed:.*usage limit/);
+
+  // Assignment is closed with status=failed
+  const assignment = (await runService.listTaskAssignments(task.id))[0];
+  assert.equal(assignment?.status, "failed");
+
+  // User follow-up prompts leader (not member) with failure note + user text
+  const leaderPromptsBefore = leader.prompts.length;
+  const memberPromptsBefore = member.prompts.length;
+  await runService.sendFollowup({ taskId: task.id, message: "hello" });
+
+  assert.equal(leader.prompts.length, leaderPromptsBefore + 1);
+  assert.equal(member.prompts.length, memberPromptsBefore);
+  const prompt = leader.prompts.at(-1)?.prompt ?? "";
+  assert.match(prompt, /Squad assignment failed:.*usage limit/);
+  assert.match(prompt, /hello/);
+
+  // Leader finishes turn and goes idle
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+
+  // Subsequent follow-up does not repeat the failure note
+  await runService.sendFollowup({ taskId: task.id, message: "what next?" });
+  await waitForCondition(() => leader.prompts.length === leaderPromptsBefore + 2);
+  const secondPrompt = leader.prompts.at(-1)?.prompt ?? "";
+  assert.doesNotMatch(secondPrompt, /Squad assignment failed/);
+  assert.match(secondPrompt, /what next\?/);
+});
+
+test("squad member failure persists note if leader is released, prepending on resumed followup", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-persist-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Member failure persist task",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  // Member fails
+  const usageLimitMessage = "Rate limit reached on member.";
+  member.emit({ kind: "error", sessionId: "session-run", message: usageLimitMessage });
+
+  await waitForCondition(async () => {
+    const runs = await runService.listTaskAgentRuns(task.id);
+    return runs.some((run) => run.lane === "member" && run.status === "failed");
+  });
+
+  // Stop the runService to simulate shutdown / releasing active sessions
+  await runService.shutdown();
+  assert.equal(runService.listLiveSessions().sessions.length, 0);
+
+  // New TaskRunService instance simulates app restart
+  const resumedLeader = new FakeOpenCodeRun();
+  const freshRunService = new TaskRunService(projectService, fakeRuntimeFactory(() => resumedLeader));
+  await freshRunService.recoverAfterRestart();
+
+  // Send follow-up to resume
+  await freshRunService.sendFollowup({ taskId: task.id, message: "status update" });
+
+  const prompt = resumedLeader.prompts.at(-1)?.prompt ?? "";
+  assert.match(prompt, /Squad assignment failed: Rate limit reached on member\./);
+  assert.match(prompt, /status update/);
+});
+
+test("RunService.abortToolCall aborts matching live invoke, calls service.abort only, and does not stop the task", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort tool call live",
+    checkCommand: "",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+
+  // Emit a running tool event
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "bash",
+    status: "running",
+    callId: "call-live-1",
+    title: "sleep 500",
+    detail: "bash -c 'sleep 500'",
+  });
+  await pause();
+
+  // Call abortToolCall
+  const result = await runService.abortToolCall({ taskId: task.id, callId: "call-live-1" });
+  assert.match(result, /Force-ended tool call bash/);
+
+  // Runtime service.abort was called
+  assert.deepEqual(fake.aborts, ["session-run"]);
+
+  // Task is STILL running (not stopped, not needs_attention)
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+
+  // Emitted event includes error tool event with Force-ended
+  const toolErrorEvent = emittedEvents.find((e) => e.kind === "tool" && e.status === "error");
+  assert.ok(toolErrorEvent);
+  if (toolErrorEvent.kind === "tool") {
+    assert.equal(toolErrorEvent.callId, "call-live-1");
+    assert.match(toolErrorEvent.detail ?? "", /Force-ended/);
+    assert.match(toolErrorEvent.detail ?? "", /sleep 500/);
+  }
+
+  // Persisted in event store
+  const runs = await runService.listTaskAgentRuns(task.id);
+  const events = await runService.listRunEvents(runs[0]!.id);
+  const persistedToolError = events.find((e) => e.kind === "tool" && (e.payload as { status?: string }).status === "error");
+  assert.ok(persistedToolError);
+  assert.match((persistedToolError.payload as { detail?: string }).detail ?? "", /Force-ended/);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
+test("RunService.abortToolCall on a dead run appends error event with matching sessionId and callId without rewriting JSONL", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort tool call dead",
+    checkCommand: "",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "read",
+    status: "running",
+    callId: "call-dead-1",
+    title: "src/stuck.ts",
+    detail: "reading file",
+  });
+  await pause();
+
+  // Stop the session so run is dead
+  await runService.stopTask(task.id);
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.length, 1);
+  const runId = runs[0]!.id;
+
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  // Abort on dead run
+  const result = await runService.abortToolCall({ taskId: task.id, runId, callId: "call-dead-1" });
+  assert.match(result, /Force-ended tool call read/);
+
+  // Check event store: append-only, stuck running event is retained and error event is appended
+  const events = await runService.listRunEvents(runId);
+  const runningEvents = events.filter((e) => e.kind === "tool" && (e.payload as { status?: string }).status === "running");
+  assert.equal(runningEvents.length, 1);
+
+  const errorEvents = events.filter((e) => e.kind === "tool" && (e.payload as { status?: string }).status === "error");
+  assert.equal(errorEvents.length, 1);
+  const errorPayload = errorEvents[0]!.payload as { sessionId?: string; callId?: string; detail?: string };
+  assert.equal(errorPayload.sessionId, "session-run");
+  assert.equal(errorPayload.callId, "call-dead-1");
+  assert.match(errorPayload.detail ?? "", /Force-ended/);
+
+  // Emitted event was sent
+  const emittedError = emittedEvents.find((e) => e.kind === "tool" && e.status === "error");
+  assert.ok(emittedError);
+  if (emittedError?.kind === "tool") {
+    assert.equal(emittedError.sessionId, "session-run");
+    assert.equal(emittedError.callId, "call-dead-1");
+    assert.match(emittedError.detail ?? "", /Force-ended/);
+  }
+});
+
+test("RunService.abortToolCall keys on (sessionId, callId) and disallows retargeting across sessions with reused callId", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort tool call reused callId",
+    checkCommand: "",
+  });
+  const eventStore = new RunEventStore({ stateRoot });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake), undefined, undefined, eventStore);
+  await runService.runTask(task.id);
+
+  const runs = await runService.listTaskAgentRuns(task.id);
+  const runId = runs[0]!.id;
+
+  // Prior session in this run has a running tool with callId: "reused-call"
+  await eventStore.append({
+    runId,
+    taskId: task.id,
+    kind: "tool",
+    payload: {
+      sessionId: "session-1",
+      tool: "bash",
+      status: "running",
+      callId: "reused-call",
+      title: "sleep 100",
+      detail: "in session 1",
+    },
+  });
+
+  // Current live session also has a running tool with the same callId: "reused-call"
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "bash",
+    status: "running",
+    callId: "reused-call",
+    title: "sleep 200",
+    detail: "in session 2",
+  });
+  await pause();
+
+  // 1) Calling without sessionId when multiple sessions have same callId rejects
+  await assert.rejects(
+    runService.abortToolCall({ taskId: task.id, callId: "reused-call" }),
+    /Multiple running tool calls found with callId: reused-call; sessionId is required/,
+  );
+
+  // 2) Caller passing non-existent or mismatched sessionId fails to match and cannot retarget
+  await assert.rejects(
+    runService.abortToolCall({ taskId: task.id, callId: "reused-call", sessionId: "session-fake" }),
+    /No running tool call found with callId: reused-call/,
+  );
+  assert.equal(fake.aborts.length, 0);
+
+  // 3) Target session-1 specifically
+  const result1 = await runService.abortToolCall({ taskId: task.id, callId: "reused-call", sessionId: "session-1" });
+  assert.match(result1, /Force-ended tool call bash/);
+  assert.deepEqual(fake.aborts, ["session-1"]);
+
+  // 4) Now only session-run is running with that callId; aborting without sessionId targets session-run uniquely
+  const result2 = await runService.abortToolCall({ taskId: task.id, callId: "reused-call" });
+  assert.match(result2, /Force-ended tool call bash/);
+  assert.deepEqual(fake.aborts, ["session-1", "session-run"]);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
+test("RunService.abortToolCall without callId targets unique (sessionId, tool) without aborting other in-flight tool invokes", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort tool call no callId",
+    checkCommand: "",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  let toolSessionAbortCalled = false;
+  const originalAbort = toolSession.abort.bind(toolSession);
+  toolSession.abort = (id: string) => {
+    toolSessionAbortCalled = true;
+    return originalAbort(id);
+  };
+
+  // Emit 2 running tools without callId (different tools: read and write)
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "read",
+    status: "running",
+    title: "readme.txt",
+    detail: "reading...",
+  });
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "write",
+    status: "running",
+    title: "out.txt",
+    detail: "writing...",
+  });
+  await pause();
+
+  // Without callId and without uniqueness, rejects
+  await assert.rejects(
+    runService.abortToolCall({ taskId: task.id }),
+    /Multiple running tool calls found; callId is required/,
+  );
+
+  // Complete one tool so only one is running
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "write",
+    status: "completed",
+    title: "out.txt",
+    detail: "done",
+  });
+  await pause();
+
+  // Now unique (session-run, read) is running. Aborting without callId succeeds.
+  const result = await runService.abortToolCall({ taskId: task.id });
+  assert.match(result, /Force-ended tool call read/);
+
+  // toolSession.abort was NOT called because callId was absent
+  assert.equal(toolSessionAbortCalled, false);
+
+  // runtime service.abort was called for the matched session
+  assert.deepEqual(fake.aborts, ["session-run"]);
+
+  // Persisted event has sessionId: "session-run" and callId: null
+  const runs = await runService.listTaskAgentRuns(task.id);
+  const events = await runService.listRunEvents(runs[0]!.id);
+  const errorEvent = events.find((e) => e.kind === "tool" && (e.payload as { status?: string }).status === "error");
+  assert.ok(errorEvent);
+  const payload = errorEvent.payload as { sessionId?: string; callId?: unknown; detail?: string };
+  assert.equal(payload.sessionId, "session-run");
+  assert.equal(payload.callId, null);
+  assert.match(payload.detail ?? "", /Force-ended/);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
+test("built-in abort_tool_call tool defaults to current task and rejects cross-project target", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort tool call built-in",
+    checkCommand: "",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  // Emit a running tool event
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "bash",
+    status: "running",
+    callId: "call-builtin-1",
+    title: "sleep 100",
+    detail: "slow",
+  });
+  await pause();
+
+  // Cross-project task
+  const otherRepo = makeRepo();
+  const otherPreflight = await projectService.selectRepository(otherRepo);
+  const otherTask = await projectService.createTask({
+    repoId: otherPreflight.repoId,
+    title: "Other project task",
+    checkCommand: "",
+  });
+
+  await assert.rejects(
+    toolSession.invoke("abort_tool_call", { taskId: otherTask.id, callId: "any" }),
+    /Task is not in this project/,
+  );
+
+  // Built-in tool invocation with no taskId defaults to current task
+  const res = await toolSession.invoke("abort_tool_call", { callId: "call-builtin-1" });
+  assert.match(res, /Force-ended tool call bash/);
+  assert.deepEqual(fake.aborts, ["session-run"]);
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
+test("TaskRunService manages Context tools with human approval, permission intercept, and fail-closed stop", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Context task",
+    checkCommand: "pnpm test",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const result = await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  // 1. list_context (auto-approved):
+  const contextList = await toolSession.invoke("list_context", {});
+  assert.match(contextList, /No Context claims found in this worktree/);
+
+  // 2. save_claim with rejection:
+  const rejectedSave = assert.rejects(
+    toolSession.invoke("save_claim", {
+      id: "test.claim",
+      claim: "A test claim",
+      type: "architecture_fact",
+      policy: "advisory",
+      anchors: "README.md",
+    }),
+    /save_claim requires human approval/,
+  );
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "save_claim"));
+  const savePermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "save_claim");
+  assert.ok(savePermEvent);
+  assert.equal(savePermEvent.request.resources[0], "test.claim");
+
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: savePermEvent.request.sessionId,
+    requestId: savePermEvent.request.requestId,
+    reply: "reject",
+  });
+  await rejectedSave;
+  await waitForStatus(projectService, task.id, "running");
+
+  // 3. save_claim with Allow once:
+  const allowedSave = toolSession.invoke("save_claim", {
+    id: "test.claim",
+    claim: "A test claim",
+    type: "architecture_fact",
+    policy: "advisory",
+    anchors: "README.md",
+  });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "save_claim" && e.request.requestId !== savePermEvent.request.requestId));
+  const savePermEvent2 = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "save_claim" && e.request.requestId !== savePermEvent.request.requestId);
+  assert.ok(savePermEvent2);
+  const respResult = await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: savePermEvent2.request.sessionId,
+    requestId: savePermEvent2.request.requestId,
+    reply: "once",
+  });
+  assert.equal(respResult, true);
+  const saveResult = await allowedSave;
+  assert.match(saveResult, /Saved claim test\.claim/);
+  await waitForStatus(projectService, task.id, "running");
+
+  // 4. list_context shows the saved claim:
+  const updatedContext = await toolSession.invoke("list_context", {});
+  assert.match(updatedContext, /test\.claim/);
+
+  // 5. verify_claim with Allow once:
+  const verifyCall = toolSession.invoke("verify_claim", { claimId: "test.claim" });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "verify_claim"));
+  const verifyPermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "verify_claim");
+  assert.ok(verifyPermEvent);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: verifyPermEvent.request.sessionId,
+    requestId: verifyPermEvent.request.requestId,
+    reply: "once",
+  });
+  const verifyResult = await verifyCall;
+  assert.match(verifyResult, /Verified claim test\.claim/);
+
+  // 6. import candidates, list_candidates, and protect_candidate:
+  const readmeContent = readFileSync(path.join(task.worktreePath, "README.md"), "utf8");
+  const importRes = await projectService.importCandidateDrafts(task.id, [{
+    claim: "Candidate claim",
+    risk: "high",
+    type: "decision",
+    policy: "blocking",
+    evidence: {
+      path: "README.md",
+      lineStart: 1,
+      lineEnd: 1,
+      quote: "# run",
+      fileSha256: sha256Text(readmeContent),
+    },
+  }]);
+  const candidate = importRes.candidates[0]!;
+  assert.ok(candidate);
+
+  const candList = await toolSession.invoke("list_candidates", {});
+  assert.match(candList, /Candidate claim/);
+
+  const protectCall = toolSession.invoke("protect_candidate", { candidateId: candidate.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "protect_candidate"));
+  const protectPermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "protect_candidate");
+  assert.ok(protectPermEvent);
+  assert.equal(protectPermEvent.request.resources[0], candidate.id);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: protectPermEvent.request.sessionId,
+    requestId: protectPermEvent.request.requestId,
+    reply: "once",
+  });
+  const protectResult = await protectCall;
+  assert.match(protectResult, /Protected candidate/);
+  const protectedCandidate = (await projectService.listCandidates(task.id)).find((c) => c.id === candidate.id);
+  assert.equal(protectedCandidate?.decision, "protected");
+
+  // 7. use_candidate_for_task and ignore_candidate:
+  const importMore = await projectService.importCandidateDrafts(task.id, [
+    {
+      claim: "Candidate task only",
+      risk: "medium",
+      type: "constraint",
+      policy: "advisory",
+      evidence: {
+        path: "README.md",
+        lineStart: 1,
+        lineEnd: 1,
+        quote: "# run",
+        fileSha256: sha256Text(readmeContent),
+      },
+    },
+    {
+      claim: "Candidate ignored",
+      risk: "low",
+      type: "architecture_fact",
+      policy: "advisory",
+      evidence: {
+        path: "README.md",
+        lineStart: 1,
+        lineEnd: 1,
+        quote: "# run",
+        fileSha256: sha256Text(readmeContent),
+      },
+    },
+  ]);
+  const taskOnlyCand = importMore.candidates[0]!;
+  const ignoredCand = importMore.candidates[1]!;
+  assert.ok(taskOnlyCand);
+  assert.ok(ignoredCand);
+
+  const useCall = toolSession.invoke("use_candidate_for_task", { candidateId: taskOnlyCand.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "use_candidate_for_task"));
+  const usePermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "use_candidate_for_task");
+  assert.ok(usePermEvent);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: usePermEvent.request.sessionId,
+    requestId: usePermEvent.request.requestId,
+    reply: "once",
+  });
+  const useResult = await useCall;
+  assert.match(useResult, /task-only context/);
+
+  const ignoreCall = toolSession.invoke("ignore_candidate", { candidateId: ignoredCand.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "ignore_candidate"));
+  const ignorePermEvent = [...runEvents].reverse().find((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } => e.kind === "permission" && e.request.action === "ignore_candidate");
+  assert.ok(ignorePermEvent);
+  await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: ignorePermEvent.request.sessionId,
+    requestId: ignorePermEvent.request.requestId,
+    reply: "once",
+  });
+  const ignoreResult = await ignoreCall;
+  assert.match(ignoreResult, /Ignored candidate/);
+
+  // 8. delete_claim with fail closed on stop:
+  const deleteCall = assert.rejects(
+    toolSession.invoke("delete_claim", { claimId: "test.claim" }),
+    /delete_claim requires human approval/,
+  );
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "delete_claim"));
+  await runService.stopTask(task.id);
+  await deleteCall;
+  const lastReplyEvent = [...runEvents].reverse().find((e) => e.kind === "permission-replied");
+  assert.ok(lastReplyEvent);
+  assert.equal((lastReplyEvent as { reply?: string }).reply, "reject");
+});
+
+test("verify_claim during delivery_review records a resolution via verifyImpactedClaim", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Delivery review verify task",
+    checkCommand: "",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+  const result = await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+  try {
+    const claim: ContextClaimDraft = {
+      id: "delivery.blocking-claim",
+      claim: "Must hold across changes",
+      type: "decision",
+      lifecycle: "active",
+      policy: "blocking",
+      why: "Important",
+      owner: "Owner",
+      anchors: [{ path: "README.md", watch: "lines", lineStart: 1, lineEnd: 1, note: null }],
+      edges: [],
+      tags: [],
+    };
+    await projectService.saveTaskClaim(task.id, claim);
+    await projectService.verifyTaskClaim(task.id, claim.id);
+
+    writeFileSync(path.join(task.worktreePath, "README.md"), "# modified\n");
+    const reviewBefore = await projectService.runDeliveryReview(task.id);
+    assert.equal(reviewBefore.impacts.some((i) => i.claimId === claim.id), true);
+    assert.equal(reviewBefore.resolutions.length, 0);
+    assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+
+    const verifyCall = toolSession.invoke("verify_claim", { claimId: claim.id });
+    await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "verify_claim"));
+    const verifyPerm = [...runEvents].reverse().find(
+      (e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } =>
+        e.kind === "permission" && e.request.action === "verify_claim",
+    );
+    assert.ok(verifyPerm);
+
+    const approved = await runService.respondPermission({
+      taskId: task.id,
+      runId: result.runId!,
+      sessionId: verifyPerm.request.sessionId,
+      requestId: verifyPerm.request.requestId,
+      reply: "once",
+    });
+    assert.equal(approved, true);
+    const verifyResult = await verifyCall;
+    assert.match(verifyResult, /Verified claim delivery\.blocking-claim/);
+    assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+
+    const reviewAfter = await projectService.getLatestDeliveryReview(task.id);
+    assert.ok(reviewAfter);
+    assert.equal(reviewAfter.resolutions.length, 1);
+    assert.equal(reviewAfter.resolutions[0]?.claimId, claim.id);
+    assert.equal(reviewAfter.impacts.length, 0);
+  } finally {
+    await runService.stopTask(task.id).catch(() => undefined);
+  }
+});
+
+test("protect_candidate, use_candidate_for_task, and ignore_candidate reject candidate ids not on this task", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task1 = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Task 1",
+    checkCommand: "",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+  const task2 = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Task 2",
+    checkCommand: "",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+
+  const readmeContent = readFileSync(path.join(task2.worktreePath, "README.md"), "utf8");
+  const importOther = await projectService.importCandidateDrafts(task2.id, [{
+    claim: "Other task candidate",
+    risk: "high",
+    type: "decision",
+    policy: "blocking",
+    evidence: {
+      path: "README.md",
+      lineStart: 1,
+      lineEnd: 1,
+      quote: "# run",
+      fileSha256: sha256Text(readmeContent),
+    },
+  }]);
+  const candidateOther = importOther.candidates[0]!;
+  assert.ok(candidateOther);
+
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const result = await runService.runTask(task1.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  async function expectToolRejected(
+    toolName: "protect_candidate" | "use_candidate_for_task" | "ignore_candidate",
+    candidateId: string,
+  ) {
+    const seen = new Set(
+      runEvents
+        .filter((e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } =>
+          e.kind === "permission" && e.request.action === toolName)
+        .map((e) => e.request.requestId),
+    );
+    const rejectedCall = assert.rejects(
+      toolSession!.invoke(toolName, { candidateId }),
+      new RegExp(`Candidate ${candidateId} does not belong to task ${task1.id}`),
+    );
+    await waitForCondition(() =>
+      runEvents.some((e) =>
+        e.kind === "permission" && e.request.action === toolName && !seen.has(e.request.requestId)),
+    );
+    const permEvent = [...runEvents].reverse().find(
+      (e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } =>
+        e.kind === "permission" && e.request.action === toolName && !seen.has(e.request.requestId),
+    );
+    assert.ok(permEvent);
+    await runService.respondPermission({
+      taskId: task1.id,
+      runId: result.runId!,
+      sessionId: permEvent.request.sessionId,
+      requestId: permEvent.request.requestId,
+      reply: "once",
+    });
+    await rejectedCall;
+  }
+
+  await expectToolRejected("protect_candidate", candidateOther.id);
+  await expectToolRejected("use_candidate_for_task", candidateOther.id);
+  await expectToolRejected("ignore_candidate", candidateOther.id);
+
+  await expectToolRejected("protect_candidate", "candidate_kickoff_fake");
+  await expectToolRejected("use_candidate_for_task", "candidate_kickoff_fake");
+  await expectToolRejected("ignore_candidate", "candidate_kickoff_fake");
+  await runService.stopTask(task1.id).catch(() => undefined);
+});
+
+test("approveToolCall fail-closes without sessionId and does not fall back to runId", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Session ID test",
+    checkCommand: "",
+    runtimeTarget: { ...DEFAULT_TARGET, model: { providerId: "openai", modelId: "gpt-5" } },
+    accessMode: "auto",
+  });
+
+  const fake = new FakeOpenCodeRun();
+  let invokeErrorWithoutSession: Error | null = null;
+  fake.startHook = async (options) => {
+    try {
+      await options.toolSession?.invoke("verify_claim", { claimId: "some.claim" });
+    } catch (err) {
+      invokeErrorWithoutSession = err as Error;
+    }
+  };
+
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  const result = await runService.runTask(task.id);
+  assert.ok(invokeErrorWithoutSession);
+  assert.match((invokeErrorWithoutSession as Error).message, /verify_claim requires human approval/);
+  assert.equal(runEvents.some((e) => e.kind === "permission"), false);
+
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+  const claim: ContextClaimDraft = {
+    id: "session.claim",
+    claim: "Claim for session test",
+    type: "architecture_fact",
+    lifecycle: "active",
+    policy: "advisory",
+    why: null,
+    owner: null,
+    anchors: [{ path: "README.md", watch: "file", lineStart: null, lineEnd: null, note: null }],
+    edges: [],
+    tags: [],
+  };
+  await projectService.saveTaskClaim(task.id, claim);
+
+  const verifyCall = toolSession.invoke("verify_claim", { claimId: claim.id });
+  await waitForCondition(() => runEvents.some((e) => e.kind === "permission" && e.request.action === "verify_claim"));
+  const permEvent = [...runEvents].reverse().find(
+    (e): e is TaskRunEvent & { kind: "permission"; request: TaskPermissionRequest } =>
+      e.kind === "permission" && e.request.action === "verify_claim",
+  );
+  assert.ok(permEvent);
+  assert.equal(permEvent.request.sessionId, "session-run");
+  assert.notEqual(permEvent.request.sessionId, result.runId);
+
+  const replied = await runService.respondPermission({
+    taskId: task.id,
+    runId: result.runId!,
+    sessionId: permEvent.request.sessionId,
+    requestId: permEvent.request.requestId,
+    reply: "once",
+  });
+  assert.equal(replied, true);
+  const verifyResult = await verifyCall;
+  assert.match(verifyResult, /Verified claim session\.claim/);
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-run-repo-"));
   git(repo, "init");
@@ -3001,4 +4926,52 @@ async function waitForCondition(predicate: () => boolean | Promise<boolean>): Pr
 
 function pause(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+async function parkedSquadWithReviewer(input: {
+  title: string;
+  goal: string;
+  member?: FakeOpenCodeRun;
+  extraMembers?: FakeOpenCodeRun[];
+}): Promise<{
+  projectService: ProjectService;
+  runService: TaskRunService;
+  task: TaskRecord;
+  leader: FakeOpenCodeRun;
+  member: FakeOpenCodeRun;
+  memberRun: { id: string };
+  tools: NonNullable<StartOptions["toolSession"]>;
+}> {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-summary-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: input.title,
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = input.member ?? new FakeOpenCodeRun();
+  const services = [leader, member, ...(input.extraMembers ?? [])];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: input.goal });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+  return { projectService, runService, task, leader, member, memberRun, tools };
 }

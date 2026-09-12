@@ -86,20 +86,35 @@ test("AgentPromptBuilder keeps rename_task available and asks later turns to nam
   });
   assert.match(unnamed.prompt, /rename_task/);
   assert.match(unnamed.prompt, /truncated first user message/);
+  assert.match(unnamed.prompt, /required label \(feat, bug, idea, docs, chore\)/);
   assert.match(unnamed.prompt, /whole conversation/);
   assert.match(unnamed.prompt, /not just the latest follow-up/);
 
-  const named = builder.build({
+  const namedUnlabeled = builder.build({
     task: { ...fakeTask(), title: "Fix sidebar", initialMessage: "Long first message" },
     briefing,
     agent,
   });
-  assert.match(named.prompt, /rename_task/);
-  assert.match(named.prompt, /already a short name/);
-  assert.match(named.prompt, /overall work has genuinely shifted/);
-  assert.match(named.prompt, /not just this follow-up/);
-  assert.doesNotMatch(named.prompt, /Do not rename it based on this turn/);
-  assert.doesNotMatch(named.prompt, /Call the rename_task tool once/);
+  assert.match(namedUnlabeled.prompt, /rename_task/);
+  assert.match(namedUnlabeled.prompt, /already a short name/);
+  assert.match(namedUnlabeled.prompt, /lacks a category label/);
+  assert.match(namedUnlabeled.prompt, /Call the rename_task tool once/);
+  assert.match(namedUnlabeled.prompt, /required label \(feat, bug, idea, docs, chore\)/);
+  assert.match(namedUnlabeled.prompt, /current short title/);
+  assert.match(namedUnlabeled.prompt, /do not paste the first message; do not invent a new title unless work shifted/);
+  assert.match(namedUnlabeled.prompt, /not just this follow-up/);
+
+  const namedLabeled = builder.build({
+    task: { ...fakeTask(), title: "Fix sidebar", initialMessage: "Long first message", label: "feat" },
+    briefing,
+    agent,
+  });
+  assert.match(namedLabeled.prompt, /rename_task/);
+  assert.match(namedLabeled.prompt, /already a short name/);
+  assert.match(namedLabeled.prompt, /overall work has genuinely shifted/);
+  assert.match(namedLabeled.prompt, /not just this follow-up/);
+  assert.doesNotMatch(namedLabeled.prompt, /Do not rename it based on this turn/);
+  assert.doesNotMatch(namedLabeled.prompt, /Call the rename_task tool once/);
 
   const legacy = builder.build({ task: fakeTask(), briefing, agent });
   assert.match(legacy.prompt, /rename_task/);
@@ -143,6 +158,8 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   assert.match(leader.system, /Builder \(read_write, agent_builder\)/);
   assert.match(leader.system, /Reviewer \(read_only, agent_reviewer\)/);
   assert.match(leader.system, /assign_squad_member/);
+  assert.match(leader.system, /steer_squad_member/);
+  assert.match(leader.system, /User messages arrive while members run/);
   assert.match(leader.system, /short slice of work/);
   assert.match(leader.system, /Do not paste the user message/);
   assert.match(leader.prompt, /rename_task/);
@@ -177,7 +194,69 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   const side = builder.build({ task, briefing, agent, squad, lane: "side" });
   assert.doesNotMatch(side.system, /leader of squad/);
   assert.doesNotMatch(side.system, /assign_squad_member/);
+  assert.doesNotMatch(side.system, /steer_squad_member/);
   assert.match(side.system, /advisory side chat/i);
+});
+
+test("AgentPromptBuilder offers ad-hoc teaming to a solo Agent and describes an assembled ad-hoc team", () => {
+  const builder = new AgentPromptBuilder();
+  const task = fakeTask();
+  const briefing: TaskBriefing = {
+    taskId: task.id,
+    title: task.title,
+    worktreePath: task.worktreePath,
+    acceptedClaims: [],
+    taskOnlyCandidates: [],
+    prompt: "Accepted ctx claims:\n- product.boundary: Keep Context authoritative.",
+    createdAt: "2026-08-26T08:00:00.000Z",
+  };
+  const agent: AgentSnapshot = {
+    agentId: "agent_builder",
+    name: "Builder",
+    instructions: "Implement the smallest complete change.",
+    outputContract: "Return changed files and checks.",
+    workspaceMode: "read_write",
+    accessCeiling: "auto",
+    continuity: [],
+    capturedAt: "2026-08-26T08:00:00.000Z",
+  };
+
+  const solo = builder.build({ task, briefing, agent });
+  assert.match(solo.system, /lead this task solo/);
+  assert.match(solo.system, /pull any roster Agent into an ad-hoc team with assign_squad_member/);
+  assert.match(solo.system, /user keeps talking only to you/);
+  assert.doesNotMatch(solo.system, /leader of squad/);
+
+  const adHocSquad = {
+    squadId: `adhoc_${task.id}`,
+    name: "Ad-hoc team",
+    leaderAgentId: "agent_builder",
+    protocol: "leader_dispatch" as const,
+    capturedAt: "2026-08-26T08:00:00.000Z",
+    members: [
+      { agentId: "agent_builder", name: "Builder", workspaceMode: "read_write" as const },
+      { agentId: "agent_reviewer", name: "Reviewer", workspaceMode: "read_only" as const },
+    ],
+  };
+  const teamed = builder.build({ task, briefing, agent, squad: adHocSquad });
+  assert.match(teamed.system, /leader of an ad-hoc team/);
+  assert.match(teamed.system, /assembled on the fly/);
+  assert.match(teamed.system, /invite additional roster Agents/);
+  assert.doesNotMatch(teamed.system, /lead this task solo/);
+
+  const member = builder.build({
+    task,
+    briefing,
+    agent: { ...agent, agentId: "agent_reviewer", name: "Reviewer", workspaceMode: "read_only" },
+    lane: "member",
+    squad: adHocSquad,
+  });
+  assert.match(member.system, /squad member assignment/);
+  assert.doesNotMatch(member.system, /ad-hoc team/);
+  assert.doesNotMatch(member.system, /lead this task solo/);
+
+  const side = builder.build({ task, briefing, agent, lane: "side" });
+  assert.doesNotMatch(side.system, /lead this task solo/);
 });
 
 test("desk prompt keeps Manager identity and forbids delivery without a task briefing", () => {
@@ -186,8 +265,8 @@ test("desk prompt keeps Manager identity and forbids delivery without a task bri
     agent: {
       agentId: "agent_manager",
       name: "Manager",
-      instructions: "Watch the board. Split work, assign it, and throw stuck tasks to the user. Do not write code or accept delivery.",
-      outputContract: "Return the board summary, what was assigned, and what needs the human.",
+      instructions: "Manage the whole project from the board. Understand questions, inspect state when useful, discuss options, and create or assign work only when it is clearly requested or actionable. Do not write code or accept delivery.",
+      outputContract: "Return the relevant project view, what was discussed or assigned, and what needs the human.",
       workspaceMode: "read_only",
       accessCeiling: "auto",
       continuity: [{ id: "c1", kind: "working_pattern", text: "Ask before splitting large work." }],
@@ -200,13 +279,63 @@ test("desk prompt keeps Manager identity and forbids delivery without a task bri
   assert.match(prompt.system, /project Manager desk/);
   assert.match(prompt.system, /inspect_floor/);
   assert.match(prompt.system, /Do not write code or accept delivery/);
+  assert.match(prompt.system, /do not treat every question, idea, or discussion as a task/i);
+  assert.match(prompt.system, /ask the user before calling create_task/i);
   assert.match(prompt.system, /default construction owner/);
+  assert.match(prompt.system, /update_task/);
+  assert.match(prompt.system, /update_task_owner/);
+  assert.match(prompt.system, /start_task/);
+  assert.match(prompt.system, /delete_task/);
   assert.match(prompt.system, /Ask before splitting large work/);
   assert.doesNotMatch(prompt.system, /squad member assignment/);
   assert.match(prompt.prompt, /What's stuck\?/);
   assert.match(prompt.prompt, /Inspect the floor before acting/);
   assert.doesNotMatch(prompt.prompt, /rename_task/);
   assert.doesNotMatch(prompt.prompt, /Accepted ctx claims/);
+});
+
+test("AgentPromptBuilder exposes Context tools to main lane only and keeps side/member/desk isolated", () => {
+  const builder = new AgentPromptBuilder();
+  const task = fakeTask();
+  const briefing: TaskBriefing = {
+    taskId: task.id,
+    title: task.title,
+    worktreePath: task.worktreePath,
+    acceptedClaims: [],
+    taskOnlyCandidates: [],
+    prompt: "Accepted ctx claims:\n- product.boundary: Keep Context authoritative.",
+    createdAt: "2026-08-26T08:00:00.000Z",
+  };
+  const agent: AgentSnapshot = {
+    agentId: "agent_builder",
+    name: "Builder",
+    instructions: "Implement the smallest complete change.",
+    outputContract: "Return changed files and checks.",
+    workspaceMode: "read_write",
+    accessCeiling: "auto",
+    continuity: [],
+    capturedAt: "2026-08-26T08:00:00.000Z",
+  };
+
+  const main = builder.build({ task, briefing, agent, lane: "main" });
+  assert.match(main.prompt, /list_context/);
+  assert.match(main.prompt, /protect_candidate/);
+  assert.match(main.prompt, /verify_claim/);
+
+  const side = builder.build({ task, briefing, agent, lane: "side" });
+  assert.doesNotMatch(side.prompt, /list_context/);
+  assert.doesNotMatch(side.prompt, /protect_candidate/);
+  assert.doesNotMatch(side.prompt, /verify_claim/);
+
+  const member = builder.build({ task, briefing, agent, lane: "member" });
+  assert.doesNotMatch(member.prompt, /list_context/);
+  assert.doesNotMatch(member.prompt, /protect_candidate/);
+  assert.doesNotMatch(member.prompt, /verify_claim/);
+
+  const desk = builder.buildDesk({ agent, stageInstructions: "Manage project." });
+  assert.doesNotMatch(desk.prompt, /list_context/);
+  assert.doesNotMatch(desk.prompt, /protect_candidate/);
+  assert.doesNotMatch(desk.prompt, /verify_claim/);
 });
 
 function fakeTask(): TaskRecord {

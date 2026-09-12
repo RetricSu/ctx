@@ -1,4 +1,5 @@
-import type { AgentRun, ImageAttachmentMetadata, RunEventRecord, TaskPermissionRequest, TaskQuestionRequest, TaskRecord, TaskRunEvent, TaskStatus } from "../../shared/ipc.js";
+import { mergeToolDetail } from "../../shared/tool-detail.js";
+import { isTaskLabel, type AgentRun, type ImageAttachmentMetadata, type RunEventRecord, type RuntimeError, type TaskPermissionRequest, type TaskQuestionRequest, type TaskRecord, type TaskRunEvent, type TaskStatus } from "../../shared/ipc.js";
 
 export interface MessageTiming {
   startedAt: string;
@@ -263,7 +264,12 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
     return { ...base, kind: "status", status: payload.status, message: payload.message };
   }
   if (record.kind === "task-renamed" && typeof payload.title === "string") {
-    return { ...base, kind: "task-renamed", title: payload.title };
+    return {
+      ...base,
+      kind: "task-renamed",
+      title: payload.title,
+      ...(isTaskLabel(payload.label) ? { label: payload.label } : {}),
+    };
   }
   if (record.kind === "image" && isImageAttachment(payload.attachment)) {
     return {
@@ -340,13 +346,28 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
     return { ...base, kind: "side-chat-summary", summary: payload.summary };
   }
   if (record.kind === "error" && typeof payload.message === "string") {
-    return { ...base, kind: "error", sessionId: typeof payload.sessionId === "string" ? payload.sessionId : null, message: payload.message };
+    return {
+      ...base,
+      kind: "error",
+      sessionId: typeof payload.sessionId === "string" ? payload.sessionId : null,
+      message: payload.message,
+      ...(isRuntimeError(payload.runtimeError) ? { runtimeError: payload.runtimeError } : {}),
+    };
   }
   return null;
 }
 
 function isFollowupStatus(value: unknown): value is "queued" | "sent" | "cancelled" {
   return value === "queued" || value === "sent" || value === "cancelled";
+}
+
+function isRuntimeError(value: unknown): value is RuntimeError {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const error = value as Record<string, unknown>;
+  return typeof error.runtimeId === "string"
+    && typeof error.category === "string"
+    && typeof error.message === "string"
+    && typeof error.retryable === "boolean";
 }
 
 function isTaskStatus(value: unknown): value is TaskStatus {
@@ -415,12 +436,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function mergeToolDetail(previous?: string | null, next?: string | null): string | null | undefined {
-  if (!previous) return next;
-  if (!next || previous === next || previous.includes(next)) return previous;
-  if (next.includes(previous)) return next;
-  return `${previous}\n\n${next}`.slice(-20_000);
-}
 
 function findToolEvent(current: TaskTimelineItem[], event: Extract<TaskRunEvent, { kind: "tool" }>): number {
   if (event.callId) {

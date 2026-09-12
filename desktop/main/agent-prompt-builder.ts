@@ -10,6 +10,7 @@ import type {
   TaskBriefing,
   TaskRecord,
 } from "../shared/ipc.js";
+import { isAdHocSquadId } from "../shared/ipc.js";
 import { taskTitleNeedsRename } from "./agent-tool-commands.js";
 
 export interface AgentPromptInput {
@@ -59,7 +60,14 @@ export class AgentPromptBuilder {
       "",
       "Retained Agent continuity (non-authoritative):",
       continuity,
-      ...(input.squad && (!input.lane || input.lane === "main") ? formatSquadLeaderContract(input.squad) : []),
+      ...(input.squad && (!input.lane || input.lane === "main")
+        ? formatSquadLeaderContract(input.squad, isAdHocSquadId(input.squad.squadId) ? "adhoc" : "fixed")
+        : []),
+      ...(!input.squad && (!input.lane || input.lane === "main") ? [
+        "",
+        "You lead this task solo, but you are not limited to working alone.",
+        "If the work calls for it, pull any roster Agent into an ad-hoc team with assign_squad_member (use list_agents to discover who exists). Invited teammates run assignments you define and report back to you; the user keeps talking only to you.",
+      ] : []),
       ...(input.lane === "member" ? [
         "",
         "This is a squad member assignment. Report to the squad leader, not the human.",
@@ -87,6 +95,7 @@ export class AgentPromptBuilder {
       input.stageInstructions?.trim() || "Complete this task within the Agent contract above.",
       ...(input.assignment ? ["", "Squad assignment:", formatAssignment(input.assignment)] : []),
       ...taskTitleInstructions(input.task, input.lane),
+      ...contextToolInstructions(input.lane),
       "",
       "Required output contract:",
       input.agent.outputContract,
@@ -123,16 +132,20 @@ export class AgentPromptBuilder {
       "",
       "This is the project Manager desk, not a construction task.",
       "There is no isolated worktree and no delivery or accept path. Stay read-only on the repository root.",
+      "Approach the conversation from the perspective of managing the whole project: understand the user's question, inspect project state when useful, explain what is true, surface risks, and propose next steps.",
       "Board truth is inspect_floor and inspect_task. Do not treat a prior desk session as task state memory.",
-      "Do not write code or accept delivery. Create construction work with create_task.",
+      "Do not write code or accept delivery. You may create construction work with create_task, but do not treat every question, idea, or discussion as a task.",
+      "Call create_task when the user explicitly asks to create, split, assign, or dispatch work, or when the conversation has established a clear actionable work item that should be tracked on the board.",
+      "For exploratory questions, product discussions, options, or unclear proposals, answer and discuss first without creating a task. If it is unclear whether work should be tracked, ask the user before calling create_task.",
       "When create_task omits ownerId, the new task uses the project's default construction owner, not Manager.",
+      "To modify a queued Todo on the board before start (title, message, owner, access mode, runtime), use update_task; to reassign, use update_task_owner; to start it, use start_task; to delete it, use delete_task.",
     ].join("\n");
     const prompt = [
       "Trusted ProjectService snapshot (no prior Agent handoff):",
       "No construction-task briefing was supplied. Inspect the floor before acting.",
       "",
       "Stage instructions:",
-      input.stageInstructions.trim() || "Watch the board. Split work, assign it, and throw stuck tasks to the user.",
+      input.stageInstructions.trim() || "Manage the project from the board: understand the user's request, inspect current state when useful, discuss options, and create or assign work only when it is clearly requested or actionable.",
       "",
       "Required output contract:",
       input.agent.outputContract,
@@ -145,27 +158,53 @@ export class AgentPromptBuilder {
   }
 }
 
-function taskTitleInstructions(task: TaskRecord, lane?: AgentRunLane): string[] {
+function contextToolInstructions(lane?: AgentRunLane): string[] {
   if (lane === "side" || lane === "member") return [];
   return [
     "",
-    "Task title:",
-    taskTitleNeedsRename(task)
-      ? "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Use a short title (max 80 chars) that names the work, not a paste of the first message. Later turns may rename again only if the overall work has shifted; name the whole conversation, not just the latest follow-up."
-      : "The current title is already a short name for this task. You may call rename_task if the overall work has genuinely shifted across turns. Name the whole conversation — original request plus later turns — not just this follow-up.",
+    "Context updates:",
+    "Use list_context and list_candidates to inspect context and discovered items. Propose context mutations (protect_candidate, use_candidate_for_task, ignore_candidate, verify_claim, save_claim, delete_claim) only when necessary; each mutation requires human approval.",
   ];
 }
 
-function formatSquadLeaderContract(squad: SquadSnapshot): string[] {
+function taskTitleInstructions(task: TaskRecord, lane?: AgentRunLane): string[] {
+  if (lane === "side" || lane === "member") return [];
+  if (taskTitleNeedsRename(task)) {
+    return [
+      "",
+      "Task title:",
+      "The sidebar currently shows a truncated first user message. Call the rename_task tool once after you understand the request. Classify the work with a required label (feat, bug, idea, docs, chore) and provide a short title (max 80 chars) that names the work, not a paste of the first message. Later turns may rename again or change the label only if the overall work has shifted; name the whole conversation, not just the latest follow-up.",
+    ];
+  }
+  if (!task.label) {
+    return [
+      "",
+      "Task title:",
+      "The current title is already a short name for this task, but it lacks a category label. Call the rename_task tool once with a required label (feat, bug, idea, docs, chore) and the current short title (do not paste the first message; do not invent a new title unless work shifted). Later turns may rename again or change the label only if the overall work has shifted; name the whole conversation — original request plus later turns — not just this follow-up.",
+    ];
+  }
+  return [
+    "",
+    "Task title:",
+    "The current title is already a short name for this task. You may call rename_task if the overall work has genuinely shifted across turns (updating the label only if the nature of the work shifted). Name the whole conversation — original request plus later turns — not just this follow-up.",
+  ];
+}
+
+function formatSquadLeaderContract(squad: SquadSnapshot, kind: "fixed" | "adhoc" = "fixed"): string[] {
   const members = squad.members
     .map((member) => `- ${member.name} (${member.workspaceMode}, ${member.agentId})${member.agentId === squad.leaderAgentId ? " — leader" : ""}`)
     .join("\n");
   return [
     "",
-    `You are the leader of squad ${squad.name}. You remain accountable for the task output contract.`,
+    `You are the leader of ${kind === "adhoc" ? "an ad-hoc team" : `squad ${squad.name}`}. You remain accountable for the task output contract.`,
     "You may assign a member with assign_squad_member. You do not silently become them.",
     "When you assign, goal is a short slice of work — a few sentences for what that member should do. Do not paste the user message; the member already receives the task briefing.",
+    "User messages arrive while members run. Answer them in conversation; no writes while a writer holds the lock.",
+    "Use steer_squad_member to interrupt a stuck member with immediate guidance.",
     "Members return inspectable artifacts. They are not accepted Context and cannot accept delivery.",
+    ...(kind === "adhoc" ? [
+      "This team was assembled on the fly for this task. You may invite additional roster Agents by assigning them; use list_agents to discover who exists.",
+    ] : []),
     "Squad members:",
     members,
   ];

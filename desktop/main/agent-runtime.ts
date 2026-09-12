@@ -10,6 +10,7 @@ import type {
   TaskPermissionRequest,
   TaskQuestionRequest,
 } from "../shared/ipc.js";
+import type { RuntimeError } from "../shared/ipc.js";
 import type { AgentToolSession } from "./agent-tools.js";
 
 export type AgentRuntimeStatus = "stopped" | "starting" | "running" | "stopping" | "crashed";
@@ -34,7 +35,7 @@ export type AgentRuntimeEvent =
   | { kind: "question-replied"; sessionId: string; requestId: string; answers: Record<string, string[]>; rejected?: boolean }
   | { kind: "session-status"; sessionId: string; status: string }
   | { kind: "idle"; sessionId: string }
-  | { kind: "error"; sessionId?: string; message: string }
+  | { kind: "error"; sessionId?: string; message: string; runtimeError?: RuntimeError }
   /** The runtime is reconnecting or about to retry a failed provider request. */
   | { kind: "retrying"; sessionId?: string; attempt?: number; message: string }
   | { kind: "raw"; type: string; sessionId?: string };
@@ -102,6 +103,21 @@ export interface AgentRuntimeFactory {
 }
 
 export class RuntimeStructuredOutputError extends Error {}
+
+/** Error thrown by a runtime service after it has normalized a native failure. */
+export class AgentRuntimeError extends Error {
+  readonly runtimeError: RuntimeError;
+
+  constructor(runtimeError: RuntimeError) {
+    super(runtimeError.message);
+    this.name = "AgentRuntimeError";
+    this.runtimeError = runtimeError;
+  }
+}
+
+export function runtimeErrorFromUnknown(error: unknown): RuntimeError | undefined {
+  return error instanceof AgentRuntimeError ? error.runtimeError : undefined;
+}
 
 export function defaultRuntimeTarget(): RuntimeTarget {
   return {

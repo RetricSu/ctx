@@ -7,12 +7,36 @@ import {
   type TaskRecord,
   type TaskStatus,
 } from "../../shared/ipc.js";
+import { taskStatusLabel, taskStatusTone } from "./task-status.js";
 
 export const FLOOR_BRICK_MIN_WIDTH_PX = 6;
 export const FLOOR_BRICK_PX_PER_MINUTE = 1;
 export const FLOOR_BRICK_MAX_WIDTH_PX = 420;
 
-export type FloorBrickTone = "success" | "warning" | "muted" | "border";
+export type FloorView = "global" | "board";
+
+export const FLOOR_VIEW_KEY = "ctx-desktop:task-floor-view";
+
+export function readFloorView(storage?: Pick<Storage, "getItem"> | null): FloorView {
+  try {
+    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+    const value = store?.getItem(FLOOR_VIEW_KEY);
+    return value === "board" ? "board" : "global";
+  } catch {
+    return "global";
+  }
+}
+
+export function writeFloorView(view: FloorView, storage?: Pick<Storage, "setItem"> | null): void {
+  try {
+    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+    store?.setItem(FLOOR_VIEW_KEY, view);
+  } catch {
+    // Storage is best-effort
+  }
+}
+
+export type FloorBrickTone = "success" | "warning" | "todo" | "muted" | "danger";
 
 export interface FloorBrick {
   task: TaskRecord;
@@ -22,7 +46,7 @@ export interface FloorBrick {
   tone: FloorBrickTone;
 }
 
-export type FloorSectionId = "delivery" | "running" | "completed";
+export type FloorSectionId = "todo" | "running" | "delivery" | "completed" | "abandoned";
 
 export interface FloorSection {
   id: FloorSectionId;
@@ -108,21 +132,17 @@ export function upsertFloorRun(current: readonly FloorRun[], incoming: FloorRun)
 }
 
 export function floorBrickTone(status: TaskStatus): FloorBrickTone {
-  switch (status) {
-    case "running":
-    case "checking":
+  switch (taskStatusTone(status)) {
+    case "working":
       return "success";
-    case "needs_permission":
-    case "needs_input":
-    case "needs_attention":
-    case "delivery_review":
-    case "context_review":
+    case "attention":
       return "warning";
-    case "ready_to_run":
-    case "accepted":
+    case "todo":
+      return "todo";
+    case "completed":
       return "muted";
     case "abandoned":
-      return "border";
+      return "danger";
   }
 }
 
@@ -151,15 +171,19 @@ export function buildTaskFloor(
 
 export function floorSectionId(status: TaskStatus): FloorSectionId {
   if (status === "delivery_review") return "delivery";
-  if (status === "accepted" || status === "abandoned") return "completed";
+  if (status === "ready_to_run") return "todo";
+  if (status === "accepted") return "completed";
+  if (status === "abandoned") return "abandoned";
   return "running";
 }
 
 export function buildTaskFloorSections(bricks: readonly FloorBrick[]): FloorSection[] {
   const sections: Record<FloorSectionId, FloorSection> = {
-    delivery: { id: "delivery", title: "Delivery", hint: "Ready for review", bricks: [] },
+    todo: { id: "todo", title: "Todo", hint: "Ready to start", bricks: [] },
     running: { id: "running", title: "Running", hint: "In progress or waiting", bricks: [] },
-    completed: { id: "completed", title: "Completed", hint: "Finished tasks", bricks: [] },
+    delivery: { id: "delivery", title: "Delivery", hint: "Ready for review", bricks: [] },
+    completed: { id: "completed", title: "Completed", hint: "Accepted tasks", bricks: [] },
+    abandoned: { id: "abandoned", title: "Abandoned", hint: "Set aside", bricks: [] },
   };
   for (const brick of bricks) sections[floorSectionId(brick.task.status)].bricks.push(brick);
   for (const section of Object.values(sections)) {
@@ -167,30 +191,54 @@ export function buildTaskFloorSections(bricks: readonly FloorBrick[]): FloorSect
       right.task.createdAt.localeCompare(left.task.createdAt)
       || left.task.id.localeCompare(right.task.id));
   }
-  return [sections.delivery, sections.running, sections.completed];
+  return [sections.todo, sections.running, sections.delivery, sections.completed, sections.abandoned];
 }
 
-export function countFloorTasks(tasks: readonly TaskRecord[]): { waiting: number; running: number; active: number; completed: number } {
+export interface FloorTaskCounts {
+  todo: number;
+  waiting: number;
+  running: number;
+  active: number;
+  completed: number;
+  abandoned: number;
+}
+
+export function countFloorTasks(tasks: readonly TaskRecord[]): FloorTaskCounts {
+  let todo = 0;
   let waiting = 0;
   let running = 0;
   let active = 0;
   let completed = 0;
+  let abandoned = 0;
   for (const task of tasks) {
     const band = taskFloorBand(task.status);
-    if (!band) {
-      completed += 1;
-      continue;
+    if (task.status === "accepted") completed += 1;
+    else if (task.status === "abandoned") abandoned += 1;
+    else if (band === "queued") {
+      todo += 1;
+      active += 1;
+    } else if (band === "running") {
+      running += 1;
+      active += 1;
+    } else {
+      waiting += 1;
+      active += 1;
     }
-    active += 1;
-    if (band === "running") running += 1;
-    else if (band !== "queued") waiting += 1;
   }
-  return { waiting, running, active, completed };
+  return { todo, waiting, running, active, completed, abandoned };
 }
 
-export function formatFloorHeadline(counts: { waiting: number; running: number; active: number; completed: number }): string {
-  const base = counts.active === 0 ? "No active tasks" : `${counts.waiting} waiting · ${counts.running} running`;
-  return counts.completed > 0 ? `${base} · ${counts.completed} completed` : base;
+export function formatFloorHeadline(counts: FloorTaskCounts): string {
+  const active = [
+    counts.todo > 0 ? `${counts.todo} todo` : null,
+    counts.waiting > 0 ? `${counts.waiting} waiting` : null,
+    counts.running > 0 ? `${counts.running} running` : null,
+  ].filter((part): part is string => part !== null);
+  const finished = [
+    counts.completed > 0 ? `${counts.completed} completed` : null,
+    counts.abandoned > 0 ? `${counts.abandoned} abandoned` : null,
+  ].filter((part): part is string => part !== null);
+  return [...(active.length > 0 ? active : ["No active tasks"]), ...finished].join(" · ");
 }
 
 export function formatFloorDuration(durationMs: number): string {
@@ -206,17 +254,7 @@ export function formatFloorDuration(durationMs: number): string {
 }
 
 export function floorStatusLabel(status: TaskStatus): string {
-  if (status === "needs_permission") return "Waiting for permission";
-  if (status === "needs_input") return "Waiting for an answer";
-  if (status === "delivery_review") return "Ready for delivery review";
-  if (status === "needs_attention") return "Needs attention";
-  if (status === "context_review") return "Context review";
-  if (status === "running") return "Running";
-  if (status === "checking") return "Checking";
-  if (status === "ready_to_run") return "Queued";
-  if (status === "accepted") return "Accepted";
-  if (status === "abandoned") return "Abandoned";
-  return status;
+  return taskStatusLabel(status);
 }
 
 export function brickAriaDetail(brick: FloorBrick): string {

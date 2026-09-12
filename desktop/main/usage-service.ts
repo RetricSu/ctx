@@ -27,7 +27,19 @@ const GROK_OAUTH_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828";
 const GROK_TOKEN_REFRESH_SKEW_SECONDS = 300;
 const KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages";
 const OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/zen/go/v1/usage";
-const CONFIGURABLE_USAGE_PROVIDERS = new Set<UsageProviderId>(["grok", "kimi", "deepseek", "opencode"]);
+const GEMINI_CODE_ASSIST_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
+const GEMINI_USER_QUOTA_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
+const GEMINI_AVAILABLE_MODELS_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
+const GEMINI_OAUTH_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+const GEMINI_ANTIGRAVITY_OAUTH_CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
+const GEMINI_ANTIGRAVITY_OAUTH_CLIENT_SECRET = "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";
+const GEMINI_CLI_OAUTH_CLIENT_ID = "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com";
+const GEMINI_CLI_OAUTH_CLIENT_SECRET = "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";
+const GEMINI_TOKEN_REFRESH_SKEW_SECONDS = 300;
+const CURSOR_USAGE_SUMMARY_ENDPOINT = "https://cursor.com/api/usage-summary";
+const CURSOR_TOKEN_MIN_REMAINING_SECONDS = 60;
+const CURSOR_SESSION_COOKIE_NAME = "WorkosCursorSessionToken";
+const CONFIGURABLE_USAGE_PROVIDERS = new Set<UsageProviderId>(["grok", "kimi", "deepseek", "opencode", "gemini", "cursor"]);
 const GROK_TOKEN_KEYS = ["key", "access_token", "accessToken", "token"];
 
 // Codex profile support matrix:
@@ -48,6 +60,8 @@ interface UsageServiceOptions {
   kimiApiKey?: string;
   grokApiKey?: string;
   openCodeApiKey?: string;
+  geminiApiKey?: string;
+  geminiToken?: string;
   configuredSecrets?: Partial<Record<UsageProviderId, string>>;
   credentialsPath?: string;
   fetchImpl?: typeof fetch;
@@ -108,6 +122,12 @@ interface GrokCredential {
   authFile: GrokAuthFile | null;
 }
 
+interface GeminiCredential {
+  token: string;
+  source: "configured" | "file" | "env";
+  refreshToken: string | null;
+}
+
 interface GrokTokenResponse {
   access_token?: unknown;
   refresh_token?: unknown;
@@ -132,6 +152,8 @@ const PROVIDERS: Record<UsageProviderId, ProviderDefinition> = {
   kimi: { id: "kimi", label: "Kimi", mark: "K", experimental: false },
   deepseek: { id: "deepseek", label: "DeepSeek", mark: "DS", experimental: false },
   opencode: { id: "opencode", label: "OpenCode", mark: "O", experimental: false },
+  gemini: { id: "gemini", label: "Gemini", mark: "Ge", experimental: false },
+  cursor: { id: "cursor", label: "Cursor", mark: "Cu", experimental: false },
 };
 
 export class UsageService {
@@ -142,12 +164,14 @@ export class UsageService {
   private readonly kimiApiKey: string | null;
   private readonly grokApiKey: string | null;
   private readonly openCodeApiKey: string | null;
+  private readonly geminiApiKey: string | null;
   private readonly credentialsPath: string | null;
   private readonly configuredSecrets: Partial<Record<UsageProviderId, string>>;
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly now: () => Date;
   private grokRefreshPromise: Promise<GrokCredential | null> | null = null;
+  private geminiRefreshPromise: Promise<string | null> | null = null;
 
   constructor(options: UsageServiceOptions = {}) {
     this.homeDir = options.homeDir ?? os.homedir();
@@ -159,6 +183,7 @@ export class UsageService {
     this.kimiApiKey = options.kimiApiKey ?? process.env.KIMI_API_KEY?.trim() ?? process.env.KIMI_CODE_API_KEY?.trim() ?? null;
     this.grokApiKey = options.grokApiKey ?? process.env.GROK_API_KEY?.trim() ?? process.env.XAI_API_KEY?.trim() ?? null;
     this.openCodeApiKey = options.openCodeApiKey ?? process.env.OPENCODE_API_KEY?.trim() ?? process.env.OPENCODE_GO_API_KEY?.trim() ?? null;
+    this.geminiApiKey = options.geminiApiKey ?? options.geminiToken ?? process.env.GEMINI_API_KEY?.trim() ?? process.env.GEMINI_TOKEN?.trim() ?? null;
     this.credentialsPath = options.credentialsPath ?? null;
     this.configuredSecrets = { ...(options.configuredSecrets ?? {}) };
     this.fetchImpl = options.fetchImpl ?? fetch;
@@ -187,6 +212,8 @@ export class UsageService {
       this.readKimi(),
       this.readDeepSeek(),
       this.readOpenCode(),
+      this.readGemini(),
+      this.readCursor(),
     ]);
     return {
       fetchedAt: this.now().toISOString(),
@@ -384,6 +411,270 @@ export class UsageService {
     } catch (error) {
       return this.errorSnapshot(PROVIDERS.deepseek, error, "DeepSeek balance is unavailable.");
     }
+  }
+
+  private async readGemini(): Promise<UsageProviderSnapshot> {
+    const credential = await this.readGeminiCredential();
+    if (!credential) {
+      return this.noCredentials(PROVIDERS.gemini, "Paste a Gemini token, or sign in with Gemini CLI or Antigravity.");
+    }
+    try {
+      return await this.fetchGeminiUsage(credential.token);
+    } catch (error) {
+      if (errorStatus(error) === "auth-expired" && credential.source === "file" && credential.refreshToken) {
+        const refreshedToken = await this.refreshGeminiToken();
+        if (refreshedToken && refreshedToken !== credential.token) {
+          try {
+            return await this.fetchGeminiUsage(refreshedToken);
+          } catch (retryError) {
+            return this.errorSnapshot(PROVIDERS.gemini, retryError, "Gemini usage is unavailable.", false);
+          }
+        }
+      }
+      return this.errorSnapshot(PROVIDERS.gemini, error, "Gemini usage is unavailable.");
+    }
+  }
+
+  private async readCursor(): Promise<UsageProviderSnapshot> {
+    const cookieHeader = await this.readCursorCookieHeader();
+    if (!cookieHeader) {
+      return this.noCredentials(PROVIDERS.cursor, "Paste a Cursor cookie or JWT, or sign in with the Cursor app.");
+    }
+    try {
+      const data = await this.fetchJson(CURSOR_USAGE_SUMMARY_ENDPOINT, {
+        Cookie: cookieHeader,
+      });
+      const parsed = normalizeCursorUsage(data, this.timestamp());
+      if (parsed.windows.length === 0) {
+        return this.schemaChanged(PROVIDERS.cursor, "Cursor usage response changed.", false);
+      }
+      return parsed;
+    } catch (error) {
+      return this.errorSnapshot(PROVIDERS.cursor, error, "Cursor usage is unavailable.", false);
+    }
+  }
+
+  private async readCursorCookieHeader(): Promise<string | null> {
+    const configured = this.configuredSecrets.cursor?.trim();
+    if (configured) {
+      return cursorCookieHeaderFromSecret(configured);
+    }
+    const localToken = await this.readCursorAccessTokenFromStateDb();
+    if (!localToken) return null;
+    return cursorCookieHeaderFromJwt(localToken);
+  }
+
+  private async readCursorAccessTokenFromStateDb(): Promise<string | null> {
+    const dbPath = cursorStateDbPath(this.homeDir);
+    try {
+      const result = await execFileAsync("sqlite3", [
+        dbPath,
+        "SELECT value FROM ItemTable WHERE key = 'cursorAuth/accessToken' LIMIT 1;",
+      ], {
+        timeout: 2_000,
+        encoding: "utf8",
+        maxBuffer: 256 * 1024,
+      });
+      const token = String(result.stdout).trim();
+      if (!token) return null;
+      if (!isUsableCursorJwt(token, this.now())) return null;
+      return token;
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchGeminiUsage(token: string): Promise<UsageProviderSnapshot> {
+    let codeAssistData: unknown = null;
+    let projectId: string | null = null;
+    try {
+      codeAssistData = await this.fetchJson(
+        GEMINI_CODE_ASSIST_ENDPOINT,
+        {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+          "User-Agent": "antigravity",
+        },
+        {
+          method: "POST",
+          body: JSON.stringify({
+            metadata: {
+              ideType: "ANTIGRAVITY",
+              platform: "PLATFORM_UNSPECIFIED",
+              pluginType: "GEMINI",
+            },
+          }),
+        },
+      );
+      if (isRecord(codeAssistData)) {
+        const rawProject = codeAssistData.cloudaicompanionProject;
+        if (typeof rawProject === "string" && rawProject.trim()) {
+          projectId = rawProject.trim();
+        } else if (isRecord(rawProject)) {
+          projectId = stringByKeys(rawProject, ["id", "projectId"]);
+        }
+      }
+    } catch (error) {
+      if (errorStatus(error) === "network-error" || errorStatus(error) === "auth-expired") {
+        throw error;
+      }
+    }
+
+    let quotaError: unknown = null;
+    try {
+      const quotaData = await this.fetchJson(
+        GEMINI_USER_QUOTA_ENDPOINT,
+        {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+          "User-Agent": "antigravity",
+        },
+        {
+          method: "POST",
+          body: JSON.stringify(projectId ? { project: projectId } : {}),
+        },
+      );
+      const parsed = normalizeGeminiUsage(quotaData, codeAssistData, this.timestamp());
+      if (parsed.windows.length > 0) return parsed;
+    } catch (error) {
+      if (errorStatus(error) === "network-error") {
+        throw error;
+      }
+      quotaError = error;
+    }
+
+    try {
+      const modelsData = await this.fetchJson(
+        GEMINI_AVAILABLE_MODELS_ENDPOINT,
+        {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+          "User-Agent": "antigravity",
+        },
+        {
+          method: "POST",
+          body: JSON.stringify(projectId ? { project: projectId } : {}),
+        },
+      );
+      const parsed = normalizeGeminiUsage(modelsData, codeAssistData, this.timestamp());
+      if (parsed.windows.length > 0) return parsed;
+    } catch (error) {
+      if (errorStatus(error) === "network-error" || errorStatus(error) === "auth-expired") {
+        throw error;
+      }
+      if (quotaError) throw quotaError;
+    }
+
+    return this.schemaChanged(PROVIDERS.gemini, "Gemini usage response changed.", false);
+  }
+
+  private async readGeminiCredential(): Promise<GeminiCredential | null> {
+    const configured = this.configuredSecrets.gemini ?? this.geminiApiKey;
+    if (configured) {
+      return { token: configured, source: "configured", refreshToken: null };
+    }
+
+    const credPath = path.join(this.homeDir, ".gemini", "oauth_creds.json");
+    const record = await readJsonRecord(credPath);
+    if (record) {
+      const accessToken = stringByKeys(record, ["access_token", "accessToken", "token"]);
+      const refreshToken = stringByKeys(record, ["refresh_token", "refreshToken"]);
+      const rawExpirySec = epochSeconds(valueAtKeys(record, ["expiry_date", "expiryDate", "expires_at", "expiresAt"]));
+      const nowSec = Math.floor(this.now().getTime() / 1_000);
+      const isExpired = rawExpirySec !== null && rawExpirySec <= nowSec + GEMINI_TOKEN_REFRESH_SKEW_SECONDS;
+
+      if (accessToken && !isExpired) {
+        return { token: accessToken, source: "file", refreshToken };
+      }
+      if (refreshToken) {
+        const refreshed = await this.refreshGeminiToken();
+        if (refreshed) return { token: refreshed, source: "file", refreshToken };
+      }
+      if (accessToken) {
+        return { token: accessToken, source: "file", refreshToken };
+      }
+    }
+
+    const envKey = await readEnvFileKey(path.join(this.homeDir, ".gemini", ".env"), ["GEMINI_TOKEN", "GEMINI_API_KEY"]);
+    if (envKey) {
+      return { token: envKey, source: "env", refreshToken: null };
+    }
+
+    return null;
+  }
+
+  private refreshGeminiToken(): Promise<string | null> {
+    if (this.geminiRefreshPromise) return this.geminiRefreshPromise;
+    const promise = this.performGeminiTokenRefresh();
+    this.geminiRefreshPromise = promise;
+    void promise.then(
+      () => {
+        if (this.geminiRefreshPromise === promise) this.geminiRefreshPromise = null;
+      },
+      () => {
+        if (this.geminiRefreshPromise === promise) this.geminiRefreshPromise = null;
+      },
+    );
+    return promise;
+  }
+
+  private async performGeminiTokenRefresh(): Promise<string | null> {
+    const filePath = path.join(this.homeDir, ".gemini", "oauth_creds.json");
+    const record = await readJsonRecord(filePath);
+    if (!record) return null;
+    const refreshToken = stringByKeys(record, ["refresh_token", "refreshToken"]);
+    if (!refreshToken) return null;
+
+    const envClientId = process.env.GEMINI_OAUTH_CLIENT_ID?.trim();
+    const envClientSecret = process.env.GEMINI_OAUTH_CLIENT_SECRET?.trim();
+
+    const candidates: Array<{ clientId: string; clientSecret: string }> = [];
+    if (envClientId && envClientSecret) {
+      candidates.push({ clientId: envClientId, clientSecret: envClientSecret });
+    }
+    candidates.push(
+      { clientId: GEMINI_ANTIGRAVITY_OAUTH_CLIENT_ID, clientSecret: GEMINI_ANTIGRAVITY_OAUTH_CLIENT_SECRET },
+      { clientId: GEMINI_CLI_OAUTH_CLIENT_ID, clientSecret: GEMINI_CLI_OAUTH_CLIENT_SECRET },
+    );
+
+    for (const client of candidates) {
+      try {
+        const params = new URLSearchParams({
+          client_id: client.clientId,
+          client_secret: client.clientSecret,
+          refresh_token: refreshToken,
+          grant_type: "refresh_token",
+        });
+        const value = await this.fetchJson(GEMINI_OAUTH_TOKEN_ENDPOINT, {
+          "Content-Type": "application/x-www-form-urlencoded",
+        }, {
+          method: "POST",
+          body: params.toString(),
+        });
+        const responseRecord = isRecord(value) ? value : {};
+        const token = typeof responseRecord.access_token === "string" ? responseRecord.access_token.trim() : "";
+        if (!token) continue;
+        const nextRefreshToken = typeof responseRecord.refresh_token === "string" && responseRecord.refresh_token.trim()
+          ? responseRecord.refresh_token.trim()
+          : refreshToken;
+        const expiresIn = parseFiniteNumber(responseRecord.expires_in);
+        const expiryMs = expiresIn !== null && expiresIn >= 0
+          ? this.now().getTime() + expiresIn * 1_000
+          : null;
+        const updatedEntry: Record<string, unknown> = {
+          ...record,
+          access_token: token,
+          refresh_token: nextRefreshToken,
+          ...(expiryMs !== null ? { expiry_date: expiryMs } : {}),
+          ...(typeof responseRecord.id_token === "string" ? { id_token: responseRecord.id_token } : {}),
+        };
+        await writeJsonAtomically(filePath, updatedEntry);
+        return token;
+      } catch {
+        continue;
+      }
+    }
+    return null;
   }
 
   private async readGrokCredential(): Promise<GrokCredential | null> {
@@ -1041,6 +1332,391 @@ export function normalizeOpenCodeGoUsage(value: unknown, fetchedAt: string): Usa
   };
 }
 
+interface GeminiQuotaBucket {
+  modelId: string;
+  displayName: string | null;
+  remainingFraction: number | null;
+  resetTime: string | null;
+}
+
+function extractGeminiBuckets(value: unknown): GeminiQuotaBucket[] {
+  const buckets: GeminiQuotaBucket[] = [];
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (isRecord(item)) {
+        const modelId = stringByKeys(item, ["modelId", "model_id", "id", "name"]);
+        if (modelId) {
+          buckets.push({
+            modelId,
+            displayName: stringByKeys(item, ["displayName", "display_name", "label"]),
+            remainingFraction: numberByKeys(item, ["remainingFraction", "remaining_fraction", "fraction"]),
+            resetTime: stringByKeys(item, ["resetTime", "reset_time", "resetsAt", "resets_at"]),
+          });
+        }
+      }
+    }
+    return buckets;
+  }
+  const root = unwrapUsageRecord(value);
+  if (!isRecord(root)) return buckets;
+
+  const rawBuckets = arrayByKeys(root, ["buckets"]);
+  if (rawBuckets.length > 0) {
+    for (const item of rawBuckets) {
+      if (isRecord(item)) {
+        const modelId = stringByKeys(item, ["modelId", "model_id", "id", "name"]);
+        if (modelId) {
+          buckets.push({
+            modelId,
+            displayName: stringByKeys(item, ["displayName", "display_name", "label"]),
+            remainingFraction: numberByKeys(item, ["remainingFraction", "remaining_fraction", "fraction"]),
+            resetTime: stringByKeys(item, ["resetTime", "reset_time", "resetsAt", "resets_at"]),
+          });
+        }
+      }
+    }
+    return buckets;
+  }
+
+  const rawModels = recordByKeys(root, ["models"]);
+  if (rawModels) {
+    for (const [modelId, item] of Object.entries(rawModels)) {
+      if (isRecord(item)) {
+        const quotaInfo = recordByKeys(item, ["quotaInfo", "quota_info"]) ?? item;
+        buckets.push({
+          modelId,
+          displayName: stringByKeys(item, ["displayName", "display_name", "label"]),
+          remainingFraction: numberByKeys(quotaInfo, ["remainingFraction", "remaining_fraction", "fraction"]),
+          resetTime: stringByKeys(quotaInfo, ["resetTime", "reset_time", "resetsAt", "resets_at"]),
+        });
+      }
+    }
+    return buckets;
+  }
+
+  return buckets;
+}
+
+export function normalizeGeminiUsage(
+  quotaValue: unknown,
+  codeAssistValue: unknown,
+  fetchedAt: string,
+): UsageProviderSnapshot {
+  const provider = PROVIDERS.gemini;
+  const codeAssistRecord = isRecord(codeAssistValue) ? codeAssistValue : {};
+  const paidTier = isRecord(codeAssistRecord.paidTier) ? codeAssistRecord.paidTier : null;
+  const currentTier = isRecord(codeAssistRecord.currentTier) ? codeAssistRecord.currentTier : null;
+  const planInfo = isRecord(codeAssistRecord.planInfo) ? codeAssistRecord.planInfo : null;
+  const plan = stringByKeys(paidTier ?? {}, ["name"])
+    ?? stringByKeys(currentTier ?? {}, ["name"])
+    ?? stringByKeys(planInfo ?? {}, ["planType", "plan_type"])
+    ?? (stringByKeys(currentTier ?? {}, ["id"]) === "standard-tier" ? "Paid" : stringByKeys(currentTier ?? {}, ["id"]) === "free-tier" ? "Free" : null);
+
+  const buckets = extractGeminiBuckets(quotaValue);
+  const windows: UsageWindow[] = [];
+
+  const groups: Array<{
+    id: string;
+    label: string;
+    predicate: (bucket: GeminiQuotaBucket) => boolean;
+  }> = [
+    {
+      id: "gemini-pro",
+      label: "Gemini Pro",
+      predicate: (b) => {
+        const lower = b.modelId.toLowerCase();
+        return lower.includes("pro") && !lower.includes("flash");
+      },
+    },
+    {
+      id: "gemini-flash",
+      label: "Gemini Flash",
+      predicate: (b) => {
+        const lower = b.modelId.toLowerCase();
+        return lower.includes("flash") && !lower.includes("lite");
+      },
+    },
+    {
+      id: "gemini-flash-lite",
+      label: "Gemini Flash Lite",
+      predicate: (b) => {
+        const lower = b.modelId.toLowerCase();
+        return lower.includes("lite");
+      },
+    },
+    {
+      id: "claude-and-others",
+      label: "Claude & other models",
+      predicate: (b) => {
+        const lower = b.modelId.toLowerCase();
+        return lower.includes("claude") || lower.includes("gpt");
+      },
+    },
+  ];
+
+  for (const group of groups) {
+    const matching = buckets.filter((b) => group.predicate(b) && (b.remainingFraction !== null || b.resetTime !== null));
+    if (matching.length === 0) continue;
+
+    let best = matching[0]!;
+    for (const b of matching) {
+      if (b.remainingFraction !== null) {
+        if (best.remainingFraction === null || b.remainingFraction < best.remainingFraction) {
+          best = b;
+        }
+      }
+    }
+
+    const usedPercent = best.remainingFraction !== null
+      ? clampPercent(Math.round((1 - best.remainingFraction) * 100))
+      : null;
+    const resetsAt = epochSeconds(best.resetTime);
+    windows.push({
+      id: group.id,
+      label: group.label,
+      usedPercent,
+      resetsAt,
+      windowDurationMinutes: null,
+    });
+  }
+
+  if (windows.length === 0 && buckets.length > 0) {
+    const valid = buckets.filter((b) => b.remainingFraction !== null || b.resetTime !== null);
+    valid.sort((a, b) => {
+      const aVal = a.remainingFraction ?? 1;
+      const bVal = b.remainingFraction ?? 1;
+      return aVal - bVal;
+    });
+    for (const b of valid.slice(0, 4)) {
+      const usedPercent = b.remainingFraction !== null
+        ? clampPercent(Math.round((1 - b.remainingFraction) * 100))
+        : null;
+      windows.push({
+        id: b.modelId,
+        label: b.displayName ?? b.modelId,
+        usedPercent,
+        resetsAt: epochSeconds(b.resetTime),
+        windowDurationMinutes: null,
+      });
+    }
+  }
+
+  return {
+    id: provider.id,
+    label: provider.label,
+    mark: provider.mark,
+    status: windows.length > 0 ? "ready" : "schema-changed",
+    plan,
+    windows,
+    consumption: null,
+    balance: null,
+    source: "official-api",
+    confidence: "reported",
+    fetchedAt,
+    message: windows.length > 0 ? "Gemini subscription" : "Gemini usage response changed.",
+    experimental: false,
+  };
+}
+
+export function normalizeCursorUsage(value: unknown, fetchedAt: string): UsageProviderSnapshot {
+  const provider = PROVIDERS.cursor;
+  const root = isRecord(value) ? value : {};
+  const individual = recordByKeys(root, ["individualUsage", "individual_usage"]) ?? {};
+  const planUsage = recordByKeys(individual, ["plan"]) ?? {};
+  const onDemand = recordByKeys(individual, ["onDemand", "on_demand"]);
+  const membershipType = stringByKeys(root, ["membershipType", "membership_type"]);
+  const plan = cursorPlanLabel(membershipType);
+  const resetsAt = epochSeconds(valueAtKeys(root, ["billingCycleEnd", "billing_cycle_end"]));
+
+  const autoPercent = percentValue(numberByKeys(planUsage, ["autoPercentUsed", "auto_percent_used"]));
+  const apiPercent = percentValue(numberByKeys(planUsage, ["apiPercentUsed", "api_percent_used"]));
+  const totalPercentRaw = numberByKeys(planUsage, ["totalPercentUsed", "total_percent_used"]);
+  const used = numberByKeys(planUsage, ["used"]);
+  const limit = numberByKeys(planUsage, ["limit"]);
+
+  let totalPercent = percentValue(totalPercentRaw);
+  if (totalPercent === null && autoPercent !== null && apiPercent !== null) {
+    totalPercent = percentValue((autoPercent + apiPercent) / 2);
+  } else if (totalPercent === null && autoPercent !== null) {
+    totalPercent = autoPercent;
+  } else if (totalPercent === null && apiPercent !== null) {
+    totalPercent = apiPercent;
+  } else if (totalPercent === null && used !== null && limit !== null && limit > 0) {
+    totalPercent = percentValue((used / limit) * 100);
+  }
+
+  const windows: UsageWindow[] = [];
+  if (totalPercent !== null) {
+    windows.push({
+      id: "cursor-total",
+      label: "Total",
+      usedPercent: totalPercent,
+      resetsAt,
+      windowDurationMinutes: null,
+    });
+  }
+  if (autoPercent !== null) {
+    windows.push({
+      id: "cursor-auto",
+      label: "Auto+Composer",
+      usedPercent: autoPercent,
+      resetsAt,
+      windowDurationMinutes: null,
+    });
+  }
+  if (apiPercent !== null) {
+    windows.push({
+      id: "cursor-api",
+      label: "API",
+      usedPercent: apiPercent,
+      resetsAt,
+      windowDurationMinutes: null,
+    });
+  }
+
+  let consumption: UsageConsumption | null = null;
+  if (onDemand) {
+    const onDemandUsedCents = numberByKeys(onDemand, ["used"]);
+    if (onDemandUsedCents !== null) {
+      const onDemandLimitCents = numberByKeys(onDemand, ["limit"]);
+      consumption = {
+        periodLabel: onDemandLimitCents !== null && onDemandLimitCents > 0
+          ? "On-demand"
+          : "On-demand usage",
+        totalTokens: null,
+        estimatedCost: onDemandUsedCents / 100,
+        currency: "USD",
+        source: "account",
+      };
+    }
+  }
+
+  const ready = windows.length > 0;
+  return {
+    id: provider.id,
+    label: provider.label,
+    mark: provider.mark,
+    status: ready ? "ready" : "schema-changed",
+    plan,
+    windows,
+    consumption,
+    balance: null,
+    source: "private-api",
+    confidence: "reported",
+    fetchedAt,
+    message: ready ? "Cursor subscription" : "Cursor usage response changed.",
+    experimental: false,
+  };
+}
+
+function cursorPlanLabel(membershipType: string | null): string | null {
+  if (!membershipType) return null;
+  switch (membershipType.trim().toLowerCase()) {
+    case "pro":
+    case "pro_student":
+      return "Pro";
+    case "pro_plus":
+      return "Pro+";
+    case "ultra":
+      return "Ultra";
+    case "free":
+      return "Free";
+    case "free_trial":
+      return "Pro Trial";
+    case "team":
+      return "Team";
+    case "enterprise":
+      return "Enterprise";
+    case "hobby":
+      return "Hobby";
+    case "express":
+      return "Start";
+    default:
+      return membershipType.trim();
+  }
+}
+
+function cursorStateDbPath(homeDir: string): string {
+  if (process.platform === "darwin") {
+    return path.join(homeDir, "Library", "Application Support", "Cursor", "User", "globalStorage", "state.vscdb");
+  }
+  if (process.platform === "win32") {
+    return path.join(homeDir, "AppData", "Roaming", "Cursor", "User", "globalStorage", "state.vscdb");
+  }
+  return path.join(homeDir, ".config", "Cursor", "User", "globalStorage", "state.vscdb");
+}
+
+export function cursorCookieHeaderFromSecret(secret: string): string | null {
+  const trimmed = secret.trim();
+  if (!trimmed) return null;
+  const withoutPrefix = trimmed.replace(/^Cookie:\s*/i, "").trim();
+  if (!withoutPrefix) return null;
+  // Pasted Cookie header or session cookie name → use as Cookie header as-is.
+  if (
+    /WorkosCursorSessionToken/i.test(withoutPrefix)
+    || /(?:^|;\s*)[\w-]*session[\w-]*=/i.test(withoutPrefix)
+  ) {
+    return withoutPrefix;
+  }
+  if (looksLikeJwt(withoutPrefix)) {
+    const fromJwt = cursorCookieHeaderFromJwt(withoutPrefix);
+    if (fromJwt) return fromJwt;
+  }
+  // Bare session value userId::jwt without the cookie name.
+  if (withoutPrefix.includes("::") || withoutPrefix.includes("%3A%3A")) {
+    return CURSOR_SESSION_COOKIE_NAME + "=" + withoutPrefix;
+  }
+  return CURSOR_SESSION_COOKIE_NAME + "=" + withoutPrefix;
+}
+
+export function cursorCookieHeaderFromJwt(jwt: string): string | null {
+  const token = jwt.trim();
+  if (!looksLikeJwt(token)) return null;
+  const userId = cursorUserIdFromJwt(token);
+  if (!userId) return null;
+  return CURSOR_SESSION_COOKIE_NAME + "=" + userId + "%3A%3A" + token;
+}
+
+function looksLikeJwt(value: string): boolean {
+  const parts = value.split(".");
+  return parts.length === 3 && parts.every((part) => part.length > 0);
+}
+
+function cursorUserIdFromJwt(jwt: string): string | null {
+  const payload = decodeJwtPayload(jwt);
+  if (!payload) return null;
+  const subject = typeof payload.sub === "string" ? payload.sub.trim() : "";
+  if (!subject) return null;
+  const segments = subject.split("|").filter(Boolean);
+  const userId = segments[segments.length - 1] ?? "";
+  if (!userId || !/^[A-Za-z0-9._-]+$/.test(userId)) return null;
+  return userId;
+}
+
+function isUsableCursorJwt(jwt: string, now: Date): boolean {
+  if (!looksLikeJwt(jwt)) return false;
+  const payload = decodeJwtPayload(jwt);
+  if (!payload) return false;
+  if (!cursorUserIdFromJwt(jwt)) return false;
+  const exp = typeof payload.exp === "number" ? payload.exp : Number(payload.exp);
+  if (!Number.isFinite(exp)) return false;
+  return exp > Math.floor(now.getTime() / 1_000) + CURSOR_TOKEN_MIN_REMAINING_SECONDS;
+}
+
+function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
+  const parts = jwt.split(".");
+  if (parts.length < 2) return null;
+  try {
+    const normalized = parts[1]!.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+    const json = Buffer.from(padded, "base64").toString("utf8");
+    const value = JSON.parse(json) as unknown;
+    return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 async function readCodexAppServer(
   binaryPath: string,
   environment: NodeJS.ProcessEnv,
@@ -1220,6 +1896,27 @@ async function readJsonRecord(filePath: string): Promise<Record<string, unknown>
   try {
     const value = JSON.parse(await readFile(filePath, "utf8")) as unknown;
     return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readEnvFileKey(filePath: string, keys: string[]): Promise<string | null> {
+  try {
+    const content = await readFile(filePath, "utf8");
+    for (const line of content.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      const k = trimmed.slice(0, eqIdx).trim();
+      if (keys.includes(k)) {
+        const v = trimmed.slice(eqIdx + 1).trim();
+        const unquoted = v.replace(/^["']|["']$/g, "");
+        if (unquoted) return unquoted;
+      }
+    }
+    return null;
   } catch {
     return null;
   }
