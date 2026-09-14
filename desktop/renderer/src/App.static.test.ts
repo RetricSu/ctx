@@ -747,10 +747,16 @@ test("agent-shared text previews render inline in the task thread with a caption
   assert.match(appSource, /<AgentSharedText name=\{event\.name\} content=\{event\.content\} caption=\{event\.caption\} truncated=\{event\.truncated\} \/>/);
   assert.match(conversationSource, /export function AgentSharedText/);
   assert.match(conversationSource, /truncated/);
+  assert.match(conversationSource, /function AgentSharedText[\s\S]*?copyToClipboard\(props\.content\)/);
+  assert.match(conversationSource, /function AgentSharedText[\s\S]*?className="icon-button compact agent-text-copy"/);
+  assert.match(conversationSource, /function AgentSharedText[\s\S]*?aria-label=\{copied \? "Copied" : "Copy"\}/);
   assert.match(appStyles, /\.agent-text-frame/);
   assert.match(appStyles, /\.agent-text-preview \{[^}]*font-family: var\(--font-mono\)/);
   assert.match(appStyles, /\.agent-text-caption/);
   assert.match(appStyles, /\.agent-text-truncated/);
+  assert.match(appStyles, /\.agent-text-copy \{[^}]*margin-left: auto;/);
+  assert.doesNotMatch(appSource, /event\.kind === "text-preview"[\s\S]*?copyText=/);
+  assert.doesNotMatch(deskConversationSource, /event\.kind === "text-preview"[\s\S]*?copyText=/);
 });
 
 test("task title is read-only in the titlebar and can be renamed from its Codex-style menu", () => {

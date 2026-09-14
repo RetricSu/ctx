@@ -4874,7 +4874,7 @@ button.composer-diff {
   min-width: 0;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px 0;
+  padding: 4px 6px 0 10px;
   color: var(--text-muted);
 }
 
@@ -4894,11 +4894,20 @@ button.composer-diff {
   text-transform: lowercase;
 }
 
+.agent-text-copy {
+  margin-left: auto;
+  color: var(--text-icon-muted);
+}
+
+.agent-text-copy:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
 .agent-text-preview {
   margin: 0;
   max-height: 320px;
   overflow: auto;
-  padding: 8px 10px 10px;
+  padding: 6px 10px 10px;
   color: var(--text-primary);
   font-family: var(--font-mono);
   font-size: 12px;
