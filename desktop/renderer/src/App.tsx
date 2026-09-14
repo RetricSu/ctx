@@ -2935,6 +2935,11 @@ export function App(): ReactElement {
         onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
         onSetDefaultOwner={(owner) => void setDefaultOwner(owner)}
         onManageAgents={() => setAgentManagerOpen(true)}
+        onManageWorktrees={() => {
+          setContextPanelOpen(false);
+          setAgentPanelOpen(false);
+          setWorktreePanelOpen(true);
+        }}
         onOpenTaskFromNotice={openTaskFromNotice}
         onOpenProjectContext={openProjectContext}
         usage={usageSnapshot}
@@ -3075,18 +3080,6 @@ export function App(): ReactElement {
                   onSave={saveProjectClaim}
                   onDelete={deleteProjectClaim}
                   onVerify={verifyProjectClaim}
-                />
-                <WorktreeManager
-                  open={worktreePanelOpen}
-                  onOpenChange={(open) => {
-                    setWorktreePanelOpen(open);
-                    if (open) {
-                      setContextPanelOpen(false);
-                      setAgentPanelOpen(false);
-                    }
-                  }}
-                  repoId={activeProject.repoId}
-                  projectName={activeProject.name}
                 />
                 <button
                   className={`workspace-tool${terminalOpen ? " is-active" : ""}`}
@@ -3509,6 +3502,15 @@ export function App(): ReactElement {
         ) : null}
         </div>
       </main>
+
+      {activeProject ? (
+        <WorktreeManager
+          open={worktreePanelOpen}
+          onOpenChange={setWorktreePanelOpen}
+          repoId={activeProject.repoId}
+          projectName={activeProject.name}
+        />
+      ) : null}
 
       <AgentManager
         open={agentManagerOpen}

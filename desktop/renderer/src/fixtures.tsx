@@ -27,6 +27,7 @@ import type {
   UsageSnapshot,
   UsageWindow,
   ProjectFilePreview,
+  ProjectWorktreeSnapshot,
   SavedProject,
   TaskRecord,
   TaskRunEvent,
@@ -49,6 +50,7 @@ import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { FilePreview } from "./components/FilePreview.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
 import { Sidebar } from "./components/Sidebar.js";
+import { WorktreeManager } from "./components/WorktreeManager.js";
 import { TaskSearchDialog } from "./components/TaskSearchDialog.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
@@ -1309,6 +1311,103 @@ function makeRuntimeInventory(compatible: boolean): RuntimeInventory {
   };
 }
 
+const worktreeFixtureSnapshot: ProjectWorktreeSnapshot = {
+  repoId: "repo-fixture",
+  repoRoot: "/tmp/ctx-fixture",
+  loadedAt: now,
+  removableCount: 1,
+  removableSizeBytes: 620_000,
+  worktrees: [
+    {
+      path: "/tmp/ctx-fixture",
+      head: "6259768",
+      branch: "main",
+      kind: "primary",
+      reason: "Primary project checkout.",
+      locked: false,
+      dirty: false,
+      taskId: null,
+      taskTitle: null,
+      taskStatus: null,
+      behindCount: 0,
+      aheadCount: 0,
+      sizeBytes: 1_869_400_000,
+      canRemove: false,
+    },
+    {
+      path: "/tmp/ctx-fixture/task-active",
+      head: "f4a91d2",
+      branch: "ctx/task-active",
+      kind: "active",
+      reason: "In use by “Improve the settings flow”.",
+      locked: true,
+      dirty: false,
+      taskId: "task-active",
+      taskTitle: "Improve the settings flow",
+      taskStatus: "running",
+      behindCount: 0,
+      aheadCount: 3,
+      sizeBytes: 7_800_000,
+      canRemove: false,
+    },
+    {
+      path: "/tmp/ctx-fixture/task-stale",
+      head: "deadbee",
+      branch: "ctx/task-stale",
+      kind: "stale",
+      reason: "No task uses this worktree.",
+      locked: false,
+      dirty: true,
+      taskId: null,
+      taskTitle: null,
+      taskStatus: null,
+      behindCount: 0,
+      aheadCount: 0,
+      sizeBytes: 620_000,
+      canRemove: true,
+    },
+  ],
+};
+
+function WorktreeManagerFixture(): ReactElement {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const previous = window.ctxDesktop;
+    let current = worktreeFixtureSnapshot;
+    const api: Pick<DesktopApi, "listProjectWorktrees" | "removeProjectWorktree" | "removeStaleProjectWorktrees"> = {
+      listProjectWorktrees: async () => current,
+      removeProjectWorktree: async ({ worktreePath }) => {
+        const removed = current.worktrees.find((worktree) => worktree.path === worktreePath);
+        current = {
+          ...current,
+          worktrees: current.worktrees.filter((worktree) => worktree.path !== worktreePath),
+          removableCount: Math.max(0, current.removableCount - (removed?.canRemove ? 1 : 0)),
+          removableSizeBytes: Math.max(0, current.removableSizeBytes - (removed?.sizeBytes ?? 0)),
+        };
+        return current;
+      },
+      removeStaleProjectWorktrees: async () => {
+        current = {
+          ...current,
+          worktrees: current.worktrees.filter((worktree) => !worktree.canRemove),
+          removableCount: 0,
+          removableSizeBytes: 0,
+        };
+        return current;
+      },
+    };
+    window.ctxDesktop = { ...previous, ...api } as DesktopApi;
+    setReady(true);
+    return () => {
+      if (previous) window.ctxDesktop = previous;
+      else delete window.ctxDesktop;
+    };
+  }, []);
+  return ready ? (
+    <WorktreeManager open onOpenChange={noop} repoId="repo-fixture" projectName="ctx" />
+  ) : <div aria-hidden="true" />;
+}
+
 function AgentDockFixture(props: {
   agents?: AgentDefinition[];
   defaultAgentId?: string | null;
@@ -1375,6 +1474,7 @@ function AgentDockFixture(props: {
         onInspectRuntime={noop}
         onSetDefaultAgent={noop}
         onManageAgents={noop}
+        onManageWorktrees={noop}
         usage={props.usage === undefined ? null : props.usage}
         usageLoading={props.usageLoading ?? false}
         onOpenUsage={noop}
@@ -1468,6 +1568,7 @@ function RemindersFixture(props: {
         onInspectRuntime={noop}
         onSetDefaultAgent={noop}
         onManageAgents={noop}
+        onManageWorktrees={noop}
         usage={null}
         usageLoading={false}
         onOpenUsage={noop}
@@ -1868,7 +1969,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
-  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "terminal" | "tray";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "terminal" | "worktree" | "tray";
   render(): ReactElement;
 }
 
@@ -1978,6 +2079,15 @@ const catalog: FixtureSection[] = [
           />
         ),
       },
+    ],
+  },
+  {
+    id: "worktree-manager",
+    title: "Worktree manager",
+    component: "WorktreeManager",
+    files: ["WorktreeManager.tsx", "app.css"],
+    fixtures: [
+      { id: "open", title: "Open", note: "manage current project worktrees", frame: "worktree", render: () => <WorktreeManagerFixture /> },
     ],
   },
   {

@@ -7137,8 +7137,61 @@ button.composer-diff {
   overflow: hidden;
 }
 
-.worktree-control-panel {
-  width: min(460px, calc(100vw - 32px));
+.worktree-modal-backdrop {
+  position: fixed;
+  z-index: var(--z-modal);
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--surface-overlay);
+}
+
+.worktree-modal {
+  display: flex;
+  width: min(560px, calc(100vw - 48px));
+  max-height: min(720px, calc(100vh - 48px));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-main);
+  box-shadow: var(--shadow-popover);
+}
+
+.worktree-modal-heading {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.worktree-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.worktree-modal-body {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.worktree-modal-body .context-control-summary {
+  padding: 16px 20px 10px;
+}
+
+.worktree-modal-body .worktree-error {
+  margin-right: 20px;
+  margin-left: 20px;
+}
+
+.worktree-modal-body .worktree-toolbar {
+  padding-right: 20px;
+  padding-left: 20px;
+}
+
+.worktree-modal-body .context-control-body {
+  padding: 0 12px 12px;
 }
 
 .worktree-toolbar {
