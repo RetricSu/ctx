@@ -1550,6 +1550,7 @@ test("adapters split Codex MCP servers by approval and keep import out of templa
     ],
   });
   try {
+    assert.deepEqual(session.adapters.toolNames, ["rename_task", "create_agent"]);
     assert.deepEqual(session.adapters.mcpServers.map((server) => [server.name, server.approvalMode]), [
       ["ctx_tools", "approve"],
       ["ctx_tools_ask", "review"],
