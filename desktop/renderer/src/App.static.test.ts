@@ -218,10 +218,14 @@ test("Agent Dock settings show About/version and the accept-worktree policy togg
   assert.doesNotMatch(sidebarSource, /className="runtime-status-line"/);
   assert.match(appSource, /api\.getAppInfo\(\)/);
   assert.match(fixturesSource, /id: "settings"/);
-  // The app-global worktree retention policy lives in the Settings pane.
-  assert.match(sidebarSource, /appSettings\.deleteWorktreeOnAccept/);
-  assert.match(sidebarSource, /settings-switch/);
-  assert.match(sidebarSource, /role="switch"/);
+  // The app-global worktree retention policy lives in the WorktreeManager modal,
+  // opened from the Settings pane button.
+  const worktreeSource = readFileSync(path.join(rendererRoot, "components", "WorktreeManager.tsx"), "utf8");
+  assert.match(worktreeSource, /appSettings\.deleteWorktreeOnAccept/);
+  assert.match(worktreeSource, /settings-switch/);
+  assert.match(worktreeSource, /role="switch"/);
+  assert.match(worktreeSource, /worktree-project-select/);
+  assert.doesNotMatch(sidebarSource, /disabled=\{!props\.activeRepoId\}/);
   assert.match(appSource, /api\.getAppSettings\(\)/);
   assert.match(appSource, /api\.updateAppSettings\(settings\)/);
   assert.match(fixturesSource, /id: "settings-worktree-on"/);

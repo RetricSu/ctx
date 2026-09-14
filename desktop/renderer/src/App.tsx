@@ -2915,7 +2915,6 @@ export function App(): ReactElement {
         runtime={runtime}
         appVersion={appVersion}
         appCommit={appCommit}
-        appSettings={appSettings}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         squads={squads}
@@ -2926,7 +2925,6 @@ export function App(): ReactElement {
         onRevealProject={(repoId) => void revealProject(repoId)}
         onRemoveProject={(repoId) => void removeProject(repoId)}
         onUpdateAcceptCheck={(repoId, acceptCheck, acceptCheckTimeoutMs) => void updateAcceptCheck(repoId, acceptCheck, acceptCheckTimeoutMs)}
-        onUpdateAppSettings={(settings) => void updateAppSettings(settings)}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
         onOpenTaskSearch={() => setTaskSearchOpen(true)}
@@ -3503,14 +3501,14 @@ export function App(): ReactElement {
         </div>
       </main>
 
-      {activeProject ? (
-        <WorktreeManager
-          open={worktreePanelOpen}
-          onOpenChange={setWorktreePanelOpen}
-          repoId={activeProject.repoId}
-          projectName={activeProject.name}
-        />
-      ) : null}
+      <WorktreeManager
+        open={worktreePanelOpen}
+        onOpenChange={setWorktreePanelOpen}
+        projects={projects}
+        activeRepoId={activeRepoId}
+        appSettings={appSettings}
+        onUpdateAppSettings={(settings) => void updateAppSettings(settings)}
+      />
 
       <AgentManager
         open={agentManagerOpen}

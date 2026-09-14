@@ -6,7 +6,6 @@ import {
   taskOccupiesPrimaryCheckout,
   type AgentDefinition,
   type AgentSquad,
-  type AppSettings,
   type RosterOwner,
   type RuntimeInventory,
   type SavedProject,
@@ -37,14 +36,12 @@ interface SidebarProps {
   defaultOwner?: RosterOwner | null;
   appVersion: string | null;
   appCommit: string | null;
-  appSettings: AppSettings;
   collapsed: boolean;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
   onRevealProject(repoId: string): void;
   onRemoveProject(repoId: string): void;
   onUpdateAcceptCheck(repoId: string, acceptCheck: string, acceptCheckTimeoutMs: number): void;
-  onUpdateAppSettings(settings: AppSettings): void;
   onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenTaskSearch?(): void;
@@ -381,31 +378,12 @@ export function Sidebar(props: SidebarProps): ReactElement {
                         closeAgentDock();
                         props.onManageWorktrees();
                       }}
-                      disabled={!props.activeRepoId}
                       aria-label="Manage worktrees"
-                      title={props.activeRepoId ? "Manage worktrees" : "Open a project to manage worktrees"}
+                      title="Manage worktrees"
                     >
                       <FolderGit2 size={16} aria-hidden="true" />
                       <span>Manage worktrees</span>
                       <ChevronRight size={15} aria-hidden="true" />
-                    </button>
-                    <button
-                      className="menu-item agent-dock-tool worktree-policy-row"
-                      type="button"
-                      role="switch"
-                      aria-checked={props.appSettings.deleteWorktreeOnAccept}
-                      aria-label="Delete accepted task worktree"
-                      title={props.appSettings.deleteWorktreeOnAccept ? "Delete accepted task worktree" : "Keep accepted task worktree"}
-                      onClick={() => props.onUpdateAppSettings({
-                        ...props.appSettings,
-                        deleteWorktreeOnAccept: !props.appSettings.deleteWorktreeOnAccept,
-                      })}
-                    >
-                      <FolderGit2 size={16} aria-hidden="true" />
-                      <span>Worktrees on accept</span>
-                      <span className={`settings-switch${props.appSettings.deleteWorktreeOnAccept ? " is-on" : ""}`} aria-hidden="true">
-                        <span />
-                      </span>
                     </button>
                   </div>
                 </section>
