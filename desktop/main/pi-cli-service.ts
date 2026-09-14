@@ -741,6 +741,16 @@ export async function inspectPiInstallation(
   }
 }
 
+export function readOnlyTools(nativeList: string, toolNames: string[] = []): string {
+  const names = [
+    ...nativeList.split(","),
+    ...toolNames,
+  ]
+    .map((name) => name.trim())
+    .filter(Boolean);
+  return Array.from(new Set(names)).join(",");
+}
+
 function piSpawnArgs(options: AgentRuntimeStartOptions): string[] {
   const isOmp = options.target.runtimeId === "omp";
   const args = ["--mode", "rpc"];
@@ -750,7 +760,8 @@ function piSpawnArgs(options: AgentRuntimeStartOptions): string[] {
     args.push("--no-tools", "--no-session");
     if (!isOmp) args.push("--no-approve");
   } else if (options.workspaceMode === "read_only") {
-    args.push("--tools", isOmp ? OMP_READ_ONLY_TOOLS : PI_READ_ONLY_TOOLS);
+    const nativeList = isOmp ? OMP_READ_ONLY_TOOLS : PI_READ_ONLY_TOOLS;
+    args.push("--tools", readOnlyTools(nativeList, adapters?.toolNames));
     if (!isOmp) args.push("--approve");
   } else if (!isOmp) {
     args.push("--approve");

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { AgentRuntimeEvent } from "./agent-runtime.js";
-import { inspectPiInstallation, PiCliService } from "./pi-cli-service.js";
+import { inspectPiInstallation, PiCliService, readOnlyTools } from "./pi-cli-service.js";
 import { openAgentToolSession } from "./agent-tools.js";
 import { renameTaskTool } from "./agent-tool-commands.js";
 
@@ -136,6 +136,34 @@ test("Oh My Pi applies omp-specific spawn arguments for read-only and candidate 
     assert.ok(readOnlyArgs?.includes("--tools"));
     assert.ok(readOnlyArgs?.includes("read,grep,glob"));
     assert.equal(readOnlyArgs?.includes("--approve"), false);
+
+    writeFileSync(logPath, "");
+    const session = await openAgentToolSession({
+      context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
+      tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
+      piRuntimeId: "omp",
+    });
+    try {
+      const readOnlyToolService = new PiCliService({ runtimeId: "omp", binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+      await readOnlyToolService.start({
+        cwd: root,
+        accessMode: "full",
+        workspaceMode: "read_only",
+        target: { runtimeId: "omp", profileId: null, model: null, reasoningEffort: null },
+        toolSession: session,
+      });
+      await readOnlyToolService.stop();
+
+      const readOnlyToolArgs = readLoggedRequests(logPath).find((request) => request.type === "spawn")?.argv as string[] | undefined;
+      assert.ok(readOnlyToolArgs?.includes("--tools"));
+      assert.ok(readOnlyToolArgs?.includes("read,grep,glob,rename_task"));
+      const extensionIndex = readOnlyToolArgs?.indexOf("-e") ?? -1;
+      assert.ok(extensionIndex >= 0);
+      assert.equal(readOnlyToolArgs?.[extensionIndex + 1], session.adapters.piExtensionPath);
+      assert.equal(readOnlyToolArgs?.includes("--approve"), false);
+    } finally {
+      await session.close();
+    }
 
     writeFileSync(logPath, "");
     const candidateService = new PiCliService({ runtimeId: "omp", binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
@@ -279,6 +307,88 @@ test("Pi injects a rename_task extension for a main-lane Agent", async () => {
     assert.match(source, /^import \{ Type \} from "@earendil-works\/pi-ai";/);
     assert.match(source, /rename_task/);
     assert.match(source, /Projects sidebar/);
+    assert.equal(spawnArgs?.includes("--tools"), false);
+  } finally {
+    await service.stop();
+    await session.close();
+    if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
+    else process.env.FAKE_PI_LOG = previousLog;
+  }
+});
+
+test("readOnlyTools joins native tools with custom tools, trims, drops empties, and dedupes", () => {
+  assert.equal(readOnlyTools("read,grep,find,ls"), "read,grep,find,ls");
+  assert.equal(readOnlyTools("read,grep,glob", []), "read,grep,glob");
+  assert.equal(readOnlyTools("read,grep,find,ls", ["rename_task"]), "read,grep,find,ls,rename_task");
+  assert.equal(readOnlyTools("read,grep,find,ls", ["read", " rename_task ", "", "inspect_task", "rename_task"]), "read,grep,find,ls,rename_task,inspect_task");
+  assert.equal(readOnlyTools("read,grep,glob", ["rename_task"]), "read,grep,glob,rename_task");
+});
+
+test("Pi includes tool session names in allowlist for read-only workspace", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-readonly-tools-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-pi");
+  writeFileSync(binaryPath, fakePiBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_PI_LOG;
+  process.env.FAKE_PI_LOG = logPath;
+
+  const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const session = await openAgentToolSession({
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
+    tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
+  });
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "full",
+      workspaceMode: "read_only",
+      target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+      toolSession: session,
+    });
+    const spawnArgs = readLoggedRequests(logPath).find((request) => request.type === "spawn")?.argv as string[] | undefined;
+    const extensionIndex = spawnArgs?.indexOf("-e") ?? -1;
+    assert.ok(extensionIndex >= 0);
+    assert.equal(spawnArgs?.[extensionIndex + 1], session.adapters.piExtensionPath);
+    const toolsIndex = spawnArgs?.indexOf("--tools") ?? -1;
+    assert.ok(toolsIndex >= 0);
+    assert.equal(spawnArgs?.[toolsIndex + 1], "read,grep,find,ls,rename_task");
+    assert.ok(spawnArgs?.includes("--approve"));
+  } finally {
+    await service.stop();
+    await session.close();
+    if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
+    else process.env.FAKE_PI_LOG = previousLog;
+  }
+});
+
+test("Pi candidate mode ignores toolSession and uses --no-tools without extension", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-candidate-tools-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-pi");
+  writeFileSync(binaryPath, fakePiBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_PI_LOG;
+  process.env.FAKE_PI_LOG = logPath;
+
+  const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const session = await openAgentToolSession({
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
+    tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
+  });
+  try {
+    await service.start({
+      cwd: root,
+      candidate: true,
+      target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+      toolSession: session,
+    });
+    const spawnArgs = readLoggedRequests(logPath).find((request) => request.type === "spawn")?.argv as string[] | undefined;
+    assert.ok(spawnArgs?.includes("--no-tools"));
+    assert.ok(spawnArgs?.includes("--no-session"));
+    assert.ok(spawnArgs?.includes("--no-approve"));
+    assert.equal(spawnArgs?.includes("-e"), false);
+    assert.equal(spawnArgs?.includes("--tools"), false);
   } finally {
     await service.stop();
     await session.close();

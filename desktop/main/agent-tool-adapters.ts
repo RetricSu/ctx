@@ -9,6 +9,7 @@ export interface AgentToolMcpServer {
 }
 
 export interface AgentToolAdapterFiles {
+  toolNames: string[];
   mcpServers: AgentToolMcpServer[];
   opencodePluginDir: string;
   opencodePermissions: Record<string, "allow">;
@@ -54,6 +55,7 @@ export async function writeAgentToolAdapters(
   const opencodePermissions: Record<string, "allow"> = {};
   for (const tool of allowTools) opencodePermissions[tool.name] = "allow";
   return {
+    toolNames: tools.map((tool) => tool.name),
     mcpServers,
     opencodePluginDir,
     opencodePermissions,
