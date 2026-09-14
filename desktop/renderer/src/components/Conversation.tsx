@@ -119,6 +119,22 @@ export function AgentSharedText(props: {
   caption: string | null;
   truncated: boolean;
 }): ReactElement {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = window.setTimeout(() => setCopied(false), 1_500);
+    return () => window.clearTimeout(timeout);
+  }, [copied]);
+
+  const copyContent = async () => {
+    try {
+      await copyToClipboard(props.content);
+      setCopied(true);
+    } catch (error) {
+      console.warn("Failed to copy agent text preview:", error);
+    }
+  };
+
   return (
     <div className="agent-text">
       <figure className="agent-text-frame" title={props.name}>
@@ -126,6 +142,15 @@ export function AgentSharedText(props: {
           <FileCode2 size={12} />
           <span className="agent-text-name">{props.name}</span>
           {props.truncated ? <small className="agent-text-truncated">truncated</small> : null}
+          <button
+            type="button"
+            className="icon-button compact agent-text-copy"
+            onClick={() => void copyContent()}
+            aria-label={copied ? "Copied" : "Copy"}
+            title={copied ? "Copied" : "Copy"}
+          >
+            {copied ? <Check size={13} /> : <Copy size={13} />}
+          </button>
         </figcaption>
         <pre className="agent-text-preview" aria-label={`${props.name} preview`}>
           {props.content}

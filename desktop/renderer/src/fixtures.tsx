@@ -3159,7 +3159,7 @@ const catalog: FixtureSection[] = [
       {
         id: "agent-text",
         title: "Agent text preview",
-        note: "filename, caption, monospace body",
+        note: "filename, copy action, caption, monospace body",
         width: 420,
         render: () => (
           <section className="thread" aria-label="Agent text preview">
@@ -3177,7 +3177,7 @@ const catalog: FixtureSection[] = [
       {
         id: "agent-text-truncated",
         title: "Agent text preview, truncated",
-        note: "long file marks truncated",
+        note: "long file marks truncated, copy action",
         width: 420,
         render: () => (
           <section className="thread" aria-label="Agent text preview truncated">
