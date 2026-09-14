@@ -210,6 +210,7 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
 test("Agent Dock settings show About/version and the accept-worktree policy toggle", () => {
   assert.doesNotMatch(sidebarSource, /className="agent-dock-runtime"/);
   assert.match(sidebarSource, /aria-label="Open settings"/);
+  assert.match(sidebarSource, /aria-label="Manage worktrees"/);
   assert.match(sidebarSource, /agentDockPane === "settings"/);
   assert.match(sidebarSource, /Version \{props\.appVersion \?\? "…"\}/);
   assert.match(sidebarSource, /props\.appCommit \?/);
@@ -226,6 +227,7 @@ test("Agent Dock settings show About/version and the accept-worktree policy togg
   assert.match(fixturesSource, /id: "settings-worktree-on"/);
   const settingsPaneSource = sidebarSource.match(/agentDockPane === "settings"\s*\?\s*\([\s\S]*?\)\s*:\s*\(/)?.[0] ?? "";
   assert.ok(settingsPaneSource, "settings pane block must be found");
+  assert.match(settingsPaneSource, /Manage worktrees/);
   assert.doesNotMatch(settingsPaneSource, /Manage Agents/);
   assert.doesNotMatch(settingsPaneSource, /Agent Usage/);
   assert.doesNotMatch(appStyles, /\.agent-settings-list-title|\.agent-settings-copy|\.agent-settings-row/);
@@ -1347,7 +1349,7 @@ test("composer context bar shows a worktree diff summary that opens the file tre
   assert.match(appStyles, /\.composer-diff-dirty/);
 });
 
-test("titlebar workspace tools manage worktrees, a project terminal, and a file tree overview", () => {
+test("workspace tools keep terminal and file tree in the titlebar while worktrees use Settings", () => {
   const worktreeSource = readFileSync(path.join(rendererRoot, "components", "WorktreeManager.tsx"), "utf8");
   const fileTreeSource = readFileSync(path.join(rendererRoot, "components", "FileTree.tsx"), "utf8");
   const filePreviewSource = readFileSync(path.join(rendererRoot, "components", "FilePreview.tsx"), "utf8");
@@ -1358,7 +1360,13 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.match(appSource, /aria-label="Floor"/);
   assert.match(appSource, /aria-label="Terminal"/);
   assert.match(appSource, /aria-label="File tree"/);
-  assert.match(worktreeSource, /<FolderGit2 size=\{16\} \/>/);
+  assert.match(appSource, /onManageWorktrees/);
+  assert.match(appSource, /setWorktreePanelOpen\(true\)/);
+  assert.match(worktreeSource, /worktree-modal-backdrop/);
+  assert.match(worktreeSource, /role="dialog"/);
+  assert.match(worktreeSource, /event\.key === "Escape"/);
+  assert.match(worktreeSource, /Close worktree manager/);
+  assert.match(worktreeSource, /<FolderGit2 size=\{17\}/);
   assert.match(worktreeSource, /Remove stale/);
   assert.match(worktreeSource, /api\.removeProjectWorktree/);
   assert.match(worktreeSource, /api\.removeStaleProjectWorktrees/);
@@ -1413,6 +1421,8 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
   assert.doesNotMatch(appSource, /event\.ctrlKey\s*&&\s*!event\.metaKey/);
   assert.match(appSource, /closest\("\.xterm"\)/);
   assert.match(fixturesSource, /id: "terminal"/);
+  assert.match(fixturesSource, /id: "worktree-manager"/);
+  assert.match(fixturesSource, /<WorktreeManager open/);
   assert.match(fixturesSource, /id: "open"/);
   assert.match(fixturesSource, /id: "closed"/);
   assert.match(fixturesSource, /<ProjectTerminal/);
@@ -1427,12 +1437,15 @@ test("titlebar workspace tools manage worktrees, a project terminal, and a file 
     appSource.indexOf("<AgentControlPanel"),
     appSource.indexOf('aria-label="Floor"'),
     appSource.indexOf("<ContextWorkspace"),
-    appSource.indexOf("<WorktreeManager"),
     appSource.indexOf('aria-label="Terminal"'),
     appSource.indexOf('aria-label="File tree"'),
   ];
   assert.ok(toolOrder.every((index) => index >= 0), "titlebar tools must all be present");
-  assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: agent, floor, context, worktree, terminal, file tree");
+  assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: agent, floor, context, terminal, file tree");
+  const titlebarStart = appSource.indexOf('className="main-titlebar-actions"');
+  const titlebarEnd = appSource.indexOf("</header>", titlebarStart);
+  assert.ok(titlebarStart >= 0 && titlebarEnd > titlebarStart, "main titlebar action region must be present");
+  assert.doesNotMatch(appSource.slice(titlebarStart, titlebarEnd), /WorktreeManager|Manage worktrees/);
   assert.match(appSource, /<TaskFloor/);
   assert.match(appSource, /<LayoutGrid size=\{16\} \/>/);
   assert.match(appSource, /setFloorOpen/);

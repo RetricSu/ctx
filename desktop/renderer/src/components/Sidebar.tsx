@@ -54,6 +54,7 @@ interface SidebarProps {
   onSetDefaultAgent(agentId: string): void;
   onSetDefaultOwner?(owner: RosterOwner): void;
   onManageAgents(): void;
+  onManageWorktrees(): void;
   onOpenTaskFromNotice?(taskId: string): void;
   onOpenProjectContext?(repoId: string): void;
   usage: UsageSnapshot | null;
@@ -373,6 +374,21 @@ export function Sidebar(props: SidebarProps): ReactElement {
                     </span>
                   </div>
                   <div className="agent-settings-list">
+                    <button
+                      className="menu-item agent-dock-tool"
+                      type="button"
+                      onClick={() => {
+                        closeAgentDock();
+                        props.onManageWorktrees();
+                      }}
+                      disabled={!props.activeRepoId}
+                      aria-label="Manage worktrees"
+                      title={props.activeRepoId ? "Manage worktrees" : "Open a project to manage worktrees"}
+                    >
+                      <FolderGit2 size={16} aria-hidden="true" />
+                      <span>Manage worktrees</span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
                     <button
                       className="menu-item agent-dock-tool worktree-policy-row"
                       type="button"

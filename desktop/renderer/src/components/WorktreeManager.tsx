@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
-import { FolderGit2, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
+import { FolderGit2, LoaderCircle, RefreshCw, Trash2, X } from "lucide-react";
 import type { ProjectWorktree, ProjectWorktreeKind, ProjectWorktreeSnapshot } from "../../../shared/ipc.js";
-import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 
 interface WorktreeManagerProps {
   open: boolean;
@@ -11,9 +10,7 @@ interface WorktreeManagerProps {
   projectName: string;
 }
 
-export function WorktreeManager(props: WorktreeManagerProps): ReactElement {
-  const panelRef = useRef<HTMLDetailsElement>(null);
-  useDismissibleDetails(panelRef);
+export function WorktreeManager(props: WorktreeManagerProps): ReactElement | null {
   const [snapshot, setSnapshot] = useState<ProjectWorktreeSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -35,15 +32,19 @@ export function WorktreeManager(props: WorktreeManagerProps): ReactElement {
   };
 
   useEffect(() => {
-    if (panelRef.current && panelRef.current.open !== props.open) panelRef.current.open = props.open;
-  }, [props.open]);
-
-  useEffect(() => {
     if (props.open) void reload();
   }, [props.open, props.repoId]);
 
+  useEffect(() => {
+    if (!props.open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") props.onOpenChange(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [props.open, props.onOpenChange]);
+
   const extras = snapshot?.worktrees.filter((worktree) => worktree.kind !== "primary") ?? [];
-  const staleHint = snapshot && snapshot.removableCount > 0;
 
   const removeOne = async (worktree: ProjectWorktree) => {
     const api = window.ctxDesktop;
@@ -80,57 +81,61 @@ export function WorktreeManager(props: WorktreeManagerProps): ReactElement {
     }
   };
 
+  if (!props.open) return null;
+
   return (
-    <details
-      className="context-control worktree-control"
-      ref={panelRef}
-      open={props.open}
-      onToggle={(event) => props.onOpenChange(event.currentTarget.open)}
+    <div
+      className="worktree-modal-backdrop"
+      role="presentation"
+      onMouseDown={(event) => { if (event.target === event.currentTarget) props.onOpenChange(false); }}
     >
-      <summary aria-label={`${props.projectName} worktrees${staleHint ? `, ${snapshot?.removableCount ?? 0} can be removed` : ""}`} title="Manage worktrees">
-        <FolderGit2 size={16} />
-        {staleHint ? <i aria-hidden="true" /> : null}
-      </summary>
-      <section className="context-control-panel worktree-control-panel" aria-label="Project worktrees">
-        <header className="context-control-heading">
-          <span className="context-control-avatar"><FolderGit2 size={17} /></span>
+      <section className="worktree-modal" role="dialog" aria-modal="true" aria-label={`Worktrees for ${props.projectName}`}>
+        <header className="context-control-heading worktree-modal-heading">
+          <span className="context-control-avatar"><FolderGit2 size={17} aria-hidden="true" /></span>
           <span>
             <small>Worktrees</small>
             <strong>{props.projectName}</strong>
           </span>
-          <button className="icon-button compact" type="button" onClick={() => void reload()} disabled={loading || busy !== null} aria-label="Refresh worktrees">
-            {loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
-          </button>
-        </header>
-        <p className="context-control-summary">
-          {snapshot
-            ? snapshot.removableCount > 0
-              ? `${snapshot.removableCount} stale or merged worktree${snapshot.removableCount === 1 ? "" : "s"} can be deleted${snapshot.removableSizeBytes > 0 ? ` · ${formatBytes(snapshot.removableSizeBytes)}` : ""}.`
-              : extras.length === 0
-                ? "Only the primary checkout is present. Task worktrees will show up here."
-                : "Every extra worktree is still in use."
-            : "Loading worktrees…"}
-        </p>
-        {error ? <p className="worktree-error">{error}</p> : null}
-        {snapshot && snapshot.removableCount > 0 ? (
-          <div className="worktree-toolbar">
-            <button className="button-secondary" type="button" onClick={() => void removeStale()} disabled={busy !== null}>
-              <Trash2 size={14} /> Remove stale
+          <div className="worktree-modal-actions">
+            <button className="icon-button compact" type="button" onClick={() => void reload()} disabled={loading || busy !== null} aria-label="Refresh worktrees">
+              {loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
+            </button>
+            <button className="icon-button compact" type="button" onClick={() => props.onOpenChange(false)} aria-label="Close worktree manager">
+              <X size={16} />
             </button>
           </div>
-        ) : null}
-        <div className="context-control-body">
-          {snapshot?.worktrees.map((worktree) => (
-            <WorktreeRow
-              key={worktree.path}
-              worktree={worktree}
-              busy={busy === worktree.path || busy === "stale"}
-              onRemove={() => void removeOne(worktree)}
-            />
-          ))}
+        </header>
+        <div className="worktree-modal-body">
+          <p className="context-control-summary">
+            {snapshot
+              ? snapshot.removableCount > 0
+                ? `${snapshot.removableCount} stale or merged worktree${snapshot.removableCount === 1 ? "" : "s"} can be deleted${snapshot.removableSizeBytes > 0 ? ` · ${formatBytes(snapshot.removableSizeBytes)}` : ""}.`
+                : extras.length === 0
+                  ? "Only the primary checkout is present. Task worktrees will show up here."
+                  : "Every extra worktree is still in use."
+              : "Loading worktrees…"}
+          </p>
+          {error ? <p className="worktree-error">{error}</p> : null}
+          {snapshot && snapshot.removableCount > 0 ? (
+            <div className="worktree-toolbar">
+              <button className="button-secondary" type="button" onClick={() => void removeStale()} disabled={busy !== null}>
+                <Trash2 size={14} /> Remove stale
+              </button>
+            </div>
+          ) : null}
+          <div className="context-control-body">
+            {snapshot?.worktrees.map((worktree) => (
+              <WorktreeRow
+                key={worktree.path}
+                worktree={worktree}
+                busy={busy === worktree.path || busy === "stale"}
+                onRemove={() => void removeOne(worktree)}
+              />
+            ))}
+          </div>
         </div>
       </section>
-    </details>
+    </div>
   );
 }
 
