@@ -13,6 +13,7 @@ import type {
   AgentRunConversationInsight,
   AgentRunStatus,
   AgentSnapshot,
+  AppSettings,
   CheckResult,
   DeliveryImpactCard,
   DeliveryReview,
@@ -1369,13 +1370,87 @@ const worktreeFixtureSnapshot: ProjectWorktreeSnapshot = {
   ],
 };
 
-function WorktreeManagerFixture(): ReactElement {
+function WorktreeManagerFixture(props?: {
+  deleteWorktreeOnAccept?: boolean;
+  emptyProjects?: boolean;
+}): ReactElement {
   const [ready, setReady] = useState(false);
+  const [appSettings, setAppSettings] = useState<AppSettings>({
+    deleteWorktreeOnAccept: props?.deleteWorktreeOnAccept === true,
+  });
+
+  const fixtureProjects: SavedProject[] = props?.emptyProjects
+    ? []
+    : [
+        {
+          repoId: "repo-fixture",
+          repoRoot: "/tmp/ctx-fixture",
+          name: "ctx",
+          branch: "main",
+          head: "1234567",
+          hasCommit: true,
+          dirty: false,
+          dirtySummary: [],
+          ctxStatus: "ok",
+          updatedAt: now,
+          kind: "repo",
+          acceptCheck: "",
+          acceptCheckTimeoutMs: 120_000,
+        },
+        {
+          repoId: "repo-fixture-2",
+          repoRoot: "/tmp/other-fixture",
+          name: "backend-service",
+          branch: "master",
+          head: "abcdef0",
+          hasCommit: true,
+          dirty: false,
+          dirtySummary: [],
+          ctxStatus: "ok",
+          updatedAt: now,
+          kind: "repo",
+          acceptCheck: "",
+          acceptCheckTimeoutMs: 120_000,
+        },
+      ] as unknown as SavedProject[];
+
   useEffect(() => {
     const previous = window.ctxDesktop;
     let current = worktreeFixtureSnapshot;
     const api: Pick<DesktopApi, "listProjectWorktrees" | "removeProjectWorktree" | "removeStaleProjectWorktrees"> = {
-      listProjectWorktrees: async () => current,
+      listProjectWorktrees: async (repoId) => {
+        if (repoId === "repo-fixture-2") {
+          return {
+            repoId: "repo-fixture-2",
+            repoRoot: "/tmp/other-fixture",
+            loadedAt: now,
+            primaryBranch: "master",
+            primaryHead: "abcdef0",
+            primaryDirty: false,
+            removableCount: 0,
+            removableSizeBytes: 0,
+            worktrees: [
+              {
+                path: "/tmp/other-fixture",
+                head: "abcdef0",
+                branch: "master",
+                kind: "primary",
+                reason: "Primary checkout.",
+                locked: false,
+                dirty: false,
+                taskId: null,
+                taskTitle: null,
+                taskStatus: null,
+                behindCount: 0,
+                aheadCount: 0,
+                sizeBytes: 850_000,
+                canRemove: false,
+              },
+            ],
+          };
+        }
+        return current;
+      },
       removeProjectWorktree: async ({ worktreePath }) => {
         const removed = current.worktrees.find((worktree) => worktree.path === worktreePath);
         current = {
@@ -1404,7 +1479,13 @@ function WorktreeManagerFixture(): ReactElement {
     };
   }, []);
   return ready ? (
-    <WorktreeManager open onOpenChange={noop} repoId="repo-fixture" projectName="ctx" />
+    <WorktreeManager open
+      onOpenChange={noop}
+      projects={fixtureProjects}
+      activeRepoId="repo-fixture"
+      appSettings={appSettings}
+      onUpdateAppSettings={setAppSettings}
+    />
   ) : <div aria-hidden="true" />;
 }
 
@@ -1456,7 +1537,6 @@ function AgentDockFixture(props: {
           : { status: "ready", inspection: makeRuntimeInventory(true) }}
         appVersion="0.1.0"
         appCommit="709a074"
-        appSettings={{ deleteWorktreeOnAccept: props.deleteWorktreeOnAccept === true }}
         agents={props.agents ?? teamAgents}
         defaultAgentId={props.defaultAgentId === undefined ? generalist.id : props.defaultAgentId}
         collapsed={false}
@@ -1465,7 +1545,6 @@ function AgentDockFixture(props: {
         onRevealProject={noop}
         onRemoveProject={noop}
         onUpdateAcceptCheck={noop}
-        onUpdateAppSettings={noop}
         onNewPrimaryTask={noop}
         onSelectTask={noop}
         onOpenTaskSearch={noop}
@@ -1551,7 +1630,6 @@ function RemindersFixture(props: {
           : { status: "ready", inspection: makeRuntimeInventory(true) }}
         appVersion="0.1.0"
         appCommit="709a074"
-        appSettings={{ deleteWorktreeOnAccept: false }}
         agents={teamAgents}
         defaultAgentId={generalist.id}
         collapsed={false}
@@ -1560,7 +1638,6 @@ function RemindersFixture(props: {
         onRevealProject={noop}
         onRemoveProject={noop}
         onUpdateAcceptCheck={noop}
-        onUpdateAppSettings={noop}
         onNewPrimaryTask={noop}
         onSelectTask={noop}
         onOpenCommands={noop}
@@ -2017,8 +2094,7 @@ const catalog: FixtureSection[] = [
       { id: "long-name", title: "Long agent name", frame: "sidebar", render: () => <AgentDockFixture agents={[{ ...generalist, name: "Generalist with a very long agent name" }]} /> },
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
-      { id: "settings", title: "Settings · About", note: "compact about, version + commit, worktree policy toggle", frame: "sidebar", render: () => <AgentDockFixture openSettings /> },
-      { id: "settings-worktree-on", title: "Settings · delete on accept", note: "worktree policy toggle on", frame: "sidebar", render: () => <AgentDockFixture openSettings deleteWorktreeOnAccept /> },
+      { id: "settings", title: "Settings · About", note: "compact about, version + commit, manage worktrees button", frame: "sidebar", render: () => <AgentDockFixture openSettings /> },
       { id: "usage-connect", title: "Usage · sign in", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={{ fetchedAt: usageSnapshot.fetchedAt, providers: [makeUsageProvider({ id: "grok", label: "Grok", status: "auth-expired", message: "Sign in again." }), makeUsageProvider({ id: "kimi", label: "Kimi", status: "no-credentials" })] }} /> },
       { id: "usage-empty", title: "Usage · empty", frame: "sidebar", render: () => <AgentDockFixture openUsage /> },
       { id: "usage-loading", title: "Usage · loading", frame: "sidebar", render: () => <AgentDockFixture openUsage usageLoading /> },
@@ -2087,7 +2163,9 @@ const catalog: FixtureSection[] = [
     component: "WorktreeManager",
     files: ["WorktreeManager.tsx", "app.css"],
     fixtures: [
-      { id: "open", title: "Open", note: "manage current project worktrees", frame: "worktree", render: () => <WorktreeManagerFixture /> },
+      { id: "open", title: "Open", note: "manage worktrees and global retention policy", frame: "worktree", render: () => <WorktreeManagerFixture /> },
+      { id: "settings-worktree-on", title: "Settings · delete on accept", note: "worktree policy toggle on", frame: "worktree", render: () => <WorktreeManagerFixture deleteWorktreeOnAccept /> },
+      { id: "no-projects", title: "No projects", note: "empty project list", frame: "worktree", render: () => <WorktreeManagerFixture emptyProjects /> },
     ],
   },
   {
