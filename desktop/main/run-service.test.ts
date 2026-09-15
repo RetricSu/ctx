@@ -4156,7 +4156,264 @@ test("RunService.abortToolCall aborts matching live invoke, calls service.abort 
   assert.ok(persistedToolError);
   assert.match((persistedToolError.payload as { detail?: string }).detail ?? "", /Force-ended/);
 
+  // Continuation follow-up was queued
+  const queuedFollowup = emittedEvents.find((e) => e.kind === "followup" && e.status === "queued");
+  assert.ok(queuedFollowup);
+  if (queuedFollowup?.kind === "followup") {
+    assert.match(queuedFollowup.message, /bash/);
+    assert.match(queuedFollowup.message, /force-ended/);
+  }
+
+  // Runtime emits abort-induced idle: continuation followup is dispatched, task remains running
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => fake.prompts.length > 1);
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+  assert.match(fake.prompts[1]!.prompt, /bash.*force-ended/);
+
   await runService.stopTask(task.id).catch(() => undefined);
+});
+
+test("RunService.abortToolCall on ctx-hosted invoke does not call service.abort, leaves turn running, and emits error event", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Abort ctx tool call live",
+    checkCommand: "",
+  });
+
+  // Delay listCandidates so the ctx tool call remains in flight
+  let resolveList: () => void = () => undefined;
+  const originalListCandidates = projectService.listCandidates.bind(projectService);
+  projectService.listCandidates = async (taskId: string) => {
+    await new Promise<void>((resolve) => { resolveList = resolve; });
+    return originalListCandidates(taskId);
+  };
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  const tools = fake.starts[0]?.toolSession;
+  assert.ok(tools);
+
+  // In-flight ctx tool invocation that waits for listCandidates
+  let invokeError: Error | null = null;
+  const invokePromise = tools.invoke("list_candidates", {}, "ctx-call-1").catch((err) => {
+    invokeError = err as Error;
+  });
+
+  // Emit running tool event
+  fake.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "list_candidates",
+    status: "running",
+    callId: "ctx-call-1",
+    title: "List candidates",
+    detail: "fetching candidates",
+  });
+  await pause();
+
+  // Call abortToolCall
+  const result = await runService.abortToolCall({ taskId: task.id, callId: "ctx-call-1" });
+  assert.match(result, /Force-ended tool call list_candidates/);
+
+  // Runtime service.abort was NOT called
+  assert.deepEqual(fake.aborts, []);
+
+  // In-flight invoke promise was rejected
+  await invokePromise;
+  assert.ok(invokeError);
+  assert.match(invokeError?.message ?? "", /Tool call aborted/);
+
+  // Task is STILL running
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+
+  // Emitted event includes error tool event with Force-ended
+  const toolErrorEvent = emittedEvents.find((e) => e.kind === "tool" && e.status === "error");
+  assert.ok(toolErrorEvent);
+  if (toolErrorEvent?.kind === "tool") {
+    assert.equal(toolErrorEvent.callId, "ctx-call-1");
+    assert.match(toolErrorEvent.detail ?? "", /Force-ended/);
+  }
+
+  // No continuation follow-up was queued (turn stays running)
+  assert.equal(emittedEvents.some((e) => e.kind === "followup" && e.status === "queued"), false);
+
+  resolveList();
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
+test("RunService.abortToolCall on squad member native tool does not complete assignment on abort-induced idle, dispatches continuation, and completes on later genuine idle", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-abort-idle-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Member Squad Idle",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Member abort tool idle",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+
+  const leader = new FakeOpenCodeRun();
+  const builder = new FakeOpenCodeRun();
+  const services = [leader, builder];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  // Builder is running a native bash tool
+  builder.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "bash",
+    status: "running",
+    callId: "call-member-idle-1",
+    title: "sleep 1000",
+    detail: "bash -c 'sleep 1000'",
+  });
+  await pause();
+
+  const leaderPromptsBefore = leader.prompts.length;
+
+  // Abort tool call on the member run
+  const abortResult = await runService.abortToolCall({
+    taskId: task.id,
+    runId: memberRun.id,
+    callId: "call-member-idle-1",
+  });
+  assert.match(abortResult, /Force-ended tool call bash/);
+  assert.deepEqual(builder.aborts, ["session-run"]);
+
+  // Member assignment is STILL running
+  const assignmentsMid = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsMid.find((item) => item.memberRunId === memberRun.id)?.status, "running");
+
+  // Continuation follow-up was queued on member run
+  const followupQueued = emittedEvents.find(
+    (e) => e.kind === "followup" && e.runId === memberRun.id && e.status === "queued",
+  );
+  assert.ok(followupQueued);
+
+  // Runtime emits abort-induced idle: continuation is dispatched to builder
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => builder.prompts.length > 1);
+  assert.match(builder.prompts[1]!.prompt, /bash.*force-ended/);
+
+  // Member assignment remains running; leader did NOT receive squad assignment result
+  const assignmentsAfterAbortIdle = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsAfterAbortIdle.find((item) => item.memberRunId === memberRun.id)?.status, "running");
+  assert.equal(leader.prompts.length, leaderPromptsBefore);
+
+  // Later genuine member idle completes the assignment
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((p) => p.prompt.includes("Squad assignment result")));
+  const assignmentsFinal = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsFinal.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
+});
+
+test("RunService.abortToolCall on squad member native tool does not fail assignment on abort-induced error, dispatches continuation, and completes on later genuine idle", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-abort-error-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Member Squad Error",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Member abort tool error",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+
+  const leader = new FakeOpenCodeRun();
+  const builder = new FakeOpenCodeRun();
+  const services = [leader, builder];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+
+  // Builder is running a native bash tool
+  builder.emit({
+    kind: "tool",
+    sessionId: "session-run",
+    tool: "bash",
+    status: "running",
+    callId: "call-member-error-1",
+    title: "sleep 1000",
+    detail: "bash -c 'sleep 1000'",
+  });
+  await pause();
+
+  // Abort tool call on the member run
+  const abortResult = await runService.abortToolCall({
+    taskId: task.id,
+    runId: memberRun.id,
+    callId: "call-member-error-1",
+  });
+  assert.match(abortResult, /Force-ended tool call bash/);
+  assert.deepEqual(builder.aborts, ["session-run"]);
+
+  // Builder emits abort-induced error
+  builder.emit({ kind: "error", sessionId: "session-run", message: "This operation was aborted" });
+
+  // Continuation follow-up was dispatched to builder
+  await waitForCondition(() => builder.prompts.length > 1);
+  assert.match(builder.prompts[1]!.prompt, /bash.*force-ended/);
+
+  // Member run did NOT fail, assignment remains running
+  const memberRunAfterError = (await runService.listTaskAgentRuns(task.id)).find((run) => run.id === memberRun.id);
+  assert.equal(memberRunAfterError?.status, "running");
+  const assignmentsAfterAbortError = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsAfterAbortError.find((item) => item.memberRunId === memberRun.id)?.status, "running");
+
+  // Later genuine member idle completes the assignment
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((p) => p.prompt.includes("Squad assignment result")));
+  const assignmentsFinal = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsFinal.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
 });
 
 test("RunService.abortToolCall on a dead run appends error event with matching sessionId and callId without rewriting JSONL", async () => {
