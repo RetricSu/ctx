@@ -7879,6 +7879,15 @@ button.composer-diff {
   cursor: text;
 }
 
+.terminal-xterm .xterm-helper-textarea {
+  writing-suggestions: disabled;
+}
+
+.terminal-xterm .composition-view {
+  color: var(--terminal-foreground);
+  background: var(--terminal-background);
+}
+
 .spin {
   animation: spin 0.8s linear infinite;
 }
