@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users } from "lucide-react";
+import { Bell, Bookmark, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -244,21 +244,40 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
                               />
                               <button
-                                className="menu-item"
+                                className="menu-item project-menu-tool"
+                                type="button"
+                                onClick={() => {
+                                  setOpenProjectMenu(null);
+                                  if (props.onOpenProjectContext) {
+                                    props.onOpenProjectContext(project.repoId);
+                                  } else {
+                                    props.onSelectProject(project.repoId);
+                                    props.onOpenContext();
+                                  }
+                                }}
+                                aria-label={`Open context for ${project.name}`}
+                              >
+                                <Bookmark size={16} aria-hidden="true" />
+                                <span>Context</span>
+                                <ChevronRight size={15} aria-hidden="true" />
+                              </button>
+                              <button
+                                className="menu-item project-menu-tool"
                                 type="button"
                                 onClick={() => {
                                   setOpenProjectMenu(null);
                                   setAcceptCheckProject(project);
                                 }}
                               >
-                                <ShieldCheck size={14} />
+                                <ShieldCheck size={16} aria-hidden="true" />
                                 <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
+                                <ChevronRight size={15} aria-hidden="true" />
                               </button>
                             </div>
                             <div className="menu-separator" role="separator" />
                             <div className="project-menu-group">
-                              <button className="menu-item is-destructive" type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
-                                <Trash2 size={14} />
+                              <button className="menu-item project-menu-tool is-destructive" type="button" onClick={() => { setOpenProjectMenu(null); props.onRemoveProject(project.repoId); }}>
+                                <Trash2 size={16} aria-hidden="true" />
                                 <span>Remove from sidebar</span>
                               </button>
                             </div>
@@ -445,7 +464,7 @@ function PrimaryTaskMenuButton(props: {
   tasks: TaskRecord[];
   onSelect(): void;
 }): ReactElement {
-  const label = "New task in project";
+  const label = "New task from default branch";
   const occupant = props.tasks.find((task) => taskOccupiesPrimaryCheckout(task));
   const reason = !props.project.hasCommit
     ? "Repository must have at least one commit."
@@ -455,8 +474,8 @@ function PrimaryTaskMenuButton(props: {
         ? `“${occupant.title}” is already using this checkout.`
         : null;
   return (
-    <button className="menu-item" type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
-      <Folder size={14} />
+    <button className="menu-item project-menu-tool" type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
+      <Folder size={16} aria-hidden="true" />
       <span>{label}</span>
     </button>
   );

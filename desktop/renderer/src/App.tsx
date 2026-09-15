@@ -3060,26 +3060,6 @@ export function App(): ReactElement {
             ) : null}
             {activeProject ? (
               <>
-                <ContextWorkspace
-                  open={contextPanelOpen}
-                  onOpenChange={(open) => {
-                    setContextPanelOpen(open);
-                    if (open) {
-                      setAgentPanelOpen(false);
-                      setWorktreePanelOpen(false);
-                    }
-                  }}
-                  snapshot={projectContext}
-                  loading={contextLoading}
-                  busy={busyAction !== null}
-                  readOnly={contextReadOnly}
-                  projectName={activeProject.name}
-                  needsAttention={activeProject.ctxStatus === "needs_attention"}
-                  onReload={() => { void loadProjectContext(activeProject.repoId); }}
-                  onSave={saveProjectClaim}
-                  onDelete={deleteProjectClaim}
-                  onVerify={verifyProjectClaim}
-                />
                 <button
                   className={`workspace-tool${terminalOpen ? " is-active" : ""}`}
                   type="button"
@@ -3104,6 +3084,30 @@ export function App(): ReactElement {
             ) : null}
           </div>
         </header>
+
+        {activeProject ? (
+          <ContextWorkspace
+            showTrigger={false}
+            open={contextPanelOpen}
+            onOpenChange={(open) => {
+              setContextPanelOpen(open);
+              if (open) {
+                setAgentPanelOpen(false);
+                setWorktreePanelOpen(false);
+              }
+            }}
+            snapshot={projectContext}
+            loading={contextLoading}
+            busy={busyAction !== null}
+            readOnly={contextReadOnly}
+            projectName={activeProject.name}
+            needsAttention={activeProject.ctxStatus === "needs_attention"}
+            onReload={() => { void loadProjectContext(activeProject.repoId); }}
+            onSave={saveProjectClaim}
+            onDelete={deleteProjectClaim}
+            onVerify={verifyProjectClaim}
+          />
+        ) : null}
 
         <div className="workspace-body">
         <div className="workspace-main">

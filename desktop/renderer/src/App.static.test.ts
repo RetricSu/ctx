@@ -61,7 +61,7 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(sidebarSource, /Projects/);
   assert.match(sidebarSource, /Open \$\{project\.name\} in Finder/);
   assert.match(sidebarSource, /Remove from sidebar/);
-  assert.match(sidebarSource, /New task in project/);
+  assert.match(sidebarSource, /New task from default branch/);
   assert.match(sidebarSource, /onNewPrimaryTask/);
   assert.match(appSource, /api\.revealProject\(repoId\)/);
   assert.match(appSource, /api\.removeProject\(repoId\)/);
@@ -1255,20 +1255,25 @@ test("composer owner menu scrolls a long roster and hides runtime switching for 
   assert.match(appSource, /if \(newTaskRuntimeOverride\) \{\s*setNewTaskRuntimeOverride\(false\);/);
 });
 
-test("project context opens as a titlebar card with list-first claim management", () => {
+test("project context opens from the project menu while keeping its list-first card", () => {
   assert.match(appSource, /<ContextWorkspace/);
   assert.match(appSource, /setContextPanelOpen\(true\)/);
   assert.match(appSource, /if \(open\) \{\s*setAgentPanelOpen\(false\);\s*setWorktreePanelOpen\(false\);/);
+  assert.match(appSource, /showTrigger=\{false\}/);
+  assert.match(sidebarSource, /<Bookmark size=\{16\} aria-hidden="true" \/>/);
+  assert.match(sidebarSource, /props\.onOpenProjectContext/);
+  assert.match(sidebarSource, />Context<\/span>/);
+  assert.match(fixturesSource, /id: "project-context"/);
+  assert.match(fixturesSource, /title: "Opened from project menu"/);
   assert.doesNotMatch(appSource, /projectView/);
   assert.doesNotMatch(appSource, /titlebar-context-button/);
-  assert.doesNotMatch(sidebarSource, />Context</);
   assert.doesNotMatch(appSource, /aria-label="Refresh project"/);
   assert.doesNotMatch(appSource, /aria-label="Find action"/);
   assert.match(appSource, /api\.saveProjectClaim/);
   assert.match(appSource, /api\.deleteProjectClaim/);
   assert.match(appSource, /api\.verifyProjectClaim/);
   assert.match(contextSource, /Delete claim/);
-  assert.match(contextSource, /className="context-control"/);
+  assert.match(contextSource, /className=\{`context-control/);
   assert.match(appSource, /<Bookmark size=\{17\} \/>/);
   assert.match(contextSource, /<Bookmark size=\{16\} \/>/);
   assert.match(contextSource, /context-control-avatar"><Bookmark/);
@@ -1449,12 +1454,11 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   const toolOrder = [
     appSource.indexOf("<AgentControlPanel"),
     appSource.indexOf('aria-label="Floor"'),
-    appSource.indexOf("<ContextWorkspace"),
     appSource.indexOf('aria-label="Terminal"'),
     appSource.indexOf('aria-label="File tree"'),
   ];
   assert.ok(toolOrder.every((index) => index >= 0), "titlebar tools must all be present");
-  assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: agent, floor, context, terminal, file tree");
+  assert.deepEqual([...toolOrder].sort((a, b) => a - b), toolOrder, "titlebar tools order: agent, floor, terminal, file tree");
   const titlebarStart = appSource.indexOf('className="main-titlebar-actions"');
   const titlebarEnd = appSource.indexOf("</header>", titlebarStart);
   assert.ok(titlebarStart >= 0 && titlebarEnd > titlebarStart, "main titlebar action region must be present");

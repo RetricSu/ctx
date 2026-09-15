@@ -355,13 +355,36 @@ button.project-row {
   position: absolute;
   z-index: var(--z-popover);
   top: calc(100% + 7px);
-  right: 0;
-  min-width: 200px;
+  right: calc(-1 * (var(--control-md) + var(--space-2)));
+  min-width: 232px;
+  max-width: calc(100vw - 32px);
 }
 
 .project-menu-group {
   display: grid;
-  gap: 2px;
+  gap: 0;
+}
+
+.project-menu-tool {
+  min-height: var(--control-md);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-primary);
+  font-weight: var(--weight-regular);
+}
+
+.project-menu-tool > .lucide {
+  flex: 0 0 auto;
+  color: var(--text-icon);
+  stroke-width: 1.8;
+}
+
+.project-menu-tool > .lucide:last-child {
+  margin-left: auto;
+}
+
+.project-menu-tool:active {
+  background: var(--surface-selected);
 }
 
 .accept-check-modal-backdrop {
@@ -1627,6 +1650,19 @@ button.project-row {
   -webkit-app-region: no-drag;
 }
 
+.context-control.is-panel-only {
+  position: fixed;
+  z-index: var(--z-popover);
+  top: var(--titlebar-height);
+  right: 18px;
+  width: 0;
+  height: 0;
+}
+
+.context-control.is-panel-only > .context-control-hidden-trigger {
+  display: none;
+}
+
 .context-control > summary {
   position: relative;
   display: inline-grid;
@@ -1675,6 +1711,10 @@ button.project-row {
   border-radius: 16px;
   background: rgba(252, 252, 252, 0.99);
   box-shadow: var(--shadow-popover);
+}
+
+.context-control.is-panel-only .context-control-panel {
+  top: 7px;
 }
 
 .context-control-heading {
