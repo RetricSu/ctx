@@ -93,7 +93,11 @@ export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this sa
 export const STEER_SQUAD_MEMBER_NAME = "steer_squad_member";
 export const STEER_SQUAD_MEMBER_DESCRIPTION = "Interrupt a currently running squad member on this task with a steering message. Use it when the member is stuck, off course, or needs immediate course correction. Leaves the assignment running. Only the squad leader may call this.";
 
+export const RESUME_SQUAD_MEMBER_NAME = "resume_squad_member";
+export const RESUME_SQUAD_MEMBER_DESCRIPTION = "Resume an ended squad member conversation on this task. Continues the same runtime session instead of starting a fresh assignment. Use it when the member already ran and you want them to keep going. Only the squad leader may call this.";
+
 export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
+export const RESUME_SQUAD_MEMBER_MESSAGE_MAX = 2000;
 
 export const CREATE_TASK_NAME = "create_task";
 export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; starts the first run unless autostart is false, in which case it stays queued. Does not change this task.";
@@ -151,6 +155,13 @@ export interface AssignSquadMemberInput {
 export interface SteerSquadMemberInput {
   agentId: string;
   message: string;
+}
+
+export interface ResumeSquadMemberInput {
+  agentId: string;
+  message: string;
+  /** Present when parse truncated `message`; not persisted. */
+  messageTruncatedFrom?: number;
 }
 
 export interface CreateTaskToolInput {
@@ -751,6 +762,7 @@ export function assignSquadMemberTool(
         "Use assign_squad_member only as squad leader. Read-only members start immediately in parallel. Writable members start after this turn, one at a time. Do not treat their output as accepted Context.",
         "Write goal as a short slice (a few sentences), not the user message. The member already has the task briefing. Goals longer than 2000 characters are truncated.",
         "On an Agent-owned task you may assign any roster Agent (see list_agents); they join the ad-hoc team automatically.",
+        "To continue an ended member conversation on the same session, use resume_squad_member instead of assigning again.",
       ],
     },
   };
@@ -817,6 +829,57 @@ export function parseSteerSquadMemberInput(input: unknown): SteerSquadMemberInpu
   return {
     agentId: record.agentId.trim(),
     message: record.message.trim(),
+  };
+}
+
+export function resumeSquadMemberTool(
+  execute: (input: ResumeSquadMemberInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: RESUME_SQUAD_MEMBER_NAME,
+    description: RESUME_SQUAD_MEMBER_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", description: "Member Agent id from the squad snapshot who already ran on this task." },
+        message: { type: "string", description: "Follow-up guidance to continue the member's ended conversation. Max 2000 chars; longer text is truncated." },
+      },
+      required: ["agentId", "message"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseResumeSquadMemberInput,
+    execute: (input, context) => execute(input as ResumeSquadMemberInput, context),
+    pi: {
+      label: "Resume squad member",
+      promptSnippet: "Resume an ended squad member conversation on this task",
+      promptGuidelines: [
+        "Use resume_squad_member only as squad leader to continue a member's ended conversation on the same runtime session.",
+        "Do not use it while the member is live; use steer_squad_member instead.",
+        "assign_squad_member starts a fresh session. Use resume when the member already ran and should keep that context.",
+      ],
+    },
+  };
+}
+
+export function parseResumeSquadMemberInput(input: unknown): ResumeSquadMemberInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { agentId?: unknown; message?: unknown }
+    : {};
+  if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
+  if (typeof record.message !== "string" || !record.message.trim()) throw new Error("message required");
+  const message = record.message.trim();
+  if (message.length <= RESUME_SQUAD_MEMBER_MESSAGE_MAX) {
+    return { agentId: record.agentId.trim(), message };
+  }
+  return {
+    agentId: record.agentId.trim(),
+    message: message.slice(0, RESUME_SQUAD_MEMBER_MESSAGE_MAX),
+    messageTruncatedFrom: message.length,
   };
 }
 

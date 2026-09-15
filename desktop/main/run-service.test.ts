@@ -3360,6 +3360,7 @@ test("side chat on a squad task does not receive the leader contract", async () 
   assert.match(side.prompts[0]?.system ?? "", /advisory side chat/i);
   assert.doesNotMatch(side.prompts[0]?.system ?? "", /leader of squad/);
   assert.doesNotMatch(side.prompts[0]?.system ?? "", /assign_squad_member/);
+  assert.doesNotMatch(side.prompts[0]?.system ?? "", /resume_squad_member/);
 });
 
 test("writable squad members stay serial while leader receives follow-ups", async () => {
@@ -3869,6 +3870,183 @@ test("steer_squad_member rejects when member is not live or runtime lacks steer"
     unsteerableTools.invoke("steer_squad_member", { agentId: "agent_builder", message: "Hello" }),
     /does not support steering interruptions/,
   );
+});
+
+test("squad leader can resume an ended member on the same run and session", async () => {
+  const resumedMember = new FakeOpenCodeRun();
+  const { runService, task, leader, member, memberRun, tools } = await parkedSquadWithReviewer({
+    title: "Resume member",
+    goal: "Review the diff",
+    extraMembers: [resumedMember],
+  });
+  member.emit({ kind: "text", sessionId: "session-run", text: "FIRST_PASS" });
+  member.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+
+  const result = await tools.invoke("resume_squad_member", {
+    agentId: "agent_reviewer",
+    message: "Also check the error path.",
+  });
+  assert.match(result, /Resumed Reviewer/);
+  await waitForCondition(async () => {
+    const run = (await runService.listTaskAgentRuns(task.id)).find((item) => item.id === memberRun.id);
+    return run?.status === "running";
+  });
+
+  const memberRuns = (await runService.listTaskAgentRuns(task.id)).filter((item) => item.lane === "member");
+  assert.equal(memberRuns.length, 1);
+  assert.equal(memberRuns[0]?.id, memberRun.id);
+  assert.deepEqual(resumedMember.resumes, ["session-run"]);
+  assert.equal(resumedMember.sessions.length, 0);
+  assert.ok(resumedMember.prompts.some((item) => item.prompt.includes("Also check the error path.")));
+  assert.ok(resumedMember.prompts.some((item) => item.prompt.includes("internal handoff")));
+
+  const assignments = await runService.listTaskAssignments(task.id);
+  assert.equal(assignments.length, 1);
+  assert.equal(assignments[0]?.status, "running");
+  assert.equal(assignments[0]?.memberRunId, memberRun.id);
+
+  resumedMember.emit({ kind: "text", sessionId: "session-run", text: "SECOND_PASS" });
+  resumedMember.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => {
+    const assignments = await runService.listTaskAssignments(task.id);
+    return assignments[0]?.status === "completed";
+  });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.filter((item) => item.prompt.includes("Squad assignment result")).length >= 2);
+  const assignmentsAfter = await runService.listTaskAssignments(task.id);
+  assert.equal(assignmentsAfter[0]?.status, "completed");
+  assert.equal(assignmentsAfter[0]?.memberRunId, memberRun.id);
+});
+
+test("resume_squad_member falls back to the recorded transcript when session resume fails", async () => {
+  const resumedMember = new FakeOpenCodeRun();
+  resumedMember.resumeSession = async () => {
+    throw new Error("session is gone");
+  };
+  const { runService, task, leader, member, memberRun, tools } = await parkedSquadWithReviewer({
+    title: "Resume transcript",
+    goal: "Review the diff",
+    extraMembers: [resumedMember],
+  });
+  member.emit({ kind: "text", sessionId: "session-run", text: "FIRST_PASS" });
+  member.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+
+  await tools.invoke("resume_squad_member", {
+    agentId: "agent_reviewer",
+    message: "Continue from the last finding.",
+  });
+  await waitForCondition(async () => {
+    const run = (await runService.listTaskAgentRuns(task.id)).find((item) => item.id === memberRun.id);
+    return run?.status === "running";
+  });
+  assert.equal(resumedMember.sessions.length, 1);
+  const prompt = resumedMember.prompts[0];
+  assert.ok(prompt?.system);
+  assert.match(prompt?.prompt ?? "", /FIRST_PASS/);
+  assert.match(prompt?.prompt ?? "", /Continue from the last finding/);
+  assert.match(prompt?.prompt ?? "", /internal handoff/);
+});
+
+test("resume_squad_member rejects live members and members who never ran", async () => {
+  const { tools } = await parkedSquadWithReviewer({
+    title: "Resume rejects",
+    goal: "Review the diff",
+  });
+  await assert.rejects(
+    tools.invoke("resume_squad_member", { agentId: "agent_reviewer", message: "Keep going." }),
+    /currently running/,
+  );
+  await assert.rejects(
+    tools.invoke("resume_squad_member", { agentId: "agent_builder", message: "Keep going." }),
+    /not in this squad snapshot/,
+  );
+
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-resume-none-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Resume Squad",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Resume nobody",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => leader));
+  await runService.runTask(task.id);
+  const idleTools = leader.starts[0]?.toolSession;
+  assert.ok(idleTools);
+  await assert.rejects(
+    idleTools.invoke("resume_squad_member", { agentId: "agent_reviewer", message: "Keep going." }),
+    /no ended conversation/,
+  );
+  await assert.rejects(
+    idleTools.invoke("resume_squad_member", { agentId: "agent_generalist", message: "Keep going." }),
+    /Resume a squad member, not the leader/,
+  );
+});
+
+test("writable resume_squad_member queues until the leader turn is idle", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-resume-write-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Resume Write",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Resume writer",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const builder = new FakeOpenCodeRun();
+  const resumedBuilder = new FakeOpenCodeRun();
+  const services = [leader, builder, resumedBuilder];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+  builder.emit({ kind: "text", sessionId: "session-run", text: "FIRST_PASS" });
+  builder.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+
+  const queued = await tools.invoke("resume_squad_member", {
+    agentId: "agent_builder",
+    message: "Now add tests.",
+  });
+  assert.match(queued, /Queued resume/);
+  assert.equal(resumedBuilder.resumes.length, 0);
+
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => resumedBuilder.resumes.length > 0);
+  assert.deepEqual(resumedBuilder.resumes, ["session-run"]);
+  assert.ok(resumedBuilder.prompts.some((item) => item.prompt.includes("Now add tests.")));
+  const running = (await runService.listTaskAgentRuns(task.id)).find((run) => run.id === memberRun.id);
+  assert.equal(running?.status, "running");
 });
 
 test("stopping a squad member closes the assignment", async () => {
