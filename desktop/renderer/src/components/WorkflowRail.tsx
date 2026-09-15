@@ -421,7 +421,7 @@ function DeliveryControl(props: {
   if (props.task.status === "accepted") {
     return (
       <section className="agent-control-section delivery-control is-complete">
-        <header><span className="agent-control-section-title"><strong><CircleCheck size={15} /> Task complete</strong><small>The worktree remains available locally.</small></span></header>
+        <header><span className="agent-control-section-title"><strong><CircleCheck size={15} /> Task complete</strong></span></header>
         {props.review ? <DeliveryCheckRecord check={props.review.check} /> : null}
       </section>
     );
@@ -549,7 +549,7 @@ function DeliveryCheckRecord(props: { check: CheckResult }): ReactElement | null
   return (
     <div className={`delivery-check${failed ? " is-failed" : ""}`}>
       <div className="delivery-check-head">
-        <span className={`run-status-pill is-${tone}`}>{label}</span>
+        <CheckStatusPill label={label} tone={tone} passed={!failed && !skipped && check.exitCode === 0} />
         <code title={check.command}>{check.command}</code>
         <small>{skipped ? "Not run" : `${seconds}s`}</small>
       </div>
@@ -724,7 +724,7 @@ function DeliveryCheckBlock(props: {
   return (
     <div className={`delivery-check${failed && !running ? " is-failed" : ""}`}>
       <div className="delivery-check-head">
-        <span className={`run-status-pill${running ? "" : ` is-${pillTone}`}`}>{label}</span>
+        <CheckStatusPill label={label} tone={pillTone} passed={!running && !check.skipped && !failed && check.exitCode === 0} />
         <code title={command}>{command}</code>
         <small>{running ? formatCheckTimeout(props.live!.timeoutMs) : check.skipped ? "Not run" : `${seconds}s`}</small>
       </div>
@@ -752,6 +752,18 @@ function DeliveryCheckBlock(props: {
       ) : null}
     </div>
   );
+}
+
+function CheckStatusPill(props: { label: string; tone: string; passed: boolean }): ReactElement {
+  if (props.passed) {
+    return (
+      <span className="run-status-pill is-success" aria-label="Check passed" title="Check passed">
+        <CircleCheck size={14} aria-hidden="true" />
+        <span className="sr-only">Check passed</span>
+      </span>
+    );
+  }
+  return <span className={`run-status-pill is-${props.tone}`}>{props.label}</span>;
 }
 
 function LiveCheckOutput(props: { output: string }): ReactElement {
@@ -906,8 +918,8 @@ function RunHistory(props: {
           <div className="run-inspector-meta">
             <span className={`run-status-pill is-${selectedPresentation.tone}`}><SelectedStatusIcon size={12} className={selectedPresentation.spin ? "run-status-spin" : undefined} />{selectedRunIsLive ? "Live" : selectedPresentation.label}</span>
             <small>{formatRunClock(selectedRun.startedAt)}{selectedDuration ? ` · ${selectedDuration}` : ""}</small>
+            <RunContextMeter insight={selectedInsight} live={selectedRunIsLive} />
           </div>
-          <RunContextMeter insight={selectedInsight} live={selectedRunIsLive} />
           <dl className="run-inspector-facts">
             <div><dt>Model</dt><dd title={runTargetLabel(selectedRun)}>{runTargetLabel(selectedRun)}</dd></div>
             <div><dt>Access</dt><dd className="run-access-value">{selectedRun.effectiveAccessMode.replaceAll("_", " ")}</dd></div>
@@ -1008,16 +1020,28 @@ function RunContextMeter(props: { insight: AgentRunConversationInsight | null; l
   const windowTokens = props.insight?.windowTokens ?? null;
   const percent = used !== null && windowTokens && windowTokens > 0 ? Math.min(100, Math.round((used / windowTokens) * 100)) : null;
   const tone = percent === null ? "unknown" : percent >= 92 ? "critical" : percent >= 80 ? "high" : "ok";
+  const detail = contextDetail(props.insight);
   return (
-    <div className={`run-context-meter is-${tone}${props.live ? " is-live" : ""}`} aria-label={props.live ? "Current run context" : "Run context"}>
-      <span className="run-context-copy">
-        <small>{props.live ? "Context now" : "Context"}</small>
-        <strong>{contextDetail(props.insight)}</strong>
-      </span>
-      <div className="run-context-track" aria-hidden="true">
-        <span className={`run-context-fill is-${tone}`} style={{ width: `${percent ?? 0}%` }} />
-      </div>
-    </div>
+    <span
+      className={`run-context-meter is-${tone}${props.live ? " is-live" : ""}`}
+      role="img"
+      aria-label={`${props.live ? "Current run context" : "Run context"}: ${detail}`}
+      title={detail}
+    >
+      <svg className="run-context-ring" viewBox="0 0 24 24" aria-hidden="true">
+        <circle className="run-context-ring-track" cx="12" cy="12" r="9" pathLength="100" />
+        <circle
+          className={`run-context-ring-fill is-${tone}`}
+          cx="12"
+          cy="12"
+          r="9"
+          pathLength="100"
+          strokeDasharray="100"
+          strokeDashoffset={percent === null ? 100 : 100 - percent}
+        />
+      </svg>
+      <span className="run-context-ring-label" aria-hidden="true">{percent === null ? "—" : `${percent}%`}</span>
+    </span>
   );
 }
 

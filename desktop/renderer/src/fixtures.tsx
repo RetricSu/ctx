@@ -2922,7 +2922,7 @@ const catalog: FixtureSection[] = [
       },
       { id: "context-impacts", title: "Context impacts", note: "blocking claim", render: () => <DeliveryPanel status="delivery_review" review={impactReview} /> },
       { id: "context-and-check", title: "Context + check", note: "blocking Context + configured check", render: () => <DeliveryPanel status="delivery_review" review={combinedReview} /> },
-      { id: "accepted", title: "Accepted", note: "task complete", render: () => <DeliveryPanel status="accepted" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
+      { id: "accepted", title: "Accepted", note: "task complete", render: () => <DeliveryPanel status="accepted" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} runInsights={{ "run-1": makeInsight("run-1", 52_000, 258_000, "accepted") }} /> },
       {
         id: "failed-attempts",
         title: "Failed runs",
