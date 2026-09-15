@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
-  Bookmark,
   CheckCircle2,
   ChevronLeft,
   CircleAlert,
@@ -164,7 +163,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
           aria-label={`${props.projectName} Context${props.needsAttention || status.tone === "attention" ? ", needs attention" : ""}`}
           title={`${props.projectName} Context`}
         >
-          <Bookmark size={16} />
+          <Waypoints size={16} />
           {props.needsAttention || status.tone === "attention" ? <i aria-hidden="true" /> : null}
         </summary>
       ) : <summary className="context-control-hidden-trigger" aria-hidden="true" tabIndex={-1} />}
@@ -173,7 +172,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
         <header className="context-control-heading">
           {pane === "list" ? (
             <>
-              <span className="context-control-avatar"><Bookmark size={17} /></span>
+              <span className="context-control-avatar"><Waypoints size={17} /></span>
               <span>
                 <small>Project context</small>
                 <strong>{props.projectName}</strong>
@@ -234,7 +233,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
             />
           </div>
         ) : (
-          <div className="context-inspector-empty"><Bookmark size={22} /><p>Select a claim to inspect its evidence.</p></div>
+          <div className="context-inspector-empty"><Waypoints size={22} /><p>Select a claim to inspect its evidence.</p></div>
         )}
       </section>
     </details>

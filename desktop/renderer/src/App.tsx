@@ -2,7 +2,6 @@ import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo
 import type { CSSProperties, ReactElement, Ref } from "react";
 import {
   ArrowRight,
-  Bookmark,
   Check,
   Copy,
   Ellipsis,
@@ -21,6 +20,7 @@ import {
   Sparkles,
   Trash2,
   TriangleAlert,
+  Waypoints,
   Volume2,
   VolumeX,
   X,
@@ -3597,7 +3597,7 @@ function ProjectHome(props: {
       <div className="home-suggestions">
         {props.project.ctxStatus !== "uninitialized" ? (
           <button type="button" onClick={props.onOpenContext}>
-            <Bookmark size={17} />
+            <Waypoints size={17} />
             <span>{projectHomeClaimLabel(props.project, props.context)}</span>
           </button>
         ) : null}

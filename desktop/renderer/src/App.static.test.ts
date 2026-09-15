@@ -1260,7 +1260,7 @@ test("project context opens from the project menu while keeping its list-first c
   assert.match(appSource, /setContextPanelOpen\(true\)/);
   assert.match(appSource, /if \(open\) \{\s*setAgentPanelOpen\(false\);\s*setWorktreePanelOpen\(false\);/);
   assert.match(appSource, /showTrigger=\{false\}/);
-  assert.match(sidebarSource, /<Bookmark size=\{16\} aria-hidden="true" \/>/);
+  assert.match(sidebarSource, /<Waypoints size=\{16\} aria-hidden="true" \/>/);
   assert.match(sidebarSource, /props\.onOpenProjectContext/);
   assert.match(sidebarSource, />Context<\/span>/);
   assert.match(fixturesSource, /id: "project-context"/);
@@ -1274,9 +1274,9 @@ test("project context opens from the project menu while keeping its list-first c
   assert.match(appSource, /api\.verifyProjectClaim/);
   assert.match(contextSource, /Delete claim/);
   assert.match(contextSource, /className=\{`context-control/);
-  assert.match(appSource, /<Bookmark size=\{17\} \/>/);
-  assert.match(contextSource, /<Bookmark size=\{16\} \/>/);
-  assert.match(contextSource, /context-control-avatar"><Bookmark/);
+  assert.match(appSource, /<Waypoints size=\{17\} \/>/);
+  assert.match(contextSource, /<Waypoints size=\{16\} \/>/);
+  assert.match(contextSource, /context-control-avatar"><Waypoints/);
   assert.doesNotMatch(contextSource, /Network|GitFork|FolderGit/);
   assert.match(contextSource, /Needs review/);
   assert.match(contextSource, /ContextList/);

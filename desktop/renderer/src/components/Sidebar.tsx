@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, Bookmark, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -257,7 +257,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 }}
                                 aria-label={`Open context for ${project.name}`}
                               >
-                                <Bookmark size={16} aria-hidden="true" />
+                                <Waypoints size={16} aria-hidden="true" />
                                 <span>Context</span>
                                 <ChevronRight size={15} aria-hidden="true" />
                               </button>
