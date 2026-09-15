@@ -2275,21 +2275,6 @@ export function App(): ReactElement {
     });
   }, [acceptanceFailure, sendDeliveryFeedback]);
 
-  const rerunDeliveryReview = useCallback(async () => {
-    const api = window.ctxDesktop;
-    if (!api || !selectedTask || selectedTask.status !== "delivery_review" || memberLive) return;
-    const taskId = selectedTask.id;
-    beginTaskAction(taskId, "rerun-delivery-review");
-    try {
-      setDeliveryReview(await api.runDeliveryReview(taskId));
-      await refreshWorkspace();
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "rerun-delivery-review");
-    }
-  }, [beginTaskAction, endTaskAction, memberLive, refreshWorkspace, selectedTask]);
-
   const abandonTask = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
@@ -2987,6 +2972,7 @@ export function App(): ReactElement {
                 liveSessions={liveSessions}
                 deliveryReview={deliveryReview?.taskId === selectedTask.id ? deliveryReview : null}
                 liveDeliveryCheck={liveDeliveryChecks[selectedTask.id] ?? null}
+                deliveryCheckTimeoutMs={activeProject?.acceptCheckTimeoutMs ?? 120_000}
                 busy={selectedTaskBusy}
                 deliveryAccepting={deliveryAccepting}
                 deliverySkippingCheck={deliverySkippingCheck}
@@ -3032,7 +3018,6 @@ export function App(): ReactElement {
                 onRequestClaimUpdate={(impact) => void requestClaimUpdate(impact)}
                 onFinish={() => void finishTask()}
                 onSkipCheck={() => void finishTask({ skipCheck: true })}
-                onRerunReview={() => void rerunDeliveryReview()}
                 onSendDeliveryFeedback={(message) => void sendDeliveryFeedback(selectedTask.id, message)}
                 onStopDeliveryCheck={() => void stopDeliveryCheck()}
               />

@@ -55,6 +55,7 @@ interface AgentControlPanelProps {
   liveSessions: readonly LiveAgentSession[];
   deliveryReview: DeliveryReview | null;
   liveDeliveryCheck: { command: string; timeoutMs: number; output: string; startedAt: number } | null;
+  deliveryCheckTimeoutMs: number;
   busy: boolean;
   deliveryAccepting: boolean;
   handoffProgress: HandoffProgressState | null;
@@ -84,7 +85,6 @@ interface AgentControlPanelProps {
   onSkipCheck(): void;
   /** True while an accept-without-check (skip) delivery is in flight. */
   deliverySkippingCheck: boolean;
-  onRerunReview(): void;
   onSendDeliveryFeedback(message: string): void;
   onStopDeliveryCheck(): void;
 }
@@ -310,6 +310,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             task={props.task}
             review={props.deliveryReview}
             liveDeliveryCheck={props.liveDeliveryCheck}
+            checkTimeoutMs={props.deliveryCheckTimeoutMs}
             busy={props.busy}
             acceptingDelivery={props.deliveryAccepting}
             canResolve={props.canResolveDelivery}
@@ -318,7 +319,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             onFinish={props.onFinish}
             onSkipCheck={props.onSkipCheck}
             skipping={props.deliverySkippingCheck}
-            onRerun={props.onRerunReview}
             onSendDeliveryFeedback={props.onSendDeliveryFeedback}
             onStop={props.onStopDeliveryCheck}
           />
@@ -413,7 +413,7 @@ function DeliveryControl(props: {
   onFinish(): void;
   onSkipCheck(): void;
   skipping: boolean;
-  onRerun(): void;
+  checkTimeoutMs: number;
   onSendDeliveryFeedback(message: string): void;
   onStop(): void;
 }): ReactElement {
@@ -498,8 +498,7 @@ function DeliveryControl(props: {
         busy={props.busy}
         acceptingDelivery={props.acceptingDelivery}
         skipping={props.skipping}
-        contextBlocking={contextBlocking}
-        onRerun={props.onRerun}
+        checkTimeoutMs={props.checkTimeoutMs}
         onSendDeliveryFeedback={props.onSendDeliveryFeedback}
         onStop={props.onStop}
       />
@@ -632,8 +631,7 @@ function DeliveryCheckBlock(props: {
   busy: boolean;
   acceptingDelivery: boolean;
   skipping: boolean;
-  contextBlocking?: boolean;
-  onRerun(): void;
+  checkTimeoutMs: number;
   onSendDeliveryFeedback(message: string): void;
   onStop(): void;
 }): ReactElement {
@@ -711,16 +709,11 @@ function DeliveryCheckBlock(props: {
   if (check.ran === false) {
     return (
       <div className="delivery-check is-pending">
-        <div className="delivery-check-head">
-          <span className="run-status-pill">{running ? "Running check" : props.contextBlocking ? "Runs after Context" : "Runs on Accept"}</span>
+        <div className="delivery-check-command">
+          <span className="delivery-check-command-icon" aria-hidden="true"><SquareTerminal size={12} /></span>
           <code title={command}>{command}</code>
-          {running ? <small>{formatCheckTimeout(props.live!.timeoutMs)}</small> : null}
-          <button className="button-quiet delivery-check-rerun" type="button" disabled={props.busy} onClick={props.onRerun}>
-            <RotateCcw size={12} />
-            Re-run
-          </button>
+          <span className="delivery-check-timeout">{formatCheckTimeout(props.checkTimeoutMs)}</span>
         </div>
-        {running ? <LiveCheckOutput output={props.live!.output} /> : null}
       </div>
     );
   }
@@ -734,10 +727,6 @@ function DeliveryCheckBlock(props: {
         <span className={`run-status-pill${running ? "" : ` is-${pillTone}`}`}>{label}</span>
         <code title={command}>{command}</code>
         <small>{running ? formatCheckTimeout(props.live!.timeoutMs) : check.skipped ? "Not run" : `${seconds}s`}</small>
-        <button className="button-quiet delivery-check-rerun" type="button" disabled={props.busy} onClick={props.onRerun}>
-          <RotateCcw size={12} />
-          Re-run
-        </button>
       </div>
       {running ? <LiveCheckOutput output={props.live!.output} /> : output ? (
         <details className="delivery-check-output">
