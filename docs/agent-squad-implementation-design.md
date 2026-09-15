@@ -1,6 +1,6 @@
 # Personal Agent Squad Implementation Design
 
-- Status: S0–S1 implemented; S2 parallel read-only members in one chat (accordion cards, serial writers) implemented; `create_squad` agent tool (same fields as human Create Squad) implemented; ad-hoc teaming on Agent-owned tasks implemented (`assign_squad_member` invites any roster Agent on the fly); not accepted ctx context
+- Status: S0–S1 implemented; S2 parallel read-only members in one chat (accordion cards, serial writers) implemented; `create_squad` agent tool (same fields as human Create Squad) implemented; ad-hoc teaming on Agent-owned tasks implemented (`assign_squad_member` invites any roster Agent on the fly); `resume_squad_member` continues an ended member conversation on the same run/session; not accepted ctx context
 - Date: 2026-09-03
 - Depends on: [`agent-team-product-principles.md`](agent-team-product-principles.md),
   [`agent-team-implementation-design.md`](agent-team-implementation-design.md)
@@ -622,8 +622,9 @@ Agent (main lane) can pull **any active roster Agent** into the task by calling
   everyone falls back to Agent defaults).
 - All other S1/S2 rules apply unchanged: read-only members run in parallel,
   writable members serialize after the leader's turn, results return as
-  inspectable artifacts, `steer_squad_member` interrupts live members, and the
-  user keeps talking only to the leader.
+  inspectable artifacts, `steer_squad_member` interrupts live members,
+  `resume_squad_member` continues an ended member session instead of assigning
+  a fresh one, and the user keeps talking only to the leader.
 - Solo main-lane prompts advertise the capability; once a snapshot exists, the
   leader contract notes further invites are allowed.
 

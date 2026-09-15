@@ -58,6 +58,7 @@ import {
   startTaskTool,
   deleteTaskTool,
   abortToolCallTool,
+  resumeSquadMemberTool,
   steerSquadMemberTool,
   updateAgentTool,
   updateTaskOwnerTool,
@@ -82,6 +83,7 @@ import {
   type ShowTextInput,
   type StartTaskToolInput,
   type AbortToolCallToolInput,
+  type ResumeSquadMemberInput,
   type SteerSquadMemberInput,
   type UpdateAgentToolInput,
   type UpdateTaskOwnerToolInput,
@@ -182,6 +184,7 @@ interface ActiveRun {
   toolSession: AgentToolSession | null;
   workspaceMode: AgentRun["agent"]["workspaceMode"];
   pendingSquadAssignmentIds: string[];
+  pendingSquadResumes?: Array<{ assignmentId: string; message: string }>;
   stashedSquadFailureNotes?: string[];
   /** Bounded auto-reconnect after a provider/server transport failure. */
   reconnect: ReconnectState | null;
@@ -3149,7 +3152,7 @@ ${message}`;
 
   private hasOutstandingSquadWork(taskId: string, active: ActiveRun | null = this.liveMain(taskId)): boolean {
     if (this.liveMembers(taskId).length > 0) return true;
-    return Boolean(active && active.lane !== "side" && active.pendingSquadAssignmentIds.length > 0);
+    return Boolean(active && active.lane !== "side" && (active.pendingSquadAssignmentIds.length > 0 || (active.pendingSquadResumes?.length ?? 0) > 0));
   }
 
   private isActiveSessionEvent(active: ActiveRun, sessionId: string): boolean {
@@ -3220,6 +3223,7 @@ ${message}`;
         readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
         assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
         steerSquadMemberTool((input, ctx) => this.executeSteerSquadMember(ctx, input)),
+        resumeSquadMemberTool((input, ctx) => this.executeResumeSquadMember(ctx, input)),
         listContextTool((input, ctx) => this.executeListContext(ctx, input)),
         listCandidatesTool((input, ctx) => this.executeListCandidates(ctx, input)),
         protectCandidateTool((input, ctx) => this.executeProtectCandidate(ctx, input)),
@@ -3886,11 +3890,64 @@ ${message}`;
     return `Sent steering interruption to ${member.name} (${member.agentId}). The member continues running with this guidance.`;
   }
 
+  private async executeResumeSquadMember(context: ToolContext, input: ResumeSquadMemberInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (active.lane !== "main") throw new Error("Only the live squad leader can resume a member.");
+    const task = await this.projectService.getTask(context.taskId);
+    const squad = task.squadSnapshot;
+    if (!squad) {
+      throw new Error(task.owner?.type === "squad"
+        ? "This task is not owned by a squad."
+        : "No teammate on this task yet. Assign a roster Agent first with assign_squad_member.");
+    }
+    if (active.agentId !== squad.leaderAgentId) {
+      throw new Error("Only the squad leader can resume a member.");
+    }
+    if (input.agentId === squad.leaderAgentId || input.agentId === active.agentId) {
+      throw new Error("Resume a squad member, not the leader.");
+    }
+    const member = squad.members.find((item) => item.agentId === input.agentId);
+    if (!member) throw new Error("That Agent is not in this squad snapshot.");
+    const live = this.liveMembers(task.id).find((item) => item.agentId === input.agentId);
+    if (live) {
+      throw new Error(`Squad member ${member.name} (${input.agentId}) is currently running on this task. Use steer_squad_member to interrupt them.`);
+    }
+    const assignment = await this.latestAssignmentForMember(task.id, input.agentId);
+    if (!assignment) {
+      throw new Error(`Squad member ${member.name} has no ended conversation to resume. Use assign_squad_member first.`);
+    }
+    if (!assignment.memberRunId) {
+      throw new Error(`Squad member ${member.name} has a queued assignment that has not started yet.`);
+    }
+    const writable = member.workspaceMode === "read_write";
+    if (writable && (this.writableMemberLive(task.id) || await this.hasQueuedWritableAssignment(active, task.id))) {
+      throw new Error("A writable squad member is already running or queued. Writable members stay serial.");
+    }
+    const truncation = input.messageTruncatedFrom
+      ? ` Message truncated from ${input.messageTruncatedFrom} to ${input.message.length} characters; rewrite if the cut lost the guidance.`
+      : "";
+    if (writable) {
+      active.pendingSquadResumes = active.pendingSquadResumes ?? [];
+      active.pendingSquadResumes.push({ assignmentId: assignment.id, message: input.message });
+      await this.recordAndEmit(active, {
+        taskId: task.id,
+        kind: "status",
+        status: "running",
+        message: `Queued resume of ${member.name}. They take exclusive write access after this turn.`,
+      });
+      return `Queued resume of ${member.name} (${member.workspaceMode}). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
+    }
+    await this.launchMemberResume(active, { assignmentId: assignment.id, message: input.message });
+    return `Resumed ${member.name} (${member.agentId}) on the same conversation. Their next result will return as an inspectable artifact; it is not accepted Context.${truncation}`;
+  }
+
   private async hasQueuedWritableAssignment(leader: ActiveRun, taskId: string): Promise<boolean> {
-    if (leader.pendingSquadAssignmentIds.length === 0) return false;
+    const resumeIds = (leader.pendingSquadResumes ?? []).map((item) => item.assignmentId);
+    if (leader.pendingSquadAssignmentIds.length === 0 && resumeIds.length === 0) return false;
     const assignments = await this.workflowService.listTaskAssignments(taskId);
     const agents = await this.agentService.listAgents();
-    return leader.pendingSquadAssignmentIds.some((id) => {
+    const queuedIds = [...leader.pendingSquadAssignmentIds, ...resumeIds];
+    return queuedIds.some((id) => {
       const assignment = assignments.find((item) => item.id === id);
       const agent = assignment ? agents.find((item) => item.id === assignment.toAgentId) : null;
       return agent?.workspaceMode === "read_write";
@@ -3903,11 +3960,30 @@ ${message}`;
       .map((item) => item.id);
     const queued = [...new Set([...active.pendingSquadAssignmentIds, ...stored])];
     active.pendingSquadAssignmentIds = [];
-    if (queued.length === 0 || !this.isCurrentActive(active)) return;
+    if (!this.isCurrentActive(active)) return;
     for (const assignmentId of queued) {
       const remaining = await this.launchMemberAssignment(active, assignmentId);
       if (remaining) active.pendingSquadAssignmentIds.push(assignmentId);
     }
+    await this.startQueuedSquadResumes(active);
+  }
+
+  private async startQueuedSquadResumes(active: ActiveRun): Promise<void> {
+    const queued = [...(active.pendingSquadResumes ?? [])];
+    active.pendingSquadResumes = [];
+    if (queued.length === 0 || !this.isCurrentActive(active)) return;
+    for (const item of queued) {
+      const remaining = await this.launchMemberResume(active, item);
+      if (remaining) {
+        active.pendingSquadResumes = active.pendingSquadResumes ?? [];
+        active.pendingSquadResumes.push(item);
+      }
+    }
+  }
+
+  private async latestAssignmentForMember(taskId: string, agentId: string) {
+    const assignments = await this.workflowService.listTaskAssignments(taskId);
+    return [...assignments].reverse().find((item) => item.toAgentId === agentId) ?? null;
   }
 
   private async launchMemberAssignment(
@@ -3960,6 +4036,144 @@ ${message}`;
       null,
       snapshot,
     );
+    return false;
+  }
+
+  private async launchMemberResume(
+    leader: ActiveRun,
+    item: { assignmentId: string; message: string },
+  ): Promise<boolean> {
+    if (!this.isCurrentActive(leader)) return true;
+    const task = await this.projectService.getTask(leader.taskId);
+    const squad = task.squadSnapshot;
+    const assignment = (await this.workflowService.listTaskAssignments(task.id)).find((entry) => entry.id === item.assignmentId);
+    if (!squad || !assignment?.memberRunId) return false;
+    const member = squad.members.find((entry) => entry.agentId === assignment.toAgentId);
+    if (!member) return false;
+    if (member.workspaceMode === "read_write" && this.writableMemberLive(task.id)) return true;
+    if (this.liveByRunId(assignment.memberRunId)) {
+      throw new Error(`Squad member ${member.name} is currently running on this task. Use steer_squad_member to interrupt them.`);
+    }
+    const run = await this.workflowService.getAgentRun(assignment.memberRunId);
+    const fingerprint = await this.projectService.getWorktreeFingerprint(task.id);
+    await this.workflowService.updateAssignment(assignment.id, {
+      status: "running",
+      completedAt: null,
+      resultSummary: null,
+      inputFingerprint: fingerprint,
+    });
+    const service = this.runtimeFactory.createService(run.runtimeTarget);
+    const resumed: ActiveRun = {
+      taskId: run.taskId,
+      runId: run.id,
+      agentId: run.agent.agentId,
+      lane: "member",
+      sessionId: null,
+      service,
+      unsubscribe: () => undefined,
+      checkAbort: null,
+      sessionIdle: false,
+      stopping: false,
+      target: run.runtimeTarget,
+      accessMode: run.effectiveAccessMode,
+      outputText: "",
+      pendingFollowups: [],
+      idleHandling: false,
+      sendingFollowup: false,
+      handoffSummary: null,
+      suppressTextCapture: false,
+      toolSession: null,
+      workspaceMode: run.agent.workspaceMode,
+      pendingSquadAssignmentIds: [],
+      reconnect: null,
+      lastReconnectKey: null,
+    };
+    this.listenToService(resumed);
+    this.setActive(resumed);
+    try {
+      await this.workflowService.updateAgentRun(run.id, { status: "starting", issue: null, completedAt: null });
+      await this.attachToolSession(resumed);
+      await service.start({
+        cwd: task.worktreePath,
+        accessMode: run.effectiveAccessMode,
+        workspaceMode: run.agent.workspaceMode,
+        target: run.runtimeTarget,
+        ...(resumed.toolSession ? { toolSession: resumed.toolSession } : {}),
+      });
+      let rejoined = false;
+      let sessionId: string | null = null;
+      if (run.sessionId && service.resumeSession) {
+        try {
+          await service.resumeSession(run.sessionId);
+          sessionId = run.sessionId;
+          rejoined = true;
+        } catch {
+          sessionId = null;
+        }
+      }
+      if (!sessionId) sessionId = await service.createSession(`${run.agent.name} squad assignment`);
+      resumed.sessionId = sessionId;
+      const transcript = rejoined ? "" : await this.recordedTranscript(run.id);
+      await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
+      if (leader.sessionIdle) {
+        await this.workflowService.updateAgentRun(leader.runId, { status: "idle", issue: null });
+      }
+      await this.recordAndEmit(leader, {
+        taskId: leader.taskId,
+        kind: "status",
+        status: "running",
+        message: `${member.name} is continuing. You can keep talking to the squad leader.`,
+      });
+      await this.recordAndEmit(resumed, {
+        taskId: resumed.taskId,
+        kind: "status",
+        status: "running",
+        message: rejoined
+          ? `Resumed the squad assignment with ${runtimeLabel(run.runtimeTarget)}. The previous structured result card was an internal handoff.`
+          : `Restarted the squad assignment with ${runtimeLabel(run.runtimeTarget)} from the recorded transcript.`,
+      });
+      await this.recordAndEmit(resumed, {
+        taskId: resumed.taskId,
+        kind: "followup",
+        messageId: `followup_${randomBytes(6).toString("hex")}`,
+        message: item.message,
+        attachments: [],
+        status: "sent",
+        source: "followup",
+      });
+      if (rejoined) {
+        const prompt = memberResumePrompt(item.message);
+        this.recordTurnPrompt(resumed, prompt, undefined, resumed.target.model ?? undefined, false);
+        await service.prompt(sessionId, prompt, undefined, resumed.target.model ?? undefined);
+      } else {
+        const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
+        const stageInstructions = [
+          "This squad assignment was restarted after its previous session ended. Continue from the recorded transcript.",
+          "The previous structured result card was an internal handoff to the squad leader, not a new request.",
+          ...(transcript ? [`Transcript so far:\n\n${transcript}`] : []),
+          `Latest guidance from the squad leader:\n\n${item.message}`,
+        ].join("\n\n");
+        const prompt = this.promptBuilder.build({
+          task,
+          briefing,
+          agent: run.agent,
+          lane: "member",
+          stageInstructions,
+          handoff: null,
+          repositorySnapshot: null,
+          squad,
+          assignment: { ...assignment, status: "running", memberRunId: run.id, inputFingerprint: fingerprint },
+        });
+        this.recordTurnPrompt(resumed, prompt.prompt, prompt.system, resumed.target.model ?? undefined, false);
+        await service.prompt(sessionId, prompt.prompt, prompt.system, resumed.target.model ?? undefined);
+      }
+    } catch (error) {
+      if (resumed.reconnect?.turnPrompt && await this.retryOrFailActiveRun(resumed, errorMessage(error))) {
+        return false;
+      }
+      await this.failActiveRun(resumed, error);
+      throw error;
+    }
     return false;
   }
 
@@ -4020,7 +4234,9 @@ ${message}`;
     ].filter(Boolean).join("\n\n");
     await this.resumeLeaderAfterAssignment(active.taskId, result);
     const leader = this.liveMain(active.taskId);
-    if (leader?.pendingSquadAssignmentIds.length) await this.startQueuedSquadAssignments(leader);
+    if (leader && (leader.pendingSquadAssignmentIds.length || (leader.pendingSquadResumes?.length ?? 0))) {
+      await this.startQueuedSquadAssignments(leader);
+    }
   }
 
   private async closeMemberAssignment(
@@ -4121,7 +4337,9 @@ ${message}`;
       });
       leader.stashedSquadFailureNotes = leader.stashedSquadFailureNotes ?? [];
       leader.stashedSquadFailureNotes.push(failureNote);
-      if (leader.pendingSquadAssignmentIds.length) await this.startQueuedSquadAssignments(leader);
+      if (leader.pendingSquadAssignmentIds.length || (leader.pendingSquadResumes?.length ?? 0)) {
+        await this.startQueuedSquadAssignments(leader);
+      }
       return;
     }
     const latest = (await this.workflowService.listTaskAgentRuns(taskId))
@@ -4316,6 +4534,16 @@ const HANDOFF_SUMMARY_TIMEOUT_MS = 45_000;
 const DEFAULT_RECONNECT_ATTEMPTS = 3;
 const DEFAULT_RECONNECT_DELAY_MS = 5_000;
 const LEADER_WRITE_LOCK_NOTICE = "A squad member currently has exclusive write access to the worktree. Do not edit files or run mutating commands. Answer in conversation only.";
+
+function memberResumePrompt(message: string): string {
+  return [
+    "You are continuing the same squad assignment.",
+    "The previous structured result card was an internal handoff to the squad leader, not a new request.",
+    "Continue from your prior work with this guidance from the squad leader:",
+    "",
+    message,
+  ].join("\n");
+}
 
 function isMutatingPermissionAction(action: string): boolean {
   const normalized = action.trim().toLowerCase();

@@ -93,6 +93,10 @@ import {
   parseDeleteTaskInput,
   steerSquadMemberTool,
   STEER_SQUAD_MEMBER_NAME,
+  parseResumeSquadMemberInput,
+  resumeSquadMemberTool,
+  RESUME_SQUAD_MEMBER_MESSAGE_MAX,
+  RESUME_SQUAD_MEMBER_NAME,
   taskTitleNeedsRename,
   updateAgentTool,
   UPDATE_AGENT_NAME,
@@ -239,6 +243,16 @@ test("selectTools hides update_task_owner from side chats and members", () => {
 test("selectTools hides steer_squad_member from side chats and members", () => {
   const tool = steerSquadMemberTool(async () => "ok");
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), STEER_SQUAD_MEMBER_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("selectTools hides resume_squad_member from side chats and members", () => {
+  const tool = resumeSquadMemberTool(async () => "ok");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), RESUME_SQUAD_MEMBER_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.equal(tool.policy.approval, "auto");
@@ -677,6 +691,24 @@ test("parseSteerSquadMemberInput requires agentId and message", () => {
   assert.throws(() => parseSteerSquadMemberInput({ agentId: "  " }), /agentId required/);
   assert.throws(() => parseSteerSquadMemberInput({ agentId: "agent_builder" }), /message required/);
   assert.throws(() => parseSteerSquadMemberInput({ agentId: "agent_builder", message: "   " }), /message required/);
+});
+
+test("parseResumeSquadMemberInput truncates a long message instead of failing", () => {
+  assert.deepEqual(parseResumeSquadMemberInput({
+    agentId: "agent_reviewer",
+    message: "Continue from the last finding.",
+  }), {
+    agentId: "agent_reviewer",
+    message: "Continue from the last finding.",
+  });
+  const long = "x".repeat(RESUME_SQUAD_MEMBER_MESSAGE_MAX + 1);
+  const truncated = parseResumeSquadMemberInput({ agentId: "agent_builder", message: `  ${long}  ` });
+  assert.equal(truncated.message.length, RESUME_SQUAD_MEMBER_MESSAGE_MAX);
+  assert.equal(truncated.message, "x".repeat(RESUME_SQUAD_MEMBER_MESSAGE_MAX));
+  assert.equal(truncated.messageTruncatedFrom, RESUME_SQUAD_MEMBER_MESSAGE_MAX + 1);
+  assert.throws(() => parseResumeSquadMemberInput({}), /agentId required/);
+  assert.throws(() => parseResumeSquadMemberInput({ agentId: "agent_builder" }), /message required/);
+  assert.throws(() => parseResumeSquadMemberInput({ agentId: "agent_builder", message: "   " }), /message required/);
 });
 
 test("parseCreateTaskInput matches the human New Task composer fields", () => {
