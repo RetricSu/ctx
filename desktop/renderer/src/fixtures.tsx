@@ -721,6 +721,7 @@ function DeliveryPanel(props: {
       liveSessions={props.liveSessions ?? []}
       deliveryReview={props.review ?? null}
       liveDeliveryCheck={props.live ?? null}
+      deliveryCheckTimeoutMs={120_000}
       busy={props.accepting === true}
       deliveryAccepting={props.accepting === true}
       deliverySkippingCheck={props.skipping === true}
@@ -747,7 +748,6 @@ function DeliveryPanel(props: {
       onRequestClaimUpdate={props.onRequestClaimUpdate ?? noop}
       onFinish={noop}
       onSkipCheck={noop}
-      onRerunReview={noop}
       onSendDeliveryFeedback={noop}
       onStopDeliveryCheck={noop}
     />

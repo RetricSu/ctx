@@ -1949,14 +1949,10 @@ test("project acceptance check opens in a standalone modal and is surfaced in th
   assert.match(appSource, /api\.onDeliveryCheckEvent/);
   assert.match(workflowRailSource, /Check passed/);
   assert.match(workflowRailSource, /Check failed/);
-  assert.match(workflowRailSource, /Runs on Accept/);
   assert.match(workflowRailSource, /DeliveryCheckRecord/);
   assert.match(acceptanceCheckSource, /before delivery is accepted/);
   assert.match(workflowRailSource, /Delivery blocked/);
-  assert.match(workflowRailSource, /Re-run/);
-  assert.match(workflowRailSource, /onRerunReview/);
   assert.match(workflowRailSource, /delivery-blockers/);
-  assert.match(appSource, /onRerunReview=\{/);
   assert.match(appSource, /api\.getLatestDeliveryReview/);
   assert.match(appSource, /status !== "delivery_review" && status !== "accepted"/);
   assert.doesNotMatch(appStyles, /\.accept-check-form/);

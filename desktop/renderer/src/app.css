@@ -2946,14 +2946,6 @@ button.project-row {
   white-space: nowrap;
 }
 
-.delivery-check-rerun {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  white-space: nowrap;
-}
-
 .delivery-check-output summary {
   cursor: pointer;
   color: var(--text-muted);
