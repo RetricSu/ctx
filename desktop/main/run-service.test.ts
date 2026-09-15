@@ -4202,9 +4202,9 @@ test("RunService.abortToolCall on ctx-hosted invoke does not call service.abort,
   assert.ok(tools);
 
   // In-flight ctx tool invocation that waits for listCandidates
-  let invokeError: Error | null = null;
-  const invokePromise = tools.invoke("list_candidates", {}, "ctx-call-1").catch((err) => {
-    invokeError = err as Error;
+  let invokeError: unknown;
+  const invokePromise = tools.invoke("list_candidates", {}, "ctx-call-1").catch((err: unknown) => {
+    invokeError = err;
   });
 
   // Emit running tool event
@@ -4228,8 +4228,8 @@ test("RunService.abortToolCall on ctx-hosted invoke does not call service.abort,
 
   // In-flight invoke promise was rejected
   await invokePromise;
-  assert.ok(invokeError);
-  assert.match(invokeError?.message ?? "", /Tool call aborted/);
+  assert.ok(invokeError instanceof Error);
+  assert.match(invokeError.message, /Tool call aborted/);
 
   // Task is STILL running
   assert.equal((await projectService.getTask(task.id)).status, "running");
