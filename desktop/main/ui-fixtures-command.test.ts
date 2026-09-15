@@ -4,13 +4,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadFixtureIds, parseExactFixtureId, parseFixtureIds } from "../../scripts/ui-fixtures-lib.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const packageJson = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
   scripts: Record<string, string>;
 };
 const shotScript = path.join(root, "scripts/ui-shot.mjs");
+const libScript = path.join(root, "scripts/ui-fixtures-lib.mjs");
 
 function runShot(args: string[]) {
   return spawnSync(process.execPath, [shotScript, ...args], {
@@ -18,6 +18,20 @@ function runShot(args: string[]) {
     encoding: "utf8",
     timeout: 10_000,
   });
+}
+
+function runLib(source: string, expr: string) {
+  return spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { parseExactFixtureId, parseFixtureIds, loadFixtureIds } from ${JSON.stringify(libScript)};
+${source}
+console.log(JSON.stringify(${expr}));`,
+    ],
+    { cwd: root, encoding: "utf8", timeout: 10_000 },
+  );
 }
 
 test("fixture scripts are named for sync vs background", () => {
@@ -29,16 +43,17 @@ test("fixture scripts are named for sync vs background", () => {
 });
 
 test("list parses known fixture ids from the catalog", () => {
-  const ids = loadFixtureIds();
+  const listed = runShot(["--list"]);
+  assert.equal(listed.status, 0);
+  const ids = listed.stdout.trim().split("\n");
   assert.ok(ids.includes("design-language/tokens"));
   assert.ok(ids.includes("delivery/check-failed"));
   assert.equal(ids.length, new Set(ids).size);
-
-  const listed = runShot(["--list"]);
-  assert.equal(listed.status, 0);
-  assert.match(listed.stdout, /^design-language\/tokens$/m);
-  assert.match(listed.stdout, /^delivery\/check-failed$/m);
   assert.match(listed.stderr, /# \d+ fixtures/);
+
+  const loaded = runLib("", "loadFixtureIds()");
+  assert.equal(loaded.status, 0, loaded.stderr);
+  assert.deepEqual(JSON.parse(loaded.stdout), ids);
 });
 
 test("shot rejects missing and unknown fixture ids without hanging", () => {
@@ -50,6 +65,10 @@ test("shot rejects missing and unknown fixture ids without hanging", () => {
   assert.equal(badFormat.status, 2);
   assert.match(badFormat.stderr, /expected <section\/id>/);
 
+  const extraSlash = runShot(["a/b/c"]);
+  assert.equal(extraSlash.status, 2);
+  assert.match(extraSlash.stderr, /expected <section\/id>/);
+
   const unknown = runShot(["nope/nope"]);
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /unknown fixture "nope\/nope"/);
@@ -57,15 +76,28 @@ test("shot rejects missing and unknown fixture ids without hanging", () => {
 });
 
 test("parseExactFixtureId accepts only section/id", () => {
-  assert.equal(parseExactFixtureId("delivery/check-failed"), "delivery/check-failed");
-  assert.equal(parseExactFixtureId("?shot=delivery/check-failed"), "delivery/check-failed");
-  assert.equal(parseExactFixtureId("#delivery/check-failed"), "delivery/check-failed");
-  assert.equal(parseExactFixtureId("delivery"), null);
-  assert.equal(parseExactFixtureId("a/b/c"), null);
+  const parsed = runLib(
+    "",
+    `[
+      parseExactFixtureId("delivery/check-failed"),
+      parseExactFixtureId("?shot=delivery/check-failed"),
+      parseExactFixtureId("#delivery/check-failed"),
+      parseExactFixtureId("delivery"),
+      parseExactFixtureId("a/b/c")
+    ]`,
+  );
+  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.deepEqual(JSON.parse(parsed.stdout), [
+    "delivery/check-failed",
+    "delivery/check-failed",
+    "delivery/check-failed",
+    null,
+    null,
+  ]);
 });
 
 test("catalog parser ignores nested id fields", () => {
-  const ids = parseFixtureIds(`
+  const catalog = `
 const catalog: FixtureSection[] = [
   {
     id: "delivery",
@@ -84,6 +116,8 @@ const catalog: FixtureSection[] = [
 ];
 
 const fixtureIndex: FixtureIndexEntry[] = [];
-`);
-  assert.deepEqual(ids, ["delivery/check-failed", "delivery/nested"]);
+`;
+  const parsed = runLib(`const catalog = ${JSON.stringify(catalog)};`, "parseFixtureIds(catalog)");
+  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.deepEqual(JSON.parse(parsed.stdout), ["delivery/check-failed", "delivery/nested"]);
 });
