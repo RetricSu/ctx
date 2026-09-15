@@ -176,6 +176,7 @@ interface ActiveRun {
   pendingFollowups: QueuedFollowup[];
   idleHandling: boolean;
   sendingFollowup: boolean;
+  toolAbortContinuation: boolean;
   handoffSummary: HandoffSummaryRequest | null;
   suppressTextCapture: boolean;
   toolSession: AgentToolSession | null;
@@ -462,6 +463,7 @@ export class TaskRunService {
       pendingFollowups: [],
       idleHandling: false,
       sendingFollowup: false,
+      toolAbortContinuation: false,
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
@@ -1409,11 +1411,27 @@ export class TaskRunService {
       runningTool = matches[0]!;
     }
 
-    if (active?.toolSession && runningTool.callId) {
-      active.toolSession.abort(runningTool.callId);
-    }
+    const abortedInSession = Boolean(active?.toolSession && runningTool.callId && active.toolSession.abort(runningTool.callId));
 
-    if (active && runningTool.sessionId) {
+    if (!abortedInSession && active && runningTool.sessionId) {
+      active.toolAbortContinuation = true;
+      const followupId = `followup_${randomBytes(6).toString("hex")}`;
+      const followupMessage = `Tool call ${runningTool.tool} was force-ended by the user. Continue the task.`;
+      active.pendingFollowups.push({
+        id: followupId,
+        message: followupMessage,
+        attachments: [],
+        source: "followup",
+      });
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "followup",
+        messageId: followupId,
+        message: followupMessage,
+        attachments: [],
+        status: "queued",
+        source: "followup",
+      });
       await active.service.abort(runningTool.sessionId).catch(() => false);
     }
 
@@ -1472,6 +1490,7 @@ export class TaskRunService {
 
   private async haltActive(active: ActiveRun, issue: string): Promise<void> {
     active.stopping = true;
+    active.toolAbortContinuation = false;
     active.checkAbort?.abort();
     this.clearReconnect(active);
     await this.drainPendingFollowups(active);
@@ -1614,6 +1633,7 @@ export class TaskRunService {
       pendingFollowups: [],
       idleHandling: false,
       sendingFollowup: false,
+      toolAbortContinuation: false,
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
@@ -1710,6 +1730,7 @@ export class TaskRunService {
       pendingFollowups: [],
       idleHandling: false,
       sendingFollowup: false,
+      toolAbortContinuation: false,
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
@@ -1811,6 +1832,7 @@ export class TaskRunService {
       pendingFollowups: [],
       idleHandling: false,
       sendingFollowup: false,
+      toolAbortContinuation: false,
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
@@ -1997,6 +2019,18 @@ export class TaskRunService {
     }
     if (event.kind === "idle") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (active.toolAbortContinuation) {
+        active.toolAbortContinuation = false;
+        active.sessionIdle = true;
+        this.clearReconnect(active);
+        await this.recordAndEmit(active, { ...identity, kind: "idle", sessionId: event.sessionId });
+        try {
+          await this.dispatchNextFollowup(active);
+        } catch (error) {
+          if (!active.stopping) await this.failActiveRun(active, error);
+        }
+        return;
+      }
       // Interrupting a turn can produce an idle notification for the aborted
       // turn before the replacement prompt is admitted. Do not run delivery
       // review or complete the task while the replacement is being sent.
@@ -2070,6 +2104,17 @@ export class TaskRunService {
     }
     if (event.kind === "error" || (event.kind === "server" && event.status === "crashed")) {
       if (event.kind === "error" && event.sessionId && !this.isActiveSessionEvent(active, event.sessionId)) return;
+      if (event.kind === "error" && active.toolAbortContinuation) {
+        active.toolAbortContinuation = false;
+        active.sessionIdle = true;
+        this.clearReconnect(active);
+        try {
+          await this.dispatchNextFollowup(active);
+        } catch (error) {
+          if (!active.stopping) await this.failActiveRun(active, error);
+        }
+        return;
+      }
       const failure = event.kind === "error" ? event.message : event.detail ?? "Agent runtime crashed.";
       // A live server that reports a provider/channel failure can be retried on
       // the same session; a crashed runtime cannot.
@@ -2383,6 +2428,7 @@ export class TaskRunService {
   }
 
   private async releaseActive(active: ActiveRun): Promise<void> {
+    active.toolAbortContinuation = false;
     if (active.stashedSquadFailureNotes?.length) {
       await this.persistStashedSquadFailureNotes(active.taskId, active.stashedSquadFailureNotes);
       active.stashedSquadFailureNotes = [];
@@ -2959,6 +3005,7 @@ ${message}`;
       pendingFollowups: [],
       idleHandling: false,
       sendingFollowup: false,
+      toolAbortContinuation: false,
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
