@@ -287,12 +287,87 @@ test("reconnect notices are hidden when superseded by an error or failed run", (
     runId: "run-1",
   }), true);
 
+  // Mismatched runId on a non-running run still hides via status
+  assert.equal(shouldShowReconnectNotice({
+    run: { ...liveRun, status: "failed" },
+    timeline: [reconnectItem, otherRunError],
+    noticeId: "notice-1",
+    runId: "run-1",
+  }), false);
+
+  // Missing error runId: must NOT hide a notice that has a runId when run is in progress
+  const errorWithoutRunId: TaskTimelineItem = {
+    id: "error-no-run",
+    kind: "run",
+    taskId: "task-1",
+    createdAt: "2025-01-01T00:00:05.000Z",
+    updatedAt: "2025-01-01T00:00:05.000Z",
+    event: {
+      taskId: "task-1",
+      sessionId: "session-1",
+      kind: "error",
+      message: "Connection error.",
+    },
+  };
+  assert.equal(shouldShowReconnectNotice({
+    run: liveRun,
+    timeline: [reconnectItem, errorWithoutRunId],
+    noticeId: "notice-1",
+    runId: "run-1",
+  }), true);
+
+  // Missing error runId still hides if the run is no longer in progress
+  assert.equal(shouldShowReconnectNotice({
+    run: { ...liveRun, status: "failed" },
+    timeline: [reconnectItem, errorWithoutRunId],
+    noticeId: "notice-1",
+    runId: "run-1",
+  }), false);
+
+  // Missing notice runId: any later timeline error may hide
+  assert.equal(shouldShowReconnectNotice({
+    run: liveRun,
+    timeline: [reconnectItem, errorItem],
+    noticeId: "notice-1",
+    runId: null,
+  }), false);
+  assert.equal(shouldShowReconnectNotice({
+    run: liveRun,
+    timeline: [reconnectItem, errorWithoutRunId],
+    noticeId: "notice-1",
+    runId: null,
+  }), false);
+
   // No run object provided, but later error exists in timeline -> hidden
   assert.equal(shouldShowReconnectNotice({
     run: null,
     timeline: [reconnectItem, errorItem],
     noticeId: "notice-1",
     runId: "run-1",
+  }), false);
+
+  // No run object provided, error on different run -> shown
+  assert.equal(shouldShowReconnectNotice({
+    run: null,
+    timeline: [reconnectItem, otherRunError],
+    noticeId: "notice-1",
+    runId: "run-1",
+  }), true);
+
+  // No run object provided, error without runId does not hide runId'd notice
+  assert.equal(shouldShowReconnectNotice({
+    run: null,
+    timeline: [reconnectItem, errorWithoutRunId],
+    noticeId: "notice-1",
+    runId: "run-1",
+  }), true);
+
+  // No run object provided, notice without runId is hidden by any later error
+  assert.equal(shouldShowReconnectNotice({
+    run: null,
+    timeline: [reconnectItem, errorWithoutRunId],
+    noticeId: "notice-1",
+    runId: null,
   }), false);
 });
 

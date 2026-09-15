@@ -3235,6 +3235,22 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "provider-reconnect-error",
+        title: "Provider reconnect, error superseded",
+        note: "error warning replaces reconnect notice",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Provider reconnect error">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Fix the flaky test.</p></ThreadMessage>
+            </div>
+            <ThreadMessage role="system" icon="warning">
+              <p>Connection error.</p>
+            </ThreadMessage>
+          </section>
+        ),
+      },
+      {
         id: "agent-text",
         title: "Agent text preview",
         note: "filename, copy action, caption, monospace body",

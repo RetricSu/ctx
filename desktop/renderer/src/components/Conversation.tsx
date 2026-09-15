@@ -381,8 +381,8 @@ export function shouldShowReconnectNotice(input: {
   for (let i = startIndex; i < input.timeline.length; i++) {
     const candidate = input.timeline[i]!;
     if (candidate.kind === "run" && candidate.event.kind === "error") {
-      const sameRun = !input.runId || !candidate.event.runId || candidate.event.runId === input.runId;
-      if (sameRun) return false;
+      const matchesError = !input.runId || Boolean(candidate.event.runId && candidate.event.runId === input.runId);
+      if (matchesError) return false;
     }
   }
   return true;
