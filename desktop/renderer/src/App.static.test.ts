@@ -1424,11 +1424,22 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(terminalSource, /drawBoldTextInBrightColors:\s*false/);
   assert.match(terminalSource, /rescaleOverlappingGlyphs:\s*true/);
   assert.match(terminalSource, /minimumContrastRatio:\s*1/);
-  assert.match(terminalSource, /SFMono-Regular, Menlo, "Meslo LG S for Powerline", "Meslo LG M for Powerline"/);
-  assert.match(terminalSource, /"MesloLGS NF"/);
-  assert.match(terminalSource, /"Hack Nerd Font Mono"/);
-  assert.match(terminalSource, /"Symbols Nerd Font Mono"/);
+  assert.match(terminalSource, /TERMINAL_FONT_FAMILY/);
+  assert.match(terminalSource, /hardenTerminalTextarea/);
+  assert.match(terminalSource, /xterm-helper-textarea/);
+  assert.match(terminalSource, /writing-suggestions/);
+  assert.match(terminalSource, /event\.isComposing/);
+  assert.doesNotMatch(terminalSource, /writeChainRef/);
+  assert.doesNotMatch(terminalSource, /SFMono-Regular, Menlo, "Meslo LG S for Powerline"/);
   assert.doesNotMatch(terminalSource, /lineHeight/);
+  assert.match(appStyles, /writing-suggestions:\s*disabled/);
+  assert.match(appStyles, /\.terminal-xterm \.composition-view/);
+  const terminalFontSource = readFileSync(path.join(rendererRoot, "terminal-font.ts"), "utf8");
+  assert.match(terminalFontSource, /Meslo LG S for Powerline/);
+  assert.ok(
+    terminalFontSource.indexOf("Meslo LG S for Powerline") < terminalFontSource.indexOf("SFMono-Regular"),
+    "Powerline fonts must precede SF Mono so PUA glyphs are not tofu",
+  );
   assert.match(appSource, /Backquote/);
   assert.match(appSource, /\(event\.metaKey \|\| event\.ctrlKey\)/);
   assert.doesNotMatch(appSource, /event\.ctrlKey\s*&&\s*!event\.metaKey/);

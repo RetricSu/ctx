@@ -5,6 +5,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { ProjectTerminalSession } from "../../../shared/ipc.js";
+import { TERMINAL_FONT_FAMILY } from "../terminal-font.js";
 
 interface ProjectTerminalProps {
   open: boolean;
@@ -25,7 +26,6 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
   const openRef = useRef(props.open);
   const exitedRef = useRef(false);
   const lastSizeRef = useRef({ cols: 0, rows: 0 });
-  const writeChainRef = useRef(Promise.resolve());
   const restartRef = useRef<() => Promise<void>>(async () => undefined);
   const [session, setSession] = useState<ProjectTerminalSession | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,8 +77,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
       rescaleOverlappingGlyphs: true,
       // Preserve shell-provided ghost colors (ANSI gray and dim).
       minimumContrastRatio: 1,
-      fontFamily:
-        'SFMono-Regular, Menlo, "Meslo LG S for Powerline", "Meslo LG M for Powerline", "MesloLGS NF", "MesloLGS Nerd Font Mono", "Hack Nerd Font Mono", "JetBrainsMono Nerd Font Mono", "Symbols Nerd Font Mono", Consolas, "Liberation Mono", monospace',
+      fontFamily: TERMINAL_FONT_FAMILY,
       fontSize: 13,
       scrollback: 5_000,
       theme: {
@@ -112,6 +111,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     term.open(container);
     termRef.current = term;
     fitAddonRef.current = fitAddon;
+    hardenTerminalTextarea(container);
     const focusTerminal = () => term.focus();
     container.addEventListener("pointerdown", focusTerminal);
 
@@ -123,18 +123,14 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
       const api = window.ctxDesktop;
       const current = sessionRef.current;
       if (!api || !current) return;
-      writeChainRef.current = writeChainRef.current
-        .then(async () => {
-          for (let offset = 0; offset < data.length; offset += MAX_WRITE_CHARS) {
-            const chunk = data.slice(offset, offset + MAX_WRITE_CHARS);
-            if (chunk.length === 0) continue;
-            await api.writeProjectTerminal({ sessionId: current.sessionId, data: chunk });
-          }
-        })
-        .catch((caught: unknown) => {
+      for (let offset = 0; offset < data.length; offset += MAX_WRITE_CHARS) {
+        const chunk = data.slice(offset, offset + MAX_WRITE_CHARS);
+        if (chunk.length === 0) continue;
+        void api.writeProjectTerminal({ sessionId: current.sessionId, data: chunk }).catch((caught: unknown) => {
           const message = caught instanceof Error ? caught.message : String(caught);
           term.write(`\r\n${message}\r\n`);
         });
+      }
     });
     let pasteLocked = false;
     const pasteOnce = () => {
@@ -151,6 +147,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
       });
     };
     term.attachCustomKeyEventHandler((event) => {
+      if (event.isComposing || event.key === "Process" || event.keyCode === 229) return false;
       if (event.type !== "keydown" || event.altKey || event.shiftKey) return true;
       const key = event.key.toLowerCase();
       if (event.metaKey && !event.ctrlKey && key === "c") {
@@ -351,4 +348,15 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
 function shortPath(value: string): string {
   const home = value.match(/^\/Users\/[^/]+/);
   return home ? `~${value.slice(home[0].length)}` : value;
+}
+
+function hardenTerminalTextarea(root: HTMLElement): void {
+  const textarea = root.querySelector("textarea.xterm-helper-textarea");
+  if (!(textarea instanceof HTMLTextAreaElement)) return;
+  textarea.spellcheck = false;
+  textarea.autocomplete = "off";
+  textarea.setAttribute("autocorrect", "off");
+  textarea.setAttribute("autocapitalize", "none");
+  textarea.setAttribute("aria-autocomplete", "none");
+  textarea.style.setProperty("writing-suggestions", "disabled");
 }
