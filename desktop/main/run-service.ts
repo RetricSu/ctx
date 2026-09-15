@@ -4080,6 +4080,7 @@ ${message}`;
       pendingFollowups: [],
       idleHandling: false,
       sendingFollowup: false,
+      toolAbortContinuation: false,
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
