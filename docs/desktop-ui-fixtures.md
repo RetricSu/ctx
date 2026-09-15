@@ -11,13 +11,31 @@ or one state** at a time. Do not screenshot the whole catalog.
 ## Run
 
 ```bash
-pnpm ui:fixtures:bg    # start in the background, print the URL, exit
-pnpm ui:fixtures:sync  # stay in the foreground (logs, Ctrl+C stops it)
+pnpm ui:shot delivery/check-failed   # write a PNG, print PNG_PATH, exit
+pnpm ui:fixtures:list                # print section/id catalog (no browser)
+pnpm ui:fixtures:bg                  # start in the background, print the URL, exit
+pnpm ui:fixtures:sync                # stay in the foreground (logs, Ctrl+C stops it)
 # index:        http://localhost:5173/fixtures.html
 # one component: http://localhost:5173/fixtures.html#delivery
 # one state:     http://localhost:5173/fixtures.html#delivery/check-failed
 # chrome-less:   http://localhost:5173/fixtures.html?shot=delivery/check-failed
 ```
+
+Agents: run `pnpm ui:shot <section/id>` (exact id only), then `read` the printed
+`PNG_PATH`. Show a human with `show_image` on that path — pasting a path in chat
+is not a screenshot. Unknown state: `pnpm ui:fixtures:list` then shot. Do not
+launch Electron, `pnpm dev:desktop`, or write a capture script. Do not load
+`?shot=` without an exact `section/id`, and do not screenshot the full catalog.
+
+`ui:shot` starts or reuses the fixtures server, waits for
+`[data-fixture="section/id"]`, writes a PNG under `.ctx-ui-shots/` (gitignored),
+prints `PNG_PATH`, and exits. Failures are bounded and non-zero (missing
+`node_modules`, unknown id, port in use by a non-fixtures process, Chrome/CDP
+blocked, timeout). It does not retry-spin.
+
+Humans can browse the catalog after `pnpm ui:fixtures:bg`. `ui:fixtures:bg` is
+idempotent: if the server is already healthy it prints the existing URL and pid
+and exits.
 
 The page renders **real components with the real `app.css`** against
 hand-built fixture data. Vite HMR applies: edit a component or stylesheet and
@@ -42,7 +60,7 @@ field or press `/`.
   file (`WorkflowRail.tsx`), or state (`failed`).
 
 Design-language specimens live at `#design-language/tokens` and `#design-language/parts`.
-Agents should open the hash for the component they touched, not the index.
+Agents should shot the state they touched, not the index.
 Each fixture node has `data-fixture="section/id"` (for example
 `data-fixture="delivery/check-failed"`). The catalog is also on
 `window.__FIXTURES__`.
@@ -63,14 +81,10 @@ Rules:
 
 ## Capture screenshots for review
 
-When a change needs visual sign-off in a chat or PR, screenshot **only the
-component you changed**:
+```bash
+pnpm ui:shot delivery/check-failed
+# PNG_PATH=/abs/path/to/.ctx-ui-shots/delivery__check-failed.png
+```
 
-1. Start `pnpm ui:fixtures:bg` or `pnpm ui:fixtures:sync`.
-2. Load the isolated URL (`#section`, `#section/id`, or `?shot=section/id`)
-   in a hidden `BrowserWindow` (`webPreferences: { offscreen: true }`).
-3. Use `webContents.capturePage(rect)` per `.fixture` element, or capture
-   the window in `?shot=` mode.
-
-No extra dependencies are required; Electron is already in `node_modules`.
-Do not commit screenshots.
+Do not commit screenshots. Do not use Electron `BrowserWindow` /
+`webContents.capturePage` for this.

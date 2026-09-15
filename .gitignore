@@ -6,3 +6,4 @@ release/
 .ctx/cache/
 *.log
 desktop/renderer/.fixture-shots/
+.ctx-ui-shots/
