@@ -7060,16 +7060,27 @@ button.composer-diff {
 .run-inspector { display: grid; gap: 9px; border-top: 1px solid var(--border-subtle); padding-top: 10px; }
 .run-inspector-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .run-inspector small { overflow: hidden; color: var(--text-muted); font-family: var(--font-mono); text-overflow: ellipsis; }
-.run-context-meter { display: grid; gap: 5px; }
-.run-context-copy { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.run-context-copy small { color: var(--text-muted); font-size: 9px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
-.run-context-copy strong { color: var(--text-primary); font-size: 12px; font-weight: 620; font-variant-numeric: tabular-nums; }
-.run-context-track { overflow: hidden; height: 5px; border-radius: 99px; background: var(--surface-selected); }
-.run-context-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
-.run-context-fill.is-unknown { width: 0; }
-.run-context-fill.is-high { background: var(--warning); }
-.run-context-fill.is-critical { background: var(--danger); }
-.run-context-meter.is-live .run-context-copy small { color: var(--accent-text); }
+.run-inspector-meta > small { min-width: 0; flex: 1 1 auto; white-space: nowrap; }
+.run-context-meter {
+  position: relative;
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  margin-left: auto;
+  place-items: center;
+  color: var(--text-muted);
+}
+.run-context-ring { width: 28px; height: 28px; overflow: visible; }
+.run-context-ring-track,
+.run-context-ring-fill { fill: none; stroke-width: 2.5; }
+.run-context-ring-track { stroke: var(--surface-selected); }
+.run-context-ring-fill { stroke: var(--accent); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 12px 12px; }
+.run-context-ring-fill.is-high { stroke: var(--warning); }
+.run-context-ring-fill.is-critical { stroke: var(--danger); }
+.run-context-ring-label { position: absolute; color: var(--text-secondary); font-size: 8px; font-weight: 680; line-height: 1; font-variant-numeric: tabular-nums; }
+.run-context-meter.is-unknown .run-context-ring-label { color: var(--text-muted); }
+.run-context-meter.is-live .run-context-ring-label { color: var(--accent-text); }
 .run-inspector-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 1px 0 2px; }
 .run-inspector-facts > div { display: grid; min-width: 0; gap: 2px; }
 .run-inspector-facts dt { color: var(--text-muted); font-size: 9px; }

@@ -471,7 +471,9 @@ test("run history keeps run selection compact and shows occupancy, model, and du
   assert.doesNotMatch(workflowRailSource, /Attempt \{run\.attempt\}|Attempts \(/);
   assert.match(workflowRailSource, /runModelLabel\(run\)/);
   assert.match(workflowRailSource, /Open conversation data/);
-  assert.match(workflowRailSource, /Context now/);
+  assert.doesNotMatch(workflowRailSource, /Context now/);
+  assert.match(workflowRailSource, /run-context-ring/);
+  assert.match(workflowRailSource, /strokeDashoffset/);
   assert.match(workflowRailSource, /api\.inspectAgentRunConversation/);
   assert.match(workflowRailSource, /revealAgentRunConversation/);
   assert.match(appStyles, /\.agent-run-tabs button \{[^}]*border: 0;/);
