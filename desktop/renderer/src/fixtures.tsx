@@ -15,6 +15,7 @@ import type {
   AgentSnapshot,
   AppSettings,
   CheckResult,
+  ContextGraphNode,
   DeliveryImpactCard,
   DeliveryReview,
   DesktopApi,
@@ -28,6 +29,7 @@ import type {
   UsageSnapshot,
   UsageWindow,
   ProjectFilePreview,
+  ProjectContextSnapshot,
   ProjectWorktreeSnapshot,
   SavedProject,
   TaskRecord,
@@ -43,6 +45,7 @@ import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
 import { deliveryCheckFeedback } from "./delivery-check.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
+import { ContextWorkspace } from "./components/ContextWorkspace.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
 import type { ComposerAvailability, ComposerModelState } from "./composer-availability.js";
 import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, TaskStartNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
@@ -681,6 +684,7 @@ const combinedReview = makeReview(pendingCheck, {
 
 const noop = () => undefined;
 const noopAsync = async () => true;
+const noopAsyncVoid = async () => undefined;
 
 function makeInsight(runId: string, usedTokens: number, windowTokens: number | null, modelFile: string): AgentRunConversationInsight {
   return {
@@ -1564,6 +1568,30 @@ function AgentDockFixture(props: {
   );
 }
 
+function ProjectContextFixture(): ReactElement {
+  const [open, setOpen] = useState(true);
+  return (
+    <div className="context-fixture-stage">
+      <div className="context-fixture-titlebar">Project context card opened from the project menu</div>
+      <ContextWorkspace
+        showTrigger={false}
+        open={open}
+        onOpenChange={(next) => setOpen(next)}
+        snapshot={contextFixtureSnapshot}
+        loading={false}
+        busy={false}
+        readOnly={false}
+        projectName="ctx"
+        needsAttention={false}
+        onReload={noop}
+        onSave={noopAsyncVoid}
+        onDelete={noopAsyncVoid}
+        onVerify={noopAsyncVoid}
+      />
+    </div>
+  );
+}
+
 const reminderTasks: TaskRecord[] = [
   {
     ...makeTask("needs_input"),
@@ -1609,6 +1637,53 @@ const reminderProjects: SavedProject[] = [
     acceptCheckTimeoutMs: 30_000,
   },
 ];
+
+const contextFixtureNodes: ContextGraphNode[] = [
+  {
+    id: "product.claims-not-notes",
+    type: "decision",
+    lifecycle: "active",
+    policy: "blocking",
+    claim: "Ctx stores atomic claims rather than free-form project notes.",
+    why: "Claims can be validated, linked, invalidated, reviewed, and retrieved with lower noise than broad summaries.",
+    owner: "product",
+    anchors: [{ path: "docs/adr/0002-claims-not-notes.md", watch: "file", lineStart: null, lineEnd: null, note: null }],
+    edges: [],
+    tags: ["product"],
+    health: "clean",
+    causes: [],
+    filePath: "docs/adr/0002-claims-not-notes.md",
+    fileHash: "fixture-claims-hash",
+  },
+  {
+    id: "product.deterministic-core",
+    type: "decision",
+    lifecycle: "active",
+    policy: "blocking",
+    claim: "The ctx core must not call an LLM.",
+    why: "Context validity must be reproducible in CI and trusted by both humans and agents.",
+    owner: "product",
+    anchors: [{ path: "src/core.ts", watch: "file", lineStart: null, lineEnd: null, note: null }],
+    edges: [{ type: "constrains", target: "product.claims-not-notes", note: null }],
+    tags: ["architecture"],
+    health: "clean",
+    causes: [],
+    filePath: "src/core.ts",
+    fileHash: "fixture-core-hash",
+  },
+];
+
+const contextFixtureSnapshot: ProjectContextSnapshot = {
+  repoId: "repo-fixture",
+  repoRoot: "/repos/ctx",
+  status: "clean",
+  summary: "2 active claims · verified against current evidence.",
+  nodes: contextFixtureNodes,
+  edges: [{ source: "product.deterministic-core", type: "constrains", target: "product.claims-not-notes", note: null }],
+  diagnostics: [],
+  counts: { total: 2, active: 2, impacted: 0, blockingImpacted: 0 },
+  loadedAt: now,
+};
 
 function RemindersFixture(props: {
   empty?: boolean;
@@ -2017,7 +2092,7 @@ function DesignLanguageParts(): ReactElement {
       <h3>Menu</h3>
       <div className="menu-panel" style={{ position: "relative" }}>
         <button type="button" className="menu-item">Open in Finder</button>
-        <button type="button" className="menu-item">New task in project</button>
+        <button type="button" className="menu-item">New task from default branch</button>
         <div className="menu-separator" />
         <button type="button" className="menu-item is-destructive">Remove from sidebar</button>
       </div>
@@ -2046,7 +2121,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
-  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "terminal" | "worktree" | "tray";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "terminal" | "worktree" | "tray" | "context";
   render(): ReactElement;
 }
 
@@ -2154,6 +2229,22 @@ const catalog: FixtureSection[] = [
             ]}
           />
         ),
+      },
+    ],
+  },
+  {
+    id: "project-context",
+    title: "Project context",
+    component: "ContextWorkspace",
+    files: ["ContextWorkspace.tsx", "app.css"],
+    fixtures: [
+      {
+        id: "menu-open",
+        title: "Opened from project menu",
+        note: "context card keeps its existing presentation",
+        width: 520,
+        frame: "context",
+        render: () => <ProjectContextFixture />,
       },
     ],
   },

@@ -2,7 +2,6 @@ import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo
 import type { CSSProperties, ReactElement, Ref } from "react";
 import {
   ArrowRight,
-  Bookmark,
   Check,
   Copy,
   Ellipsis,
@@ -21,6 +20,7 @@ import {
   Sparkles,
   Trash2,
   TriangleAlert,
+  Waypoints,
   Volume2,
   VolumeX,
   X,
@@ -3060,26 +3060,6 @@ export function App(): ReactElement {
             ) : null}
             {activeProject ? (
               <>
-                <ContextWorkspace
-                  open={contextPanelOpen}
-                  onOpenChange={(open) => {
-                    setContextPanelOpen(open);
-                    if (open) {
-                      setAgentPanelOpen(false);
-                      setWorktreePanelOpen(false);
-                    }
-                  }}
-                  snapshot={projectContext}
-                  loading={contextLoading}
-                  busy={busyAction !== null}
-                  readOnly={contextReadOnly}
-                  projectName={activeProject.name}
-                  needsAttention={activeProject.ctxStatus === "needs_attention"}
-                  onReload={() => { void loadProjectContext(activeProject.repoId); }}
-                  onSave={saveProjectClaim}
-                  onDelete={deleteProjectClaim}
-                  onVerify={verifyProjectClaim}
-                />
                 <button
                   className={`workspace-tool${terminalOpen ? " is-active" : ""}`}
                   type="button"
@@ -3104,6 +3084,30 @@ export function App(): ReactElement {
             ) : null}
           </div>
         </header>
+
+        {activeProject ? (
+          <ContextWorkspace
+            showTrigger={false}
+            open={contextPanelOpen}
+            onOpenChange={(open) => {
+              setContextPanelOpen(open);
+              if (open) {
+                setAgentPanelOpen(false);
+                setWorktreePanelOpen(false);
+              }
+            }}
+            snapshot={projectContext}
+            loading={contextLoading}
+            busy={busyAction !== null}
+            readOnly={contextReadOnly}
+            projectName={activeProject.name}
+            needsAttention={activeProject.ctxStatus === "needs_attention"}
+            onReload={() => { void loadProjectContext(activeProject.repoId); }}
+            onSave={saveProjectClaim}
+            onDelete={deleteProjectClaim}
+            onVerify={verifyProjectClaim}
+          />
+        ) : null}
 
         <div className="workspace-body">
         <div className="workspace-main">
@@ -3593,7 +3597,7 @@ function ProjectHome(props: {
       <div className="home-suggestions">
         {props.project.ctxStatus !== "uninitialized" ? (
           <button type="button" onClick={props.onOpenContext}>
-            <Bookmark size={17} />
+            <Waypoints size={17} />
             <span>{projectHomeClaimLabel(props.project, props.context)}</span>
           </button>
         ) : null}

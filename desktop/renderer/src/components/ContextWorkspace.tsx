@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
-  Bookmark,
   CheckCircle2,
   ChevronLeft,
   CircleAlert,
@@ -27,6 +26,7 @@ import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 interface ContextWorkspaceProps {
   open: boolean;
   onOpenChange(open: boolean): void;
+  showTrigger?: boolean;
   snapshot: ProjectContextSnapshot | null;
   loading: boolean;
   busy: boolean;
@@ -44,6 +44,7 @@ type ContextView = "list" | "graph";
 
 export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
   const panelRef = useRef<HTMLDetailsElement>(null);
+  const showTrigger = props.showTrigger ?? true;
   useDismissibleDetails(panelRef);
   const [pane, setPane] = useState<ContextPane>("list");
   const [query, setQuery] = useState("");
@@ -152,24 +153,26 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
 
   return (
     <details
-      className="context-control"
+      className={`context-control${showTrigger ? "" : " is-panel-only"}`}
       ref={panelRef}
       open={props.open}
       onToggle={(event) => props.onOpenChange(event.currentTarget.open)}
     >
-      <summary
-        aria-label={`${props.projectName} Context${props.needsAttention || status.tone === "attention" ? ", needs attention" : ""}`}
-        title={`${props.projectName} Context`}
-      >
-        <Bookmark size={16} />
-        {props.needsAttention || status.tone === "attention" ? <i aria-hidden="true" /> : null}
-      </summary>
+      {showTrigger ? (
+        <summary
+          aria-label={`${props.projectName} Context${props.needsAttention || status.tone === "attention" ? ", needs attention" : ""}`}
+          title={`${props.projectName} Context`}
+        >
+          <Waypoints size={16} />
+          {props.needsAttention || status.tone === "attention" ? <i aria-hidden="true" /> : null}
+        </summary>
+      ) : <summary className="context-control-hidden-trigger" aria-hidden="true" tabIndex={-1} />}
 
       <section className="context-control-panel" aria-label="Project context">
         <header className="context-control-heading">
           {pane === "list" ? (
             <>
-              <span className="context-control-avatar"><Bookmark size={17} /></span>
+              <span className="context-control-avatar"><Waypoints size={17} /></span>
               <span>
                 <small>Project context</small>
                 <strong>{props.projectName}</strong>
@@ -230,7 +233,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
             />
           </div>
         ) : (
-          <div className="context-inspector-empty"><Bookmark size={22} /><p>Select a claim to inspect its evidence.</p></div>
+          <div className="context-inspector-empty"><Waypoints size={22} /><p>Select a claim to inspect its evidence.</p></div>
         )}
       </section>
     </details>

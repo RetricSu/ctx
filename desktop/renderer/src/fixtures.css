@@ -406,6 +406,32 @@ body {
   border-right: 0;
 }
 
+.fixture-frame-context {
+  position: relative;
+  width: 520px;
+  min-height: 560px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  background: var(--surface-main);
+}
+
+.context-fixture-titlebar {
+  display: flex;
+  height: var(--titlebar-height, 42px);
+  align-items: center;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 16px;
+  color: var(--text-muted);
+  font-size: var(--text-md);
+}
+
+.fixture-frame-context .context-control.is-panel-only {
+  position: absolute;
+  top: var(--titlebar-height, 42px);
+  right: 16px;
+}
+
 .design-language {
   display: grid;
   width: 760px;
