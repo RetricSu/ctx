@@ -11,15 +11,17 @@ test("development CSP permits Vite React preamble, style injection, and HMR", ()
   assert.doesNotMatch(policy, /unsafe-eval/);
 });
 
-test("production CSP keeps inline styles and development servers blocked", () => {
+test("production CSP permits terminal style elements but blocks inline scripts and style attributes", () => {
   const policy = rendererContentSecurityPolicy(false);
 
-  assert.match(policy, /style-src 'self'/);
-  assert.match(policy, /script-src 'self'/);
+  const directives = policy.split("; ");
+  assert.ok(directives.includes("style-src 'self'"));
+  assert.ok(directives.includes("style-src-elem 'self' 'unsafe-inline'"));
+  assert.ok(directives.includes("script-src 'self'"));
   assert.match(policy, /font-src 'self' data:/);
   assert.match(policy, /media-src 'self' blob:/);
   assert.match(policy, /img-src 'self' data: blob:/);
-  assert.doesNotMatch(policy, /unsafe-inline/);
+  assert.doesNotMatch(policy, /unsafe-eval/);
   assert.doesNotMatch(policy, /localhost/);
   assert.doesNotMatch(policy, /127\.0\.0\.1/);
 });

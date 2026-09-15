@@ -13,6 +13,11 @@ export function rendererContentSecurityPolicy(development: boolean): string {
     "default-src 'self'",
     scriptSource,
     styleSource,
+    // xterm's DOM renderer injects styles for cell geometry, fonts, ANSI colors
+    // and the cursor. Blocking these makes shell suggestions look like input.
+    // Permit style elements in production too; keep script and style-attribute
+    // restrictions separate from this renderer requirement.
+    "style-src-elem 'self' 'unsafe-inline'",
     // Pasted images use short-lived blob URLs in the renderer. Without blob:
     // Chromium shows the attachment shell but refuses to decode the preview.
     "img-src 'self' data: blob:",
