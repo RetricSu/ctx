@@ -103,6 +103,7 @@ import {
   ReconnectNotice,
   TaskStartNotice,
   isReconnectStatus,
+  shouldShowReconnectNotice,
   isVisibleRuntimeSwitchStatus,
   isCompletedRuntimeSwitchStatus,
   RuntimeSwitchNotice,
@@ -4002,7 +4003,8 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     flushMembers(before);
   };
 
-  for (const item of props.timeline) {
+  for (let itemIndex = 0; itemIndex < props.timeline.length; itemIndex++) {
+    const item = props.timeline[itemIndex]!;
     insertDueMembers(item.createdAt);
     if (item.kind === "local") {
       flushText();
@@ -4031,6 +4033,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         const reconnectRun = event.runId
           ? props.agentRuns.find((run) => run.id === event.runId) ?? null
           : null;
+        if (!shouldShowReconnectNotice({
+          run: reconnectRun,
+          timeline: props.timeline,
+          itemIndex,
+          runId: event.runId ?? null,
+        })) {
+          continue;
+        }
         rendered.push(
           <ReconnectNotice
             key={item.id}

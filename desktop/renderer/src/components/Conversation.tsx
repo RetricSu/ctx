@@ -23,9 +23,20 @@ import {
   Users,
   Wrench,
 } from "lucide-react";
-import type { CandidateRecord, ChangedFileSummary, DeliveryImpactCard, HandoffArtifact, HandoffProgressPhase, RuntimeTarget, TaskPermissionRequest, TaskQuestionRequest } from "../../../shared/ipc.js";
+import {
+  isAgentRunInProgress,
+  type AgentRun,
+  type CandidateRecord,
+  type ChangedFileSummary,
+  type DeliveryImpactCard,
+  type HandoffArtifact,
+  type HandoffProgressPhase,
+  type RuntimeTarget,
+  type TaskPermissionRequest,
+  type TaskQuestionRequest,
+} from "../../../shared/ipc.js";
 import { isTransportFailure as isTransportFailureShared } from "../../../shared/transport.js";
-import type { MessageTiming } from "../task-timeline.js";
+import type { MessageTiming, TaskTimelineItem } from "../task-timeline.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 
 export type { MessageTiming };
@@ -349,6 +360,32 @@ export function isCompletedRuntimeSwitchStatus(message: string): boolean {
 /** True when a status message is a provider/server reconnect notice, not a task-status chip. */
 export function isReconnectStatus(message: string): boolean {
   return /Provider connection lost|Provider connection restored|Reconnecting in \d+s \(attempt \d+\/\d+\)|Reconnecting the provider channel/i.test(message);
+}
+
+/**
+ * Determines whether the latest reconnect notice should still be rendered.
+ * A reconnect chip is superseded (and hidden) if the run is no longer in
+ * progress (e.g. failed, stopped, completed, idle) or if a later error event
+ * occurred on the same run.
+ */
+export function shouldShowReconnectNotice(input: {
+  run?: AgentRun | null;
+  timeline: readonly TaskTimelineItem[];
+  noticeId?: string | null;
+  itemIndex?: number;
+  runId?: string | null;
+}): boolean {
+  if (input.run && !isAgentRunInProgress(input.run.status)) return false;
+  const itemIndex = input.itemIndex ?? (input.noticeId ? input.timeline.findIndex((item) => item.id === input.noticeId) : -1);
+  const startIndex = itemIndex >= 0 ? itemIndex + 1 : 0;
+  for (let i = startIndex; i < input.timeline.length; i++) {
+    const candidate = input.timeline[i]!;
+    if (candidate.kind === "run" && candidate.event.kind === "error") {
+      const sameRun = !input.runId || !candidate.event.runId || candidate.event.runId === input.runId;
+      if (sameRun) return false;
+    }
+  }
+  return true;
 }
 
 export interface ReconnectStatusView {
