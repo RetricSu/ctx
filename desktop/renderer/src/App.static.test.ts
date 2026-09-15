@@ -1103,6 +1103,9 @@ test("a restored provider connection drops the notice instead of lingering", () 
 test("provider reconnect notices render only the latest reconnect state", () => {
   assert.match(appSource, /lastReconnectNoticeId/);
   assert.match(appSource, /item\.id !== lastReconnectNoticeId/);
+  assert.match(appSource, /shouldShowReconnectNotice/);
+  assert.match(conversationSource, /export function shouldShowReconnectNotice/);
+  assert.match(conversationSource, /isAgentRunInProgress/);
 });
 
 test("in-progress messages animate the text without a separate dot indicator", () => {
