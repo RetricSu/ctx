@@ -1213,6 +1213,7 @@ test("squad assignment results render markdown deliveries and the leader bot tak
   assert.match(appSource, /selectedTask\.squadSnapshot && currentAgent\?\.color/);
   assert.match(appStyles, /\.squad-assignment-result-heading/);
   assert.match(appStyles, /\.thread\.has-leader-accent \.thread-message\.role-assistant \.message-avatar\.avatar-ctx/);
+  assert.doesNotMatch(appStyles, /\.thread\.has-leader-accent \.thread-message\.role-assistant \.message-avatar\.avatar-ctx \{[^}]*border-color:/);
   assert.doesNotMatch(appSource, /<p className="squad-assignment-result">/);
   // A known member Agent renders its own mark instead of the generic bot; fixtures carry a previewUrl.
   assert.match(conversationSource, /member\?: AgentMarkSource \| null/);

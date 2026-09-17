@@ -4985,9 +4985,12 @@ button.composer-diff {
 }
 
 .thread.has-leader-accent .thread-message.role-assistant .message-avatar.avatar-ctx {
-  border-color: color-mix(in srgb, var(--thread-leader-accent) 48%, var(--border-subtle));
   background: color-mix(in srgb, var(--thread-leader-accent) 18%, var(--surface-main));
   color: var(--thread-leader-accent);
+}
+
+.thread.has-leader-accent .thread-message.role-assistant .message-avatar.avatar-ctx:has(.agent-avatar-img, .agent-avatar-tile) {
+  background: var(--surface-main);
 }
 
 .message-avatar.avatar-success {
