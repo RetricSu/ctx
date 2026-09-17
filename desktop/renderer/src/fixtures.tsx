@@ -56,7 +56,7 @@ import { ProjectTerminal } from "./components/ProjectTerminal.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { WorktreeManager } from "./components/WorktreeManager.js";
 import { TaskSearchDialog } from "./components/TaskSearchDialog.js";
-import { AgentControlPanel } from "./components/WorkflowRail.js";
+import { AgentControlPanel, type AgentControlTab } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
@@ -698,6 +698,7 @@ function makeInsight(runId: string, usedTokens: number, windowTokens: number | n
 
 function DeliveryPanel(props: {
   status: TaskStatus;
+  initialTab?: AgentControlTab | undefined;
   runs?: AgentRun[];
   focusedRunId?: string | null;
   review?: DeliveryReview | null;
@@ -714,6 +715,7 @@ function DeliveryPanel(props: {
 }): ReactElement {
   return (
     <AgentControlPanel
+      {...(props.initialTab ? { initialTab: props.initialTab } : {})}
       task={makeTask(props.status)}
       agent={generalist}
       agents={[generalist, reviewer]}
@@ -2904,6 +2906,8 @@ const catalog: FixtureSection[] = [
       { id: "check-passed", title: "Check passed", render: () => <DeliveryPanel status="delivery_review" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
       { id: "check-failed", title: "Check failed", render: () => <DeliveryPanel status="delivery_review" review={failedReview} /> },
       { id: "runs-on-accept", title: "Runs on accept", note: "check not run yet", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "runs-tab", title: "Runs tab", note: "runs tab during review", render: () => <DeliveryPanel status="delivery_review" initialTab="runs" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "actions-tab", title: "Actions tab", note: "side chat, handoff, and leave task", render: () => <DeliveryPanel status="delivery_review" initialTab="actions" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "skip-check", title: "Skip check & accept", note: "rare escape hatch", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "skip-progress", title: "Skip accepting", note: "no stop", render: () => <DeliveryPanel status="delivery_review" accepting skipping review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "accepted-skipped", title: "Accepted · skipped", note: "record not a 0s pass", render: () => <DeliveryPanel status="accepted" review={makeReview(skippedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },

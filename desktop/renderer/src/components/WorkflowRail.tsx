@@ -46,7 +46,10 @@ import { sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js"
 import { ImpactCard, isTransportFailure, type HandoffProgressState } from "./Conversation.js";
 import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
 
+export type AgentControlTab = "delivery" | "runs" | "actions";
+
 interface AgentControlPanelProps {
+  initialTab?: AgentControlTab | undefined;
   task: TaskRecord;
   agent: AgentDefinition | null;
   squadName?: string | null;
@@ -115,6 +118,38 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
   const showLeaveTask = canAbandonTask(props.task.status);
   const showDeleteTask = canDeleteTask(props.task) && Boolean(props.onDelete);
+  const hasDelivery = !memberLive && (props.deliveryReview || props.deliveryAccepting || ["accepted", "abandoned", "delivery_review"].includes(props.task.status));
+  const hasLiveRuns = props.runs.some((run) => hasLiveRun(props.liveSessions, run.id) && isAgentRunInProgress(run.status));
+  const defaultTab: AgentControlTab = (hasDelivery && ["delivery_review", "accepted", "abandoned"].includes(props.task.status))
+    ? "delivery"
+    : (props.runs.length > 0 ? "runs" : "actions");
+  const [activeTab, setActiveTab] = useState<AgentControlTab | null>(props.initialTab ?? null);
+
+  useEffect(() => {
+    setActiveTab(props.initialTab ?? null);
+  }, [props.task.id, props.task.status, props.initialTab]);
+
+  const currentTab: AgentControlTab = (activeTab && (activeTab !== "delivery" || hasDelivery))
+    ? activeTab
+    : defaultTab;
+
+  const tabs: Array<{ id: AgentControlTab; label: string; dot?: "attention" | "working" | "success" }> = [
+    ...(hasDelivery ? [{
+      id: "delivery" as const,
+      label: "Delivery",
+      ...(props.task.status === "delivery_review" ? { dot: "attention" as const } : props.task.status === "accepted" ? { dot: "success" as const } : {}),
+    }] : []),
+    {
+      id: "runs" as const,
+      label: "Runs",
+      ...(hasLiveRuns ? { dot: "working" as const } : {}),
+    },
+    {
+      id: "actions" as const,
+      label: "Actions",
+      ...(sideChatActive ? { dot: "working" as const } : {}),
+    },
+  ];
 
   useEffect(() => {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(defaultSideAgent?.id ?? "");
@@ -248,129 +283,169 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       </summary>
       <section className="agent-control-panel" aria-label="Agent controls">
         {props.handoffProgress ? <HandoffPanelStatus progress={props.handoffProgress} /> : null}
-        {mainInactive ? (
-          <section className="agent-control-section">
-            {availableAgents.length > 0 && actionAgent ? (
-              <>
-                <div className="agent-control-actions">
-                  <div className="agent-action-option">
-                    <button
-                      className={`agent-action${actionForm === "side" ? " is-selected" : ""}`}
-                      type="button"
-                      aria-expanded={actionForm === "side"}
-                      aria-controls="agent-action-side-form"
-                      disabled={props.busy || sideChatActive}
-                      onClick={() => setActionForm(actionForm === "side" ? null : "side")}
-                    >
-                      <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
-                      <span className="agent-action-copy">
-                        <strong>Side chat</strong>
-                        <small>Read-only advice; only what you send reaches {ownerName}.</small>
-                      </span>
-                      <ChevronRight className="agent-action-chevron" size={15} />
-                    </button>
-                    {actionForm === "side" ? actionConfiguration : null}
-                  </div>
-                  <div className="agent-action-option">
-                    <button
-                      className={`agent-action${actionForm === "handoff" ? " is-selected" : ""}`}
-                      type="button"
-                      aria-expanded={actionForm === "handoff"}
-                      aria-controls="agent-action-handoff-form"
-                      disabled={props.busy}
-                      onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
-                    >
-                      <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
-                      <span className="agent-action-copy">
-                        <strong>Hand off</strong>
-                        <small>Start a new task; this one stays open.</small>
-                      </span>
-                      <ChevronRight className="agent-action-chevron" size={15} />
-                    </button>
-                    {actionForm === "handoff" ? actionConfiguration : null}
-                  </div>
-                </div>
-                {props.task.handedOffToTaskId ? (
-                  <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffToTaskId!)}>
-                    Handed off → open new chat
-                  </button>
-                ) : null}
-                {props.task.handedOffFromTaskId ? (
-                  <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffFromTaskId!)}>
-                    Opened from a handoff
-                  </button>
-                ) : null}
-              </>
-            ) : <p className="agent-control-empty">No other active Agent is available.</p>}
-          </section>
+        {tabs.length > 1 ? (
+          <div className="agent-control-tabs-bar">
+            <div className="agent-control-tabs" role="tablist" aria-label="Agent control sections">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={currentTab === tab.id}
+                  className={`agent-control-tab${currentTab === tab.id ? " is-active" : ""}`}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  {tab.dot ? <span className={`status-dot is-${tab.dot}`} /> : null}
+                  <span>{tab.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         ) : null}
 
-        {!memberLive && (props.deliveryReview || props.deliveryAccepting || ["accepted", "abandoned", "delivery_review"].includes(props.task.status)) ? (
-          <DeliveryControl
-            task={props.task}
-            review={props.deliveryReview}
-            liveDeliveryCheck={props.liveDeliveryCheck}
-            checkTimeoutMs={props.deliveryCheckTimeoutMs}
-            busy={props.busy}
-            acceptingDelivery={props.deliveryAccepting}
-            canResolve={props.canResolveDelivery}
-            onVerifyImpact={props.onVerifyImpact}
-            onRequestClaimUpdate={props.onRequestClaimUpdate}
-            onFinish={props.onFinish}
-            onSkipCheck={props.onSkipCheck}
-            skipping={props.deliverySkippingCheck}
-            onSendDeliveryFeedback={props.onSendDeliveryFeedback}
-            onStop={props.onStopDeliveryCheck}
-          />
-        ) : null}
+        <div className="agent-control-tab-content" role="tabpanel" aria-label={`${currentTab} content`}>
+          {currentTab === "delivery" && hasDelivery ? (
+            <DeliveryControl
+              task={props.task}
+              review={props.deliveryReview}
+              liveDeliveryCheck={props.liveDeliveryCheck}
+              checkTimeoutMs={props.deliveryCheckTimeoutMs}
+              busy={props.busy}
+              acceptingDelivery={props.deliveryAccepting}
+              canResolve={props.canResolveDelivery}
+              onVerifyImpact={props.onVerifyImpact}
+              onRequestClaimUpdate={props.onRequestClaimUpdate}
+              onFinish={props.onFinish}
+              onSkipCheck={props.onSkipCheck}
+              skipping={props.deliverySkippingCheck}
+              onSendDeliveryFeedback={props.onSendDeliveryFeedback}
+              onStop={props.onStopDeliveryCheck}
+            />
+          ) : null}
 
-        <RunHistory
-          open={props.open}
-          runs={props.runs.filter((run) => run.lane !== "side")}
-          liveSessions={props.liveSessions}
-          reviewEndAt={props.deliveryReview?.createdAt ?? null}
-          busy={props.busy}
-          focusedRunId={props.focusedRunId}
-          terminalTask={["accepted", "abandoned"].includes(props.task.status)}
-          canAcceptDelivery={props.task.status === "delivery_review"}
-          {...(props.runInsights ? { runInsights: props.runInsights } : {})}
-          onRetry={props.onRetry}
-          onStop={props.onStop}
-          onOpenRun={props.onOpenRun}
-        />
-        {sideRuns.length > 0 ? (
-          <SideChatRunList
-            runs={sideRuns}
-            liveSessions={props.liveSessions}
-            agentColorById={agentColorById}
-            busy={props.busy}
-            onOpenSideChat={props.onOpenSideChat}
-            onStop={props.onStop}
-            {...(props.sideChatSnippets ? { snippets: props.sideChatSnippets } : {})}
-            {...(props.onSendSideChatToMain ? { onSendToMain: props.onSendSideChatToMain } : {})}
-          />
-        ) : null}
-        {showDeleteTask ? (
-          <section className="agent-control-section delete-task-control">
-            <header>
-              <span className="agent-control-section-title">
-                <strong>Delete this task</strong>
-                <small>Delete this unstarted todo. The worktree will be removed.</small>
-              </span>
-            </header>
-            <DeleteTaskControl busy={props.busy} confirming={props.deleteConfirming} onDelete={props.onDelete!} />
-          </section>
-        ) : showLeaveTask ? (
-          <section className="agent-control-section abandon-control">
-            <header>
-              <span className="agent-control-section-title">
-                <strong>Leave this task</strong>
-                <small>Stop without delivering. The worktree stays as-is.</small>
-              </span>
-            </header>
-            <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
-          </section>
-        ) : null}
+          {currentTab === "runs" ? (
+            <>
+              <RunHistory
+                open={props.open}
+                runs={props.runs.filter((run) => run.lane !== "side")}
+                liveSessions={props.liveSessions}
+                reviewEndAt={props.deliveryReview?.createdAt ?? null}
+                busy={props.busy}
+                focusedRunId={props.focusedRunId}
+                terminalTask={["accepted", "abandoned"].includes(props.task.status)}
+                canAcceptDelivery={props.task.status === "delivery_review"}
+                {...(props.runInsights ? { runInsights: props.runInsights } : {})}
+                onRetry={props.onRetry}
+                onStop={props.onStop}
+                onOpenRun={props.onOpenRun}
+              />
+              {sideRuns.length > 0 ? (
+                <SideChatRunList
+                  runs={sideRuns}
+                  liveSessions={props.liveSessions}
+                  agentColorById={agentColorById}
+                  busy={props.busy}
+                  onOpenSideChat={props.onOpenSideChat}
+                  onStop={props.onStop}
+                  {...(props.sideChatSnippets ? { snippets: props.sideChatSnippets } : {})}
+                  {...(props.onSendSideChatToMain ? { onSendToMain: props.onSendSideChatToMain } : {})}
+                />
+              ) : null}
+              {props.runs.length === 0 ? (
+                <section className="agent-control-section">
+                  <p className="agent-control-empty">No runs recorded for this task.</p>
+                </section>
+              ) : null}
+            </>
+          ) : null}
+
+          {currentTab === "actions" ? (
+            <>
+              {mainInactive ? (
+                <section className="agent-control-section">
+                  {availableAgents.length > 0 && actionAgent ? (
+                    <>
+                      <div className="agent-control-actions">
+                        <div className="agent-action-option">
+                          <button
+                            className={`agent-action${actionForm === "side" ? " is-selected" : ""}`}
+                            type="button"
+                            aria-expanded={actionForm === "side"}
+                            aria-controls="agent-action-side-form"
+                            disabled={props.busy || sideChatActive}
+                            onClick={() => setActionForm(actionForm === "side" ? null : "side")}
+                          >
+                            <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
+                            <span className="agent-action-copy">
+                              <strong>Side chat</strong>
+                              <small>Read-only advice; only what you send reaches {ownerName}.</small>
+                            </span>
+                            <ChevronRight className="agent-action-chevron" size={15} />
+                          </button>
+                          {actionForm === "side" ? actionConfiguration : null}
+                        </div>
+                        <div className="agent-action-option">
+                          <button
+                            className={`agent-action${actionForm === "handoff" ? " is-selected" : ""}`}
+                            type="button"
+                            aria-expanded={actionForm === "handoff"}
+                            aria-controls="agent-action-handoff-form"
+                            disabled={props.busy}
+                            onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
+                          >
+                            <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
+                            <span className="agent-action-copy">
+                              <strong>Hand off</strong>
+                              <small>Start a new task; this one stays open.</small>
+                            </span>
+                            <ChevronRight className="agent-action-chevron" size={15} />
+                          </button>
+                          {actionForm === "handoff" ? actionConfiguration : null}
+                        </div>
+                      </div>
+                      {props.task.handedOffToTaskId ? (
+                        <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffToTaskId!)}>
+                          Handed off → open new chat
+                        </button>
+                      ) : null}
+                      {props.task.handedOffFromTaskId ? (
+                        <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffFromTaskId!)}>
+                          Opened from a handoff
+                        </button>
+                      ) : null}
+                    </>
+                  ) : <p className="agent-control-empty">No other active Agent is available.</p>}
+                </section>
+              ) : null}
+              {showDeleteTask ? (
+                <section className="agent-control-section delete-task-control">
+                  <header>
+                    <span className="agent-control-section-title">
+                      <strong>Delete this task</strong>
+                      <small>Delete this unstarted todo. The worktree will be removed.</small>
+                    </span>
+                  </header>
+                  <DeleteTaskControl busy={props.busy} confirming={props.deleteConfirming} onDelete={props.onDelete!} />
+                </section>
+              ) : showLeaveTask ? (
+                <section className="agent-control-section abandon-control">
+                  <header>
+                    <span className="agent-control-section-title">
+                      <strong>Leave this task</strong>
+                      <small>Stop without delivering. The worktree stays as-is.</small>
+                    </span>
+                  </header>
+                  <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
+                </section>
+              ) : null}
+              {!mainInactive && !showDeleteTask && !showLeaveTask ? (
+                <section className="agent-control-section">
+                  <p className="agent-control-empty">No actions available for this task.</p>
+                </section>
+              ) : null}
+            </>
+          ) : null}
+        </div>
       </section>
     </details>
   );
