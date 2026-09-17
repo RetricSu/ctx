@@ -6844,81 +6844,9 @@ button.composer-diff {
 .squad-member-card.is-working { border-color: color-mix(in srgb, var(--accent) 35%, var(--border-subtle)); }
 .squad-member-card.is-success { border-color: color-mix(in srgb, #27856f 35%, var(--border-subtle)); }
 .squad-member-card.is-danger { border-color: color-mix(in srgb, #c45c4a 35%, var(--border-subtle)); }
-.squad-assignment-result {
-  display: grid;
-  gap: 10px;
-  border: 1px solid color-mix(in srgb, var(--success) 32%, var(--border-subtle));
-  border-radius: 12px;
-  padding: 10px 12px 12px;
-  background: var(--surface-raised, var(--surface-main));
-}
-.squad-assignment-result-heading {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.squad-assignment-result-icon {
-  display: inline-grid;
-  width: 44px;
-  height: 44px;
-  flex: 0 0 auto;
-  place-items: center;
-  border: 1px solid var(--border-subtle);
-  border-radius: 50%;
-  background: var(--surface-main);
-  color: #5d5f62;
-}
-.squad-assignment-result-icon img.agent-avatar-img,
-.squad-assignment-result-icon .agent-avatar-tile { display: grid; width: 100%; height: 100%; place-items: center; border-radius: 50%; font-style: normal; }
-.squad-assignment-result-icon img.agent-avatar-img { object-fit: cover; }
-.squad-assignment-result-title {
-  display: grid;
-  min-width: 0;
-  gap: 1px;
-}
-.squad-assignment-result-title small {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.squad-assignment-result-title strong {
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 620;
-}
-.squad-assignment-result-status {
-  display: inline-flex;
-  margin-left: auto;
-  align-items: center;
-  gap: 4px;
-  color: var(--success);
-  font-size: 10px;
-  white-space: nowrap;
-}
+.squad-member-card .markdown-body p,
 .squad-assignment-result .markdown-body p {
   white-space: pre-wrap;
-}
-.squad-assignment-result-details {
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 8px;
-}
-.squad-assignment-result-details > summary {
-  width: fit-content;
-  color: var(--text-muted);
-  font-size: 11px;
-  cursor: pointer;
-  list-style: none;
-}
-.squad-assignment-result-details > summary::-webkit-details-marker {
-  display: none;
-}
-.squad-assignment-result-details > summary::after {
-  content: " +";
-}
-.squad-assignment-result-details[open] > summary::after {
-  content: " −";
 }
 .agent-field-grid textarea { resize: vertical; line-height: 1.45; }
 .agent-runtime-default { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; color: var(--text-muted); font-size: 11px; }

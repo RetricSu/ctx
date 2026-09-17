@@ -3428,6 +3428,13 @@ const catalog: FixtureSection[] = [
         render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} model="gpt-5.2" />,
       },
       {
+        id: "assignment-result-open",
+        title: "Assignment result, open",
+        note: "expanded delivery card with full goal brief and summary",
+        width: 720,
+        render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} model="gpt-5.2" defaultOpen />,
+      },
+      {
         id: "leader-and-result",
         title: "Leader and result",
         note: "colored leader bot vs the member's own mark",
