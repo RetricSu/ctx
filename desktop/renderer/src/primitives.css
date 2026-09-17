@@ -56,6 +56,8 @@
   border-radius: var(--radius-panel);
   padding: 7px;
   background: var(--surface-popover);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   box-shadow: var(--shadow-popover);
 }
 
@@ -94,7 +96,7 @@
 .menu-separator {
   height: 1px;
   margin: 5px 6px;
-  background: var(--border-strong);
+  background: var(--border-subtle);
   pointer-events: none;
 }
 

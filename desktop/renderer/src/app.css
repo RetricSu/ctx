@@ -339,6 +339,12 @@ button.project-row {
   opacity: 1;
 }
 
+.project-group:has(.project-menu[open]),
+.project-row:has(.project-menu[open]) {
+  position: relative;
+  z-index: var(--z-popover);
+}
+
 .project-menu {
   position: relative;
 }
@@ -358,6 +364,9 @@ button.project-row {
   right: calc(-1 * (var(--control-md) + var(--space-2)));
   min-width: 232px;
   max-width: calc(100vw - 32px);
+  background: var(--surface-raised);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
 .project-menu-group {
@@ -379,12 +388,17 @@ button.project-row {
   stroke-width: 1.8;
 }
 
-.project-menu-tool > .lucide:last-child {
+.project-menu-tool > .project-menu-status {
   margin-left: auto;
 }
 
 .project-menu-tool:active {
   background: var(--surface-selected);
+}
+
+.project-menu-tool.is-destructive:hover:not(:disabled) > .lucide,
+.project-menu-tool.is-destructive:focus-visible > .lucide {
+  color: var(--danger);
 }
 
 .accept-check-modal-backdrop {
