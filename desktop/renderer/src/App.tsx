@@ -2198,18 +2198,28 @@ export function App(): ReactElement {
       await refreshWorkspace();
     } catch (error) {
       const detail = errorMessage(error);
-      const stored = await api.getLatestDeliveryReview(taskId).catch(() => null);
-      if (stored) setDeliveryReview(stored);
+      // When the worktree changed after the last review (e.g. user rebased
+      // master), automatically re-run the delivery review so the user can
+      // simply click Accept again without hitting a dead end.
+      const worktreeChanged = /Worktree changed after the last delivery review/i.test(detail);
+      const review = worktreeChanged
+        ? await api.runDeliveryReview(taskId).catch(() => null)
+            ?? await api.getLatestDeliveryReview(taskId).catch(() => null)
+        : await api.getLatestDeliveryReview(taskId).catch(() => null);
+      if (review) setDeliveryReview(review);
       await refreshWorkspace();
+      const message = worktreeChanged && review
+        ? "Worktree changed since last review — review refreshed, you can accept again."
+        : detail;
       if (selectedTaskIdRef.current === taskId) {
-        setNotice(detail);
+        setNotice(message);
       } else {
         setNotice(null);
         setAcceptanceFailure(acceptanceFailureNotice({
           taskId,
           taskTitle,
-          errorText: detail,
-          review: stored,
+          errorText: message,
+          review,
         }));
       }
     } finally {
