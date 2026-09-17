@@ -830,7 +830,7 @@ function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
     );
   }
   if (block.type === "code") {
-    return <pre><code>{block.value}</code></pre>;
+    return <MarkdownCodeBlock language={block.language} value={block.value} />;
   }
   if (block.type === "quote") {
     return <blockquote>{renderInline(block.text)}</blockquote>;
@@ -864,6 +864,46 @@ function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
   return <p>{renderInline(block.text)}</p>;
 }
 
+export function MarkdownCodeBlock(props: { language?: string; value: string }): ReactElement {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = window.setTimeout(() => setCopied(false), 1_500);
+    return () => window.clearTimeout(timeout);
+  }, [copied]);
+
+  const copyCode = async () => {
+    try {
+      await copyToClipboard(props.value);
+      setCopied(true);
+    } catch (error) {
+      console.warn("Failed to copy code block:", error);
+    }
+  };
+
+  const language = props.language?.trim() || "";
+
+  return (
+    <div className="markdown-code-block">
+      <div className="markdown-code-header">
+        {language ? <span className="markdown-code-lang">{language}</span> : <span className="markdown-code-lang is-empty" />}
+        <button
+          type="button"
+          className={`markdown-code-copy${copied ? " is-copied" : ""}`}
+          onClick={() => void copyCode()}
+          aria-label={copied ? "Copied code" : "Copy code"}
+          title={copied ? "Copied code" : "Copy code"}
+        >
+          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </button>
+      </div>
+      <pre><code>{props.value}</code></pre>
+    </div>
+  );
+}
+
 function tableAlignProps(align: MarkdownTableAlign | null | undefined): { "data-align": MarkdownTableAlign } | Record<string, never> {
   if (align === "left" || align === "center" || align === "right") return { "data-align": align };
   return {};
@@ -895,12 +935,15 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
       continue;
     }
 
-    const fence = line.match(/^```([\w-]*)\s*$/);
-    if (fence) {
-      const language = fence[1] ?? "";
+    const fence = line.match(/^(`{3,}|~{3,})\s*([^\s`~]*)\s*$/);
+    if (fence && fence[1]) {
+      const fenceChar = fence[1][0] ?? "`";
+      const fenceLen = fence[1].length;
+      const language = fence[2] ?? "";
       const body: string[] = [];
+      const closeRegex = new RegExp(`^${fenceChar === "`" ? "`" : "~"}{${fenceLen},}\\s*$`);
       index += 1;
-      while (index < lines.length && !/^```\s*$/.test(lines[index] ?? "")) {
+      while (index < lines.length && !closeRegex.test(lines[index] ?? "")) {
         body.push(lines[index] ?? "");
         index += 1;
       }

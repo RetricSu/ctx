@@ -533,6 +533,39 @@ const markdownTableCopy = [
   "| show_text 对话内预览文本 | squad / `squad_fda5b4d120` | auto | isolated |",
 ].join("\n");
 
+const markdownCodeCopy = [
+  "供用户阅读的 Release Changelog",
+  "",
+  "你可以直接复制以下内容作为 **v0.2.0-rc.10** 的 Release Notes:",
+  "",
+  "```markdown",
+  "# Audio Obfuscator v0.2.0-rc.10 Release Notes",
+  "",
+  "感谢使用 Audio Obfuscator! `v0.2.0-rc.10` 带来了大量的桌面端体验升级、音频编排算子能力扩充、性能提升以及跨平台运行环境的稳定性改进。",
+  "",
+  "---",
+  "",
+  "### 🚀 核心新特性与改进",
+  "",
+  "#### 1. 桌面端交互全面顺畅，告别阻断弹窗",
+  "- **配方编辑支持自动保存**: 在图形界面修改配方后，系统会在编辑停顿后自动静默保存。在配方之间切换、新建、复制或重命名时无需再处理繁琐的确认弹窗。",
+  "- **任务运行状态与配方完全隔离**: 切换配方时，执行日志、进度状态和音频对比面板会自动刷新为当前配方的专属状态，各配方运行互不干扰；任务完成后的输入记忆严格对应启动该任务时的配方。",
+  "```",
+  "",
+  "或者执行以下发版命令：",
+  "",
+  "```bash",
+  "git tag -a v0.2.0-rc.10 -m \"release: v0.2.0-rc.10\"",
+  "git push origin v0.2.0-rc.10",
+  "```",
+  "",
+  "```",
+  "PLAIN_TEXT_WITHOUT_LANG=1",
+  "```",
+  "",
+  "需要我为你触发自动打 tag 发版吗？",
+].join("\n");
+
 const squadAssignmentResultMessage = [
   "Squad assignment result from Forge:",
   "Goal: Fix Sentinel's three nits on the vowel-nucleus reuse badge work. No new product behavior beyond these.",
@@ -3276,6 +3309,24 @@ const catalog: FixtureSection[] = [
             </div>
             <ThreadMessage role="assistant" model="gpt-5.2" copyText={markdownTableCopy}>
               <MarkdownMessage text={markdownTableCopy} />
+            </ThreadMessage>
+          </section>
+        ),
+      },
+      {
+        id: "markdown-code-block",
+        title: "Markdown code block",
+        note: "fenced code blocks render with a top header, language tag, and copy button",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Markdown code block">
+            <div className="user-message-group">
+              <ThreadMessage role="user">
+                <MarkdownMessage text={"帮我整理一份 release notes 发版公告，这是之前的草稿：\n\n```\nv0.2.0-rc.9: fix some bugs\n```"} />
+              </ThreadMessage>
+            </div>
+            <ThreadMessage role="assistant" model="gpt-5.2" copyText={markdownCodeCopy}>
+              <MarkdownMessage text={markdownCodeCopy} />
             </ThreadMessage>
           </section>
         ),
