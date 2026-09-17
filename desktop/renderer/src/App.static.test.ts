@@ -1355,6 +1355,7 @@ test("composer context bar shows a worktree diff summary that opens the file tre
   assert.doesNotMatch(composerSource, />Clean</);
   assert.match(composerSource, /summary\.frozen/);
   assert.match(composerSource, /Recorded task changes/);
+  assert.doesNotMatch(composerSource, /props\.onOpen && !summary\.frozen/);
   assert.match(composerSource, /summary\.dirty/);
   assert.match(composerSource, /composer-diff-committed/);
   assert.match(composerSource, /composer-diff-dirty/);
@@ -1395,6 +1396,17 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(fileTreeSource, /<FilePreview/);
   assert.match(fileTreeSource, /Preview \$\{props\.node\.name\}/);
   assert.match(fileTreeSource, /diff-add/);
+  assert.match(fileTreeSource, /file-tree-view-toggle/);
+  assert.match(fileTreeSource, /All files/);
+  assert.match(fileTreeSource, /Changes/);
+  assert.match(fileTreeSource, /No changes since this task started\./);
+  assert.match(fileTreeSource, /file-tree-state/);
+  assert.match(fileTreeSource, /file-tree-note/);
+  assert.match(fileTreeSource, /file-tree-empty/);
+  assert.match(appStyles, /\.file-tree-state/);
+  assert.match(appStyles, /\.file-tree-view-toggle/);
+  assert.match(appStyles, /\.file-tree-note/);
+  assert.match(appStyles, /\.file-tree-empty/);
   assert.match(filePreviewSource, /from "diff"/);
   assert.match(filePreviewSource, /structuredPatch/);
   assert.match(filePreviewSource, /role="dialog"/);

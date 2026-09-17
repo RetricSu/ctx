@@ -10,6 +10,7 @@ import type {
   ProjectWorktree,
   ProjectWorktreeKind,
   ProjectWorktreeSnapshot,
+  TaskDiffLedgerFile,
   TaskRecord,
   TaskStatus,
   WorktreeDiffSummary,
@@ -18,6 +19,7 @@ import type {
 const execFileAsync = promisify(execFile);
 const MAX_WORKTREES = 50;
 const MAX_TREE_FILES = 4_000;
+const MAX_LEDGER_FILES = 500;
 const MAX_TEXT_PREVIEW_BYTES = 512_000;
 const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
 const SKIP_SEGMENTS = new Set([".git", "node_modules"]);
@@ -138,8 +140,113 @@ export async function inspectProjectFileTree(options: {
   repoId: string;
   cwd: string;
   rootName: string;
+  baseHead?: string | null;
+  view?: "changes" | "all";
 }): Promise<ProjectFileTree> {
   const cwd = await normalizePath(options.cwd);
+  const baseHead = options.baseHead?.trim();
+
+  if (baseHead) {
+    const baseline = baseHead;
+    const view: "changes" | "all" = options.view === "all" ? "all" : "changes";
+    const nameStatus = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, "--"]).catch(() => ""));
+    const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", baseline, "--"]).catch(() => ""));
+    const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z"]).catch(() => ""));
+
+    let dirty = false;
+    for (const [filePath] of statusMap) {
+      if (!hasSkippedSegment(filePath)) {
+        dirty = true;
+        break;
+      }
+    }
+
+    const changedFiles = new Map<string, { status: FileTreeStatus; additions: number | null; deletions: number | null }>();
+    for (const [filePath, meta] of nameStatus) {
+      if (hasSkippedSegment(filePath)) continue;
+      changedFiles.set(filePath, {
+        status: meta.status,
+        additions: numstat.get(filePath)?.additions ?? null,
+        deletions: numstat.get(filePath)?.deletions ?? null,
+      });
+    }
+
+    for (const [filePath, status] of statusMap) {
+      if (hasSkippedSegment(filePath)) continue;
+      const xyStatus = statusFromXY(status.xy);
+      if (xyStatus === "untracked") {
+        changedFiles.set(filePath, {
+          status: "untracked",
+          additions: null,
+          deletions: null,
+        });
+      } else if (xyStatus === "conflict") {
+        const prev = changedFiles.get(filePath);
+        changedFiles.set(filePath, {
+          status: "conflict",
+          additions: prev?.additions ?? null,
+          deletions: prev?.deletions ?? null,
+        });
+      }
+    }
+
+    if (view === "changes") {
+      const truncated = changedFiles.size > MAX_TREE_FILES;
+      const limited = truncated ? new Map([...changedFiles.entries()].slice(0, MAX_TREE_FILES)) : changedFiles;
+      const entries = buildTree(limited);
+      const stats = summarizeTree(entries);
+      return {
+        repoId: options.repoId,
+        cwd,
+        rootName: options.rootName,
+        truncated,
+        entries,
+        stats,
+        view: "changes",
+        dirty,
+        frozen: false,
+        note: truncated ? `Showing the first ${MAX_TREE_FILES} changed files.` : null,
+      };
+    }
+
+    const listed = (await git(cwd, ["ls-files", "-co", "--exclude-standard", "-z"]).catch(() => ""))
+      .split("\0")
+      .filter(Boolean);
+    const files = new Map<string, { status: FileTreeStatus; additions: number | null; deletions: number | null }>();
+
+    for (const filePath of listed) {
+      if (hasSkippedSegment(filePath)) continue;
+      const changed = changedFiles.get(filePath);
+      if (changed) {
+        files.set(filePath, changed);
+      } else {
+        files.set(filePath, { status: "clean", additions: null, deletions: null });
+      }
+    }
+
+    for (const [filePath, changed] of changedFiles) {
+      if (files.has(filePath) || hasSkippedSegment(filePath)) continue;
+      files.set(filePath, changed);
+    }
+
+    const truncated = files.size > MAX_TREE_FILES;
+    const limited = truncated ? new Map([...files.entries()].slice(0, MAX_TREE_FILES)) : files;
+    const entries = buildTree(limited);
+    const stats = summarizeTree(entries);
+    return {
+      repoId: options.repoId,
+      cwd,
+      rootName: options.rootName,
+      truncated,
+      entries,
+      stats,
+      view: "all",
+      dirty,
+      frozen: false,
+      note: truncated ? `Showing the first ${MAX_TREE_FILES} files.` : null,
+    };
+  }
+
   const listed = (await git(cwd, ["ls-files", "-co", "--exclude-standard", "-z"]).catch(() => ""))
     .split("\0")
     .filter(Boolean);
@@ -209,6 +316,39 @@ export async function inspectWorktreeDiffSummary(options: {
     deletions += stat.deletions ?? 0;
   }
   if (againstBase) changed = baselineFiles;
+
+  let files: TaskDiffLedgerFile[] | undefined;
+  if (againstBase) {
+    const nameStatus = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, "--"]).catch(() => ""));
+    const ledgerFiles: TaskDiffLedgerFile[] = [];
+    for (const [filePath, meta] of nameStatus) {
+      if (hasSkippedSegment(filePath)) continue;
+      const stat = numstat.get(filePath);
+      ledgerFiles.push({
+        path: filePath,
+        status: meta.status,
+        additions: stat?.additions ?? 0,
+        deletions: stat?.deletions ?? 0,
+      });
+    }
+    for (const [filePath, status] of statusMap) {
+      if (hasSkippedSegment(filePath)) continue;
+      const xyStatus = statusFromXY(status.xy);
+      if (xyStatus === "untracked") {
+        ledgerFiles.push({
+          path: filePath,
+          status: "untracked",
+          additions: 0,
+          deletions: 0,
+        });
+      } else if (xyStatus === "conflict") {
+        const existing = ledgerFiles.find((f) => f.path === filePath);
+        if (existing) existing.status = "conflict";
+      }
+    }
+    files = ledgerFiles.slice(0, MAX_LEDGER_FILES);
+  }
+
   return {
     repoId: options.repoId,
     cwd,
@@ -217,6 +357,7 @@ export async function inspectWorktreeDiffSummary(options: {
     additions,
     deletions,
     dirty,
+    ...(files ? { files } : {}),
   };
 }
 
@@ -239,6 +380,7 @@ export async function inspectProjectFilePreview(options: {
   repoId: string;
   cwd: string;
   path: string;
+  baseHead?: string | null;
 }): Promise<ProjectFilePreview> {
   const relative = parseWorkspaceRelativePath(options.path);
   const cwd = await normalizePath(options.cwd);
@@ -251,20 +393,42 @@ export async function inspectProjectFilePreview(options: {
   if (entry?.isDirectory()) throw new Error("That path is a directory.");
 
   const name = relative.split("/").at(-1) ?? relative;
+  const baseline = options.baseHead?.trim() || "HEAD";
+  const inBaseline = await gitSucceeds(cwd, ["cat-file", "-e", `${baseline}:${relative}`]);
+  if (!entry?.isFile() && !inBaseline) throw new Error("File not found.");
+
   const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--", relative]).catch(() => ""));
   const statusEntry = statusMap.get(relative);
-  const inHead = await gitSucceeds(cwd, ["cat-file", "-e", `HEAD:${relative}`]);
-  if (!entry?.isFile() && !inHead) throw new Error("File not found.");
-  const status: FileTreeStatus = statusEntry
-    ? statusFromXY(statusEntry.xy)
-    : entry?.isFile() ? "clean" : "deleted";
+
+  let status: FileTreeStatus = "clean";
+  if (options.baseHead?.trim()) {
+    const nameStatus = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, "--", relative]).catch(() => ""));
+    const baseEntry = nameStatus.get(relative);
+    if (statusEntry && statusFromXY(statusEntry.xy) === "conflict") {
+      status = "conflict";
+    } else if (statusEntry && statusFromXY(statusEntry.xy) === "untracked") {
+      status = "untracked";
+    } else if (baseEntry) {
+      status = baseEntry.status;
+    } else if (statusEntry) {
+      status = statusFromXY(statusEntry.xy);
+    } else if (!entry?.isFile()) {
+      status = "deleted";
+    } else {
+      status = "clean";
+    }
+  } else {
+    status = statusEntry
+      ? statusFromXY(statusEntry.xy)
+      : entry?.isFile() ? "clean" : "deleted";
+  }
 
   const imageMime = IMAGE_MIME[fileExtension(name)] ?? null;
   const maxBytes = imageMime ? MAX_IMAGE_PREVIEW_BYTES : MAX_TEXT_PREVIEW_BYTES;
   const current = entry?.isFile() ? await readFilePrefix(diskPath, maxBytes) : null;
-  const originalRead = status !== "clean" && inHead ? await gitShowBytes(cwd, relative, maxBytes) : null;
-  const bytes = entry?.isFile() ? entry.size : await gitBlobSize(cwd, relative);
-  const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", "HEAD", "--", relative]).catch(() => ""));
+  const originalRead = status !== "clean" && inBaseline ? await gitShowBytes(cwd, relative, maxBytes, baseline) : null;
+  const bytes = entry?.isFile() ? entry.size : await gitBlobSize(cwd, relative, baseline);
+  const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", baseline, "--", relative]).catch(() => ""));
   const diffCounts = numstat.get(relative);
 
   const base = {
@@ -507,17 +671,55 @@ export function parseStatusZ(output: string): Map<string, { xy: string }> {
   return map;
 }
 
-function parseNumstat(output: string): Map<string, { additions: number | null; deletions: number | null }> {
+export function parseNumstat(output: string): Map<string, { additions: number | null; deletions: number | null }> {
   const map = new Map<string, { additions: number | null; deletions: number | null }>();
   for (const line of output.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const [addedRaw, deletedRaw, ...pathParts] = line.split("\t");
-    const filePath = pathParts.join("\t").trim();
-    if (!filePath || addedRaw === undefined || deletedRaw === undefined) continue;
-    map.set(filePath, {
-      additions: addedRaw === "-" ? null : Number(addedRaw) || 0,
-      deletions: deletedRaw === "-" ? null : Number(deletedRaw) || 0,
-    });
+    const rawPath = pathParts.join("\t").trim();
+    if (!rawPath || addedRaw === undefined || deletedRaw === undefined) continue;
+    const additions = addedRaw === "-" ? null : Number(addedRaw) || 0;
+    const deletions = deletedRaw === "-" ? null : Number(deletedRaw) || 0;
+    let filePath = rawPath;
+    if (rawPath.includes(" => ")) {
+      filePath = rawPath.replace(/\{.*?=> (.*?)\}/, "$1").replace(/.*? => (.*)/, "$1").trim();
+    }
+    map.set(filePath, { additions, deletions });
+    if (filePath !== rawPath) {
+      map.set(rawPath, { additions, deletions });
+    }
+  }
+  return map;
+}
+
+export function parseNameStatusZ(output: string): Map<string, { status: FileTreeStatus }> {
+  const map = new Map<string, { status: FileTreeStatus }>();
+  const parts = output.split("\0");
+  let i = 0;
+  while (i < parts.length) {
+    const rawStatus = parts[i]?.trim();
+    if (!rawStatus) {
+      i += 1;
+      continue;
+    }
+    const code = rawStatus[0];
+    if (code === "R" || code === "C") {
+      const newPath = parts[i + 2];
+      if (newPath) {
+        map.set(newPath, { status: code === "R" ? "renamed" : "added" });
+      }
+      i += 3;
+    } else {
+      const filePath = parts[i + 1];
+      if (filePath) {
+        let status: FileTreeStatus = "modified";
+        if (code === "A") status = "added";
+        else if (code === "D") status = "deleted";
+        else if (code === "U") status = "conflict";
+        map.set(filePath, { status });
+      }
+      i += 2;
+    }
   }
   return map;
 }
@@ -536,7 +738,7 @@ function hasSkippedSegment(posixPath: string): boolean {
   return posixPath.split("/").some((segment) => SKIP_SEGMENTS.has(segment));
 }
 
-function buildTree(files: Map<string, { status: FileTreeStatus; additions: number | null; deletions: number | null }>): FileTreeNode[] {
+export function buildTree(files: Map<string, { status: FileTreeStatus; additions: number | null; deletions: number | null }>): FileTreeNode[] {
   interface MutableNode {
     name: string;
     path: string;
@@ -757,13 +959,53 @@ async function readFilePrefix(absolute: string, maxBytes: number): Promise<{ buf
   }
 }
 
+export function treeFromDiffFiles(options: {
+  repoId: string;
+  cwd: string;
+  rootName: string;
+  files: TaskDiffLedgerFile[];
+  totalChanged: number;
+  totalAdditions: number;
+  totalDeletions: number;
+  dirty?: boolean;
+}): ProjectFileTree {
+  const fileMap = new Map<string, { status: FileTreeStatus; additions: number | null; deletions: number | null }>();
+  for (const file of options.files) {
+    fileMap.set(file.path, {
+      status: file.status,
+      additions: file.additions,
+      deletions: file.deletions,
+    });
+  }
+  const truncated = options.files.length >= MAX_LEDGER_FILES && options.totalChanged > MAX_LEDGER_FILES;
+  const entries = buildTree(fileMap);
+  return {
+    repoId: options.repoId,
+    cwd: options.cwd,
+    rootName: options.rootName,
+    truncated,
+    entries,
+    stats: {
+      files: options.files.length,
+      changed: options.totalChanged,
+      additions: options.totalAdditions,
+      deletions: options.totalDeletions,
+    },
+    view: "changes",
+    dirty: options.dirty ?? false,
+    frozen: true,
+    note: truncated ? `Showing the first ${MAX_LEDGER_FILES} changed files.` : null,
+  };
+}
+
 async function gitShowBytes(
   cwd: string,
   relative: string,
   maxBytes: number,
+  ref = "HEAD",
 ): Promise<{ buffer: Buffer; truncated: boolean } | null> {
   try {
-    const buffer = await gitBytes(cwd, ["show", `HEAD:${relative}`], maxBytes + 65_536);
+    const buffer = await gitBytes(cwd, ["show", `${ref}:${relative}`], maxBytes + 65_536);
     return buffer.length > maxBytes
       ? { buffer: buffer.subarray(0, maxBytes), truncated: true }
       : { buffer, truncated: false };
@@ -772,8 +1014,8 @@ async function gitShowBytes(
   }
 }
 
-async function gitBlobSize(cwd: string, relative: string): Promise<number | null> {
-  const output = await git(cwd, ["cat-file", "-s", `HEAD:${relative}`]).catch(() => "");
+async function gitBlobSize(cwd: string, relative: string, ref = "HEAD"): Promise<number | null> {
+  const output = await git(cwd, ["cat-file", "-s", `${ref}:${relative}`]).catch(() => "");
   const size = Number(output.trim());
   return Number.isFinite(size) ? size : null;
 }
