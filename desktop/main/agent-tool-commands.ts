@@ -248,7 +248,8 @@ export interface InspectAgentToolInput {
 
 export type ListableAgent = Pick<AgentDefinition, "id" | "name" | "description" | "status" | "workspaceMode" | "accessCeiling" | "runtimeDefaults">;
 export type ListableSquad = Pick<AgentSquad, "id" | "name" | "description" | "status" | "leaderAgentId" | "memberAgentIds">;
-export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status" | "ownerAgentId" | "owner" | "createdAt">;
+export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status" | "ownerAgentId" | "owner" | "createdAt"> &
+  Partial<Pick<TaskRecord, "updatedAt" | "statusChangedAt">>;
 
 /**
  * Application commands that Agent tools may call.
@@ -1620,9 +1621,19 @@ export function formatTaskList(options: {
   limit: number;
 }): string {
   const inProject = options.tasks.filter((task) => task.repoId === options.currentRepoId);
-  const unfinished = inProject.filter((task) => !isFinishedTaskStatus(task.status));
+  const active = inProject.filter((task) => !isFinishedTaskStatus(task.status) && task.status !== "ready_to_run");
+  const queued = inProject.filter((task) => task.status === "ready_to_run");
   const finished = inProject.filter((task) => isFinishedTaskStatus(task.status));
-  const ordered = options.includeFinished ? [...unfinished, ...finished] : unfinished;
+  const compareRecency = (left: ListableTask, right: ListableTask) => {
+    const leftTime = left.updatedAt ?? left.statusChangedAt ?? left.createdAt ?? "";
+    const rightTime = right.updatedAt ?? right.statusChangedAt ?? right.createdAt ?? "";
+    if (!leftTime || !rightTime || leftTime === rightTime) return 0;
+    return rightTime.localeCompare(leftTime);
+  };
+  active.sort(compareRecency);
+  queued.sort(compareRecency);
+  finished.sort(compareRecency);
+  const ordered = options.includeFinished ? [...active, ...queued, ...finished] : [...active, ...queued];
   const matched = ordered.filter((task) => {
     const owner = taskRosterOwner(task);
     return matchesQuery(options.query, [task.id, task.title, task.status, owner.type, owner.id]);
