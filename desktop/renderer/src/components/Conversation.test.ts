@@ -432,6 +432,50 @@ test("markdown parsing turns GFM pipe tables into structured rows", () => {
   );
 });
 
+test("markdown parsing turns fenced code blocks into code blocks with language and values", () => {
+  const blocks = parseMarkdownBlocks([
+    "Before code",
+    "```markdown",
+    "# Audio Obfuscator v0.2.0-rc.10 Release Notes",
+    "```",
+    "Between",
+    "````",
+    "```inner",
+    "code with inner fence",
+    "```",
+    "````",
+    "~~~bash",
+    "npm run test",
+    "~~~",
+    "```",
+    "plain code",
+    "```",
+  ].join("\n"));
+
+  assert.equal(blocks[0]?.type, "paragraph");
+  assert.deepEqual(blocks[1], {
+    type: "code",
+    language: "markdown",
+    value: "# Audio Obfuscator v0.2.0-rc.10 Release Notes",
+  });
+  assert.equal(blocks[2]?.type, "paragraph");
+  assert.deepEqual(blocks[3], {
+    type: "code",
+    language: "",
+    value: "```inner\ncode with inner fence\n```",
+  });
+  assert.deepEqual(blocks[4], {
+    type: "code",
+    language: "bash",
+    value: "npm run test",
+  });
+  assert.deepEqual(blocks[5], {
+    type: "code",
+    language: "",
+    value: "plain code",
+  });
+});
+
 test("squad assignment results strip the leader prompt and keep the member summary", () => {
   const parsed = parseSquadAssignmentResult([
     "Squad assignment result from Forge:",
