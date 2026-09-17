@@ -449,8 +449,12 @@ export class ProjectService {
     if ((task.status === "accepted" || task.status === "abandoned") && status !== task.status) {
       return { ...task };
     }
+    const repo = state.repos[task.repoId];
+    const diffBaseHead = repo
+      ? await this.resolveTaskDiffBaseHead(task, repo.repoRoot)
+      : task.baseHead;
     const captured = (status === "accepted" || status === "abandoned")
-      ? await this.readLiveDiffLedger(task, status === "accepted" ? "accept" : "abandon")
+      ? await this.readLiveDiffLedger(task, status === "accepted" ? "accept" : "abandon", diffBaseHead)
       : null;
     const updated = {
       ...applyTaskStatus(task, status, this.isoNow(), issue),
@@ -1603,7 +1607,11 @@ export class ProjectService {
       provisionalDecision: review.provisionalDecision,
       finalDecision: "accepted",
     };
-    const captured = await this.readLiveDiffLedger(task, "accept");
+    const repo = state.repos[task.repoId];
+    const diffBaseHead = repo
+      ? await this.resolveTaskDiffBaseHead(task, repo.repoRoot)
+      : task.baseHead;
+    const captured = await this.readLiveDiffLedger(task, "accept", diffBaseHead);
     state.deliveryReceipts[receipt.id] = receipt;
     state.tasks[taskId] = {
       ...applyTaskStatus(task, "accepted", receipt.acceptedAt, null),
@@ -1712,7 +1720,8 @@ export class ProjectService {
 
     const cold = task.status === "accepted" || task.status === "abandoned";
     const source = cold ? (task.status === "accepted" ? "accept" : "abandon") : "inspect";
-    const captured = await this.readLiveDiffLedger(task, source);
+    const diffBaseHead = await this.resolveTaskDiffBaseHead(task, repo.repoRoot);
+    const captured = await this.readLiveDiffLedger(task, source, diffBaseHead);
     if (captured && (cold || !taskDiffLedgerPayloadEqual(task.diffLedger, captured))) {
       state.tasks[taskId] = { ...task, diffLedger: captured };
       await this.saveState(state);
@@ -1722,7 +1731,7 @@ export class ProjectService {
       repoId,
       cwd: task.worktreePath,
       rootName: repo.name,
-      baseHead: task.baseHead,
+      baseHead: diffBaseHead,
       view: view ?? "changes",
     });
   }
@@ -1741,7 +1750,8 @@ export class ProjectService {
     if (cold && task.diffLedger) return worktreeDiffSummaryFromLedger(task, task.diffLedger);
 
     const source = cold ? (task.status === "accepted" ? "accept" : "abandon") : "inspect";
-    const captured = await this.readLiveDiffLedger(task, source);
+    const diffBaseHead = await this.resolveTaskDiffBaseHead(task, repo.repoRoot);
+    const captured = await this.readLiveDiffLedger(task, source, diffBaseHead);
     if (!captured) {
       if (task.diffLedger) return worktreeDiffSummaryFromLedger(task, task.diffLedger);
       return {
@@ -1778,7 +1788,11 @@ export class ProjectService {
     };
   }
 
-  private async readLiveDiffLedger(task: TaskRecord, source: TaskDiffLedger["source"]): Promise<TaskDiffLedger | null> {
+  private async readLiveDiffLedger(
+    task: TaskRecord,
+    source: TaskDiffLedger["source"],
+    baseHead = task.baseHead,
+  ): Promise<TaskDiffLedger | null> {
     const worktree = await stat(task.worktreePath).catch(() => null);
     if (!worktree?.isDirectory()) return null;
     const tipHead = (await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => "")) || null;
@@ -1786,10 +1800,10 @@ export class ProjectService {
     const live = await inspectWorktreeDiffSummary({
       repoId: task.repoId,
       cwd: task.worktreePath,
-      baseHead: task.baseHead,
+      baseHead,
     });
     return {
-      baseHead: task.baseHead,
+      baseHead,
       tipHead,
       capturedAt: this.isoNow(),
       source,
@@ -1800,6 +1814,36 @@ export class ProjectService {
       dirty: live.dirty,
       ...(live.files ? { files: live.files } : {}),
     };
+  }
+
+  private async resolveTaskDiffBaseHead(task: TaskRecord, repoRoot: string): Promise<string> {
+    if (path.resolve(task.worktreePath) === path.resolve(repoRoot)) return task.baseHead;
+
+    const primaryHead = await git(repoRoot, ["rev-parse", "--verify", "HEAD"])
+      .then((value) => value.trim())
+      .catch(() => "");
+    if (!primaryHead || primaryHead === task.baseHead) return task.baseHead;
+
+    const taskHead = await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"])
+      .then((value) => value.trim())
+      .catch(() => "");
+    if (!taskHead) return task.baseHead;
+
+    const primaryAdvancedFromBase = await git(repoRoot, [
+      "merge-base",
+      "--is-ancestor",
+      task.baseHead,
+      primaryHead,
+    ]).then(() => true).catch(() => false);
+    if (!primaryAdvancedFromBase) return task.baseHead;
+
+    const taskContainsPrimary = await git(repoRoot, [
+      "merge-base",
+      "--is-ancestor",
+      primaryHead,
+      taskHead,
+    ]).then(() => true).catch(() => false);
+    return taskContainsPrimary ? primaryHead : task.baseHead;
   }
 
   async previewProjectFile(repoId: string, taskId: string | null, relativePath: string): Promise<ProjectFilePreview> {
@@ -1830,7 +1874,7 @@ export class ProjectService {
       repoId,
       cwd: task.worktreePath,
       path: relativePath,
-      baseHead: task.baseHead,
+      baseHead: await this.resolveTaskDiffBaseHead(task, repo.repoRoot),
     });
   }
 
