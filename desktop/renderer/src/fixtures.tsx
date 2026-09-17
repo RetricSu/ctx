@@ -3707,7 +3707,7 @@ const catalog: FixtureSection[] = [
       },
       {
         id: "runtime-inherited",
-        title: "Agent default runtime",
+        title: "Default runtime",
         note: "label shows inherited default prefix",
         width: 520,
         frame: "composer",
@@ -3715,7 +3715,7 @@ const catalog: FixtureSection[] = [
       },
       {
         id: "runtime-menu-inherited",
-        title: "Agent default runtime menu",
+        title: "Default runtime menu",
         note: "inherited note offers Customize for this task",
         width: 520,
         frame: "composer",
