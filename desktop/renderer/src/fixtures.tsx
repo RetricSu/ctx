@@ -1301,27 +1301,27 @@ function TaskSearchFixture(props: {
   );
 }
 
-const sidebarProjects: SavedProject[] = [
-  {
-    repoId: "repo-fixture",
-    repoRoot: "/tmp/ctx-fixture",
-    name: "ctx",
-    kind: "repo",
-    branch: "main",
-    head: "6259768",
-    hasCommit: true,
-    dirty: false,
-    dirtySummary: [],
-    ctxStatus: "clean",
-    ctxSummary: "",
-    canCreateTask: true,
-    issue: null,
-    checkedAt: now,
-    updatedAt: now,
-    acceptCheck: "",
-    acceptCheckTimeoutMs: 120_000,
-  },
-];
+const sidebarProject: SavedProject = {
+  repoId: "repo-fixture",
+  repoRoot: "/tmp/ctx-fixture",
+  name: "ctx",
+  kind: "repo",
+  branch: "main",
+  head: "6259768",
+  hasCommit: true,
+  dirty: false,
+  dirtySummary: [],
+  ctxStatus: "clean",
+  ctxSummary: "",
+  canCreateTask: true,
+  issue: null,
+  checkedAt: now,
+  updatedAt: now,
+  acceptCheck: "",
+  acceptCheckTimeoutMs: 120_000,
+};
+
+const sidebarProjects: SavedProject[] = [sidebarProject];
 
 const sidebarTasks: TaskRecord[] = [
   makeTask("running"),
@@ -1541,6 +1541,7 @@ function AgentDockFixture(props: {
   openSettings?: boolean;
   deleteWorktreeOnAccept?: boolean;
   tasks?: TaskRecord[];
+  projects?: SavedProject[];
   openDock?: boolean;
   openProjectMenu?: boolean;
   narrowSidebar?: boolean;
@@ -1556,9 +1557,6 @@ function AgentDockFixture(props: {
     if (props.openSettings) {
       hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Open settings"]')?.click();
     }
-    if (props.openProjectMenu) {
-      hostRef.current?.querySelector<HTMLElement>("details.project-menu > summary")?.click();
-    }
   }, []);
   return (
     <div
@@ -1567,8 +1565,9 @@ function AgentDockFixture(props: {
       style={props.narrowSidebar ? { "--sidebar-width": "230px" } as CSSProperties : undefined}
     >
       <Sidebar
-        projects={sidebarProjects}
+        projects={props.projects ?? sidebarProjects}
         tasks={props.tasks ?? sidebarTasks}
+        initialOpenProjectMenu={props.openProjectMenu ? "repo-fixture" : null}
         activeRepoId="repo-fixture"
         selectedTaskId={null}
         runtime={props.checking
@@ -2217,6 +2216,7 @@ const catalog: FixtureSection[] = [
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
       { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar /> },
+      { id: "project-menu-active-check", title: "Project menu · active check", note: "menu shows green status dot for active acceptance check", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={[{ ...sidebarProject, acceptCheck: "pnpm test" }]} /> },
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
       { id: "checking", title: "Runtime checking", frame: "sidebar", render: () => <AgentDockFixture checking /> },
       { id: "long-name", title: "Long agent name", frame: "sidebar", render: () => <AgentDockFixture agents={[{ ...generalist, name: "Generalist with a very long agent name" }]} /> },
