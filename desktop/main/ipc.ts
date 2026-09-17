@@ -835,7 +835,7 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.listProjectFileTree, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertListProjectFileTreeInput(input);
-    return projectService.listProjectFileTree(parsed.repoId, parsed.taskId ?? null);
+    return projectService.listProjectFileTree(parsed.repoId, parsed.taskId ?? null, parsed.view);
   });
 
   ipcMain.handle(DESKTOP_IPC.listWorktreeDiffSummary, async (event, input: unknown) => {
@@ -1704,7 +1704,8 @@ function assertListProjectFileTreeInput(value: unknown): ListProjectFileTreeInpu
   const input = value as Record<string, unknown>;
   assertString(input.repoId, "repoId");
   const taskId = assertOptionalTaskId(input.taskId);
-  return { repoId: input.repoId, ...(taskId ? { taskId } : {}) };
+  const view = input.view === "changes" || input.view === "all" ? input.view : undefined;
+  return { repoId: input.repoId, ...(taskId ? { taskId } : {}), ...(view ? { view } : {}) };
 }
 
 function assertPreviewProjectFileInput(value: unknown): PreviewProjectFileInput {

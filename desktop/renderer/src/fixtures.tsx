@@ -29,6 +29,7 @@ import type {
   UsageSnapshot,
   UsageWindow,
   ProjectFilePreview,
+  ProjectFileTree,
   ProjectContextSnapshot,
   ProjectWorktreeSnapshot,
   SavedProject,
@@ -52,6 +53,7 @@ import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, R
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { FilePreview } from "./components/FilePreview.js";
+import { FileTree } from "./components/FileTree.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { WorktreeManager } from "./components/WorktreeManager.js";
@@ -1936,6 +1938,22 @@ function makeFilePreview(overrides: Partial<ProjectFilePreview> = {}): ProjectFi
   };
 }
 
+function makeFileTreeFixture(overrides: Partial<ProjectFileTree> = {}): ProjectFileTree {
+  return {
+    repoId: "repo_test",
+    cwd: "/workspace/ctx",
+    rootName: "ctx",
+    truncated: false,
+    entries: [],
+    stats: { files: 0, changed: 0, additions: 0, deletions: 0 },
+    view: "changes",
+    dirty: false,
+    frozen: false,
+    note: null,
+    ...overrides,
+  };
+}
+
 function FilePreviewFixture(props: {
   preview?: ProjectFilePreview | null;
   path?: string;
@@ -3790,6 +3808,242 @@ const catalog: FixtureSection[] = [
         title: "Loading",
         frame: "file-preview",
         render: () => <FilePreviewFixture preview={null} loading />,
+      },
+    ],
+  },
+  {
+    id: "file-tree",
+    title: "File tree",
+    component: "FileTree",
+    files: ["FileTree.tsx"],
+    fixtures: [
+      {
+        id: "changes-dirty",
+        title: "Changes · dirty",
+        note: "uncommitted changes against baseHead",
+        width: 268,
+        render: () => (
+          <div style={{ height: 420, display: "flex", width: 268 }}>
+            <FileTree
+              repoId="repo_test"
+              taskId="task_1"
+              projectName="ctx"
+              tree={makeFileTreeFixture({
+                view: "changes",
+                dirty: true,
+                frozen: false,
+                entries: [
+                  {
+                    name: "src",
+                    path: "src",
+                    kind: "directory",
+                    status: "modified",
+                    additions: 14,
+                    deletions: 3,
+                    children: [
+                      {
+                        name: "app.ts",
+                        path: "src/app.ts",
+                        kind: "file",
+                        status: "modified",
+                        additions: 14,
+                        deletions: 3,
+                      },
+                      {
+                        name: "new.ts",
+                        path: "src/new.ts",
+                        kind: "file",
+                        status: "untracked",
+                        additions: null,
+                        deletions: null,
+                      },
+                    ],
+                  },
+                  {
+                    name: "README.md",
+                    path: "README.md",
+                    kind: "file",
+                    status: "modified",
+                    additions: 2,
+                    deletions: 0,
+                  },
+                ],
+                stats: { files: 3, changed: 3, additions: 16, deletions: 3 },
+              })}
+            />
+          </div>
+        ),
+      },
+      {
+        id: "committed",
+        title: "Changes · committed",
+        note: "committed changes against baseHead",
+        width: 268,
+        render: () => (
+          <div style={{ height: 420, display: "flex", width: 268 }}>
+            <FileTree
+              repoId="repo_test"
+              taskId="task_1"
+              projectName="ctx"
+              tree={makeFileTreeFixture({
+                view: "changes",
+                dirty: false,
+                frozen: false,
+                entries: [
+                  {
+                    name: "src",
+                    path: "src",
+                    kind: "directory",
+                    status: "modified",
+                    additions: 8,
+                    deletions: 1,
+                    children: [
+                      {
+                        name: "core.ts",
+                        path: "src/core.ts",
+                        kind: "file",
+                        status: "modified",
+                        additions: 8,
+                        deletions: 1,
+                      },
+                    ],
+                  },
+                ],
+                stats: { files: 1, changed: 1, additions: 8, deletions: 1 },
+              })}
+            />
+          </div>
+        ),
+      },
+      {
+        id: "empty",
+        title: "Changes · empty",
+        note: "no changes since task started",
+        width: 268,
+        render: () => (
+          <div style={{ height: 420, display: "flex", width: 268 }}>
+            <FileTree
+              repoId="repo_test"
+              taskId="task_1"
+              projectName="ctx"
+              tree={makeFileTreeFixture({
+                view: "changes",
+                dirty: false,
+                frozen: false,
+                entries: [],
+                stats: { files: 0, changed: 0, additions: 0, deletions: 0 },
+              })}
+            />
+          </div>
+        ),
+      },
+      {
+        id: "frozen",
+        title: "Changes · frozen",
+        note: "recorded snapshot from ledger after worktree removed",
+        width: 268,
+        render: () => (
+          <div style={{ height: 420, display: "flex", width: 268 }}>
+            <FileTree
+              repoId="repo_test"
+              taskId="task_1"
+              projectName="ctx"
+              tree={makeFileTreeFixture({
+                view: "changes",
+                dirty: false,
+                frozen: true,
+                entries: [
+                  {
+                    name: "src",
+                    path: "src",
+                    kind: "directory",
+                    status: "modified",
+                    additions: 5,
+                    deletions: 2,
+                    children: [
+                      {
+                        name: "api.ts",
+                        path: "src/api.ts",
+                        kind: "file",
+                        status: "modified",
+                        additions: 5,
+                        deletions: 2,
+                      },
+                    ],
+                  },
+                ],
+                stats: { files: 1, changed: 1, additions: 5, deletions: 2 },
+              })}
+            />
+          </div>
+        ),
+      },
+      {
+        id: "all",
+        title: "All files",
+        note: "full tree showing changed and clean files",
+        width: 268,
+        render: () => (
+          <div style={{ height: 420, display: "flex", width: 268 }}>
+            <FileTree
+              repoId="repo_test"
+              taskId="task_1"
+              projectName="ctx"
+              tree={makeFileTreeFixture({
+                view: "all",
+                dirty: true,
+                frozen: false,
+                entries: [
+                  {
+                    name: "docs",
+                    path: "docs",
+                    kind: "directory",
+                    status: "clean",
+                    additions: null,
+                    deletions: null,
+                    children: [
+                      {
+                        name: "spec.md",
+                        path: "docs/spec.md",
+                        kind: "file",
+                        status: "clean",
+                        additions: null,
+                        deletions: null,
+                      },
+                    ],
+                  },
+                  {
+                    name: "src",
+                    path: "src",
+                    kind: "directory",
+                    status: "modified",
+                    additions: 14,
+                    deletions: 3,
+                    children: [
+                      {
+                        name: "app.ts",
+                        path: "src/app.ts",
+                        kind: "file",
+                        status: "modified",
+                        additions: 14,
+                        deletions: 3,
+                      },
+                    ],
+                  },
+                  {
+                    name: "package.json",
+                    path: "package.json",
+                    kind: "file",
+                    status: "clean",
+                    additions: null,
+                    deletions: null,
+                  },
+                ],
+                stats: { files: 3, changed: 1, additions: 14, deletions: 3 },
+              })}
+            />
+          </div>
+        ),
       },
     ],
   },

@@ -409,7 +409,7 @@ function WorktreeDiffBadge(props: {
       ) : null}
     </>
   );
-  if (props.onOpen && !summary.frozen) {
+  if (props.onOpen) {
     return (
       <button className="composer-diff" type="button" aria-label={label} title={label} onClick={props.onOpen}>
         {inner}
@@ -427,7 +427,7 @@ function worktreeDiffLabel(summary: WorktreeDiffSummary): string {
   if (summary.additions > 0) parts.push(`+${summary.additions}`);
   if (summary.deletions > 0) parts.push(`−${summary.deletions}`);
   if (summary.untracked > 0) parts.push(`${summary.untracked} untracked file${summary.untracked === 1 ? "" : "s"}`);
-  if (summary.frozen) return `${parts.join(", ")}. Recorded task changes`;
+  if (summary.frozen) return `${parts.join(", ")}. Recorded task changes. Open file tree`;
   return `${parts.join(", ")}. Open file tree`;
 }
 

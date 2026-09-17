@@ -220,6 +220,43 @@ test("file preview refuses directories and missing files", async () => {
   );
 });
 
+test("after commit, file tree and preview against baseHead still show modified with original and content", async () => {
+  const repo = makeRepo();
+  const baseHead = git(repo, "rev-parse", "HEAD").trim();
+  writeFileSync(path.join(repo, "README.md"), "# repo\nchanged in task\n");
+  git(repo, "add", "README.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "committed work");
+
+  // vs HEAD: clean
+  const treeHead = await inspectProjectFileTree({ repoId: "repo_test", cwd: repo, rootName: "repo" });
+  assert.equal(treeHead.stats.changed, 0);
+
+  // vs baseHead: modified in changed-only view
+  const treeBase = await inspectProjectFileTree({
+    repoId: "repo_test",
+    cwd: repo,
+    rootName: "repo",
+    baseHead,
+    view: "changes",
+  });
+  assert.equal(treeBase.stats.changed, 1);
+  const readmeNode = treeBase.entries.find((e) => e.name === "README.md");
+  assert.equal(readmeNode?.status, "modified");
+
+  // preview vs baseHead: still modified, has original and content
+  const preview = await inspectProjectFilePreview({
+    repoId: "repo_test",
+    cwd: repo,
+    path: "README.md",
+    baseHead,
+  });
+  assert.equal(preview.kind, "text");
+  assert.equal(preview.status, "modified");
+  assert.equal(preview.original, "# repo\n");
+  assert.equal(preview.content, "# repo\nchanged in task\n");
+  assert.ok((preview.additions ?? 0) > 0);
+});
+
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-workspace-repo-"));
   git(repo, "init");

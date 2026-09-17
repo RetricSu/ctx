@@ -7430,6 +7430,53 @@ button.composer-diff {
   font-size: 11px;
 }
 
+.file-tree-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.file-tree-state.is-dirty {
+  color: var(--warning);
+}
+
+.file-tree-state.is-committed {
+  color: var(--success);
+}
+
+.file-tree-state.is-frozen {
+  color: var(--text-muted);
+}
+
+.file-tree-view-toggle {
+  margin-left: auto;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.file-tree-view-toggle:hover {
+  color: var(--text-primary);
+}
+
+.file-tree-note {
+  margin: 0;
+  padding: 0 14px 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.file-tree-empty {
+  margin: 0;
+  padding: 16px 14px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
 .file-tree-body {
   min-height: 0;
   flex: 1;
@@ -7454,6 +7501,15 @@ button.composer-diff {
 
 .file-tree-row:hover {
   background: var(--surface-hover);
+}
+
+.file-tree-row:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.file-tree-row:disabled:hover {
+  background: transparent;
 }
 
 .file-tree-row.is-previewing {
