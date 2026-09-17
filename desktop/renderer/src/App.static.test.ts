@@ -266,10 +266,10 @@ test("custom Agent avatars render through one shared mark with glyph fallback", 
   assert.match(appStyles, /\.agent-roster-item \.agent-avatar-tile \{[^}]*width: 40px;[^}]*height: 40px;/);
   assert.match(appStyles, /\.agent-avatar-controls \.agent-avatar-tile \{[^}]*width: 44px;[^}]*height: 44px;/);
   assert.match(conversationSource, /<AgentAvatarMark agent=\{props\.agent\} glyphSize=\{22\}/);
-  assert.match(conversationSource, /<AgentAvatarMark agent=\{props\.member\} glyphSize=\{22\}/);
+  assert.match(conversationSource, /<AgentAvatarMark agent=\{props\.member\} glyphSize=\{15\}/);
   assert.match(agentManagerSource, /glyphSize=\{20\}/);
-  // The squad assignment result icon matches the chat avatar tile so member photos stay readable.
-  assert.match(appStyles, /\.squad-assignment-result-icon \{[^}]*width: 44px;[^}]*height: 44px;/);
+  // The squad member card mark matches the member photo tile.
+  assert.match(appStyles, /\.squad-member-card-mark \{[^}]*width: 28px;[^}]*height: 28px;/);
   // Side-chat user bubbles align with the 44px avatar + 8px gap used by tool stacks.
   assert.match(appStyles, /\.side-chat-thread \.thread-message\.role-user \{[^}]*padding-left: 52px;/);
   assert.match(appStyles, /\.side-chat-thread \.tool-event-stack \{[^}]*margin-left: 52px;/);
@@ -1203,15 +1203,15 @@ test("squad member cards keep the assignment goal out of the header wall", () =>
 test("squad assignment results render markdown deliveries and the leader bot takes color", () => {
   assert.match(conversationSource, /export function SquadAssignmentResult/);
   assert.match(conversationSource, /export function parseSquadAssignmentResult/);
-  assert.match(conversationSource, /squad-assignment-result-status.*Returned to leader/);
-  assert.match(conversationSource, /<summary>View assignment note<\/summary>/);
+  assert.match(conversationSource, /squad-member-card-meta.*Returned to leader/);
+  assert.match(conversationSource, /squad-member-card-body/);
   assert.match(workflowRailSource, /lane === "member" \? "Returned to leader" : "Completed"/);
   assert.match(workflowRailSource, /props\.canAcceptDelivery && selectedRun\?\.lane !== "member"/);
   assert.match(workflowRailSource, /failedRunGuidance\(selectedRun\.issue, selectedRunCanAcceptDelivery\)/);
   assert.match(appSource, /<SquadAssignmentResult/);
   assert.match(appSource, /has-leader-accent/);
   assert.match(appSource, /selectedTask\.squadSnapshot && currentAgent\?\.color/);
-  assert.match(appStyles, /\.squad-assignment-result-heading/);
+  assert.match(appStyles, /\.squad-member-card/);
   assert.match(appStyles, /\.thread\.has-leader-accent \.thread-message\.role-assistant \.message-avatar\.avatar-ctx/);
   assert.doesNotMatch(appSource, /<p className="squad-assignment-result">/);
   // A known member Agent renders its own mark instead of the generic bot; fixtures carry a previewUrl.
@@ -1221,7 +1221,7 @@ test("squad assignment results render markdown deliveries and the leader bot tak
   assert.match(appSource, /run\.agent\.agentId/);
   assert.match(fixturesSource, /<SquadAssignmentResult message=\{squadAssignmentResultMessage\} member=\{forge\}/);
   assert.match(fixturesSource, /memberMark=\{forge\}/);
-  assert.match(appStyles, /\.squad-assignment-result-icon img\.agent-avatar-img/);
+  assert.match(appStyles, /\.squad-member-card-mark img\.agent-avatar-img/);
 });
 
 test("runtime target remains project-scoped and runtime, profile, model stay switchable", () => {

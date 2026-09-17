@@ -4,7 +4,7 @@ import type { AgentRun, LiveAgentSession, TaskRunEvent, AbortToolCallInput } fro
 import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
 import type { TaskTimelineItem } from "../task-timeline.js";
 import { stripContinuityCandidates } from "../task-timeline.js";
-import { friendlyErrorMessage, MarkdownMessage, modelAttributionTitle, PermissionPrompt, QuestionPrompt, ThreadMessage, ToolEvent } from "./Conversation.js";
+import { friendlyErrorMessage, MarkdownMessage, modelAttributionTitle, oneLineGoal, PermissionPrompt, QuestionPrompt, ThreadMessage, ToolEvent } from "./Conversation.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 
 interface SquadMemberCardProps {
@@ -53,10 +53,6 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
       ) : pendingPermission ? <p className="squad-member-card-alert">Needs your permission. Open to review.</p> : null}
     </article>
   );
-}
-
-function oneLineGoal(goal: string): string {
-  return goal.replaceAll(/\s+/g, " ").trim();
 }
 
 function renderMemberTimeline(props: SquadMemberCardProps): ReactElement[] {

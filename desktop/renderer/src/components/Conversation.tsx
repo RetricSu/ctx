@@ -4,6 +4,7 @@ import {
   Bot,
   ArrowRightLeft,
   Check,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -792,25 +793,46 @@ export function parseSquadAssignmentResult(message: string): { memberName: strin
   return { memberName, goal, summary: body.trim() };
 }
 
-export function SquadAssignmentResult(props: { message: string; member?: AgentMarkSource | null; model?: string | null }): ReactElement {
+export function oneLineGoal(goal: string): string {
+  return goal.replaceAll(/\s+/g, " ").trim();
+}
+
+export function SquadAssignmentResult(props: {
+  message: string;
+  member?: AgentMarkSource | null;
+  model?: string | null;
+  defaultOpen?: boolean;
+}): ReactElement {
+  const [open, setOpen] = useState(props.defaultOpen ?? false);
   const parsed = parseSquadAssignmentResult(props.message);
   const memberName = parsed?.memberName ?? "member";
+  const goal = parsed?.goal ?? null;
   const summary = parsed ? parsed.summary : props.message.trim();
   const memberAvatarTitle = modelAttributionTitle(props.model);
   return (
-    <article className="squad-assignment-result">
-      <header className="squad-assignment-result-heading">
-        <span className="squad-assignment-result-icon" title={memberAvatarTitle}>{props.member ? <AgentAvatarMark agent={props.member} glyphSize={22} /> : <Bot size={15} />}</span>
-        <span className="squad-assignment-result-title">
-          <small>Returned to leader</small>
-          <strong>{memberName}</strong>
+    <article className={`squad-member-card squad-assignment-result is-success${open ? " is-open" : ""}`}>
+      <button
+        type="button"
+        className="squad-member-card-header"
+        onClick={() => setOpen((current) => !current)}
+        aria-expanded={open}
+      >
+        <span className="squad-member-card-mark" title={memberAvatarTitle}>
+          {props.member ? <AgentAvatarMark agent={props.member} glyphSize={15} /> : <Bot size={15} />}
         </span>
-        <span className="squad-assignment-result-status"><Check size={12} />Returned to leader</span>
-      </header>
-      <details className="squad-assignment-result-details">
-        <summary>View assignment note</summary>
-        {summary ? <MarkdownMessage text={summary} /> : <p className="muted-answer">No summary.</p>}
-      </details>
+        <span className="squad-member-card-copy">
+          <strong>{memberName}</strong>
+          <small className="squad-member-card-meta">Returned to leader</small>
+          {goal && !open ? <span className="squad-member-card-goal" title={goal}>{oneLineGoal(goal)}</span> : null}
+        </span>
+        <ChevronDown size={15} />
+      </button>
+      {open ? (
+        <div className="squad-member-card-body">
+          {goal ? <p className="squad-member-card-brief">{goal}</p> : null}
+          {summary ? <MarkdownMessage text={summary} /> : <p className="muted-answer">No summary.</p>}
+        </div>
+      ) : null}
     </article>
   );
 }
