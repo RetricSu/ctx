@@ -114,13 +114,13 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const sideRuns = props.runs.filter((run) => run.lane === "side");
   const agentColorById = new Map(props.agents.map((agent) => [agent.id, agent.color]));
   const sideChatActive = hasLiveSideSession(props.liveSessions, props.task.id);
-  const memberLive = props.liveSessions.some((session) => session.taskId === props.task.id && session.lane === "member");
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
+  const actionUnavailable = props.busy || !mainInactive || !actionAgent;
+  const sideChatUnavailable = actionUnavailable || sideChatActive;
   const showLeaveTask = canAbandonTask(props.task.status);
   const showDeleteTask = canDeleteTask(props.task) && Boolean(props.onDelete);
-  const hasDelivery = !memberLive && (props.deliveryReview || props.deliveryAccepting || ["accepted", "abandoned", "delivery_review"].includes(props.task.status));
   const hasLiveRuns = props.runs.some((run) => hasLiveRun(props.liveSessions, run.id) && isAgentRunInProgress(run.status));
-  const defaultTab: AgentControlTab = (hasDelivery && ["delivery_review", "accepted", "abandoned"].includes(props.task.status))
+  const defaultTab: AgentControlTab = (["delivery_review", "accepted", "abandoned"].includes(props.task.status))
     ? "delivery"
     : (props.runs.length > 0 ? "runs" : "actions");
   const [activeTab, setActiveTab] = useState<AgentControlTab | null>(props.initialTab ?? null);
@@ -129,16 +129,14 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
     setActiveTab(props.initialTab ?? null);
   }, [props.task.id, props.task.status, props.initialTab]);
 
-  const currentTab: AgentControlTab = (activeTab && (activeTab !== "delivery" || hasDelivery))
-    ? activeTab
-    : defaultTab;
+  const currentTab: AgentControlTab = activeTab ?? defaultTab;
 
   const tabs: Array<{ id: AgentControlTab; label: string; dot?: "attention" | "working" | "success" }> = [
-    ...(hasDelivery ? [{
+    {
       id: "delivery" as const,
       label: "Delivery",
       ...(props.task.status === "delivery_review" ? { dot: "attention" as const } : props.task.status === "accepted" ? { dot: "success" as const } : {}),
-    }] : []),
+    },
     {
       id: "runs" as const,
       label: "Runs",
@@ -283,28 +281,26 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       </summary>
       <section className="agent-control-panel" aria-label="Agent controls">
         {props.handoffProgress ? <HandoffPanelStatus progress={props.handoffProgress} /> : null}
-        {tabs.length > 1 ? (
-          <div className="agent-control-tabs-bar">
-            <div className="agent-control-tabs" role="tablist" aria-label="Agent control sections">
-              {tabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={currentTab === tab.id}
-                  className={`agent-control-tab${currentTab === tab.id ? " is-active" : ""}`}
-                  onClick={() => setActiveTab(tab.id)}
-                >
-                  {tab.dot ? <span className={`status-dot is-${tab.dot}`} /> : null}
-                  <span>{tab.label}</span>
-                </button>
-              ))}
-            </div>
+        <div className="agent-control-tabs-bar">
+          <div className="agent-control-tabs" role="tablist" aria-label="Agent control sections">
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={currentTab === tab.id}
+                className={`agent-control-tab${currentTab === tab.id ? " is-active" : ""}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.dot ? <span className={`status-dot is-${tab.dot}`} /> : null}
+                <span>{tab.label}</span>
+              </button>
+            ))}
           </div>
-        ) : null}
+        </div>
 
         <div className="agent-control-tab-content" role="tabpanel" aria-label={`${currentTab} content`}>
-          {currentTab === "delivery" && hasDelivery ? (
+          {currentTab === "delivery" ? (
             <DeliveryControl
               task={props.task}
               review={props.deliveryReview}
@@ -361,62 +357,57 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
 
           {currentTab === "actions" ? (
             <>
-              {mainInactive ? (
-                <section className="agent-control-section">
-                  {availableAgents.length > 0 && actionAgent ? (
-                    <>
-                      <div className="agent-control-actions">
-                        <div className="agent-action-option">
-                          <button
-                            className={`agent-action${actionForm === "side" ? " is-selected" : ""}`}
-                            type="button"
-                            aria-expanded={actionForm === "side"}
-                            aria-controls="agent-action-side-form"
-                            disabled={props.busy || sideChatActive}
-                            onClick={() => setActionForm(actionForm === "side" ? null : "side")}
-                          >
-                            <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
-                            <span className="agent-action-copy">
-                              <strong>Side chat</strong>
-                              <small>Read-only advice; only what you send reaches {ownerName}.</small>
-                            </span>
-                            <ChevronRight className="agent-action-chevron" size={15} />
-                          </button>
-                          {actionForm === "side" ? actionConfiguration : null}
-                        </div>
-                        <div className="agent-action-option">
-                          <button
-                            className={`agent-action${actionForm === "handoff" ? " is-selected" : ""}`}
-                            type="button"
-                            aria-expanded={actionForm === "handoff"}
-                            aria-controls="agent-action-handoff-form"
-                            disabled={props.busy}
-                            onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
-                          >
-                            <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
-                            <span className="agent-action-copy">
-                              <strong>Hand off</strong>
-                              <small>Start a new task; this one stays open.</small>
-                            </span>
-                            <ChevronRight className="agent-action-chevron" size={15} />
-                          </button>
-                          {actionForm === "handoff" ? actionConfiguration : null}
-                        </div>
-                      </div>
-                      {props.task.handedOffToTaskId ? (
-                        <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffToTaskId!)}>
-                          Handed off → open new chat
-                        </button>
-                      ) : null}
-                      {props.task.handedOffFromTaskId ? (
-                        <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffFromTaskId!)}>
-                          Opened from a handoff
-                        </button>
-                      ) : null}
-                    </>
-                  ) : <p className="agent-control-empty">No other active Agent is available.</p>}
-                </section>
-              ) : null}
+              <section className="agent-control-section">
+                <div className="agent-control-actions">
+                  <div className="agent-action-option">
+                    <button
+                      className={`agent-action${actionForm === "side" ? " is-selected" : ""}`}
+                      type="button"
+                      aria-expanded={actionForm === "side"}
+                      aria-controls="agent-action-side-form"
+                      disabled={sideChatUnavailable}
+                      onClick={() => setActionForm(actionForm === "side" ? null : "side")}
+                    >
+                      <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
+                      <span className="agent-action-copy">
+                        <strong>Side chat</strong>
+                        <small>Read-only advice; only what you send reaches {ownerName}.</small>
+                      </span>
+                      <ChevronRight className="agent-action-chevron" size={15} />
+                    </button>
+                    {actionForm === "side" ? actionConfiguration : null}
+                  </div>
+                  <div className="agent-action-option">
+                    <button
+                      className={`agent-action${actionForm === "handoff" ? " is-selected" : ""}`}
+                      type="button"
+                      aria-expanded={actionForm === "handoff"}
+                      aria-controls="agent-action-handoff-form"
+                      disabled={actionUnavailable || sideChatActive}
+                      onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
+                    >
+                      <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
+                      <span className="agent-action-copy">
+                        <strong>Hand off</strong>
+                        <small>Start a new task; this one stays open.</small>
+                      </span>
+                      <ChevronRight className="agent-action-chevron" size={15} />
+                    </button>
+                    {actionForm === "handoff" ? actionConfiguration : null}
+                  </div>
+                </div>
+                {!actionAgent ? <p className="agent-control-empty">No other active Agent is available.</p> : null}
+                {props.task.handedOffToTaskId ? (
+                  <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffToTaskId!)}>
+                    Handed off → open new chat
+                  </button>
+                ) : null}
+                {props.task.handedOffFromTaskId ? (
+                  <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffFromTaskId!)}>
+                    Opened from a handoff
+                  </button>
+                ) : null}
+              </section>
               {showDeleteTask ? (
                 <section className="agent-control-section delete-task-control">
                   <header>
@@ -436,11 +427,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                     </span>
                   </header>
                   <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
-                </section>
-              ) : null}
-              {!mainInactive && !showDeleteTask && !showLeaveTask ? (
-                <section className="agent-control-section">
-                  <p className="agent-control-empty">No actions available for this task.</p>
                 </section>
               ) : null}
             </>

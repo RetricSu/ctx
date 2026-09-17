@@ -301,7 +301,11 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(workflowRailSource, /if \(!handoffConfirming\) \{\s*setHandoffConfirming\(true\);\s*return;/);
   assert.match(workflowRailSource, /Hand off to \$\{actionAgent\.name\}\?/);
   assert.match(workflowRailSource, /agent-action-confirm/);
-  assert.match(workflowRailSource, /\{mainInactive \? \(\s*<section className="agent-control-section">/);
+  assert.match(workflowRailSource, /const actionUnavailable = props\.busy \|\| !mainInactive \|\| !actionAgent;/);
+  assert.match(workflowRailSource, /disabled=\{sideChatUnavailable\}/);
+  assert.match(workflowRailSource, /disabled=\{actionUnavailable \|\| sideChatActive\}/);
+  assert.doesNotMatch(workflowRailSource, /\{mainInactive \? \(\s*<section className="agent-control-section">/);
+  assert.doesNotMatch(workflowRailSource, /tabs\.length > 1/);
   assert.match(workflowRailSource, /className="agent-action-config-grid"[\s\S]*?<small>Chat with<\/small>[\s\S]*?<small>Run with<\/small>/);
   assert.match(workflowRailSource, /aria-expanded=\{actionForm === "side"\}/);
   assert.match(workflowRailSource, /\{actionForm === "side" \? actionConfiguration : null\}/);
@@ -586,8 +590,8 @@ test("delivery controls stay quiet while a squad member is live", () => {
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive && !memberLive/);
   assert.match(appSource, /deliveryReview\?\.taskId === selectedTask\.id \|\| memberLive/);
   assert.match(appSource, /not idle\|assigned squad member\|delivery inspection is not available/);
-  assert.match(workflowRailSource, /const memberLive = props\.liveSessions\.some\(\(session\) => session\.taskId === props\.task\.id && session\.lane === "member"\)/);
-  assert.match(workflowRailSource, /!memberLive && \(props\.deliveryReview \|\| props\.deliveryAccepting/);
+  assert.match(workflowRailSource, /id: "delivery" as const/);
+  assert.doesNotMatch(workflowRailSource, /hasDelivery|memberLive/);
 });
 
 test("switching back to an accepting task keeps its in-progress state visible", () => {
@@ -599,7 +603,7 @@ test("switching back to an accepting task keeps its in-progress state visible", 
   assert.match(appSource, /placeholder=\{deliveryAccepting\s*\? "Accepting delivery… You can chat again when it finishes"/);
   assert.doesNotMatch(appSource, /placeholder=\{!deliveryAccepting\s*\? "Accepting delivery/);
   assert.match(workflowRailSource, /deliveryAccepting: boolean/);
-  assert.match(workflowRailSource, /props\.deliveryReview \|\| props\.deliveryAccepting/);
+  assert.match(workflowRailSource, /review=\{props\.deliveryReview\}/);
   assert.match(workflowRailSource, /if \(running\) \{[\s\S]*?No check configured · finalizing delivery/);
   assert.match(workflowRailSource, /props\.acceptingDelivery \? "Accepting delivery…" : "Accept delivery"/);
   assert.match(workflowRailSource, /Running for/);
