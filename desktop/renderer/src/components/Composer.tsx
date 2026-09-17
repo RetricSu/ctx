@@ -129,7 +129,7 @@ export function Composer(props: ComposerProps): ReactElement {
   const selectedOwner = props.owner ?? (props.agentId ? { type: "agent" as const, id: props.agentId } : null);
   const selectedModel = props.modelCatalog?.models.find((model) => `${model.providerId ?? ""}/${model.modelId}` === `${props.runtimeTarget.model?.providerId ?? ""}/${props.runtimeTarget.model?.modelId}`) ?? null;
   const resolvedRuntimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
-  const runtimeLabel = props.runtimeInherited ? `Agent default · ${resolvedRuntimeLabel}` : resolvedRuntimeLabel;
+  const runtimeLabel = props.runtimeInherited ? `Default · ${resolvedRuntimeLabel}` : resolvedRuntimeLabel;
   const hasAttachments = props.imageAttachments.length > 0 || props.fileAttachments.length > 0;
   const canSubmit = !props.disabled
     && !props.busy

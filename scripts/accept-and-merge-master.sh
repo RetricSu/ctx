@@ -50,7 +50,8 @@ if [[ -n "$(git -C "$worktree" status --porcelain)" ]]; then
 fi
 
 primary="$(git -C "$worktree" worktree list --porcelain | awk '
-  $1 == "worktree" { print substr($0, 10); exit }
+  $1 == "worktree" && !found { found = substr($0, 10) }
+  END { if (found) print found }
 ')"
 if [[ -z "$primary" || ! -d "$primary" ]]; then
   feedback "Could not locate the primary checkout."
