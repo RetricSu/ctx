@@ -1312,7 +1312,7 @@ test("a wiped ctx checkout can start a new kickoff without committing the deleti
 
 test("assistant copy renders markdown, runtime errors are parsed, and tool chains stack tightly", () => {
   assert.match(conversationSource, /export function MarkdownMessage/);
-  assert.match(conversationSource, /export function MarkdownCodeBlock/);
+  assert.match(conversationSource, /copyToClipboard\(props\.value\)/);
   assert.match(conversationSource, /export function friendlyErrorMessage/);
   assert.match(appSource, /<MarkdownMessage text=\{copyText\}/);
   assert.match(appSource, /friendlyErrorMessage\(event\.message\)/);

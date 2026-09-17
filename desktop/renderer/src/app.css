@@ -4774,6 +4774,12 @@ button.composer-diff {
   background: rgba(31, 33, 35, 0.08);
 }
 
+.thread-message.role-user .markdown-code-copy.is-copied,
+.thread-message.role-user .markdown-code-copy.is-copied:hover:not(:disabled) {
+  background: rgba(31, 33, 35, 0.08);
+  color: var(--success);
+}
+
 .thread-message.role-user .markdown-body code {
   background: rgba(31, 33, 35, 0.08);
 }
@@ -5178,16 +5184,16 @@ button.composer-diff {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
-  overflow: hidden;
 }
 
 .markdown-code-header {
   display: flex;
-  min-height: 28px;
+  min-height: 24px;
   align-items: center;
   justify-content: space-between;
   padding: 2px 6px 2px 10px;
   border-bottom: 1px solid var(--border-subtle);
+  border-radius: calc(var(--radius-sm) - 1px) calc(var(--radius-sm) - 1px) 0 0;
   background: rgba(0, 0, 0, 0.015);
 }
 
@@ -5207,7 +5213,7 @@ button.composer-diff {
   margin-left: auto;
   border: 0;
   border-radius: var(--radius-xs);
-  padding: 3px 6px;
+  padding: 2px 6px;
   background: transparent;
   color: var(--text-icon-muted);
   font-size: 11px;
@@ -5222,7 +5228,9 @@ button.composer-diff {
   color: var(--text-primary);
 }
 
-.markdown-code-copy.is-copied {
+.markdown-code-copy.is-copied,
+.markdown-code-copy.is-copied:hover:not(:disabled) {
+  background: var(--surface-hover);
   color: var(--success);
 }
 
