@@ -305,6 +305,10 @@ export function App(): ReactElement {
   const [worktreePanelOpen, setWorktreePanelOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
+  const [previewHost, setPreviewHost] = useState<HTMLElement | null>(null);
+  const previewHostRef = useCallback((element: HTMLElement | null) => {
+    setPreviewHost(element);
+  }, []);
   const [floorOpen, setFloorOpen] = useState(false);
   const [deskPanelOpen, setDeskPanelOpen] = useState(false);
   // The selected Manager conversation: a run id, or null to follow the latest
@@ -3105,7 +3109,7 @@ export function App(): ReactElement {
         ) : null}
 
         <div className="workspace-body">
-        <div className="workspace-main">
+        <div className="workspace-main" ref={previewHostRef}>
         {!activeProject ? (
           <div className="main-scroll" ref={scrollRef}>
             <EmptyProject onOpen={() => void chooseProject()} busy={busyAction === "choose-project"} />
@@ -3496,6 +3500,7 @@ export function App(): ReactElement {
             repoId={activeProject.repoId}
             taskId={selectedTask?.id ?? null}
             projectName={activeProject.name}
+            previewHost={previewHost}
           />
         ) : null}
         </div>

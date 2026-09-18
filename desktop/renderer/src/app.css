@@ -7378,6 +7378,7 @@ button.composer-diff {
 
 .workspace-main {
   container: workspace / size;
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 1;
@@ -7792,10 +7793,18 @@ button.composer-diff {
   background: rgba(32, 33, 36, 0.24);
 }
 
+.file-preview-backdrop.is-contained,
+.workspace-main > .file-preview-backdrop {
+  position: absolute;
+  inset: 0;
+}
+
 .file-preview-dialog {
   display: flex;
-  width: min(920px, calc(100vw - 48px));
-  height: min(780px, calc(100vh - 48px));
+  width: min(920px, 100%);
+  max-width: 100%;
+  height: min(780px, 100%);
+  max-height: 100%;
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--border-strong);

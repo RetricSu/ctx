@@ -2010,6 +2010,78 @@ function FilePreviewFixture(props: {
   );
 }
 
+function FileTreeContainedFixture(): ReactElement {
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  return (
+    <div className="workspace-body" style={{ height: 520, width: 1040, display: "flex", position: "relative" }}>
+      <div className="workspace-main" ref={setHost} style={{ flex: 1, minWidth: 0, position: "relative", display: "flex", flexDirection: "column" }}>
+        <div className="main-scroll" style={{ flex: 1, background: "var(--surface-subtle)" }} />
+      </div>
+      <FileTree
+        repoId="repo_test"
+        taskId="task_1"
+        projectName="ctx"
+        previewHost={host}
+        initialPreview={{
+          path: "src/app.ts",
+          name: "app.ts",
+          preview: makeFilePreview({
+            path: "src/app.ts",
+            name: "app.ts",
+            status: "modified",
+            additions: 14,
+            deletions: 3,
+            original: "export function greet(name: string): string {\n  return `Hello, ${name}`;\n}\n",
+            content: "export function greet(name: string): string {\n  const greeting = `Hello, ${name}`;\n  return greeting;\n}\n",
+          }),
+        }}
+        tree={makeFileTreeFixture({
+          view: "changes",
+          dirty: true,
+          frozen: false,
+          entries: [
+            {
+              name: "src",
+              path: "src",
+              kind: "directory",
+              status: "modified",
+              additions: 14,
+              deletions: 3,
+              children: [
+                {
+                  name: "app.ts",
+                  path: "src/app.ts",
+                  kind: "file",
+                  status: "modified",
+                  additions: 14,
+                  deletions: 3,
+                },
+                {
+                  name: "new.ts",
+                  path: "src/new.ts",
+                  kind: "file",
+                  status: "untracked",
+                  additions: null,
+                  deletions: null,
+                },
+              ],
+            },
+            {
+              name: "README.md",
+              path: "README.md",
+              kind: "file",
+              status: "modified",
+              additions: 2,
+              deletions: 0,
+            },
+          ],
+          stats: { files: 3, changed: 3, additions: 16, deletions: 3 },
+        })}
+      />
+    </div>
+  );
+}
+
 function TerminalPanelFixture(props: { open: boolean }): ReactElement {
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -4113,6 +4185,13 @@ const catalog: FixtureSection[] = [
             />
           </div>
         ),
+      },
+      {
+        id: "preview-contained",
+        title: "Contained preview with tree",
+        note: "preview is portalled into workspace-main; tree stays fully visible and interactive",
+        width: 1040,
+        render: () => <FileTreeContainedFixture />,
       },
     ],
   },
