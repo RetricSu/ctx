@@ -23,6 +23,7 @@ import { taskStatusLabel, taskStatusTone } from "../task-status.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 import { UsagePanel } from "./UsagePanel.js";
+import { NotificationListItem } from "./Notification.js";
 
 interface SidebarProps {
   projects: SavedProject[];
@@ -155,9 +156,11 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 {reminders.length > 0 ? (
                   <div className="reminders-list">
                     {reminders.map((reminder) => (
-                      <button
+                      <NotificationListItem
                         key={reminder.id}
-                        type="button"
+                        title={reminder.title}
+                        detail={reminder.detail}
+                        tone={reminder.tone}
                         onClick={() => {
                           closeReminders();
                           const destination = reminder.destination;
@@ -180,10 +183,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                             }
                           }
                         }}
-                      >
-                        <strong>{reminder.title}</strong>
-                        <small>{reminder.detail}</small>
-                      </button>
+                      />
                     ))}
                   </div>
                 ) : (

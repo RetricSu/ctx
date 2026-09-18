@@ -155,3 +155,155 @@
   background: color-mix(in srgb, var(--accent) 8%, var(--surface-subtle));
   color: var(--accent-text);
 }
+
+.notification-list-item {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 7px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-row);
+  padding: var(--space-3);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.notification-list-item:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.notification-list-item:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.notification-list-item > .status-dot {
+  margin-top: 5px;
+}
+
+.notification-list-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.notification-list-copy strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notification-list-copy small {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notification-toast {
+  display: grid;
+  min-height: var(--row-height);
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  pointer-events: auto;
+}
+
+.notification-toast.is-expanded {
+  align-items: start;
+  padding: var(--space-5) var(--space-4);
+}
+
+.notification-toast-icon {
+  display: grid;
+  min-height: var(--control-xs);
+  align-items: center;
+  color: var(--text-icon);
+}
+
+.notification-toast.is-info .notification-toast-icon {
+  color: var(--accent-text);
+}
+
+.notification-toast.is-warning .notification-toast-icon {
+  color: var(--warning);
+}
+
+.notification-toast.is-danger .notification-toast-icon {
+  color: var(--danger);
+}
+
+.notification-toast.is-success .notification-toast-icon {
+  color: var(--success);
+}
+
+.notification-toast-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.notification-toast-copy strong {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.notification-toast-copy span {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notification-toast-copy small {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.notification-toast:not(.is-expanded) .notification-toast-copy small {
+  color: var(--text-secondary);
+  -webkit-line-clamp: 3;
+}
+
+.notification-dismiss {
+  align-self: start;
+}
+
+.notification-toast-actions {
+  display: flex;
+  grid-column: 2 / -1;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding-top: var(--space-1);
+}
+
+.notification-toast-actions .button-primary,
+.notification-toast-actions .button-secondary {
+  min-height: var(--control-xs);
+  padding: var(--space-1) var(--space-4);
+  font-size: var(--text-sm);
+}

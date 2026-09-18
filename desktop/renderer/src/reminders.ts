@@ -1,5 +1,5 @@
 import type { RuntimeInventory, SavedProject, TaskRecord } from "../../shared/ipc.js";
-import { WAITING_TASK_STATUSES } from "../../shared/reminders.js";
+import { WAITING_TASK_STATUSES, waitingTaskTone, type ReminderTone } from "../../shared/reminders.js";
 
 export type ReminderDestination =
   | { kind: "task"; taskId: string }
@@ -10,6 +10,7 @@ export interface ReminderItem {
   id: string;
   title: string;
   detail: string;
+  tone: ReminderTone;
   destination: ReminderDestination;
 }
 
@@ -50,6 +51,7 @@ export function buildReminders(props: BuildRemindersInput): ReminderItem[] {
       id: "runtime",
       title: "Runtime needs attention",
       detail: issue || "No compatible agent runtime was found.",
+      tone: "danger",
       destination: { kind: "runtime" },
     });
   }
@@ -60,6 +62,7 @@ export function buildReminders(props: BuildRemindersInput): ReminderItem[] {
       id: `ctx:${project.repoId}`,
       title: `${project.name} needs review`,
       detail: project.ctxSummary || "Protected context may be impacted.",
+      tone: "warning",
       destination: { kind: "context", repoId: project.repoId },
     });
   }
@@ -73,6 +76,7 @@ export function buildReminders(props: BuildRemindersInput): ReminderItem[] {
       id: `task:${task.id}`,
       title: task.title,
       detail: taskReminderDetail(task),
+      tone: waitingTaskTone(task.status, task.issue),
       destination: { kind: "task", taskId: task.id },
     });
   }

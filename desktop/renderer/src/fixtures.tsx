@@ -3,7 +3,7 @@ import type { TrayHistoryWindow } from "../../shared/ipc.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
-import { MessageCircleQuestion, MessagesSquare, X } from "lucide-react";
+import { MessagesSquare } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -42,7 +42,7 @@ import type {
   WorktreeDiffSummary,
 } from "../../shared/ipc.js";
 import { isAgentRunInProgress } from "../../shared/ipc.js";
-import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
+import { NotificationToast } from "./components/Notification.js";
 import { deliveryCheckFeedback } from "./delivery-check.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
@@ -172,7 +172,7 @@ const chattingTrayPreview: TrayPreview = {
     { id: "a2", role: "assistant", text: "Yes. Load earlier messages above the conversation, or open the task in Ctx." },
   ],
   notifications: [
-    { id: "task:task-fixture", title: "Tray preview card", detail: "Waiting for an answer · Product Lines", taskId: "task-fixture" },
+    { id: "task:task-fixture", title: "Tray preview card", detail: "Waiting for an answer · Product Lines", tone: "info", taskId: "task-fixture" },
   ],
   live: false,
   agent: trayAgent,
@@ -244,7 +244,7 @@ const notificationTrayPreview: TrayPreview = {
   ...chattingTrayPreview,
   notifications: [
     ...chattingTrayPreview.notifications,
-    { id: "task:task-second", title: "Polish the delivery check", detail: "Ready for delivery review · Product Lines", taskId: "task-second" },
+    { id: "task:task-second", title: "Polish the delivery check", detail: "Ready for delivery review · Product Lines", tone: "warning", taskId: "task-second" },
   ],
 };
 
@@ -3018,9 +3018,9 @@ const catalog: FixtureSection[] = [
   },
   {
     id: "acceptance-toast",
-    title: "Acceptance failure toast",
-    component: "AcceptanceFailureToast",
-    files: ["AcceptanceFailureToast.tsx"],
+    title: "Notifications",
+    component: "NotificationToast",
+    files: ["Notification.tsx"],
     fixtures: [
       {
         id: "check-failed",
@@ -3028,19 +3028,19 @@ const catalog: FixtureSection[] = [
         note: "other task",
         frame: "toast",
         render: () => (
-          <AcceptanceFailureToast
-            notice={{
-              taskId: "task-fixture",
-              taskTitle: "Improve acceptance-fail notifications with task + actions",
-              headline: "Acceptance check failed",
-              detail: "Check command exited 1.",
-              feedback: "The delivery acceptance check failed.",
-            }}
-            busy={false}
-            onOpen={noop}
-            onSend={noop}
-            onDismiss={noop}
-          />
+          <div className="notification-center">
+            <NotificationToast
+              tone="danger"
+              label="Acceptance check failed"
+              title="Improve acceptance-fail notifications with task + actions"
+              message="Check command exited 1."
+              onDismiss={noop}
+              actions={<>
+                <button className="button-secondary" type="button" onClick={noop}>Open task</button>
+                <button className="button-primary" type="button" onClick={noop}><MessagesSquare size={13} />Send to Agent</button>
+              </>}
+            />
+          </div>
         ),
       },
       {
@@ -3049,19 +3049,19 @@ const catalog: FixtureSection[] = [
         note: "fingerprint",
         frame: "toast",
         render: () => (
-          <AcceptanceFailureToast
-            notice={{
-              taskId: "task-fixture",
-              taskTitle: "Ship context review",
-              headline: "Delivery wasn't accepted",
-              detail: "Worktree changed after the last delivery review. Run delivery review again.",
-              feedback: "Delivery could not be accepted.",
-            }}
-            busy={false}
-            onOpen={noop}
-            onSend={noop}
-            onDismiss={noop}
-          />
+          <div className="notification-center">
+            <NotificationToast
+              tone="danger"
+              label="Delivery wasn't accepted"
+              title="Ship context review"
+              message="Worktree changed after the last delivery review. Run delivery review again."
+              onDismiss={noop}
+              actions={<>
+                <button className="button-secondary" type="button" onClick={noop}>Open task</button>
+                <button className="button-primary" type="button" onClick={noop}><MessagesSquare size={13} />Send to Agent</button>
+              </>}
+            />
+          </div>
         ),
       },
       {
@@ -3070,19 +3070,19 @@ const catalog: FixtureSection[] = [
         note: "Send to Agent in flight",
         frame: "toast",
         render: () => (
-          <AcceptanceFailureToast
-            notice={{
-              taskId: "task-fixture",
-              taskTitle: "Improve acceptance-fail notifications with task + actions",
-              headline: "Acceptance check failed",
-              detail: "Check command exited 1.",
-              feedback: "The delivery acceptance check failed.",
-            }}
-            busy
-            onOpen={noop}
-            onSend={noop}
-            onDismiss={noop}
-          />
+          <div className="notification-center">
+            <NotificationToast
+              tone="danger"
+              label="Acceptance check failed"
+              title="Improve acceptance-fail notifications with task + actions"
+              message="Check command exited 1."
+              onDismiss={noop}
+              actions={<>
+                <button className="button-secondary" type="button" onClick={noop}>Open task</button>
+                <button className="button-primary" type="button" disabled onClick={noop}><MessagesSquare size={13} />Send to Agent</button>
+              </>}
+            />
+          </div>
         ),
       },
       {
@@ -3091,23 +3091,16 @@ const catalog: FixtureSection[] = [
         note: "preview with Open task action",
         frame: "toast",
         render: () => (
-          <div className="toast toast-acceptance toast-question" role="alert">
-            <div className="toast-acceptance-head">
-              <span className="toast-acceptance-icon" aria-hidden="true">
-                <MessageCircleQuestion size={15} />
-              </span>
-              <div className="toast-acceptance-copy">
-                <strong>Agent question</strong>
-                <span title="Database schema migration">Database schema migration</span>
-                <small>Should we create a dedicated reminders module?</small>
-              </div>
-              <button className="icon-button compact" type="button" onClick={noop} aria-label="Dismiss">
-                <X size={15} />
-              </button>
-            </div>
-            <div className="toast-acceptance-actions">
-              <button className="button-primary" type="button" onClick={noop}>Open task</button>
-            </div>
+          <div className="notification-center">
+            <NotificationToast
+              tone="info"
+              icon="question"
+              label="Agent question"
+              title="Database schema migration"
+              message="Should we create a dedicated reminders module?"
+              onDismiss={noop}
+              actions={<button className="button-primary" type="button" onClick={noop}>Open task</button>}
+            />
           </div>
         ),
       },

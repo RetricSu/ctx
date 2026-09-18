@@ -922,6 +922,7 @@ export interface TrayNotification {
   id: string;
   title: string;
   detail: string;
+  tone: "info" | "warning" | "danger";
   taskId: string | null;
 }
 
