@@ -157,9 +157,9 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   assert.match(leader.system, /leader of squad Delivery/);
   assert.match(leader.system, /Builder \(read_write, agent_builder\)/);
   assert.match(leader.system, /Reviewer \(read_only, agent_reviewer\)/);
-  assert.match(leader.system, /assign_squad_member/);
-  assert.match(leader.system, /steer_squad_member/);
-  assert.match(leader.system, /resume_squad_member/);
+  assert.match(leader.system, /assign_agent_work/);
+  assert.match(leader.system, /steer_assignment/);
+  assert.match(leader.system, /resume_assignment/);
   assert.match(leader.system, /User messages arrive while members run/);
   assert.match(leader.system, /short slice of work/);
   assert.match(leader.system, /Do not paste the user message/);
@@ -191,12 +191,13 @@ test("AgentPromptBuilder adds a squad leader contract and isolated member assign
   assert.match(member.system, /squad member assignment/);
   assert.match(member.prompt, /Review the diff/);
   assert.doesNotMatch(member.prompt, /rename_task/);
+  assert.doesNotMatch(member.system, /assign_agent_work|steer_assignment|resume_assignment/);
 
   const side = builder.build({ task, briefing, agent, squad, lane: "side" });
   assert.doesNotMatch(side.system, /leader of squad/);
-  assert.doesNotMatch(side.system, /assign_squad_member/);
-  assert.doesNotMatch(side.system, /steer_squad_member/);
-  assert.doesNotMatch(side.system, /resume_squad_member/);
+  assert.doesNotMatch(side.system, /assign_agent_work/);
+  assert.doesNotMatch(side.system, /steer_assignment/);
+  assert.doesNotMatch(side.system, /resume_assignment/);
   assert.match(side.system, /advisory side chat/i);
 });
 
@@ -225,7 +226,7 @@ test("AgentPromptBuilder offers ad-hoc teaming to a solo Agent and describes an 
 
   const solo = builder.build({ task, briefing, agent });
   assert.match(solo.system, /lead this task solo/);
-  assert.match(solo.system, /pull any roster Agent into an ad-hoc team with assign_squad_member/);
+  assert.match(solo.system, /pull any roster Agent into an ad-hoc team with assign_agent_work/);
   assert.match(solo.system, /user keeps talking only to you/);
   assert.doesNotMatch(solo.system, /leader of squad/);
 
@@ -338,6 +339,50 @@ test("AgentPromptBuilder exposes Context tools to main lane only and keeps side/
   assert.doesNotMatch(desk.prompt, /list_context/);
   assert.doesNotMatch(desk.prompt, /protect_candidate/);
   assert.doesNotMatch(desk.prompt, /verify_claim/);
+});
+
+test("AgentPromptBuilder gives direct @ conversations a read-only reply contract without dispatch tools", () => {
+  const builder = new AgentPromptBuilder();
+  const task = fakeTask();
+  const briefing: TaskBriefing = {
+    taskId: task.id,
+    title: task.title,
+    worktreePath: task.worktreePath,
+    acceptedClaims: [],
+    taskOnlyCandidates: [],
+    prompt: "Accepted ctx claims:\n- product.boundary: Keep Context authoritative.",
+    createdAt: "2026-08-26T08:00:00.000Z",
+  };
+  const agent: AgentSnapshot = {
+    agentId: "agent_designer",
+    name: "Designer",
+    instructions: "Answer with a visual point of view.",
+    outputContract: "Return a direct reply.",
+    workspaceMode: "read_only",
+    accessCeiling: "ask",
+    continuity: [],
+    capturedAt: "2026-08-26T08:00:00.000Z",
+  };
+
+  const direct = builder.build({
+    task,
+    briefing,
+    agent,
+    lane: "direct",
+    stageInstructions: "The user mentioned you.\n\nMentioning message:\n@Designer what do you think?",
+  });
+  assert.match(direct.system, /direct @ conversation/i);
+  assert.match(direct.system, /read-only/i);
+  assert.match(direct.system, /read_parent_transcript/);
+  assert.match(direct.system, /never visible/i);
+  // Dispatch, rename, and Context-mutation tools stay out of the direct contract.
+  assert.doesNotMatch(direct.system, /assign_agent_work/);
+  assert.doesNotMatch(direct.system, /steer_assignment/);
+  assert.doesNotMatch(direct.system, /resume_assignment/);
+  assert.doesNotMatch(direct.system, /leader of squad|lead this task solo/);
+  assert.doesNotMatch(direct.prompt, /rename_task/);
+  assert.doesNotMatch(direct.prompt, /verify_claim/);
+  assert.match(direct.prompt, /@Designer what do you think\?/);
 });
 
 function fakeTask(): TaskRecord {

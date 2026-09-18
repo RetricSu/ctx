@@ -1,5 +1,5 @@
 import { mergeToolDetail } from "../../shared/tool-detail.js";
-import { isTaskLabel, type AgentRun, type ImageAttachmentMetadata, type RunEventRecord, type RuntimeError, type TaskPermissionRequest, type TaskQuestionRequest, type TaskRecord, type TaskRunEvent, type TaskStatus } from "../../shared/ipc.js";
+import { isTaskLabel, type AgentMention, type AgentRun, type ImageAttachmentMetadata, type RunEventRecord, type RuntimeError, type TaskPermissionRequest, type TaskQuestionRequest, type TaskRecord, type TaskRunEvent, type TaskStatus } from "../../shared/ipc.js";
 
 export interface MessageTiming {
   startedAt: string;
@@ -318,7 +318,8 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
       message: payload.message,
       status: payload.status,
       ...(isImageAttachments(payload.attachments) ? { attachments: payload.attachments } : {}),
-      ...(payload.source === "initial" || payload.source === "followup" || payload.source === "squad-assignment" ? { source: payload.source } : {}),
+      ...(payload.source === "initial" || payload.source === "followup" || payload.source === "squad-assignment" || payload.source === "direct-mention" ? { source: payload.source } : {}),
+      ...(isAgentMentions(payload.mentions) ? { mentions: payload.mentions } : {}),
     };
   }
   if (record.kind === "permission" && isPermissionRequest(payload.request)) {
@@ -360,6 +361,14 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
 
 function isFollowupStatus(value: unknown): value is "queued" | "sent" | "cancelled" {
   return value === "queued" || value === "sent" || value === "cancelled";
+}
+
+function isAgentMentions(value: unknown): value is AgentMention[] {
+  return Array.isArray(value) && value.every((entry) => entry
+    && typeof entry === "object"
+    && !Array.isArray(entry)
+    && typeof (entry as AgentMention).agentId === "string"
+    && typeof (entry as AgentMention).name === "string");
 }
 
 function isRuntimeError(value: unknown): value is RuntimeError {

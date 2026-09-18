@@ -45,6 +45,8 @@ export interface CreateAgentRunInput {
   inputArtifactIds?: string[];
   attempt?: number;
   baseHead?: string;
+  /** Direct lane only: owner name when the owning Agent's text spawned this run; absent means the user mentioned it. */
+  invitedBy?: string | null;
 }
 
 export class WorkflowService {
@@ -171,6 +173,7 @@ export class WorkflowService {
         issue: null,
         activeMs: 0,
         busyStartedAt: null,
+        ...(input.invitedBy ? { invitedBy: input.invitedBy } : {}),
       };
       state.agentRuns[agentRun.id] = agentRun;
       if (task) {
@@ -270,7 +273,8 @@ export class WorkflowService {
       }
       for (const task of Object.values(state.tasks)) {
         if (task.status === "accepted" || task.status === "abandoned") continue;
-        const relevant = agentRuns.some((run) => run.taskId === task.id);
+        // Read-only direct @ conversations never flag the task itself.
+        const relevant = agentRuns.some((run) => run.taskId === task.id && run.lane !== "direct");
         if (relevant) state.tasks[task.id] = applyTaskStatus(task, "needs_attention", now, "App restarted during an Agent Run. Inspect before retrying.");
       }
       this.reconcileAssignmentRecords(state, now, null, "stopped", "App restarted while this Agent Run was active. Inspect evidence and retry as a new attempt.");
@@ -367,7 +371,7 @@ export function aggregateTaskStatus(
   // leader transition is allowed to make that claim. Keep this rule here, not
   // only in aggregateTaskRecord, because callers may pass the full run list.
   const observed = [...runs]
-    .filter((run) => run.lane !== "side")
+    .filter((run) => run.lane !== "side" && run.lane !== "direct")
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
   if (observed?.lane === "member" && !MEMBER_ACTIVE_RUN_STATUSES.includes(observed.status)) {
     return { status: task.status, issue: task.issue };
@@ -375,7 +379,7 @@ export function aggregateTaskStatus(
   const memberActive = runs.some((run) => run.lane === "member" && MEMBER_ACTIVE_RUN_STATUSES.includes(run.status));
   const latest = [...runs]
     .filter((run) => {
-      if (run.lane === "side") return false;
+      if (run.lane === "side" || run.lane === "direct") return false;
       if (run.lane === "member") return MEMBER_ACTIVE_RUN_STATUSES.includes(run.status);
       // A parked idle leader is still waiting on the member. That must not look
       // like delivery_review, or the UI will try to inspect delivery mid-squad.
@@ -408,6 +412,9 @@ function aggregateTaskRecord(task: TaskRecord, runs: AgentRun[], now: string): T
 }
 
 function shouldMarkRunStale(run: AgentRun): boolean {
+  // Direct @ conversations are anchored to the parent message, not a worktree
+  // snapshot: re-mentioning always resumes the same card.
+  if (run.lane === "direct") return false;
   if (run.lane === "side") {
     // A forwarded side chat is a historical record. Keep "completed" so history
     // still says it was sent to main after the worktree (or delivery) changes.

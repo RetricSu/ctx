@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from "react";
-import { ChevronDown, CircleCheck, CircleX, LoaderCircle, ShieldAlert } from "lucide-react";
+import { ArrowUp, ChevronDown, CircleCheck, CircleX, LoaderCircle, ShieldAlert } from "lucide-react";
 import type { AgentRun, LiveAgentSession, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
 import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
 import type { TaskTimelineItem } from "../task-timeline.js";
@@ -12,6 +12,10 @@ interface SquadMemberCardProps {
   goal?: string | null;
   /** Live Agent definition when available; its own mark (photo or glyph) replaces the status icon. */
   memberMark?: AgentMarkSource | null;
+  /** Direct lane only: owner name when the owner invited this conversation; absent means the user did. */
+  inviter?: string | null;
+  /** Direct lane only: send a card follow-up into this direct conversation. */
+  onFollowup?: ((message: string) => Promise<void> | void) | undefined;
   liveSessions: readonly LiveAgentSession[];
   timeline: TaskTimelineItem[];
   busyAction: string | null;
@@ -25,11 +29,20 @@ interface SquadMemberCardProps {
 
 export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
   const [open, setOpen] = useState(() => isAgentRunInProgress(props.run.status));
+  const isDirect = props.run.lane === "direct";
   const live = hasLiveRun(props.liveSessions, props.run.id) && isAgentRunInProgress(props.run.status);
   const pendingPermission = props.timeline.some((item) => item.kind === "run" && item.event.kind === "permission" && !props.repliedPermissionIds.has(item.event.request.requestId));
-  const tone = live || pendingPermission ? "working" : props.run.status === "failed" || props.run.status === "needs_attention" ? "danger" : props.run.status === "completed" ? "success" : "muted";
+  const tone = live || pendingPermission ? "working" : props.run.status === "failed" || props.run.status === "needs_attention" ? "danger" : props.run.status === "completed" || (isDirect && props.run.status === "idle") ? "success" : "muted";
   const StatusIcon = live ? LoaderCircle : props.run.status === "failed" ? CircleX : pendingPermission ? ShieldAlert : CircleCheck;
-  const label = pendingPermission ? "Needs permission" : live ? "Working" : props.run.status === "completed" ? "Returned to leader" : props.run.status.replaceAll("_", " ");
+  const label = pendingPermission
+    ? "Needs permission"
+    : live
+      ? "Working"
+      : isDirect
+        ? directCardLabel(props.run.status, props.inviter ?? null)
+        : props.run.status === "completed"
+          ? "Returned to leader"
+          : props.run.status.replaceAll("_", " ");
   const memberAvatarTitle = modelAttributionTitle(props.run.runtimeTarget.model?.modelId);
   return (
     <article className={`squad-member-card is-${tone}${open ? " is-open" : ""}`}>
@@ -48,10 +61,60 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
         <div className="squad-member-card-body">
           {props.goal ? <p className="squad-member-card-brief">{props.goal}</p> : null}
           {renderMemberTimeline(props)}
+          {isDirect && props.onFollowup ? <DirectFollowupRow agentName={props.run.agent.name} onSend={props.onFollowup} /> : null}
           {live ? <button className="button-quiet is-danger" type="button" disabled={props.busyAction !== null} onClick={props.onStop}>Stop</button> : null}
         </div>
       ) : pendingPermission ? <p className="squad-member-card-alert">Needs your permission. Open to review.</p> : null}
     </article>
+  );
+}
+
+/** Header meta for a direct @ card: who invited it, then its working state. */
+function directCardLabel(status: AgentRun["status"], inviter: string | null): string {
+  if (status === "pending" || status === "starting") return inviter ? `Invited by ${inviter}` : "Invited";
+  if (status === "idle" || status === "completed") return "Returned";
+  return status.replaceAll("_", " ");
+}
+
+/** Flat follow-up row at the bottom of a direct card; queues while the Agent is working. */
+function DirectFollowupRow(props: { agentName: string; onSend: (message: string) => Promise<void> | void }): ReactElement {
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const send = async () => {
+    const message = draft.trim();
+    if (!message || sending) return;
+    setSending(true);
+    try {
+      await props.onSend(message);
+      setDraft("");
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <form
+      className="side-chat-composer is-flat squad-member-card-followup"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send();
+      }}
+    >
+      <textarea
+        rows={1}
+        maxLength={4_000}
+        aria-label={`Message ${props.agentName}`}
+        placeholder={`Message ${props.agentName}`}
+        value={draft}
+        disabled={sending}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }}
+      />
+      <button className="composer-submit" type="submit" disabled={sending || !draft.trim()} aria-label={`Send to ${props.agentName}`}><ArrowUp size={16} /></button>
+    </form>
   );
 }
 
@@ -69,6 +132,16 @@ function renderMemberTimeline(props: SquadMemberCardProps): ReactElement[] {
       const copy = stripContinuityCandidates(text).trim();
       if (copy) rendered.push(<MarkdownMessage key={`text-${item.id}`} text={copy} />);
       text = "";
+    }
+    // Direct cards are a conversation: show the user's messages too.
+    if (event.kind === "followup" && props.run.lane === "direct" && event.status !== "cancelled") {
+      rendered.push(
+        <ThreadMessage role="user" key={`followup-${item.id}`}>
+          <MarkdownMessage text={event.message} />
+          {event.status === "queued" ? <span className="squad-member-card-queued">Queued</span> : null}
+        </ThreadMessage>,
+      );
+      continue;
     }
     if (event.kind === "tool") {
       rendered.push(

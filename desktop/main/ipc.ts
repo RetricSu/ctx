@@ -14,6 +14,7 @@ import {
   type AnswerProjectMemoryInterviewInput,
   type AnswerMemoryInterviewInput,
   type AgentEditableFields,
+  type AgentMention,
   type CreateAgentInput,
   type CreateTaskInput,
   type TaskStartMode,
@@ -1291,6 +1292,10 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
   const discard = input.discard === true;
   if (input.discard !== undefined && typeof input.discard !== "boolean") throw new Error("discard must be a boolean.");
   if (interrupt && discard) throw new Error("A follow-up cannot be both interrupted and discarded.");
+  const runId = input.runId === undefined ? null : (assertString(input.runId, "runId"), input.runId);
+  const mentions = assertAgentMentions(input.mentions);
+  if (runId && mentions.length > 0) throw new Error("A card follow-up cannot add new mentions.");
+  if ((interrupt || discard) && (runId || mentions.length > 0)) throw new Error("An interrupted or discarded follow-up cannot target a direct conversation or add mentions.");
   if (!input.message.trim() && attachments.length === 0 && !((interrupt || discard) && messageId)) {
     throw new Error("A follow-up message or image attachment is required.");
   }
@@ -1298,10 +1303,31 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
     taskId: input.taskId,
     message: input.message,
     ...(attachments.length ? { attachments } : {}),
+    ...(mentions.length ? { mentions } : {}),
+    ...(runId ? { runId } : {}),
     ...(messageId ? { messageId } : {}),
     ...(interrupt ? { interrupt: true } : {}),
     ...(discard ? { discard: true } : {}),
   };
+}
+
+/** Structured @mentions: at most 3 unique Agent ids, each with id and display name. */
+function assertAgentMentions(value: unknown): AgentMention[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("mentions must be an array.");
+  const mentions: AgentMention[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw new Error("Each mention must be an object.");
+    const record = entry as Record<string, unknown>;
+    assertString(record.agentId, "mention agentId");
+    assertString(record.name, "mention name");
+    if (seen.has(record.agentId)) continue;
+    seen.add(record.agentId);
+    if (seen.size > 3) throw new Error("Mention at most 3 Agents per message.");
+    mentions.push({ agentId: record.agentId, name: record.name });
+  }
+  return mentions;
 }
 
 function assertManagerDeskSendInput(value: unknown): ManagerDeskSendInput {

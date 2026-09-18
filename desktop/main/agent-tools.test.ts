@@ -6,7 +6,7 @@ import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinitio
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
 import {
   applyAgentUpdate,
-  ASSIGN_SQUAD_MEMBER_GOAL_MAX,
+  ASSIGN_AGENT_WORK_GOAL_MAX,
   abortToolCallTool,
   ABORT_TOOL_CALL_NAME,
   createAgentTool,
@@ -78,6 +78,9 @@ import {
   PROTECT_CANDIDATE_NAME,
   readCheckLogTool,
   READ_CHECK_LOG_NAME,
+  readParentTranscriptTool,
+  READ_PARENT_TRANSCRIPT_NAME,
+  parseReadParentTranscriptInput,
   renameTaskTool,
   RENAME_TASK_NAME,
   saveClaimTool,
@@ -91,12 +94,13 @@ import {
   deleteTaskTool,
   DELETE_TASK_NAME,
   parseDeleteTaskInput,
-  steerSquadMemberTool,
-  STEER_SQUAD_MEMBER_NAME,
+  steerAssignmentTool,
+  STEER_ASSIGNMENT_NAME,
+  assignAgentWorkTool,
   parseResumeSquadMemberInput,
-  resumeSquadMemberTool,
-  RESUME_SQUAD_MEMBER_MESSAGE_MAX,
-  RESUME_SQUAD_MEMBER_NAME,
+  resumeAssignmentTool,
+  RESUME_ASSIGNMENT_MESSAGE_MAX,
+  RESUME_ASSIGNMENT_NAME,
   taskTitleNeedsRename,
   updateAgentTool,
   UPDATE_AGENT_NAME,
@@ -240,9 +244,9 @@ test("selectTools hides update_task_owner from side chats and members", () => {
   assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
-test("selectTools hides steer_squad_member from side chats and members", () => {
-  const tool = steerSquadMemberTool(async () => "ok");
-  assert.equal(selectTools([tool], context).map((item) => item.name).join(), STEER_SQUAD_MEMBER_NAME);
+test("selectTools hides steer_assignment from side chats and members", () => {
+  const tool = steerAssignmentTool(async () => "ok");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), STEER_ASSIGNMENT_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.equal(tool.policy.approval, "auto");
@@ -250,14 +254,52 @@ test("selectTools hides steer_squad_member from side chats and members", () => {
   assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
-test("selectTools hides resume_squad_member from side chats and members", () => {
-  const tool = resumeSquadMemberTool(async () => "ok");
-  assert.equal(selectTools([tool], context).map((item) => item.name).join(), RESUME_SQUAD_MEMBER_NAME);
+test("selectTools hides resume_assignment from side chats and members", () => {
+  const tool = resumeAssignmentTool(async () => "ok");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), RESUME_ASSIGNMENT_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
   assert.equal(tool.policy.approval, "auto");
   assert.equal(tool.policy.risk, "low");
   assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("selectTools gives direct @ conversations only read_parent_transcript", () => {
+  const directContext = { ...context, lane: "direct" as const };
+  const transcript = readParentTranscriptTool(async () => "messages");
+  const assign = assignAgentWorkTool(async () => "ok");
+  const rename = renameTaskTool(async () => "ok");
+  const createAgent = createAgentTool(async () => "ok");
+  assert.deepEqual(selectTools([transcript], directContext).map((item) => item.name), [READ_PARENT_TRANSCRIPT_NAME]);
+  assert.deepEqual(selectTools([assign, rename, createAgent], directContext), []);
+  // And the direct-only tool never leaks into other lanes.
+  assert.deepEqual(selectTools([transcript], context), []);
+  assert.deepEqual(selectTools([transcript], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([transcript], { ...context, lane: "member" }), []);
+  assert.equal(transcript.policy.approval, "auto");
+  assert.equal(transcript.policy.risk, "low");
+});
+
+test("parseReadParentTranscriptInput defaults and validates paging", () => {
+  assert.deepEqual(parseReadParentTranscriptInput({}), { before: null, limit: 20 });
+  assert.deepEqual(parseReadParentTranscriptInput({ limit: 5 }), { before: null, limit: 5 });
+  assert.deepEqual(
+    parseReadParentTranscriptInput({ before: "2026-09-18T10:00:00.000Z" }),
+    { before: "2026-09-18T10:00:00.000Z", limit: 20 },
+  );
+  assert.throws(() => parseReadParentTranscriptInput({ before: "not-a-date" }), /ISO timestamp/);
+  assert.throws(() => parseReadParentTranscriptInput({ limit: 0 }), />= 1/);
+  assert.throws(() => parseReadParentTranscriptInput({ limit: 41 }), /<= 40/);
+});
+
+test("dispatch tools use the assign/steer/resume_assignment names, not the retired squad_member names", () => {
+  assert.equal(assignAgentWorkTool(async () => "ok").name, "assign_agent_work");
+  assert.equal(steerAssignmentTool(async () => "ok").name, "steer_assignment");
+  assert.equal(resumeAssignmentTool(async () => "ok").name, "resume_assignment");
+  const retired = ["assign_squad_member", "steer_squad_member", "resume_squad_member"];
+  for (const tool of [assignAgentWorkTool(async () => "ok"), steerAssignmentTool(async () => "ok"), resumeAssignmentTool(async () => "ok")]) {
+    assert.equal(retired.includes(tool.name), false);
+  }
 });
 
 test("selectTools hides update_task from side chats and members", () => {
@@ -671,11 +713,11 @@ test("parseAssignSquadMemberInput truncates a long goal instead of failing", () 
     goal: "Review the diff",
     successCriteria: [],
   });
-  const long = "x".repeat(ASSIGN_SQUAD_MEMBER_GOAL_MAX + 1);
+  const long = "x".repeat(ASSIGN_AGENT_WORK_GOAL_MAX + 1);
   const truncated = parseAssignSquadMemberInput({ agentId: "agent_builder", goal: `  ${long}  ` });
-  assert.equal(truncated.goal.length, ASSIGN_SQUAD_MEMBER_GOAL_MAX);
-  assert.equal(truncated.goal, "x".repeat(ASSIGN_SQUAD_MEMBER_GOAL_MAX));
-  assert.equal(truncated.goalTruncatedFrom, ASSIGN_SQUAD_MEMBER_GOAL_MAX + 1);
+  assert.equal(truncated.goal.length, ASSIGN_AGENT_WORK_GOAL_MAX);
+  assert.equal(truncated.goal, "x".repeat(ASSIGN_AGENT_WORK_GOAL_MAX));
+  assert.equal(truncated.goalTruncatedFrom, ASSIGN_AGENT_WORK_GOAL_MAX + 1);
   assert.throws(() => parseAssignSquadMemberInput({}), /agentId required/);
   assert.throws(() => parseAssignSquadMemberInput({ agentId: "agent_builder" }), /goal required/);
   assert.throws(() => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "   " }), /goal required/);
@@ -703,11 +745,11 @@ test("parseResumeSquadMemberInput truncates a long message instead of failing", 
     agentId: "agent_reviewer",
     message: "Continue from the last finding.",
   });
-  const long = "x".repeat(RESUME_SQUAD_MEMBER_MESSAGE_MAX + 1);
+  const long = "x".repeat(RESUME_ASSIGNMENT_MESSAGE_MAX + 1);
   const truncated = parseResumeSquadMemberInput({ agentId: "agent_builder", message: `  ${long}  ` });
-  assert.equal(truncated.message.length, RESUME_SQUAD_MEMBER_MESSAGE_MAX);
-  assert.equal(truncated.message, "x".repeat(RESUME_SQUAD_MEMBER_MESSAGE_MAX));
-  assert.equal(truncated.messageTruncatedFrom, RESUME_SQUAD_MEMBER_MESSAGE_MAX + 1);
+  assert.equal(truncated.message.length, RESUME_ASSIGNMENT_MESSAGE_MAX);
+  assert.equal(truncated.message, "x".repeat(RESUME_ASSIGNMENT_MESSAGE_MAX));
+  assert.equal(truncated.messageTruncatedFrom, RESUME_ASSIGNMENT_MESSAGE_MAX + 1);
   assert.throws(() => parseResumeSquadMemberInput({}), /agentId required/);
   assert.throws(() => parseResumeSquadMemberInput({ agentId: "agent_builder" }), /message required/);
   assert.throws(() => parseResumeSquadMemberInput({ agentId: "agent_builder", message: "   " }), /message required/);

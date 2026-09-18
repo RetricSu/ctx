@@ -79,6 +79,8 @@ export const TaskThread = memo(function TaskThread(props: {
   agentRuns: AgentRun[];
   memberRuns?: AgentRun[];
   memberTimeline?: TaskTimelineItem[];
+  directRuns?: AgentRun[];
+  onDirectFollowup?: ((runId: string, message: string) => Promise<void>) | undefined;
   assignments?: SquadAssignment[];
   liveSessions?: readonly LiveAgentSession[];
   onStopMember?(runId: string): void;
@@ -304,19 +306,27 @@ export const TaskThread = memo(function TaskThread(props: {
 
 function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[] {
   const rendered: ReactElement[] = [];
-  const memberRuns = [...(props.memberRuns ?? [])].sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
+  // Member assignments and direct @ conversations both render as cards anchored
+  // right after their parent message (creation time), never as a second waterfall.
+  const cardRuns = [...(props.memberRuns ?? []), ...(props.directRuns ?? [])]
+    .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
   let nextMember = 0;
   const flushMembers = (before: string | null) => {
-    while (nextMember < memberRuns.length) {
-      const run = memberRuns[nextMember]!;
+    while (nextMember < cardRuns.length) {
+      const run = cardRuns[nextMember]!;
       const started = run.startedAt ?? run.updatedAt;
       if (before && started > before) break;
+      const isDirect = run.lane === "direct";
       rendered.push(
         <SquadMemberCard
           key={run.id}
           run={run}
           goal={(props.assignments ?? []).find((item) => item.memberRunId === run.id)?.goal ?? null}
           memberMark={props.agents.find((agent) => agent.id === run.agent.agentId) ?? null}
+          {...(isDirect ? {
+            inviter: run.invitedBy ?? null,
+            ...(props.onDirectFollowup ? { onFollowup: (message: string) => props.onDirectFollowup!(run.id, message) } : {}),
+          } : {})}
           liveSessions={props.liveSessions ?? []}
           timeline={(props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id)}
           busyAction={props.busyAction}
@@ -406,7 +416,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   };
 
   const insertDueMembers = (before: string | null) => {
-    const run = memberRuns[nextMember];
+    const run = cardRuns[nextMember];
     if (!run) return;
     const started = run.startedAt ?? run.updatedAt;
     if (before && started > before) return;
@@ -555,6 +565,11 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           <ThreadMessage role="user">
             {event.message ? <MarkdownMessage text={event.message} /> : null}
           </ThreadMessage>
+          {event.mentions?.length ? (
+            <span className="mention-chips" aria-label="Mentioned Agents">
+              {event.mentions.map((mention) => <span className="chip" key={mention.agentId}>@{mention.name}</span>)}
+            </span>
+          ) : null}
           <FollowupDelivered />
           {renderSideSource(event.message)}
         </div>,

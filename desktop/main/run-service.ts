@@ -21,7 +21,7 @@ import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolApprovalRequest, type ToolContext } from "./agent-tools.js";
 import {
   applyAgentUpdate,
-  assignSquadMemberTool,
+  assignAgentWorkTool,
   createAgentTool,
   createSquadTool,
   createTaskTool,
@@ -51,6 +51,7 @@ import {
   parseEdgeString,
   protectCandidateTool,
   readCheckLogTool,
+  readParentTranscriptTool,
   renameTaskTool,
   type RenameTaskToolInput,
   saveClaimTool,
@@ -59,8 +60,8 @@ import {
   startTaskTool,
   deleteTaskTool,
   abortToolCallTool,
-  resumeSquadMemberTool,
-  steerSquadMemberTool,
+  resumeAssignmentTool,
+  steerAssignmentTool,
   updateAgentTool,
   updateTaskOwnerTool,
   updateTaskTool,
@@ -79,6 +80,7 @@ import {
   type ListFilterInput,
   type ProtectCandidateInput,
   type ReadCheckLogInput,
+  type ReadParentTranscriptInput,
   type SaveClaimInput,
   type ShowImageInput,
   type ShowTextInput,
@@ -135,6 +137,7 @@ import {
   taskRosterOwner,
   type AbortToolCallInput,
 } from "../shared/ipc.js";
+import { parseMentions, MENTION_LIMIT } from "../shared/mentions.js";
 import {
   conversationRevealPath,
   inspectRunConversation,
@@ -142,6 +145,7 @@ import {
 } from "./run-conversation.js";
 import type {
   AgentEditableFields,
+  AgentMention,
   AgentRun,
   AgentRunConversationInsight,
   FloorRun,
@@ -184,6 +188,13 @@ import type {
 } from "../shared/ipc.js";
 
 const MAX_SCHEDULE_DELAY_MS = 2_147_483_647;
+/** Direct @ conversations seed with this many recent main-lane messages… */
+const DIRECT_PARENT_MESSAGE_COUNT = 8;
+/** …hard-capped at this many characters. */
+const DIRECT_PARENT_CONTEXT_MAX = 8_000;
+/** read_parent_transcript truncates each message and the whole page. */
+const DIRECT_TRANSCRIPT_MESSAGE_MAX = 1_500;
+const DIRECT_TRANSCRIPT_TOTAL_MAX = 12_000;
 
 interface ActiveRun {
   taskId: string;
@@ -219,6 +230,8 @@ interface ActiveRun {
     request: TaskPermissionRequest;
     previousTaskStatus?: TaskStatus;
   }>;
+  /** Main lane only: offset into outputText already scanned for @mentions. */
+  mentionScanBaseline?: number;
 }
 
 interface HandoffSummaryRequest {
@@ -232,7 +245,7 @@ interface QueuedFollowup {
   id: string;
   message: string;
   attachments: ImageAttachmentInput[];
-  source?: "followup" | "squad-assignment";
+  source?: "followup" | "squad-assignment" | "direct-mention";
 }
 
 /** Last prompt ctx dispatched on an active session, so a provider outage can re-issue it. */
@@ -633,6 +646,395 @@ export class TaskRunService {
     return summary;
   }
 
+  /** Card follow-up: queue into the live direct session or resume the ended one. */
+  private async sendDirectCardFollowup(taskId: string, runId: string, message: string): Promise<void> {
+    const run = await this.workflowService.getAgentRun(runId);
+    if (run.taskId !== taskId) throw new Error("That direct conversation belongs to another task.");
+    if (run.lane !== "direct") throw new Error("Card follow-ups target a direct @ conversation run.");
+    const live = this.liveByRunId(run.id);
+    if (live) {
+      const followup: QueuedFollowup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments: [], source: "direct-mention" };
+      live.pendingFollowups.push(followup);
+      await this.recordAndEmit(live, {
+        taskId,
+        kind: "followup",
+        messageId: followup.id,
+        message,
+        attachments: [],
+        status: "queued",
+        source: "direct-mention",
+      });
+      if (live.sessionIdle && !live.idleHandling) await this.dispatchNextFollowup(live);
+      return;
+    }
+    if (run.status === "stale" || run.status === "completed") {
+      throw new Error("This direct conversation is closed. @ the Agent again from the main composer.");
+    }
+    if (!["idle", "needs_attention", "stopped", "failed"].includes(run.status)) {
+      throw new Error("Wait for the direct conversation to finish responding before sending.");
+    }
+    await this.resumeDirectRun(run, message);
+  }
+
+  /**
+   * User message with @mentions from the main composer: record it on the main
+   * timeline, then start or resume one read-only direct run per mentioned Agent.
+   * The owner is never queued and never woken by these messages.
+   */
+  private async sendMentionFollowup(taskId: string, message: string, mentions: AgentMention[]): Promise<void> {
+    const task = await this.projectService.getTask(taskId);
+    if (["accepted", "abandoned"].includes(task.status)) throw new Error(`Task is ${task.status}.`);
+    const roster = (await this.agentService.listAgents()).filter((agent) => agent.status === "active");
+    const seen = new Set<string>();
+    const resolved: AgentMention[] = [];
+    for (const mention of mentions) {
+      if (seen.has(mention.agentId)) continue;
+      seen.add(mention.agentId);
+      const agent = roster.find((candidate) => candidate.id === mention.agentId);
+      if (!agent) throw new Error(`Agent ${mention.agentId} is not on the active roster.`);
+      if (agent.id === task.ownerAgentId) throw new Error("@ another Agent, not the task owner — the main composer already talks to the owner.");
+      resolved.push({ agentId: agent.id, name: agent.name });
+      if (resolved.length > MENTION_LIMIT) throw new Error(`Mention at most ${MENTION_LIMIT} Agents per message.`);
+    }
+    const runs = await this.workflowService.listTaskAgentRuns(taskId);
+    const latestMain = runs.filter((run) => run.lane === "main").at(-1) ?? null;
+    if (!latestMain) throw new Error("Start the task before @-mentioning Agents.");
+    // Persist the sent message on the latest main run so the parent timeline
+    // shows it, without queueing anything for the owner.
+    const messageId = `followup_${randomBytes(6).toString("hex")}`;
+    const record = await this.eventStore.append({
+      runId: latestMain.id,
+      taskId,
+      kind: "followup",
+      payload: { messageId, message, attachments: [], status: "sent", source: "direct-mention", mentions: resolved },
+    });
+    this.emit({
+      taskId,
+      runId: latestMain.id,
+      agentId: latestMain.agent.agentId,
+      lane: "main",
+      kind: "followup",
+      messageId,
+      message,
+      attachments: [],
+      status: "sent",
+      source: "direct-mention",
+      mentions: resolved,
+      recordId: record.id,
+      sequence: record.sequence,
+      occurredAt: record.createdAt,
+    });
+    for (const mention of resolved) {
+      await this.mentionDirectRun(taskId, mention, message, null);
+    }
+  }
+
+  /** Start or resume the single direct run between this Agent and the task. */
+  private async mentionDirectRun(taskId: string, mention: AgentMention, message: string, invitedBy: string | null): Promise<void> {
+    const live = this.liveDirects(taskId).find((active) => active.agentId === mention.agentId);
+    if (live) {
+      const followup: QueuedFollowup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments: [], source: "direct-mention" };
+      live.pendingFollowups.push(followup);
+      await this.recordAndEmit(live, {
+        taskId,
+        kind: "followup",
+        messageId: followup.id,
+        message,
+        attachments: [],
+        status: "queued",
+        source: "direct-mention",
+      });
+      if (live.sessionIdle && !live.idleHandling) await this.dispatchNextFollowup(live);
+      return;
+    }
+    const runs = await this.workflowService.listTaskAgentRuns(taskId);
+    const ended = runs.filter((run) => run.lane === "direct"
+      && run.agent.agentId === mention.agentId
+      && ["idle", "needs_attention", "stopped", "failed"].includes(run.status)).at(-1) ?? null;
+    if (ended) {
+      await this.resumeDirectRun(ended, message);
+      return;
+    }
+    const inventory = await this.runtimeFactory.inspectAll();
+    const base = await this.agentService.prepareAgentRun({ taskId, agentId: mention.agentId, inventory });
+    // Direct conversations share the task worktree without owning it: always
+    // read-only, regardless of the mentioned Agent's roster workspace mode.
+    const prepared: PreparedAgentRun = {
+      ...base,
+      snapshot: { ...base.snapshot, workspaceMode: "read_only", accessCeiling: "ask" },
+      effectiveAccessMode: "ask",
+    };
+    const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
+    const run = await this.workflowService.createAgentRun({
+      taskId,
+      lane: "direct",
+      prepared,
+      inputFingerprint: fingerprint,
+      ...(invitedBy ? { invitedBy } : {}),
+    });
+    const parentContext = await this.parentLaneContext(taskId, DIRECT_PARENT_MESSAGE_COUNT, DIRECT_PARENT_CONTEXT_MAX);
+    const stageInstructions = [
+      invitedBy
+        ? `${invitedBy}, the owning Agent of this task, mentioned you in the main conversation. Reply directly to that message.`
+        : "The user mentioned you in the main conversation of this task. Reply directly to that message.",
+      "",
+      "Mentioning message:",
+      message,
+      ...(parentContext ? ["", "Recent main conversation (oldest to newest):", parentContext] : []),
+    ].join("\n");
+    await this.executeAgentRun(
+      run,
+      prepared,
+      stageInstructions,
+      null,
+      null,
+      { id: `message_${run.id}`, message, attachments: [], source: "direct-mention" },
+    );
+  }
+
+  /** Resume an ended direct run on the same run id, like side-chat resume. */
+  private async resumeDirectRun(run: AgentRun, message: string): Promise<void> {
+    const task = await this.projectService.getTask(run.taskId);
+    const service = this.runtimeFactory.createService(run.runtimeTarget);
+    const resumed: ActiveRun = {
+      taskId: run.taskId,
+      runId: run.id,
+      agentId: run.agent.agentId,
+      lane: "direct",
+      sessionId: null,
+      service,
+      unsubscribe: () => undefined,
+      checkAbort: null,
+      sessionIdle: false,
+      stopping: false,
+      target: run.runtimeTarget,
+      accessMode: run.effectiveAccessMode,
+      outputText: "",
+      pendingFollowups: [],
+      idleHandling: false,
+      sendingFollowup: false,
+      toolAbortContinuation: false,
+      handoffSummary: null,
+      suppressTextCapture: false,
+      toolSession: null,
+      workspaceMode: "read_only",
+      pendingSquadAssignmentIds: [],
+      reconnect: null,
+      lastReconnectKey: null,
+    };
+    this.listenToService(resumed);
+    this.setActive(resumed);
+    try {
+      await this.workflowService.updateAgentRun(run.id, { status: "starting", issue: null, completedAt: null });
+      await this.attachToolSession(resumed);
+      await service.start({
+        cwd: task.worktreePath,
+        accessMode: run.effectiveAccessMode,
+        workspaceMode: "read_only",
+        target: run.runtimeTarget,
+        ...(resumed.toolSession ? { toolSession: resumed.toolSession } : {}),
+      });
+      let rejoined = false;
+      let sessionId: string | null = null;
+      if (run.sessionId && service.resumeSession) {
+        try {
+          await service.resumeSession(run.sessionId);
+          sessionId = run.sessionId;
+          rejoined = true;
+        } catch {
+          sessionId = null;
+        }
+      }
+      if (!sessionId) sessionId = await service.createSession(`${run.agent.name} direct conversation`);
+      resumed.sessionId = sessionId;
+      // Capture the transcript before the new message is recorded so a re-seed
+      // never echoes the message it is about to deliver.
+      const transcript = rejoined ? "" : await this.recordedTranscript(run.id);
+      await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
+      await this.recordAndEmit(resumed, {
+        taskId: run.taskId,
+        kind: "status",
+        status: "running",
+        message: rejoined
+          ? `Resumed the direct conversation with ${runtimeLabel(run.runtimeTarget)}.`
+          : `Restarted the direct conversation with ${runtimeLabel(run.runtimeTarget)} from the recorded transcript.`,
+      });
+      await this.recordAndEmit(resumed, {
+        taskId: run.taskId,
+        kind: "followup",
+        messageId: `followup_${randomBytes(6).toString("hex")}`,
+        message,
+        attachments: [],
+        status: "sent",
+        source: "direct-mention",
+      });
+      if (rejoined) {
+        this.recordTurnPrompt(resumed, message, undefined, resumed.target.model ?? undefined, false);
+        await service.prompt(sessionId, message, undefined, resumed.target.model ?? undefined);
+      } else {
+        const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
+        const parentContext = await this.parentLaneContext(run.taskId, DIRECT_PARENT_MESSAGE_COUNT, DIRECT_PARENT_CONTEXT_MAX);
+        const stageInstructions = [
+          "This direct @ conversation was restarted after its previous session ended. Continue the conversation from the recorded transcript.",
+          ...(transcript ? [`Transcript so far:\n\n${transcript}`] : []),
+          ...(parentContext ? [`Recent main conversation (oldest to newest):\n\n${parentContext}`] : []),
+          `Latest message:\n\n${message}`,
+        ].join("\n\n");
+        const prompt = this.promptBuilder.build({ task, briefing, agent: run.agent, lane: "direct", stageInstructions, handoff: null, repositorySnapshot: null });
+        this.recordTurnPrompt(resumed, prompt.prompt, prompt.system, resumed.target.model ?? undefined, false);
+        await service.prompt(sessionId, prompt.prompt, prompt.system, resumed.target.model ?? undefined);
+      }
+    } catch (error) {
+      if (resumed.reconnect?.turnPrompt && await this.retryOrFailActiveRun(resumed, errorMessage(error))) {
+        return;
+      }
+      await this.failActiveRun(resumed, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Parse the owner turn's text for @mentions once it goes idle and spawn or
+   * resume direct runs. Unresolved or ambiguous tokens never spawn anything;
+   * they are noted on the owner run. Failures here never fail the owner run.
+   */
+  private async spawnDirectMentionsFromOwnerTurn(active: ActiveRun): Promise<void> {
+    const baseline = Math.min(active.mentionScanBaseline ?? 0, active.outputText.length);
+    active.mentionScanBaseline = active.outputText.length;
+    const text = active.outputText.slice(baseline);
+    if (!text.includes("@")) return;
+    const roster = (await this.agentService.listAgents()).filter((agent) => agent.status === "active");
+    const resolution = parseMentions(text, roster, active.agentId);
+    if (resolution.mentions.length === 0 && resolution.unresolved.length === 0) return;
+    const notes: string[] = [];
+    for (const token of resolution.unresolved) notes.push(`@${token} did not match a single active roster Agent`);
+    for (const token of resolution.dropped) notes.push(`@${token} exceeded the ${MENTION_LIMIT}-mention limit`);
+    if (notes.length > 0) {
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "status",
+        status: "running",
+        message: `No direct conversation started: ${notes.join("; ")}.`,
+      });
+    }
+    const ownerName = (await this.workflowService.getAgentRun(active.runId)).agent.name;
+    for (const mention of resolution.mentions) {
+      try {
+        await this.mentionDirectRun(active.taskId, mention, text.trim().slice(0, 4000), ownerName);
+      } catch (error) {
+        await this.recordAndEmit(active, {
+          taskId: active.taskId,
+          kind: "status",
+          status: "running",
+          message: `Could not start the direct conversation with ${mention.name}: ${errorMessage(error)}`,
+        }).catch(() => undefined);
+      }
+    }
+  }
+
+  /** Messages of this task's main lane only: user follow-ups and owner assistant text. */
+  private async parentLaneMessages(taskId: string): Promise<Array<{ role: "user" | "assistant"; name: string; text: string; createdAt: string }>> {
+    const mainRuns = (await this.workflowService.listTaskAgentRuns(taskId)).filter((run) => run.lane === "main");
+    const messages: Array<{ role: "user" | "assistant"; name: string; text: string; createdAt: string }> = [];
+    for (const run of mainRuns) {
+      const events = await this.eventStore.list(run.id);
+      let assistant = "";
+      let assistantAt = "";
+      const flushAssistant = () => {
+        const text = assistant.trim();
+        assistant = "";
+        if (text) messages.push({ role: "assistant", name: run.agent.name, text, createdAt: assistantAt });
+      };
+      for (const record of events) {
+        if (record.kind === "text" && typeof record.payload.text === "string") {
+          assistant += record.payload.text;
+          assistantAt = record.createdAt;
+          continue;
+        }
+        // Squad-assignment result blobs are leader-only; direct mentions are user messages.
+        if (record.kind === "followup"
+          && typeof record.payload.message === "string"
+          && record.payload.message.trim()
+          && record.payload.status === "sent"
+          && record.payload.source !== "squad-assignment") {
+          flushAssistant();
+          messages.push({ role: "user", name: "User", text: record.payload.message.trim(), createdAt: record.createdAt });
+        }
+      }
+      flushAssistant();
+    }
+    return messages;
+  }
+
+  /** The last `limit` main-lane messages, hard-capped at `cap` characters. */
+  private async parentLaneContext(taskId: string, limit: number, cap: number): Promise<string> {
+    const page = (await this.parentLaneMessages(taskId)).slice(-limit);
+    const joined = page.map((message) => `${message.role === "user" ? "User" : message.name}: ${message.text}`).join("\n\n");
+    return joined.length > cap ? `…\n\n${joined.slice(-cap)}` : joined;
+  }
+
+  /**
+   * One compact notice for the owner's next prompt when the user talked to
+   * Agents directly since the owner's last turn. Computed from recorded event
+   * timestamps, never a transcript; owner-invited directs are excluded.
+   */
+  private async directActivityNotice(taskId: string, excludeMessageId?: string): Promise<string | null> {
+    const runs = await this.workflowService.listTaskAgentRuns(taskId);
+    const mainRuns = runs.filter((run) => run.lane === "main");
+    const directRuns = runs.filter((run) => run.lane === "direct" && !run.invitedBy);
+    if (mainRuns.length === 0 || directRuns.length === 0) return null;
+    let ownerLastAt = "";
+    for (const run of mainRuns) {
+      for (const record of await this.eventStore.list(run.id)) {
+        if (record.kind !== "text" && record.kind !== "followup") continue;
+        // The follow-up being dispatched right now is already recorded; it is
+        // the owner's current turn, not a boundary for direct activity.
+        if (excludeMessageId && record.kind === "followup" && record.payload.messageId === excludeMessageId) continue;
+        // @-mention messages on the main timeline are not owner turns either:
+        // the boundary stays at the owner's last actual message.
+        if (record.kind === "followup" && record.payload.source === "direct-mention") continue;
+        if (record.createdAt > ownerLastAt) ownerLastAt = record.createdAt;
+      }
+    }
+    const parts: string[] = [];
+    for (const run of directRuns) {
+      let count = 0;
+      let previousKind = "";
+      for (const record of await this.eventStore.list(run.id)) {
+        // Same-millisecond records as the owner's last message still count:
+        // sequential appends can share a timestamp.
+        if (record.createdAt < ownerLastAt) {
+          previousKind = record.kind;
+          continue;
+        }
+        if (record.kind === "followup" && record.payload.status === "sent") count += 1;
+        else if (record.kind === "text" && previousKind !== "text") count += 1;
+        previousKind = record.kind;
+      }
+      if (count > 0) parts.push(`${run.agent.name} (${count} message${count === 1 ? "" : "s"})`);
+    }
+    if (parts.length === 0) return null;
+    return `Since your last turn, the user talked directly with ${parts.join(", ")}. This is not accepted Context; the cards in the timeline are the record.`;
+  }
+
+  /** read_parent_transcript: paged older main-lane messages for a direct run. */
+  private async executeReadParentTranscript(context: ToolContext, input: ReadParentTranscriptInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (active.lane !== "direct") throw new Error("Only a direct @ conversation can read the parent transcript.");
+    const before = input.before;
+    const page = (await this.parentLaneMessages(context.taskId))
+      .filter((message) => !before || message.createdAt < before)
+      .slice(-input.limit);
+    if (page.length === 0) return "No earlier main-conversation messages.";
+    const joined = page.map((message) => {
+      const text = message.text.length > DIRECT_TRANSCRIPT_MESSAGE_MAX
+        ? `${message.text.slice(0, DIRECT_TRANSCRIPT_MESSAGE_MAX)}…`
+        : message.text;
+      return `[${message.createdAt}] ${message.role === "user" ? "User" : message.name}: ${text}`;
+    }).join("\n\n");
+    return joined.length > DIRECT_TRANSCRIPT_TOTAL_MAX ? `…\n\n${joined.slice(-DIRECT_TRANSCRIPT_TOTAL_MAX)}` : joined;
+  }
+
   async createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord> {
     this.workflowService.emitHandoffProgress(input.taskId, "preparing", "Preparing the handoff…");
     try {
@@ -758,6 +1160,10 @@ export class TaskRunService {
         await this.haltActive(live, "Squad assignment was stopped by the user.");
         await this.closeMemberAssignment(run.taskId, run.id, "stopped", "Squad assignment was stopped by the user.");
         await this.resumeLeaderAfterAssignment(run.taskId, "Squad assignment was stopped by the user. Continue as squad leader.");
+        return this.workflowService.getAgentRun(runId);
+      }
+      if (run.lane === "direct") {
+        await this.haltActive(live, "Direct conversation was ended by the user.");
         return this.workflowService.getAgentRun(runId);
       }
       await this.stopTask(run.taskId);
@@ -907,6 +1313,18 @@ export class TaskRunService {
       throw new Error("The queued follow-up could not be discarded.");
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
+    // Card follow-up: send into a specific direct conversation, never the owner.
+    if (input.runId) {
+      await this.sendDirectCardFollowup(input.taskId, input.runId, message);
+      return;
+    }
+    // @mentions: record the message on the main timeline and talk to each
+    // mentioned Agent directly. The owner is never queued or woken for these.
+    const mentions = input.mentions ?? [];
+    if (mentions.length > 0) {
+      await this.sendMentionFollowup(input.taskId, message, mentions);
+      return;
+    }
     const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
     const live = this.liveMain(input.taskId) ?? this.live(input.taskId, "side");
     if (live && this.sessionRuntimeDiffers(live, await this.projectService.getTask(input.taskId))) {
@@ -967,7 +1385,8 @@ export class TaskRunService {
       const outboxText = continuity.mode === "fresh"
         ? (task.conversationOutbox ?? []).map((entry) => entry.message.trim()).filter(Boolean).join("\n\n")
         : "";
-      const stageInstructions = [stashedNotes.join("\n\n"), outboxText, message].filter(Boolean).join("\n\n")
+      const directNotice = await this.directActivityNotice(task.id);
+      const stageInstructions = [stashedNotes.join("\n\n"), outboxText, directNotice, message].filter(Boolean).join("\n\n")
         || "Review the attached image and continue the task.";
       const pendingInitial = await this.readPendingInitialAttachments(input.taskId);
       const result = await this.executeAgentRun(
@@ -1171,7 +1590,7 @@ export class TaskRunService {
       const allowed = input.reply === "once";
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null });
-      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) {
+      if (active.lane !== "side" && active.lane !== "direct" && !isDeskTaskId(active.taskId)) {
         const nextStatus = pending.previousTaskStatus === "delivery_review" ? "delivery_review" : "running";
         await this.projectService.setTaskStatus(active.taskId, nextStatus);
       }
@@ -1587,6 +2006,15 @@ export class TaskRunService {
         await this.closeMemberAssignment(active.taskId, active.runId, "stopped", "App shut down while this squad assignment was active.").catch(() => undefined);
         return;
       }
+      if (active.lane === "direct") {
+        // Read-only direct conversations never flag the task itself on shutdown.
+        await this.workflowService.updateAgentRun(active.runId, {
+          status: "needs_attention",
+          completedAt: new Date().toISOString(),
+          issue: "App shut down while this direct conversation was open. Send a card follow-up to resume it.",
+        }).catch(() => undefined);
+        return;
+      }
       // Idle delivery review is waiting on the human, not an in-flight Agent turn.
       // Closing the app should keep Accept delivery / follow-up, not look like a stop.
       if (park) return;
@@ -1624,7 +2052,8 @@ export class TaskRunService {
       if (run.agent.workspaceMode === "read_write" && this.writableMemberLive(run.taskId)) {
         throw new Error("A writable squad member is already running on this task.");
       }
-    } else {
+    } else if (run.lane !== "direct") {
+      // Direct conversations are keyed by run id; several can run in parallel.
       this.assertLaneFree(run.taskId, run.lane);
     }
     const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
@@ -1681,7 +2110,7 @@ export class TaskRunService {
       await service.start({
         cwd: prepared.task.worktreePath,
         accessMode: run.effectiveAccessMode,
-        workspaceMode: run.lane === "side" ? "read_only" : run.agent.workspaceMode,
+        workspaceMode: run.lane === "side" || run.lane === "direct" ? "read_only" : run.agent.workspaceMode,
         target: run.runtimeTarget,
         ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
@@ -1698,7 +2127,7 @@ export class TaskRunService {
           message: visibleFollowup.message,
           attachments: await this.attachmentMetadata(visibleFollowup.attachments),
           status: "sent",
-          source: "followup",
+          source: visibleFollowup.source ?? "followup",
         });
       }
       if (run.lane === "main" && initialAttachments.length > 0) {
@@ -1997,7 +2426,7 @@ export class TaskRunService {
       if (active.lane === "member") active.sendingFollowup = false;
       const record = await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "permission", payload: { request: event.request } });
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
-      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_permission");
+      if (active.lane !== "side" && active.lane !== "direct" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_permission");
       this.emit({ ...identity, kind: "permission", request: event.request, recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt });
       if (active.lane === "main" && this.writableMemberLive(active.taskId) && isMutatingPermissionAction(event.request.action)) {
         await this.respondPermission({
@@ -2029,7 +2458,7 @@ export class TaskRunService {
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "needs_input" });
       const preview = taskQuestionText(event.request);
-      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_input", preview);
+      if (active.lane !== "side" && active.lane !== "direct" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "needs_input", preview);
       await this.recordAndEmit(active, { ...identity, kind: "question", request: event.request });
       return;
     }
@@ -2037,7 +2466,7 @@ export class TaskRunService {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
       active.sessionIdle = false;
       await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null });
-      if (active.lane !== "side" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "running");
+      if (active.lane !== "side" && active.lane !== "direct" && !isDeskTaskId(active.taskId)) await this.projectService.setTaskStatus(active.taskId, "running");
       await this.recordAndEmit(active, {
         ...identity,
         kind: "question-replied",
@@ -2113,11 +2542,19 @@ export class TaskRunService {
           await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
           return;
         }
+        if (active.lane === "direct") {
+          // Direct conversations never own task status, delivery, or the write lock.
+          await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
+          return;
+        }
         if (active.lane === "member") {
           await this.finishMemberAssignment(active, "completed");
           return;
         }
         if (active.lane === "main") {
+          // The owner turn is idle: @mentions in its text spawn direct runs now,
+          // never mid-stream.
+          await this.spawnDirectMentionsFromOwnerTurn(active);
           await this.startQueuedSquadAssignments(active);
         }
         if (this.hasOutstandingSquadWork(active.taskId, active)) {
@@ -2323,7 +2760,7 @@ export class TaskRunService {
       const stashedNotes = await this.popStashedSquadFailureNotes(active);
       const userPrompt = followup.message || "Review the attached image and continue the task.";
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
-      const promptText = this.leaderPromptText(active, promptBase);
+      const promptText = await this.ownerPromptText(active, promptBase, followup.id);
       this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, followup.attachments.length > 0);
       await active.service.prompt(
         active.sessionId,
@@ -2373,7 +2810,7 @@ export class TaskRunService {
       const stashedNotes = await this.popStashedSquadFailureNotes(active);
       const userPrompt = followup.message || "Review the attached image and continue the task.";
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
-      const promptText = this.leaderPromptText(active, promptBase);
+      const promptText = await this.ownerPromptText(active, promptBase, followup.id);
       const sent = await steer.call(active.service, active.sessionId, promptText, followup.attachments, active.target.model ?? undefined);
       if (!sent) throw new Error("The Agent runtime did not accept the interruption.");
       return true;
@@ -2665,13 +3102,15 @@ export class TaskRunService {
   }
 
   private liveKeyFor(active: ActiveRun): string {
-    return active.lane === "member"
-      ? `${active.taskId}:member:${active.runId}`
+    // Member and direct lanes are keyed by run so several can be live in parallel.
+    return active.lane === "member" || active.lane === "direct"
+      ? `${active.taskId}:${active.lane}:${active.runId}`
       : `${active.taskId}:${active.lane}`;
   }
 
   private live(taskId: string, lane: AgentRun["lane"]): ActiveRun | null {
     if (lane === "member") return this.liveMembers(taskId)[0] ?? null;
+    if (lane === "direct") return this.liveDirects(taskId)[0] ?? null;
     return this.activeRuns.get(`${taskId}:${lane}`) ?? null;
   }
 
@@ -2683,6 +3122,10 @@ export class TaskRunService {
     return [...this.activeRuns.values()].filter((active) => active.taskId === taskId && active.lane === "member");
   }
 
+  private liveDirects(taskId: string): ActiveRun[] {
+    return [...this.activeRuns.values()].filter((active) => active.taskId === taskId && active.lane === "direct");
+  }
+
   private writableMemberLive(taskId: string): ActiveRun | null {
     return this.liveMembers(taskId).find((active) => active.workspaceMode === "read_write") ?? null;
   }
@@ -2692,6 +3135,14 @@ export class TaskRunService {
     return `${LEADER_WRITE_LOCK_NOTICE}
 
 ${message}`;
+  }
+
+  /** Owner-facing prompt: prepends the compact direct-@ activity notice when due. */
+  private async ownerPromptText(active: ActiveRun, promptBase: string, currentMessageId?: string): Promise<string> {
+    const notice = active.lane === "main" && !isDeskTaskId(active.taskId)
+      ? await this.directActivityNotice(active.taskId, currentMessageId)
+      : null;
+    return this.leaderPromptText(active, [notice, promptBase].filter(Boolean).join("\n\n"));
   }
 
   private livesForTask(taskId: string): ActiveRun[] {
@@ -3103,7 +3554,7 @@ ${message}`;
       const stashedNotes = await this.popStashedSquadFailureNotes(active);
       const userPrompt = first.message || "Review the attached image and continue the task.";
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
-      const promptText = this.leaderPromptText(active, promptBase);
+      const promptText = await this.ownerPromptText(active, promptBase, first.id);
       this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, first.attachments.length > 0);
       await service.prompt(
         conversation.sessionId,
@@ -3200,7 +3651,7 @@ ${message}`;
     await this.releaseActive(active);
     if (await this.taskIsTerminal(active.taskId)) return;
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message, ...(runtimeError ? { runtimeError } : {}) });
-    if (isDeskTaskId(active.taskId) || active.lane === "side") return;
+    if (isDeskTaskId(active.taskId) || active.lane === "side" || active.lane === "direct") return;
     if (active.lane === "member") {
       await this.closeMemberAssignment(active.taskId, active.runId, "failed", message);
       await this.handleMemberAssignmentFailure(active.taskId, message);
@@ -3244,14 +3695,29 @@ ${message}`;
       agentId: active.agentId,
       lane: active.lane,
     };
+    // Direct @ conversations get exactly one tool: paged reads of the parent
+    // main conversation. No rename, Context mutation, assignment, or task tools.
+    if (active.lane === "direct") {
+      const directTools = selectTools([
+        readParentTranscriptTool((input, ctx) => this.executeReadParentTranscript(ctx, input)),
+      ], context);
+      if (directTools.length === 0) return;
+      active.toolSession = await openAgentToolSession({
+        context,
+        tools: directTools,
+        approve: (request) => this.approveToolCall(active, request),
+        ...(active.target.runtimeId === "omp" ? { piRuntimeId: "omp" } : {}),
+      });
+      return;
+    }
     const desk = isDeskTaskId(active.taskId);
     const tools = selectTools([
       ...(desk ? [] : [
         renameTaskTool((input, ctx) => this.executeRenameTask(ctx, input)),
         readCheckLogTool((input, ctx) => this.executeReadCheckLog(ctx, input)),
-        assignSquadMemberTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
-        steerSquadMemberTool((input, ctx) => this.executeSteerSquadMember(ctx, input)),
-        resumeSquadMemberTool((input, ctx) => this.executeResumeSquadMember(ctx, input)),
+        assignAgentWorkTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
+        steerAssignmentTool((input, ctx) => this.executeSteerSquadMember(ctx, input)),
+        resumeAssignmentTool((input, ctx) => this.executeResumeSquadMember(ctx, input)),
         listContextTool((input, ctx) => this.executeListContext(ctx, input)),
         listCandidatesTool((input, ctx) => this.executeListCandidates(ctx, input)),
         protectCandidateTool((input, ctx) => this.executeProtectCandidate(ctx, input)),
@@ -3337,7 +3803,7 @@ ${message}`;
       payload: { request: permRequest },
     });
     await this.workflowService.updateAgentRun(active.runId, { status: "needs_permission" });
-    if (active.lane !== "side" && !isDeskTaskId(active.taskId)) {
+    if (active.lane !== "side" && active.lane !== "direct" && !isDeskTaskId(active.taskId)) {
       await this.projectService.setTaskStatus(active.taskId, "needs_permission");
     }
     const identity = { taskId: active.taskId, runId: active.runId, agentId: active.agentId };
@@ -3872,7 +4338,7 @@ ${message}`;
     if (!squad) {
       throw new Error(task.owner?.type === "squad"
         ? "This task is not owned by a squad."
-        : "No teammate on this task yet. Assign a roster Agent first with assign_squad_member.");
+        : "No teammate on this task yet. Assign a roster Agent first with assign_agent_work.");
     }
     if (active.agentId !== squad.leaderAgentId) {
       throw new Error("Only the squad leader can steer a member.");
@@ -3926,7 +4392,7 @@ ${message}`;
     if (!squad) {
       throw new Error(task.owner?.type === "squad"
         ? "This task is not owned by a squad."
-        : "No teammate on this task yet. Assign a roster Agent first with assign_squad_member.");
+        : "No teammate on this task yet. Assign a roster Agent first with assign_agent_work.");
     }
     if (active.agentId !== squad.leaderAgentId) {
       throw new Error("Only the squad leader can resume a member.");
@@ -3938,11 +4404,11 @@ ${message}`;
     if (!member) throw new Error("That Agent is not in this squad snapshot.");
     const live = this.liveMembers(task.id).find((item) => item.agentId === input.agentId);
     if (live) {
-      throw new Error(`Squad member ${member.name} (${input.agentId}) is currently running on this task. Use steer_squad_member to interrupt them.`);
+      throw new Error(`Squad member ${member.name} (${input.agentId}) is currently running on this task. Use steer_assignment to interrupt them.`);
     }
     const assignment = await this.latestAssignmentForMember(task.id, input.agentId);
     if (!assignment) {
-      throw new Error(`Squad member ${member.name} has no ended conversation to resume. Use assign_squad_member first.`);
+      throw new Error(`Squad member ${member.name} has no ended conversation to resume. Use assign_agent_work first.`);
     }
     if (!assignment.memberRunId) {
       throw new Error(`Squad member ${member.name} has a queued assignment that has not started yet.`);
@@ -4080,7 +4546,7 @@ ${message}`;
     if (!member) return false;
     if (member.workspaceMode === "read_write" && this.writableMemberLive(task.id)) return true;
     if (this.liveByRunId(assignment.memberRunId)) {
-      throw new Error(`Squad member ${member.name} is currently running on this task. Use steer_squad_member to interrupt them.`);
+      throw new Error(`Squad member ${member.name} is currently running on this task. Use steer_assignment to interrupt them.`);
     }
     const run = await this.workflowService.getAgentRun(assignment.memberRunId);
     const fingerprint = await this.projectService.getWorktreeFingerprint(task.id);

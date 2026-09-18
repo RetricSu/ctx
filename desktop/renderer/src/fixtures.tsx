@@ -8,6 +8,7 @@ import "./app.css";
 import "./fixtures.css";
 import type {
   AgentDefinition,
+  AgentMention,
   AgentSquad,
   AgentRun,
   AgentRunConversationInsight,
@@ -561,6 +562,69 @@ function SquadMemberCardPanel(props: {
   );
 }
 
+/** Direct @ conversation card: one per mentioned Agent, with a flat follow-up row. */
+function DirectMentionCardPanel(props: {
+  status: AgentRunStatus;
+  live?: boolean;
+  invitedBy?: string;
+}): ReactElement {
+  const run = makeRun(3, props.status, {
+    id: "run-direct-designer",
+    lane: "direct",
+    agent: { ...agentSnapshot, agentId: "agent-designer", name: "Designer" },
+    ...(props.invitedBy ? { invitedBy: props.invitedBy } : {}),
+  });
+  const timeline: TaskTimelineItem[] = [
+    {
+      id: "direct-question",
+      kind: "run",
+      taskId: run.taskId,
+      createdAt: now,
+      updatedAt: now,
+      event: {
+        taskId: run.taskId,
+        runId: run.id,
+        kind: "followup",
+        messageId: "followup-direct-1",
+        message: "@Designer 标题栏现在太吵了，你建议怎么收敛？",
+        status: "sent",
+        source: "direct-mention",
+      },
+    },
+    {
+      id: "direct-text",
+      kind: "run",
+      taskId: run.taskId,
+      createdAt: now,
+      updatedAt: now,
+      event: {
+        taskId: run.taskId,
+        runId: run.id,
+        kind: "text",
+        sessionId: "session-direct",
+        text: "建议只保留任务名和状态点，把 runtime 信息收进 tooltip。我可以先给一版对比稿。",
+      },
+    },
+  ];
+  return (
+    <SquadMemberCard
+      run={run}
+      goal={null}
+      memberMark={reviewer}
+      {...(props.invitedBy ? { inviter: props.invitedBy } : {})}
+      onFollowup={async () => undefined}
+      liveSessions={props.live ? [{ taskId: run.taskId, runId: run.id, lane: "direct" }] : []}
+      timeline={timeline}
+      busyAction={null}
+      repliedPermissionIds={new Set()}
+      repliedQuestionIds={new Set()}
+      onPermission={noop}
+      onQuestion={noop}
+      onStop={noop}
+    />
+  );
+}
+
 const markdownTableCopy = [
   "### 3. Created",
   "",
@@ -1069,6 +1133,8 @@ function ComposerPanel(props: {
   diffSummary?: WorktreeDiffSummary | null;
   beforeComposer?: ReactNode;
   showContext?: boolean;
+  mentionCandidates?: AgentDefinition[];
+  mentions?: AgentMention[];
   onNewConversation?(): void;
   disabled?: boolean;
   runtimeDisabled?: boolean;
@@ -1125,6 +1191,11 @@ function ComposerPanel(props: {
         imageAttachments={props.imageAttachments ?? []}
         fileAttachments={props.fileAttachments ?? []}
         queuedFollowups={props.queuedFollowups ?? []}
+        {...(props.mentionCandidates !== undefined ? {
+          mentionCandidates: props.mentionCandidates,
+          mentions: props.mentions ?? [],
+          onMentionsChange: noop,
+        } : {})}
         onSteerQueuedFollowup={noop}
         onDiscardQueuedFollowup={noop}
         onEditQueuedFollowup={noop}
@@ -3761,12 +3832,33 @@ const catalog: FixtureSection[] = [
         width: 720,
         render: () => (
           <ToolEvent
-            tool="assign_squad_member"
+            tool="assign_agent_work"
             title={null}
             status="completed"
             detail={`Input\n${JSON.stringify({ agentId: "agent-forge", goal: longSquadGoal, successCriteria: "Reuse status is Reuse or Rebuild, never Pending." }, null, 2)}\n\nOutput\nQueued Forge (builder). Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context. Goal truncated from 2841 to 2000 characters; rewrite if the cut lost the slice.`}
           />
         ),
+      },
+      {
+        id: "direct-working",
+        title: "Direct @ card, working",
+        note: "user's @ message in the body; flat follow-up row at the bottom",
+        width: 720,
+        render: () => <DirectMentionCardPanel status="running" live />,
+      },
+      {
+        id: "direct-invited-by-owner",
+        title: "Direct @ card, invited by owner",
+        note: "header meta names the inviter before the first reply",
+        width: 720,
+        render: () => <DirectMentionCardPanel status="pending" invitedBy="Generalist" />,
+      },
+      {
+        id: "direct-returned",
+        title: "Direct @ card, returned",
+        note: "success tone with the follow-up row ready",
+        width: 720,
+        render: () => <DirectMentionCardPanel status="idle" />,
       },
       {
         id: "assignment-result",
@@ -4032,6 +4124,40 @@ const catalog: FixtureSection[] = [
             agents={composerRosterAgents}
             owner={{ type: "squad", id: deliverySquad.id }}
             squads={[deliverySquad]}
+          />
+        ),
+      },
+      {
+        id: "mention-menu",
+        title: "@ mention menu",
+        note: "typing @qa filters the roster; every option is a read-only direct reply",
+        width: 560,
+        frame: "composer",
+        render: () => (
+          <ComposerPanel
+            value={"标题栏这一版先别动，我想先问下 @q"}
+            agents={composerRosterAgents}
+            owner={{ type: "agent", id: generalist.id }}
+            mentionCandidates={composerRosterAgents.filter((agent) => agent.id !== generalist.id)}
+          />
+        ),
+      },
+      {
+        id: "mention-chips",
+        title: "@ mention To-chips",
+        note: "chips carry structured ids; send goes to the mentions, not the owner",
+        width: 560,
+        frame: "composer",
+        render: () => (
+          <ComposerPanel
+            value={"帮我把这个方案的边界条件过一遍"}
+            agents={composerRosterAgents}
+            owner={{ type: "agent", id: generalist.id }}
+            mentionCandidates={composerRosterAgents.filter((agent) => agent.id !== generalist.id)}
+            mentions={[
+              { agentId: "agent-qa", name: "QA" },
+              { agentId: "agent-sentinel", name: "Sentinel" },
+            ]}
           />
         ),
       },

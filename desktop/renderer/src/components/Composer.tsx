@@ -3,6 +3,7 @@ import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "rea
 import { ArrowUp, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
+  AgentMention,
   AgentSquad,
   ImageAttachmentMetadata,
   RosterOwner,
@@ -13,6 +14,7 @@ import type {
   TaskStartMode,
   WorktreeDiffSummary,
 } from "../../../shared/ipc.js";
+import { MENTION_LIMIT } from "../../../shared/mentions.js";
 import { useWorktreeDiffSummary } from "../hooks/useWorktreeDiffSummary.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
@@ -21,7 +23,9 @@ import type { ComposerAvailability, ComposerModelState } from "../composer-avail
 import { ComposerControls } from "./ComposerControls.js";
 import { ImagePreview } from "./ImagePreview.js";
 import { RuntimeTargetPicker, targetLabel } from "./RuntimeTargetPicker.js";
+import { AgentAvatarMark } from "./agent-glyphs.js";
 import { dataTransferHasFiles, filesFromDataTransfer, syncTextareaHeight } from "./composer-input.js";
+import { addMention, filterMentionCandidates, mentionQueryAt, removeMention, stripMentionToken, type MentionQuery } from "../composer-mentions.js";
 
 export type { ComposerFileAttachment };
 
@@ -64,6 +68,11 @@ interface ComposerProps {
   attachmentsDisabled?: boolean;
   /** Follow-ups waiting for the Agent to finish the current turn. Shown in place of the context bar. */
   queuedFollowups: QueuedFollowupPreview[];
+  /** Roster Agents that can be @-mentioned here (active, owner excluded). Undefined disables the mention menu. */
+  mentionCandidates?: AgentDefinition[];
+  /** Structured mentions submitted with the message; rendered as To-chips inside the card. */
+  mentions?: AgentMention[];
+  onMentionsChange?(mentions: AgentMention[]): void;
   /** Floor/desk mode hides the task context bar: the Manager strip is the context. */
   showContext?: boolean;
   onSteerQueuedFollowup(messageId: string): void;
@@ -109,6 +118,35 @@ export function Composer(props: ComposerProps): ReactElement {
   const composingRef = useRef(false);
   const lastEmittedValueRef = useRef(props.value);
   const [dragDepth, setDragDepth] = useState(0);
+  const mentions = props.mentions ?? [];
+  const mentionEnabled = props.mentionCandidates !== undefined && mentions.length < MENTION_LIMIT;
+  // Initialized from the initial value so fixtures with a trailing "@query" open the menu.
+  const [mentionToken, setMentionToken] = useState<MentionQuery | null>(() => mentionQueryAt(props.value, props.value.length));
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const mentionChoices = mentionEnabled && mentionToken
+    ? filterMentionCandidates(props.mentionCandidates ?? [], mentionToken.query, new Set(mentions.map((mention) => mention.agentId)))
+    : [];
+  const mentionMenuOpen = mentionToken !== null && mentionChoices.length > 0;
+  const updateMentionToken = (value: string, caret: number) => {
+    setMentionToken(mentionEnabled ? mentionQueryAt(value, caret) : null);
+    setMentionIndex(0);
+  };
+  const pickMention = (agent: AgentDefinition) => {
+    if (!mentionToken) return;
+    const caret = textareaRef.current?.selectionStart ?? props.value.length;
+    const next = stripMentionToken(props.value, mentionToken, caret);
+    lastEmittedValueRef.current = next;
+    props.onChange(next);
+    props.onMentionsChange?.(addMention(mentions, { agentId: agent.id, name: agent.name }));
+    setMentionToken(null);
+    setMentionIndex(0);
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(mentionToken.start, mentionToken.start);
+    });
+  };
   useLayoutEffect(() => {
     const node = textareaRef.current;
     if (!node) return;
@@ -138,6 +176,29 @@ export function Composer(props: ComposerProps): ReactElement {
   const showStop = Boolean(props.canStop && props.value.trim() === "" && !hasAttachments);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionMenuOpen && !event.nativeEvent.isComposing) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setMentionIndex((index) => (index + 1) % mentionChoices.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setMentionIndex((index) => (index - 1 + mentionChoices.length) % mentionChoices.length);
+        return;
+      }
+      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+        event.preventDefault();
+        const choice = mentionChoices[Math.min(mentionIndex, mentionChoices.length - 1)];
+        if (choice) pickMention(choice);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMentionToken(null);
+        return;
+      }
+    }
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (canSubmit) props.onSubmit();
@@ -246,6 +307,44 @@ export function Composer(props: ComposerProps): ReactElement {
             ))}
           </div>
         ) : null}
+        {mentions.length > 0 ? (
+          <div className="composer-mentions" aria-label="Direct mentions">
+            <span className="composer-mentions-label">To:</span>
+            {mentions.map((mention) => (
+              <span className="chip" key={mention.agentId}>
+                @{mention.name}
+                <button
+                  className="composer-mention-remove"
+                  type="button"
+                  aria-label={`Remove ${mention.name}`}
+                  title={`Remove ${mention.name}`}
+                  onClick={() => props.onMentionsChange?.(removeMention(mentions, mention.agentId))}
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {mentionMenuOpen ? (
+          <div className="menu-panel composer-mention-menu" role="listbox" aria-label="Mention an Agent for a read-only direct reply">
+            {mentionChoices.map((agent, index) => (
+              <button
+                className={`menu-item composer-mention-item${index === mentionIndex ? " is-active" : ""}`}
+                key={agent.id}
+                type="button"
+                role="option"
+                aria-selected={index === mentionIndex}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => setMentionIndex(index)}
+                onClick={() => pickMention(agent)}
+              >
+                <AgentAvatarMark agent={agent} glyphSize={14} />
+                <span><strong>{agent.name}</strong><small>Read-only direct reply</small></span>
+              </button>
+            ))}
+          </div>
+        ) : null}
         <textarea
           ref={textareaRef}
           aria-label="Message"
@@ -253,6 +352,7 @@ export function Composer(props: ComposerProps): ReactElement {
           onChange={(event) => {
             lastEmittedValueRef.current = event.target.value;
             syncTextareaHeight(event.currentTarget);
+            updateMentionToken(event.target.value, event.target.selectionStart ?? event.target.value.length);
             props.onChange(event.target.value);
           }}
           onCompositionStart={() => { composingRef.current = true; }}
@@ -260,9 +360,11 @@ export function Composer(props: ComposerProps): ReactElement {
             composingRef.current = false;
             lastEmittedValueRef.current = event.currentTarget.value;
             syncTextareaHeight(event.currentTarget);
+            updateMentionToken(event.currentTarget.value, event.currentTarget.selectionStart ?? event.currentTarget.value.length);
             props.onChange(event.currentTarget.value);
           }}
           onKeyDown={onKeyDown}
+          onSelect={(event) => updateMentionToken(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)}
           onPaste={onPaste}
           placeholder={props.placeholder}
           rows={1}

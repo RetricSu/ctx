@@ -1055,7 +1055,13 @@ export function isAgentRunBusy(status: AgentRunStatus): boolean {
   return status === "starting" || status === "running" || status === "checking";
 }
 
-export type AgentRunLane = "main" | "side" | "member";
+export type AgentRunLane = "main" | "side" | "member" | "direct";
+
+/** Structured @mention of a roster Agent on a task message. */
+export interface AgentMention {
+  agentId: string;
+  name: string;
+}
 
 export interface AgentRun {
   id: string;
@@ -1080,6 +1086,8 @@ export interface AgentRun {
   activeMs?: number;
   /** Start of the current busy segment; null when not busy. Missing on legacy records. */
   busyStartedAt?: string | null;
+  /** Display label of who invited a direct-lane run (owner name); absent means the user. Missing on legacy records. */
+  invitedBy?: string | null;
 }
 
 /** Slim duration projection for the task floor. No AgentSnapshot or prompt payload. */
@@ -1487,7 +1495,8 @@ export type TaskRunEvent = TaskRunEventIdentity & (
       message: string;
       attachments?: ImageAttachmentMetadata[];
       status: "queued" | "sent" | "cancelled";
-      source?: "initial" | "followup" | "squad-assignment";
+      source?: "initial" | "followup" | "squad-assignment" | "direct-mention";
+      mentions?: AgentMention[];
     }
   | { kind: "permission"; request: TaskPermissionRequest }
   | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
@@ -1529,6 +1538,10 @@ export interface TaskFollowupInput {
   taskId: string;
   message: string;
   attachments?: ImageAttachmentInput[];
+  /** Structured @mentions from the composer: start/resume a read-only direct run per Agent instead of messaging the owner. */
+  mentions?: AgentMention[];
+  /** Card follow-up: send into the live or ended direct run with this id. */
+  runId?: string;
   /** Send an already queued follow-up as an interruption of the active turn. */
   messageId?: string;
   interrupt?: boolean;

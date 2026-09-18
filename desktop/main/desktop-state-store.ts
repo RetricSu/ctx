@@ -762,7 +762,7 @@ function isAgentRun(value: unknown): value is AgentRun {
     && typeof value.id === "string"
     && typeof value.taskId === "string"
     && Number.isInteger(value.attempt)
-    && (value.lane === "main" || value.lane === "side" || value.lane === "member")
+    && (value.lane === "main" || value.lane === "side" || value.lane === "member" || value.lane === "direct")
     && isRecord(value.agent)
     && isRuntimeTarget(value.runtimeTarget)
     && isTaskAccessMode(value.effectiveAccessMode)
@@ -778,7 +778,8 @@ function isAgentRun(value: unknown): value is AgentRun {
     && (value.completedAt === null || typeof value.completedAt === "string")
     && (value.issue === null || typeof value.issue === "string")
     && (value.activeMs === undefined || (typeof value.activeMs === "number" && Number.isFinite(value.activeMs) && value.activeMs >= 0))
-    && (value.busyStartedAt === undefined || value.busyStartedAt === null || typeof value.busyStartedAt === "string");
+    && (value.busyStartedAt === undefined || value.busyStartedAt === null || typeof value.busyStartedAt === "string")
+    && (value.invitedBy === undefined || value.invitedBy === null || typeof value.invitedBy === "string");
 }
 
 function isHandoffArtifact(value: unknown): value is HandoffArtifact {
