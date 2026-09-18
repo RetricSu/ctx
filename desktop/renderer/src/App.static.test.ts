@@ -1516,6 +1516,26 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(appStyles, /\.workspace-tool/);
 });
 
+test("file preview is contained inside workspace-main so the file tree stays visible and clickable", () => {
+  const fileTreeSource = readFileSync(path.join(rendererRoot, "components", "FileTree.tsx"), "utf8");
+  const filePreviewSource = readFileSync(path.join(rendererRoot, "components", "FilePreview.tsx"), "utf8");
+  assert.match(appSource, /const \[previewHost, setPreviewHost\] = useState<HTMLElement \| null>\(null\);/);
+  assert.doesNotMatch(appSource, /className="workspace-main"[^>]*ref=\{previewHostRef\}/);
+  assert.match(appSource, /className="file-preview-host"\s+ref=\{previewHostRef\}/);
+  assert.match(appSource, /<FileTree[\s\S]*?previewHost=\{previewHost\}/);
+  assert.match(fileTreeSource, /import \{ createPortal \} from "react-dom";/);
+  assert.match(fileTreeSource, /props\.previewHost \? \(\s*createPortal\(/);
+  assert.match(filePreviewSource, /aria-modal=\{props\.contained \? "false" : "true"\}/);
+  assert.match(filePreviewSource, /className=\{`file-preview-backdrop\$\{props\.contained \? " is-contained" : ""\}`\}/);
+  assert.match(appStyles, /\.workspace-main \{\s*container: workspace \/ size;\s*position: relative;/);
+  assert.match(appStyles, /\.file-preview-host \{[^}]*position: absolute;/);
+  assert.match(appStyles, /\.file-preview-host \{[^}]*inset: 0;/);
+  assert.match(appStyles, /\.file-preview-host \{[^}]*pointer-events: none;/);
+  assert.match(appStyles, /\.file-preview-backdrop \{[^}]*pointer-events: auto;/);
+  assert.match(appStyles, /\.file-preview-backdrop\.is-contained[^}]*position: absolute;/);
+  assert.match(appStyles, /\.file-preview-backdrop\.is-contained[^}]*inset: 0;/);
+});
+
 test("the floor keeps a Manager desk composer and duration-packed bricks", () => {
   assert.match(appSource, /const composerTask = floorOpen \? null : selectedTask/);
   assert.match(appSource, /getComposerMode\(activeProject, composerTask, memoryStage, floorOpen\)/);

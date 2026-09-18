@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
+import { createPortal } from "react-dom";
 import { ChevronRight, Circle, File, Folder, FolderOpen, GitCommitHorizontal, LoaderCircle, RefreshCw } from "lucide-react";
 import type { FileTreeNode, ProjectFilePreview, ProjectFileTree } from "../../../shared/ipc.js";
 import { FilePreview } from "./FilePreview.js";
@@ -9,6 +10,12 @@ interface FileTreeProps {
   taskId: string | null;
   projectName: string;
   tree?: ProjectFileTree;
+  previewHost?: HTMLElement | null;
+  initialPreview?: {
+    path: string;
+    name: string;
+    preview: ProjectFilePreview | null;
+  } | null;
 }
 
 interface PreviewState {
@@ -27,7 +34,17 @@ export function FileTree(props: FileTreeProps): ReactElement {
   const [expanded, setExpanded] = useState<Set<string>>(() =>
     props.tree ? defaultExpanded(props.tree.entries, props.tree.view ?? "changes") : new Set(),
   );
-  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(() =>
+    props.initialPreview
+      ? {
+          path: props.initialPreview.path,
+          name: props.initialPreview.name,
+          preview: props.initialPreview.preview,
+          loading: false,
+          error: null,
+        }
+      : null,
+  );
   const previewRequest = useRef(0);
 
   useEffect(() => {
@@ -36,9 +53,11 @@ export function FileTree(props: FileTreeProps): ReactElement {
       setView(props.tree.view ?? "changes");
       setExpanded(defaultExpanded(props.tree.entries, props.tree.view ?? "changes"));
       setError(null);
-      setPreview(null);
+      if (!props.initialPreview) {
+        setPreview(null);
+      }
     }
-  }, [props.tree]);
+  }, [props.tree, props.initialPreview]);
 
   const reload = async (resetExpanded = false, targetView?: "changes" | "all") => {
     if (props.tree) return;
@@ -190,17 +209,35 @@ export function FileTree(props: FileTreeProps): ReactElement {
         )}
       </div>
       {preview ? (
-        <FilePreview
-          path={preview.path}
-          name={preview.name}
-          preview={preview.preview}
-          loading={preview.loading}
-          error={preview.error}
-          onClose={() => {
-            previewRequest.current += 1;
-            setPreview(null);
-          }}
-        />
+        props.previewHost ? (
+          createPortal(
+            <FilePreview
+              path={preview.path}
+              name={preview.name}
+              preview={preview.preview}
+              loading={preview.loading}
+              error={preview.error}
+              contained
+              onClose={() => {
+                previewRequest.current += 1;
+                setPreview(null);
+              }}
+            />,
+            props.previewHost,
+          )
+        ) : (
+          <FilePreview
+            path={preview.path}
+            name={preview.name}
+            preview={preview.preview}
+            loading={preview.loading}
+            error={preview.error}
+            onClose={() => {
+              previewRequest.current += 1;
+              setPreview(null);
+            }}
+          />
+        )
       ) : null}
     </aside>
   );

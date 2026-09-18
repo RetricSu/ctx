@@ -304,6 +304,10 @@ export function App(): ReactElement {
   const [worktreePanelOpen, setWorktreePanelOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
+  const [previewHost, setPreviewHost] = useState<HTMLElement | null>(null);
+  const previewHostRef = useCallback((element: HTMLElement | null) => {
+    setPreviewHost(element);
+  }, []);
   const [floorOpen, setFloorOpen] = useState(false);
   const [deskPanelOpen, setDeskPanelOpen] = useState(false);
   // The selected Manager conversation: a run id, or null to follow the latest
@@ -3445,6 +3449,7 @@ export function App(): ReactElement {
             onClose={() => setTerminalOpen(false)}
           />
         ) : null}
+        <div className="file-preview-host" ref={previewHostRef} />
         </div>
         {floorOpen ? null : selectedTask && startingSideChat?.taskId === selectedTask.id ? (
           <SideChatLaunchingDrawer
@@ -3484,6 +3489,7 @@ export function App(): ReactElement {
             repoId={activeProject.repoId}
             taskId={selectedTask?.id ?? null}
             projectName={activeProject.name}
+            previewHost={previewHost}
           />
         ) : null}
         </div>
