@@ -78,6 +78,7 @@ function renderMemberTimeline(props: SquadMemberCardProps): ReactElement[] {
           title={event.title}
           detail={event.detail ?? null}
           status={event.status}
+          abortScope={event.abortScope}
           onAbort={props.onAbortToolCall ? () => {
             props.onAbortToolCall?.({
               taskId: event.taskId || props.run.taskId,

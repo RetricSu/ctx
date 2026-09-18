@@ -4307,6 +4307,8 @@ test("RunService.abortToolCall aborts matching live invoke, calls service.abort 
     detail: "bash -c 'sleep 500'",
   });
   await pause();
+  const runningToolEvent = emittedEvents.find((event) => event.kind === "tool" && event.status === "running");
+  assert.equal(runningToolEvent?.kind === "tool" ? runningToolEvent.abortScope : null, "turn");
 
   // Call abortToolCall
   const result = await runService.abortToolCall({ taskId: task.id, callId: "call-live-1" });
@@ -4396,6 +4398,8 @@ test("RunService.abortToolCall on ctx-hosted invoke does not call service.abort,
     detail: "fetching candidates",
   });
   await pause();
+  const runningToolEvent = emittedEvents.find((event) => event.kind === "tool" && event.status === "running");
+  assert.equal(runningToolEvent?.kind === "tool" ? runningToolEvent.abortScope : null, "tool");
 
   // Call abortToolCall
   const result = await runService.abortToolCall({ taskId: task.id, callId: "ctx-call-1" });

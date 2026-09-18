@@ -307,6 +307,7 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
       title: typeof payload.title === "string" ? payload.title : null,
       callId: typeof payload.callId === "string" ? payload.callId : null,
       detail: typeof payload.detail === "string" ? payload.detail : null,
+      ...(payload.abortScope === "tool" || payload.abortScope === "turn" ? { abortScope: payload.abortScope } : {}),
     };
   }
   if (record.kind === "followup" && typeof payload.messageId === "string" && typeof payload.message === "string" && isFollowupStatus(payload.status)) {

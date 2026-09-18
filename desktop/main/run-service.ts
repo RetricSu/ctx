@@ -1961,6 +1961,10 @@ export class TaskRunService {
         title: event.title ?? null,
         callId: event.callId ?? null,
         detail: event.detail ?? null,
+        abortScope: active.toolSession?.ownsTool(event.tool)
+          || (event.title ? active.toolSession?.ownsTool(event.title) : false)
+          ? "tool"
+          : "turn",
       });
       return;
     }
@@ -4716,6 +4720,7 @@ function eventPayload(event: TaskRunEvent): Record<string, unknown> {
     title: event.title,
     callId: event.callId,
     detail: event.detail,
+    abortScope: event.abortScope,
   };
   if (event.kind === "followup") return {
     messageId: event.messageId,
