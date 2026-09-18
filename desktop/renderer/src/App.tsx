@@ -3109,7 +3109,7 @@ export function App(): ReactElement {
         ) : null}
 
         <div className="workspace-body">
-        <div className="workspace-main" ref={previewHostRef}>
+        <div className="workspace-main">
         {!activeProject ? (
           <div className="main-scroll" ref={scrollRef}>
             <EmptyProject onOpen={() => void chooseProject()} busy={busyAction === "choose-project"} />
@@ -3461,6 +3461,7 @@ export function App(): ReactElement {
             onClose={() => setTerminalOpen(false)}
           />
         ) : null}
+        <div className="file-preview-host" ref={previewHostRef} />
         </div>
         {floorOpen ? null : selectedTask && startingSideChat?.taskId === selectedTask.id ? (
           <SideChatLaunchingDrawer

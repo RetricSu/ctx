@@ -2014,8 +2014,9 @@ function FileTreeContainedFixture(): ReactElement {
   const [host, setHost] = useState<HTMLElement | null>(null);
   return (
     <div className="workspace-body" style={{ height: 520, width: 1040, display: "flex", position: "relative" }}>
-      <div className="workspace-main" ref={setHost} style={{ flex: 1, minWidth: 0, position: "relative", display: "flex", flexDirection: "column" }}>
+      <div className="workspace-main" style={{ flex: 1, minWidth: 0, position: "relative", display: "flex", flexDirection: "column" }}>
         <div className="main-scroll" style={{ flex: 1, background: "var(--surface-subtle)" }} />
+        <div className="file-preview-host" ref={setHost} />
       </div>
       <FileTree
         repoId="repo_test"
