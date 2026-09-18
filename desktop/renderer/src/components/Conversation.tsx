@@ -2,7 +2,6 @@ import { Fragment, useEffect, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import {
   Bot,
-  ArrowRightLeft,
   Check,
   ChevronDown,
   ChevronRight,
@@ -11,7 +10,6 @@ import {
   Copy,
   Clock3,
   FileCode2,
-  FileWarning,
   Globe2,
   LoaderCircle,
   MessageCircleQuestion,
@@ -25,21 +23,55 @@ import {
   Wrench,
 } from "lucide-react";
 import {
-  isAgentRunInProgress,
-  type AgentRun,
   type CandidateRecord,
-  type ChangedFileSummary,
   type DeliveryImpactCard,
-  type HandoffArtifact,
-  type HandoffProgressPhase,
   type RuntimeTarget,
   type TaskPermissionRequest,
   type TaskQuestionRequest,
   type TaskStartMode,
 } from "../../../shared/ipc.js";
 import { isTransportFailure as isTransportFailureShared } from "../../../shared/transport.js";
-import type { MessageTiming, TaskTimelineItem } from "../task-timeline.js";
+import type { MessageTiming } from "../task-timeline.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
+import {
+  parseMarkdownBlocks,
+  parseMarkdownInline,
+  type MarkdownBlock,
+  type MarkdownInline,
+  type MarkdownTableAlign,
+} from "./conversation-markdown.js";
+import {
+  compactValue,
+  friendlySectionLabel,
+  isRecord,
+  parseToolSections,
+  selectToolSubject,
+  titleCaseTool,
+  todosFromData,
+  toolEventSubject,
+  type ParsedToolSection,
+  type ToolTodo,
+} from "./conversation-tool-detail.js";
+import {
+  isReconnectStatus,
+  parseReconnectStatus,
+  reconnectTargetLabel,
+  shouldShowReconnectNotice,
+} from "./conversation-reconnect.js";
+
+export type { MarkdownBlock, MarkdownInline, MarkdownTableAlign } from "./conversation-markdown.js";
+export { parseMarkdownBlocks, parseMarkdownInline } from "./conversation-markdown.js";
+export type { ParsedToolSection } from "./conversation-tool-detail.js";
+export { parseToolSections, toolEventSubject } from "./conversation-tool-detail.js";
+export type { ReconnectStatusView } from "./conversation-reconnect.js";
+export {
+  isReconnectStatus,
+  parseReconnectStatus,
+  reconnectTargetLabel,
+  shouldShowReconnectNotice,
+} from "./conversation-reconnect.js";
+export type { HandoffProgressState } from "./conversation-handoff.js";
+export { HandoffProgress, HandoffSummary } from "./conversation-handoff.js";
 
 export type { MessageTiming };
 
@@ -380,120 +412,6 @@ export function isCompletedRuntimeSwitchStatus(message: string): boolean {
   return /Switched from |runtime changed/i.test(message);
 }
 
-/** True when a status message is a provider/server reconnect notice, not a task-status chip. */
-export function isReconnectStatus(message: string): boolean {
-  return /Provider connection lost|Provider connection restored|Reconnecting in \d+s \(attempt \d+\/\d+\)|Reconnecting the provider channel/i.test(message);
-}
-
-/**
- * Determines whether the latest reconnect notice should still be rendered.
- * A reconnect chip is superseded (and hidden) if the run is no longer in
- * progress (e.g. failed, stopped, completed, idle) or if a later error event
- * occurred on the same run.
- */
-export function shouldShowReconnectNotice(input: {
-  run?: AgentRun | null;
-  timeline: readonly TaskTimelineItem[];
-  noticeId?: string | null;
-  itemIndex?: number;
-  runId?: string | null;
-}): boolean {
-  if (input.run && !isAgentRunInProgress(input.run.status)) return false;
-  const itemIndex = input.itemIndex ?? (input.noticeId ? input.timeline.findIndex((item) => item.id === input.noticeId) : -1);
-  const startIndex = itemIndex >= 0 ? itemIndex + 1 : 0;
-  for (let i = startIndex; i < input.timeline.length; i++) {
-    const candidate = input.timeline[i]!;
-    if (candidate.kind === "run" && candidate.event.kind === "error") {
-      const matchesError = !input.runId || Boolean(candidate.event.runId && candidate.event.runId === input.runId);
-      if (matchesError) return false;
-    }
-  }
-  return true;
-}
-
-export interface ReconnectStatusView {
-  restored: boolean;
-  delaySeconds: number | null;
-  attempt: number | null;
-  total: number | null;
-  detail: string | null;
-}
-
-/** Human-readable destination for a reconnect notice, based on the run snapshot. */
-export function reconnectTargetLabel(target: RuntimeTarget | null | undefined): string | null {
-  if (!target) return null;
-  const runtime = reconnectRuntimeName(target.runtimeId);
-  const providerId = target.model?.providerId?.trim();
-  if (!providerId) return runtime;
-  return `${reconnectProviderName(providerId)} via ${runtime}`;
-}
-
-function reconnectRuntimeName(runtimeId: RuntimeTarget["runtimeId"]): string {
-  if (runtimeId === "codex") return "Codex";
-  if (runtimeId === "pi") return "Pi";
-  if (runtimeId === "omp") return "Oh My Pi";
-  if (runtimeId === "dsh") return "DeepSeek Harness";
-  return "OpenCode";
-}
-
-function reconnectProviderName(providerId: string): string {
-  const knownNames: Record<string, string> = {
-    anthropic: "Anthropic",
-    cursor: "Cursor",
-    deepseek: "DeepSeek",
-    gemini: "Gemini",
-    github: "GitHub",
-    "github-copilot": "GitHub Copilot",
-    kimi: "Kimi",
-    "kimi-coding": "Kimi Coding",
-    moonshot: "Moonshot",
-    openai: "OpenAI",
-    openrouter: "OpenRouter",
-    tokenapi: "Token API",
-    xai: "xAI",
-  };
-  return knownNames[providerId.toLowerCase()]
-    ?? providerId.replaceAll(/[-_]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
-}
-
-/** Pull countdown / attempt / reason out of the stored reconnect status line. */
-export function parseReconnectStatus(message: string): ReconnectStatusView {
-  const text = message.replace(/\s+/g, " ").trim();
-  if (/Provider connection restored/i.test(text)) {
-    return { restored: true, delaySeconds: null, attempt: null, total: null, detail: null };
-  }
-
-  const delayMatch = text.match(/Reconnecting in (\d+)s/i);
-  const pairMatch = text.match(/\(attempt\s+(\d+)\s*\/\s*(\d+)\)/i);
-  const soloMatch = pairMatch ? null : text.match(/\(attempt\s+(\d+)\)/i);
-  const slashMatch = pairMatch ? null : text.match(/Reconnecting(?:\s+in\s+\d+s)?(?:\.\.\.|…)?[^\d]{0,24}(\d+)\s*\/\s*(\d+)/i);
-
-  return {
-    restored: false,
-    delaySeconds: delayMatch ? Number(delayMatch[1]) : null,
-    attempt: pairMatch ? Number(pairMatch[1]) : soloMatch ? Number(soloMatch[1]) : slashMatch ? Number(slashMatch[1]) : null,
-    total: pairMatch ? Number(pairMatch[2]) : slashMatch ? Number(slashMatch[2]) : null,
-    detail: cleanReconnectDetail(text),
-  };
-}
-
-function cleanReconnectDetail(text: string): string | null {
-  const detail = text
-    .replace(/Provider connection lost\.?/ig, "")
-    .replace(/Reconnecting the provider channel/ig, "")
-    .replace(/Reconnecting in \d+s/ig, "")
-    .replace(/\(attempt\s+\d+(?:\s*\/\s*\d+)?\)/ig, "")
-    .replace(/\bReconnecting(?:\.\.\.|…)?/ig, "")
-    .replace(/\b\d+\s*\/\s*\d+\b/, "")
-    .replace(/[—–]+/g, " ")
-    .replace(/[()]/g, " ")
-    .replace(/^[.\s,:;–—…-]+/, "")
-    .replace(/[.\s,:;–—…-]+$/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return detail || null;
-}
-
 /** Compact Codex/Claude-style reconnect chip. Technical detail stays in the tooltip. */
 export function ReconnectNotice(props: { message: string; occurredAt: string; runId?: string | null; runtimeTarget?: RuntimeTarget | null }): ReactElement | null {
   const parsed = parseReconnectStatus(props.message);
@@ -507,7 +425,7 @@ export function ReconnectNotice(props: { message: string; occurredAt: string; ru
   // A successful reconnect speaks for itself — the conversation simply
   // resumes, so the chip disappears instead of lingering as a restored
   // badge. (The restored status event still supersedes the live spinner in
-  // the timeline; see lastReconnectNoticeId in App.tsx.)
+  // the timeline; see lastReconnectNoticeId in TaskThread.tsx.)
   if (parsed.restored) return null;
   const remaining = parsed.delaySeconds !== null
     ? Math.max(0, parsed.delaySeconds - Math.floor((now - Date.parse(props.occurredAt)) / 1_000))
@@ -643,184 +561,6 @@ export function TaskStartNotice(props: {
     </div>
   );
 }
-
-export interface HandoffProgressState {
-  taskId: string;
-  phase: HandoffProgressPhase;
-  message: string;
-  startedAt: number;
-  previousPhase?: HandoffProgressPhase;
-}
-
-const HANDOFF_PROGRESS_STEPS: Array<{ phase: Exclude<HandoffProgressPhase, "completed" | "failed">; label: string }> = [
-  { phase: "preparing", label: "Prepare" },
-  { phase: "summarizing", label: "Capture discussion" },
-  { phase: "capturing", label: "Check snapshot" },
-  { phase: "copying", label: "Carry changes" },
-  { phase: "starting", label: "Open next task" },
-];
-
-export function HandoffProgress(props: { progress: HandoffProgressState; onOpenControls?(): void }): ReactElement {
-  const { progress } = props;
-  const [now, setNow] = useState(() => Date.now());
-  const finished = progress.phase === "completed" || progress.phase === "failed";
-  useEffect(() => {
-    if (finished) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [finished]);
-  const displayPhase = progress.phase === "failed" ? progress.previousPhase : progress.phase;
-  const currentIndex = HANDOFF_PROGRESS_STEPS.findIndex((step) => step.phase === displayPhase);
-  const completedCount = progress.phase === "completed" ? HANDOFF_PROGRESS_STEPS.length : Math.max(0, currentIndex);
-  const elapsed = formatHandoffElapsed(now - progress.startedAt);
-  const heading = progress.phase === "failed" ? "Handoff stopped" : progress.phase === "completed" ? "Handoff ready" : "Handing off this task";
-
-  return (
-    <div className={`handoff-progress${progress.phase === "failed" ? " is-failed" : progress.phase === "completed" ? " is-complete" : ""}`} role="status" aria-live="polite">
-      <header className="handoff-progress-heading">
-        <span className="handoff-progress-icon">
-          {progress.phase === "failed" ? <CircleAlert size={15} /> : progress.phase === "completed" ? <CircleCheck size={15} /> : <LoaderCircle size={15} className="run-status-spin" />}
-        </span>
-        <span><strong>{heading}</strong><small aria-hidden="true">{elapsed}</small></span>
-      </header>
-      <ol className="handoff-progress-steps" aria-label="Handoff progress">
-        {HANDOFF_PROGRESS_STEPS.map((step, index) => {
-          const complete = index < completedCount;
-          const current = !finished && index === currentIndex;
-          const failed = progress.phase === "failed" && index === currentIndex;
-          return (
-            <li className={`${complete ? "is-complete" : ""}${current ? " is-current" : ""}${failed ? " is-failed" : ""}`} key={step.phase}>
-              <span aria-hidden="true">{complete ? <CircleCheck size={13} /> : failed ? <CircleAlert size={13} /> : current ? <LoaderCircle size={13} className="run-status-spin" /> : <span className="handoff-progress-step-dot" />}</span>
-              <small>{step.label}</small>
-            </li>
-          );
-        })}
-      </ol>
-      <p className="handoff-progress-message">{progress.message}</p>
-      {progress.phase === "summarizing" ? <p className="handoff-progress-hint">If the discussion brief takes too long, the exact structured snapshot will still be carried over.</p> : null}
-      {progress.phase === "failed" ? (
-        <div className="handoff-progress-recovery">
-          <p>The original task is still available. Review the Agent controls before trying again.</p>
-          {props.onOpenControls ? <button className="button-quiet" type="button" onClick={props.onOpenControls}>Open Agent controls</button> : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function formatHandoffElapsed(milliseconds: number): string {
-  const seconds = Math.max(0, Math.floor(milliseconds / 1_000));
-  if (seconds < 1) return "Starting now";
-  if (seconds < 60) return `${seconds}s elapsed`;
-  return `${Math.floor(seconds / 60)}m ${seconds % 60}s elapsed`;
-}
-
-export function HandoffSummary(props: { handoff: HandoffArtifact }): ReactElement {
-  const { handoff } = props;
-  const changedFiles = handoff.changedFiles.slice(0, 14);
-  const changedBeyondCap = handoff.changedFiles.length > changedFiles.length;
-  const findings = handoff.findings.slice(0, 10);
-  const findingsBeyondCap = handoff.findings.length > findings.length;
-  // The goal duplicates the task title already shown as the first bubble above;
-  // prefer the handoff note (success criteria), which is not visible anywhere else.
-  const headingNote = handoff.successCriteria[0]?.trim() || handoff.goal;
-  const summaryDocument = handoff.summaryDocument?.trim() || null;
-  const severityTone = (severity: HandoffArtifact["findings"][number]["severity"]): string => (
-    severity === "blocking" ? "is-blocking" : severity === "warning" ? "is-warning" : "is-info"
-  );
-  const counts: Array<[string, number]> = [
-    ["Changed files", handoff.changedFiles.length],
-    ["Findings", handoff.findings.length],
-    ["Context claims", handoff.impactedClaimIds.length],
-    ["Unresolved", handoff.unresolved.length],
-  ];
-  return (
-    <div className="handoff-summary">
-      <header className="handoff-summary-heading">
-        <span className="handoff-summary-icon"><ArrowRightLeft size={15} /></span>
-        <span className="handoff-summary-title"><small>Handed off</small><strong>Structured handoff</strong></span>
-        <span className="handoff-summary-goal" title={headingNote}>{headingNote}</span>
-      </header>
-      {summaryDocument ? (
-        <details className="handoff-summary-document">
-          <summary>Discussion brief from the previous Agent</summary>
-          <p>{summaryDocument}</p>
-        </details>
-      ) : null}
-      <div className="handoff-summary-counts">
-        {counts.map(([label, value]) => (
-          <span key={label} className="handoff-stat"><strong>{value}</strong><small>{label}</small></span>
-        ))}
-      </div>
-      {changedFiles.length > 0 ? (
-        <section className="handoff-summary-section">
-          <h3>Changes carried into this task</h3>
-          <ul className="handoff-change-list">
-            {changedFiles.map((file) => <HandoffFileRow key={file.path} file={file} />)}
-          </ul>
-          {changedBeyondCap ? <p className="handoff-summary-more">+{handoff.changedFiles.length - changedFiles.length} more changed file{handoff.changedFiles.length - changedFiles.length === 1 ? "" : "s"}</p> : null}
-        </section>
-      ) : null}
-      {findings.length > 0 ? (
-        <section className="handoff-summary-section">
-          <h3>Findings</h3>
-          <ul className="handoff-finding-list">
-            {findings.map((finding, index) => (
-              <li key={index} className={severityTone(finding.severity)}>
-                <span className="handoff-severity">{finding.severity}</span>
-                <span className="handoff-finding-copy"><strong>{finding.summary}</strong>{finding.evidence ? <small>{finding.evidence}</small> : null}</span>
-              </li>
-            ))}
-          </ul>
-          {findingsBeyondCap ? <p className="handoff-summary-more">+{handoff.findings.length - findings.length} more finding{handoff.findings.length - findings.length === 1 ? "" : "s"}</p> : null}
-        </section>
-      ) : null}
-      {handoff.impactedClaimIds.length > 0 ? (
-        <section className="handoff-summary-section">
-          <h3>Context claims touched</h3>
-          <ul className="handoff-claim-list">
-            {handoff.impactedClaimIds.map((claimId) => <li key={claimId}><code>{claimId}</code></li>)}
-          </ul>
-        </section>
-      ) : null}
-      {handoff.unresolved.length > 0 ? (
-        <section className="handoff-summary-section is-unresolved">
-          <h3><FileWarning size={13} /> Unresolved</h3>
-          <ul className="handoff-unresolved-list">
-            {handoff.unresolved.map((item, index) => <li key={index}>{item}</li>)}
-          </ul>
-        </section>
-      ) : null}
-    </div>
-  );
-}
-
-function HandoffFileRow(props: { file: ChangedFileSummary }): ReactElement {
-  const file = props.file;
-  const status = file.status.replace(/_/g, "-");
-  return (
-    <li className="handoff-file">
-      <span className={`handoff-file-status is-${status}`}>{status}</span>
-      <span className="handoff-file-path">{file.path}</span>
-    </li>
-  );
-}
-
-export type MarkdownTableAlign = "left" | "center" | "right";
-
-export type MarkdownBlock =
-  | { type: "heading"; level: number; text: string }
-  | { type: "paragraph"; text: string }
-  | { type: "list"; ordered: boolean; items: string[] }
-  | { type: "code"; language: string; value: string }
-  | { type: "quote"; text: string }
-  | { type: "table"; align: Array<MarkdownTableAlign | null>; header: string[]; rows: string[][] };
-
-export type MarkdownInline =
-  | { type: "text"; value: string }
-  | { type: "code"; value: string }
-  | { type: "strong"; children: MarkdownInline[] }
-  | { type: "em"; children: MarkdownInline[] };
 
 export function MarkdownMessage(props: { text: string }): ReactElement {
   return (
@@ -1001,247 +741,6 @@ function inlineNode(token: MarkdownInline): ReactNode {
   return <em>{token.children.map((child, index) => <Fragment key={index}>{inlineNode(child)}</Fragment>)}</em>;
 }
 
-export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
-  const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
-  const blocks: MarkdownBlock[] = [];
-  let index = 0;
-
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined) break;
-    if (line.trim() === "") {
-      index += 1;
-      continue;
-    }
-
-    const fence = line.match(/^(`{3,}|~{3,})\s*([^\s`~]*)\s*$/);
-    if (fence && fence[1]) {
-      const fenceChar = fence[1][0] ?? "`";
-      const fenceLen = fence[1].length;
-      const language = fence[2] ?? "";
-      const body: string[] = [];
-      const closeRegex = new RegExp(`^${fenceChar === "`" ? "`" : "~"}{${fenceLen},}\\s*$`);
-      index += 1;
-      while (index < lines.length && !closeRegex.test(lines[index] ?? "")) {
-        body.push(lines[index] ?? "");
-        index += 1;
-      }
-      if (index < lines.length) index += 1;
-      blocks.push({ type: "code", language, value: body.join("\n") });
-      continue;
-    }
-
-    const heading = line.match(/^(#{1,6})\s+(.+)$/);
-    if (heading?.[1] && heading[2]) {
-      blocks.push({ type: "heading", level: heading[1].length, text: heading[2].trim() });
-      index += 1;
-      continue;
-    }
-
-    const quote = line.match(/^>\s?(.*)$/);
-    if (quote?.[1] !== undefined) {
-      const quoted = [quote[1]];
-      index += 1;
-      while (index < lines.length) {
-        const next = lines[index]?.match(/^>\s?(.*)$/);
-        if (!next || next[1] === undefined) break;
-        quoted.push(next[1]);
-        index += 1;
-      }
-      blocks.push({ type: "quote", text: quoted.join("\n") });
-      continue;
-    }
-
-    const unordered = line.match(/^[-*+]\s+(.+)$/);
-    if (unordered?.[1] !== undefined) {
-      const list = takeListItems(lines, index, /^[-*+]\s+(.+)$/, unordered[1]);
-      blocks.push({ type: "list", ordered: false, items: list.items });
-      index = list.nextIndex;
-      continue;
-    }
-
-    const ordered = line.match(/^\d+[.)]\s+(.+)$/);
-    if (ordered?.[1] !== undefined) {
-      const list = takeListItems(lines, index, /^\d+[.)]\s+(.+)$/, ordered[1]);
-      blocks.push({ type: "list", ordered: true, items: list.items });
-      index = list.nextIndex;
-      continue;
-    }
-
-    const table = takeTable(lines, index);
-    if (table) {
-      blocks.push(table.block);
-      index = table.nextIndex;
-      continue;
-    }
-
-    const para = [line];
-    index += 1;
-    while (index < lines.length) {
-      const next = lines[index];
-      if (next === undefined || next.trim() === "") break;
-      if (/^#{1,6}\s+/.test(next) || /^```/.test(next) || /^[-*+]\s+/.test(next) || /^\d+[.)]\s+/.test(next) || /^>\s?/.test(next)) break;
-      if (isTableStart(lines, index)) break;
-      para.push(next);
-      index += 1;
-    }
-    blocks.push({ type: "paragraph", text: para.join("\n") });
-  }
-
-  return blocks;
-}
-
-function takeListItems(
-  lines: string[],
-  start: number,
-  pattern: RegExp,
-  firstItem: string,
-): { items: string[]; nextIndex: number } {
-  const items = [firstItem];
-  let index = start + 1;
-  while (index < lines.length) {
-    const currentLine = lines[index];
-    if (currentLine === undefined) break;
-    const item = currentLine.match(pattern);
-    const captured = item?.[1];
-    if (captured !== undefined) {
-      items.push(captured);
-      index += 1;
-      continue;
-    }
-    const last = items.at(-1);
-    if (last !== undefined && /^[ \t]{2,}\S/.test(currentLine)) {
-      items[items.length - 1] = `${last} ${currentLine.trim()}`;
-      index += 1;
-      continue;
-    }
-    break;
-  }
-  return { items, nextIndex: index };
-}
-
-function takeTable(
-  lines: string[],
-  start: number,
-): { block: Extract<MarkdownBlock, { type: "table" }>; nextIndex: number } | null {
-  if (!isTableStart(lines, start)) return null;
-  const headerCells = splitTableRow(lines[start] ?? "");
-  const align = parseTableAlign(lines[start + 1] ?? "");
-  if (!headerCells || !align) return null;
-  const columnCount = align.length;
-  const header = normalizeTableRow(headerCells, columnCount);
-  const rows: string[][] = [];
-  let index = start + 2;
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined || line.trim() === "") break;
-    if (/^#{1,6}\s+/.test(line) || /^```/.test(line) || /^[-*+]\s+/.test(line) || /^\d+[.)]\s+/.test(line) || /^>\s?/.test(line)) break;
-    if (!line.includes("|")) break;
-    const cells = splitTableRow(line);
-    if (!cells) break;
-    rows.push(normalizeTableRow(cells, columnCount));
-    index += 1;
-  }
-  return { block: { type: "table", align, header, rows }, nextIndex: index };
-}
-
-function isTableStart(lines: string[], index: number): boolean {
-  const header = splitTableRow(lines[index] ?? "");
-  const align = parseTableAlign(lines[index + 1] ?? "");
-  return Boolean(header && align && header.length === align.length && align.length > 0);
-}
-
-function parseTableAlign(line: string): Array<MarkdownTableAlign | null> | null {
-  const cells = splitTableRow(line);
-  if (!cells || cells.length === 0) return null;
-  const align: Array<MarkdownTableAlign | null> = [];
-  for (const cell of cells) {
-    const token = cell.replace(/\s+/g, "");
-    if (!/^:?-{3,}:?$/.test(token)) return null;
-    const left = token.startsWith(":");
-    const right = token.endsWith(":");
-    align.push(left && right ? "center" : right ? "right" : left ? "left" : null);
-  }
-  return align;
-}
-
-function splitTableRow(line: string): string[] | null {
-  const trimmed = line.trim();
-  if (!trimmed.includes("|")) return null;
-  let start = 0;
-  let end = trimmed.length;
-  if (trimmed.startsWith("|")) start = 1;
-  if (end > start && trimmed.endsWith("|") && trimmed[end - 2] !== "\\") end -= 1;
-  const cells: string[] = [];
-  let current = "";
-  for (let i = start; i < end; i += 1) {
-    const char = trimmed[i];
-    if (char === "\\" && trimmed[i + 1] === "|") {
-      current += "|";
-      i += 1;
-      continue;
-    }
-    if (char === "|") {
-      cells.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += char ?? "";
-  }
-  cells.push(current.trim());
-  return cells;
-}
-
-function normalizeTableRow(cells: string[], columnCount: number): string[] {
-  const row = cells.slice(0, columnCount);
-  while (row.length < columnCount) row.push("");
-  return row;
-}
-
-export function parseMarkdownInline(text: string): MarkdownInline[] {
-  const tokens: MarkdownInline[] = [];
-  let i = 0;
-  let textStart = 0;
-  const flushText = (end: number) => {
-    if (end > textStart) tokens.push({ type: "text", value: text.slice(textStart, end) });
-  };
-
-  while (i < text.length) {
-    const char = text[i];
-    if (char === "`") {
-      const end = text.indexOf("`", i + 1);
-      if (end > i + 1) {
-        flushText(i);
-        tokens.push({ type: "code", value: text.slice(i + 1, end) });
-        i = end + 1;
-        textStart = i;
-        continue;
-      }
-    } else if (text.startsWith("**", i)) {
-      const end = text.indexOf("**", i + 2);
-      if (end > i + 2) {
-        flushText(i);
-        tokens.push({ type: "strong", children: parseMarkdownInline(text.slice(i + 2, end)) });
-        i = end + 2;
-        textStart = i;
-        continue;
-      }
-    } else if (char === "*") {
-      const end = text.indexOf("*", i + 1);
-      if (end > i + 1 && text[end + 1] !== "*") {
-        flushText(i);
-        tokens.push({ type: "em", children: parseMarkdownInline(text.slice(i + 1, end)) });
-        i = end + 1;
-        textStart = i;
-        continue;
-      }
-    }
-    i += 1;
-  }
-  flushText(text.length);
-  return tokens;
-}
-
 function MessageDuration(props: { timing: MessageTiming; onOpenDetails?(): void }): ReactElement {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -1279,12 +778,6 @@ function formatDuration(durationMs: number): string {
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
   return remainder ? `${minutes}m ${remainder}s` : `${minutes}m`;
-}
-
-export interface ParsedToolSection {
-  label: string;
-  value: string;
-  data: unknown;
 }
 
 export function ToolEvent(props: {
@@ -1353,6 +846,10 @@ export function ToolEvent(props: {
   );
 }
 
+function todoItems(sections: ParsedToolSection[]): ToolTodo[] {
+  return sections.flatMap((section) => todosFromData(section.data));
+}
+
 function toolPresentation(tool: string, title: string | null | undefined, sections: ParsedToolSection[]): {
   label: string;
   subject: string;
@@ -1373,111 +870,6 @@ function toolPresentation(tool: string, title: string | null | undefined, sectio
   if (/web|fetch|browser/.test(normalized)) return { label: "Opened web", ...selected, icon: <Globe2 size={14} /> };
   if (/assignsquadmember/.test(normalized)) return { label: "Assign squad member", ...selected, icon: <Users size={14} /> };
   return { label: titleCaseTool(tool), ...selected, icon: <Wrench size={14} /> };
-}
-
-export function toolEventSubject(tool: string, title: string | null | undefined, sections: ParsedToolSection[]): string {
-  return selectToolSubject(tool, title, sections).subject;
-}
-
-function selectToolSubject(tool: string, title: string | null | undefined, sections: ParsedToolSection[]): { subject: string; tooltip: string } {
-  for (const candidate of [title, ...subjectCandidatesFromSections(sections)]) {
-    if (!candidate || isRedundantToolLabel(tool, candidate)) continue;
-    const subject = displayToolSubject(candidate);
-    if (!subject || isRedundantToolLabel(tool, subject)) continue;
-    return { subject, tooltip: candidate.replaceAll(/\s+/g, " ").trim() };
-  }
-  return { subject: "", tooltip: "" };
-}
-
-function subjectCandidatesFromSections(sections: ParsedToolSection[]): string[] {
-  const keys = ["command", "path", "file_path", "pattern", "glob", "query", "url", "target", "goal"];
-  const candidates: string[] = [];
-  for (const key of keys) {
-    for (const section of sections) {
-      if (section.label.toLowerCase() === key && section.value.trim()) candidates.push(section.value.trim());
-      if (isRecord(section.data)) {
-        const value = section.data[key];
-        if (typeof value === "string" && value.trim()) candidates.push(value.trim());
-      }
-    }
-  }
-  return candidates;
-}
-
-function isRedundantToolLabel(tool: string, value: string): boolean {
-  const normalizedTool = tool.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
-  const normalizedValue = value.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
-  return !normalizedValue || normalizedValue === normalizedTool;
-}
-
-function displayToolSubject(value: string): string {
-  const compact = value.replaceAll(/\s+/g, " ").trim().replace(/^cd\s+(?:'[^']+'|"[^"]+"|\S+)\s*&&\s*/, "");
-  if (/^(?:~|\/|[A-Za-z]:[\\/])/.test(compact) && !compact.includes(" ")) {
-    const parts = compact.replaceAll("\\", "/").split("/").filter(Boolean);
-    if (parts.length > 3) return compactToolTitle(parts.slice(-3).join("/"));
-  }
-  return compactToolTitle(compact);
-}
-
-export function parseToolSections(detail?: string | null): ParsedToolSection[] {
-  const value = detail?.trim();
-  if (!value) return [];
-  const headings = new Set(["input", "output", "error", "command", "cwd", "path", "changes", "aggregatedoutput", "result"]);
-  const sections: Array<{ label: string; lines: string[] }> = [];
-  let current: { label: string; lines: string[] } | null = null;
-  for (const line of value.split(/\r?\n/)) {
-    const normalized = line.trim().toLowerCase();
-    if (headings.has(normalized)) {
-      if (current) sections.push(current);
-      current = { label: line.trim(), lines: [] };
-      continue;
-    }
-    if (!current) current = { label: "Details", lines: [] };
-    current.lines.push(line);
-  }
-  if (current) sections.push(current);
-
-  const seen = new Set<string>();
-  return sections.flatMap((section) => {
-    const sectionValue = section.lines.join("\n").trim();
-    if (!sectionValue || ["{}", "[]", "null", "undefined"].includes(sectionValue)) return [];
-    return expandToolSection(section.label, sectionValue).flatMap((entry) => {
-      const key = `${entry.label.toLowerCase()}\0${entry.value}`;
-      if (seen.has(key) || !entry.value || ["{}", "[]", "null", "undefined"].includes(entry.value)) return [];
-      seen.add(key);
-      return [entry];
-    });
-  });
-}
-
-function expandToolSection(label: string, value: string): ParsedToolSection[] {
-  const data = parseJson(value);
-  if (data !== value) return normalizeParsedSection(label, value, data);
-  const chunks = value.split(/\n\s*\n/).map((chunk) => chunk.trim()).filter(Boolean);
-  if (chunks.length > 1) {
-    const parsedChunks = chunks.map((chunk) => ({ chunk, data: parseJson(chunk) }));
-    if (parsedChunks.every((entry) => entry.data !== entry.chunk)) {
-      return parsedChunks.flatMap((entry) => normalizeParsedSection(label, entry.chunk, entry.data));
-    }
-  }
-  return [{ label, value, data: value }];
-}
-
-function normalizeParsedSection(label: string, value: string, data: unknown): ParsedToolSection[] {
-  if (isRecord(data) && Array.isArray(data.content)) {
-    const texts = data.content.flatMap((entry) => {
-      if (typeof entry === "string" && entry.trim()) return [entry];
-      if (isRecord(entry) && typeof entry.text === "string" && entry.text.trim()) return [entry.text];
-      return [];
-    });
-    if (texts.length > 0) {
-      const text = texts.join("");
-      return [{ label: label.toLowerCase() === "details" ? "Output" : label, value: text, data: text }];
-    }
-    const keys = Object.keys(data);
-    if (data.content.length === 0 && keys.every((key) => key === "content" || key === "details")) return [];
-  }
-  return [{ label, value, data }];
 }
 
 function renderToolSection(section: ParsedToolSection, index: number): ReactElement {
@@ -1523,66 +915,6 @@ function renderToolSection(section: ParsedToolSection, index: number): ReactElem
       {metadata ? <code>{section.value}</code> : <pre>{section.value}</pre>}
     </section>
   );
-}
-
-interface ToolTodo {
-  content: string;
-  status: string;
-  priority: string | null;
-}
-
-function todoItems(sections: ParsedToolSection[]): ToolTodo[] {
-  return sections.flatMap((section) => todosFromData(section.data));
-}
-
-function todosFromData(value: unknown): ToolTodo[] {
-  if (!isRecord(value) || !Array.isArray(value.todos)) return [];
-  return value.todos.flatMap((todo) => {
-    if (!isRecord(todo) || typeof todo.content !== "string") return [];
-    return [{
-      content: todo.content,
-      status: typeof todo.status === "string" ? todo.status : "pending",
-      priority: typeof todo.priority === "string" ? todo.priority : null,
-    }];
-  });
-}
-
-function parseJson(value: string): unknown {
-  try {
-    return JSON.parse(value);
-  } catch {
-    return value;
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function compactValue(value: unknown): string {
-  if (typeof value === "string") return value.length > 240 ? `${value.slice(0, 239)}…` : value;
-  if (value === null) return "None";
-  try {
-    const rendered = JSON.stringify(value);
-    return rendered.length > 240 ? `${rendered.slice(0, 239)}…` : rendered;
-  } catch {
-    return String(value);
-  }
-}
-
-function friendlySectionLabel(value: string): string {
-  if (value.toLowerCase() === "aggregatedoutput") return "Output";
-  return value.charAt(0).toUpperCase() + value.slice(1);
-}
-
-function compactToolTitle(value?: string | null): string {
-  if (!value) return "";
-  const compact = value.replaceAll(/\s+/g, " ").trim();
-  return compact.length > 120 ? `${compact.slice(0, 119)}…` : compact;
-}
-
-function titleCaseTool(value: string): string {
-  return value.replaceAll(/[_-]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 function toolStatus(status?: string): { label: string; icon: ReactElement } {
