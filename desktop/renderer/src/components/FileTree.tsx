@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { createPortal } from "react-dom";
 import { ChevronRight, Circle, File, Folder, FolderOpen, GitCommitHorizontal, LoaderCircle, RefreshCw } from "lucide-react";
 import type { FileTreeNode, ProjectFilePreview, ProjectFileTree } from "../../../shared/ipc.js";
 import { FilePreview } from "./FilePreview.js";
@@ -10,7 +9,6 @@ interface FileTreeProps {
   taskId: string | null;
   projectName: string;
   tree?: ProjectFileTree;
-  previewHost?: HTMLElement | null;
   initialPreview?: {
     path: string;
     name: string;
@@ -209,35 +207,39 @@ export function FileTree(props: FileTreeProps): ReactElement {
         )}
       </div>
       {preview ? (
-        props.previewHost ? (
-          createPortal(
-            <FilePreview
-              path={preview.path}
-              name={preview.name}
-              preview={preview.preview}
-              loading={preview.loading}
-              error={preview.error}
-              contained
-              onClose={() => {
-                previewRequest.current += 1;
-                setPreview(null);
-              }}
-            />,
-            props.previewHost,
-          )
-        ) : (
-          <FilePreview
-            path={preview.path}
-            name={preview.name}
-            preview={preview.preview}
-            loading={preview.loading}
-            error={preview.error}
-            onClose={() => {
-              previewRequest.current += 1;
-              setPreview(null);
-            }}
-          />
-        )
+        <FilePreview
+          path={preview.path}
+          name={preview.name}
+          preview={preview.preview}
+          loading={preview.loading}
+          error={preview.error}
+          sidebar={tree ? (
+            <div className="file-preview-tree">
+              <div className="file-preview-tree-heading">
+                <small>Files</small>
+                <span>{tree.stats.changed > 0 ? `${tree.stats.changed} changed` : `${tree.stats.files} files`}</span>
+              </div>
+              <div className="file-preview-tree-scroll">
+                {tree.entries.map((node) => (
+                  <TreeNode
+                    key={node.path}
+                    node={node}
+                    depth={0}
+                    expanded={expanded}
+                    previewPath={preview.path}
+                    frozen={Boolean(tree.frozen)}
+                    onToggle={toggle}
+                    onPreview={(file) => void openPreview(file)}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
+          onClose={() => {
+            previewRequest.current += 1;
+            setPreview(null);
+          }}
+        />
       ) : null}
     </aside>
   );

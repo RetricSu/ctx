@@ -7686,13 +7686,6 @@ button.composer-diff {
   font-style: normal;
 }
 
-.file-preview-host {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 120;
-}
-
 .file-preview-backdrop {
   position: fixed;
   z-index: 120;
@@ -7701,13 +7694,6 @@ button.composer-diff {
   place-items: center;
   padding: 24px;
   background: rgba(32, 33, 36, 0.24);
-  pointer-events: auto;
-}
-
-.file-preview-backdrop.is-contained,
-.file-preview-host > .file-preview-backdrop {
-  position: absolute;
-  inset: 0;
 }
 
 .file-preview-dialog {
@@ -7722,6 +7708,65 @@ button.composer-diff {
   border-radius: var(--radius-lg);
   background: var(--surface-main);
   box-shadow: var(--shadow-popover);
+}
+
+.file-preview-dialog.has-sidebar {
+  width: min(1240px, 100%);
+  flex-direction: row;
+}
+
+.file-preview-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.file-preview-sidebar {
+  display: flex;
+  width: 250px;
+  min-height: 0;
+  flex: 0 0 250px;
+  flex-direction: column;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+}
+
+.file-preview-tree {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.file-preview-tree-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 12px 14px;
+}
+
+.file-preview-tree-heading small {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.file-preview-tree-heading span {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.file-preview-tree-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 6px 12px;
 }
 
 .file-preview-header {

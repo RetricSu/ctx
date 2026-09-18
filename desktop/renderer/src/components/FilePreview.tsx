@@ -72,7 +72,7 @@ export function FilePreview(props: {
   preview: ProjectFilePreview | null;
   loading: boolean;
   error: string | null;
-  contained?: boolean;
+  sidebar?: ReactNode;
   onClose(): void;
 }): ReactElement {
   const sides = props.preview ? diffSides(props.preview) : null;
@@ -100,16 +100,18 @@ export function FilePreview(props: {
 
   return (
     <div
-      className={`file-preview-backdrop${props.contained ? " is-contained" : ""}`}
+      className="file-preview-backdrop"
       role="presentation"
       onMouseDown={(event) => { if (event.target === event.currentTarget) props.onClose(); }}
     >
       <section
-        className="file-preview-dialog"
+        className={`file-preview-dialog${props.sidebar ? " has-sidebar" : ""}`}
         role="dialog"
-        aria-modal={props.contained ? "false" : "true"}
+        aria-modal="true"
         aria-labelledby={titleId}
       >
+        {props.sidebar ? <div className="file-preview-sidebar">{props.sidebar}</div> : null}
+        <div className="file-preview-main">
         <header className="file-preview-header">
           <div className="file-preview-title">
             <span className="file-preview-icon" aria-hidden="true">
@@ -178,6 +180,7 @@ export function FilePreview(props: {
               <FilePane preview={preview} />
             )
           ) : null}
+        </div>
         </div>
       </section>
     </div>
