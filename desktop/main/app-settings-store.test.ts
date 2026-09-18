@@ -24,6 +24,14 @@ test("updating app settings persists and is restored by a fresh store", async ()
   assert.deepEqual(await fresh.read(), { theme: "light", deleteWorktreeOnAccept: true });
 });
 
+test("dark theme persists independently of worktree policy", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-app-settings-"));
+  const store = new AppSettingsStore({ stateRoot });
+  await store.update({ theme: "dark", deleteWorktreeOnAccept: false });
+  const fresh = new AppSettingsStore({ stateRoot });
+  assert.deepEqual(await fresh.read(), { theme: "dark", deleteWorktreeOnAccept: false });
+});
+
 test("resetting app settings to default removes the settings file", async () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-app-settings-"));
   const store = new AppSettingsStore({ stateRoot });
