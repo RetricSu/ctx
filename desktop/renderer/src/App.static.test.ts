@@ -13,6 +13,7 @@ const composerInputSource = readFileSync(path.join(rendererRoot, "components", "
 const composerIntentStoreSource = readFileSync(path.join(rendererRoot, "composer-intent-store.ts"), "utf8");
 const composerAvailabilitySource = readFileSync(path.join(rendererRoot, "composer-availability.ts"), "utf8");
 const composerModeSource = readFileSync(path.join(rendererRoot, "composer-mode.ts"), "utf8");
+const projectHomeSource = readFileSync(path.join(rendererRoot, "components", "ProjectHome.tsx"), "utf8");
 const imagePreviewSource = readFileSync(path.join(rendererRoot, "components", "ImagePreview.tsx"), "utf8");
 const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "RuntimeTargetPicker.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
@@ -29,6 +30,7 @@ const sideChatStateSource = readFileSync(path.join(rendererRoot, "side-chat-stat
 const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "UsagePanel.tsx"), "utf8");
 const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
+const conversationMarkdownSource = readFileSync(path.join(rendererRoot, "components", "conversation-markdown.ts"), "utf8");
 const traySource = readFileSync(path.join(rendererRoot, "tray.tsx"), "utf8");
 const trayCardSource = readFileSync(path.join(rendererRoot, "components", "TrayPreviewCard.tsx"), "utf8");
 const ipcSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "ipc.ts"), "utf8");
@@ -53,7 +55,7 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(appSource, /<ProjectHome/);
   assert.match(appSource, /<TaskThread/);
   assert.match(appSource, /<Composer/);
-  assert.match(appSource, /What should we build in/);
+  assert.match(projectHomeSource, /What should we build in/);
   assert.match(composerSource, /event\.key !== "Enter"/);
   assert.match(composerSource, /event\.shiftKey/);
   assert.match(composerSource, /onCompositionStart/);
@@ -72,9 +74,9 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
 });
 
 test("the ctx brand mark replaces the generic brain icon throughout the shell", () => {
-  assert.match(appSource, /ctx-logo\.png/);
+  assert.match(projectHomeSource, /ctx-logo\.png/);
   assert.match(sidebarSource, /ctx-logo\.png/);
-  assert.match(appSource, /className="ctx-mark"/);
+  assert.match(projectHomeSource, /className="ctx-mark"/);
   assert.match(sidebarSource, /className="brand-logo"/);
   assert.doesNotMatch(appSource, /BrainCircuit/);
 });
@@ -129,8 +131,8 @@ test("New task uses the default inbox instead of the selected project", () => {
   assert.match(appSource, /const startInboxTask = useCallback/);
   assert.doesNotMatch(sidebarSource, /onNewTask/);
   assert.match(appSource, /Start in Inbox/);
-  assert.match(appSource, /What should we do\?/);
-  assert.match(appSource, /isInboxProject\(props\.project\)/);
+  assert.match(projectHomeSource, /What should we do\?/);
+  assert.match(projectHomeSource, /isInboxProject\(props\.project\)/);
   assert.match(sidebarSource, /isInboxProject\(project\)/);
   assert.match(sidebarSource, /<Inbox size=\{19\}/);
   assert.match(sidebarSource, /isInboxProject\(project\) \? null : \(/);
@@ -571,7 +573,7 @@ test("new project language uses Context rather than project memory", () => {
 
 test("normal task submission starts OpenCode immediately while project kickoff is independent", () => {
   assert.match(appSource, /const task = await api\.createTask\([\s\S]*?await startTask\(task, "", attachments, true\);/);
-  assert.match(appSource, /Start a project kickoff to initialize ctx/);
+  assert.match(projectHomeSource, /Start a project kickoff to initialize ctx/);
   assert.match(appSource, /api\.discoverProjectSources\(project\.repoId\)/);
   assert.doesNotMatch(appSource, /learnBeforeRun/);
   assert.doesNotMatch(appSource, /Setup required|Initialize ctx in worktree/);
@@ -1304,7 +1306,7 @@ test("project context opens from the project menu while keeping its list-first c
   assert.match(appSource, /api\.verifyProjectClaim/);
   assert.match(contextSource, /Delete claim/);
   assert.match(contextSource, /className=\{`context-control/);
-  assert.match(appSource, /<Waypoints size=\{17\} \/>/);
+  assert.match(projectHomeSource, /<Waypoints size=\{17\} \/>/);
   assert.match(contextSource, /<Waypoints size=\{16\} \/>/);
   assert.match(contextSource, /context-control-avatar"><Waypoints/);
   assert.doesNotMatch(contextSource, /Network|GitFork|FolderGit/);
@@ -1320,11 +1322,11 @@ test("project context opens from the project menu while keeping its list-first c
 });
 
 test("broken ctx evidence stays blocking but home and context point at repair", () => {
-  assert.match(appSource, /function projectHomeClaimLabel/);
-  assert.match(appSource, /node\.health === "invalid" \|\| node\.health === "impacted"/);
-  assert.match(appSource, /Open Context to repair/);
-  assert.match(appSource, /home-warning is-action/);
-  assert.match(appSource, /props\.project\.ctxStatus === "needs_attention"/);
+  assert.match(projectHomeSource, /function projectHomeClaimLabel/);
+  assert.match(projectHomeSource, /node\.health === "invalid" \|\| node\.health === "impacted"/);
+  assert.match(projectHomeSource, /Open Context to repair/);
+  assert.match(projectHomeSource, /home-warning is-action/);
+  assert.match(projectHomeSource, /props\.project\.ctxStatus === "needs_attention"/);
   assert.match(contextSource, /have missing or invalid evidence/);
   assert.match(contextSource, /node\.health === "invalid"/);
   assert.match(contextSource, /diagnostic\.claimId === selected\.id/);
@@ -1332,10 +1334,10 @@ test("broken ctx evidence stays blocking but home and context point at repair", 
 });
 
 test("a wiped ctx checkout can start a new kickoff without committing the deletion first", () => {
-  assert.match(appSource, /function canStartProjectKickoff/);
-  assert.match(appSource, /Start a new kickoff/);
-  assert.match(appSource, /canStartProjectKickoff\(props\.project\) && props\.project\.ctxStatus === "uninitialized"/);
-  assert.match(appSource, /disabled=\{!canStartProjectKickoff\(props\.project\) \|\| props\.kickoffDisabled\}/);
+  assert.match(projectHomeSource, /function canStartProjectKickoff/);
+  assert.match(projectHomeSource, /Start a new kickoff/);
+  assert.match(projectHomeSource, /canStartProjectKickoff\(props\.project\) && props\.project\.ctxStatus === "uninitialized"/);
+  assert.match(projectHomeSource, /disabled=\{!canStartProjectKickoff\(props\.project\) \|\| props\.kickoffDisabled\}/);
 });
 
 test("assistant copy renders markdown, runtime errors are parsed, and tool chains stack tightly", () => {
@@ -1345,7 +1347,7 @@ test("assistant copy renders markdown, runtime errors are parsed, and tool chain
   assert.match(appSource, /<MarkdownMessage text=\{copyText\}/);
   assert.match(appSource, /friendlyErrorMessage\(event\.message\)/);
   assert.match(appSource, /className="tool-event-stack"/);
-  assert.match(conversationSource, /type: "table"/);
+  assert.match(conversationMarkdownSource, /type: "table"/);
   assert.match(appStyles, /\.tool-event-stack \{[^}]*gap: 2px;/);
   assert.match(appStyles, /\.markdown-body/);
   assert.match(appStyles, /\.markdown-code-block/);
