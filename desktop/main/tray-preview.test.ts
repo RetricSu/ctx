@@ -173,12 +173,14 @@ test("inspectTrayPreview mirrors sidebar waiting-task reminders in the tray", as
       id: "task:task_failed",
       title: "Review the delivery",
       detail: "Acceptance check failed · Repo · Check command exited with code 1",
+      tone: "danger",
       taskId: "task_failed",
     },
     {
       id: "task:task_input",
       title: "Answer the question",
       detail: "Waiting for an answer · Repo",
+      tone: "info",
       taskId: "task_input",
     },
   ]);

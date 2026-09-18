@@ -1,5 +1,7 @@
 import type { TaskStatus } from "./ipc.js";
 
+export type ReminderTone = "info" | "warning" | "danger";
+
 export const SEEN_REMINDERS_KEY = "ctx-desktop:seen-reminders";
 
 /** Task states that represent work waiting for a human response or review. */
@@ -19,6 +21,13 @@ export function waitingTaskLabel(status: TaskStatus, issue?: string | null): str
   }
   if (status === "needs_attention") return "Needs attention";
   return status;
+}
+
+/** Keep waiting-state emphasis identical across every notification surface. */
+export function waitingTaskTone(status: TaskStatus, issue?: string | null): ReminderTone {
+  if (status === "needs_input") return "info";
+  if (status === "delivery_review" && isAcceptanceCheckIssue(issue)) return "danger";
+  return "warning";
 }
 
 function isAcceptanceCheckIssue(issue: string | null | undefined): boolean {

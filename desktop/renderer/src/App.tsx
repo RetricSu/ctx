@@ -9,7 +9,6 @@ import {
   Inbox,
   LayoutGrid,
   LoaderCircle,
-  MessageCircleQuestion,
   MessagesSquare,
   PanelBottom,
   PanelLeft,
@@ -119,7 +118,7 @@ import {
 import { Sidebar } from "./components/Sidebar.js";
 import { TaskSearchDialog } from "./components/TaskSearchDialog.js";
 import { AgentManager } from "./components/AgentManager.js";
-import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
+import { NotificationToast } from "./components/Notification.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
@@ -3224,74 +3223,63 @@ export function App(): ReactElement {
           </div>
         )}
 
-        {acceptanceFailure ? (
-          <AcceptanceFailureToast
-            notice={acceptanceFailure}
-            busy={taskBusyAction(taskBusyActions, acceptanceFailure.taskId) === "delivery-feedback"}
-            onOpen={openAcceptanceFailureTask}
-            onSend={sendAcceptanceFailureFeedback}
-            onDismiss={() => setAcceptanceFailure(null)}
-          />
-        ) : questionNotice ? (
-          <div className="toast toast-acceptance toast-question" role="alert">
-            <div className="toast-acceptance-head">
-              <span className="toast-acceptance-icon" aria-hidden="true">
-                <MessageCircleQuestion size={15} />
-              </span>
-              <div className="toast-acceptance-copy">
-                <strong>Agent question</strong>
-                <span title={questionNotice.taskTitle}>{questionNotice.taskTitle}</span>
-                <small>{questionNotice.preview}</small>
-              </div>
-              <button className="icon-button compact" type="button" onClick={() => setQuestionNotice(null)} aria-label="Dismiss">
-                <X size={15} />
-              </button>
-            </div>
-            <div className="toast-acceptance-actions">
-              <button
+        <div className="notification-center" aria-label="Notifications">
+          {acceptanceFailure ? (
+            <NotificationToast
+              tone="danger"
+              label={acceptanceFailure.headline}
+              title={acceptanceFailure.taskTitle}
+              message={acceptanceFailure.detail}
+              onDismiss={() => setAcceptanceFailure(null)}
+              actions={<>
+                <button className="button-secondary" type="button" onClick={openAcceptanceFailureTask}>Open task</button>
+                <button className="button-primary" type="button" disabled={taskBusyAction(taskBusyActions, acceptanceFailure.taskId) === "delivery-feedback"} onClick={sendAcceptanceFailureFeedback}>
+                  <MessagesSquare size={13} />
+                  Send to Agent
+                </button>
+              </>}
+            />
+          ) : questionNotice ? (
+            <NotificationToast
+              tone="info"
+              icon="question"
+              label="Agent question"
+              title={questionNotice.taskTitle}
+              message={questionNotice.preview}
+              onDismiss={() => setQuestionNotice(null)}
+              actions={<button className="button-primary" type="button" onClick={() => {
+                const target = questionNotice;
+                setQuestionNotice(null);
+                openTaskFromNotice(target.taskId);
+              }}>Open task</button>}
+            />
+          ) : notice ? (
+            <NotificationToast message={notice} onDismiss={() => setNotice(null)} />
+          ) : null}
+
+          {verifyBlocker ? (
+            <NotificationToast
+              tone="warning"
+              label="Review dependency first"
+              message={`${verifyBlocker.claimId} depends on ${verifyBlocker.dependencyId}, which needs review first.`}
+              onDismiss={() => setVerifyBlocker(null)}
+              actions={<button
                 className="button-primary"
                 type="button"
+                disabled={busyAction !== null}
                 onClick={() => {
-                  const target = questionNotice;
-                  setQuestionNotice(null);
-                  openTaskFromNotice(target.taskId);
+                  const blocker = verifyBlocker;
+                  setVerifyBlocker(null);
+                  void verifyProjectClaim(blocker.dependencyId)
+                    .then(() => setNotice(`Verified ${blocker.dependencyId}. You can now verify ${blocker.claimId}.`))
+                    .catch(() => undefined);
                 }}
-              >Open task</button>
-            </div>
-          </div>
-        ) : notice ? (
-          <div className="toast" role="status">
-            <span>{notice}</span>
-            <button className="icon-button compact" type="button" onClick={() => setNotice(null)} aria-label="Dismiss">
-              <X size={15} />
-            </button>
-          </div>
-        ) : null}
-
-        {verifyBlocker ? (
-          <div className="toast toast-action" role="alert">
-            <span>
-              {verifyBlocker.claimId} depends on {verifyBlocker.dependencyId}, which needs review first.
-            </span>
-            <button
-              className="button-primary"
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => {
-                const blocker = verifyBlocker;
-                setVerifyBlocker(null);
-                void verifyProjectClaim(blocker.dependencyId)
-                  .then(() => setNotice(`Verified ${blocker.dependencyId}. You can now verify ${blocker.claimId}.`))
-                  .catch(() => undefined);
-              }}
-            >
-              Verify {verifyBlocker.dependencyId}
-            </button>
-            <button className="icon-button compact" type="button" onClick={() => setVerifyBlocker(null)} aria-label="Dismiss">
-              <X size={15} />
-            </button>
-          </div>
-        ) : null}
+              >
+                Verify {verifyBlocker.dependencyId}
+              </button>}
+            />
+          ) : null}
+        </div>
 
         <div className="composer-dock">
           {floorOpen ? (

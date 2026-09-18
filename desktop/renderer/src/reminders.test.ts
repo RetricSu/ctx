@@ -67,18 +67,21 @@ test("buildReminders tags destinations with task+taskId, runtime, and context+re
   assert.ok(runtimeReminder);
   assert.deepEqual(runtimeReminder.destination, { kind: "runtime" });
   assert.match(runtimeReminder.detail, /No engine found/);
+  assert.equal(runtimeReminder.tone, "danger");
 
   const ctxReminder = reminders.find((r) => r.id === "ctx:repo-attention");
   assert.ok(ctxReminder);
   assert.deepEqual(ctxReminder.destination, { kind: "context", repoId: "repo-attention" });
   assert.equal(ctxReminder.title, "Ctx Alert Repo needs review");
   assert.equal(ctxReminder.detail, "Unresolved claims");
+  assert.equal(ctxReminder.tone, "warning");
 
   const taskReminder = reminders.find((r) => r.id === "task:task-wait");
   assert.ok(taskReminder);
   assert.deepEqual(taskReminder.destination, { kind: "task", taskId: "task-wait" });
   assert.equal(taskReminder.title, "Wait on question");
   assert.equal(taskReminder.detail, "Which port to bind?");
+  assert.equal(taskReminder.tone, "info");
 });
 
 test("needs_input detail shows question preview from task.issue with fallback to Waiting for an answer", () => {
@@ -150,5 +153,7 @@ test("buildReminders orders waiting tasks by recency and ignores non-waiting sta
 
   assert.deepEqual(reminders.map((r) => r.id), ["task:t-input", "task:t-perm"]);
   assert.equal(reminders[0]?.detail, "Pick one");
+  assert.equal(reminders[0]?.tone, "info");
   assert.equal(reminders[1]?.detail, "Waiting for permission");
+  assert.equal(reminders[1]?.tone, "warning");
 });

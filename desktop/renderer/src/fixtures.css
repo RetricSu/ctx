@@ -326,7 +326,7 @@ body {
   background: var(--surface-subtle);
 }
 
-.fixture-frame-toast .toast {
+.fixture-frame-toast .notification-center {
   top: 16px;
 }
 
