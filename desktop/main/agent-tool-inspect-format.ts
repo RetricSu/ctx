@@ -3,6 +3,7 @@ import {
   taskRosterOwner,
   type AgentDefinition,
   type AgentRunStatus,
+  type AgentSquad,
   type RosterOwner,
   type RuntimeTarget,
   type TaskFloorBand,
@@ -15,13 +16,14 @@ import {
   type UsageSnapshot,
   type UsageWindow,
 } from "../shared/ipc.js";
-import {
-  LIST_TOOL_NAME_MAX,
-  LIST_TOOL_TITLE_MAX,
-  type ListableAgent,
-  type ListableSquad,
-  type ListableTask,
-} from "./agent-tool-commands.js";
+
+export const LIST_TOOL_NAME_MAX = 40;
+export const LIST_TOOL_TITLE_MAX = 72;
+
+export type ListableAgent = Pick<AgentDefinition, "id" | "name" | "description" | "status" | "workspaceMode" | "accessCeiling" | "runtimeDefaults">;
+export type ListableSquad = Pick<AgentSquad, "id" | "name" | "description" | "status" | "leaderAgentId" | "memberAgentIds">;
+export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status" | "ownerAgentId" | "owner" | "createdAt"> &
+  Partial<Pick<TaskRecord, "updatedAt" | "statusChangedAt">>;
 
 const USAGE_TOOL_MESSAGE_MAX = 80;
 

@@ -1,9 +1,7 @@
 import {
   isTaskLabel,
   TASK_LABELS,
-  type AgentDefinition,
   type AgentEditableFields,
-  type AgentSquad,
   type AgentWorkspaceMode,
   type RosterOwner,
   type RuntimeId,
@@ -18,30 +16,9 @@ import {
 } from "../shared/ipc.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
 import type { ToolContext, ToolDefinition, ToolInputProperty } from "./agent-tools.js";
+import { optionalEnum, optionalNullableText } from "./agent-tool-parse.js";
 
-export const LIST_CONTEXT_NAME = "list_context";
-export const LIST_CONTEXT_DESCRIPTION = "List accepted Context claims, statuses, and validation diagnostics for this task worktree.";
-
-export const LIST_CANDIDATES_NAME = "list_candidates";
-export const LIST_CANDIDATES_DESCRIPTION = "List discovered context candidates for this task.";
-
-export const PROTECT_CANDIDATE_NAME = "protect_candidate";
-export const PROTECT_CANDIDATE_DESCRIPTION = "Accept a pending candidate as a permanent project Context claim. Requires human approval.";
-
-export const USE_CANDIDATE_FOR_TASK_NAME = "use_candidate_for_task";
-export const USE_CANDIDATE_FOR_TASK_DESCRIPTION = "Adopt a candidate for this task only without adding it to permanent project Context. Requires human approval.";
-
-export const IGNORE_CANDIDATE_NAME = "ignore_candidate";
-export const IGNORE_CANDIDATE_DESCRIPTION = "Ignore a candidate so it is not added to Context or this task. Requires human approval.";
-
-export const VERIFY_CLAIM_NAME = "verify_claim";
-export const VERIFY_CLAIM_DESCRIPTION = "Verify a Context claim in this task's worktree to resolve impacts. Requires human approval.";
-
-export const SAVE_CLAIM_NAME = "save_claim";
-export const SAVE_CLAIM_DESCRIPTION = "Create or update a Context claim in this task's worktree. Requires human approval.";
-
-export const DELETE_CLAIM_NAME = "delete_claim";
-export const DELETE_CLAIM_DESCRIPTION = "Delete a Context claim from this task's worktree. Requires human approval.";
+export { optionalEnum, optionalNullableText } from "./agent-tool-parse.js";
 
 export const RENAME_TASK_NAME = "rename_task";
 export const RENAME_TASK_DESCRIPTION = "Rename this ctx task with a required classification label (feat/bug/idea/docs/chore) so the Projects sidebar shows a short name. After the first title, only rename if the overall conversation has shifted — consider every turn, not just the latest follow-up.";
@@ -123,8 +100,6 @@ export const INSPECT_TASK_DESCRIPTION = "Inspect one task in this project as a c
 export const LIST_TOOL_LIMIT_DEFAULT = 20;
 export const LIST_TOOL_LIMIT_MAX = 40;
 export const LIST_TOOL_QUERY_MAX = 80;
-export const LIST_TOOL_NAME_MAX = 40;
-export const LIST_TOOL_TITLE_MAX = 72;
 
 export interface AssignSquadMemberInput {
   agentId: string;
@@ -226,11 +201,6 @@ export interface InspectTaskToolInput {
 export interface InspectAgentToolInput {
   agentId: string;
 }
-
-export type ListableAgent = Pick<AgentDefinition, "id" | "name" | "description" | "status" | "workspaceMode" | "accessCeiling" | "runtimeDefaults">;
-export type ListableSquad = Pick<AgentSquad, "id" | "name" | "description" | "status" | "leaderAgentId" | "memberAgentIds">;
-export type ListableTask = Pick<TaskRecord, "id" | "repoId" | "title" | "status" | "ownerAgentId" | "owner" | "createdAt"> &
-  Partial<Pick<TaskRecord, "updatedAt" | "statusChangedAt">>;
 
 /**
  * Application commands that Agent tools may call.
@@ -1543,21 +1513,6 @@ function parseSuccessCriteria(value: unknown): string[] {
   return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean).slice(0, 12);
 }
 
-export function optionalNullableText(value: unknown, label: string): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string") throw new Error(`${label} must be text`);
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
-}
-
-export function optionalEnum<T extends string>(value: unknown, allowed: readonly T[], label: string): T | null {
-  if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string" || !allowed.includes(value as T)) {
-    throw new Error(`${label} must be ${allowed.join(", ")}`);
-  }
-  return value as T;
-}
-
 function optionalPositiveInt(value: unknown, label: string, fallback: number, max?: number): number {
   if (value === undefined) return fallback;
   if (typeof value !== "number" || !Number.isInteger(value)) throw new Error(`${label} must be an integer`);
@@ -1567,6 +1522,11 @@ function optionalPositiveInt(value: unknown, label: string, fallback: number, ma
 }
 
 export {
+  LIST_TOOL_NAME_MAX,
+  LIST_TOOL_TITLE_MAX,
+  type ListableAgent,
+  type ListableSquad,
+  type ListableTask,
   formatAgentList,
   type FormatInspectAgentOptions,
   formatInspectAgent,
@@ -1578,6 +1538,22 @@ export {
 } from "./agent-tool-inspect-format.js";
 
 export {
+  LIST_CONTEXT_NAME,
+  LIST_CONTEXT_DESCRIPTION,
+  LIST_CANDIDATES_NAME,
+  LIST_CANDIDATES_DESCRIPTION,
+  PROTECT_CANDIDATE_NAME,
+  PROTECT_CANDIDATE_DESCRIPTION,
+  USE_CANDIDATE_FOR_TASK_NAME,
+  USE_CANDIDATE_FOR_TASK_DESCRIPTION,
+  IGNORE_CANDIDATE_NAME,
+  IGNORE_CANDIDATE_DESCRIPTION,
+  VERIFY_CLAIM_NAME,
+  VERIFY_CLAIM_DESCRIPTION,
+  SAVE_CLAIM_NAME,
+  SAVE_CLAIM_DESCRIPTION,
+  DELETE_CLAIM_NAME,
+  DELETE_CLAIM_DESCRIPTION,
   type ListContextInput,
   type ListCandidatesInput,
   type ProtectCandidateInput,

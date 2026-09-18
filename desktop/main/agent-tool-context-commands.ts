@@ -8,26 +8,31 @@ import type {
   ProjectContextSnapshot,
 } from "../shared/ipc.js";
 import type { ToolContext, ToolDefinition } from "./agent-tools.js";
-import {
-  DELETE_CLAIM_DESCRIPTION,
-  DELETE_CLAIM_NAME,
-  IGNORE_CANDIDATE_DESCRIPTION,
-  IGNORE_CANDIDATE_NAME,
-  LIST_CANDIDATES_DESCRIPTION,
-  LIST_CANDIDATES_NAME,
-  LIST_CONTEXT_DESCRIPTION,
-  LIST_CONTEXT_NAME,
-  PROTECT_CANDIDATE_DESCRIPTION,
-  PROTECT_CANDIDATE_NAME,
-  SAVE_CLAIM_DESCRIPTION,
-  SAVE_CLAIM_NAME,
-  USE_CANDIDATE_FOR_TASK_DESCRIPTION,
-  USE_CANDIDATE_FOR_TASK_NAME,
-  VERIFY_CLAIM_DESCRIPTION,
-  VERIFY_CLAIM_NAME,
-  optionalEnum,
-  optionalNullableText,
-} from "./agent-tool-commands.js";
+import { optionalEnum, optionalNullableText } from "./agent-tool-parse.js";
+
+export const LIST_CONTEXT_NAME = "list_context";
+export const LIST_CONTEXT_DESCRIPTION = "List accepted Context claims, statuses, and validation diagnostics for this task worktree.";
+
+export const LIST_CANDIDATES_NAME = "list_candidates";
+export const LIST_CANDIDATES_DESCRIPTION = "List discovered context candidates for this task.";
+
+export const PROTECT_CANDIDATE_NAME = "protect_candidate";
+export const PROTECT_CANDIDATE_DESCRIPTION = "Accept a pending candidate as a permanent project Context claim. Requires human approval.";
+
+export const USE_CANDIDATE_FOR_TASK_NAME = "use_candidate_for_task";
+export const USE_CANDIDATE_FOR_TASK_DESCRIPTION = "Adopt a candidate for this task only without adding it to permanent project Context. Requires human approval.";
+
+export const IGNORE_CANDIDATE_NAME = "ignore_candidate";
+export const IGNORE_CANDIDATE_DESCRIPTION = "Ignore a candidate so it is not added to Context or this task. Requires human approval.";
+
+export const VERIFY_CLAIM_NAME = "verify_claim";
+export const VERIFY_CLAIM_DESCRIPTION = "Verify a Context claim in this task's worktree to resolve impacts. Requires human approval.";
+
+export const SAVE_CLAIM_NAME = "save_claim";
+export const SAVE_CLAIM_DESCRIPTION = "Create or update a Context claim in this task's worktree. Requires human approval.";
+
+export const DELETE_CLAIM_NAME = "delete_claim";
+export const DELETE_CLAIM_DESCRIPTION = "Delete a Context claim from this task's worktree. Requires human approval.";
 
 export interface ListContextInput {
   query?: string | null;
