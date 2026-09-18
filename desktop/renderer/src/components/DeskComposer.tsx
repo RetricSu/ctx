@@ -129,7 +129,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
   const attachmentsDisabled = props.attachmentsDisabled === true || props.disabled === true;
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const selectedModel = props.modelCatalog?.models.find((model) => `${model.providerId ?? ""}/${model.modelId}` === `${props.runtimeTarget.model?.providerId ?? ""}/${props.runtimeTarget.model?.modelId}`) ?? null;
-  const runtimeLabel = props.runtimeInherited ? `Default · ${targetLabel(selectedRuntime, props.runtimeTarget, selectedModel)}` : targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
+  const runtimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -319,6 +319,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
               disabled={props.runtimeDisabled === true}
               modelState={props.runtimeModelState}
               summaryLabel={runtimeLabel}
+              summaryMode={props.runtimeInherited ? "default" : "custom"}
               switchHint={props.runtimeHandoffNotice ?? null}
               menuHeader={props.runtimeInherited ? (
                 <div className="runtime-inherited-header">

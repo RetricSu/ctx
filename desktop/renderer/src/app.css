@@ -3470,6 +3470,8 @@ button.home-warning:hover {
   min-width: 0;
   max-width: 100%;
   margin: 0 auto;
+  container-name: composer;
+  container-type: inline-size;
 }
 
 .composer-context {
@@ -3984,7 +3986,7 @@ button.composer-diff {
 
 .composer-toolbar-left > .access-picker > summary > span,
 .composer-toolbar-left > .start-now-picker > summary > span,
-.composer-toolbar-left > .agent-picker > summary > span:nth-child(2) {
+.composer-toolbar-left > .agent-picker > summary > .agent-picker-label {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -4006,7 +4008,8 @@ button.composer-diff {
   max-width: 100%;
 }
 
-.composer-toolbar-right > .runtime-picker > summary > span {
+.composer-toolbar-right > .runtime-picker > summary > .runtime-picker-label,
+.composer-toolbar-right > .runtime-picker > summary > .runtime-picker-compact-label {
   flex: 1 1 auto;
 }
 
@@ -4071,9 +4074,8 @@ button.composer-diff {
 .agent-picker > summary::-webkit-details-marker { display: none; }
 .agent-picker > summary:hover,
 .agent-picker[open] > summary { background: var(--surface-hover); }
-.agent-picker > summary > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-picker > summary > .agent-picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-picker.is-disabled { opacity: .72; pointer-events: none; }
-.agent-picker-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
 .agent-picker-menu { position: absolute; z-index: 42; bottom: calc(100% + 10px); left: -24px; width: min(360px, calc(100vw - 64px)); overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--radius-panel); padding: 10px; background: var(--surface-popover); box-shadow: var(--shadow-popover); }
 .agent-picker-search { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; border-radius: 11px; padding: 0 10px; background: var(--surface-subtle); color: var(--text-muted); }
 .agent-picker-search svg { flex: 0 0 auto; }
@@ -4378,11 +4380,54 @@ button.composer-diff {
   display: none;
 }
 
-.runtime-picker > summary span {
+.runtime-picker > summary > .runtime-picker-label,
+.runtime-picker > summary > .runtime-picker-compact-label {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.runtime-picker > summary > .runtime-picker-compact-label {
+  display: none;
+}
+
+.runtime-picker-mode-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.runtime-picker-mode-dot.is-default {
+  background: var(--accent);
+}
+
+.runtime-picker-mode-dot.is-custom {
+  background: var(--text-icon-muted);
+}
+
+@container composer (max-width: 520px) {
+  .composer-toolbar-left {
+    flex: 1 1 0;
+  }
+
+  .composer-toolbar-right {
+    flex: 2 1 0;
+  }
+
+  .composer-toolbar-left > .access-picker > summary > .access-picker-label {
+    display: none;
+  }
+
+  .composer-toolbar-right > .runtime-picker > summary > .runtime-picker-label {
+    display: none;
+  }
+
+  .composer-toolbar-right > .runtime-picker > summary > .runtime-picker-compact-label {
+    display: block;
+  }
 }
 
 .runtime-picker > summary:hover,

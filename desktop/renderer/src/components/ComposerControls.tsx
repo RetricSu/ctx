@@ -60,7 +60,6 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
   const selectedAgent = selectedSquad
     ? props.agents.find((agent) => agent.id === selectedSquad.leaderAgentId) ?? null
     : props.agents.find((agent) => agent.id === selectedOwner?.id) ?? null;
-  const selectedOwnerColor = selectedSquad?.color ?? selectedAgent?.color ?? "#5b6ee1";
   const selectedOwnerName = selectedSquad?.name ?? selectedAgent?.name ?? "Choose Agent";
   const todoStartMode = props.todoStartMode ?? "manual";
   const chooseOwner = (owner: RosterOwner) => {
@@ -81,7 +80,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
           onClick={(event) => { if (props.availability.accessLocked) event.preventDefault(); }}
         >
           {accessIcon(props.accessMode)}
-          <span>{accessLabel(props.accessMode)}</span>
+          <span className="access-picker-label">{accessLabel(props.accessMode)}</span>
           <ChevronDown size={14} />
         </summary>
         <div className="access-menu" role="menu" aria-label="How should agent actions be approved?">
@@ -207,8 +206,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
           title={selectedOwnerName}
           onClick={(event) => { if (props.availability.ownerLocked) event.preventDefault(); }}
         >
-          <span className="agent-picker-dot" style={{ background: selectedOwnerColor }} />
-          <span>{selectedOwnerName}</span>
+          <span className="agent-picker-label">{selectedOwnerName}</span>
           <ChevronDown size={14} />
         </summary>
         <div className="agent-picker-menu">
