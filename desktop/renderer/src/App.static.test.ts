@@ -212,6 +212,13 @@ test("Agent Dock settings show About/version and the accept-worktree policy togg
   assert.doesNotMatch(sidebarSource, /className="agent-dock-runtime"/);
   assert.match(sidebarSource, /aria-label="Open settings"/);
   assert.match(sidebarSource, /aria-label="Manage worktrees"/);
+  assert.match(sidebarSource, /aria-label="Dark theme"/);
+  assert.match(sidebarSource, /aria-checked=\{props\.appSettings\.theme === "dark"\}/);
+  assert.match(sidebarSource, /onUpdateAppSettings\?\.\(\{ \.\.\.appSettings, theme: appSettings\.theme === "dark" \? "light" : "dark" \}\);/);
+  assert.match(sidebarSource, /appSettings\?: AppSettings \| null;/);
+  assert.match(appSource, /onUpdateAppSettings=\{\(settings\) => void updateAppSettings\(settings\)\}/);
+  assert.match(appSource, /saved\.deleteWorktreeOnAccept !== appSettings\.deleteWorktreeOnAccept/);
+  assert.match(fixturesSource, /id: "settings-dark"/);
   assert.match(sidebarSource, /agentDockPane === "settings"/);
   assert.match(sidebarSource, /Version \{props\.appVersion \?\? "…"\}/);
   assert.match(sidebarSource, /props\.appCommit \?/);
@@ -232,6 +239,9 @@ test("Agent Dock settings show About/version and the accept-worktree policy togg
   assert.match(fixturesSource, /id: "settings-worktree-on"/);
   const settingsPaneSource = sidebarSource.match(/agentDockPane === "settings"\s*\?\s*\([\s\S]*?\)\s*:\s*\(/)?.[0] ?? "";
   assert.ok(settingsPaneSource, "settings pane block must be found");
+  assert.match(settingsPaneSource, /Dark theme/);
+  assert.match(settingsPaneSource, /role="switch"/);
+  assert.match(settingsPaneSource, /settings-switch/);
   assert.match(settingsPaneSource, /Manage worktrees/);
   assert.doesNotMatch(settingsPaneSource, /Manage Agents/);
   assert.doesNotMatch(settingsPaneSource, /Agent Usage/);
