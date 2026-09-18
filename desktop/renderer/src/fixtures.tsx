@@ -2212,7 +2212,7 @@ function DesignLanguageTokens(): ReactElement {
   );
 }
 
-function DesignLanguageParts(): ReactElement {
+function DesignLanguageParts(props: { focusField?: boolean } = {}): ReactElement {
   return (
     <div className="design-language">
       <header>
@@ -2233,7 +2233,7 @@ function DesignLanguageParts(): ReactElement {
       <h3>Field</h3>
       <label className="field">
         Check command
-        <textarea className="field-input" defaultValue={"pnpm run test:desktop"} />
+        <textarea className="field-input" defaultValue={"pnpm run test:desktop"} autoFocus={props.focusField} />
       </label>
       <h3>Menu</h3>
       <div className="menu-panel" style={{ position: "relative" }}>
@@ -2267,6 +2267,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
+  theme?: "light" | "dark";
   frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "file-tree-preview" | "terminal" | "worktree" | "tray" | "context";
   render(): ReactElement;
 }
@@ -2299,6 +2300,14 @@ const catalog: FixtureSection[] = [
         note: "buttons, field, menu, status",
         width: 760,
         render: () => <DesignLanguageParts />,
+      },
+      {
+        id: "parts-dark",
+        title: "Primitives · dark",
+        note: "same semantic roles under the dark theme",
+        width: 760,
+        theme: "dark",
+        render: () => <DesignLanguageParts focusField />,
       },
     ],
   },
@@ -2392,6 +2401,15 @@ const catalog: FixtureSection[] = [
         note: "context card keeps its existing presentation",
         width: 520,
         frame: "context",
+        render: () => <ProjectContextFixture />,
+      },
+      {
+        id: "menu-open-dark",
+        title: "Opened from project menu · dark",
+        note: "graph, diagnostics, and inspector use theme roles",
+        width: 520,
+        frame: "context",
+        theme: "dark",
         render: () => <ProjectContextFixture />,
       },
     ],
@@ -3463,6 +3481,25 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "markdown-code-block-dark",
+        title: "Markdown code block · dark",
+        note: "user bubble, inline code, fenced code, and syntax roles",
+        width: 720,
+        theme: "dark",
+        render: () => (
+          <section className="thread" aria-label="Markdown code block in dark theme">
+            <div className="user-message-group">
+              <ThreadMessage role="user">
+                <MarkdownMessage text={"帮我整理一份 release notes 发版公告，这是之前的草稿：\n\n```\nv0.2.0-rc.9: fix some bugs\n```"} />
+              </ThreadMessage>
+            </div>
+            <ThreadMessage role="assistant" model="gpt-5.2" copyText={markdownCodeCopy}>
+              <MarkdownMessage text={markdownCodeCopy} />
+            </ThreadMessage>
+          </section>
+        ),
+      },
+      {
         id: "side-source",
         title: "Forwarded side chat",
         note: "compact source chip under the user bubble",
@@ -3724,6 +3761,15 @@ const catalog: FixtureSection[] = [
         render: () => <ComposerPanel />,
       },
       {
+        id: "idle-dark",
+        title: "Idle · dark",
+        note: "raised composer, controls, placeholder, and focus surfaces",
+        width: 520,
+        frame: "composer",
+        theme: "dark",
+        render: () => <ComposerPanel />,
+      },
+      {
         id: "multiline",
         title: "Multiline draft",
         note: "textarea grows so every line stays visible",
@@ -3947,6 +3993,24 @@ const catalog: FixtureSection[] = [
         title: "With changes",
         note: "unified diff from jsdiff",
         frame: "file-preview",
+        render: () => (
+          <FilePreviewFixture
+            preview={makeFilePreview({
+              status: "modified",
+              additions: 2,
+              deletions: 1,
+              original: "export function greet(name: string): string {\n  return `Hello, ${name}`;\n}\n",
+              content: "export function greet(name: string): string {\n  const greeting = `Hello, ${name}`;\n  return greeting;\n}\n",
+            })}
+          />
+        ),
+      },
+      {
+        id: "changes-dark",
+        title: "With changes · dark",
+        note: "diff hunk, add/delete rows, highlights, and syntax roles",
+        frame: "file-preview",
+        theme: "dark",
         render: () => (
           <FilePreviewFixture
             preview={makeFilePreview({
@@ -4242,6 +4306,15 @@ const catalog: FixtureSection[] = [
         render: () => <TerminalPanelFixture open />,
       },
       {
+        id: "open-dark",
+        title: "Open · dark",
+        note: "terminal surface and ANSI palette follow theme tokens",
+        width: 720,
+        frame: "terminal",
+        theme: "dark",
+        render: () => <TerminalPanelFixture open />,
+      },
+      {
         id: "closed",
         title: "Closed",
         note: "collapsed; same-task session kept",
@@ -4279,6 +4352,15 @@ const catalog: FixtureSection[] = [
         note: "Agents then Squads, quiet section create",
         width: 900,
         frame: "agent-manager",
+        render: () => <AgentManagerPanel squads={[deliverySquad]} />,
+      },
+      {
+        id: "with-squad-dark",
+        title: "Squad in the roster · dark",
+        note: "modal, roster, editor, and semantic borders",
+        width: 900,
+        frame: "agent-manager",
+        theme: "dark",
         render: () => <AgentManagerPanel squads={[deliverySquad]} />,
       },
       {
@@ -4470,6 +4552,7 @@ function FixtureView(props: {
       </figcaption>
       <div
         className={`fixture-frame${props.fixture.frame ? ` fixture-frame-${props.fixture.frame}` : ""}`}
+        data-theme={props.fixture.theme}
         style={props.fixture.width ? { width: props.fixture.width } : undefined}
       >
         {props.fixture.render()}
