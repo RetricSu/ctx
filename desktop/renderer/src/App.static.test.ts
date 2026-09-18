@@ -12,6 +12,7 @@ const composerControlsSource = readFileSync(path.join(rendererRoot, "components"
 const composerInputSource = readFileSync(path.join(rendererRoot, "components", "composer-input.ts"), "utf8");
 const composerIntentStoreSource = readFileSync(path.join(rendererRoot, "composer-intent-store.ts"), "utf8");
 const composerAvailabilitySource = readFileSync(path.join(rendererRoot, "composer-availability.ts"), "utf8");
+const composerModeSource = readFileSync(path.join(rendererRoot, "composer-mode.ts"), "utf8");
 const imagePreviewSource = readFileSync(path.join(rendererRoot, "components", "ImagePreview.tsx"), "utf8");
 const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "RuntimeTargetPicker.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
@@ -508,12 +509,12 @@ test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(workflowRailSource, /provider or channel failure/);
   assert.match(workflowRailSource, /still accept delivery if the work is done/);
   assert.match(workflowRailSource, /Send a follow-up, retry, or abandon the task/);
-  assert.match(appSource, /latestRun\.status/);
+  assert.match(composerModeSource, /latestRun\.status/);
   assert.match(appSource, /api\.abandonTask/);
   assert.match(appSource, /api\.deleteTask/);
   assert.match(workflowRailSource, /DeleteTaskControl/);
-  assert.match(appSource, /Switch the model if the channel is down, then send to retry/);
-  assert.match(appSource, /Send a follow-up to retry — or abandon this task from Agent actions/);
+  assert.match(composerModeSource, /Switch the model if the channel is down, then send to retry/);
+  assert.match(composerModeSource, /Send a follow-up to retry — or abandon this task from Agent actions/);
   assert.match(appSource, /task.status === "accepted" \|\| task.status === "abandoned"\) && event.status !== "accepted"/);
   assert.match(workflowRailSource, /terminalTask=\{\["accepted", "abandoned"\]\.includes\(props.task.status\)\}/);
   assert.match(conversationSource, /export function isTransportFailure/);
@@ -1080,10 +1081,10 @@ test("restart-mode typed messages go through sendTaskFollowup, not runTask", () 
 });
 
 test("restart composer placeholder reflects whether the conversation can resume", () => {
-  assert.match(appSource, /Continue the conversation — your message goes to the same Agent session/);
-  assert.match(appSource, /Start a new run — the task contract will be rebuilt with a context brief from the previous conversation/);
-  assert.match(appSource, /const effectiveRuntime = taskRuntimeTarget\(task\)\?\.runtimeId/);
-  assert.match(appSource, /supportsConversationResume/);
+  assert.match(composerModeSource, /Continue the conversation — your message goes to the same Agent session/);
+  assert.match(composerModeSource, /Start a new run — the task contract will be rebuilt with a context brief from the previous conversation/);
+  assert.match(composerModeSource, /const effectiveRuntime = taskRuntimeTarget\(task\)\?\.runtimeId/);
+  assert.match(composerModeSource, /supportsConversationResume/);
   assert.match(composerSource, /runtimeSwitchHint/);
   assert.match(runtimePickerSource, /switchHint/);
 });
@@ -1093,7 +1094,7 @@ test("switching runtime in an existing task chat shows a quiet pending hint and 
   assert.match(appSource, /runtimeHandoffNotice=\{runtimeHandoffNotice\}/);
   assert.match(appSource, /isVisibleRuntimeSwitchStatus/);
   assert.match(appSource, /isCompletedRuntimeSwitchStatus/);
-  assert.match(appSource, /Send to continue on \$\{runtimeDisplayName\(taskRuntimeTarget\(task\)\?\.runtimeId\)\}/);
+  assert.match(composerModeSource, /Send to continue on \$\{runtimeDisplayName\(taskRuntimeTarget\(task\)\?\.runtimeId\)\}/);
   assert.match(appSource, /<RuntimeSwitchNotice/);
   assert.match(appSource, /lastSwitchNoticeId/);
   assert.match(appSource, /runtimeSwitchBrief/);
@@ -1564,8 +1565,8 @@ test("the floor keeps a Manager desk composer and duration-packed bricks", () =>
   assert.match(appSource, /<DeskComposer\s+key=\{deskId\}/);
   assert.doesNotMatch(appSource, /accessMode=\{floorOpen/);
   assert.doesNotMatch(appSource, /agentDisabled=\{floorOpen/);
-  assert.match(appSource, /Talk to the project Manager/);
-  assert.match(appSource, /Ask the Manager for a change or send a follow-up/);
+  assert.match(composerModeSource, /Talk to the project Manager/);
+  assert.match(composerModeSource, /Ask the Manager for a change or send a follow-up/);
   // An in-flight desk turn locks the runtime picker; an idle desk allows switching runtimes.
   assert.match(appSource, /const deskLive = Boolean\(deskId && hasLiveMainSession\(liveSessions, deskId\)\)/);
   assert.match(appSource, /deskLive: floorOpen && deskWorking/);

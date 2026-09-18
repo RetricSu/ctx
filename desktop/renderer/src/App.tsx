@@ -95,7 +95,6 @@ import {
   friendlyErrorMessage,
   HandoffProgress,
   type HandoffProgressState,
-  isTransportFailure,
   HandoffSummary,
   isAnalysisMessage,
   MarkdownMessage,
@@ -115,6 +114,14 @@ import {
   AgentSharedText,
   parseSquadAssignmentResult,
 } from "./components/Conversation.js";
+import { runtimeDisplayName } from "../../shared/runtime-labels.js";
+import {
+  composerPlaceholder,
+  currentMemoryQuestion,
+  getComposerMode,
+  taskRuntimeTarget,
+  type MemoryStage,
+} from "./composer-mode.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { TaskSearchDialog } from "./components/TaskSearchDialog.js";
 import { AgentManager } from "./components/AgentManager.js";
@@ -202,8 +209,6 @@ interface LiveDeliveryCheck {
   output: string;
   startedAt: number;
 }
-
-type MemoryStage = "idle" | "discovering" | "preview" | "planning" | "asking" | "thinking" | "synthesizing" | "candidates";
 
 interface ComposerImageAttachment extends ImageAttachmentInput {
   id: string;
@@ -4195,11 +4200,6 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   return rendered;
 }
 
-function currentMemoryQuestion(interview: MemoryInterview | null): MemoryInterview["turns"][number] | null {
-  const current = interview?.turns.at(-1);
-  return current?.answer === null ? current : null;
-}
-
 /** Resolves the speaking Agent of a run event so its avatar mark can be shown; null when unknown. */
 function speakingAgent(
   runs: readonly AgentRun[],
@@ -4266,70 +4266,6 @@ function projectHomeClaimLabel(project: SavedProject, context: ProjectContextSna
   if (!context) return project.ctxSummary;
   const needsReview = context.nodes.filter((node) => node.health === "invalid" || node.health === "impacted").length;
   return `${context.counts.total} claims · ${needsReview} need review`;
-}
-
-function getComposerMode(project: SavedProject | null, task: TaskRecord | null, memoryStage: MemoryStage, floorOpen = false): "desk" | "new-task" | "memory-answer" | "follow-up" | "restart" | "disabled" {
-  if (!project) return "disabled";
-  if (memoryStage === "asking") return "memory-answer";
-  if (floorOpen) return memoryStage === "idle" ? "desk" : "disabled";
-  if (!task) return memoryStage === "idle" ? "new-task" : "disabled";
-  if (["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)) return "follow-up";
-  if (["ready_to_run", "needs_attention"].includes(task.status)) return "restart";
-  return "disabled";
-}
-
-function composerPlaceholder(
-  mode: ReturnType<typeof getComposerMode>,
-  question: MemoryInterview["turns"][number] | null,
-  modelState: "idle" | "loading" | "ready" | "error",
-  task: TaskRecord | null,
-  runtimeInventory: RuntimeInventory | null,
-  latestRun: AgentRun | null = null,
-  deskThread = false,
-): string {
-  if (mode === "desk") {
-    if (modelState === "loading") return "Loading models…";
-    // With a desk thread the message continues the same conversation.
-    return deskThread ? "Ask the Manager for a change or send a follow-up" : "Talk to the project Manager";
-  }
-  if (mode === "new-task") return modelState === "loading" ? "Loading models…" : "Do anything";
-  if (mode === "memory-answer") return question ? "Answer by typing or speaking" : "Answer the kickoff question";
-  if (mode === "follow-up") {
-    if (task?.conversation && taskRuntimeTarget(task)?.runtimeId !== task.conversation.runtimeId) {
-      return `Send to continue on ${runtimeDisplayName(taskRuntimeTarget(task)?.runtimeId)}`;
-    }
-    return "Ask for a change or send a follow-up";
-  }
-  if (mode === "restart") {
-    if (!task) return "Add an instruction to continue";
-    const failed = latestRun != null && ["failed", "stopped", "stale", "needs_attention"].includes(latestRun.status);
-    if (failed && latestRun.issue && isTransportFailure(latestRun.issue)) {
-      return "Switch the model if the channel is down, then send to retry";
-    }
-    if (failed) return "Send a follow-up to retry — or abandon this task from Agent actions";
-    const conversation = task.conversation;
-    const effectiveRuntime = taskRuntimeTarget(task)?.runtimeId ?? "opencode";
-    if (!conversation) return "Add an instruction to continue";
-    const resumeCapability = runtimeInventory?.runtimes.find((candidate) => candidate.id === effectiveRuntime)?.supportsConversationResume;
-    const resumable = conversation.runtimeId === effectiveRuntime && (resumeCapability ?? true);
-    if (resumable) return "Continue the conversation — your message goes to the same Agent session";
-    return "Start a new run — the task contract will be rebuilt with a context brief from the previous conversation";
-  }
-  return "This task is not accepting messages";
-}
-
-function taskRuntimeTarget(task: TaskRecord | null): RuntimeTarget | null {
-  if (!task) return null;
-  if (task.runtimeTarget) return task.runtimeTarget;
-  return { ...DEFAULT_RUNTIME_TARGET, model: task.model ?? null };
-}
-
-function runtimeDisplayName(runtimeId: string | undefined): string {
-  if (runtimeId === "codex") return "Codex";
-  if (runtimeId === "pi") return "Pi";
-  if (runtimeId === "omp") return "Oh My Pi";
-  if (runtimeId === "dsh") return "DeepSeek Harness";
-  return "OpenCode";
 }
 
 function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
