@@ -403,6 +403,8 @@ test("ToolHost invokes show_image over HTTP", async () => {
     tools: [showImageTool(async (input) => `Shown ${input.path}${input.caption ? ` (${input.caption})` : ""}`)],
   });
   try {
+    assert.equal(session.ownsTool("show_image"), true);
+    assert.equal(session.ownsTool("bash"), false);
     const response = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
       method: "POST",
       headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },

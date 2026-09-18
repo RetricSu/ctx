@@ -2069,13 +2069,16 @@ test("opening a task from the tray preview selects it in the main window", () =>
   assert.doesNotMatch(traySource, /window\.close\(\)/);
 });
 
-test("running tool cards are expandable with empty detail and provide Force end button", () => {
-  // ToolEvent expandable on running, renders Force end button
+test("running tool cards explain whether cancellation stops a tool or interrupts the turn", () => {
+  // ToolEvent stays expandable on running and names the actual cancellation scope.
   assert.match(conversationSource, /const isRunning = props\.status === "running";/);
   assert.match(conversationSource, /const hasDetails = sections\.length > 0 \|\| detail\.length > 0 \|\| isRunning;/);
   assert.match(conversationSource, /isRunning && props\.onAbort \?/);
   assert.match(conversationSource, /className="button-quiet is-danger"/);
-  assert.match(conversationSource, />\s*Force end\s*</);
+  assert.match(conversationSource, /Stops only this tool\. The Agent keeps working on the current response\./);
+  assert.match(conversationSource, /Also stops the Agent’s current response, then resumes work in the same conversation\./);
+  assert.match(conversationSource, /"Stop tool"/);
+  assert.match(conversationSource, /"Interrupt response & continue"/);
 
   // App, DeskConversation, SideChatDrawer, SquadMemberCard wire onAbort
   assert.match(appSource, /const abortToolCall = useCallback/);
@@ -2084,6 +2087,10 @@ test("running tool cards are expandable with empty detail and provide Force end 
   assert.match(deskConversationSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
   assert.match(sideChatDrawerSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
   assert.match(squadMemberCardSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+  assert.match(appSource, /abortScope=\{event\.abortScope\}/);
+  assert.match(deskConversationSource, /abortScope=\{event\.abortScope\}/);
+  assert.match(sideChatDrawerSource, /abortScope=\{event\.abortScope\}/);
+  assert.match(squadMemberCardSource, /abortScope=\{event\.abortScope\}/);
 
   // Fixture thread/tool-running-force-end exists
   assert.match(fixturesSource, /id:\s*"tool-running-force-end"/);

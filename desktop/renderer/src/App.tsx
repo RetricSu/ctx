@@ -4088,6 +4088,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           title={event.title}
           detail={event.detail ?? null}
           status={event.status}
+          abortScope={event.abortScope}
           onAbort={props.onAbortToolCall ? () => {
             props.onAbortToolCall?.({
               taskId: props.task.id,

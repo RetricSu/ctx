@@ -845,16 +845,20 @@ function ToolRunningForceEndFixture(): ReactElement {
           title="sleep 300"
           detail={tool1Detail}
           status={tool1Status}
+          abortScope="turn"
+          defaultOpen
           onAbort={() => {
             setTool1Status("error");
             setTool1Detail((prev) => `${prev}\n\nForce-ended`);
           }}
         />
         <ToolEvent
-          tool="read"
-          title="src/core.ts"
+          tool="list_context"
+          title="Project context"
           detail={tool2Detail}
           status={tool2Status}
+          abortScope="tool"
+          defaultOpen
           onAbort={() => {
             setTool2Status("error");
             setTool2Detail("Force-ended");
@@ -3453,8 +3457,8 @@ const catalog: FixtureSection[] = [
       },
       {
         id: "tool-running-force-end",
-        title: "Running tool: Force end",
-        note: "running tool expands even with empty detail; expanded body shows Force end button",
+        title: "Running tool: cancellation scope",
+        note: "runtime tools disclose turn interruption; ctx-hosted tools disclose precise cancellation",
         width: 720,
         render: () => <ToolRunningForceEndFixture />,
       },

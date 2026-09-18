@@ -1475,6 +1475,7 @@ export type TaskRunEvent = TaskRunEventIdentity & (
       title: string | null;
       callId?: string | null;
       detail?: string | null;
+      abortScope?: "tool" | "turn";
     }
   | {
       kind: "followup";

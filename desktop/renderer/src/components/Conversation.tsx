@@ -1250,6 +1250,8 @@ export function ToolEvent(props: {
   title?: string | null | undefined;
   detail?: string | null | undefined;
   status?: string | undefined;
+  abortScope?: "tool" | "turn" | undefined;
+  defaultOpen?: boolean | undefined;
   onAbort?: (() => void) | undefined;
 }): ReactElement {
   const detail = props.detail?.trim() || "";
@@ -1258,7 +1260,7 @@ export function ToolEvent(props: {
   const status = toolStatus(props.status);
   const isRunning = props.status === "running";
   const hasDetails = sections.length > 0 || detail.length > 0 || isRunning;
-  const [open, setOpen] = useState(props.status === "error");
+  const [open, setOpen] = useState(props.defaultOpen === true || props.status === "error");
   useEffect(() => {
     if (props.status === "error") setOpen(true);
   }, [props.status]);
@@ -1281,17 +1283,26 @@ export function ToolEvent(props: {
             </details>
           ) : null}
           {isRunning && props.onAbort ? (
-            <div className="tool-event-actions">
-              <button
-                type="button"
-                className="button-quiet is-danger"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  props.onAbort?.();
-                }}
-              >
-                Force end
-              </button>
+            <div className="tool-event-abort">
+              <p className="tool-event-abort-note">
+                {props.abortScope === "tool"
+                  ? "Stops only this tool. The Agent keeps working on the current response."
+                  : props.abortScope === "turn"
+                    ? "Also stops the Agent’s current response, then resumes work in the same conversation."
+                    : "This may also stop the current response before work continues in the same conversation."}
+              </p>
+              <div className="tool-event-actions">
+                <button
+                  type="button"
+                  className="button-quiet is-danger"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onAbort?.();
+                  }}
+                >
+                  {props.abortScope === "tool" ? "Stop tool" : props.abortScope === "turn" ? "Interrupt response & continue" : "Stop & continue"}
+                </button>
+              </div>
             </div>
           ) : null}
         </div>
