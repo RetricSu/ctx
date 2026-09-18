@@ -15,7 +15,7 @@ import {
   type TrayPreviewTask,
   type TrayPreviewTier,
 } from "../shared/ipc.js";
-import { WAITING_TASK_STATUSES, waitingTaskLabel } from "../shared/reminders.js";
+import { WAITING_TASK_STATUSES, waitingTaskLabel, waitingTaskTone } from "../shared/reminders.js";
 
 const RUNNING_TASK_STATUSES: ReadonlySet<TaskRecord["status"]> = new Set([
   "running",
@@ -198,6 +198,7 @@ function buildTrayNotifications(
         id: `task:${item.id}`,
         title: item.title,
         detail: [waitingTaskLabel(item.status, source?.issue), item.projectName, source?.issue].filter(Boolean).join(" · "),
+        tone: waitingTaskTone(item.status, source?.issue),
         taskId: item.id,
       };
     });

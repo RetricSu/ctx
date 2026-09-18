@@ -129,7 +129,7 @@ export function Composer(props: ComposerProps): ReactElement {
   const selectedOwner = props.owner ?? (props.agentId ? { type: "agent" as const, id: props.agentId } : null);
   const selectedModel = props.modelCatalog?.models.find((model) => `${model.providerId ?? ""}/${model.modelId}` === `${props.runtimeTarget.model?.providerId ?? ""}/${props.runtimeTarget.model?.modelId}`) ?? null;
   const resolvedRuntimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
-  const runtimeLabel = props.runtimeInherited ? `Agent default · ${resolvedRuntimeLabel}` : resolvedRuntimeLabel;
+  const runtimeLabel = resolvedRuntimeLabel;
   const hasAttachments = props.imageAttachments.length > 0 || props.fileAttachments.length > 0;
   const canSubmit = !props.disabled
     && !props.busy
@@ -327,6 +327,7 @@ export function Composer(props: ComposerProps): ReactElement {
               disabled={props.availability.runtimeLocked}
               modelState={props.runtimeModelState}
               summaryLabel={runtimeLabel}
+              summaryMode={props.runtimeInherited ? "default" : "custom"}
               menuHeader={props.runtimeInherited ? (
                 <div className="runtime-inherited-header">
                   <div className="runtime-inherited-note">Using the Agent or workspace runtime default.</div>
@@ -409,7 +410,7 @@ function WorktreeDiffBadge(props: {
       ) : null}
     </>
   );
-  if (props.onOpen && !summary.frozen) {
+  if (props.onOpen) {
     return (
       <button className="composer-diff" type="button" aria-label={label} title={label} onClick={props.onOpen}>
         {inner}
@@ -427,7 +428,7 @@ function worktreeDiffLabel(summary: WorktreeDiffSummary): string {
   if (summary.additions > 0) parts.push(`+${summary.additions}`);
   if (summary.deletions > 0) parts.push(`−${summary.deletions}`);
   if (summary.untracked > 0) parts.push(`${summary.untracked} untracked file${summary.untracked === 1 ? "" : "s"}`);
-  if (summary.frozen) return `${parts.join(", ")}. Recorded task changes`;
+  if (summary.frozen) return `${parts.join(", ")}. Recorded task changes. Open file tree`;
   return `${parts.join(", ")}. Open file tree`;
 }
 

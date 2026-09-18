@@ -28,6 +28,7 @@ const GROK_TOKEN_REFRESH_SKEW_SECONDS = 300;
 const KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages";
 const OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/zen/go/v1/usage";
 const GEMINI_CODE_ASSIST_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
+const GEMINI_USER_QUOTA_SUMMARY_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
 const GEMINI_USER_QUOTA_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 const GEMINI_AVAILABLE_MODELS_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
 const GEMINI_OAUTH_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
@@ -518,6 +519,25 @@ export class UsageService {
       if (errorStatus(error) === "network-error" || errorStatus(error) === "auth-expired") {
         throw error;
       }
+    }
+
+    try {
+      const summaryData = await this.fetchJson(
+        GEMINI_USER_QUOTA_SUMMARY_ENDPOINT,
+        {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+          "User-Agent": "antigravity",
+        },
+        {
+          method: "POST",
+          body: JSON.stringify({}),
+        },
+      );
+      const parsed = normalizeGeminiUsage(summaryData, codeAssistData, this.timestamp());
+      if (parsed.windows.length > 0) return parsed;
+    } catch (error) {
+      if (errorStatus(error) === "network-error") throw error;
     }
 
     let quotaError: unknown = null;
@@ -1339,6 +1359,57 @@ interface GeminiQuotaBucket {
   resetTime: string | null;
 }
 
+function extractGeminiSummaryWindows(value: unknown): UsageWindow[] {
+  const root = unwrapUsageRecord(value);
+  if (!isRecord(root)) return [];
+
+  const groups = arrayByKeys(root, ["groups"]);
+  const windows: UsageWindow[] = [];
+  for (const groupValue of groups) {
+    if (!isRecord(groupValue)) continue;
+    const groupName = stringByKeys(groupValue, ["displayName", "display_name", "name"]);
+    if (!groupName) continue;
+
+    for (const bucketValue of arrayByKeys(groupValue, ["buckets"])) {
+      if (!isRecord(bucketValue)) continue;
+      const remainingFraction = numberByKeys(bucketValue, ["remainingFraction", "remaining_fraction", "fraction"]);
+      const resetTime = stringByKeys(bucketValue, ["resetTime", "reset_time", "resetsAt", "resets_at"]);
+      if (remainingFraction === null && resetTime === null) continue;
+
+      const bucketId = stringByKeys(bucketValue, ["bucketId", "bucket_id", "id"]);
+      const windowName = stringByKeys(bucketValue, ["window"]);
+      const displayName = stringByKeys(bucketValue, ["displayName", "display_name", "label"]);
+      windows.push({
+        id: bucketId ?? `${groupName}-${windowName ?? windows.length}`,
+        label: `${geminiGroupLabel(groupName)} · ${geminiWindowLabel(windowName, displayName)}`,
+        usedPercent: remainingFraction === null
+          ? null
+          : clampPercent(Math.round((1 - remainingFraction) * 100)),
+        resetsAt: epochSeconds(resetTime),
+        windowDurationMinutes: geminiWindowDurationMinutes(windowName),
+      });
+    }
+  }
+  return windows;
+}
+
+function geminiGroupLabel(value: string): string {
+  const normalized = value.replace(/\s+models?$/i, "").trim();
+  return normalized.replace(/\s+and\s+/i, " & ");
+}
+
+function geminiWindowLabel(windowName: string | null, displayName: string | null): string {
+  if (windowName?.toLowerCase() === "5h") return "5 hours";
+  if (windowName?.toLowerCase() === "weekly") return "Weekly";
+  return displayName?.replace(/\s+remaining$/i, "").trim() || "Limit";
+}
+
+function geminiWindowDurationMinutes(windowName: string | null): number | null {
+  if (windowName?.toLowerCase() === "5h") return 5 * 60;
+  if (windowName?.toLowerCase() === "weekly") return 7 * 24 * 60;
+  return null;
+}
+
 function extractGeminiBuckets(value: unknown): GeminiQuotaBucket[] {
   const buckets: GeminiQuotaBucket[] = [];
   if (Array.isArray(value)) {
@@ -1411,6 +1482,25 @@ export function normalizeGeminiUsage(
     ?? stringByKeys(currentTier ?? {}, ["name"])
     ?? stringByKeys(planInfo ?? {}, ["planType", "plan_type"])
     ?? (stringByKeys(currentTier ?? {}, ["id"]) === "standard-tier" ? "Paid" : stringByKeys(currentTier ?? {}, ["id"]) === "free-tier" ? "Free" : null);
+
+  const summaryWindows = extractGeminiSummaryWindows(quotaValue);
+  if (summaryWindows.length > 0) {
+    return {
+      id: provider.id,
+      label: provider.label,
+      mark: provider.mark,
+      status: "ready",
+      plan,
+      windows: summaryWindows,
+      consumption: null,
+      balance: null,
+      source: "official-api",
+      confidence: "reported",
+      fetchedAt,
+      message: "Gemini subscription",
+      experimental: false,
+    };
+  }
 
   const buckets = extractGeminiBuckets(quotaValue);
   const windows: UsageWindow[] = [];

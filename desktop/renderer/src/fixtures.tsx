@@ -3,7 +3,7 @@ import type { TrayHistoryWindow } from "../../shared/ipc.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
-import { MessageCircleQuestion, MessagesSquare, X } from "lucide-react";
+import { MessagesSquare } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -29,6 +29,7 @@ import type {
   UsageSnapshot,
   UsageWindow,
   ProjectFilePreview,
+  ProjectFileTree,
   ProjectContextSnapshot,
   ProjectWorktreeSnapshot,
   SavedProject,
@@ -41,7 +42,7 @@ import type {
   WorktreeDiffSummary,
 } from "../../shared/ipc.js";
 import { isAgentRunInProgress } from "../../shared/ipc.js";
-import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
+import { NotificationToast } from "./components/Notification.js";
 import { deliveryCheckFeedback } from "./delivery-check.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { Composer } from "./components/Composer.js";
@@ -52,11 +53,12 @@ import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, R
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { FilePreview } from "./components/FilePreview.js";
+import { FileTree } from "./components/FileTree.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { WorktreeManager } from "./components/WorktreeManager.js";
 import { TaskSearchDialog } from "./components/TaskSearchDialog.js";
-import { AgentControlPanel } from "./components/WorkflowRail.js";
+import { AgentControlPanel, type AgentControlTab } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
@@ -170,7 +172,7 @@ const chattingTrayPreview: TrayPreview = {
     { id: "a2", role: "assistant", text: "Yes. Load earlier messages above the conversation, or open the task in Ctx." },
   ],
   notifications: [
-    { id: "task:task-fixture", title: "Tray preview card", detail: "Waiting for an answer · Product Lines", taskId: "task-fixture" },
+    { id: "task:task-fixture", title: "Tray preview card", detail: "Waiting for an answer · Product Lines", tone: "info", taskId: "task-fixture" },
   ],
   live: false,
   agent: trayAgent,
@@ -242,7 +244,7 @@ const notificationTrayPreview: TrayPreview = {
   ...chattingTrayPreview,
   notifications: [
     ...chattingTrayPreview.notifications,
-    { id: "task:task-second", title: "Polish the delivery check", detail: "Ready for delivery review · Product Lines", taskId: "task-second" },
+    { id: "task:task-second", title: "Polish the delivery check", detail: "Ready for delivery review · Product Lines", tone: "warning", taskId: "task-second" },
   ],
 };
 
@@ -533,6 +535,39 @@ const markdownTableCopy = [
   "| show_text 对话内预览文本 | squad / `squad_fda5b4d120` | auto | isolated |",
 ].join("\n");
 
+const markdownCodeCopy = [
+  "供用户阅读的 Release Changelog",
+  "",
+  "你可以直接复制以下内容作为 **v0.2.0-rc.10** 的 Release Notes:",
+  "",
+  "```markdown",
+  "# Audio Obfuscator v0.2.0-rc.10 Release Notes",
+  "",
+  "感谢使用 Audio Obfuscator! `v0.2.0-rc.10` 带来了大量的桌面端体验升级、音频编排算子能力扩充、性能提升以及跨平台运行环境的稳定性改进。",
+  "",
+  "---",
+  "",
+  "### 🚀 核心新特性与改进",
+  "",
+  "#### 1. 桌面端交互全面顺畅，告别阻断弹窗",
+  "- **配方编辑支持自动保存**: 在图形界面修改配方后，系统会在编辑停顿后自动静默保存。在配方之间切换、新建、复制或重命名时无需再处理繁琐的确认弹窗。",
+  "- **任务运行状态与配方完全隔离**: 切换配方时，执行日志、进度状态和音频对比面板会自动刷新为当前配方的专属状态，各配方运行互不干扰；任务完成后的输入记忆严格对应启动该任务时的配方。",
+  "```",
+  "",
+  "或者执行以下发版命令：",
+  "",
+  "```bash",
+  "git tag -a v0.2.0-rc.10 -m \"release: v0.2.0-rc.10\"",
+  "git push origin v0.2.0-rc.10",
+  "```",
+  "",
+  "```",
+  "PLAIN_TEXT_WITHOUT_LANG=1",
+  "```",
+  "",
+  "需要我为你触发自动打 tag 发版吗？",
+].join("\n");
+
 const squadAssignmentResultMessage = [
   "Squad assignment result from Forge:",
   "Goal: Fix Sentinel's three nits on the vowel-nucleus reuse badge work. No new product behavior beyond these.",
@@ -698,6 +733,7 @@ function makeInsight(runId: string, usedTokens: number, windowTokens: number | n
 
 function DeliveryPanel(props: {
   status: TaskStatus;
+  initialTab?: AgentControlTab | undefined;
   runs?: AgentRun[];
   focusedRunId?: string | null;
   review?: DeliveryReview | null;
@@ -714,6 +750,7 @@ function DeliveryPanel(props: {
 }): ReactElement {
   return (
     <AgentControlPanel
+      {...(props.initialTab ? { initialTab: props.initialTab } : {})}
       task={makeTask(props.status)}
       agent={generalist}
       agents={[generalist, reviewer]}
@@ -808,16 +845,20 @@ function ToolRunningForceEndFixture(): ReactElement {
           title="sleep 300"
           detail={tool1Detail}
           status={tool1Status}
+          abortScope="turn"
+          defaultOpen
           onAbort={() => {
             setTool1Status("error");
             setTool1Detail((prev) => `${prev}\n\nForce-ended`);
           }}
         />
         <ToolEvent
-          tool="read"
-          title="src/core.ts"
+          tool="list_context"
+          title="Project context"
           detail={tool2Detail}
           status={tool2Status}
+          abortScope="tool"
+          defaultOpen
           onAbort={() => {
             setTool2Status("error");
             setTool2Detail("Force-ended");
@@ -841,7 +882,7 @@ function SideChatSourceFixture(): ReactElement {
         </p>
       </ThreadMessage>
       <FollowupDelivered />
-      <button type="button" className="side-chat-source" title="Open the side chat with Reviewer">
+      <button type="button" className="chip is-live side-chat-source" title="Open the side chat with Reviewer">
         <MessagesSquare size={11} />
         From Reviewer
       </button>
@@ -1264,27 +1305,27 @@ function TaskSearchFixture(props: {
   );
 }
 
-const sidebarProjects: SavedProject[] = [
-  {
-    repoId: "repo-fixture",
-    repoRoot: "/tmp/ctx-fixture",
-    name: "ctx",
-    kind: "repo",
-    branch: "main",
-    head: "6259768",
-    hasCommit: true,
-    dirty: false,
-    dirtySummary: [],
-    ctxStatus: "clean",
-    ctxSummary: "",
-    canCreateTask: true,
-    issue: null,
-    checkedAt: now,
-    updatedAt: now,
-    acceptCheck: "",
-    acceptCheckTimeoutMs: 120_000,
-  },
-];
+const sidebarProject: SavedProject = {
+  repoId: "repo-fixture",
+  repoRoot: "/tmp/ctx-fixture",
+  name: "ctx",
+  kind: "repo",
+  branch: "main",
+  head: "6259768",
+  hasCommit: true,
+  dirty: false,
+  dirtySummary: [],
+  ctxStatus: "clean",
+  ctxSummary: "",
+  canCreateTask: true,
+  issue: null,
+  checkedAt: now,
+  updatedAt: now,
+  acceptCheck: "",
+  acceptCheckTimeoutMs: 120_000,
+};
+
+const sidebarProjects: SavedProject[] = [sidebarProject];
 
 const sidebarTasks: TaskRecord[] = [
   makeTask("running"),
@@ -1504,6 +1545,7 @@ function AgentDockFixture(props: {
   openSettings?: boolean;
   deleteWorktreeOnAccept?: boolean;
   tasks?: TaskRecord[];
+  projects?: SavedProject[];
   openDock?: boolean;
   openProjectMenu?: boolean;
   narrowSidebar?: boolean;
@@ -1519,9 +1561,6 @@ function AgentDockFixture(props: {
     if (props.openSettings) {
       hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Open settings"]')?.click();
     }
-    if (props.openProjectMenu) {
-      hostRef.current?.querySelector<HTMLElement>("details.project-menu > summary")?.click();
-    }
   }, []);
   return (
     <div
@@ -1530,8 +1569,9 @@ function AgentDockFixture(props: {
       style={props.narrowSidebar ? { "--sidebar-width": "230px" } as CSSProperties : undefined}
     >
       <Sidebar
-        projects={sidebarProjects}
+        projects={props.projects ?? sidebarProjects}
         tasks={props.tasks ?? sidebarTasks}
+        initialOpenProjectMenu={props.openProjectMenu ? "repo-fixture" : null}
         activeRepoId="repo-fixture"
         selectedTaskId={null}
         runtime={props.checking
@@ -1934,6 +1974,22 @@ function makeFilePreview(overrides: Partial<ProjectFilePreview> = {}): ProjectFi
   };
 }
 
+function makeFileTreeFixture(overrides: Partial<ProjectFileTree> = {}): ProjectFileTree {
+  return {
+    repoId: "repo_test",
+    cwd: "/workspace/ctx",
+    rootName: "ctx",
+    truncated: false,
+    entries: [],
+    stats: { files: 0, changed: 0, additions: 0, deletions: 0 },
+    view: "changes",
+    dirty: false,
+    frozen: false,
+    note: null,
+    ...overrides,
+  };
+}
+
 function FilePreviewFixture(props: {
   preview?: ProjectFilePreview | null;
   path?: string;
@@ -1951,6 +2007,76 @@ function FilePreviewFixture(props: {
       error={props.error ?? null}
       onClose={noop}
     />
+  );
+}
+
+function FileTreePreviewFixture(): ReactElement {
+  return (
+    <div className="workspace-body" style={{ height: 640, width: 1040, display: "flex", position: "relative" }}>
+      <div className="workspace-main" style={{ flex: 1, minWidth: 0, position: "relative", display: "flex", flexDirection: "column" }}>
+        <div className="main-scroll" style={{ flex: 1, background: "var(--surface-subtle)" }} />
+      </div>
+      <FileTree
+        repoId="repo_test"
+        taskId="task_1"
+        projectName="ctx"
+        initialPreview={{
+          path: "src/app.ts",
+          name: "app.ts",
+          preview: makeFilePreview({
+            path: "src/app.ts",
+            name: "app.ts",
+            status: "modified",
+            additions: 14,
+            deletions: 3,
+            original: "export function greet(name: string): string {\n  return `Hello, ${name}`;\n}\n",
+            content: "export function greet(name: string): string {\n  const greeting = `Hello, ${name}`;\n  return greeting;\n}\n",
+          }),
+        }}
+        tree={makeFileTreeFixture({
+          view: "changes",
+          dirty: true,
+          frozen: false,
+          entries: [
+            {
+              name: "src",
+              path: "src",
+              kind: "directory",
+              status: "modified",
+              additions: 14,
+              deletions: 3,
+              children: [
+                {
+                  name: "app.ts",
+                  path: "src/app.ts",
+                  kind: "file",
+                  status: "modified",
+                  additions: 14,
+                  deletions: 3,
+                },
+                {
+                  name: "new.ts",
+                  path: "src/new.ts",
+                  kind: "file",
+                  status: "untracked",
+                  additions: null,
+                  deletions: null,
+                },
+              ],
+            },
+            {
+              name: "README.md",
+              path: "README.md",
+              kind: "file",
+              status: "modified",
+              additions: 2,
+              deletions: 0,
+            },
+          ],
+          stats: { files: 3, changed: 3, additions: 16, deletions: 3 },
+        })}
+      />
+    </div>
   );
 }
 
@@ -2121,7 +2247,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
-  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "terminal" | "worktree" | "tray" | "context";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "file-tree-preview" | "terminal" | "worktree" | "tray" | "context";
   render(): ReactElement;
 }
 
@@ -2164,6 +2290,7 @@ const catalog: FixtureSection[] = [
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
       { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar /> },
+      { id: "project-menu-active-check", title: "Project menu · active check", note: "menu shows green status dot for active acceptance check", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={[{ ...sidebarProject, acceptCheck: "pnpm test" }]} /> },
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
       { id: "checking", title: "Runtime checking", frame: "sidebar", render: () => <AgentDockFixture checking /> },
       { id: "long-name", title: "Long agent name", frame: "sidebar", render: () => <AgentDockFixture agents={[{ ...generalist, name: "Generalist with a very long agent name" }]} /> },
@@ -2904,6 +3031,9 @@ const catalog: FixtureSection[] = [
       { id: "check-passed", title: "Check passed", render: () => <DeliveryPanel status="delivery_review" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
       { id: "check-failed", title: "Check failed", render: () => <DeliveryPanel status="delivery_review" review={failedReview} /> },
       { id: "runs-on-accept", title: "Runs on accept", note: "check not run yet", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "runs-tab", title: "Runs tab", note: "runs tab during review", render: () => <DeliveryPanel status="delivery_review" initialTab="runs" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "actions-tab", title: "Actions tab", note: "side chat, handoff, and leave task", render: () => <DeliveryPanel status="delivery_review" initialTab="actions" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "actions-disabled", title: "Actions disabled", note: "all tabs stay visible while task actions are unavailable", render: () => <DeliveryPanel status="running" initialTab="actions" runs={[]} /> },
       { id: "skip-check", title: "Skip check & accept", note: "rare escape hatch", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "skip-progress", title: "Skip accepting", note: "no stop", render: () => <DeliveryPanel status="delivery_review" accepting skipping review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "accepted-skipped", title: "Accepted · skipped", note: "record not a 0s pass", render: () => <DeliveryPanel status="accepted" review={makeReview(skippedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
@@ -2958,9 +3088,9 @@ const catalog: FixtureSection[] = [
   },
   {
     id: "acceptance-toast",
-    title: "Acceptance failure toast",
-    component: "AcceptanceFailureToast",
-    files: ["AcceptanceFailureToast.tsx"],
+    title: "Notifications",
+    component: "NotificationToast",
+    files: ["Notification.tsx"],
     fixtures: [
       {
         id: "check-failed",
@@ -2968,19 +3098,19 @@ const catalog: FixtureSection[] = [
         note: "other task",
         frame: "toast",
         render: () => (
-          <AcceptanceFailureToast
-            notice={{
-              taskId: "task-fixture",
-              taskTitle: "Improve acceptance-fail notifications with task + actions",
-              headline: "Acceptance check failed",
-              detail: "Check command exited 1.",
-              feedback: "The delivery acceptance check failed.",
-            }}
-            busy={false}
-            onOpen={noop}
-            onSend={noop}
-            onDismiss={noop}
-          />
+          <div className="notification-center">
+            <NotificationToast
+              tone="danger"
+              label="Acceptance check failed"
+              title="Improve acceptance-fail notifications with task + actions"
+              message="Check command exited 1."
+              onDismiss={noop}
+              actions={<>
+                <button className="button-secondary" type="button" onClick={noop}>Open task</button>
+                <button className="button-primary" type="button" onClick={noop}><MessagesSquare size={13} />Send to Agent</button>
+              </>}
+            />
+          </div>
         ),
       },
       {
@@ -2989,19 +3119,19 @@ const catalog: FixtureSection[] = [
         note: "fingerprint",
         frame: "toast",
         render: () => (
-          <AcceptanceFailureToast
-            notice={{
-              taskId: "task-fixture",
-              taskTitle: "Ship context review",
-              headline: "Delivery wasn't accepted",
-              detail: "Worktree changed after the last delivery review. Run delivery review again.",
-              feedback: "Delivery could not be accepted.",
-            }}
-            busy={false}
-            onOpen={noop}
-            onSend={noop}
-            onDismiss={noop}
-          />
+          <div className="notification-center">
+            <NotificationToast
+              tone="danger"
+              label="Delivery wasn't accepted"
+              title="Ship context review"
+              message="Worktree changed after the last delivery review. Run delivery review again."
+              onDismiss={noop}
+              actions={<>
+                <button className="button-secondary" type="button" onClick={noop}>Open task</button>
+                <button className="button-primary" type="button" onClick={noop}><MessagesSquare size={13} />Send to Agent</button>
+              </>}
+            />
+          </div>
         ),
       },
       {
@@ -3010,19 +3140,19 @@ const catalog: FixtureSection[] = [
         note: "Send to Agent in flight",
         frame: "toast",
         render: () => (
-          <AcceptanceFailureToast
-            notice={{
-              taskId: "task-fixture",
-              taskTitle: "Improve acceptance-fail notifications with task + actions",
-              headline: "Acceptance check failed",
-              detail: "Check command exited 1.",
-              feedback: "The delivery acceptance check failed.",
-            }}
-            busy
-            onOpen={noop}
-            onSend={noop}
-            onDismiss={noop}
-          />
+          <div className="notification-center">
+            <NotificationToast
+              tone="danger"
+              label="Acceptance check failed"
+              title="Improve acceptance-fail notifications with task + actions"
+              message="Check command exited 1."
+              onDismiss={noop}
+              actions={<>
+                <button className="button-secondary" type="button" onClick={noop}>Open task</button>
+                <button className="button-primary" type="button" disabled onClick={noop}><MessagesSquare size={13} />Send to Agent</button>
+              </>}
+            />
+          </div>
         ),
       },
       {
@@ -3031,23 +3161,16 @@ const catalog: FixtureSection[] = [
         note: "preview with Open task action",
         frame: "toast",
         render: () => (
-          <div className="toast toast-acceptance toast-question" role="alert">
-            <div className="toast-acceptance-head">
-              <span className="toast-acceptance-icon" aria-hidden="true">
-                <MessageCircleQuestion size={15} />
-              </span>
-              <div className="toast-acceptance-copy">
-                <strong>Agent question</strong>
-                <span title="Database schema migration">Database schema migration</span>
-                <small>Should we create a dedicated reminders module?</small>
-              </div>
-              <button className="icon-button compact" type="button" onClick={noop} aria-label="Dismiss">
-                <X size={15} />
-              </button>
-            </div>
-            <div className="toast-acceptance-actions">
-              <button className="button-primary" type="button" onClick={noop}>Open task</button>
-            </div>
+          <div className="notification-center">
+            <NotificationToast
+              tone="info"
+              icon="question"
+              label="Agent question"
+              title="Database schema migration"
+              message="Should we create a dedicated reminders module?"
+              onDismiss={noop}
+              actions={<button className="button-primary" type="button" onClick={noop}>Open task</button>}
+            />
           </div>
         ),
       },
@@ -3156,7 +3279,7 @@ const catalog: FixtureSection[] = [
         title: "Starting",
         note: "opening a new chat",
         frame: "side-chat",
-        render: () => <SideChatLaunchingDrawer agentName="Reviewer" message="长视频 process 崩了之后的行为现在到底符不符合 PRODUCT.md？" onClose={noop} />,
+        render: () => <SideChatLaunchingDrawer agentName="Reviewer" agent={reviewer} message="长视频 process 崩了之后的行为现在到底符不符合 PRODUCT.md？" onClose={noop} />,
       },
     ],
   },
@@ -3169,14 +3292,34 @@ const catalog: FixtureSection[] = [
       {
         id: "idle-start",
         title: "Idle task start notice",
-        note: "never-started task: user bubble followed by a quiet status dot + Not started yet + compact Start button",
+        note: "never-started task: user bubble followed by a todo status dot + Not started yet + compact Start button",
         width: 720,
         render: () => (
           <section className="thread" aria-label="Idle task start notice">
             <div className="user-message-group">
               <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
             </div>
-            <TaskStartNotice runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} />
+            <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} />
+          </section>
+        ),
+      },
+      {
+        id: "idle-start-scheduled",
+        title: "Idle scheduled task start notice",
+        note: "never-started scheduled task: user bubble followed by an idle status dot + Scheduled for time + compact Start now button",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Idle scheduled task start notice">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Run the nightly test suite and send the summary.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice
+              startMode="scheduled"
+              scheduledAt="2026-09-12T18:00"
+              runtimeName="Claude"
+              onStartTask={noop}
+              onDeleteTask={noop}
+            />
           </section>
         ),
       },
@@ -3281,6 +3424,24 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "markdown-code-block",
+        title: "Markdown code block",
+        note: "fenced code blocks render with a top header, language tag, and copy button",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Markdown code block">
+            <div className="user-message-group">
+              <ThreadMessage role="user">
+                <MarkdownMessage text={"帮我整理一份 release notes 发版公告，这是之前的草稿：\n\n```\nv0.2.0-rc.9: fix some bugs\n```"} />
+              </ThreadMessage>
+            </div>
+            <ThreadMessage role="assistant" model="gpt-5.2" copyText={markdownCodeCopy}>
+              <MarkdownMessage text={markdownCodeCopy} />
+            </ThreadMessage>
+          </section>
+        ),
+      },
+      {
         id: "side-source",
         title: "Forwarded side chat",
         note: "compact source chip under the user bubble",
@@ -3379,8 +3540,8 @@ const catalog: FixtureSection[] = [
       },
       {
         id: "tool-running-force-end",
-        title: "Running tool: Force end",
-        note: "running tool expands even with empty detail; expanded body shows Force end button",
+        title: "Running tool: cancellation scope",
+        note: "runtime tools disclose turn interruption; ctx-hosted tools disclose precise cancellation",
         width: 720,
         render: () => <ToolRunningForceEndFixture />,
       },
@@ -3426,6 +3587,13 @@ const catalog: FixtureSection[] = [
         note: "markdown delivery card with the member's own mark",
         width: 720,
         render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} model="gpt-5.2" />,
+      },
+      {
+        id: "assignment-result-open",
+        title: "Assignment result, open",
+        note: "expanded delivery card with full goal brief and summary",
+        width: 720,
+        render: () => <SquadAssignmentResult message={squadAssignmentResultMessage} member={forge} model="gpt-5.2" defaultOpen />,
       },
       {
         id: "leader-and-result",
@@ -3707,15 +3875,15 @@ const catalog: FixtureSection[] = [
       },
       {
         id: "runtime-inherited",
-        title: "Agent default runtime",
-        note: "label shows inherited default prefix",
+        title: "Default runtime",
+        note: "blue dot marks inherited default mode",
         width: 520,
         frame: "composer",
         render: () => <ComposerPanel runtimeInherited />,
       },
       {
         id: "runtime-menu-inherited",
-        title: "Agent default runtime menu",
+        title: "Default runtime menu",
         note: "inherited note offers Customize for this task",
         width: 520,
         frame: "composer",
@@ -3739,6 +3907,19 @@ const catalog: FixtureSection[] = [
         note: "line numbers, no diff",
         frame: "file-preview",
         render: () => <FilePreviewFixture />,
+      },
+      {
+        id: "long-line",
+        title: "Long highlighted line",
+        note: "horizontal scrolling stays inside the preview",
+        frame: "file-preview",
+        render: () => (
+          <FilePreviewFixture
+            preview={makeFilePreview({
+              content: `export const longValue: string = "${"syntax-highlighted-content-".repeat(12)}";\n`,
+            })}
+          />
+        ),
       },
       {
         id: "changes",
@@ -3779,6 +3960,249 @@ const catalog: FixtureSection[] = [
         title: "Loading",
         frame: "file-preview",
         render: () => <FilePreviewFixture preview={null} loading />,
+      },
+    ],
+  },
+  {
+    id: "file-tree",
+    title: "File tree",
+    component: "FileTree",
+    files: ["FileTree.tsx"],
+    fixtures: [
+      {
+        id: "changes-dirty",
+        title: "Changes · dirty",
+        note: "uncommitted changes against baseHead",
+        width: 268,
+        render: () => (
+          <div style={{ height: 420, display: "flex", width: 268 }}>
+            <FileTree
+              repoId="repo_test"
+              taskId="task_1"
+              projectName="ctx"
+              tree={makeFileTreeFixture({
+                view: "changes",
+                dirty: true,
+                frozen: false,
+                entries: [
+                  {
+                    name: "src",
+                    path: "src",
+                    kind: "directory",
+                    status: "modified",
+                    additions: 14,
+                    deletions: 3,
+                    children: [
+                      {
+                        name: "app.ts",
+                        path: "src/app.ts",
+                        kind: "file",
+                        status: "modified",
+                        additions: 14,
+                        deletions: 3,
+                      },
+                      {
+                        name: "new.ts",
+                        path: "src/new.ts",
+                        kind: "file",
+                        status: "untracked",
+                        additions: null,
+                        deletions: null,
+                      },
+                    ],
+                  },
+                  {
+                    name: "README.md",
+                    path: "README.md",
+                    kind: "file",
+                    status: "modified",
+                    additions: 2,
+                    deletions: 0,
+                  },
+                ],
+                stats: { files: 3, changed: 3, additions: 16, deletions: 3 },
+              })}
+            />
+          </div>
+        ),
+      },
+      {
+        id: "committed",
+        title: "Changes · committed",
+        note: "committed changes against baseHead",
+        width: 268,
+        render: () => (
+          <div style={{ height: 420, display: "flex", width: 268 }}>
+            <FileTree
+              repoId="repo_test"
+              taskId="task_1"
+              projectName="ctx"
+              tree={makeFileTreeFixture({
+                view: "changes",
+                dirty: false,
+                frozen: false,
+                entries: [
+                  {
+                    name: "src",
+                    path: "src",
+                    kind: "directory",
+                    status: "modified",
+                    additions: 8,
+                    deletions: 1,
+                    children: [
+                      {
+                        name: "core.ts",
+                        path: "src/core.ts",
+                        kind: "file",
+                        status: "modified",
+                        additions: 8,
+                        deletions: 1,
+                      },
+                    ],
+                  },
+                ],
+                stats: { files: 1, changed: 1, additions: 8, deletions: 1 },
+              })}
+            />
+          </div>
+        ),
+      },
+      {
+        id: "empty",
+        title: "Changes · empty",
+        note: "no changes since task started",
+        width: 268,
+        render: () => (
+          <div style={{ height: 420, display: "flex", width: 268 }}>
+            <FileTree
+              repoId="repo_test"
+              taskId="task_1"
+              projectName="ctx"
+              tree={makeFileTreeFixture({
+                view: "changes",
+                dirty: false,
+                frozen: false,
+                entries: [],
+                stats: { files: 0, changed: 0, additions: 0, deletions: 0 },
+              })}
+            />
+          </div>
+        ),
+      },
+      {
+        id: "frozen",
+        title: "Changes · frozen",
+        note: "recorded snapshot from ledger after worktree removed",
+        width: 268,
+        render: () => (
+          <div style={{ height: 420, display: "flex", width: 268 }}>
+            <FileTree
+              repoId="repo_test"
+              taskId="task_1"
+              projectName="ctx"
+              tree={makeFileTreeFixture({
+                view: "changes",
+                dirty: false,
+                frozen: true,
+                entries: [
+                  {
+                    name: "src",
+                    path: "src",
+                    kind: "directory",
+                    status: "modified",
+                    additions: 5,
+                    deletions: 2,
+                    children: [
+                      {
+                        name: "api.ts",
+                        path: "src/api.ts",
+                        kind: "file",
+                        status: "modified",
+                        additions: 5,
+                        deletions: 2,
+                      },
+                    ],
+                  },
+                ],
+                stats: { files: 1, changed: 1, additions: 5, deletions: 2 },
+              })}
+            />
+          </div>
+        ),
+      },
+      {
+        id: "all",
+        title: "All files",
+        note: "full tree showing changed and clean files",
+        width: 268,
+        render: () => (
+          <div style={{ height: 420, display: "flex", width: 268 }}>
+            <FileTree
+              repoId="repo_test"
+              taskId="task_1"
+              projectName="ctx"
+              tree={makeFileTreeFixture({
+                view: "all",
+                dirty: true,
+                frozen: false,
+                entries: [
+                  {
+                    name: "docs",
+                    path: "docs",
+                    kind: "directory",
+                    status: "clean",
+                    additions: null,
+                    deletions: null,
+                    children: [
+                      {
+                        name: "spec.md",
+                        path: "docs/spec.md",
+                        kind: "file",
+                        status: "clean",
+                        additions: null,
+                        deletions: null,
+                      },
+                    ],
+                  },
+                  {
+                    name: "src",
+                    path: "src",
+                    kind: "directory",
+                    status: "modified",
+                    additions: 14,
+                    deletions: 3,
+                    children: [
+                      {
+                        name: "app.ts",
+                        path: "src/app.ts",
+                        kind: "file",
+                        status: "modified",
+                        additions: 14,
+                        deletions: 3,
+                      },
+                    ],
+                  },
+                  {
+                    name: "package.json",
+                    path: "package.json",
+                    kind: "file",
+                    status: "clean",
+                    additions: null,
+                    deletions: null,
+                  },
+                ],
+                stats: { files: 3, changed: 1, additions: 14, deletions: 3 },
+              })}
+            />
+          </div>
+        ),
+      },
+      {
+        id: "preview-open",
+        title: "Preview open",
+        note: "preview opens as a wide modal with the file tree embedded on its left",
+        frame: "file-tree-preview",
+        render: () => <FileTreePreviewFixture />,
       },
     ],
   },

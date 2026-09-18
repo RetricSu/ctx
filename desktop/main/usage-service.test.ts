@@ -826,6 +826,61 @@ test("normalizes Gemini subscription buckets from retrieveUserQuota", () => {
   assert.equal(snapshot.windows[0]?.resetsAt, 1_788_930_000);
 });
 
+test("normalizes Gemini shared quota windows from retrieveUserQuotaSummary", () => {
+  const codeAssist = {
+    paidTier: { id: "g1-pro-tier", name: "Google AI Pro" },
+  };
+  const summary = {
+    groups: [
+      {
+        displayName: "Gemini Models",
+        buckets: [
+          {
+            bucketId: "gemini-weekly",
+            displayName: "Weekly Limit Remaining",
+            window: "weekly",
+            remainingFraction: 0.8168893,
+            resetTime: "2026-09-22T08:45:00Z",
+          },
+          {
+            bucketId: "gemini-5h",
+            displayName: "Five Hour Limit Remaining",
+            window: "5h",
+            remainingFraction: 0.75,
+            resetTime: "2026-09-17T18:41:13Z",
+          },
+        ],
+      },
+      {
+        displayName: "Claude and GPT models",
+        buckets: [
+          {
+            bucketId: "3p-weekly",
+            window: "weekly",
+            remainingFraction: 0.9,
+            resetTime: "2026-09-24T02:36:12Z",
+          },
+        ],
+      },
+    ],
+  };
+
+  const snapshot = normalizeGeminiUsage(summary, codeAssist, "2026-09-17T12:00:00.000Z");
+
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.plan, "Google AI Pro");
+  assert.deepEqual(snapshot.windows.map((window) => ({
+    id: window.id,
+    label: window.label,
+    usedPercent: window.usedPercent,
+    windowDurationMinutes: window.windowDurationMinutes,
+  })), [
+    { id: "gemini-weekly", label: "Gemini · Weekly", usedPercent: 18, windowDurationMinutes: 10_080 },
+    { id: "gemini-5h", label: "Gemini · 5 hours", usedPercent: 25, windowDurationMinutes: 300 },
+    { id: "3p-weekly", label: "Claude & GPT · Weekly", usedPercent: 10, windowDurationMinutes: 10_080 },
+  ]);
+});
+
 test("normalizes Gemini subscription models from fetchAvailableModels", () => {
   const codeAssist = {
     currentTier: { id: "standard-tier", name: "Antigravity" },
@@ -897,6 +952,47 @@ test("reads Gemini usage from a pasted token", async () => {
   assert.equal(gemini?.plan, "Google AI Pro");
   assert.equal(gemini?.windows[0]?.id, "gemini-pro");
   assert.equal(gemini?.windows[0]?.usedPercent, 10);
+});
+
+test("prefers Gemini quota summary over legacy per-model quota", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-summary-"));
+  const requests: string[] = [];
+  const service = new UsageService({
+    homeDir,
+    fetchImpl: async (url) => {
+      requests.push(String(url));
+      if (String(url).includes("loadCodeAssist")) {
+        return new Response(JSON.stringify({
+          paidTier: { name: "Google AI Pro" },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (String(url).includes("retrieveUserQuotaSummary")) {
+        return new Response(JSON.stringify({
+          groups: [{
+            displayName: "Gemini Models",
+            buckets: [{
+              bucketId: "gemini-weekly",
+              window: "weekly",
+              remainingFraction: 0.82,
+              resetTime: "2026-09-22T08:45:00Z",
+            }],
+          }],
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      throw new Error("legacy quota endpoint should not be called");
+    },
+  });
+  await service.setConfiguredSecret("gemini", "test-token");
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((provider) => provider.id === "gemini");
+
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.windows[0]?.id, "gemini-weekly");
+  assert.equal(gemini?.windows[0]?.usedPercent, 18);
+  assert.equal(requests.some((url) => url.endsWith("retrieveUserQuotaSummary")), true);
+  assert.equal(requests.some((url) => url.endsWith("retrieveUserQuota")), false);
+  assert.equal(requests.some((url) => url.includes("fetchAvailableModels")), false);
 });
 
 test("reads Gemini usage from ~/.gemini/oauth_creds.json", async () => {

@@ -46,7 +46,10 @@ import { sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js"
 import { ImpactCard, isTransportFailure, type HandoffProgressState } from "./Conversation.js";
 import { RuntimeTargetPicker, useRuntimeModelCatalog } from "./RuntimeTargetPicker.js";
 
+export type AgentControlTab = "delivery" | "runs" | "actions";
+
 interface AgentControlPanelProps {
+  initialTab?: AgentControlTab | undefined;
   task: TaskRecord;
   agent: AgentDefinition | null;
   squadName?: string | null;
@@ -111,10 +114,40 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const sideRuns = props.runs.filter((run) => run.lane === "side");
   const agentColorById = new Map(props.agents.map((agent) => [agent.id, agent.color]));
   const sideChatActive = hasLiveSideSession(props.liveSessions, props.task.id);
-  const memberLive = props.liveSessions.some((session) => session.taskId === props.task.id && session.lane === "member");
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
+  const actionUnavailable = props.busy || !mainInactive || !actionAgent;
+  const sideChatUnavailable = actionUnavailable || sideChatActive;
   const showLeaveTask = canAbandonTask(props.task.status);
   const showDeleteTask = canDeleteTask(props.task) && Boolean(props.onDelete);
+  const hasLiveRuns = props.runs.some((run) => hasLiveRun(props.liveSessions, run.id) && isAgentRunInProgress(run.status));
+  const defaultTab: AgentControlTab = (["delivery_review", "accepted", "abandoned"].includes(props.task.status))
+    ? "delivery"
+    : (props.runs.length > 0 ? "runs" : "actions");
+  const [activeTab, setActiveTab] = useState<AgentControlTab | null>(props.initialTab ?? null);
+
+  useEffect(() => {
+    setActiveTab(props.initialTab ?? null);
+  }, [props.task.id, props.task.status, props.initialTab]);
+
+  const currentTab: AgentControlTab = activeTab ?? defaultTab;
+
+  const tabs: Array<{ id: AgentControlTab; label: string; dot?: "attention" | "working" | "success" }> = [
+    {
+      id: "delivery" as const,
+      label: "Delivery",
+      ...(props.task.status === "delivery_review" ? { dot: "attention" as const } : props.task.status === "accepted" ? { dot: "success" as const } : {}),
+    },
+    {
+      id: "runs" as const,
+      label: "Runs",
+      ...(hasLiveRuns ? { dot: "working" as const } : {}),
+    },
+    {
+      id: "actions" as const,
+      label: "Actions",
+      ...(sideChatActive ? { dot: "working" as const } : {}),
+    },
+  ];
 
   useEffect(() => {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(defaultSideAgent?.id ?? "");
@@ -248,10 +281,83 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       </summary>
       <section className="agent-control-panel" aria-label="Agent controls">
         {props.handoffProgress ? <HandoffPanelStatus progress={props.handoffProgress} /> : null}
-        {mainInactive ? (
-          <section className="agent-control-section">
-            {availableAgents.length > 0 && actionAgent ? (
-              <>
+        <div className="agent-control-tabs-bar">
+          <div className="agent-control-tabs" role="tablist" aria-label="Agent control sections">
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={currentTab === tab.id}
+                className={`agent-control-tab${currentTab === tab.id ? " is-active" : ""}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.dot ? <span className={`status-dot is-${tab.dot}`} /> : null}
+                <span>{tab.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="agent-control-tab-content" role="tabpanel" aria-label={`${currentTab} content`}>
+          {currentTab === "delivery" ? (
+            <DeliveryControl
+              task={props.task}
+              review={props.deliveryReview}
+              liveDeliveryCheck={props.liveDeliveryCheck}
+              checkTimeoutMs={props.deliveryCheckTimeoutMs}
+              busy={props.busy}
+              acceptingDelivery={props.deliveryAccepting}
+              canResolve={props.canResolveDelivery}
+              onVerifyImpact={props.onVerifyImpact}
+              onRequestClaimUpdate={props.onRequestClaimUpdate}
+              onFinish={props.onFinish}
+              onSkipCheck={props.onSkipCheck}
+              skipping={props.deliverySkippingCheck}
+              onSendDeliveryFeedback={props.onSendDeliveryFeedback}
+              onStop={props.onStopDeliveryCheck}
+            />
+          ) : null}
+
+          {currentTab === "runs" ? (
+            <>
+              <RunHistory
+                open={props.open}
+                runs={props.runs.filter((run) => run.lane !== "side")}
+                liveSessions={props.liveSessions}
+                reviewEndAt={props.deliveryReview?.createdAt ?? null}
+                busy={props.busy}
+                focusedRunId={props.focusedRunId}
+                terminalTask={["accepted", "abandoned"].includes(props.task.status)}
+                canAcceptDelivery={props.task.status === "delivery_review"}
+                {...(props.runInsights ? { runInsights: props.runInsights } : {})}
+                onRetry={props.onRetry}
+                onStop={props.onStop}
+                onOpenRun={props.onOpenRun}
+              />
+              {sideRuns.length > 0 ? (
+                <SideChatRunList
+                  runs={sideRuns}
+                  liveSessions={props.liveSessions}
+                  agentColorById={agentColorById}
+                  busy={props.busy}
+                  onOpenSideChat={props.onOpenSideChat}
+                  onStop={props.onStop}
+                  {...(props.sideChatSnippets ? { snippets: props.sideChatSnippets } : {})}
+                  {...(props.onSendSideChatToMain ? { onSendToMain: props.onSendSideChatToMain } : {})}
+                />
+              ) : null}
+              {props.runs.length === 0 ? (
+                <section className="agent-control-section">
+                  <p className="agent-control-empty">No runs recorded for this task.</p>
+                </section>
+              ) : null}
+            </>
+          ) : null}
+
+          {currentTab === "actions" ? (
+            <>
+              <section className="agent-control-section">
                 <div className="agent-control-actions">
                   <div className="agent-action-option">
                     <button
@@ -259,7 +365,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                       type="button"
                       aria-expanded={actionForm === "side"}
                       aria-controls="agent-action-side-form"
-                      disabled={props.busy || sideChatActive}
+                      disabled={sideChatUnavailable}
                       onClick={() => setActionForm(actionForm === "side" ? null : "side")}
                     >
                       <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
@@ -277,7 +383,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                       type="button"
                       aria-expanded={actionForm === "handoff"}
                       aria-controls="agent-action-handoff-form"
-                      disabled={props.busy}
+                      disabled={actionUnavailable || sideChatActive}
                       onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
                     >
                       <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
@@ -290,6 +396,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                     {actionForm === "handoff" ? actionConfiguration : null}
                   </div>
                 </div>
+                {!actionAgent ? <p className="agent-control-empty">No other active Agent is available.</p> : null}
                 {props.task.handedOffToTaskId ? (
                   <button className="agent-control-chip" type="button" onClick={() => props.onSelectLinkedTask(props.task.handedOffToTaskId!)}>
                     Handed off → open new chat
@@ -300,77 +407,31 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                     Opened from a handoff
                   </button>
                 ) : null}
-              </>
-            ) : <p className="agent-control-empty">No other active Agent is available.</p>}
-          </section>
-        ) : null}
-
-        {!memberLive && (props.deliveryReview || props.deliveryAccepting || ["accepted", "abandoned", "delivery_review"].includes(props.task.status)) ? (
-          <DeliveryControl
-            task={props.task}
-            review={props.deliveryReview}
-            liveDeliveryCheck={props.liveDeliveryCheck}
-            checkTimeoutMs={props.deliveryCheckTimeoutMs}
-            busy={props.busy}
-            acceptingDelivery={props.deliveryAccepting}
-            canResolve={props.canResolveDelivery}
-            onVerifyImpact={props.onVerifyImpact}
-            onRequestClaimUpdate={props.onRequestClaimUpdate}
-            onFinish={props.onFinish}
-            onSkipCheck={props.onSkipCheck}
-            skipping={props.deliverySkippingCheck}
-            onSendDeliveryFeedback={props.onSendDeliveryFeedback}
-            onStop={props.onStopDeliveryCheck}
-          />
-        ) : null}
-
-        <RunHistory
-          open={props.open}
-          runs={props.runs.filter((run) => run.lane !== "side")}
-          liveSessions={props.liveSessions}
-          reviewEndAt={props.deliveryReview?.createdAt ?? null}
-          busy={props.busy}
-          focusedRunId={props.focusedRunId}
-          terminalTask={["accepted", "abandoned"].includes(props.task.status)}
-          canAcceptDelivery={props.task.status === "delivery_review"}
-          {...(props.runInsights ? { runInsights: props.runInsights } : {})}
-          onRetry={props.onRetry}
-          onStop={props.onStop}
-          onOpenRun={props.onOpenRun}
-        />
-        {sideRuns.length > 0 ? (
-          <SideChatRunList
-            runs={sideRuns}
-            liveSessions={props.liveSessions}
-            agentColorById={agentColorById}
-            busy={props.busy}
-            onOpenSideChat={props.onOpenSideChat}
-            onStop={props.onStop}
-            {...(props.sideChatSnippets ? { snippets: props.sideChatSnippets } : {})}
-            {...(props.onSendSideChatToMain ? { onSendToMain: props.onSendSideChatToMain } : {})}
-          />
-        ) : null}
-        {showDeleteTask ? (
-          <section className="agent-control-section delete-task-control">
-            <header>
-              <span className="agent-control-section-title">
-                <strong>Delete this task</strong>
-                <small>Delete this unstarted todo. The worktree will be removed.</small>
-              </span>
-            </header>
-            <DeleteTaskControl busy={props.busy} confirming={props.deleteConfirming} onDelete={props.onDelete!} />
-          </section>
-        ) : showLeaveTask ? (
-          <section className="agent-control-section abandon-control">
-            <header>
-              <span className="agent-control-section-title">
-                <strong>Leave this task</strong>
-                <small>Stop without delivering. The worktree stays as-is.</small>
-              </span>
-            </header>
-            <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
-          </section>
-        ) : null}
+              </section>
+              {showDeleteTask ? (
+                <section className="agent-control-section delete-task-control">
+                  <header>
+                    <span className="agent-control-section-title">
+                      <strong>Delete this task</strong>
+                      <small>Delete this unstarted todo. The worktree will be removed.</small>
+                    </span>
+                  </header>
+                  <DeleteTaskControl busy={props.busy} confirming={props.deleteConfirming} onDelete={props.onDelete!} />
+                </section>
+              ) : showLeaveTask ? (
+                <section className="agent-control-section abandon-control">
+                  <header>
+                    <span className="agent-control-section-title">
+                      <strong>Leave this task</strong>
+                      <small>Stop without delivering. The worktree stays as-is.</small>
+                    </span>
+                  </header>
+                  <AbandonTaskControl busy={props.busy} onAbandon={props.onAbandon} />
+                </section>
+              ) : null}
+            </>
+          ) : null}
+        </div>
       </section>
     </details>
   );
@@ -978,7 +1039,7 @@ function SideChatRunList(props: {
           const openLabel = run.status === "stale" ? "View" : "Open";
           const sendToMain = props.onSendToMain;
           return (
-            <div className={`side-chat-history-row is-${presentation.tone}`} key={run.id}>
+            <div className="side-chat-history-row" key={run.id}>
               <div className="side-chat-history-copy">
                 <span className="side-chat-history-head">
                   <i style={{ background: color }} aria-hidden="true" />
@@ -987,7 +1048,7 @@ function SideChatRunList(props: {
                 </span>
                 <small className="side-chat-history-snippet">{snippet || "—"}</small>
               </div>
-              <span className={`run-status-pill${presentation.tone === "muted" ? "" : ` is-${presentation.tone}`}`}>{presentation.label}</span>
+              <span className="side-chat-history-status">{presentation.label}</span>
               <span className="side-chat-history-actions">
                 <button className="button-quiet" type="button" disabled={props.busy} onClick={() => props.onOpenSideChat(run.id)}>{openLabel}</button>
                 {ui.canEnd ? (

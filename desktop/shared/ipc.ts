@@ -922,6 +922,7 @@ export interface TrayNotification {
   id: string;
   title: string;
   detail: string;
+  tone: "info" | "warning" | "danger";
   taskId: string | null;
 }
 
@@ -956,6 +957,13 @@ export interface TrayPreview {
 
 export type TaskDiffLedgerSource = "inspect" | "accept" | "abandon";
 
+export interface TaskDiffLedgerFile {
+  path: string;
+  status: FileTreeStatus;
+  additions: number;
+  deletions: number;
+}
+
 export interface TaskDiffLedger {
   baseHead: string;
   tipHead: string | null;
@@ -967,6 +975,7 @@ export interface TaskDiffLedger {
   deletions: number;
   /** True when the worktree held uncommitted changes at capture; false when the diff was already committed. */
   dirty?: boolean;
+  files?: TaskDiffLedgerFile[];
 }
 
 export function applyTaskStatus(
@@ -1467,6 +1476,7 @@ export type TaskRunEvent = TaskRunEventIdentity & (
       title: string | null;
       callId?: string | null;
       detail?: string | null;
+      abortScope?: "tool" | "turn";
     }
   | {
       kind: "followup";
@@ -1788,6 +1798,7 @@ export interface RemoveProjectWorktreeInput {
 export interface ListProjectFileTreeInput {
   repoId: string;
   taskId?: string | null;
+  view?: "changes" | "all";
 }
 
 export interface PreviewProjectFileInput {
@@ -1820,6 +1831,10 @@ export interface ProjectFileTree {
     additions: number;
     deletions: number;
   };
+  view?: "changes" | "all";
+  dirty?: boolean;
+  frozen?: boolean;
+  note?: string | null;
 }
 
 export interface WorktreeDiffSummary {
@@ -1835,6 +1850,7 @@ export interface WorktreeDiffSummary {
   capturedAt?: string | null;
   baseHead?: string | null;
   tipHead?: string | null;
+  files?: TaskDiffLedgerFile[];
 }
 
 export type FilePreviewKind = "text" | "image" | "binary";

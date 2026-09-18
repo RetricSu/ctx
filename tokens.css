@@ -66,6 +66,15 @@
   --terminal-bright-cyan: #3b9aa8;
   --terminal-bright-white: #ffffff;
 
+  /* Syntax roles reuse the restrained terminal palette on paper surfaces. */
+  --syntax-comment: var(--text-muted);
+  --syntax-keyword: var(--terminal-blue);
+  --syntax-string: var(--terminal-green);
+  --syntax-number: var(--terminal-yellow);
+  --syntax-title: var(--terminal-magenta);
+  --syntax-type: var(--terminal-cyan);
+  --syntax-meta: var(--terminal-bright-magenta);
+
   --text-primary: #202124;
   --text-secondary: #505154;
   --text-muted: #9a9b9d;

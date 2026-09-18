@@ -69,6 +69,7 @@ export interface AgentToolSession {
   readonly context: ToolContext;
   readonly adapters: AgentToolAdapterFiles;
   readonly loopback: { port: number; token: string };
+  ownsTool(name: string): boolean;
   invoke(name: string, args?: unknown, toolCallId?: string): Promise<string>;
   abort(toolCallId: string): boolean;
   close(): Promise<void>;
@@ -145,6 +146,7 @@ export async function openAgentToolSession(options: {
       context: options.context,
       adapters,
       loopback: { port: address.port, token },
+      ownsTool: (name) => host.ownsTool(name),
       invoke: (name, args, toolCallId) => host.invoke(name, args ?? {}, toolCallId),
       abort: (toolCallId) => host.abort(toolCallId),
       async close() {
@@ -180,6 +182,10 @@ class ToolHost {
     private readonly approve: ToolApprovalHandler | undefined,
   ) {
     this.toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
+  }
+
+  ownsTool(name: string): boolean {
+    return this.toolsByName.has(name);
   }
 
   async invoke(name: string, args: unknown, toolCallId?: string): Promise<string> {

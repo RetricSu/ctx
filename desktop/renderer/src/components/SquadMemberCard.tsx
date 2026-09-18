@@ -4,7 +4,7 @@ import type { AgentRun, LiveAgentSession, TaskRunEvent, AbortToolCallInput } fro
 import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
 import type { TaskTimelineItem } from "../task-timeline.js";
 import { stripContinuityCandidates } from "../task-timeline.js";
-import { friendlyErrorMessage, MarkdownMessage, modelAttributionTitle, PermissionPrompt, QuestionPrompt, ThreadMessage, ToolEvent } from "./Conversation.js";
+import { friendlyErrorMessage, MarkdownMessage, modelAttributionTitle, oneLineGoal, PermissionPrompt, QuestionPrompt, ThreadMessage, ToolEvent } from "./Conversation.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 
 interface SquadMemberCardProps {
@@ -55,10 +55,6 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
   );
 }
 
-function oneLineGoal(goal: string): string {
-  return goal.replaceAll(/\s+/g, " ").trim();
-}
-
 function renderMemberTimeline(props: SquadMemberCardProps): ReactElement[] {
   const rendered: ReactElement[] = [];
   let text = "";
@@ -82,6 +78,7 @@ function renderMemberTimeline(props: SquadMemberCardProps): ReactElement[] {
           title={event.title}
           detail={event.detail ?? null}
           status={event.status}
+          abortScope={event.abortScope}
           onAbort={props.onAbortToolCall ? () => {
             props.onAbortToolCall?.({
               taskId: event.taskId || props.run.taskId,

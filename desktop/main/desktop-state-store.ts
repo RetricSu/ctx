@@ -21,6 +21,7 @@ import type {
   SquadSnapshot,
   TaskBriefing,
   TaskDiffLedger,
+  TaskDiffLedgerFile,
   TaskRecord,
 } from "../shared/ipc.js";
 import { isDeskTaskId, isRosterOwner, MANAGER_AGENT_ID } from "../shared/ipc.js";
@@ -710,6 +711,16 @@ function isImageAttachmentMetadataList(value: unknown): boolean {
     && (entry.storageId === undefined || /^[0-9a-f]{64}$/.test(String(entry.storageId))));
 }
 
+function isTaskDiffLedgerFile(value: unknown): value is TaskDiffLedgerFile {
+  if (!isRecord(value)) return false;
+  return typeof value.path === "string"
+    && value.path.length > 0
+    && typeof value.status === "string"
+    && ["clean", "modified", "added", "deleted", "untracked", "conflict", "renamed"].includes(value.status)
+    && isNonNegativeInt(value.additions)
+    && isNonNegativeInt(value.deletions);
+}
+
 function isTaskDiffLedger(value: unknown): value is TaskDiffLedger {
   if (!isRecord(value)) return false;
   return typeof value.baseHead === "string"
@@ -720,7 +731,8 @@ function isTaskDiffLedger(value: unknown): value is TaskDiffLedger {
     && isNonNegativeInt(value.untracked)
     && isNonNegativeInt(value.additions)
     && isNonNegativeInt(value.deletions)
-    && (value.dirty === undefined || typeof value.dirty === "boolean");
+    && (value.dirty === undefined || typeof value.dirty === "boolean")
+    && (value.files === undefined || (Array.isArray(value.files) && value.files.length <= 500 && value.files.every(isTaskDiffLedgerFile)));
 }
 
 function isRuntimeTarget(value: unknown): value is RuntimeTarget {

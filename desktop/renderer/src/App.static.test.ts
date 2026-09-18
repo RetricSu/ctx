@@ -6,6 +6,7 @@ import test from "node:test";
 const rendererRoot = path.join(process.cwd(), "desktop", "renderer", "src");
 const appSource = readFileSync(path.join(rendererRoot, "App.tsx"), "utf8");
 const appStyles = readFileSync(path.join(rendererRoot, "app.css"), "utf8");
+const primitiveStyles = readFileSync(path.join(rendererRoot, "primitives.css"), "utf8");
 const composerSource = readFileSync(path.join(rendererRoot, "components", "Composer.tsx"), "utf8");
 const composerControlsSource = readFileSync(path.join(rendererRoot, "components", "ComposerControls.tsx"), "utf8");
 const composerInputSource = readFileSync(path.join(rendererRoot, "components", "composer-input.ts"), "utf8");
@@ -18,7 +19,7 @@ const acceptanceCheckSource = readFileSync(path.join(rendererRoot, "components",
 const agentManagerSource = readFileSync(path.join(rendererRoot, "components", "AgentManager.tsx"), "utf8");
 const fixturesSource = readFileSync(path.join(rendererRoot, "fixtures.tsx"), "utf8");
 const workflowRailSource = readFileSync(path.join(rendererRoot, "components", "WorkflowRail.tsx"), "utf8");
-const acceptanceFailureToastSource = readFileSync(path.join(rendererRoot, "components", "AcceptanceFailureToast.tsx"), "utf8");
+const notificationSource = readFileSync(path.join(rendererRoot, "components", "Notification.tsx"), "utf8");
 const fixturesStyles = readFileSync(path.join(rendererRoot, "fixtures.css"), "utf8");
 const deliveryCheckSource = readFileSync(path.join(rendererRoot, "delivery-check.ts"), "utf8");
 const deliveryImpactSource = readFileSync(path.join(rendererRoot, "delivery-impact.ts"), "utf8");
@@ -266,10 +267,10 @@ test("custom Agent avatars render through one shared mark with glyph fallback", 
   assert.match(appStyles, /\.agent-roster-item \.agent-avatar-tile \{[^}]*width: 40px;[^}]*height: 40px;/);
   assert.match(appStyles, /\.agent-avatar-controls \.agent-avatar-tile \{[^}]*width: 44px;[^}]*height: 44px;/);
   assert.match(conversationSource, /<AgentAvatarMark agent=\{props\.agent\} glyphSize=\{22\}/);
-  assert.match(conversationSource, /<AgentAvatarMark agent=\{props\.member\} glyphSize=\{22\}/);
+  assert.match(conversationSource, /<AgentAvatarMark agent=\{props\.member\} glyphSize=\{15\}/);
   assert.match(agentManagerSource, /glyphSize=\{20\}/);
-  // The squad assignment result icon matches the chat avatar tile so member photos stay readable.
-  assert.match(appStyles, /\.squad-assignment-result-icon \{[^}]*width: 44px;[^}]*height: 44px;/);
+  // The squad member card mark matches the member photo tile.
+  assert.match(appStyles, /\.squad-member-card-mark \{[^}]*width: 28px;[^}]*height: 28px;/);
   // Side-chat user bubbles align with the 44px avatar + 8px gap used by tool stacks.
   assert.match(appStyles, /\.side-chat-thread \.thread-message\.role-user \{[^}]*padding-left: 52px;/);
   assert.match(appStyles, /\.side-chat-thread \.tool-event-stack \{[^}]*margin-left: 52px;/);
@@ -301,7 +302,11 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(workflowRailSource, /if \(!handoffConfirming\) \{\s*setHandoffConfirming\(true\);\s*return;/);
   assert.match(workflowRailSource, /Hand off to \$\{actionAgent\.name\}\?/);
   assert.match(workflowRailSource, /agent-action-confirm/);
-  assert.match(workflowRailSource, /\{mainInactive \? \(\s*<section className="agent-control-section">/);
+  assert.match(workflowRailSource, /const actionUnavailable = props\.busy \|\| !mainInactive \|\| !actionAgent;/);
+  assert.match(workflowRailSource, /disabled=\{sideChatUnavailable\}/);
+  assert.match(workflowRailSource, /disabled=\{actionUnavailable \|\| sideChatActive\}/);
+  assert.doesNotMatch(workflowRailSource, /\{mainInactive \? \(\s*<section className="agent-control-section">/);
+  assert.doesNotMatch(workflowRailSource, /tabs\.length > 1/);
   assert.match(workflowRailSource, /className="agent-action-config-grid"[\s\S]*?<small>Chat with<\/small>[\s\S]*?<small>Run with<\/small>/);
   assert.match(workflowRailSource, /aria-expanded=\{actionForm === "side"\}/);
   assert.match(workflowRailSource, /\{actionForm === "side" \? actionConfiguration : null\}/);
@@ -344,7 +349,7 @@ test("a closed live side chat can be reopened without digging through Agent cont
 });
 
 test("forwarded side chats keep a compact source chip on the main-thread message", () => {
-  assert.match(appSource, /className="side-chat-source"/);
+  assert.match(appSource, /className="chip is-live side-chat-source"/);
   assert.match(appSource, /From \{target\.agentName\}/);
   assert.match(appStyles, /\.side-chat-source \{[^}]*width: fit-content;/);
   assert.match(appStyles, /\.side-chat-source \{[^}]*justify-self: end;/);
@@ -355,11 +360,14 @@ test("side chat follow-ups appear immediately and can be queued while the Agent 
   assert.match(sideChatStateSource, /LIVE_COMPOSE_STATUSES/);
   assert.match(sideChatDrawerSource, /Queue a follow-up for/);
   assert.match(sideChatDrawerSource, /className="composer-submit"/);
-  assert.match(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-lg\);/);
+  assert.match(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-xl\);/);
+  assert.doesNotMatch(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-lg\);/);
   assert.match(sideChatDrawerSource, /Queued until this reply finishes|className="side-chat-queued"/);
   assert.match(sideChatStateSource, /status === "completed" \|\| \(canCompose && !working\)/);
   assert.match(sideChatDrawerSource, /event\.kind === "followup" && event\.status !== "cancelled"/);
   assert.doesNotMatch(sideChatDrawerSource, /event\.source !== "initial"/);
+  assert.match(sideChatDrawerSource, /className="side-chat-header-status"/);
+  assert.doesNotMatch(sideChatDrawerSource, /run-status-pill/);
 });
 
 test("side chat lets an empty message through so the Agent acts on its own context", () => {
@@ -586,8 +594,8 @@ test("delivery controls stay quiet while a squad member is live", () => {
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive && !memberLive/);
   assert.match(appSource, /deliveryReview\?\.taskId === selectedTask\.id \|\| memberLive/);
   assert.match(appSource, /not idle\|assigned squad member\|delivery inspection is not available/);
-  assert.match(workflowRailSource, /const memberLive = props\.liveSessions\.some\(\(session\) => session\.taskId === props\.task\.id && session\.lane === "member"\)/);
-  assert.match(workflowRailSource, /!memberLive && \(props\.deliveryReview \|\| props\.deliveryAccepting/);
+  assert.match(workflowRailSource, /id: "delivery" as const/);
+  assert.doesNotMatch(workflowRailSource, /hasDelivery|memberLive/);
 });
 
 test("switching back to an accepting task keeps its in-progress state visible", () => {
@@ -599,7 +607,7 @@ test("switching back to an accepting task keeps its in-progress state visible", 
   assert.match(appSource, /placeholder=\{deliveryAccepting\s*\? "Accepting delivery… You can chat again when it finishes"/);
   assert.doesNotMatch(appSource, /placeholder=\{!deliveryAccepting\s*\? "Accepting delivery/);
   assert.match(workflowRailSource, /deliveryAccepting: boolean/);
-  assert.match(workflowRailSource, /props\.deliveryReview \|\| props\.deliveryAccepting/);
+  assert.match(workflowRailSource, /review=\{props\.deliveryReview\}/);
   assert.match(workflowRailSource, /if \(running\) \{[\s\S]*?No check configured · finalizing delivery/);
   assert.match(workflowRailSource, /props\.acceptingDelivery \? "Accepting delivery…" : "Accept delivery"/);
   assert.match(workflowRailSource, /Running for/);
@@ -641,15 +649,16 @@ test("acceptance failure on another task names the task and offers open or send-
   assert.match(appSource, /openTaskFromNotice\(failed\.taskId, \{ openAgentPanel: true \}\)/);
   assert.match(appSource, /sendDeliveryFeedback\(failed\.taskId, failed\.feedback, failed\.taskTitle\)/);
   assert.match(appSource, /onSendDeliveryFeedback=\{\(message\) => void sendDeliveryFeedback\(selectedTask\.id, message\)\}/);
-  assert.match(appSource, /<AcceptanceFailureToast/);
-  assert.match(acceptanceFailureToastSource, /Open task/);
-  assert.match(acceptanceFailureToastSource, /Send to Agent/);
-  assert.match(acceptanceFailureToastSource, /props\.notice\.taskTitle/);
+  assert.match(appSource, /<NotificationToast/);
+  assert.match(appSource, /Open task/);
+  assert.match(appSource, /Send to Agent/);
+  assert.match(appSource, /title=\{acceptanceFailure\.taskTitle\}/);
+  assert.match(notificationSource, /notification-toast/);
   assert.match(deliveryCheckSource, /Acceptance check failed/);
   assert.match(deliveryCheckSource, /read_check_log/);
   assert.match(remindersSource, /Ready for delivery review/);
   assert.match(sharedRemindersSource, /Acceptance check failed/);
-  assert.match(appStyles, /\.toast-acceptance \{/);
+  assert.match(primitiveStyles, /\.notification-toast \{/);
   assert.match(workflowRailSource, /deliveryCheckFeedback/);
   assert.doesNotMatch(workflowRailSource, /function deliveryCheckFeedback/);
 });
@@ -852,15 +861,22 @@ test("Todo exposes manual and one-shot scheduled start modes", () => {
 test("queued tasks get a human Start even without kickoff candidates", () => {
   // The never-started Start card is reserved for ready_to_run; needs_attention with history must not get it.
   assert.match(appSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0 && !showAgentWorkingHint \?\s*\(\s*<TaskStartNotice/);
+  assert.match(appSource, /startMode=\{props\.task\.startMode\}/);
+  assert.match(appSource, /scheduledAt=\{props\.task\.scheduledAt\}/);
   assert.doesNotMatch(appSource, /\) : props\.canStartTask && props\.memoryStage/);
   assert.doesNotMatch(appSource, /No agent is running on this task yet\. Start it when you're ready\./);
   assert.match(conversationSource, /export function TaskStartNotice/);
   assert.match(conversationSource, /status-dot is-idle/);
+  assert.match(conversationSource, /status-dot is-todo/);
   assert.match(conversationSource, /Not started yet/);
+  assert.match(conversationSource, /Scheduled for/);
+  assert.match(conversationSource, /Start now/);
   assert.match(conversationSource, /props\.busy \? "Starting…" : `Start \$\{props\.runtimeName\}`/);
   assert.match(appStyles, /\.task-start-notice/);
   assert.match(appStyles, /\.task-start-notice \.button-primary/);
+  assert.match(appStyles, /\.task-start-notice \.button-secondary/);
   assert.match(fixturesSource, /id: "idle-start"/);
+  assert.match(fixturesSource, /id: "idle-start-scheduled"/);
   // Todo image attachments park in main so they survive a reload and reach the first Start.
   assert.match(appSource, /api\.setTaskPendingInitialAttachments/);
   assert.match(appSource, /park the images in main so they survive a reload/);
@@ -1203,16 +1219,17 @@ test("squad member cards keep the assignment goal out of the header wall", () =>
 test("squad assignment results render markdown deliveries and the leader bot takes color", () => {
   assert.match(conversationSource, /export function SquadAssignmentResult/);
   assert.match(conversationSource, /export function parseSquadAssignmentResult/);
-  assert.match(conversationSource, /squad-assignment-result-status.*Returned to leader/);
-  assert.match(conversationSource, /<summary>View assignment note<\/summary>/);
+  assert.match(conversationSource, /squad-member-card-meta.*Returned to leader/);
+  assert.match(conversationSource, /squad-member-card-body/);
   assert.match(workflowRailSource, /lane === "member" \? "Returned to leader" : "Completed"/);
   assert.match(workflowRailSource, /props\.canAcceptDelivery && selectedRun\?\.lane !== "member"/);
   assert.match(workflowRailSource, /failedRunGuidance\(selectedRun\.issue, selectedRunCanAcceptDelivery\)/);
   assert.match(appSource, /<SquadAssignmentResult/);
   assert.match(appSource, /has-leader-accent/);
   assert.match(appSource, /selectedTask\.squadSnapshot && currentAgent\?\.color/);
-  assert.match(appStyles, /\.squad-assignment-result-heading/);
+  assert.match(appStyles, /\.squad-member-card/);
   assert.match(appStyles, /\.thread\.has-leader-accent \.thread-message\.role-assistant \.message-avatar\.avatar-ctx/);
+  assert.doesNotMatch(appStyles, /\.thread\.has-leader-accent \.thread-message\.role-assistant \.message-avatar\.avatar-ctx \{[^}]*border-color:/);
   assert.doesNotMatch(appSource, /<p className="squad-assignment-result">/);
   // A known member Agent renders its own mark instead of the generic bot; fixtures carry a previewUrl.
   assert.match(conversationSource, /member\?: AgentMarkSource \| null/);
@@ -1221,7 +1238,7 @@ test("squad assignment results render markdown deliveries and the leader bot tak
   assert.match(appSource, /run\.agent\.agentId/);
   assert.match(fixturesSource, /<SquadAssignmentResult message=\{squadAssignmentResultMessage\} member=\{forge\}/);
   assert.match(fixturesSource, /memberMark=\{forge\}/);
-  assert.match(appStyles, /\.squad-assignment-result-icon img\.agent-avatar-img/);
+  assert.match(appStyles, /\.squad-member-card-mark img\.agent-avatar-img/);
 });
 
 test("runtime target remains project-scoped and runtime, profile, model stay switchable", () => {
@@ -1312,6 +1329,7 @@ test("a wiped ctx checkout can start a new kickoff without committing the deleti
 
 test("assistant copy renders markdown, runtime errors are parsed, and tool chains stack tightly", () => {
   assert.match(conversationSource, /export function MarkdownMessage/);
+  assert.match(conversationSource, /copyToClipboard\(props\.value\)/);
   assert.match(conversationSource, /export function friendlyErrorMessage/);
   assert.match(appSource, /<MarkdownMessage text=\{copyText\}/);
   assert.match(appSource, /friendlyErrorMessage\(event\.message\)/);
@@ -1319,6 +1337,8 @@ test("assistant copy renders markdown, runtime errors are parsed, and tool chain
   assert.match(conversationSource, /type: "table"/);
   assert.match(appStyles, /\.tool-event-stack \{[^}]*gap: 2px;/);
   assert.match(appStyles, /\.markdown-body/);
+  assert.match(appStyles, /\.markdown-code-block/);
+  assert.match(appStyles, /\.markdown-code-copy/);
   assert.match(appStyles, /\.markdown-table-wrap/);
 });
 
@@ -1355,6 +1375,7 @@ test("composer context bar shows a worktree diff summary that opens the file tre
   assert.doesNotMatch(composerSource, />Clean</);
   assert.match(composerSource, /summary\.frozen/);
   assert.match(composerSource, /Recorded task changes/);
+  assert.doesNotMatch(composerSource, /props\.onOpen && !summary\.frozen/);
   assert.match(composerSource, /summary\.dirty/);
   assert.match(composerSource, /composer-diff-committed/);
   assert.match(composerSource, /composer-diff-dirty/);
@@ -1395,11 +1416,27 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(fileTreeSource, /<FilePreview/);
   assert.match(fileTreeSource, /Preview \$\{props\.node\.name\}/);
   assert.match(fileTreeSource, /diff-add/);
+  assert.match(fileTreeSource, /file-tree-view-toggle/);
+  assert.match(fileTreeSource, /All files/);
+  assert.match(fileTreeSource, /Changes/);
+  assert.match(fileTreeSource, /No changes since this task started\./);
+  assert.match(fileTreeSource, /file-tree-state/);
+  assert.match(fileTreeSource, /file-tree-note/);
+  assert.match(fileTreeSource, /file-tree-empty/);
+  assert.match(appStyles, /\.file-tree-state/);
+  assert.match(appStyles, /\.file-tree-view-toggle/);
+  assert.match(appStyles, /\.file-tree-note/);
+  assert.match(appStyles, /\.file-tree-empty/);
   assert.match(filePreviewSource, /from "diff"/);
   assert.match(filePreviewSource, /structuredPatch/);
   assert.match(filePreviewSource, /role="dialog"/);
   assert.match(filePreviewSource, /event\.key === "Escape"/);
   assert.match(filePreviewSource, /Changes/);
+  assert.match(filePreviewSource, /const highlighted = useMemo/);
+  assert.match(
+    appStyles,
+    /\.file-preview-code\s*\{[^}]*width:\s*100%;[^}]*min-width:\s*0;[^}]*grid-template-columns:\s*52px max-content;/,
+  );
   assert.match(terminalSource, /api\.startProjectTerminal/);
   assert.match(terminalSource, /api\.writeProjectTerminal/);
   assert.match(terminalSource, /api\.pasteProjectTerminal/);
@@ -1487,6 +1524,23 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(appStyles, /\.file-tree-row\.is-previewing/);
   assert.match(appStyles, /\.terminal-panel/);
   assert.match(appStyles, /\.workspace-tool/);
+});
+
+test("file preview opens as a wide modal with the file tree embedded on its left", () => {
+  const fileTreeSource = readFileSync(path.join(rendererRoot, "components", "FileTree.tsx"), "utf8");
+  const filePreviewSource = readFileSync(path.join(rendererRoot, "components", "FilePreview.tsx"), "utf8");
+  assert.doesNotMatch(appSource, /previewHost/);
+  assert.doesNotMatch(fileTreeSource, /createPortal/);
+  assert.match(filePreviewSource, /sidebar\?: ReactNode/);
+  assert.match(filePreviewSource, /file-preview-dialog\$\{props\.sidebar \? " has-sidebar" : ""\}/);
+  assert.match(filePreviewSource, /<div className="file-preview-sidebar">\{props\.sidebar\}<\/div>/);
+  assert.match(filePreviewSource, /aria-modal="true"/);
+  assert.match(fileTreeSource, /sidebar=\{tree \? \(/);
+  assert.match(fileTreeSource, /className="file-preview-tree-scroll"/);
+  assert.match(appStyles, /\.file-preview-dialog\.has-sidebar \{[^}]*flex-direction: row;/);
+  assert.match(appStyles, /\.file-preview-sidebar \{[^}]*border-right: 1px solid var\(--border-subtle\);/);
+  assert.match(appStyles, /\.file-preview-tree-scroll \{[^}]*overflow-y: auto;/);
+  assert.match(appStyles, /\.workspace-main \{\s*container: workspace \/ size;\s*position: relative;/);
 });
 
 test("the floor keeps a Manager desk composer and duration-packed bricks", () => {
@@ -2044,13 +2098,16 @@ test("opening a task from the tray preview selects it in the main window", () =>
   assert.doesNotMatch(traySource, /window\.close\(\)/);
 });
 
-test("running tool cards are expandable with empty detail and provide Force end button", () => {
-  // ToolEvent expandable on running, renders Force end button
+test("running tool cards explain whether cancellation stops a tool or interrupts the turn", () => {
+  // ToolEvent stays expandable on running and names the actual cancellation scope.
   assert.match(conversationSource, /const isRunning = props\.status === "running";/);
   assert.match(conversationSource, /const hasDetails = sections\.length > 0 \|\| detail\.length > 0 \|\| isRunning;/);
   assert.match(conversationSource, /isRunning && props\.onAbort \?/);
   assert.match(conversationSource, /className="button-quiet is-danger"/);
-  assert.match(conversationSource, />\s*Force end\s*</);
+  assert.match(conversationSource, /Stops only this tool\. The Agent keeps working on the current response\./);
+  assert.match(conversationSource, /Also stops the Agent’s current response, then resumes work in the same conversation\./);
+  assert.match(conversationSource, /"Stop tool"/);
+  assert.match(conversationSource, /"Interrupt response & continue"/);
 
   // App, DeskConversation, SideChatDrawer, SquadMemberCard wire onAbort
   assert.match(appSource, /const abortToolCall = useCallback/);
@@ -2059,6 +2116,10 @@ test("running tool cards are expandable with empty detail and provide Force end 
   assert.match(deskConversationSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
   assert.match(sideChatDrawerSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
   assert.match(squadMemberCardSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
+  assert.match(appSource, /abortScope=\{event\.abortScope\}/);
+  assert.match(deskConversationSource, /abortScope=\{event\.abortScope\}/);
+  assert.match(sideChatDrawerSource, /abortScope=\{event\.abortScope\}/);
+  assert.match(squadMemberCardSource, /abortScope=\{event\.abortScope\}/);
 
   // Fixture thread/tool-running-force-end exists
   assert.match(fixturesSource, /id:\s*"tool-running-force-end"/);

@@ -9,7 +9,6 @@ import {
   Inbox,
   LayoutGrid,
   LoaderCircle,
-  MessageCircleQuestion,
   MessagesSquare,
   PanelBottom,
   PanelLeft,
@@ -119,7 +118,7 @@ import {
 import { Sidebar } from "./components/Sidebar.js";
 import { TaskSearchDialog } from "./components/TaskSearchDialog.js";
 import { AgentManager } from "./components/AgentManager.js";
-import { AcceptanceFailureToast } from "./components/AcceptanceFailureToast.js";
+import { NotificationToast } from "./components/Notification.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
@@ -213,6 +212,7 @@ interface ComposerImageAttachment extends ImageAttachmentInput {
 
 interface StartingSideChat {
   taskId: string;
+  agentId?: string;
   agentName: string;
   message: string;
 }
@@ -1917,7 +1917,7 @@ export function App(): ReactElement {
     hiddenSideChatLaunchTaskRef.current = null;
     setAgentPanelOpen(false);
     setFileTreeOpen(false);
-    setStartingSideChat({ taskId, agentName, message });
+    setStartingSideChat({ taskId, agentId, agentName, message });
     beginTaskAction(taskId, "side-chat");
     setNotice(null);
     try {
@@ -2198,18 +2198,28 @@ export function App(): ReactElement {
       await refreshWorkspace();
     } catch (error) {
       const detail = errorMessage(error);
-      const stored = await api.getLatestDeliveryReview(taskId).catch(() => null);
-      if (stored) setDeliveryReview(stored);
+      // When the worktree changed after the last review (e.g. user rebased
+      // master), automatically re-run the delivery review so the user can
+      // simply click Accept again without hitting a dead end.
+      const worktreeChanged = /Worktree changed after the last delivery review/i.test(detail);
+      const review = worktreeChanged
+        ? await api.runDeliveryReview(taskId).catch(() => null)
+            ?? await api.getLatestDeliveryReview(taskId).catch(() => null)
+        : await api.getLatestDeliveryReview(taskId).catch(() => null);
+      if (review) setDeliveryReview(review);
       await refreshWorkspace();
+      const message = worktreeChanged && review
+        ? "Worktree changed since last review — review refreshed, you can accept again."
+        : detail;
       if (selectedTaskIdRef.current === taskId) {
-        setNotice(detail);
+        setNotice(message);
       } else {
         setNotice(null);
         setAcceptanceFailure(acceptanceFailureNotice({
           taskId,
           taskTitle,
-          errorText: detail,
-          review: stored,
+          errorText: message,
+          review,
         }));
       }
     } finally {
@@ -3214,74 +3224,63 @@ export function App(): ReactElement {
           </div>
         )}
 
-        {acceptanceFailure ? (
-          <AcceptanceFailureToast
-            notice={acceptanceFailure}
-            busy={taskBusyAction(taskBusyActions, acceptanceFailure.taskId) === "delivery-feedback"}
-            onOpen={openAcceptanceFailureTask}
-            onSend={sendAcceptanceFailureFeedback}
-            onDismiss={() => setAcceptanceFailure(null)}
-          />
-        ) : questionNotice ? (
-          <div className="toast toast-acceptance toast-question" role="alert">
-            <div className="toast-acceptance-head">
-              <span className="toast-acceptance-icon" aria-hidden="true">
-                <MessageCircleQuestion size={15} />
-              </span>
-              <div className="toast-acceptance-copy">
-                <strong>Agent question</strong>
-                <span title={questionNotice.taskTitle}>{questionNotice.taskTitle}</span>
-                <small>{questionNotice.preview}</small>
-              </div>
-              <button className="icon-button compact" type="button" onClick={() => setQuestionNotice(null)} aria-label="Dismiss">
-                <X size={15} />
-              </button>
-            </div>
-            <div className="toast-acceptance-actions">
-              <button
+        <div className="notification-center" aria-label="Notifications">
+          {acceptanceFailure ? (
+            <NotificationToast
+              tone="danger"
+              label={acceptanceFailure.headline}
+              title={acceptanceFailure.taskTitle}
+              message={acceptanceFailure.detail}
+              onDismiss={() => setAcceptanceFailure(null)}
+              actions={<>
+                <button className="button-secondary" type="button" onClick={openAcceptanceFailureTask}>Open task</button>
+                <button className="button-primary" type="button" disabled={taskBusyAction(taskBusyActions, acceptanceFailure.taskId) === "delivery-feedback"} onClick={sendAcceptanceFailureFeedback}>
+                  <MessagesSquare size={13} />
+                  Send to Agent
+                </button>
+              </>}
+            />
+          ) : questionNotice ? (
+            <NotificationToast
+              tone="info"
+              icon="question"
+              label="Agent question"
+              title={questionNotice.taskTitle}
+              message={questionNotice.preview}
+              onDismiss={() => setQuestionNotice(null)}
+              actions={<button className="button-primary" type="button" onClick={() => {
+                const target = questionNotice;
+                setQuestionNotice(null);
+                openTaskFromNotice(target.taskId);
+              }}>Open task</button>}
+            />
+          ) : notice ? (
+            <NotificationToast message={notice} onDismiss={() => setNotice(null)} />
+          ) : null}
+
+          {verifyBlocker ? (
+            <NotificationToast
+              tone="warning"
+              label="Review dependency first"
+              message={`${verifyBlocker.claimId} depends on ${verifyBlocker.dependencyId}, which needs review first.`}
+              onDismiss={() => setVerifyBlocker(null)}
+              actions={<button
                 className="button-primary"
                 type="button"
+                disabled={busyAction !== null}
                 onClick={() => {
-                  const target = questionNotice;
-                  setQuestionNotice(null);
-                  openTaskFromNotice(target.taskId);
+                  const blocker = verifyBlocker;
+                  setVerifyBlocker(null);
+                  void verifyProjectClaim(blocker.dependencyId)
+                    .then(() => setNotice(`Verified ${blocker.dependencyId}. You can now verify ${blocker.claimId}.`))
+                    .catch(() => undefined);
                 }}
-              >Open task</button>
-            </div>
-          </div>
-        ) : notice ? (
-          <div className="toast" role="status">
-            <span>{notice}</span>
-            <button className="icon-button compact" type="button" onClick={() => setNotice(null)} aria-label="Dismiss">
-              <X size={15} />
-            </button>
-          </div>
-        ) : null}
-
-        {verifyBlocker ? (
-          <div className="toast toast-action" role="alert">
-            <span>
-              {verifyBlocker.claimId} depends on {verifyBlocker.dependencyId}, which needs review first.
-            </span>
-            <button
-              className="button-primary"
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => {
-                const blocker = verifyBlocker;
-                setVerifyBlocker(null);
-                void verifyProjectClaim(blocker.dependencyId)
-                  .then(() => setNotice(`Verified ${blocker.dependencyId}. You can now verify ${blocker.claimId}.`))
-                  .catch(() => undefined);
-              }}
-            >
-              Verify {verifyBlocker.dependencyId}
-            </button>
-            <button className="icon-button compact" type="button" onClick={() => setVerifyBlocker(null)} aria-label="Dismiss">
-              <X size={15} />
-            </button>
-          </div>
-        ) : null}
+              >
+                Verify {verifyBlocker.dependencyId}
+              </button>}
+            />
+          ) : null}
+        </div>
 
         <div className="composer-dock">
           {floorOpen ? (
@@ -3451,6 +3450,7 @@ export function App(): ReactElement {
         {floorOpen ? null : selectedTask && startingSideChat?.taskId === selectedTask.id ? (
           <SideChatLaunchingDrawer
             agentName={startingSideChat.agentName}
+            agent={agents.find((agent) => agent.id === startingSideChat.agentId) ?? null}
             message={startingSideChat.message}
             onClose={() => {
               hiddenSideChatLaunchTaskRef.current = selectedTask.id;
@@ -3851,6 +3851,8 @@ const TaskThread = memo(function TaskThread(props: {
         </ThreadMessage>
       ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 && !showAgentWorkingHint ? (
         <TaskStartNotice
+          startMode={props.task.startMode}
+          scheduledAt={props.task.scheduledAt}
           runtimeName={runtimeName}
           busy={props.busyAction === "run-task"}
           disabled={props.busyAction !== null}
@@ -3972,7 +3974,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     return (
       <button
         type="button"
-        className="side-chat-source"
+        className="chip is-live side-chat-source"
         title={`Open the side chat with ${target.agentName}`}
         onClick={() => props.onOpenSideChatRun(target.runId)}
       >
@@ -4078,6 +4080,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           title={event.title}
           detail={event.detail ?? null}
           status={event.status}
+          abortScope={event.abortScope}
           onAbort={props.onAbortToolCall ? () => {
             props.onAbortToolCall?.({
               taskId: props.task.id,

@@ -326,7 +326,7 @@ body {
   background: var(--surface-subtle);
 }
 
-.fixture-frame-toast .toast {
+.fixture-frame-toast .notification-center {
   top: 16px;
 }
 
@@ -532,6 +532,20 @@ body {
 .fixture-frame-file-preview .file-preview-dialog {
   width: 100%;
   height: 640px;
+}
+
+.fixture-frame-file-tree-preview {
+  position: relative;
+  width: 1040px;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+}
+
+.fixture-frame-file-tree-preview .file-preview-backdrop {
+  position: absolute;
+  padding: 16px;
 }
 
 .fixture-frame-terminal {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, GitBranch, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -23,6 +23,7 @@ import { taskStatusLabel, taskStatusTone } from "../task-status.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 import { UsagePanel } from "./UsagePanel.js";
+import { NotificationListItem } from "./Notification.js";
 
 interface SidebarProps {
   projects: SavedProject[];
@@ -59,6 +60,7 @@ interface SidebarProps {
   onOpenUsage(): void;
   onRefreshUsage(): void;
   onConnectUsage(providerId: UsageProviderId, secret: string): void;
+  initialOpenProjectMenu?: string | null;
 }
 
 const SIDEBAR_TASK_PREVIEW_COUNT = SIDEBAR_TASK_PAGE_SIZE;
@@ -73,7 +75,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const agentDockRef = useRef<HTMLDetailsElement>(null);
   const remindersRef = useRef<HTMLDetailsElement>(null);
   const [visibleTaskCounts, setVisibleTaskCounts] = useState<Record<string, number>>({});
-  const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
+  const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(props.initialOpenProjectMenu ?? null);
   const [acceptCheckProject, setAcceptCheckProject] = useState<SavedProject | null>(null);
   const [agentDockPane, setAgentDockPane] = useState<"team" | "usage" | "settings">("team");
   const [seenReminderIds, setSeenReminderIds] = useState<string[]>(() => loadSeenReminderIds());
@@ -154,9 +156,11 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 {reminders.length > 0 ? (
                   <div className="reminders-list">
                     {reminders.map((reminder) => (
-                      <button
+                      <NotificationListItem
                         key={reminder.id}
-                        type="button"
+                        title={reminder.title}
+                        detail={reminder.detail}
+                        tone={reminder.tone}
                         onClick={() => {
                           closeReminders();
                           const destination = reminder.destination;
@@ -179,10 +183,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                             }
                           }
                         }}
-                      >
-                        <strong>{reminder.title}</strong>
-                        <small>{reminder.detail}</small>
-                      </button>
+                      />
                     ))}
                   </div>
                 ) : (
@@ -259,7 +260,6 @@ export function Sidebar(props: SidebarProps): ReactElement {
                               >
                                 <Waypoints size={16} aria-hidden="true" />
                                 <span>Context</span>
-                                <ChevronRight size={15} aria-hidden="true" />
                               </button>
                               <button
                                 className="menu-item project-menu-tool"
@@ -270,8 +270,14 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 }}
                               >
                                 <ShieldCheck size={16} aria-hidden="true" />
-                                <span>Acceptance check{project.acceptCheck ? " · on" : ""}</span>
-                                <ChevronRight size={15} aria-hidden="true" />
+                                <span>Acceptance check</span>
+                                {project.acceptCheck ? (
+                                  <span
+                                    className="status-dot is-ready project-menu-status"
+                                    aria-label="Acceptance check active"
+                                    title="Acceptance check active"
+                                  />
+                                ) : null}
                               </button>
                             </div>
                             <div className="menu-separator" role="separator" />
@@ -475,7 +481,7 @@ function PrimaryTaskMenuButton(props: {
         : null;
   return (
     <button className="menu-item project-menu-tool" type="button" disabled={reason !== null} title={reason ?? label} onClick={props.onSelect}>
-      <Folder size={16} aria-hidden="true" />
+      <GitBranch size={16} aria-hidden="true" />
       <span>{label}</span>
     </button>
   );

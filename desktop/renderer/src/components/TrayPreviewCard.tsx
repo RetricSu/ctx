@@ -4,6 +4,7 @@ import { Bell, ChevronLeft, ExternalLink, Folder } from "lucide-react";
 import { SEEN_REMINDERS_KEY } from "../../../shared/reminders.js";
 import { MIN_TRAY_HEIGHT, TRAY_HEIGHT_KEY } from "../../../shared/tray-geometry.js";
 import type { TrayNotification, TrayPreview, TrayPreviewMessage, TrayPreviewAgent } from "../../../shared/ipc.js";
+import { NotificationListItem } from "./Notification.js";
 import { MarkdownMessage, ThreadMessage, ToolEvent } from "./Conversation.js";
 
 type TrayView = "task" | "notifications";
@@ -200,20 +201,14 @@ export function TrayPreviewCard(props: {
           {notifications.length === 0 ? (
             <p className="tray-notifications-empty">Nothing needs you right now.</p>
           ) : notifications.map((notification) => (
-            <button
-              className="tray-notification"
+            <NotificationListItem
               key={notification.id}
-              type="button"
+              title={notification.title}
+              detail={notification.detail}
+              tone={notification.tone}
               disabled={notification.taskId === null}
-              title={`${notification.title} — ${notification.detail}`}
               onClick={() => openNotification(notification, props.onOpenTask)}
-            >
-              <span className="status-dot is-attention" aria-hidden="true" />
-              <span className="tray-notification-copy">
-                <strong>{notification.title}</strong>
-                <small>{notification.detail}</small>
-              </span>
-            </button>
+            />
           ))}
         </div>
         {resizeHandle}
