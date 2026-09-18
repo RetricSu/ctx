@@ -90,10 +90,11 @@ test("left-clicking the tray toggles a connected preview card instead of opening
   assert.match(mainSource, /DESKTOP_IPC\.trayTaskOpened, taskId/);
 });
 
-test("tray preview stays pinned until the tray icon is toggled again", () => {
+test("tray preview folds away on blur, and only a tray-icon click toggles it", () => {
   assert.match(mainSource, /alwaysOnTop: true/);
-  assert.doesNotMatch(mainSource, /trayHideTimer/);
-  assert.doesNotMatch(mainSource, /window\.on\("blur"/);
+  assert.match(mainSource, /window\.on\("blur"/);
+  assert.match(mainSource, /trayHideTimer = setTimeout\(\(\) => hideTrayPreview\(\), 150\)/);
+  assert.match(mainSource, /function cancelTrayHide\(\): void/);
 });
 
 test("tray Quit marks the real-quit flag before app.quit() so before-quit cleanup still runs", () => {

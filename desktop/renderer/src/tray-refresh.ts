@@ -7,7 +7,7 @@ export function createTrayRefresh<T>(options: {
   onError(error: unknown): void;
   interval?: number;
 }) {
-  const interval = options.interval ?? 500;
+  const interval = options.interval ?? 1000;
   let selected: string | null = null;
   let active = false;
   let disposed = false;
