@@ -35,6 +35,7 @@ import {
   type RuntimeTarget,
   type TaskPermissionRequest,
   type TaskQuestionRequest,
+  type TaskStartMode,
 } from "../../../shared/ipc.js";
 import { isTransportFailure as isTransportFailureShared } from "../../../shared/transport.js";
 import type { MessageTiming, TaskTimelineItem } from "../task-timeline.js";
@@ -535,8 +536,23 @@ export function ReconnectNotice(props: { message: string; occurredAt: string; ru
   );
 }
 
+/** Formats a scheduled ISO timestamp for display in the idle task notice: local month short, day, hour:minute. Returns null if missing or invalid. */
+export function formatScheduledAt(iso: string | null | undefined): string | null {
+  if (!iso?.trim()) return null;
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return null;
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 /** Compact idle notice for never-started tasks: status dot + copy + compact Start CTA. */
 export function TaskStartNotice(props: {
+  startMode?: TaskStartMode | undefined;
+  scheduledAt?: string | null | undefined;
   runtimeName: string;
   busy?: boolean;
   disabled?: boolean;
@@ -546,10 +562,25 @@ export function TaskStartNotice(props: {
 }): ReactElement {
   const [internalConfirming, setInternalConfirming] = useState(false);
   const confirming = props.confirming ?? internalConfirming;
+  const isScheduled = props.startMode === "scheduled";
+  const formattedScheduledAt = isScheduled ? formatScheduledAt(props.scheduledAt) : null;
+  const label = isScheduled
+    ? (formattedScheduledAt ? `Scheduled for ${formattedScheduledAt}` : "Scheduled")
+    : "Not started yet";
   return (
-    <div className="task-start-notice" role="status" aria-label="Not started yet">
-      <span className="status-dot is-idle" aria-hidden="true" />
-      <span className="task-start-notice-label">Not started yet</span>
+    <div className="task-start-notice" role="status" aria-label={label}>
+      {isScheduled ? (
+        <span className="status-dot is-idle" aria-hidden="true" />
+      ) : (
+        <span className="status-dot is-todo" aria-hidden="true" />
+      )}
+      <span className="task-start-notice-label">
+        {isScheduled && formattedScheduledAt ? (
+          <>Scheduled for <time className="task-start-notice-time">{formattedScheduledAt}</time></>
+        ) : (
+          label
+        )}
+      </span>
       <div className="task-start-notice-actions">
         {confirming ? (
           <span className="task-start-delete-confirm">
@@ -575,21 +606,32 @@ export function TaskStartNotice(props: {
           </span>
         ) : (
           <>
-            <button
-              className="button-primary"
-              type="button"
-              onClick={props.onStartTask}
-              disabled={props.disabled}
-            >
-              {props.busy ? "Starting…" : `Start ${props.runtimeName}`}
-            </button>
+            {isScheduled ? (
+              <button
+                className="button-secondary"
+                type="button"
+                onClick={props.onStartTask}
+                disabled={props.disabled}
+              >
+                {props.busy ? "Starting…" : "Start now"}
+              </button>
+            ) : (
+              <button
+                className="button-primary"
+                type="button"
+                onClick={props.onStartTask}
+                disabled={props.disabled}
+              >
+                {props.busy ? "Starting…" : `Start ${props.runtimeName}`}
+              </button>
+            )}
             {props.onDeleteTask ? (
               <button
                 className="button-quiet is-danger"
                 type="button"
                 onClick={() => setInternalConfirming(true)}
                 disabled={props.disabled}
-                title="Delete this todo task"
+                title={isScheduled ? "Delete this scheduled task" : "Delete this todo task"}
               >
                 <Trash2 size={13} aria-hidden="true" />
                 <span>Delete task</span>

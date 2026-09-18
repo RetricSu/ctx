@@ -3295,14 +3295,34 @@ const catalog: FixtureSection[] = [
       {
         id: "idle-start",
         title: "Idle task start notice",
-        note: "never-started task: user bubble followed by a quiet status dot + Not started yet + compact Start button",
+        note: "never-started task: user bubble followed by a todo status dot + Not started yet + compact Start button",
         width: 720,
         render: () => (
           <section className="thread" aria-label="Idle task start notice">
             <div className="user-message-group">
               <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
             </div>
-            <TaskStartNotice runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} />
+            <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} />
+          </section>
+        ),
+      },
+      {
+        id: "idle-start-scheduled",
+        title: "Idle scheduled task start notice",
+        note: "never-started scheduled task: user bubble followed by an idle status dot + Scheduled for time + compact Start now button",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Idle scheduled task start notice">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Run the nightly test suite and send the summary.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice
+              startMode="scheduled"
+              scheduledAt="2026-09-12T18:00"
+              runtimeName="Claude"
+              onStartTask={noop}
+              onDeleteTask={noop}
+            />
           </section>
         ),
       },
