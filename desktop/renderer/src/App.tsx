@@ -213,6 +213,7 @@ interface ComposerImageAttachment extends ImageAttachmentInput {
 
 interface StartingSideChat {
   taskId: string;
+  agentId?: string;
   agentName: string;
   message: string;
 }
@@ -1917,7 +1918,7 @@ export function App(): ReactElement {
     hiddenSideChatLaunchTaskRef.current = null;
     setAgentPanelOpen(false);
     setFileTreeOpen(false);
-    setStartingSideChat({ taskId, agentName, message });
+    setStartingSideChat({ taskId, agentId, agentName, message });
     beginTaskAction(taskId, "side-chat");
     setNotice(null);
     try {
@@ -3451,6 +3452,7 @@ export function App(): ReactElement {
         {floorOpen ? null : selectedTask && startingSideChat?.taskId === selectedTask.id ? (
           <SideChatLaunchingDrawer
             agentName={startingSideChat.agentName}
+            agent={agents.find((agent) => agent.id === startingSideChat.agentId) ?? null}
             message={startingSideChat.message}
             onClose={() => {
               hiddenSideChatLaunchTaskRef.current = selectedTask.id;
@@ -3972,7 +3974,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     return (
       <button
         type="button"
-        className="side-chat-source"
+        className="chip is-live side-chat-source"
         title={`Open the side chat with ${target.agentName}`}
         onClick={() => props.onOpenSideChatRun(target.runId)}
       >

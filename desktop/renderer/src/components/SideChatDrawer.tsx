@@ -3,17 +3,9 @@ import type { FormEvent, ReactElement, UIEvent } from "react";
 import {
   ArrowRight,
   ArrowUp,
-  CircleCheck,
-  CircleStop,
-  Clock3,
-  LoaderCircle,
-  MessageCircleQuestionMark,
-  ShieldAlert,
-  TriangleAlert,
   X,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import type { AgentDefinition, AgentRun, AgentRunStatus, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
+import type { AgentDefinition, AgentRun, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
 import { SIDE_CHAT_DEFAULT_FOLLOWUP } from "../../../shared/ipc.js";
 import {
   AnalysisMessage,
@@ -26,6 +18,9 @@ import {
   ToolEvent,
 } from "./Conversation.js";
 import { splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "../task-timeline.js";
+import { sideChatRowPresentation } from "../side-chat-state.js";
+import { sideChatFooterHint, sideChatUiState } from "../side-chat-state.js";
+export { sideChatFooterHint, sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js";
 
 interface SideChatDrawerProps {
   run: AgentRun;
@@ -48,22 +43,20 @@ interface SideChatDrawerProps {
 
 interface SideChatLaunchingDrawerProps {
   agentName: string;
+  agent?: AgentDefinition | null;
   message: string;
   onClose(): void;
 }
 
-import { sideChatFooterHint, sideChatUiState } from "../side-chat-state.js";
-export { sideChatFooterHint, sideChatUiState } from "../side-chat-state.js";
-
-
 export function SideChatLaunchingDrawer(props: SideChatLaunchingDrawerProps): ReactElement {
   useCloseOnEscape(props.onClose);
+  const presentation = sideChatRowPresentation("starting", true);
   return (
     <aside className="side-chat-drawer" aria-label="Side chat">
-      <SideChatHeader agentName={props.agentName} status={sideChatStatus("starting")} onClose={props.onClose} />
+      <SideChatHeader agentName={props.agentName} presentation={presentation} onClose={props.onClose} />
       <div className="side-chat-thread">
         <ThreadMessage role="user"><p>{props.message}</p></ThreadMessage>
-        <ThreadMessage role="assistant">
+        <ThreadMessage role="assistant" agent={props.agent ?? null}>
           <p className="thinking-line" role="status">Starting {props.agentName}</p>
         </ThreadMessage>
       </div>
@@ -86,7 +79,14 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
   const message = props.draft ?? internalDraft;
   const setMessage = props.onDraftChange ?? setInternalDraft;
   const agentName = props.agent?.name ?? props.run.agent.name;
-  const status = sideChatStatus(props.run.status);
+  const presentation = sideChatRowPresentation(props.run.status, props.live);
+
+  const handleQuote = (text: string) => {
+    const quoted = text.split(/\r?\n/).map((line) => `> ${line}`).join("\n");
+    setMessage(message.trim() ? `${message.trimEnd()}\n\n${quoted}\n\n` : `${quoted}\n\n`);
+    composerRef.current?.focus();
+  };
+
   const sendFollowup = async (event: FormEvent) => {
     event.preventDefault();
     const next = message.trim() || SIDE_CHAT_DEFAULT_FOLLOWUP;
@@ -124,11 +124,11 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
   };
   return (
     <aside className="side-chat-drawer" aria-label="Side chat">
-      <SideChatHeader agentName={agentName} status={status} onClose={props.onClose} />
+      <SideChatHeader agentName={agentName} presentation={presentation} onClose={props.onClose} />
       <div className="side-chat-thread" ref={threadRef} onScroll={trackThreadStick}>
-        {renderSideTimeline(props)}
+        {renderSideTimeline(props, handleQuote)}
         {ui.working ? (
-          <ThreadMessage role="assistant" model={props.run.runtimeTarget.model?.modelId ?? null}>
+          <ThreadMessage role="assistant" model={props.run.runtimeTarget.model?.modelId ?? null} agent={props.agent ?? null}>
             <p className="thinking-line" role="status">{agentName} is working</p>
           </ThreadMessage>
         ) : null}
@@ -161,7 +161,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
               <button className="button-quiet is-danger" type="button" disabled={props.busy} onClick={props.onStop}>End chat</button>
             ) : null}
             <button className="button-primary" type="button" disabled={props.busy || !ui.canSendToMain} onClick={props.onSendToMain}>
-              {ui.working ? <><LoaderCircle size={14} className="run-status-spin" />Waiting for reply</> : <><ArrowRight size={14} />Send to main</>}
+              <ArrowRight size={14} />Send to main
             </button>
           </div>
         ) : null}
@@ -170,23 +170,25 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
   );
 }
 
-type SideChatTone = "working" | "success" | "danger" | "warning" | "muted";
-
 function SideChatHeader(props: {
   agentName: string;
-  status: { label: string; tone: SideChatTone; spin: boolean; Icon: LucideIcon };
+  presentation: { label: string; tone: "working" | "success" | "warning" | "muted" };
   onClose(): void;
 }): ReactElement {
-  const { Icon } = props.status;
+  const dotClass = props.presentation.tone === "warning"
+    ? "is-attention"
+    : props.presentation.tone === "muted"
+      ? "is-idle"
+      : `is-${props.presentation.tone}`;
   return (
     <header>
       <span className="side-chat-title">
         <small>Side chat</small>
         <strong>{props.agentName}</strong>
       </span>
-      <span className={`run-status-pill is-${props.status.tone}`}>
-        <Icon size={12} className={props.status.spin ? "run-status-spin" : undefined} />
-        {props.status.label}
+      <span className="side-chat-header-status">
+        <span className={`status-dot ${dotClass}`} aria-hidden="true" />
+        <span>{props.presentation.label}</span>
       </span>
       <button className="icon-button" type="button" onClick={props.onClose} aria-label="Close side chat"><X size={16} /></button>
     </header>
@@ -205,24 +207,7 @@ function useCloseOnEscape(onClose: () => void): void {
   }, [onClose]);
 }
 
-function sideChatStatus(status: AgentRunStatus): { label: string; tone: SideChatTone; spin: boolean; Icon: LucideIcon } {
-  switch (status) {
-    case "pending": return { label: "Pending", tone: "muted", spin: false, Icon: Clock3 };
-    case "starting": return { label: "Starting", tone: "working", spin: true, Icon: LoaderCircle };
-    case "running": return { label: "Responding", tone: "working", spin: true, Icon: LoaderCircle };
-    case "checking": return { label: "Checking", tone: "working", spin: true, Icon: LoaderCircle };
-    case "needs_permission": return { label: "Needs permission", tone: "warning", spin: false, Icon: ShieldAlert };
-    case "needs_input": return { label: "Needs input", tone: "warning", spin: false, Icon: MessageCircleQuestionMark };
-    case "idle": return { label: "Ready", tone: "muted", spin: false, Icon: Clock3 };
-    case "completed": return { label: "Completed", tone: "success", spin: false, Icon: CircleCheck };
-    case "failed": return { label: "Failed", tone: "danger", spin: false, Icon: TriangleAlert };
-    case "stopped": return { label: "Stopped", tone: "muted", spin: false, Icon: CircleStop };
-    case "stale": return { label: "Stale", tone: "warning", spin: false, Icon: TriangleAlert };
-    case "needs_attention": return { label: "Needs attention", tone: "warning", spin: false, Icon: ShieldAlert };
-  }
-}
-
-function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
+function renderSideTimeline(props: SideChatDrawerProps, onQuote: (text: string) => void): ReactElement[] {
   const rendered: ReactElement[] = [];
   let textBuffer = "";
   let textKey = "";
@@ -233,7 +218,14 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
     const copyText = stripContinuityCandidates(textBuffer).trim();
     if (!copyText) { textBuffer = ""; textKey = ""; return; }
     rendered.push(
-      <ThreadMessage role="assistant" key={`text-${textKey}`} copyText={copyText} model={props.run.runtimeTarget.model?.modelId ?? null}>
+      <ThreadMessage
+        role="assistant"
+        key={`text-${textKey}`}
+        copyText={copyText}
+        model={props.run.runtimeTarget.model?.modelId ?? null}
+        agent={props.agent ?? null}
+        onQuote={onQuote}
+      >
         {isAnalysisMessage(copyText) ? <AnalysisMessage text={copyText} /> : <MarkdownMessage text={copyText} />}
       </ThreadMessage>,
     );
@@ -320,7 +312,14 @@ function renderSideTimeline(props: SideChatDrawerProps): ReactElement[] {
     if (event.kind === "side-chat-summary" || event.kind === "side-review-report") {
       const summary = event.kind === "side-chat-summary" ? event.summary : event.report;
       rendered.push(
-        <ThreadMessage role="assistant" key={item.id} copyText={summary} model={props.run.runtimeTarget.model?.modelId ?? null}>
+        <ThreadMessage
+          role="assistant"
+          key={item.id}
+          copyText={summary}
+          model={props.run.runtimeTarget.model?.modelId ?? null}
+          agent={props.agent ?? null}
+          onQuote={onQuote}
+        >
           <div className="side-chat-summary">
             <small>Shared summary</small>
             <MarkdownMessage text={summary} />

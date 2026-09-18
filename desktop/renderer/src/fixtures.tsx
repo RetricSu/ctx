@@ -841,7 +841,7 @@ function SideChatSourceFixture(): ReactElement {
         </p>
       </ThreadMessage>
       <FollowupDelivered />
-      <button type="button" className="side-chat-source" title="Open the side chat with Reviewer">
+      <button type="button" className="chip is-live side-chat-source" title="Open the side chat with Reviewer">
         <MessagesSquare size={11} />
         From Reviewer
       </button>
@@ -3156,7 +3156,7 @@ const catalog: FixtureSection[] = [
         title: "Starting",
         note: "opening a new chat",
         frame: "side-chat",
-        render: () => <SideChatLaunchingDrawer agentName="Reviewer" message="长视频 process 崩了之后的行为现在到底符不符合 PRODUCT.md？" onClose={noop} />,
+        render: () => <SideChatLaunchingDrawer agentName="Reviewer" agent={reviewer} message="长视频 process 崩了之后的行为现在到底符不符合 PRODUCT.md？" onClose={noop} />,
       },
     ],
   },

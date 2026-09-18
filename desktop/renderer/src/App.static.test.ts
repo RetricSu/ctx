@@ -344,7 +344,7 @@ test("a closed live side chat can be reopened without digging through Agent cont
 });
 
 test("forwarded side chats keep a compact source chip on the main-thread message", () => {
-  assert.match(appSource, /className="side-chat-source"/);
+  assert.match(appSource, /className="chip is-live side-chat-source"/);
   assert.match(appSource, /From \{target\.agentName\}/);
   assert.match(appStyles, /\.side-chat-source \{[^}]*width: fit-content;/);
   assert.match(appStyles, /\.side-chat-source \{[^}]*justify-self: end;/);
@@ -355,11 +355,14 @@ test("side chat follow-ups appear immediately and can be queued while the Agent 
   assert.match(sideChatStateSource, /LIVE_COMPOSE_STATUSES/);
   assert.match(sideChatDrawerSource, /Queue a follow-up for/);
   assert.match(sideChatDrawerSource, /className="composer-submit"/);
-  assert.match(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-lg\);/);
+  assert.match(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-xl\);/);
+  assert.doesNotMatch(appStyles, /\.side-chat-composer \{[^}]*border-radius: var\(--radius-lg\);/);
   assert.match(sideChatDrawerSource, /Queued until this reply finishes|className="side-chat-queued"/);
   assert.match(sideChatStateSource, /status === "completed" \|\| \(canCompose && !working\)/);
   assert.match(sideChatDrawerSource, /event\.kind === "followup" && event\.status !== "cancelled"/);
   assert.doesNotMatch(sideChatDrawerSource, /event\.source !== "initial"/);
+  assert.match(sideChatDrawerSource, /className="side-chat-header-status"/);
+  assert.doesNotMatch(sideChatDrawerSource, /run-status-pill/);
 });
 
 test("side chat lets an empty message through so the Agent acts on its own context", () => {

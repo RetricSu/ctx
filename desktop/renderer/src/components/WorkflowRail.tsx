@@ -978,7 +978,7 @@ function SideChatRunList(props: {
           const openLabel = run.status === "stale" ? "View" : "Open";
           const sendToMain = props.onSendToMain;
           return (
-            <div className={`side-chat-history-row is-${presentation.tone}`} key={run.id}>
+            <div className="side-chat-history-row" key={run.id}>
               <div className="side-chat-history-copy">
                 <span className="side-chat-history-head">
                   <i style={{ background: color }} aria-hidden="true" />
@@ -987,7 +987,7 @@ function SideChatRunList(props: {
                 </span>
                 <small className="side-chat-history-snippet">{snippet || "—"}</small>
               </div>
-              <span className={`run-status-pill${presentation.tone === "muted" ? "" : ` is-${presentation.tone}`}`}>{presentation.label}</span>
+              <span className="side-chat-history-status">{presentation.label}</span>
               <span className="side-chat-history-actions">
                 <button className="button-quiet" type="button" disabled={props.busy} onClick={() => props.onOpenSideChat(run.id)}>{openLabel}</button>
                 {ui.canEnd ? (
