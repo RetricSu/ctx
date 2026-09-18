@@ -61,6 +61,7 @@ export function normalizeAppSettings(value: unknown): AppSettings {
     ? (value as Record<string, unknown>)
     : {};
   return {
+    theme: source.theme === "dark" ? source.theme : "light",
     deleteWorktreeOnAccept: source.deleteWorktreeOnAccept === true,
   };
 }

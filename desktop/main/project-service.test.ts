@@ -1642,11 +1642,11 @@ test("app settings default to retain and round-trip through the service", async 
   const repo = makeRepo();
   const service = makeService();
   const preflight = await service.selectRepository(repo);
-  assert.deepEqual(await service.getAppSettings(), { deleteWorktreeOnAccept: false });
-  const saved = await service.updateAppSettings({ deleteWorktreeOnAccept: true });
-  assert.deepEqual(saved, { deleteWorktreeOnAccept: true });
+  assert.deepEqual(await service.getAppSettings(), { theme: "light", deleteWorktreeOnAccept: false });
+  const saved = await service.updateAppSettings({ theme: "light", deleteWorktreeOnAccept: true });
+  assert.deepEqual(saved, { theme: "light", deleteWorktreeOnAccept: true });
   const fresh = new ProjectService({ stateRoot: (service as unknown as { stateRoot: string }).stateRoot });
-  assert.deepEqual(await fresh.getAppSettings(), { deleteWorktreeOnAccept: true });
+  assert.deepEqual(await fresh.getAppSettings(), { theme: "light", deleteWorktreeOnAccept: true });
   void preflight;
 });
 
