@@ -1,5 +1,33 @@
 import type { AgentRunStatus } from "../../shared/ipc.js";
 
+export type SideChatTransferPhase = "summarizing" | "sending";
+
+export interface SideChatTransfer {
+  taskId: string;
+  phase: SideChatTransferPhase;
+}
+
+/** Fixed wrapper used to forward a side chat into the main conversation. */
+export function sideChatForwardMessage(agentName: string, summary: string): string {
+  return `Side chat from ${agentName}:\n\n${summary}\n\nTreat this as advisory context and incorporate it where appropriate.`;
+}
+
+/** Best-effort attribution: does this main-thread user message match a forwarded side-chat summary? */
+export function sideChatForwardTarget(
+  text: string,
+  forwards: ReadonlyArray<{ runId: string; agentName: string; summary: string }>,
+): { runId: string; agentName: string } | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  for (const entry of forwards) {
+    if (!entry.agentName || !entry.summary.trim()) continue;
+    if (sideChatForwardMessage(entry.agentName, entry.summary).trim() === trimmed) {
+      return { runId: entry.runId, agentName: entry.agentName };
+    }
+  }
+  return null;
+}
+
 // Single source of truth for side-chat interaction state, shared by the drawer
 // footer, the reopen banner above the composer, and the Side chats history rows
 // in the Agent control panel. Keep enablement decisions here, not per surface.

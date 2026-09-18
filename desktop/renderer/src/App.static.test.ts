@@ -14,6 +14,7 @@ const composerIntentStoreSource = readFileSync(path.join(rendererRoot, "composer
 const composerAvailabilitySource = readFileSync(path.join(rendererRoot, "composer-availability.ts"), "utf8");
 const composerModeSource = readFileSync(path.join(rendererRoot, "composer-mode.ts"), "utf8");
 const projectHomeSource = readFileSync(path.join(rendererRoot, "components", "ProjectHome.tsx"), "utf8");
+const taskThreadSource = readFileSync(path.join(rendererRoot, "components", "TaskThread.tsx"), "utf8");
 const imagePreviewSource = readFileSync(path.join(rendererRoot, "components", "ImagePreview.tsx"), "utf8");
 const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "RuntimeTargetPicker.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
@@ -292,11 +293,11 @@ test("custom Agent avatars render through one shared mark with glyph fallback", 
 test("history avatars expose the model recorded on their Agent Run", () => {
   assert.match(conversationSource, /modelAttributionTitle/);
   assert.match(conversationSource, /title=\{avatarTitle\}/);
-  assert.match(appSource, /model=\{speakingModel\(props\.agentRuns, runId\)\}/);
+  assert.match(taskThreadSource, /model=\{speakingModel\(props\.agentRuns, runId\)\}/);
   assert.match(deskConversationSource, /model=\{modelForRun\(props\.runs, runId\)\}/);
   assert.match(sideChatDrawerSource, /model=\{props\.run\.runtimeTarget\.model\?\.modelId \?\? null\}/);
   assert.match(squadMemberCardSource, /title=\{memberAvatarTitle\}/);
-  assert.match(appSource, /squadAssignmentModel\(props\.assignments, props\.agents, props\.memberRuns, event\.message\)/);
+  assert.match(taskThreadSource, /squadAssignmentModel\(props\.assignments, props\.agents, props\.memberRuns, event\.message\)/);
   assert.match(fixturesSource, /hover the assistant avatar for its model/);
 });
 
@@ -333,7 +334,7 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /api\.startSideChat/);
   assert.match(appSource, /api\.finishSideChat/);
   assert.match(appSource, /api\.createHandoffTask/);
-  assert.match(appSource, /Side chat from/);
+  assert.match(sideChatStateSource, /Side chat from/);
   assert.match(appSource, /side-chat-summary/);
   assert.match(appSource, /event\.lane === "side"/);
   assert.match(appSource, /run\.lane === "side"/);
@@ -362,8 +363,8 @@ test("a closed live side chat can be reopened without digging through Agent cont
 });
 
 test("forwarded side chats keep a compact source chip on the main-thread message", () => {
-  assert.match(appSource, /className="chip is-live side-chat-source"/);
-  assert.match(appSource, /From \{target\.agentName\}/);
+  assert.match(taskThreadSource, /className="chip is-live side-chat-source"/);
+  assert.match(taskThreadSource, /From \{target\.agentName\}/);
   assert.match(appStyles, /\.side-chat-source \{[^}]*width: fit-content;/);
   assert.match(appStyles, /\.side-chat-source \{[^}]*justify-self: end;/);
 });
@@ -403,7 +404,7 @@ test("side chat launch and transfer keep the main conversation responsive", () =
   assert.match(appSource, /setSideChatByTask\(\(current\) => \(\{ \.\.\.current, \[taskId\]: null \}\)\);[\s\S]*?api\.finishSideChat/);
   assert.match(appSource, /if \(isSideEvent \|\| isMemberEvent\) startTransition\(append\)/);
   assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member"\) return/);
-  assert.match(appSource, /const TaskThread = memo\(/);
+  assert.match(taskThreadSource, /export const TaskThread = memo\(/);
   assert.match(appStyles, /\.workspace-body \{[^}]*display: flex;/);
   assert.match(appStyles, /\.side-chat-drawer \{[^}]*position: relative;[^}]*flex: 0 0 clamp\(340px, 30vw, 460px\);/);
   assert.doesNotMatch(appStyles, /\.side-chat-drawer \{[^}]*position: absolute;/);
@@ -414,8 +415,8 @@ test("side chat transfer shows progress in the main conversation instead of a to
   assert.match(appSource, /phase: "summarizing"/);
   assert.match(appSource, /phase: "sending"/);
   assert.match(appSource, /sideChatTransfer=\{sideChatTransfer\?\.taskId === selectedTask\.id \? sideChatTransfer : null\}/);
-  assert.match(appSource, /Summarizing the side chat for the main Agent…/);
-  assert.match(appSource, /Sending the side chat summary to the main Agent…/);
+  assert.match(taskThreadSource, /Summarizing the side chat for the main Agent…/);
+  assert.match(taskThreadSource, /Sending the side chat summary to the main Agent…/);
   assert.doesNotMatch(appSource, /setNotice\("Preparing the side chat summary…"\)/);
   assert.doesNotMatch(appSource, /setNotice\("Sending the side chat summary to the main Agent…"\)/);
   assert.match(conversationSource, /loading\?: boolean/);
@@ -425,8 +426,8 @@ test("side chat transfer shows progress in the main conversation instead of a to
 
 test("a handoff task shows the compact deliverables in its first message", () => {
   assert.match(appSource, /api\.getTaskHandoff\(taskId\)/);
-  assert.match(appSource, /handedOffFromTaskId/);
-  assert.match(appSource, /<HandoffSummary handoff=\{props\.handoff\} \/>/);
+  assert.match(taskThreadSource, /handedOffFromTaskId/);
+  assert.match(taskThreadSource, /<HandoffSummary handoff=\{props\.handoff\} \/>/);
   assert.match(conversationSource, /export function HandoffSummary/);
   assert.match(conversationSource, /Changed files/);
   assert.match(conversationSource, /handoff-finding-list/);
@@ -685,14 +686,14 @@ test("project kickoff is bounded, visible, adaptive, sequential, and skippable",
   assert.match(appSource, /locale: navigator\.languages\.find\(Boolean\)/);
   assert.match(appSource, /api\.answerProjectMemoryInterview\(\{/);
   assert.match(appSource, /api\.completeProjectMemoryInterview\(\{/);
-  assert.match(appSource, /Review exactly what will be sent/);
-  assert.match(appSource, /selected manifests and key entrypoints/);
-  assert.match(appSource, /Kickoff outline/);
-  assert.match(appSource, /one at a time/);
-  assert.match(appSource, /Follow-up/);
-  assert.match(appSource, /onSkipQuestion/);
-  assert.match(appSource, /onFinishInterview/);
-  assert.match(appSource, /Read questions aloud/);
+  assert.match(taskThreadSource, /Review exactly what will be sent/);
+  assert.match(taskThreadSource, /selected manifests and key entrypoints/);
+  assert.match(taskThreadSource, /Kickoff outline/);
+  assert.match(taskThreadSource, /one at a time/);
+  assert.match(taskThreadSource, /Follow-up/);
+  assert.match(taskThreadSource, /onSkipQuestion/);
+  assert.match(taskThreadSource, /onFinishInterview/);
+  assert.match(taskThreadSource, /Read questions aloud/);
   assert.match(appSource, /speakKickoffQuestion\(question\.question\)/);
   assert.match(speechPlaybackSource, /api\.synthesizeSpeech/);
   assert.match(speechPlaybackSource, /new Audio\(url\)/);
@@ -705,7 +706,7 @@ test("candidate decisions remain explicit and immutable after the task starts", 
   assert.match(conversationSource, />This task only</);
   assert.match(conversationSource, />Ignore</);
   assert.match(conversationSource, /disabled=\{props\.busy \|\| !props\.mutable\}/);
-  assert.match(appSource, /mutable=\{props\.projectKickoff \|\| props\.canStartTask\}/);
+  assert.match(taskThreadSource, /mutable=\{props\.projectKickoff \|\| props\.canStartTask\}/);
 });
 
 test("composer textarea grows with the draft instead of clipping extra lines", () => {
@@ -745,8 +746,8 @@ test("composer plus attaches files and the card accepts file drops", () => {
 });
 
 test("message and composer image thumbnails open the shared accessible preview", () => {
-  assert.match(appSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>[\s\S]{0,80}<MarkdownMessage text=\{initialMessage\} \/>/);
-  assert.match(appSource, /<MessageAttachmentList attachments=\{event\.attachments\} \/>[\s\S]{0,80}\{event\.message \? <MarkdownMessage/);
+  assert.match(taskThreadSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>[\s\S]{0,80}<MarkdownMessage text=\{initialMessage\} \/>/);
+  assert.match(taskThreadSource, /<MessageAttachmentList attachments=\{event\.attachments\} \/>[\s\S]{0,80}\{event\.message \? <MarkdownMessage/);
   assert.match(threadAttachmentsSource, /window\.ctxDesktop\.readImageAttachment/);
   assert.match(composerSource, /className="composer-attachment-preview"/);
   assert.match(imagePreviewSource, /dialogRef\.current/);
@@ -762,8 +763,8 @@ test("message and composer image thumbnails open the shared accessible preview",
 });
 
 test("agent-shared images render inline in the task thread with a caption", () => {
-  assert.match(appSource, /event\.kind === "image"/);
-  assert.match(appSource, /<AgentSharedImage attachment=\{event\.attachment\} caption=\{event\.caption\} \/>/);
+  assert.match(taskThreadSource, /event\.kind === "image"/);
+  assert.match(taskThreadSource, /<AgentSharedImage attachment=\{event\.attachment\} caption=\{event\.caption\} \/>/);
   assert.match(threadAttachmentsSource, /function AgentSharedImage/);
   assert.match(threadAttachmentsSource, /function useImageAttachmentUrl/);
   assert.match(appStyles, /\.agent-image-frame/);
@@ -771,8 +772,8 @@ test("agent-shared images render inline in the task thread with a caption", () =
 });
 
 test("agent-shared text previews render inline in the task thread with a caption", () => {
-  assert.match(appSource, /event\.kind === "text-preview"/);
-  assert.match(appSource, /<AgentSharedText name=\{event\.name\} content=\{event\.content\} caption=\{event\.caption\} truncated=\{event\.truncated\} \/>/);
+  assert.match(taskThreadSource, /event\.kind === "text-preview"/);
+  assert.match(taskThreadSource, /<AgentSharedText name=\{event\.name\} content=\{event\.content\} caption=\{event\.caption\} truncated=\{event\.truncated\} \/>/);
   assert.match(conversationSource, /export function AgentSharedText/);
   assert.match(conversationSource, /truncated/);
   assert.match(conversationSource, /function AgentSharedText[\s\S]*?copyToClipboard\(props\.content\)/);
@@ -794,8 +795,8 @@ test("task title is read-only in the titlebar and can be renamed from its Codex-
   assert.match(appSource, /<Inbox size=\{16\}/);
   assert.match(appSource, /Rename task/);
   assert.match(appSource, /api\.setTaskTitle/);
-  assert.match(appSource, /const initialMessage = props\.task\.initialMessage/);
-  assert.match(appSource, /initialEvents\[0\]\?\.message/);
+  assert.match(taskThreadSource, /const initialMessage = props\.task\.initialMessage/);
+  assert.match(taskThreadSource, /initialEvents\[0\]\?\.message/);
   assert.match(appStyles, /\.main-titlebar-title/);
   assert.match(appStyles, /\.main-titlebar-task/);
   assert.match(appStyles, /\.main-titlebar \{[^}]*border-bottom: 1px solid var\(--border-subtle\);/);
@@ -873,9 +874,9 @@ test("Todo exposes manual and one-shot scheduled start modes", () => {
 
 test("queued tasks get a human Start even without kickoff candidates", () => {
   // The never-started Start card is reserved for ready_to_run; needs_attention with history must not get it.
-  assert.match(appSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0 && !showAgentWorkingHint \?\s*\(\s*<TaskStartNotice/);
-  assert.match(appSource, /startMode=\{props\.task\.startMode\}/);
-  assert.match(appSource, /scheduledAt=\{props\.task\.scheduledAt\}/);
+  assert.match(taskThreadSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0 && !showAgentWorkingHint \?\s*\(\s*<TaskStartNotice/);
+  assert.match(taskThreadSource, /startMode=\{props\.task\.startMode\}/);
+  assert.match(taskThreadSource, /scheduledAt=\{props\.task\.scheduledAt\}/);
   assert.doesNotMatch(appSource, /\) : props\.canStartTask && props\.memoryStage/);
   assert.doesNotMatch(appSource, /No agent is running on this task yet\. Start it when you're ready\./);
   assert.match(conversationSource, /export function TaskStartNotice/);
@@ -893,7 +894,7 @@ test("queued tasks get a human Start even without kickoff candidates", () => {
   // Todo image attachments park in main so they survive a reload and reach the first Start.
   assert.match(appSource, /api\.setTaskPendingInitialAttachments/);
   assert.match(appSource, /park the images in main so they survive a reload/);
-  assert.match(appSource, /task\.pendingInitialAttachments \?\? props\.optimisticInitialAttachments/);
+  assert.match(taskThreadSource, /task\.pendingInitialAttachments \?\? props\.optimisticInitialAttachments/);
   assert.doesNotMatch(appSource, /todoInitials/);
 });
 
@@ -1020,7 +1021,7 @@ test("permission, stop, and follow-up remain part of the conversation loop", () 
   assert.match(appSource, /api\.respondTaskPermission/);
   assert.match(appSource, /api\.stopTask/);
   assert.match(appSource, /api\.sendTaskFollowup/);
-  assert.match(appSource, /<PermissionPrompt/);
+  assert.match(taskThreadSource, /<PermissionPrompt/);
   assert.match(composerSource, /showStop \? props\.onStop : props\.onSubmit/);
 });
 
@@ -1049,9 +1050,9 @@ test("stop buttons follow live sessions instead of persisted idle or checking st
 
 test("question cards, queued follow-up strip, and first-message attachments are part of the conversation", () => {
   assert.match(appSource, /api\.respondTaskQuestion/);
-  assert.match(appSource, /<QuestionPrompt/);
-  assert.match(appSource, /source === "initial"/);
-  assert.match(appSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>/);
+  assert.match(taskThreadSource, /<QuestionPrompt/);
+  assert.match(taskThreadSource, /source === "initial"/);
+  assert.match(taskThreadSource, /<MessageAttachmentList attachments=\{initialAttachments\} \/>/);
   assert.match(conversationSource, /Agent has a question/);
 });
 
@@ -1094,13 +1095,13 @@ test("restart composer placeholder reflects whether the conversation can resume"
 test("switching runtime in an existing task chat shows a quiet pending hint and a brief viewer after send", () => {
   assert.match(appSource, /\$\{runtimeDisplayName\(conversationRuntimeId\)\} → \$\{runtimeDisplayName\(effectiveRuntimeTarget\.runtimeId\)\} on next send/);
   assert.match(appSource, /runtimeHandoffNotice=\{runtimeHandoffNotice\}/);
-  assert.match(appSource, /isVisibleRuntimeSwitchStatus/);
-  assert.match(appSource, /isCompletedRuntimeSwitchStatus/);
+  assert.match(taskThreadSource, /isVisibleRuntimeSwitchStatus/);
+  assert.match(taskThreadSource, /isCompletedRuntimeSwitchStatus/);
   assert.match(composerModeSource, /Send to continue on \$\{runtimeDisplayName\(taskRuntimeTarget\(task\)\?\.runtimeId\)\}/);
-  assert.match(appSource, /<RuntimeSwitchNotice/);
-  assert.match(appSource, /lastSwitchNoticeId/);
-  assert.match(appSource, /runtimeSwitchBrief/);
-  assert.match(appSource, /Continue this task after switching Agent runtimes/);
+  assert.match(taskThreadSource, /<RuntimeSwitchNotice/);
+  assert.match(taskThreadSource, /lastSwitchNoticeId/);
+  assert.match(taskThreadSource, /runtimeSwitchBrief/);
+  assert.match(taskThreadSource, /Continue this task after switching Agent runtimes/);
   assert.match(conversationSource, /View brief/);
   assert.match(composerSource, /runtimeHandoffNotice/);
   assert.match(composerSource, /composer-handoff-notice/);
@@ -1111,15 +1112,15 @@ test("switching runtime in an existing task chat shows a quiet pending hint and 
 });
 
 test("provider reconnects surface a visible countdown notice instead of silent stops", () => {
-  assert.match(appSource, /isReconnectStatus/);
-  assert.match(appSource, /<ReconnectNotice/);
+  assert.match(taskThreadSource, /isReconnectStatus/);
+  assert.match(taskThreadSource, /<ReconnectNotice/);
   assert.match(conversationSource, /const reconnecting = target \? `Reconnecting to \$\{target\}` : "Reconnecting";/);
   assert.match(conversationSource, /Provider connection lost/);
   assert.match(conversationSource, /Provider connection restored/);
   assert.match(conversationSource, /parseReconnectStatus/);
   assert.match(conversationSource, /reconnectTargetLabel/);
   assert.match(conversationSource, /reconnect-notice-label/);
-  assert.match(appSource, /runtimeTarget=\{reconnectRun\?\.runtimeTarget \?\? null\}/);
+  assert.match(taskThreadSource, /runtimeTarget=\{reconnectRun\?\.runtimeTarget \?\? null\}/);
   assert.match(appStyles, /\.reconnect-notice-attempt/);
   assert.doesNotMatch(appSource, /<ThreadMessage role="system"[^>]*>\s*<ReconnectNotice/);
 });
@@ -1132,9 +1133,9 @@ test("a restored provider connection drops the notice instead of lingering", () 
 });
 
 test("provider reconnect notices render only the latest reconnect state", () => {
-  assert.match(appSource, /lastReconnectNoticeId/);
-  assert.match(appSource, /item\.id !== lastReconnectNoticeId/);
-  assert.match(appSource, /shouldShowReconnectNotice/);
+  assert.match(taskThreadSource, /lastReconnectNoticeId/);
+  assert.match(taskThreadSource, /item\.id !== lastReconnectNoticeId/);
+  assert.match(taskThreadSource, /shouldShowReconnectNotice/);
   assert.match(conversationSource, /export function shouldShowReconnectNotice/);
   assert.match(conversationSource, /isAgentRunInProgress/);
 });
@@ -1147,8 +1148,8 @@ test("in-progress messages animate the text without a separate dot indicator", (
 });
 
 test("a new task keeps a stable working hint until the agent produces visible work", () => {
-  assert.match(appSource, /shouldShowAgentWorkingHint/);
-  assert.match(appSource, /\{props\.agentName\} is working/);
+  assert.match(taskThreadSource, /shouldShowAgentWorkingHint/);
+  assert.match(taskThreadSource, /\{props\.agentName\} is working/);
   assert.doesNotMatch(appSource, /Starting \{runtimeName\} and connecting this task/);
 });
 
@@ -1199,9 +1200,9 @@ test("completed assistant messages expose copy, quote, and run duration controls
   assert.match(conversationSource, /Worked for/);
   assert.match(conversationSource, /navigator\.clipboard\?\.writeText/);
   assert.match(conversationSource, /document\.execCommand\("copy"\)/);
-  assert.match(appSource, /buildMessageTimings/);
-  assert.match(appSource, /copyText=\{copyText\}/);
-  assert.match(appSource, /splitsAssistantText/);
+  assert.match(taskThreadSource, /buildMessageTimings/);
+  assert.match(taskThreadSource, /copyText=\{copyText\}/);
+  assert.match(taskThreadSource, /splitsAssistantText/);
 });
 
 test("tool events parse known payloads and keep raw data secondary", () => {
@@ -1237,8 +1238,8 @@ test("squad assignment results render markdown deliveries and the leader bot tak
   assert.match(workflowRailSource, /lane === "member" \? "Returned to leader" : "Completed"/);
   assert.match(workflowRailSource, /props\.canAcceptDelivery && selectedRun\?\.lane !== "member"/);
   assert.match(workflowRailSource, /failedRunGuidance\(selectedRun\.issue, selectedRunCanAcceptDelivery\)/);
-  assert.match(appSource, /<SquadAssignmentResult/);
-  assert.match(appSource, /has-leader-accent/);
+  assert.match(taskThreadSource, /<SquadAssignmentResult/);
+  assert.match(taskThreadSource, /has-leader-accent/);
   assert.match(appSource, /selectedTask\.squadSnapshot && currentAgent\?\.color/);
   assert.match(appStyles, /\.squad-member-card/);
   assert.match(appStyles, /\.thread\.has-leader-accent \.thread-message\.role-assistant \.message-avatar\.avatar-ctx/);
@@ -1247,8 +1248,8 @@ test("squad assignment results render markdown deliveries and the leader bot tak
   // A known member Agent renders its own mark instead of the generic bot; fixtures carry a previewUrl.
   assert.match(conversationSource, /member\?: AgentMarkSource \| null/);
   assert.match(conversationSource, /props\.member \? <AgentAvatarMark agent=\{props\.member\}/);
-  assert.match(appSource, /squadAssignmentMember\(props\.assignments, props\.agents, event\.message\)/);
-  assert.match(appSource, /run\.agent\.agentId/);
+  assert.match(taskThreadSource, /squadAssignmentMember\(props\.assignments, props\.agents, event\.message\)/);
+  assert.match(taskThreadSource, /run\.agent\.agentId/);
   assert.match(fixturesSource, /<SquadAssignmentResult message=\{squadAssignmentResultMessage\} member=\{forge\}/);
   assert.match(fixturesSource, /memberMark=\{forge\}/);
   assert.match(appStyles, /\.squad-member-card-mark img\.agent-avatar-img/);
@@ -1344,9 +1345,9 @@ test("assistant copy renders markdown, runtime errors are parsed, and tool chain
   assert.match(conversationSource, /export function MarkdownMessage/);
   assert.match(conversationSource, /copyToClipboard\(props\.value\)/);
   assert.match(conversationSource, /export function friendlyErrorMessage/);
-  assert.match(appSource, /<MarkdownMessage text=\{copyText\}/);
-  assert.match(appSource, /friendlyErrorMessage\(event\.message\)/);
-  assert.match(appSource, /className="tool-event-stack"/);
+  assert.match(taskThreadSource, /<MarkdownMessage text=\{copyText\}/);
+  assert.match(taskThreadSource, /friendlyErrorMessage\(event\.message\)/);
+  assert.match(taskThreadSource, /className="tool-event-stack"/);
   assert.match(conversationMarkdownSource, /type: "table"/);
   assert.match(appStyles, /\.tool-event-stack \{[^}]*gap: 2px;/);
   assert.match(appStyles, /\.markdown-body/);
@@ -2129,7 +2130,7 @@ test("running tool cards explain whether cancellation stops a tool or interrupts
   assert.match(deskConversationSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
   assert.match(sideChatDrawerSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
   assert.match(squadMemberCardSource, /onAbortToolCall[\s\S]*?AbortToolCallInput/);
-  assert.match(appSource, /abortScope=\{event\.abortScope\}/);
+  assert.match(taskThreadSource, /abortScope=\{event\.abortScope\}/);
   assert.match(deskConversationSource, /abortScope=\{event\.abortScope\}/);
   assert.match(sideChatDrawerSource, /abortScope=\{event\.abortScope\}/);
   assert.match(squadMemberCardSource, /abortScope=\{event\.abortScope\}/);
