@@ -1093,6 +1093,9 @@ export class TaskRunService {
 
   async retryAgentRun(runId: string): Promise<AgentRun> {
     const previous = await this.workflowService.getAgentRun(runId);
+    if (previous.lane === "direct") {
+      throw new Error("Continue a direct conversation with @ or the card follow-up, not Retry run.");
+    }
     if (this.live(previous.taskId, previous.lane) || this.livesForTask(previous.taskId).length > 0) {
       throw new Error("Stop or finish the active Agent Run before retrying.");
     }
@@ -1322,6 +1325,7 @@ export class TaskRunService {
     // mentioned Agent directly. The owner is never queued or woken for these.
     const mentions = input.mentions ?? [];
     if (mentions.length > 0) {
+      if (attachments.length > 0) throw new Error("Direct @ messages cannot include image attachments.");
       await this.sendMentionFollowup(input.taskId, message, mentions);
       return;
     }

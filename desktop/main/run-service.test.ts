@@ -5544,6 +5544,16 @@ test("mention input rejects the owner, unknown agents, and a task that never sta
     () => runService.sendFollowup({ taskId: task.id, message: "hi", runId: mainRun.id }),
     /direct @ conversation run/,
   );
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "ask builder",
+    mentions: [{ agentId: "agent_builder", name: "Builder" }],
+  });
+  const directRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct")!;
+  await assert.rejects(
+    () => runService.retryAgentRun(directRun.id),
+    /card follow-up/,
+  );
   await runService.shutdown();
 });
 

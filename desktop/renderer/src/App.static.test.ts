@@ -509,6 +509,8 @@ test("run history keeps run selection compact and shows occupancy, model, and du
 
 test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(workflowRailSource, /Retry run/);
+  assert.match(workflowRailSource, /selectedRun\.lane !== "direct"/);
+
   assert.match(workflowRailSource, /Abandon task/);
   assert.match(workflowRailSource, /Confirm abandon/);
   assert.match(workflowRailSource, /Keep task/);
