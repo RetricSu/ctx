@@ -3,6 +3,7 @@ import type { ReactElement, ReactNode } from "react";
 import { diffWords, structuredPatch } from "diff";
 import { File, Image, LoaderCircle, X } from "lucide-react";
 import type { FileTreeStatus, ProjectFilePreview } from "../../../shared/ipc.js";
+import { highlightFile } from "../syntax-highlighting.js";
 
 export interface FileDiffLine {
   type: "context" | "add" | "del" | "note";
@@ -196,14 +197,21 @@ function FilePane(props: { preview: ProjectFilePreview }): ReactElement {
     return <p className="file-preview-empty">{preview.status === "deleted" ? "Deleted from the worktree." : "This file is empty."}</p>;
   }
   const lines = splitFileLines(text);
+  const displayText = lines.join("\n");
+  const highlighted = highlightFile(preview.path, displayText);
   return (
     <pre className="file-preview-code" aria-label={`${preview.name} contents`}>
-      {lines.map((line, index) => (
-        <div className="file-preview-line" key={`file-${index}`}>
-          <span className="file-preview-gutter">{index + 1}</span>
-          <span className="file-preview-text">{line || " "}</span>
-        </div>
-      ))}
+      <span className="file-preview-line-numbers" aria-hidden="true">
+        {lines.map((_, index) => <span key={`line-${index}`}>{index + 1}</span>)}
+      </span>
+      {highlighted === null ? (
+        <code className="file-preview-source">{displayText}</code>
+      ) : (
+        <code
+          className="file-preview-source hljs"
+          dangerouslySetInnerHTML={{ __html: highlighted }}
+        />
+      )}
     </pre>
   );
 }
