@@ -59,7 +59,7 @@ function boardDotTone(tone: FloorBrickTone, live: boolean): string {
     case "warning":
       return "attention";
     case "todo":
-      return "ready";
+      return "todo";
     case "muted":
       return "idle";
     case "danger":
@@ -135,12 +135,14 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
         <div className="floor-board" role="region" aria-label="Task board">
           {sections.map((section) => (
             <div key={section.id} className={`floor-board-column is-${section.id}`}>
-              <header className="floor-board-column-header">
+              <header className="floor-board-column-header" title={section.hint}>
                 <div className="floor-board-column-title-group">
-                  <span className="floor-board-column-title">{section.title}</span>
+                  <span className="floor-board-column-title">
+                    <span className={`status-dot is-${section.id === "todo" ? "todo" : section.id === "running" ? "live" : section.id === "delivery" ? "attention" : "idle"}`} aria-hidden="true" />
+                    {section.title}
+                  </span>
                   <span className="floor-board-column-count">{section.bricks.length}</span>
                 </div>
-                <span className="floor-board-column-hint">{section.hint}</span>
               </header>
               <div className="floor-board-cards">
                 {section.bricks.map((brick) => {
@@ -148,13 +150,15 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
                   const ownerColor = brickOwnerColor(brick.task, props.agents, squads);
                   const status = floorStatusLabel(brick.task.status);
                   const duration = formatFloorDuration(brick.durationMs);
+                  const compactDuration = duration.replace(/seconds?/, "s").replace(/minutes?/, "min").replace(/hours?/, "h");
                   const isSelected = props.selectedTaskId === brick.task.id;
                   const label = `${brick.task.title}, ${owner}, ${status}, ${duration}${brick.live ? ", live" : ""}`;
                   return (
                     <button
                       key={brick.task.id}
                       type="button"
-                      className={`floor-board-card${brick.live ? " is-live" : ""}${isSelected ? " is-selected is-current" : ""}`}
+                      className={`floor-board-card${isSelected ? " is-selected" : ""}`}
+                      aria-current={isSelected ? "true" : undefined}
                       title={label}
                       aria-label={label}
                       onClick={() => props.onSelectTask(brick.task)}
@@ -163,18 +167,20 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
                       <div className="floor-board-card-meta">
                         <span className="floor-board-card-owner">
                           <span
-                            className="floor-board-card-owner-dot"
+                            className="status-dot"
                             style={{ backgroundColor: ownerColor }}
                             aria-hidden="true"
                           />
                           <span>{owner}</span>
                         </span>
+                        {brick.durationMs > 0 ? <span className="floor-board-card-duration">{compactDuration}</span> : null}
+                      </div>
+                      {section.id === "running" ? (
                         <span className="floor-board-card-status">
                           <span className={`status-dot is-${boardDotTone(brick.tone, brick.live)}`} aria-hidden="true" />
                           <span>{status}</span>
                         </span>
-                        <span className="floor-board-card-duration">{duration}</span>
-                      </div>
+                      ) : null}
                     </button>
                   );
                 })}

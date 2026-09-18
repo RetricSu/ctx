@@ -1,6 +1,6 @@
 import { pageTrayMessages } from "../../shared/tray-history.js";
 import type { TrayHistoryWindow } from "../../shared/ipc.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { MessagesSquare } from "lucide-react";
@@ -280,6 +280,41 @@ function FloorPanel(props: {
       onFloorClick={props.onFloorClick}
     />
   );
+}
+
+function BoardReviewFixture({ dark = false }: { dark?: boolean }): ReactElement {
+  useLayoutEffect(() => {
+    if (!dark) return;
+    const previous = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = "dark";
+    return () => {
+      if (previous) document.documentElement.dataset.theme = previous;
+      else delete document.documentElement.dataset.theme;
+    };
+  }, [dark]);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>("board-live");
+  const tasks = [
+    makeFloorTask("board-todo", "ready_to_run", "允许用户和 Agent 在消息中 @ 某个协作成员"),
+    makeFloorTask("board-long", "ready_to_run", "Review_the_very_long_unbroken_task_title_and_preserve_readability"),
+    makeFloorTask("board-live", "running", "完善暗色主题并细化可扩展设计 tokens"),
+    makeFloorTask("board-input", "needs_input", "确认任务接受后的只读会话行为"),
+    makeFloorTask("board-permission", "needs_permission", "Git write in worktree"),
+    makeFloorTask("board-error", "needs_attention", "Recover the interrupted session"),
+    makeFloorTask("board-check", "checking", "Validate delivery snapshot"),
+    makeFloorTask("board-delivery", "delivery_review", "评估基于用量动态切换 Runtime 模型的实现"),
+    ...Array.from({ length: 12 }, (_, index) => makeFloorTask(`board-done-${index}`, "accepted", index % 2 ? "Settings 持久化主题切换" : "深色主题设置入口与 Agent dock")),
+    makeFloorTask("board-abandoned", "abandoned", "Investigate dim agent integration feasibility"),
+  ];
+  return <TaskFloor
+    tasks={tasks}
+    runs={tasks.filter((task) => task.status !== "ready_to_run").map((task, index) => makeFloorRun(task.id, (index + 1) * 7 * 60_000))}
+    agents={[{ ...generalist, name: "UI 磨光师与协作体验设计小队" }]}
+    liveSessions={[{ taskId: "board-live", runId: "board-run", lane: "main" }]}
+    selectedTaskId={selectedTaskId}
+    nowMs={Date.parse(now)}
+    initialView="board"
+    onSelectTask={(task) => setSelectedTaskId(task.id)}
+  />;
 }
 
 function FloorDeskPanel(props: {
@@ -2559,6 +2594,27 @@ const catalog: FixtureSection[] = [
             selectedTaskId="d2"
           />
         ),
+      },
+      {
+        id: "board-review",
+        title: "Board · Mixed states",
+        note: "long titles and owners, selection, waiting, checking and task history",
+        width: 1080,
+        render: () => <BoardReviewFixture />,
+      },
+      {
+        id: "board-narrow",
+        title: "Board · Narrow",
+        note: "readable columns scroll horizontally; Tab reaches offscreen tasks",
+        width: 560,
+        render: () => <BoardReviewFixture />,
+      },
+      {
+        id: "board-dark",
+        title: "Board · Dark",
+        note: "existing theme tokens, mixed states and selected card",
+        width: 1080,
+        render: () => <BoardReviewFixture dark />,
       },
       {
         id: "board-empty",
