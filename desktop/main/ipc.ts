@@ -944,11 +944,17 @@ function assertAppSettingsInput(value: unknown): AppSettings {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error("App settings must be an object.");
   }
-  const settings = value as { deleteWorktreeOnAccept?: unknown };
+  const settings = value as { deleteWorktreeOnAccept?: unknown; theme?: unknown };
   if (settings.deleteWorktreeOnAccept !== undefined && typeof settings.deleteWorktreeOnAccept !== "boolean") {
     throw new Error("deleteWorktreeOnAccept must be a boolean.");
   }
-  return { deleteWorktreeOnAccept: settings.deleteWorktreeOnAccept === true };
+  if (settings.theme !== undefined && settings.theme !== "light" && settings.theme !== "dark") {
+    throw new Error("theme must be light or dark.");
+  }
+  return {
+    theme: settings.theme === "dark" ? settings.theme : "light",
+    deleteWorktreeOnAccept: settings.deleteWorktreeOnAccept === true,
+  };
 }
 
 function assertPossiblyEmptyString(value: unknown, name: string): asserts value is string {

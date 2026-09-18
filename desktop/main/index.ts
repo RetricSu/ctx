@@ -43,6 +43,7 @@ let usageService: UsageService | null = null;
 
 async function createWindow(): Promise<void> {
   const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png");
+  const theme = projectService ? (await projectService.getAppSettings()).theme : "light";
   mainWindow = new BrowserWindow({
     width: 1138,
     height: 637,
@@ -50,7 +51,9 @@ async function createWindow(): Promise<void> {
     minHeight: 560,
     show: false,
     icon: appIconPath,
-    backgroundColor: "#ffffff",
+    // Match the persisted theme before the renderer loads, avoiding a flash
+    // while preserving the light default for first launch.
+    backgroundColor: theme === "dark" ? "#1c1d1f" : "#ffffff",
     titleBarStyle: "hiddenInset",
     webPreferences: rendererPreferences(),
   });

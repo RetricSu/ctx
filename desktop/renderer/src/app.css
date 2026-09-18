@@ -1574,7 +1574,7 @@ button.project-row {
 
 .task-title-menu-panel label input:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 2px rgba(111, 115, 120, 0.12);
+  box-shadow: var(--focus-ring);
 }
 
 .task-title-menu-panel > form > small {
@@ -1626,7 +1626,7 @@ button.project-row {
   border: 0;
   border-radius: 10px;
   background: transparent;
-  color: #616367;
+  color: var(--text-icon);
   cursor: pointer;
 }
 
@@ -1661,7 +1661,7 @@ button.project-row {
   height: 34px;
   place-items: center;
   border-radius: 10px;
-  color: #616367;
+  color: var(--text-icon);
   cursor: pointer;
   list-style: none;
 }
@@ -1700,7 +1700,7 @@ button.project-row {
   overscroll-behavior: contain;
   border: 1px solid var(--border-strong);
   border-radius: 16px;
-  background: rgba(252, 252, 252, 0.99);
+  background: var(--surface-popover);
   box-shadow: var(--shadow-popover);
 }
 
@@ -1744,8 +1744,8 @@ button.project-row {
   height: 36px;
   place-items: center;
   border-radius: 11px;
-  background: #eef0f3;
-  color: #4d5460;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
 }
 
 .context-control-status {
@@ -3128,8 +3128,8 @@ button.project-row {
   overflow: auto;
   border-radius: 8px;
   padding: 8px;
-  background: #17191d;
-  color: #d6dae2;
+  background: var(--surface-inverse);
+  color: var(--text-inverse);
   font-size: 10px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -3170,7 +3170,7 @@ button.project-row {
 .project-home h1 {
   max-width: 760px;
   margin: 25px 0 0;
-  color: #17181a;
+  color: var(--text-primary);
   font-size: 28px;
   font-weight: 440;
   letter-spacing: -0.035em;
@@ -3190,7 +3190,7 @@ button.project-row {
 }
 
 .home-heading h1 span {
-  text-decoration: underline dotted #a9aaac 1px;
+  text-decoration: underline dotted var(--text-faint) 1px;
   text-underline-offset: 4px;
 }
 
@@ -3212,7 +3212,7 @@ button.project-row {
   border-radius: 9px;
   padding: 7px 10px;
   background: transparent;
-  color: #a0a1a3;
+  color: var(--text-muted);
   cursor: pointer;
   text-align: left;
 }
@@ -3220,11 +3220,11 @@ button.project-row {
 .home-suggestions button:hover,
 .home-suggestions button.is-selected {
   background: var(--surface-subtle);
-  color: #606164;
+  color: var(--text-secondary);
 }
 
 .home-suggestions button > svg:first-child {
-  color: #1d1f21;
+  color: var(--text-primary);
 }
 
 .home-suggestions button > span {

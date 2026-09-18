@@ -276,6 +276,11 @@ export function App(): ReactElement {
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [appCommit, setAppCommit] = useState<string | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = appSettings.theme;
+    root.style.colorScheme = appSettings.theme ?? "light";
+  }, [appSettings.theme]);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [projects, setProjects] = useState<SavedProject[]>([]);

@@ -388,6 +388,8 @@ export interface SpeechSynthesis {
 
 /** Global app-level preferences that apply to every project. */
 export interface AppSettings {
+  /** Application chrome theme. The persisted choice is applied to every renderer window. */
+  theme?: "light" | "dark";
   /**
    * When true, accepting a delivery removes the task's isolated worktree right
    * after the run is released. Default false (the worktree is retained and stays
@@ -397,6 +399,7 @@ export interface AppSettings {
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
+  theme: "light",
   deleteWorktreeOnAccept: false,
 };
 
