@@ -52,6 +52,8 @@ interface RuntimeTargetPickerProps {
   /** Model catalog readiness. Only the Model <select> is gated on this; Runtime/Profile stay usable. */
   modelState?: ComposerModelState;
   summaryLabel?: string;
+  /** Composer-only visual mode marker; the full mode remains available in the summary title. */
+  summaryMode?: "default" | "custom";
   menuHeader?: ReactNode;
   switchHint?: string | null;
   onChange(target: RuntimeTarget): void;
@@ -63,15 +65,20 @@ export function RuntimeTargetPicker(props: RuntimeTargetPickerProps): ReactEleme
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;
   const label = props.summaryLabel ?? targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
+  const summaryTitle = props.summaryMode ? `${props.summaryMode === "default" ? "Default" : "Custom"} · ${label}` : label;
+  const runtimeOnlyLabel = selectedRuntime?.label ?? props.runtimeTarget.runtimeId;
   const modelState = props.modelState ?? "ready";
   return (
     <details className={`runtime-picker${props.disabled ? " is-disabled" : ""}`} ref={menuRef}>
       <summary
         aria-label="Runtime, profile, and model"
-        title={label}
+        title={summaryTitle}
         onClick={(event) => { if (props.disabled) event.preventDefault(); }}
       >
-        <span>{label}</span><ChevronDown size={15} />
+        {props.summaryMode ? <span className={`runtime-picker-mode-dot is-${props.summaryMode}`} aria-hidden="true" /> : null}
+        <span className="runtime-picker-label">{label}</span>
+        {props.summaryMode ? <span className="runtime-picker-compact-label">{runtimeOnlyLabel}</span> : null}
+        <ChevronDown size={15} />
       </summary>
       <div className="runtime-menu">
         {props.menuHeader}

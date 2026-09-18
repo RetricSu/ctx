@@ -3789,7 +3789,7 @@ const catalog: FixtureSection[] = [
       {
         id: "runtime-inherited",
         title: "Default runtime",
-        note: "label shows inherited default prefix",
+        note: "blue dot marks inherited default mode",
         width: 520,
         frame: "composer",
         render: () => <ComposerPanel runtimeInherited />,
