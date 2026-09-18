@@ -34,6 +34,7 @@ const contextSource = readFileSync(path.join(rendererRoot, "components", "Contex
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const conversationMarkdownSource = readFileSync(path.join(rendererRoot, "components", "conversation-markdown.ts"), "utf8");
 const conversationReconnectSource = readFileSync(path.join(rendererRoot, "components", "conversation-reconnect.ts"), "utf8");
+const conversationHandoffSource = readFileSync(path.join(rendererRoot, "components", "conversation-handoff.tsx"), "utf8");
 const traySource = readFileSync(path.join(rendererRoot, "tray.tsx"), "utf8");
 const trayCardSource = readFileSync(path.join(rendererRoot, "components", "TrayPreviewCard.tsx"), "utf8");
 const ipcSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "ipc.ts"), "utf8");
@@ -430,10 +431,10 @@ test("a handoff task shows the compact deliverables in its first message", () =>
   assert.match(appSource, /api\.getTaskHandoff\(taskId\)/);
   assert.match(taskThreadSource, /handedOffFromTaskId/);
   assert.match(taskThreadSource, /<HandoffSummary handoff=\{props\.handoff\} \/>/);
-  assert.match(conversationSource, /export function HandoffSummary/);
+  assert.match(conversationHandoffSource, /export function HandoffSummary/);
   assert.match(conversationSource, /Changed files/);
-  assert.match(conversationSource, /handoff-finding-list/);
-  assert.match(conversationSource, /Discussion brief from the previous Agent/);
+  assert.match(conversationHandoffSource, /handoff-finding-list/);
+  assert.match(conversationHandoffSource, /Discussion brief from the previous Agent/);
   assert.doesNotMatch(conversationSource, /Response transcript|pasted.*conversation/i);
 });
 
@@ -442,10 +443,10 @@ test("handoff shows durable progress, timeout fallback, and a safe failure path"
   assert.match(appSource, /phase: "preparing"/);
   assert.match(appSource, /setHandoffTransfer/);
   assert.match(appSource, /task list could not refresh/);
-  assert.match(conversationSource, /export interface HandoffProgressState/);
-  assert.match(conversationSource, /Handoff stopped/);
-  assert.match(conversationSource, /Open Agent controls/);
-  assert.match(conversationSource, /Handoff progress/);
+  assert.match(conversationHandoffSource, /export interface HandoffProgressState/);
+  assert.match(conversationHandoffSource, /Handoff stopped/);
+  assert.match(conversationHandoffSource, /Open Agent controls/);
+  assert.match(conversationHandoffSource, /Handoff progress/);
   assert.match(workflowRailSource, /agent-handoff-status/);
   assert.match(workflowRailSource, /handoffProgress/);
   assert.match(appStyles, /\.handoff-progress \{/);
