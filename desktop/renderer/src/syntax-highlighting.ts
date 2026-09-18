@@ -100,5 +100,9 @@ export function languageForFile(path: string): keyof typeof languages | null {
 export function highlightFile(path: string, source: string): string | null {
   const language = languageForFile(path);
   if (!language) return null;
-  return hljs.highlight(source, { language, ignoreIllegals: true }).value;
+  try {
+    return hljs.highlight(source, { language, ignoreIllegals: true }).value;
+  } catch {
+    return null;
+  }
 }

@@ -196,13 +196,21 @@ function FilePane(props: { preview: ProjectFilePreview }): ReactElement {
   if (text === "") {
     return <p className="file-preview-empty">{preview.status === "deleted" ? "Deleted from the worktree." : "This file is empty."}</p>;
   }
+  return <TextFilePane preview={preview} text={text} />;
+}
+
+function TextFilePane(props: { preview: ProjectFilePreview; text: string }): ReactElement {
+  const { preview, text } = props;
   const lines = splitFileLines(text);
   const displayText = lines.join("\n");
-  const highlighted = highlightFile(preview.path, displayText);
+  const highlighted = useMemo(
+    () => highlightFile(preview.path, displayText),
+    [preview.path, displayText],
+  );
   return (
     <pre className="file-preview-code" aria-label={`${preview.name} contents`}>
       <span className="file-preview-line-numbers" aria-hidden="true">
-        {lines.map((_, index) => <span key={`line-${index}`}>{index + 1}</span>)}
+        {lines.map((_, index) => index + 1).join("\n")}
       </span>
       {highlighted === null ? (
         <code className="file-preview-source">{displayText}</code>

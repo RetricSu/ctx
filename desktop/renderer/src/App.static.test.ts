@@ -1416,6 +1416,11 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(filePreviewSource, /role="dialog"/);
   assert.match(filePreviewSource, /event\.key === "Escape"/);
   assert.match(filePreviewSource, /Changes/);
+  assert.match(filePreviewSource, /const highlighted = useMemo/);
+  assert.match(
+    appStyles,
+    /\.file-preview-code\s*\{[^}]*width:\s*100%;[^}]*min-width:\s*0;[^}]*grid-template-columns:\s*52px max-content;/,
+  );
   assert.match(terminalSource, /api\.startProjectTerminal/);
   assert.match(terminalSource, /api\.writeProjectTerminal/);
   assert.match(terminalSource, /api\.pasteProjectTerminal/);

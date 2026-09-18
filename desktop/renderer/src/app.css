@@ -7875,23 +7875,19 @@ button.composer-diff {
 
 .file-preview-code {
   display: grid;
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
+  min-width: 0;
   grid-template-columns: 52px max-content;
   align-content: start;
 }
 
 .file-preview-line-numbers {
-  display: flex;
-  flex-direction: column;
+  padding: 0 8px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
   text-align: right;
   user-select: none;
-}
-
-.file-preview-line-numbers > span {
-  padding: 0 8px;
+  white-space: pre;
 }
 
 .file-preview-source {
