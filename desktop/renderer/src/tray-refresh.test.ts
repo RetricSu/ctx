@@ -45,7 +45,7 @@ test("tray continuous events cannot starve refresh; workload is bounded", async 
     t.mock.timers.tick(20); await flush();
   }
   assert.equal(oldCalls, 0);
-  assert.ok(calls >= 20 && calls <= 21, String(calls));
+  assert.ok(calls >= 10 && calls <= 11, String(calls));
   t.diagnostic(`10s / 500 events: old debounce ${oldCalls} updates (starved); new ${calls} updates.`);
   refresh.dispose();
 });

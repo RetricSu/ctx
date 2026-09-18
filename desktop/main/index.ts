@@ -28,6 +28,7 @@ let quittingAfterCleanup = false;
 let tray: Tray | null = null;
 let trayWindow: BrowserWindow | null = null;
 let pendingTrayTaskId: string | null = null;
+let trayHideTimer: ReturnType<typeof setTimeout> | null = null;
 const trayBadgeTracker = new TrayBadgeTracker();
 let trayHeight = DEFAULT_TRAY_HEIGHT;
 let trayNormalImage: Electron.NativeImage | null = null;
@@ -114,7 +115,14 @@ async function loadRenderer(
   );
 }
 
+function cancelTrayHide(): void {
+  if (!trayHideTimer) return;
+  clearTimeout(trayHideTimer);
+  trayHideTimer = null;
+}
+
 function hideTrayPreview(): void {
+  cancelTrayHide();
   if (trayWindow && !trayWindow.isDestroyed()) trayWindow.hide();
 }
 
@@ -188,6 +196,12 @@ async function createTrayWindow(): Promise<BrowserWindow> {
   });
   lockRenderer(window);
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  // Clicking another window or the desktop pulls focus; fold the panel back up
+  // after a short grace period so transient focus shifts do not flicker it.
+  window.on("blur", () => {
+    cancelTrayHide();
+    trayHideTimer = setTimeout(() => hideTrayPreview(), 150);
+  });
   window.on("close", (event) => {
     if (quitting) return;
     event.preventDefault();
@@ -216,6 +230,7 @@ async function updateTrayBadge(): Promise<void> {
 }
 
 async function showTrayPreview(): Promise<void> {
+  cancelTrayHide();
   if (!trayWindow || trayWindow.isDestroyed()) {
     trayWindow = await createTrayWindow();
   }
@@ -231,6 +246,7 @@ async function showTrayPreview(): Promise<void> {
 }
 
 function toggleTrayPreview(): void {
+  cancelTrayHide();
   if (trayWindow && !trayWindow.isDestroyed() && trayWindow.isVisible()) {
     hideTrayPreview();
     return;

@@ -3,7 +3,7 @@ import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { Bell, ChevronLeft, ExternalLink, Folder } from "lucide-react";
 import { SEEN_REMINDERS_KEY } from "../../../shared/reminders.js";
 import { MIN_TRAY_HEIGHT, TRAY_HEIGHT_KEY } from "../../../shared/tray-geometry.js";
-import type { TaskStatus, TrayNotification, TrayPreview, TrayPreviewMessage, TrayPreviewAgent } from "../../../shared/ipc.js";
+import type { TrayNotification, TrayPreview, TrayPreviewMessage, TrayPreviewAgent } from "../../../shared/ipc.js";
 import { MarkdownMessage, ThreadMessage, ToolEvent } from "./Conversation.js";
 
 type TrayView = "task" | "notifications";
@@ -230,7 +230,6 @@ export function TrayPreviewCard(props: {
       >
         <header className="tray-card-header">
           <span className="tray-card-heading">
-            <span className="status-dot is-idle" aria-hidden="true" />
             <h1 className="tray-card-title">Ctx</h1>
           </span>
           <TrayNotificationButton
@@ -285,7 +284,6 @@ export function TrayPreviewCard(props: {
           </div>
         </div>
         <div className="tray-selector-row">
-          <span className={`status-dot ${trayStatusDot(task.status)}`} aria-hidden="true" />
           <select
             className="tray-task-select"
             value={task.id}
@@ -376,13 +374,4 @@ function persistSeenNotificationIds(ids: string[]): void {
   } catch {
     // Storage is only a convenience for the unseen dot; the tray remains usable when it is unavailable.
   }
-}
-
-function trayStatusDot(status: TaskStatus): string {
-  if (status === "running" || status === "checking") return "is-live";
-  if (status === "needs_attention" || status === "needs_permission" || status === "needs_input") return "is-attention";
-  if (status === "ready_to_run") return "is-todo";
-  if (status === "accepted") return "is-success";
-  if (status === "abandoned") return "is-idle";
-  return "is-ready";
 }
