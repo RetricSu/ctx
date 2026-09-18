@@ -3963,6 +3963,53 @@ button.composer-diff {
   gap: 7px;
 }
 
+.composer-toolbar-left {
+  flex: 3 1 0;
+}
+
+.composer-toolbar-left > .access-picker,
+.composer-toolbar-left > .start-now-picker,
+.composer-toolbar-left > .agent-picker {
+  min-width: 0;
+}
+
+.composer-toolbar-left > .access-picker > summary,
+.composer-toolbar-left > .start-now-picker > summary,
+.composer-toolbar-left > .agent-picker > summary {
+  max-width: 100%;
+  overflow: hidden;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.composer-toolbar-left > .access-picker > summary > span,
+.composer-toolbar-left > .start-now-picker > summary > span,
+.composer-toolbar-left > .agent-picker > summary > span:nth-child(2) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-toolbar-right {
+  flex: 2 1 0;
+  justify-content: flex-end;
+}
+
+.composer-toolbar-right > .runtime-picker {
+  flex: 1 1 auto;
+}
+
+.composer-toolbar-right > .runtime-picker > summary {
+  width: 248px;
+  max-width: 100%;
+}
+
+.composer-toolbar-right > .runtime-picker > summary > span {
+  flex: 1 1 auto;
+}
+
 .composer-icon-button {
   display: inline-grid;
   width: var(--control-sm);

@@ -77,6 +77,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
       >
         <summary
           aria-label="Agent access permissions"
+          title={accessLabel(props.accessMode)}
           onClick={(event) => { if (props.availability.accessLocked) event.preventDefault(); }}
         >
           {accessIcon(props.accessMode)}
@@ -203,6 +204,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
       >
         <summary
           aria-label="Responsible Agent"
+          title={selectedOwnerName}
           onClick={(event) => { if (props.availability.ownerLocked) event.preventDefault(); }}
         >
           <span className="agent-picker-dot" style={{ background: selectedOwnerColor }} />
