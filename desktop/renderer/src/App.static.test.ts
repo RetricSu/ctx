@@ -32,6 +32,7 @@ const usagePanelSource = readFileSync(path.join(rendererRoot, "components", "Usa
 const contextSource = readFileSync(path.join(rendererRoot, "components", "ContextWorkspace.tsx"), "utf8");
 const conversationSource = readFileSync(path.join(rendererRoot, "components", "Conversation.tsx"), "utf8");
 const conversationMarkdownSource = readFileSync(path.join(rendererRoot, "components", "conversation-markdown.ts"), "utf8");
+const conversationReconnectSource = readFileSync(path.join(rendererRoot, "components", "conversation-reconnect.ts"), "utf8");
 const traySource = readFileSync(path.join(rendererRoot, "tray.tsx"), "utf8");
 const trayCardSource = readFileSync(path.join(rendererRoot, "components", "TrayPreviewCard.tsx"), "utf8");
 const ipcSource = readFileSync(path.join(process.cwd(), "desktop", "shared", "ipc.ts"), "utf8");
@@ -1115,8 +1116,8 @@ test("provider reconnects surface a visible countdown notice instead of silent s
   assert.match(taskThreadSource, /isReconnectStatus/);
   assert.match(taskThreadSource, /<ReconnectNotice/);
   assert.match(conversationSource, /const reconnecting = target \? `Reconnecting to \$\{target\}` : "Reconnecting";/);
-  assert.match(conversationSource, /Provider connection lost/);
-  assert.match(conversationSource, /Provider connection restored/);
+  assert.match(conversationReconnectSource, /Provider connection lost/);
+  assert.match(conversationReconnectSource, /Provider connection restored/);
   assert.match(conversationSource, /parseReconnectStatus/);
   assert.match(conversationSource, /reconnectTargetLabel/);
   assert.match(conversationSource, /reconnect-notice-label/);
@@ -1136,8 +1137,8 @@ test("provider reconnect notices render only the latest reconnect state", () => 
   assert.match(taskThreadSource, /lastReconnectNoticeId/);
   assert.match(taskThreadSource, /item\.id !== lastReconnectNoticeId/);
   assert.match(taskThreadSource, /shouldShowReconnectNotice/);
-  assert.match(conversationSource, /export function shouldShowReconnectNotice/);
-  assert.match(conversationSource, /isAgentRunInProgress/);
+  assert.match(conversationReconnectSource, /export function shouldShowReconnectNotice/);
+  assert.match(conversationReconnectSource, /isAgentRunInProgress/);
 });
 
 test("in-progress messages animate the text without a separate dot indicator", () => {
