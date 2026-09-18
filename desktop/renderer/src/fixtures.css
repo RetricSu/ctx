@@ -534,6 +534,20 @@ body {
   height: 640px;
 }
 
+.fixture-frame-file-tree-preview {
+  position: relative;
+  width: 1040px;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+}
+
+.fixture-frame-file-tree-preview .file-preview-backdrop {
+  position: absolute;
+  padding: 16px;
+}
+
 .fixture-frame-terminal {
   width: 720px;
   height: 420px;

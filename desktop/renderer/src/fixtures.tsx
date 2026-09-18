@@ -2010,19 +2010,16 @@ function FilePreviewFixture(props: {
   );
 }
 
-function FileTreeContainedFixture(): ReactElement {
-  const [host, setHost] = useState<HTMLElement | null>(null);
+function FileTreePreviewFixture(): ReactElement {
   return (
-    <div className="workspace-body" style={{ height: 520, width: 1040, display: "flex", position: "relative" }}>
+    <div className="workspace-body" style={{ height: 640, width: 1040, display: "flex", position: "relative" }}>
       <div className="workspace-main" style={{ flex: 1, minWidth: 0, position: "relative", display: "flex", flexDirection: "column" }}>
         <div className="main-scroll" style={{ flex: 1, background: "var(--surface-subtle)" }} />
-        <div className="file-preview-host" ref={setHost} />
       </div>
       <FileTree
         repoId="repo_test"
         taskId="task_1"
         projectName="ctx"
-        previewHost={host}
         initialPreview={{
           path: "src/app.ts",
           name: "app.ts",
@@ -2250,7 +2247,7 @@ interface FixtureEntry {
   title: string;
   note?: string;
   width?: number;
-  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "terminal" | "worktree" | "tray" | "context";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "file-tree-preview" | "terminal" | "worktree" | "tray" | "context";
   render(): ReactElement;
 }
 
@@ -4201,11 +4198,11 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
-        id: "preview-contained",
-        title: "Contained preview with tree",
-        note: "preview is portalled into workspace-main; tree stays fully visible and interactive",
-        width: 1040,
-        render: () => <FileTreeContainedFixture />,
+        id: "preview-open",
+        title: "Preview open",
+        note: "preview opens as a wide modal with the file tree embedded on its left",
+        frame: "file-tree-preview",
+        render: () => <FileTreePreviewFixture />,
       },
     ],
   },

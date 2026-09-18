@@ -1526,24 +1526,21 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(appStyles, /\.workspace-tool/);
 });
 
-test("file preview is contained inside workspace-main so the file tree stays visible and clickable", () => {
+test("file preview opens as a wide modal with the file tree embedded on its left", () => {
   const fileTreeSource = readFileSync(path.join(rendererRoot, "components", "FileTree.tsx"), "utf8");
   const filePreviewSource = readFileSync(path.join(rendererRoot, "components", "FilePreview.tsx"), "utf8");
-  assert.match(appSource, /const \[previewHost, setPreviewHost\] = useState<HTMLElement \| null>\(null\);/);
-  assert.doesNotMatch(appSource, /className="workspace-main"[^>]*ref=\{previewHostRef\}/);
-  assert.match(appSource, /className="file-preview-host"\s+ref=\{previewHostRef\}/);
-  assert.match(appSource, /<FileTree[\s\S]*?previewHost=\{previewHost\}/);
-  assert.match(fileTreeSource, /import \{ createPortal \} from "react-dom";/);
-  assert.match(fileTreeSource, /props\.previewHost \? \(\s*createPortal\(/);
-  assert.match(filePreviewSource, /aria-modal=\{props\.contained \? "false" : "true"\}/);
-  assert.match(filePreviewSource, /className=\{`file-preview-backdrop\$\{props\.contained \? " is-contained" : ""\}`\}/);
+  assert.doesNotMatch(appSource, /previewHost/);
+  assert.doesNotMatch(fileTreeSource, /createPortal/);
+  assert.match(filePreviewSource, /sidebar\?: ReactNode/);
+  assert.match(filePreviewSource, /file-preview-dialog\$\{props\.sidebar \? " has-sidebar" : ""\}/);
+  assert.match(filePreviewSource, /<div className="file-preview-sidebar">\{props\.sidebar\}<\/div>/);
+  assert.match(filePreviewSource, /aria-modal="true"/);
+  assert.match(fileTreeSource, /sidebar=\{tree \? \(/);
+  assert.match(fileTreeSource, /className="file-preview-tree-scroll"/);
+  assert.match(appStyles, /\.file-preview-dialog\.has-sidebar \{[^}]*flex-direction: row;/);
+  assert.match(appStyles, /\.file-preview-sidebar \{[^}]*border-right: 1px solid var\(--border-subtle\);/);
+  assert.match(appStyles, /\.file-preview-tree-scroll \{[^}]*overflow-y: auto;/);
   assert.match(appStyles, /\.workspace-main \{\s*container: workspace \/ size;\s*position: relative;/);
-  assert.match(appStyles, /\.file-preview-host \{[^}]*position: absolute;/);
-  assert.match(appStyles, /\.file-preview-host \{[^}]*inset: 0;/);
-  assert.match(appStyles, /\.file-preview-host \{[^}]*pointer-events: none;/);
-  assert.match(appStyles, /\.file-preview-backdrop \{[^}]*pointer-events: auto;/);
-  assert.match(appStyles, /\.file-preview-backdrop\.is-contained[^}]*position: absolute;/);
-  assert.match(appStyles, /\.file-preview-backdrop\.is-contained[^}]*inset: 0;/);
 });
 
 test("the floor keeps a Manager desk composer and duration-packed bricks", () => {
