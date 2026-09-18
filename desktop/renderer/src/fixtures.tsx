@@ -41,7 +41,7 @@ import type {
   TrayPreviewAgent,
   WorktreeDiffSummary,
 } from "../../shared/ipc.js";
-import { isAgentRunInProgress } from "../../shared/ipc.js";
+import { DEFAULT_APP_SETTINGS, isAgentRunInProgress } from "../../shared/ipc.js";
 import { NotificationToast } from "./components/Notification.js";
 import { deliveryCheckFeedback } from "./delivery-check.js";
 import { AgentManager } from "./components/AgentManager.js";
@@ -1544,6 +1544,7 @@ function AgentDockFixture(props: {
   usageLoading?: boolean;
   openSettings?: boolean;
   deleteWorktreeOnAccept?: boolean;
+  appSettings?: AppSettings;
   tasks?: TaskRecord[];
   projects?: SavedProject[];
   openDock?: boolean;
@@ -1551,6 +1552,7 @@ function AgentDockFixture(props: {
   narrowSidebar?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
+  const [appSettings, setAppSettings] = useState<AppSettings>(props.appSettings ?? DEFAULT_APP_SETTINGS);
   useEffect(() => {
     if (props.openDock !== false) {
       hostRef.current?.querySelector("details.agent-dock")?.setAttribute("open", "");
@@ -1562,6 +1564,22 @@ function AgentDockFixture(props: {
       hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Open settings"]')?.click();
     }
   }, []);
+  useEffect(() => {
+    const theme = appSettings.theme;
+    if (!theme) return;
+    const root = document.documentElement;
+    const previousTheme = root.dataset.theme ?? null;
+    root.dataset.theme = theme;
+    root.style.colorScheme = theme;
+    return () => {
+      if (previousTheme) {
+        root.dataset.theme = previousTheme;
+      } else {
+        root.removeAttribute("data-theme");
+      }
+      root.style.colorScheme = "";
+    };
+  }, [appSettings.theme]);
   return (
     <div
       ref={hostRef}
@@ -1581,6 +1599,8 @@ function AgentDockFixture(props: {
           : { status: "ready", inspection: makeRuntimeInventory(true) }}
         appVersion="0.1.0"
         appCommit="709a074"
+        appSettings={appSettings}
+        onUpdateAppSettings={setAppSettings}
         agents={props.agents ?? teamAgents}
         defaultAgentId={props.defaultAgentId === undefined ? generalist.id : props.defaultAgentId}
         collapsed={false}
@@ -2296,7 +2316,8 @@ const catalog: FixtureSection[] = [
       { id: "long-name", title: "Long agent name", frame: "sidebar", render: () => <AgentDockFixture agents={[{ ...generalist, name: "Generalist with a very long agent name" }]} /> },
       { id: "blocked", title: "Runtime blocked", note: "dock flags attention", frame: "sidebar", render: () => <AgentDockFixture blocked /> },
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
-      { id: "settings", title: "Settings · About", note: "compact about, version + commit, manage worktrees button", frame: "sidebar", render: () => <AgentDockFixture openSettings /> },
+      { id: "settings", title: "Settings · About", note: "dark theme switch, version + commit, manage worktrees button", frame: "sidebar", render: () => <AgentDockFixture openSettings /> },
+      { id: "settings-dark", title: "Settings · dark theme", note: "dark theme applied from the settings switch", frame: "sidebar", render: () => <AgentDockFixture openSettings appSettings={{ ...DEFAULT_APP_SETTINGS, theme: "dark" }} /> },
       { id: "usage-connect", title: "Usage · sign in", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={{ fetchedAt: usageSnapshot.fetchedAt, providers: [makeUsageProvider({ id: "grok", label: "Grok", status: "auth-expired", message: "Sign in again." }), makeUsageProvider({ id: "kimi", label: "Kimi", status: "no-credentials" })] }} /> },
       { id: "usage-empty", title: "Usage · empty", frame: "sidebar", render: () => <AgentDockFixture openUsage /> },
       { id: "usage-loading", title: "Usage · loading", frame: "sidebar", render: () => <AgentDockFixture openUsage usageLoading /> },

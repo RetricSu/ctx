@@ -774,14 +774,16 @@ export function App(): ReactElement {
     if (!api) return;
     try {
       const saved = await api.updateAppSettings(settings);
+      if (saved.deleteWorktreeOnAccept !== appSettings.deleteWorktreeOnAccept) {
+        setNotice(saved.deleteWorktreeOnAccept
+          ? "Worktrees will be removed when a delivery is accepted."
+          : "Accepted task worktrees will be kept.");
+      }
       setAppSettings(saved);
-      setNotice(saved.deleteWorktreeOnAccept
-        ? "Worktrees will be removed when a delivery is accepted."
-        : "Accepted task worktrees will be kept.");
     } catch (error) {
       setNotice(errorMessage(error));
     }
-  }, []);
+  }, [appSettings.deleteWorktreeOnAccept]);
 
   const inspectRuntime = useCallback(async () => {
     setRuntime({ status: "checking", inspection: null, message: "Checking agent runtimes…" });
@@ -2916,6 +2918,7 @@ export function App(): ReactElement {
         runtime={runtime}
         appVersion={appVersion}
         appCommit={appCommit}
+        appSettings={appSettings}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         squads={squads}
@@ -2926,6 +2929,7 @@ export function App(): ReactElement {
         onRevealProject={(repoId) => void revealProject(repoId)}
         onRemoveProject={(repoId) => void removeProject(repoId)}
         onUpdateAcceptCheck={(repoId, acceptCheck, acceptCheckTimeoutMs) => void updateAcceptCheck(repoId, acceptCheck, acceptCheckTimeoutMs)}
+        onUpdateAppSettings={(settings) => void updateAppSettings(settings)}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
         onOpenTaskSearch={() => setTaskSearchOpen(true)}

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, GitBranch, Inbox, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, GitBranch, Inbox, Moon, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
   type AgentDefinition,
   type AgentSquad,
+  type AppSettings,
   type RosterOwner,
   type RuntimeInventory,
   type SavedProject,
@@ -37,12 +38,14 @@ interface SidebarProps {
   defaultOwner?: RosterOwner | null;
   appVersion: string | null;
   appCommit: string | null;
+  appSettings?: AppSettings | null;
   collapsed: boolean;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
   onRevealProject(repoId: string): void;
   onRemoveProject(repoId: string): void;
   onUpdateAcceptCheck(repoId: string, acceptCheck: string, acceptCheckTimeoutMs: number): void;
+  onUpdateAppSettings?(settings: AppSettings): void;
   onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenTaskSearch?(): void;
@@ -396,6 +399,27 @@ export function Sidebar(props: SidebarProps): ReactElement {
                     </span>
                   </div>
                   <div className="agent-settings-list">
+                    {props.appSettings && props.onUpdateAppSettings ? (
+                      <button
+                        className="menu-item agent-dock-tool"
+                        type="button"
+                        role="switch"
+                        aria-checked={props.appSettings.theme === "dark"}
+                        aria-label="Dark theme"
+                        title="Dark theme"
+                        onClick={() => {
+                          const appSettings = props.appSettings;
+                          if (!appSettings) return;
+                          props.onUpdateAppSettings?.({ ...appSettings, theme: appSettings.theme === "dark" ? "light" : "dark" });
+                        }}
+                      >
+                        <Moon size={16} aria-hidden="true" />
+                        <span>Dark theme</span>
+                        <span className={`settings-switch${props.appSettings.theme === "dark" ? " is-on" : ""}`} aria-hidden="true">
+                          <span />
+                        </span>
+                      </button>
+                    ) : null}
                     <button
                       className="menu-item agent-dock-tool"
                       type="button"
