@@ -81,7 +81,7 @@ body {
 .fixtures-nav-list::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 8px;
-  background: #d7d7d7;
+  background: var(--scrollbar-thumb);
   background-clip: padding-box;
 }
 
@@ -161,7 +161,7 @@ body {
   min-height: 0;
   height: 100%;
   overflow: auto;
-  background: #e4e5e7;
+  background: var(--border-strong);
   padding: 22px 28px 64px;
 }
 
@@ -241,7 +241,7 @@ body {
 }
 
 .fixture > figcaption {
-  color: #6a6b6e;
+  color: var(--text-secondary);
   font-size: 11px;
   font-weight: 620;
   letter-spacing: 0.05em;
@@ -250,7 +250,7 @@ body {
 
 .fixture > figcaption > span {
   margin-left: 8px;
-  color: #9a9b9d;
+  color: var(--text-muted);
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
@@ -259,6 +259,8 @@ body {
 .fixture-frame {
   width: 420px;
   max-width: 100%;
+  background: var(--surface-main);
+  color: var(--text-primary);
 }
 
 .fixture-frame-tray {
@@ -569,7 +571,7 @@ html.is-shot #root {
 }
 
 html.is-shot body {
-  background: #e4e5e7;
+  background: var(--border-strong);
 }
 
 .fixtures-shell.is-shot {

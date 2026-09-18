@@ -4,6 +4,7 @@
      / JetBrains without a dedicated type decision. */
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --brand-logo-filter: none;
   --text-2xs: 10px;
   --text-xs: 11px;
   --text-sm: 12px;
@@ -31,13 +32,23 @@
   --conversation-copy-measure: 100ch;
   --sidebar-width: 258px;
 
-  /* Surfaces stay paper-white. Do not tint neutrals toward the accent. */
+  /* Surfaces are semantic roles, not a gray scale. Themes may move their
+     values, but feature CSS should only choose the role it needs. */
   --surface-main: #ffffff;
   --surface-sidebar: #fcfcfc;
   --surface-subtle: #f6f6f6;
   --surface-hover: #f1f1f1;
   --surface-selected: #ededed;
   --surface-raised: #ffffff;
+  --surface-inset: #fbfbfb;
+  --surface-code: #f1f2f3;
+  --surface-code-header: rgba(32, 33, 36, 0.015);
+  --surface-user-message: #f2f3f3;
+  --surface-user-content: rgba(31, 33, 35, 0.055);
+  --surface-user-raised: rgba(255, 255, 255, 0.5);
+  --surface-diff-hunk: #f3f3f4;
+  --surface-diff-add: #f1f8f4;
+  --surface-diff-delete: #fdf4f3;
   --surface-inverse: #1c1d1f;
   --surface-inverse-hover: #323437;
   --surface-overlay: rgba(32, 33, 36, 0.24);
@@ -46,10 +57,10 @@
   --surface-input: var(--surface-subtle);
 
   /* Terminal follows the paper-white workbench, with a quiet ANSI palette. */
-  --terminal-background: var(--surface-subtle);
-  --terminal-foreground: var(--text-primary);
-  --terminal-cursor: var(--text-primary);
-  --terminal-selection: var(--border-strong);
+  --terminal-background: #f6f6f6;
+  --terminal-foreground: #202124;
+  --terminal-cursor: #202124;
+  --terminal-selection: #d8d8d8;
   --terminal-black: #202124;
   --terminal-red: #a33a35;
   --terminal-green: #26714f;
@@ -83,10 +94,14 @@
   --text-inverse: #ffffff;
   --text-icon: #737578;
   --text-icon-muted: #8b8d90;
+  --text-warning-strong: #92511f;
+  --text-warning-muted: #a16b40;
   --text: var(--text-primary);
 
   --border-subtle: #e9e9e9;
   --border-strong: #d8d8d8;
+  --border-user-content: rgba(31, 33, 35, 0.08);
+  --border-warning: #f0d1b7;
 
   /* Semantic color. Accent is "live / working / side-lane", never a primary fill. */
   --focus: #6f7378;
@@ -102,9 +117,25 @@
   --warning-soft: #fff6ec;
   --danger: #be3e37;
   --danger-soft: #fff1f0;
+  --danger-border: rgba(190, 62, 55, 0.3);
+  --danger-border-strong: rgba(190, 62, 55, 0.42);
+  --danger-hover: rgba(190, 62, 55, 0.14);
   --access-full: #ed5b12;
   --control-disabled: #dedfe0;
   --scrollbar-thumb: #d7d7d7;
+  --diff-add-highlight: rgba(38, 131, 93, 0.2);
+  --diff-delete-highlight: rgba(190, 62, 55, 0.16);
+
+  /* Media preview intentionally stays dark in every theme. Keeping these
+     roles explicit prevents a fixed presentation surface leaking raw colors. */
+  --media-scrim: rgba(25, 27, 31, 0.72);
+  --media-surface: #1e2024;
+  --media-surface-hover: rgba(51, 54, 60, 0.95);
+  --media-control: rgba(28, 30, 34, 0.82);
+  --media-border: rgba(255, 255, 255, 0.16);
+  --media-border-strong: rgba(255, 255, 255, 0.18);
+  --media-text: #f1f2f3;
+  --media-text-muted: #c9cbcf;
 
   /* Radius ladder. Existing values are frozen; add rungs instead of editing them. */
   --radius-xs: 5px;
@@ -119,6 +150,10 @@
   --shadow-composer: 0 10px 28px rgba(0, 0, 0, 0.07), 0 1px 3px rgba(0, 0, 0, 0.05);
   --shadow-popover: 0 18px 56px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
   --shadow-sidebar: 14px 0 24px rgba(0, 0, 0, 0.018);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-raised: 0 1px 4px rgba(24, 25, 27, 0.12);
+  --shadow-media: 0 24px 72px rgba(10, 12, 16, 0.34);
+  --shadow-sidebar-mobile: 16px 0 42px rgba(0, 0, 0, 0.14);
 
   --duration-fast: 120ms;
   --duration-normal: 180ms;
@@ -139,13 +174,27 @@
 /* Theme overrides intentionally live below the stable light contract. Feature
    CSS should consume semantic tokens and never target this selector directly. */
 :root[data-theme="dark"] {
+  --surface-main: #1c1d1f;
+}
+
+[data-theme="dark"] {
   color-scheme: dark;
+  --brand-logo-filter: brightness(0) invert(1) opacity(0.88);
   --surface-main: #1c1d1f;
   --surface-sidebar: #202124;
   --surface-subtle: #282a2d;
   --surface-hover: #323437;
   --surface-selected: #3a3c40;
   --surface-raised: #242629;
+  --surface-inset: #1f2022;
+  --surface-code: #2b2d30;
+  --surface-code-header: rgba(255, 255, 255, 0.025);
+  --surface-user-message: #282a2d;
+  --surface-user-content: rgba(255, 255, 255, 0.065);
+  --surface-user-raised: rgba(255, 255, 255, 0.04);
+  --surface-diff-hunk: #2a2c2f;
+  --surface-diff-add: #203229;
+  --surface-diff-delete: #352526;
   --surface-inverse: #f6f6f6;
   --surface-inverse-hover: #ffffff;
   --surface-overlay: rgba(0, 0, 0, 0.48);
@@ -159,20 +208,42 @@
   --text-inverse: #1c1d1f;
   --text-icon: #b2b4b8;
   --text-icon-muted: #8b8d90;
+  --text-warning-strong: #efbd82;
+  --text-warning-muted: #c99562;
   --border-subtle: #393b3f;
   --border-strong: #505258;
+  --border-user-content: rgba(255, 255, 255, 0.1);
+  --border-warning: #6f4a2c;
   --focus: #aeb5c2;
   --focus-ring: 0 0 0 3px rgba(174, 181, 194, 0.2);
+  --accent: #8fa3ff;
   --accent-text: #aebcff;
   --accent-strong: #9eafff;
+  --todo: #a9b2d2;
+  --success: #71c99d;
+  --warning: #e6b66c;
+  --danger: #ef8b86;
+  --access-full: #ff9a61;
   --success-soft: #20392d;
   --warning-soft: #3d2d1e;
   --danger-soft: #402525;
+  --danger-border: rgba(239, 139, 134, 0.34);
+  --danger-border-strong: rgba(239, 139, 134, 0.5);
+  --danger-hover: rgba(239, 139, 134, 0.18);
   --control-disabled: #4b4d51;
   --scrollbar-thumb: #505258;
+  --diff-add-highlight: rgba(113, 201, 157, 0.24);
+  --diff-delete-highlight: rgba(239, 139, 134, 0.22);
   --shadow-composer: 0 10px 28px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.2);
   --shadow-popover: 0 18px 56px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.28);
   --shadow-sidebar: 14px 0 24px rgba(0, 0, 0, 0.16);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.34);
+  --shadow-raised: 0 1px 4px rgba(0, 0, 0, 0.32);
+  --shadow-sidebar-mobile: 16px 0 42px rgba(0, 0, 0, 0.34);
+  --terminal-background: #282a2d;
+  --terminal-foreground: #f1f1f1;
+  --terminal-cursor: #f1f1f1;
+  --terminal-selection: #505258;
   --terminal-black: #111214;
   --terminal-red: #ef8b86;
   --terminal-green: #71c99d;
