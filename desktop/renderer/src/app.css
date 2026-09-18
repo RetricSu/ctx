@@ -4686,22 +4686,26 @@ button.composer-diff {
 .task-start-notice {
   display: inline-flex;
   width: fit-content;
-  max-width: 100%;
+  max-width: calc(100% - 55px);
   align-items: center;
   gap: var(--space-3);
-  margin: var(--space-1) 0;
-  color: var(--text-secondary);
+  margin: 2px 0 var(--space-1) 55px;
   font-size: var(--text-sm);
   line-height: var(--leading-body);
 }
 
 .task-start-notice-label {
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
 }
 
-.task-start-notice .button-primary {
+.task-start-notice-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.task-start-notice .button-primary,
+.task-start-notice .button-secondary {
   min-height: var(--control-xs);
   border-radius: var(--radius-sm);
   padding: var(--space-1) var(--space-3);

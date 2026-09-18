@@ -3861,6 +3861,8 @@ const TaskThread = memo(function TaskThread(props: {
         </ThreadMessage>
       ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 && !showAgentWorkingHint ? (
         <TaskStartNotice
+          startMode={props.task.startMode}
+          scheduledAt={props.task.scheduledAt}
           runtimeName={runtimeName}
           busy={props.busyAction === "run-task"}
           disabled={props.busyAction !== null}
