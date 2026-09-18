@@ -15,6 +15,7 @@ const composerAvailabilitySource = readFileSync(path.join(rendererRoot, "compose
 const composerModeSource = readFileSync(path.join(rendererRoot, "composer-mode.ts"), "utf8");
 const projectHomeSource = readFileSync(path.join(rendererRoot, "components", "ProjectHome.tsx"), "utf8");
 const taskThreadSource = readFileSync(path.join(rendererRoot, "components", "TaskThread.tsx"), "utf8");
+const taskTitleMenuSource = readFileSync(path.join(rendererRoot, "components", "TaskTitleMenu.tsx"), "utf8");
 const imagePreviewSource = readFileSync(path.join(rendererRoot, "components", "ImagePreview.tsx"), "utf8");
 const runtimePickerSource = readFileSync(path.join(rendererRoot, "components", "RuntimeTargetPicker.tsx"), "utf8");
 const sidebarSource = readFileSync(path.join(rendererRoot, "components", "Sidebar.tsx"), "utf8");
@@ -549,9 +550,8 @@ test("todo task deletion requires confirmation across all entry points, uses can
   assert.ok(draftDeleteIndex > apiCallIndex, "api.deleteTask must complete before deleting composer draft");
 
   // TaskTitleMenu has confirmation step
-  const taskTitleMenuBody = appSource.slice(appSource.indexOf("function TaskTitleMenu"), appSource.indexOf("function imageAttachmentInputs"));
-  assert.match(taskTitleMenuBody, /confirmingDelete/);
-  assert.match(taskTitleMenuBody, /Confirm delete/);
+  assert.match(taskTitleMenuSource, /confirmingDelete/);
+  assert.match(taskTitleMenuSource, /Confirm delete/);
 
   // WorkflowRail uses canDeleteTask and falls back to showLeaveTask / AbandonTaskControl
   assert.match(workflowRailSource, /const showDeleteTask = canDeleteTask\(props\.task\) && Boolean\(props\.onDelete\);/);
@@ -791,10 +791,10 @@ test("agent-shared text previews render inline in the task thread with a caption
 
 test("task title is read-only in the titlebar and can be renamed from its Codex-style menu", () => {
   assert.match(appSource, /<TaskTitleMenu/);
-  assert.match(appSource, /<Ellipsis size=\{16\}/);
+  assert.match(taskTitleMenuSource, /<Ellipsis size=\{16\}/);
   assert.match(appSource, /<Folder size=\{16\}/);
   assert.match(appSource, /<Inbox size=\{16\}/);
-  assert.match(appSource, /Rename task/);
+  assert.match(taskTitleMenuSource, /Rename task/);
   assert.match(appSource, /api\.setTaskTitle/);
   assert.match(taskThreadSource, /const initialMessage = props\.task\.initialMessage/);
   assert.match(taskThreadSource, /initialEvents\[0\]\?\.message/);
