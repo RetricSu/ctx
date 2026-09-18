@@ -36,6 +36,7 @@
 | 文字 | `--text-primary/secondary/muted/faint/inverse/icon` | 再加一个接近的 `#4a4b4d` |
 | 边框 | `--border-subtle` 分割，`--border-strong` 控件 | `#eee` / `#dedede` / `#d9d9d9` |
 | 语义 | `--accent*` 进行中，`--todo` 待办，`--success*`，`--warning*`，`--danger*`，`--access-full` | 把 accent 当 primary |
+| 代码 | `--syntax-comment/keyword/string/number/title/type/meta` | 在功能 CSS 中另写高亮色 |
 | 圆角 | `xs 5 / sm 8 / row 10 / md 12 / panel 14 / lg 18 / xl 22 / pill` | 13、15、16、19 一次性值 |
 | 阴影 | `--shadow-composer` 输入卡，`--shadow-popover` 浮层，`--shadow-sidebar` 侧栏 | 再写一套 18px 50px |
 | 字号 | `2xs 10 / xs 11 / sm 12 / md 13 / base 14 / lg 15 / xl 16 / display 21` | 9px 以下的 chrome |

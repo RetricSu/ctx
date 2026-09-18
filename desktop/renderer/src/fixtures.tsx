@@ -3822,6 +3822,19 @@ const catalog: FixtureSection[] = [
         render: () => <FilePreviewFixture />,
       },
       {
+        id: "long-line",
+        title: "Long highlighted line",
+        note: "horizontal scrolling stays inside the preview",
+        frame: "file-preview",
+        render: () => (
+          <FilePreviewFixture
+            preview={makeFilePreview({
+              content: `export const longValue: string = "${"syntax-highlighted-content-".repeat(12)}";\n`,
+            })}
+          />
+        ),
+      },
+      {
         id: "changes",
         title: "With changes",
         note: "unified diff from jsdiff",

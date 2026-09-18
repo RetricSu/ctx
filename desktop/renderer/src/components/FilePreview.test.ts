@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProjectFilePreview } from "../../../shared/ipc.js";
 import { buildFileDiffHunks, diffSides } from "./FilePreview.js";
+import { highlightFile, languageForFile } from "../syntax-highlighting.js";
 
 function preview(partial: Partial<ProjectFilePreview> = {}): ProjectFilePreview {
   return {
@@ -52,4 +53,21 @@ test("untracked files diff against an empty original", () => {
 test("binary and image previews skip textual diffs", () => {
   assert.equal(diffSides(preview({ kind: "binary", status: "modified" })), null);
   assert.equal(diffSides(preview({ kind: "image", status: "modified", mimeType: "image/png" })), null);
+});
+
+test("file names map to supported syntax languages", () => {
+  assert.equal(languageForFile("src/App.tsx"), "typescript");
+  assert.equal(languageForFile("scripts/release.zsh"), "bash");
+  assert.equal(languageForFile("Dockerfile"), "dockerfile");
+  assert.equal(languageForFile("Makefile"), "makefile");
+  assert.equal(languageForFile("notes.txt"), null);
+});
+
+test("syntax highlighting escapes source text before adding markup", () => {
+  const highlighted = highlightFile("component.tsx", "const node = <script>alert('x')</script>;");
+  assert.ok(highlighted);
+  assert.match(highlighted, /hljs-keyword/);
+  assert.doesNotMatch(highlighted, /<script>/);
+  assert.match(highlighted, /&lt;/);
+  assert.match(highlighted, /&gt;/);
 });

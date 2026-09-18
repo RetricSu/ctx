@@ -7878,6 +7878,89 @@ button.composer-diff {
   tab-size: 4;
 }
 
+.file-preview-code {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: 52px max-content;
+  align-content: start;
+}
+
+.file-preview-line-numbers {
+  padding: 0 8px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+  white-space: pre;
+}
+
+.file-preview-source {
+  min-width: max-content;
+  padding-right: 16px;
+  color: var(--text-primary);
+  font: inherit;
+  white-space: pre;
+}
+
+.file-preview-source .hljs-comment,
+.file-preview-source .hljs-quote {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+
+.file-preview-source .hljs-keyword,
+.file-preview-source .hljs-selector-tag,
+.file-preview-source .hljs-literal,
+.file-preview-source .hljs-doctag {
+  color: var(--syntax-keyword);
+}
+
+.file-preview-source .hljs-string,
+.file-preview-source .hljs-regexp,
+.file-preview-source .hljs-addition,
+.file-preview-source .hljs-attribute {
+  color: var(--syntax-string);
+}
+
+.file-preview-source .hljs-number,
+.file-preview-source .hljs-symbol,
+.file-preview-source .hljs-bullet,
+.file-preview-source .hljs-link {
+  color: var(--syntax-number);
+}
+
+.file-preview-source .hljs-title,
+.file-preview-source .hljs-section,
+.file-preview-source .hljs-selector-id,
+.file-preview-source .hljs-selector-class {
+  color: var(--syntax-title);
+}
+
+.file-preview-source .hljs-built_in,
+.file-preview-source .hljs-type,
+.file-preview-source .hljs-class .hljs-title {
+  color: var(--syntax-type);
+}
+
+.file-preview-source .hljs-meta,
+.file-preview-source .hljs-meta .hljs-keyword,
+.file-preview-source .hljs-template-tag {
+  color: var(--syntax-meta);
+}
+
+.file-preview-source .hljs-deletion {
+  color: var(--danger);
+}
+
+.file-preview-source .hljs-emphasis {
+  font-style: italic;
+}
+
+.file-preview-source .hljs-strong {
+  font-weight: var(--weight-bold);
+}
+
 .file-preview-hunk + .file-preview-hunk {
   margin-top: 8px;
 }
