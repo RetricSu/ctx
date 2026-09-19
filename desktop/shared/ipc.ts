@@ -1061,6 +1061,8 @@ export type AgentRunLane = "main" | "side" | "member" | "direct";
 export interface AgentMention {
   agentId: string;
   name: string;
+  /** Omitted uses the Agent default; supplied applies to this direct conversation. */
+  runtimeTarget?: RuntimeTarget;
 }
 
 export interface AgentRun {

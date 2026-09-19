@@ -5670,3 +5670,41 @@ async function parkedSquadWithReviewer(input: {
   assert.ok(memberRun);
   return { projectService, runService, task, leader, member, memberRun, tools };
 }
+
+
+test("direct mentions apply a custom model, reuse it, then return to default", async () => {
+  const repo = makeRepo();
+  const projectService = new ProjectService({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-mention-model-")), idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Mention model", checkCommand: "" });
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const fake = new FakeOpenCodeRun(); services.push(fake); return fake;
+  }));
+  try {
+    await runService.runTask(task.id);
+    const target = { runtimeId: "opencode" as const, profileId: null, model: { providerId: "test", modelId: "custom-model" }, reasoningEffort: null };
+    const mention = { agentId: "agent_builder", name: "Builder", runtimeTarget: target };
+    await runService.sendFollowup({ taskId: task.id, message: "custom question", mentions: [mention] });
+    let runs = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+    assert.equal(runs.length, 1);
+    assert.deepEqual(runs[0]!.runtimeTarget.model, target.model);
+    assert.deepEqual(services[1]!.starts[0]?.target?.model, target.model);
+    await runService.sendFollowup({ taskId: task.id, message: "same model", mentions: [mention] });
+    assert.equal((await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct").length, 1);
+    await assert.rejects(
+      runService.sendFollowup({ taskId: task.id, message: "busy model switch", mentions: [{ agentId: "agent_builder", name: "Builder" }] }),
+      /still replying/,
+    );
+    const main = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "main")!;
+    assert.equal((await runService.listRunEvents(main.id)).some((event) => event.payload.message === "busy model switch"), false);
+    await runService.stopAgentRun(runs[0]!.id);
+    await runService.sendFollowup({ taskId: task.id, message: "default question", mentions: [{ agentId: "agent_builder", name: "Builder" }] });
+    runs = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+    assert.equal(runs.length, 2);
+    assert.notDeepEqual(runs[1]!.runtimeTarget.model, target.model);
+    assert.match(services[2]!.prompts[0]?.prompt ?? "", /custom question/);
+  } finally {
+    await runService.shutdown();
+  }
+});

@@ -22,7 +22,7 @@ import type { ComposerFileAttachment } from "../composer-files.js";
 import type { ComposerAvailability, ComposerModelState } from "../composer-availability.js";
 import { ComposerControls } from "./ComposerControls.js";
 import { ImagePreview } from "./ImagePreview.js";
-import { RuntimeTargetPicker, targetLabel } from "./RuntimeTargetPicker.js";
+import { RuntimeTargetPicker, RuntimeTargetFields, useRuntimeModelCatalog, targetLabel } from "./RuntimeTargetPicker.js";
 import { AgentAvatarMark } from "./agent-glyphs.js";
 import { dataTransferHasFiles, filesFromDataTransfer, syncTextareaHeight } from "./composer-input.js";
 import { addMention, filterMentionCandidates, mentionQueryAt, removeMention, stripMentionToken, type MentionQuery } from "../composer-mentions.js";
@@ -124,10 +124,11 @@ export function Composer(props: ComposerProps): ReactElement {
   // Initialized from the initial value so fixtures with a trailing "@query" open the menu.
   const [mentionToken, setMentionToken] = useState<MentionQuery | null>(() => mentionQueryAt(props.value, props.value.length));
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [pendingMention, setPendingMention] = useState<AgentDefinition | null>(null);
   const mentionChoices = mentionEnabled && mentionToken
     ? filterMentionCandidates(props.mentionCandidates ?? [], mentionToken.query, new Set(mentions.map((mention) => mention.agentId)))
     : [];
-  const mentionMenuOpen = mentionToken !== null && mentionChoices.length > 0;
+  const mentionMenuOpen = !pendingMention && mentionToken !== null && mentionChoices.length > 0;
   useLayoutEffect(() => {
     const menu = mentionMenuRef.current;
     const item = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -139,16 +140,18 @@ export function Composer(props: ComposerProps): ReactElement {
     }
   }, [mentionIndex, mentionToken?.query, mentionMenuOpen]);
   const updateMentionToken = (value: string, caret: number) => {
+    setPendingMention(null);
     setMentionToken(mentionEnabled ? mentionQueryAt(value, caret) : null);
     setMentionIndex(0);
   };
-  const pickMention = (agent: AgentDefinition) => {
+  const pickMention = (agent: AgentDefinition, runtimeTarget?: RuntimeTarget) => {
     if (!mentionToken) return;
     const caret = textareaRef.current?.selectionStart ?? props.value.length;
     const next = stripMentionToken(props.value, mentionToken, caret);
     lastEmittedValueRef.current = next;
     props.onChange(next);
-    props.onMentionsChange?.(addMention(mentions, { agentId: agent.id, name: agent.name }));
+    props.onMentionsChange?.(addMention(mentions, { agentId: agent.id, name: agent.name, ...(runtimeTarget ? { runtimeTarget } : {}) }));
+    setPendingMention(null);
     setMentionToken(null);
     setMentionIndex(0);
     requestAnimationFrame(() => {
@@ -182,6 +185,7 @@ export function Composer(props: ComposerProps): ReactElement {
   const hasAttachments = props.imageAttachments.length > 0 || props.fileAttachments.length > 0;
   const canSubmit = !props.disabled
     && !props.busy
+    && !pendingMention
     && props.voiceStatus === "idle"
     && (props.value.trim() !== "" || hasAttachments);
   const showStop = Boolean(props.canStop && props.value.trim() === "" && !hasAttachments);
@@ -201,7 +205,7 @@ export function Composer(props: ComposerProps): ReactElement {
       if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
         event.preventDefault();
         const choice = mentionChoices[Math.min(mentionIndex, mentionChoices.length - 1)];
-        if (choice) pickMention(choice);
+        if (choice) setPendingMention(choice);
         return;
       }
       if (event.key === "Escape") {
@@ -323,7 +327,7 @@ export function Composer(props: ComposerProps): ReactElement {
             <span className="composer-mentions-label">To:</span>
             {mentions.map((mention) => (
               <span className="chip" key={mention.agentId}>
-                @{mention.name}
+                @{mention.name} · {mention.runtimeTarget?.model?.modelId ?? (mention.runtimeTarget ? "Custom" : "Default")}
                 <button
                   className="composer-mention-remove"
                   type="button"
@@ -348,13 +352,24 @@ export function Composer(props: ComposerProps): ReactElement {
                 aria-selected={index === mentionIndex}
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setMentionIndex(index)}
-                onClick={() => pickMention(agent)}
+                onClick={() => setPendingMention(agent)}
               >
                 <AgentAvatarMark agent={agent} glyphSize={14} />
                 <span><strong>{agent.name}</strong><small>Read-only direct reply</small></span>
               </button>
             ))}
           </div>
+        ) : null}
+        {pendingMention ? (
+          <MentionModelStep
+            agent={pendingMention}
+            repoId={props.repoId ?? null}
+            defaultTarget={pendingMention.runtimeDefaults ?? props.runtimeTarget}
+            inventory={props.runtimeInventory}
+            fallbackCatalog={props.modelCatalog}
+            onBack={() => { setPendingMention(null); textareaRef.current?.focus(); }}
+            onConfirm={(target) => pickMention(pendingMention, target)}
+          />
         ) : null}
         <textarea
           ref={textareaRef}
@@ -637,4 +652,56 @@ function formatDuration(totalSeconds: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function MentionModelStep(props: {
+  agent: AgentDefinition;
+  repoId: string | null;
+  defaultTarget: RuntimeTarget;
+  inventory: RuntimeInventory | null;
+  fallbackCatalog: RuntimeModelCatalog | null;
+  onBack(): void;
+  onConfirm(target?: RuntimeTarget): void;
+}): ReactElement {
+  const [custom, setCustom] = useState(false);
+  const [target, setTarget] = useState(props.defaultTarget);
+  const models = useRuntimeModelCatalog(props.repoId, target);
+  return (
+    <div
+      className="runtime-menu composer-mention-model"
+      role="dialog"
+      aria-label={`Choose model for ${props.agent.name}`}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          props.onBack();
+        }
+      }}
+    >
+      <div className="composer-mention-model-heading">
+        <button type="button" className="button-quiet" onClick={props.onBack}>Back</button>
+        <strong>{props.agent.name}</strong>
+      </div>
+      <label>
+        <span>Model mode</span>
+        <select autoFocus value={custom ? "custom" : "default"} onChange={(event) => setCustom(event.target.value === "custom")}>
+          <option value="default">Default</option>
+          <option value="custom">Custom</option>
+        </select>
+      </label>
+      {custom ? (
+        <RuntimeTargetFields
+          runtimeInventory={props.inventory}
+          runtimeTarget={target}
+          modelCatalog={props.repoId ? models.catalog : props.fallbackCatalog}
+          modelState={props.repoId ? (models.state === "idle" ? "loading" : models.state) : "ready"}
+          onChange={setTarget}
+        />
+      ) : (
+        <p className="runtime-inherited-note">{targetLabel(props.inventory?.runtimes.find((runtime) => runtime.id === props.defaultTarget.runtimeId) ?? null, props.defaultTarget, null)}</p>
+      )}
+      {custom && models.state === "error" ? <button type="button" className="button-quiet" onClick={models.retry}>Retry model list</button> : null}
+      <button type="button" className="button-primary" onClick={() => props.onConfirm(custom ? target : undefined)}>Add mention</button>
+    </div>
+  );
 }

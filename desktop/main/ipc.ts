@@ -1325,7 +1325,9 @@ function assertAgentMentions(value: unknown): AgentMention[] {
     if (seen.has(record.agentId)) continue;
     seen.add(record.agentId);
     if (seen.size > 3) throw new Error("Mention at most 3 Agents per message.");
-    mentions.push({ agentId: record.agentId, name: record.name });
+    mentions.push({ agentId: record.agentId, name: record.name,
+      ...(record.runtimeTarget === undefined ? {} : { runtimeTarget: assertRuntimeTarget(record.runtimeTarget) }),
+    });
   }
   return mentions;
 }

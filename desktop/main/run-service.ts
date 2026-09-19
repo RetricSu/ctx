@@ -693,8 +693,20 @@ export class TaskRunService {
       const agent = roster.find((candidate) => candidate.id === mention.agentId);
       if (!agent) throw new Error(`Agent ${mention.agentId} is not on the active roster.`);
       if (agent.id === task.ownerAgentId) throw new Error("@ another Agent, not the task owner — the main composer already talks to the owner.");
-      resolved.push({ agentId: agent.id, name: agent.name });
+      resolved.push({ agentId: agent.id, name: agent.name, ...(mention.runtimeTarget ? { runtimeTarget: mention.runtimeTarget } : {}) });
       if (resolved.length > MENTION_LIMIT) throw new Error(`Mention at most ${MENTION_LIMIT} Agents per message.`);
+    }
+    // Validate every target before recording the message or interrupting a conversation.
+    const inventory = await this.runtimeFactory.inspectAll();
+    for (const mention of resolved) {
+      const agent = roster.find((candidate) => candidate.id === mention.agentId)!;
+      const runtimeOverride = mention.runtimeTarget ?? agent.runtimeDefaults;
+      const prepared = await this.agentService.prepareAgentRun({ taskId, agentId: agent.id, inventory, ...(runtimeOverride ? { runtimeOverride } : {}) });
+      const live = this.liveDirects(taskId).find((active) => active.agentId === agent.id);
+      if (live && runtimeTargetKey(live.target) !== runtimeTargetKey(prepared.runtimeTarget)
+        && (!live.sessionIdle || live.pendingFollowups.length > 0 || live.sendingFollowup)) {
+        throw new Error(`${agent.name} is still replying. Wait for the reply or stop the conversation before changing its model.`);
+      }
     }
     const runs = await this.workflowService.listTaskAgentRuns(taskId);
     const latestMain = runs.filter((run) => run.lane === "main").at(-1) ?? null;
@@ -731,8 +743,12 @@ export class TaskRunService {
 
   /** Start or resume the single direct run between this Agent and the task. */
   private async mentionDirectRun(taskId: string, mention: AgentMention, message: string, invitedBy: string | null): Promise<void> {
+    const inventory = await this.runtimeFactory.inspectAll();
+    const agent = (await this.agentService.listAgents()).find((candidate) => candidate.id === mention.agentId);
+    const runtimeOverride = mention.runtimeTarget ?? agent?.runtimeDefaults;
+    const base = await this.agentService.prepareAgentRun({ taskId, agentId: mention.agentId, inventory, ...(runtimeOverride ? { runtimeOverride } : {}) });
     const live = this.liveDirects(taskId).find((active) => active.agentId === mention.agentId);
-    if (live) {
+    if (live && (invitedBy !== null || runtimeTargetKey(base.runtimeTarget) === runtimeTargetKey(live.target))) {
       const followup: QueuedFollowup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments: [], source: "direct-mention" };
       live.pendingFollowups.push(followup);
       await this.recordAndEmit(live, {
@@ -747,16 +763,15 @@ export class TaskRunService {
       if (live.sessionIdle && !live.idleHandling) await this.dispatchNextFollowup(live);
       return;
     }
+    if (live) await this.stopAgentRun(live.runId);
     const runs = await this.workflowService.listTaskAgentRuns(taskId);
     const ended = runs.filter((run) => run.lane === "direct"
       && run.agent.agentId === mention.agentId
       && ["idle", "needs_attention", "stopped", "failed"].includes(run.status)).at(-1) ?? null;
-    if (ended) {
+    if (ended && (invitedBy !== null || runtimeTargetKey(base.runtimeTarget) === runtimeTargetKey(ended.runtimeTarget))) {
       await this.resumeDirectRun(ended, message);
       return;
     }
-    const inventory = await this.runtimeFactory.inspectAll();
-    const base = await this.agentService.prepareAgentRun({ taskId, agentId: mention.agentId, inventory });
     // Direct conversations share the task worktree without owning it: always
     // read-only, regardless of the mentioned Agent's roster workspace mode.
     const prepared: PreparedAgentRun = {
@@ -773,11 +788,13 @@ export class TaskRunService {
       ...(invitedBy ? { invitedBy } : {}),
     });
     const parentContext = await this.parentLaneContext(taskId, DIRECT_PARENT_MESSAGE_COUNT, DIRECT_PARENT_CONTEXT_MAX);
+    const previousConversation = ended ? await this.recordedTranscript(ended.id) : "";
     const stageInstructions = [
       invitedBy
         ? `${invitedBy}, the owning Agent of this task, mentioned you in the main conversation. Reply directly to that message.`
         : "The user mentioned you in the main conversation of this task. Reply directly to that message.",
       "",
+      ...(previousConversation ? ["Previous direct conversation:", previousConversation, ""] : []),
       "Mentioning message:",
       message,
       ...(parentContext ? ["", "Recent main conversation (oldest to newest):", parentContext] : []),
