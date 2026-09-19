@@ -6,6 +6,7 @@ import { mergeToolDetail } from "../shared/tool-detail.js";
 import { isTransportFailure, reconnectResumedMessage, reconnectRuntimeMessage, reconnectStatusDetail } from "../shared/transport.js";
 import {
   runtimeTargetKey,
+  canReuseConversationTarget,
   runtimeErrorFromUnknown,
   type AgentRuntimeEvent,
   type AgentRuntimeFactory,
@@ -522,22 +523,12 @@ export class TaskRunService {
         workspaceMode: "read_only",
         target: run.runtimeTarget,
       });
-      let rejoined = false;
-      let sessionId: string | null = null;
-      if (run.sessionId && service.resumeSession) {
-        try {
-          await service.resumeSession(run.sessionId);
-          sessionId = run.sessionId;
-          rejoined = true;
-        } catch {
-          sessionId = null;
-        }
-      }
-      if (!sessionId) sessionId = await service.createSession(`${run.agent.name} side chat`);
+      const rejoined = await this.tryResumeSession(service, run.sessionId, run.runtimeTarget);
+      const sessionId = rejoined ? run.sessionId! : await service.createSession(`${run.agent.name} side chat`);
       resumed.sessionId = sessionId;
       // Capture the transcript before the new user message is recorded, so the
       // re-seed prompt never echoes the message it is about to deliver.
-      const transcript = rejoined ? "" : await this.recordedTranscript(run.id);
+      const transcript = rejoined ? null : await this.transcriptExcerpt(run.id);
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
       await this.recordAndEmit(resumed, {
         taskId: run.taskId,
@@ -693,8 +684,20 @@ export class TaskRunService {
       const agent = roster.find((candidate) => candidate.id === mention.agentId);
       if (!agent) throw new Error(`Agent ${mention.agentId} is not on the active roster.`);
       if (agent.id === task.ownerAgentId) throw new Error("@ another Agent, not the task owner — the main composer already talks to the owner.");
-      resolved.push({ agentId: agent.id, name: agent.name });
+      resolved.push({ agentId: agent.id, name: agent.name, ...(mention.runtimeTarget ? { runtimeTarget: mention.runtimeTarget } : {}) });
       if (resolved.length > MENTION_LIMIT) throw new Error(`Mention at most ${MENTION_LIMIT} Agents per message.`);
+    }
+    // Validate every target before recording the message or interrupting a conversation.
+    const inventory = await this.runtimeFactory.inspectAll();
+    for (const mention of resolved) {
+      const agent = roster.find((candidate) => candidate.id === mention.agentId)!;
+      const runtimeOverride = mention.runtimeTarget ?? agent.runtimeDefaults;
+      const prepared = await this.agentService.prepareAgentRun({ taskId, agentId: agent.id, inventory, ...(runtimeOverride ? { runtimeOverride } : {}) });
+      const live = this.liveDirects(taskId).find((active) => active.agentId === agent.id);
+      if (live && !this.canReuseConversation(live.target, prepared.runtimeTarget)
+        && (!live.sessionIdle || live.pendingFollowups.length > 0 || live.sendingFollowup)) {
+        throw new Error(`${agent.name} is still replying. Wait for the reply or stop the conversation before changing its runtime.`);
+      }
     }
     const runs = await this.workflowService.listTaskAgentRuns(taskId);
     const latestMain = runs.filter((run) => run.lane === "main").at(-1) ?? null;
@@ -731,8 +734,16 @@ export class TaskRunService {
 
   /** Start or resume the single direct run between this Agent and the task. */
   private async mentionDirectRun(taskId: string, mention: AgentMention, message: string, invitedBy: string | null): Promise<void> {
+    const inventory = await this.runtimeFactory.inspectAll();
+    const agent = (await this.agentService.listAgents()).find((candidate) => candidate.id === mention.agentId);
+    const runtimeOverride = mention.runtimeTarget ?? agent?.runtimeDefaults;
+    const base = await this.agentService.prepareAgentRun({ taskId, agentId: mention.agentId, inventory, ...(runtimeOverride ? { runtimeOverride } : {}) });
     const live = this.liveDirects(taskId).find((active) => active.agentId === mention.agentId);
-    if (live) {
+    if (live && (invitedBy !== null || this.canReuseConversation(live.target, base.runtimeTarget))) {
+      if (!invitedBy) {
+        live.target = base.runtimeTarget;
+        await this.workflowService.updateAgentRun(live.runId, { runtimeTarget: base.runtimeTarget });
+      }
       const followup: QueuedFollowup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments: [], source: "direct-mention" };
       live.pendingFollowups.push(followup);
       await this.recordAndEmit(live, {
@@ -747,16 +758,20 @@ export class TaskRunService {
       if (live.sessionIdle && !live.idleHandling) await this.dispatchNextFollowup(live);
       return;
     }
+    const liveBrief = live ? await this.captureSessionBrief({
+      active: live, sessionId: live.sessionId, target: live.target,
+      cwd: await this.workspaceRootFor(taskId), accessMode: live.accessMode,
+      workspaceMode: "read_only", runId: live.runId,
+    }) : null;
+    if (live) await this.stopAgentRun(live.runId);
     const runs = await this.workflowService.listTaskAgentRuns(taskId);
     const ended = runs.filter((run) => run.lane === "direct"
       && run.agent.agentId === mention.agentId
       && ["idle", "needs_attention", "stopped", "failed"].includes(run.status)).at(-1) ?? null;
     if (ended) {
-      await this.resumeDirectRun(ended, message);
+      await this.resumeDirectRun(ended, message, invitedBy ? ended.runtimeTarget : base.runtimeTarget, live ? liveBrief : undefined);
       return;
     }
-    const inventory = await this.runtimeFactory.inspectAll();
-    const base = await this.agentService.prepareAgentRun({ taskId, agentId: mention.agentId, inventory });
     // Direct conversations share the task worktree without owning it: always
     // read-only, regardless of the mentioned Agent's roster workspace mode.
     const prepared: PreparedAgentRun = {
@@ -772,7 +787,7 @@ export class TaskRunService {
       inputFingerprint: fingerprint,
       ...(invitedBy ? { invitedBy } : {}),
     });
-    const parentContext = await this.parentLaneContext(taskId, DIRECT_PARENT_MESSAGE_COUNT, DIRECT_PARENT_CONTEXT_MAX);
+    const parentContext = await this.parentLaneContext(taskId, DIRECT_PARENT_MESSAGE_COUNT, DIRECT_PARENT_CONTEXT_MAX, mention.agentId);
     const stageInstructions = [
       invitedBy
         ? `${invitedBy}, the owning Agent of this task, mentioned you in the main conversation. Reply directly to that message.`
@@ -793,8 +808,21 @@ export class TaskRunService {
   }
 
   /** Resume an ended direct run on the same run id, like side-chat resume. */
-  private async resumeDirectRun(run: AgentRun, message: string): Promise<void> {
+  private async resumeDirectRun(run: AgentRun, message: string, target = run.runtimeTarget, capturedBrief?: string | null): Promise<void> {
+    const previousTarget = run.runtimeTarget;
+    run = await this.workflowService.updateAgentRun(run.id, { runtimeTarget: target });
     const task = await this.projectService.getTask(run.taskId);
+    const compatibleSession = this.canReuseConversation(previousTarget, target);
+    const handoffBrief = !compatibleSession && capturedBrief === undefined
+      ? await this.captureSessionBrief({
+          sessionId: run.sessionId,
+          target: previousTarget,
+          cwd: task.worktreePath,
+          accessMode: run.effectiveAccessMode,
+          workspaceMode: "read_only",
+          runId: run.id,
+        })
+      : capturedBrief;
     const service = this.runtimeFactory.createService(run.runtimeTarget);
     const resumed: ActiveRun = {
       taskId: run.taskId,
@@ -834,22 +862,18 @@ export class TaskRunService {
         target: run.runtimeTarget,
         ...(resumed.toolSession ? { toolSession: resumed.toolSession } : {}),
       });
-      let rejoined = false;
-      let sessionId: string | null = null;
-      if (run.sessionId && service.resumeSession) {
-        try {
-          await service.resumeSession(run.sessionId);
-          sessionId = run.sessionId;
-          rejoined = true;
-        } catch {
-          sessionId = null;
-        }
-      }
-      if (!sessionId) sessionId = await service.createSession(`${run.agent.name} direct conversation`);
+      const rejoined = compatibleSession && await this.tryResumeSession(service, run.sessionId, target);
+      const transcript = rejoined
+        ? null
+        : handoffBrief !== undefined
+          ? handoffBrief
+          : compatibleSession
+            ? await this.transcriptExcerpt(run.id)
+            : null;
+      const sessionId = rejoined ? run.sessionId! : await service.createSession(`${run.agent.name} direct conversation`);
       resumed.sessionId = sessionId;
       // Capture the transcript before the new message is recorded so a re-seed
       // never echoes the message it is about to deliver.
-      const transcript = rejoined ? "" : await this.recordedTranscript(run.id);
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
       await this.recordAndEmit(resumed, {
         taskId: run.taskId,
@@ -873,7 +897,7 @@ export class TaskRunService {
         await service.prompt(sessionId, message, undefined, resumed.target.model ?? undefined);
       } else {
         const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
-        const parentContext = await this.parentLaneContext(run.taskId, DIRECT_PARENT_MESSAGE_COUNT, DIRECT_PARENT_CONTEXT_MAX);
+        const parentContext = await this.parentLaneContext(run.taskId, DIRECT_PARENT_MESSAGE_COUNT, DIRECT_PARENT_CONTEXT_MAX, run.agent.agentId);
         const stageInstructions = [
           "This direct @ conversation was restarted after its previous session ended. Continue the conversation from the recorded transcript.",
           ...(transcript ? [`Transcript so far:\n\n${transcript}`] : []),
@@ -933,7 +957,7 @@ export class TaskRunService {
   }
 
   /** Messages of this task's main lane only: user follow-ups and owner assistant text. */
-  private async parentLaneMessages(taskId: string): Promise<Array<{ role: "user" | "assistant"; name: string; text: string; createdAt: string }>> {
+  private async parentLaneMessages(taskId: string, excludeDirectAgentId?: string): Promise<Array<{ role: "user" | "assistant"; name: string; text: string; createdAt: string }>> {
     const mainRuns = (await this.workflowService.listTaskAgentRuns(taskId)).filter((run) => run.lane === "main");
     const messages: Array<{ role: "user" | "assistant"; name: string; text: string; createdAt: string }> = [];
     for (const run of mainRuns) {
@@ -956,7 +980,11 @@ export class TaskRunService {
           && typeof record.payload.message === "string"
           && record.payload.message.trim()
           && record.payload.status === "sent"
-          && record.payload.source !== "squad-assignment") {
+          && record.payload.source !== "squad-assignment"
+          && !(record.payload.source === "direct-mention"
+            && excludeDirectAgentId
+            && Array.isArray(record.payload.mentions)
+            && record.payload.mentions.some((mention) => mention.agentId === excludeDirectAgentId))) {
           flushAssistant();
           messages.push({ role: "user", name: "User", text: record.payload.message.trim(), createdAt: record.createdAt });
         }
@@ -967,8 +995,10 @@ export class TaskRunService {
   }
 
   /** The last `limit` main-lane messages, hard-capped at `cap` characters. */
-  private async parentLaneContext(taskId: string, limit: number, cap: number): Promise<string> {
-    const page = (await this.parentLaneMessages(taskId)).slice(-limit);
+  private async parentLaneContext(taskId: string, limit: number, cap: number, excludeDirectAgentId: string): Promise<string> {
+    // Direct messages have their own sent/cancelled history. Do not re-inject
+    // this Agent's main-timeline mirrors (which can include an undelivered send).
+    const page = (await this.parentLaneMessages(taskId, excludeDirectAgentId)).slice(-limit);
     const joined = page.map((message) => `${message.role === "user" ? "User" : message.name}: ${message.text}`).join("\n\n");
     return joined.length > cap ? `…\n\n${joined.slice(-cap)}` : joined;
   }
@@ -1355,8 +1385,11 @@ export class TaskRunService {
       const run = await this.workflowService.createAgentRun({ taskId: task.id, prepared, inputFingerprint: fingerprint });
       const currentBriefingHash = await this.currentBriefingHash(task.id);
       const canResume = this.runtimeSupportsResume(prepared.runtimeTarget);
-      const continuity = this.evaluateContinuity(task, prepared.runtimeTarget.runtimeId, currentBriefingHash, canResume);
-      const switchedRuntime = Boolean(task.conversation && task.conversation.runtimeId !== prepared.runtimeTarget.runtimeId);
+      const continuity = this.evaluateContinuity(task, prepared.runtimeTarget, currentBriefingHash, canResume);
+      const switchedRuntime = Boolean(task.conversation && !this.canReuseConversation(
+        task.conversation.target ?? { ...prepared.runtimeTarget, runtimeId: task.conversation.runtimeId as RuntimeTarget["runtimeId"], profileId: null },
+        prepared.runtimeTarget,
+      ));
       const messages: QueuedFollowup[] = [...(task.conversationOutbox ?? []).map((entry) => ({ id: entry.id, message: entry.message, attachments: [] })), followup];
       let strandedAfterResume: QueuedFollowup[] = [];
       if (continuity.mode === "resume" && task.conversation) {
@@ -1368,16 +1401,27 @@ export class TaskRunService {
         }
       }
       let handoff = await this.workflowService.latestHandoff(task.id, task.ownerAgentId);
-      const alreadyCaptured = Boolean(handoff?.summaryDocument && handoff.successCriteria.includes(RUNTIME_SWITCH_INSTRUCTIONS));
-      if (continuity.mode === "fresh" && switchedRuntime && task.conversation && !alreadyCaptured) {
+      const conversationRun = task.conversation
+        ? [...await this.workflowService.listTaskAgentRuns(task.id)]
+            .reverse()
+            .find((candidate) => candidate.sessionId === task.conversation?.sessionId) ?? null
+        : null;
+      const alreadyCaptured = Boolean(
+        handoff?.summaryDocument
+        && handoff.fromRunId === conversationRun?.id
+        && handoff.successCriteria.includes(RUNTIME_SWITCH_INSTRUCTIONS),
+      );
+      if (task.conversation && !alreadyCaptured) {
         await this.emitStatusEvent(
           run.taskId,
           run.id,
           run.agent.agentId,
           "running",
-          "Summarizing the previous conversation before switching runtimes.",
+          switchedRuntime
+            ? "Summarizing the previous conversation before switching runtimes."
+            : "Rebuilding the conversation from its previous session or recorded history.",
         );
-        handoff = await this.captureConversationBrief(task, task.conversation) ?? handoff;
+        handoff = await this.captureConversationBrief(task, task.conversation, switchedRuntime) ?? handoff;
       }
       if (continuity.mode === "fresh" && task.conversation && continuity.reason !== "first-run") {
         const reasonMessage = switchedRuntime
@@ -1473,7 +1517,7 @@ export class TaskRunService {
     if (targetRunId) {
       const switchedTarget = Boolean(
         input.runtimeTarget && live && live.runId === targetRunId
-        && runtimeTargetKey(input.runtimeTarget) !== runtimeTargetKey(live.target),
+        && !this.canReuseConversation(live.target, input.runtimeTarget),
       );
       if (switchedTarget && live && !live.sessionIdle) {
         throw new Error("Wait for the Manager to finish this turn before switching runtimes.");
@@ -1482,6 +1526,10 @@ export class TaskRunService {
         await this.releaseDeskLive(live);
       }
       if (live && live.runId === targetRunId && !switchedTarget) {
+        if (input.runtimeTarget) {
+          live.target = resolveInventoryRuntimeTarget(input.runtimeTarget, await this.runtimeFactory.inspectAll());
+          await this.workflowService.updateAgentRun(live.runId, { runtimeTarget: live.target });
+        }
         return this.sendDeskFollowup(live, message, attachments);
       }
       const run = await this.workflowService.getAgentRun(targetRunId);
@@ -1564,10 +1612,7 @@ export class TaskRunService {
     const task = await this.projectService.getTask(input.taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and its conversation model can no longer be changed.`);
     const active = this.activeRun(input.taskId);
-    const runtimeChanged = Boolean(active && (
-      active.target.runtimeId !== input.runtimeTarget.runtimeId
-      || active.target.profileId !== input.runtimeTarget.profileId
-    ));
+    const runtimeChanged = Boolean(active && !this.canReuseConversation(active.target, input.runtimeTarget));
     if (active && runtimeChanged && !active.sessionIdle) {
       throw new Error("Wait for the Agent to finish this turn before switching runtimes.");
     }
@@ -2253,25 +2298,27 @@ export class TaskRunService {
     if (runtimeOverride && runtimeTargetKey(runtimeOverride) !== runtimeTargetKey(previousTarget)) {
       const inventory = await this.runtimeFactory.inspectAll();
       target = resolveInventoryRuntimeTarget(runtimeOverride, inventory);
-      // Mark the run busy before the brief capture so the desk panel head and
-      // the thread are never left on a blank "Idle" while the handoff is active.
-      run = await this.workflowService.updateAgentRun(run.id, { status: "running", completedAt: null });
-      await this.emitStatusEvent(
-        deskId,
-        run.id,
-        run.agent.agentId,
-        "running",
-        "Summarizing the previous conversation before switching runtimes.",
-      );
-      continuityBrief = await this.captureOfflineSessionBrief({
-        sessionId: run.sessionId,
-        target: previousTarget,
-        cwd: await this.workspaceRootFor(deskId),
-        accessMode: run.effectiveAccessMode,
-        workspaceMode: "read_only",
-        runId: run.id,
-      });
-      switchedRuntime = true;
+      switchedRuntime = !this.canReuseConversation(previousTarget, target);
+      if (switchedRuntime) {
+        // Mark the run busy before the brief capture so the desk panel head and
+        // the thread are never left on a blank "Idle" while the handoff is active.
+        run = await this.workflowService.updateAgentRun(run.id, { status: "running", completedAt: null });
+        await this.emitStatusEvent(
+          deskId,
+          run.id,
+          run.agent.agentId,
+          "running",
+          "Summarizing the previous conversation before switching runtimes.",
+        );
+        continuityBrief = await this.captureSessionBrief({
+          sessionId: run.sessionId,
+          target: previousTarget,
+          cwd: await this.workspaceRootFor(deskId),
+          accessMode: run.effectiveAccessMode,
+          workspaceMode: "read_only",
+          runId: run.id,
+        });
+      }
       run = await this.workflowService.updateAgentRun(run.id, { runtimeTarget: target });
     }
     const service = this.runtimeFactory.createService(target);
@@ -2313,18 +2360,11 @@ export class TaskRunService {
         target,
         ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
-      let rejoined = false;
-      let sessionId: string | null = null;
-      if (!switchedRuntime && run.sessionId && service.resumeSession) {
-        try {
-          await service.resumeSession(run.sessionId);
-          sessionId = run.sessionId;
-          rejoined = true;
-        } catch {
-          sessionId = null;
-        }
+      const rejoined = !switchedRuntime && await this.tryResumeSession(service, run.sessionId, target);
+      if (!rejoined && !switchedRuntime) {
+        continuityBrief = await this.transcriptExcerpt(run.id);
       }
-      if (!sessionId) sessionId = await service.createSession("Manager desk");
+      const sessionId = rejoined ? run.sessionId! : await service.createSession("Manager desk");
       active.sessionId = sessionId;
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
       await this.recordAndEmit(active, {
@@ -2350,7 +2390,7 @@ export class TaskRunService {
         this.recordTurnPrompt(active, message, undefined, active.target.model ?? undefined, attachments.length > 0);
         await service.prompt(sessionId, message, undefined, active.target.model ?? undefined, attachments);
       } else {
-        const transcript = switchedRuntime ? continuityBrief : await this.recordedTranscript(run.id);
+        const transcript = continuityBrief;
         const stageInstructions = [
           switchedRuntime
             ? "This Manager conversation was restarted after switching Agent runtimes."
@@ -2963,31 +3003,6 @@ export class TaskRunService {
     return null;
   }
 
-  /** Rebuild a readable transcript from the recorded events of one run (side chat or desk). */
-  private async recordedTranscript(runId: string): Promise<string> {
-    const events = await this.eventStore.list(runId);
-    const lines: string[] = [];
-    let assistant = "";
-    const flushAssistant = () => {
-      const text = assistant.trim();
-      assistant = "";
-      if (text) lines.push(`Assistant: ${text}`);
-    };
-    for (const event of events) {
-      if (event.kind === "text" && typeof event.payload.text === "string") {
-        assistant += event.payload.text;
-        continue;
-      }
-      if (event.kind === "followup" && typeof event.payload.message === "string" && event.payload.message.trim()) {
-        flushAssistant();
-        lines.push(`User: ${event.payload.message.trim()}`);
-      }
-    }
-    flushAssistant();
-    const transcript = lines.join("\n\n");
-    return transcript.length > 12_000 ? `…\n\n${transcript.slice(-12_000)}` : transcript;
-  }
-
   /** Salvage a sendable summary from a side chat whose session is already gone. */
   private async sideChatTranscriptSummary(runId: string): Promise<string | null> {
     const events = await this.eventStore.list(runId);
@@ -3255,10 +3270,25 @@ ${message}`;
       ?? target.runtimeId !== "codex";
   }
 
+  private canReuseConversation(previous: RuntimeTarget, next: RuntimeTarget): boolean {
+    return this.runtimeFactory.canReuseConversation?.(previous, next)
+      ?? canReuseConversationTarget(previous, next);
+  }
+
+  private async tryResumeSession(service: AgentRuntimeService, sessionId: string | null, target: RuntimeTarget): Promise<boolean> {
+    if (!sessionId || !this.runtimeSupportsResume(target) || !service.resumeSession) return false;
+    try {
+      await service.resumeSession(sessionId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private sessionRuntimeDiffers(active: ActiveRun, task: TaskRecord): boolean {
     const desired = task.runtimeTarget;
     if (!desired) return false;
-    return desired.runtimeId !== active.target.runtimeId || desired.profileId !== active.target.profileId;
+    return !this.canReuseConversation(active.target, desired);
   }
 
   private desiredEffectiveAccessMode(task: TaskRecord, fallbackCeiling: TaskAccessMode): TaskAccessMode {
@@ -3274,25 +3304,18 @@ ${message}`;
   }
 
   private async handoffLiveSessionForRuntimeSwitch(active: ActiveRun): Promise<void> {
-    const summary = await this.requestHandoffSummary(active, RUNTIME_SWITCH_INSTRUCTIONS);
     const task = await this.projectService.getTask(active.taskId);
-    const brief = summary ?? await this.transcriptBrief(task, task.conversation ?? null);
+    const brief = await this.captureSessionBrief({
+      active, sessionId: active.sessionId, target: active.target, cwd: task.worktreePath,
+      accessMode: active.accessMode, workspaceMode: active.workspaceMode, runId: active.runId,
+      initialUserMessage: task.initialMessage ?? task.title,
+    });
     const snapshot = await this.projectService.captureDeliverySnapshot(active.taskId);
     const fromRun = await this.workflowService.getAgentRun(active.runId);
     await this.workflowService.saveHandoff(
       await this.handoffDraft(task, fromRun, task.ownerAgentId, snapshot, RUNTIME_SWITCH_INSTRUCTIONS, brief),
     );
     await this.completeAndReleaseActive(active, []);
-  }
-
-  private async transcriptBrief(task: TaskRecord, conversation: TaskConversationState | null): Promise<string | null> {
-    const runs = (await this.workflowService.listTaskAgentRuns(task.id))
-      .filter((run) => run.lane === "main");
-    const fromRun = (conversation && [...runs].reverse().find((run) => run.sessionId === conversation.sessionId))
-      ?? runs.at(-1)
-      ?? null;
-    if (!fromRun) return null;
-    return this.transcriptExcerpt(fromRun.id, task.initialMessage ?? task.title);
   }
 
   /** Shared runtime-switch fallback: a sent-message transcript excerpt from one run. */
@@ -3334,7 +3357,8 @@ ${message}`;
   }
 
   /** Ask the original session for a handoff brief; fall back to a transcript excerpt. */
-  private async captureOfflineSessionBrief(input: {
+  private async captureSessionBrief(input: {
+    active?: ActiveRun;
     sessionId: string | null;
     target: RuntimeTarget;
     cwd: string;
@@ -3344,7 +3368,9 @@ ${message}`;
     initialUserMessage?: string | null;
   }): Promise<string | null> {
     let summary: string | null = null;
-    if (input.sessionId && this.runtimeSupportsResume(input.target)) {
+    if (input.active) {
+      summary = await this.requestHandoffSummary(input.active, RUNTIME_SWITCH_INSTRUCTIONS);
+    } else if (input.sessionId && this.runtimeSupportsResume(input.target)) {
       summary = await this.requestOfflineSessionBrief(input.sessionId, input.target, {
         cwd: input.cwd,
         accessMode: input.accessMode,
@@ -3358,6 +3384,7 @@ ${message}`;
   private async captureConversationBrief(
     task: TaskRecord,
     conversation: TaskConversationState,
+    requestSummary = true,
   ): Promise<HandoffArtifact | null> {
     try {
       const fromRun = [...await this.workflowService.listTaskAgentRuns(task.id)]
@@ -3369,15 +3396,19 @@ ${message}`;
         model: null,
         reasoningEffort: null,
       };
-      const summaryDocument = await this.captureOfflineSessionBrief({
-        sessionId: conversation.sessionId,
-        target: oldTarget,
-        cwd: task.worktreePath,
-        accessMode: task.accessMode ?? "ask",
-        workspaceMode: "read_write",
-        runId: fromRun?.id ?? null,
-        initialUserMessage: task.initialMessage ?? task.title,
-      });
+      const summaryDocument = requestSummary
+        ? await this.captureSessionBrief({
+            sessionId: conversation.sessionId,
+            target: oldTarget,
+            cwd: task.worktreePath,
+            accessMode: task.accessMode ?? "ask",
+            workspaceMode: "read_write",
+            runId: fromRun?.id ?? null,
+            initialUserMessage: task.initialMessage ?? task.title,
+          })
+        : fromRun
+          ? await this.transcriptExcerpt(fromRun.id, task.initialMessage ?? task.title)
+          : null;
       const snapshot = await this.projectService.captureDeliverySnapshot(task.id);
       return await this.workflowService.saveHandoff(
         await this.handoffDraft(
@@ -3427,7 +3458,7 @@ ${message}`;
           timer = null;
           const partial = output.trim();
           finish(partial ? partial.slice(-20_000) : null);
-        }, HANDOFF_SUMMARY_TIMEOUT_MS);
+        }, this.handoffSummaryTimeoutMs);
         unsubscribe = service.subscribe((event) => {
           if (event.kind === "text" && (!event.sessionId || event.sessionId === sessionId)) {
             output += event.delta ?? event.text ?? "";
@@ -3455,13 +3486,14 @@ ${message}`;
 
   private evaluateContinuity(
     task: TaskRecord,
-    runtimeId: string,
+    target: RuntimeTarget,
     currentBriefingHash: string,
     canResume = true,
   ): { mode: "resume" } | { mode: "fresh"; reason: "first-run" | "runtime-no-resume" | "runtime-changed" | "briefing-changed" } {
     if (!task.conversation) return { mode: "fresh", reason: "first-run" };
     if (!canResume) return { mode: "fresh", reason: "runtime-no-resume" };
-    if (task.conversation.runtimeId !== runtimeId) return { mode: "fresh", reason: "runtime-changed" };
+    const previousTarget = task.conversation.target ?? { ...target, runtimeId: task.conversation.runtimeId as RuntimeTarget["runtimeId"], profileId: null };
+    if (!this.canReuseConversation(previousTarget, target)) return { mode: "fresh", reason: "runtime-changed" };
     if (task.conversation.briefingHash !== currentBriefingHash) return { mode: "fresh", reason: "briefing-changed" };
     return { mode: "resume" };
   }
@@ -3516,7 +3548,9 @@ ${message}`;
         target: run.runtimeTarget,
         ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
-      if (service.resumeSession) await service.resumeSession(conversation.sessionId);
+      if (!await this.tryResumeSession(service, conversation.sessionId, run.runtimeTarget)) {
+        throw new Error("The previous conversation session could not be resumed.");
+      }
       active.sessionId = conversation.sessionId;
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId: conversation.sessionId });
       const task = await this.projectService.getTask(run.taskId);
@@ -4599,20 +4633,10 @@ ${message}`;
         target: run.runtimeTarget,
         ...(resumed.toolSession ? { toolSession: resumed.toolSession } : {}),
       });
-      let rejoined = false;
-      let sessionId: string | null = null;
-      if (run.sessionId && service.resumeSession) {
-        try {
-          await service.resumeSession(run.sessionId);
-          sessionId = run.sessionId;
-          rejoined = true;
-        } catch {
-          sessionId = null;
-        }
-      }
-      if (!sessionId) sessionId = await service.createSession(`${run.agent.name} squad assignment`);
+      const rejoined = await this.tryResumeSession(service, run.sessionId, run.runtimeTarget);
+      const sessionId = rejoined ? run.sessionId! : await service.createSession(`${run.agent.name} squad assignment`);
       resumed.sessionId = sessionId;
-      const transcript = rejoined ? "" : await this.recordedTranscript(run.id);
+      const transcript = rejoined ? null : await this.transcriptExcerpt(run.id);
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
       if (leader.sessionIdle) {
         await this.workflowService.updateAgentRun(leader.runId, { status: "idle", issue: null });

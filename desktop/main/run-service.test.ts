@@ -5670,3 +5670,152 @@ async function parkedSquadWithReviewer(input: {
   assert.ok(memberRun);
   return { projectService, runService, task, leader, member, memberRun, tools };
 }
+
+
+test("direct mentions change models in the same runtime session and resume it after stop", async () => {
+  const repo = makeRepo();
+  const projectService = new ProjectService({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-mention-model-")), idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Mention model", checkCommand: "" });
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const fake = new FakeOpenCodeRun(); services.push(fake); return fake;
+  }));
+  try {
+    await runService.runTask(task.id);
+    const target = { runtimeId: "opencode" as const, profileId: null, model: { providerId: "test", modelId: "custom-model" }, reasoningEffort: null };
+    const mention = { agentId: "agent_builder", name: "Builder", runtimeTarget: target };
+    await runService.sendFollowup({ taskId: task.id, message: "custom question", mentions: [mention] });
+    const direct = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct")!;
+    assert.deepEqual(services[1]!.starts[0]?.target?.model, target.model);
+    const changed = { ...target, model: { providerId: "another-provider", modelId: "another-model" } };
+    await runService.sendFollowup({ taskId: task.id, message: "new model, same session", mentions: [{ ...mention, runtimeTarget: changed }] });
+    services[1]!.emit({ kind: "idle", sessionId: "session-run" });
+    await waitForCondition(() => services[1]!.prompts.length === 2);
+    assert.deepEqual(services[1]!.prompts[1]!.model, changed.model);
+    assert.equal(services[1]!.sessions.length, 1);
+    assert.equal(services.length, 2);
+    await runService.stopAgentRun(direct.id);
+    await runService.sendFollowup({ taskId: task.id, message: "default question", mentions: [{ agentId: "agent_builder", name: "Builder" }] });
+    const runs = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0]!.id, direct.id);
+    assert.notDeepEqual(runs[0]!.runtimeTarget.model, changed.model);
+    assert.deepEqual(services[2]!.resumes, ["session-run"]);
+    assert.equal(services[2]!.sessions.length, 0);
+    assert.equal(services[2]!.prompts[0]!.prompt, "default question");
+  } finally {
+    await runService.shutdown();
+  }
+});
+
+test("a runtime-declared model boundary sends a direct conversation through handoff", async () => {
+  const projectService = new ProjectService({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-direct-model-boundary-")), idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(makeRepo());
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Model boundary", checkCommand: "" });
+  const owner = new FakeOpenCodeRun();
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  const services = [owner, previous, next];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({ runtimes: [fakeRuntimeDescriptor("opencode", "OpenCode")] }),
+    createService: () => services.shift()! as unknown as AgentRuntimeService,
+    supportsConversationResume: () => true,
+    canReuseConversation: (before, after) => before.runtimeId === after.runtimeId
+      && before.profileId === after.profileId
+      && before.model?.modelId === after.model?.modelId,
+  };
+  const runService = new TaskRunService(projectService, factory);
+  const first = {
+    agentId: "agent_builder",
+    name: "Builder",
+    runtimeTarget: { runtimeId: "opencode" as const, profileId: null, model: { providerId: "test", modelId: "small" }, reasoningEffort: null },
+  };
+  try {
+    await runService.runTask(task.id);
+    await runService.sendFollowup({ taskId: task.id, message: "Start small", mentions: [first] });
+    const direct = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct")!;
+    previous.emit({ kind: "text", sessionId: "session-run", text: "Keep the existing contract." });
+    previous.emit({ kind: "idle", sessionId: "session-run" });
+    await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).find((run) => run.id === direct.id)?.status === "idle");
+    previous.promptHook = async (sessionId, prompt) => {
+      if (!prompt.includes("handing this task off")) return;
+      previous.emit({ kind: "text", sessionId, text: "Boundary handoff: preserve the contract." });
+      previous.emit({ kind: "idle", sessionId });
+    };
+    await runService.sendFollowup({
+      taskId: task.id,
+      message: "Continue on the large model",
+      mentions: [{
+        ...first,
+        runtimeTarget: { ...first.runtimeTarget, model: { providerId: "test", modelId: "large" } },
+      }],
+    });
+    assert.equal((await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct").length, 1);
+    assert.equal(next.resumes.length, 0);
+    assert.equal(next.sessions.length, 1);
+    assert.match(next.prompts[0]?.prompt ?? "", /Boundary handoff: preserve the contract/);
+    assert.match(next.prompts[0]?.prompt ?? "", /Continue on the large model/);
+  } finally {
+    await runService.shutdown();
+  }
+});
+
+for (const scenario of ["live-summary", "offline-summary", "lost-session", "summary-timeout"] as const) {
+  test(`direct runtime handoff uses shared continuity: ${scenario}`, async () => {
+    const projectService = new ProjectService({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-direct-handoff-")), idGenerator: deterministicIds() });
+    const preflight = await projectService.selectRepository(makeRepo());
+    const task = await projectService.createTask({ repoId: preflight.repoId, title: "Direct handoff", checkCommand: "" });
+    const owner = new FakeOpenCodeRun();
+    const previous = new FakeOpenCodeRun();
+    const summary = new FakeOpenCodeRun();
+    const next = new FakeOpenCodeRun();
+    const originals = [owner, previous, summary];
+    const factory: AgentRuntimeFactory = {
+      inspectAll: async () => ({ runtimes: [fakeRuntimeDescriptor("opencode", "OpenCode"), fakeRuntimeDescriptor("pi", "Pi")] }),
+      createService: (target) => (target.runtimeId === "pi" ? next : originals.shift()!) as unknown as AgentRuntimeService,
+      supportsConversationResume: () => true,
+    };
+    const runService = new TaskRunService(projectService, factory, undefined, undefined, undefined, { handoffSummaryTimeoutMs: 30 });
+    const mention = { agentId: "agent_builder", name: "Builder" };
+    try {
+      await runService.runTask(task.id);
+      await runService.sendFollowup({ taskId: task.id, message: "Keep this sent decision", mentions: [mention] });
+      const direct = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct")!;
+      const switched = { ...mention, runtimeTarget: { runtimeId: "pi" as const, profileId: null, model: null, reasoningEffort: null } };
+      await assert.rejects(runService.sendFollowup({ taskId: task.id, message: "Cannot switch mid-turn", mentions: [switched] }), /still replying/);
+      previous.emit({ kind: "text", sessionId: "session-run", text: "Preserve the cache boundary." });
+      if (scenario === "live-summary") {
+        previous.emit({ kind: "idle", sessionId: "session-run" });
+        await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).find((run) => run.id === direct.id)?.status === "idle");
+      } else {
+        await runService.sendFollowup({ taskId: task.id, message: "UNSENT private draft", mentions: [mention] });
+        await runService.stopAgentRun(direct.id);
+      }
+      const summarizer = scenario === "live-summary" ? previous : summary;
+      if (scenario === "lost-session") summarizer.resumeSession = async () => { throw new Error("Session expired"); };
+      if (scenario === "live-summary" || scenario === "offline-summary") {
+        summarizer.promptHook = async (sessionId, prompt) => {
+          if (!prompt.includes("handing this task off")) return;
+          summarizer.emit({ kind: "text", sessionId, text: "Shared handoff: preserve the cache boundary." });
+          summarizer.emit({ kind: "idle", sessionId });
+        };
+      }
+      await runService.sendFollowup({ taskId: task.id, message: "Continue on Pi", mentions: [switched] });
+      assert.equal(next.resumes.length, 0);
+      assert.equal(next.sessions.length, 1);
+      const prompt = next.prompts[0]!.prompt;
+      assert.match(prompt, /Continue on Pi/);
+      assert.match(prompt, /[Pp]reserve the cache boundary/);
+      assert.doesNotMatch(prompt, /UNSENT private draft|Cannot switch mid-turn/);
+      if (scenario === "live-summary" || scenario === "offline-summary") {
+        assert.match(prompt, /Shared handoff/);
+      } else {
+        assert.match(prompt, /Conversation transcript excerpt/);
+        assert.equal(prompt.split("Keep this sent decision").length - 1, 1);
+      }
+    } finally {
+      await runService.shutdown();
+    }
+  });
+}

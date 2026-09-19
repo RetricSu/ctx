@@ -1130,6 +1130,8 @@ function ComposerPanel(props: {
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
   agentMenuOpen?: boolean;
+  mentionModelOpen?: boolean;
+  mentionModelCustom?: boolean;
   diffSummary?: WorktreeDiffSummary | null;
   beforeComposer?: ReactNode;
   showContext?: boolean;
@@ -1144,13 +1146,20 @@ function ComposerPanel(props: {
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (props.mentionModelOpen) {
+      hostRef.current?.querySelector<HTMLButtonElement>(".composer-mention-item")?.click();
+      if (props.mentionModelCustom) requestAnimationFrame(() => {
+        const mode = hostRef.current?.querySelector<HTMLSelectElement>(".composer-mention-model select");
+        if (mode) { mode.value = "custom"; mode.dispatchEvent(new Event("change", { bubbles: true })); }
+      });
+    }
     if (props.agentMenuOpen) {
       hostRef.current?.querySelector("details.agent-picker")?.setAttribute("open", "");
     }
     if (props.runtimeMenuOpen) {
       hostRef.current?.querySelector("details.runtime-picker")?.setAttribute("open", "");
     }
-  }, [props.agentMenuOpen, props.runtimeMenuOpen]);
+  }, [props.agentMenuOpen, props.runtimeMenuOpen, props.mentionModelOpen, props.mentionModelCustom]);
   const availability: ComposerAvailability = {
     composerLocked: props.disabled === true,
     accessLocked: props.accessDisabled === true,
@@ -1181,10 +1190,17 @@ function ComposerPanel(props: {
         agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
         squads={props.squads ?? []}
         owner={props.owner ?? null}
-        runtimeInventory={null}
+        runtimeInventory={props.mentionModelOpen ? makeRuntimeInventory(true) : null}
         runtimeTarget={runtimeTarget}
         {...(props.runtimeInherited !== undefined ? { runtimeInherited: props.runtimeInherited } : {})}
-        modelCatalog={null}
+        modelCatalog={props.mentionModelOpen ? {
+          runtimeId: "opencode", profileId: null,
+          models: ["gpt-5.2", "custom-model"].map((modelId) => ({
+            runtimeId: "opencode", profileId: null, providerId: "github", providerName: "GitHub",
+            modelId, modelName: modelId, status: "active", variants: [],
+            reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "high", isDefault: false,
+          })),
+        } : null}
         runtimeModelState={props.runtimeModelState ?? "ready"}
         voiceStatus="idle"
         voiceElapsedSeconds={0}
@@ -4179,6 +4195,36 @@ const catalog: FixtureSection[] = [
             ]}
           />
         ),
+      },
+      {
+        id: "mention-model",
+        title: "@ model confirmation",
+        width: 560,
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 180 }}><ComposerPanel value="@" mentionModelOpen mentionCandidates={[forge]} /></div>,
+      },
+      {
+        id: "mention-model-dark",
+        title: "@ model confirmation dark",
+        width: 360,
+        theme: "dark",
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 180 }}><ComposerPanel value="@" mentionModelOpen mentionCandidates={[forge]} /></div>,
+      },
+      {
+        id: "mention-model-custom",
+        title: "@ custom model",
+        width: 560,
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 340 }}><ComposerPanel value="@" mentionModelOpen mentionModelCustom mentionCandidates={[forge]} /></div>,
+      },
+      {
+        id: "mention-model-custom-dark",
+        title: "@ custom model dark",
+        width: 360,
+        theme: "dark",
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 340 }}><ComposerPanel value="@" mentionModelOpen mentionModelCustom mentionCandidates={[forge]} /></div>,
       },
       {
         id: "mention-chips",

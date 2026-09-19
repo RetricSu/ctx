@@ -39,8 +39,12 @@ Structured field, not naked text as source of truth.
 interface AgentMention {
   agentId: string;
   name: string;
+  runtimeTarget?: RuntimeTarget;
 }
 ```
+
+Omitting `runtimeTarget` uses the mentioned Agent's default. Supplying it is a
+conversation target override for that Agent's direct card.
 
 - `TaskFollowupInput.mentions?: AgentMention[]` (user composer / card).
 - Followup events: `source` may be `"direct-mention"`; optional `mentions`.
@@ -64,6 +68,26 @@ Parser for **owner assistant text only** (user composer always sends structured 
 2. **Do not** push it onto the owner’s `pendingFollowups`. Do not start/wake the owner.
 3. For each mention, start or resume that Agent’s direct run with the message body.
 4. If there is no main run yet, reject: task must have started.
+
+### Direct conversation continuity
+
+Use the same target compatibility and handoff policy as the main conversation
+and Manager desk:
+
+- A provider session is reusable when runtime and profile are unchanged. Model
+  and reasoning changes apply to the next prompt in that session, as established
+  by ADR 0007. A runtime factory may declare a stricter model boundary; do not
+  infer one from model names.
+- A live or parked compatible direct conversation keeps the same Agent Run and
+  card. Rejoin the persisted provider session when the adapter supports it.
+- A runtime or profile change waits for the current turn to become idle, asks
+  the old session for a handoff brief, then starts a fresh provider session on
+  the selected target while retaining the same direct card.
+- If the old session cannot produce a brief, use the bounded deterministic event
+  transcript. It includes only messages whose latest status is `sent`, dedupes
+  append-only follow-up records, and excludes queued or cancelled messages.
+- If a compatible provider session can no longer be rejoined, skip a redundant
+  summary attempt and seed the fresh session from that deterministic transcript.
 
 ### User message without mentions
 
