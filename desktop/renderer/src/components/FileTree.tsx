@@ -4,7 +4,7 @@ import { ChevronRight, Circle, File, Folder, FolderOpen, GitCommitHorizontal, Lo
 import type { FileTreeNode, ProjectFilePreview, ProjectFileTree } from "../../../shared/ipc.js";
 import { FilePreview } from "./FilePreview.js";
 
-interface FileTreeProps {
+export interface FileTreeProps {
   repoId: string;
   taskId: string | null;
   projectName: string;
@@ -14,6 +14,9 @@ interface FileTreeProps {
     name: string;
     preview: ProjectFilePreview | null;
   } | null;
+  autoPreviewToken?: number;
+  onClosePreview?(): void;
+  onViewChange?(view: "changes" | "all"): void;
 }
 
 interface PreviewState {
@@ -44,6 +47,17 @@ export function FileTree(props: FileTreeProps): ReactElement {
       : null,
   );
   const previewRequest = useRef(0);
+  const lastHandledTokenRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!props.autoPreviewToken || props.autoPreviewToken === lastHandledTokenRef.current) return;
+    if (!tree) return;
+    lastHandledTokenRef.current = props.autoPreviewToken;
+    const firstFile = findFirstFileNode(tree.entries, true);
+    if (firstFile) {
+      void openPreview(firstFile);
+    }
+  }, [props.autoPreviewToken, tree]);
 
   useEffect(() => {
     if (props.tree) {
@@ -87,6 +101,13 @@ export function FileTree(props: FileTreeProps): ReactElement {
     setPreview(null);
   }, [props.repoId, props.taskId, Boolean(props.tree)]);
 
+  const switchView = async (nextView: "changes" | "all") => {
+    if (nextView === (tree?.view ?? view)) return;
+    setView(nextView);
+    props.onViewChange?.(nextView);
+    await reload(true, nextView);
+  };
+
   const toggle = (path: string) => {
     setExpanded((current) => {
       const next = new Set(current);
@@ -97,6 +118,7 @@ export function FileTree(props: FileTreeProps): ReactElement {
   };
 
   const openPreview = async (node: FileTreeNode) => {
+    setExpanded((current) => ensureAncestorsExpanded(current, node.path));
     const api = window.ctxDesktop;
     if (!api) return;
     const request = previewRequest.current + 1;
@@ -170,8 +192,7 @@ export function FileTree(props: FileTreeProps): ReactElement {
               aria-label={(tree.view ?? view) === "changes" ? "Show all files" : "Show changed files"}
               onClick={() => {
                 const nextView = (tree.view ?? view) === "changes" ? "all" : "changes";
-                setView(nextView);
-                void reload(true, nextView);
+                void switchView(nextView);
               }}
             >
               {(tree.view ?? view) === "changes" ? "All files" : "Changes"}
@@ -216,28 +237,66 @@ export function FileTree(props: FileTreeProps): ReactElement {
           sidebar={tree ? (
             <div className="file-preview-tree">
               <div className="file-preview-tree-heading">
-                <small>Files</small>
-                <span>{tree.stats.changed > 0 ? `${tree.stats.changed} changed` : `${tree.stats.files} files`}</span>
+                {props.taskId && !tree.frozen ? (
+                  <div className="file-preview-tree-tabs" role="tablist" aria-label="Review filter">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={(tree.view ?? view) === "changes"}
+                      className={`file-preview-tree-tab${(tree.view ?? view) === "changes" ? " is-active" : ""}`}
+                      onClick={() => void switchView("changes")}
+                    >
+                      <span>Changes</span>
+                      {tree.stats.changed > 0 ? (
+                        <span className="file-preview-tree-badge">{tree.stats.changed}</span>
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={(tree.view ?? view) === "all"}
+                      className={`file-preview-tree-tab${(tree.view ?? view) === "all" ? " is-active" : ""}`}
+                      onClick={() => void switchView("all")}
+                    >
+                      <span>Files</span>
+                      <span className="file-preview-tree-badge">{tree.stats.files}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <small>Files</small>
+                    <span>{tree.stats.changed > 0 ? `${tree.stats.changed} changed` : `${tree.stats.files} files`}</span>
+                  </>
+                )}
               </div>
               <div className="file-preview-tree-scroll">
-                {tree.entries.map((node) => (
-                  <TreeNode
-                    key={node.path}
-                    node={node}
-                    depth={0}
-                    expanded={expanded}
-                    previewPath={preview.path}
-                    frozen={Boolean(tree.frozen)}
-                    onToggle={toggle}
-                    onPreview={(file) => void openPreview(file)}
-                  />
-                ))}
+                {tree.entries.length === 0 ? (
+                  <p className="file-tree-empty">
+                    {props.taskId && (tree.view ?? view) !== "all"
+                      ? "No changes since this task started."
+                      : "No files to show."}
+                  </p>
+                ) : (
+                  tree.entries.map((node) => (
+                    <TreeNode
+                      key={node.path}
+                      node={node}
+                      depth={0}
+                      expanded={expanded}
+                      previewPath={preview.path}
+                      frozen={Boolean(tree.frozen)}
+                      onToggle={toggle}
+                      onPreview={(file) => void openPreview(file)}
+                    />
+                  ))
+                )}
               </div>
             </div>
           ) : null}
           onClose={() => {
             previewRequest.current += 1;
             setPreview(null);
+            props.onClosePreview?.();
           }}
         />
       ) : null}
@@ -300,7 +359,7 @@ function DiffCount(props: { additions: number | null; deletions: number | null }
   );
 }
 
-function defaultExpanded(entries: FileTreeNode[], view: "changes" | "all"): Set<string> {
+export function defaultExpanded(entries: FileTreeNode[], view: "changes" | "all"): Set<string> {
   const next = new Set<string>();
   const walk = (nodes: FileTreeNode[]) => {
     for (const node of nodes) {
@@ -319,4 +378,49 @@ function defaultExpanded(entries: FileTreeNode[], view: "changes" | "all"): Set<
   };
   walk(entries);
   return next;
+}
+
+function findChangedFile(nodes: FileTreeNode[]): FileTreeNode | null {
+  for (const node of nodes) {
+    if (node.kind === "file" && node.status !== "clean") return node;
+    if (node.kind === "directory" && node.children) {
+      const found = findChangedFile(node.children);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function findAnyFile(nodes: FileTreeNode[]): FileTreeNode | null {
+  for (const node of nodes) {
+    if (node.kind === "file") return node;
+    if (node.kind === "directory" && node.children) {
+      const found = findAnyFile(node.children);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+export function findFirstFileNode(nodes: FileTreeNode[], preferChanged = true): FileTreeNode | null {
+  if (preferChanged) {
+    const changed = findChangedFile(nodes);
+    if (changed) return changed;
+  }
+  return findAnyFile(nodes);
+}
+
+export function ensureAncestorsExpanded(expanded: Set<string>, filePath: string): Set<string> {
+  const parts = filePath.split("/");
+  if (parts.length <= 1) return expanded;
+  const next = new Set(expanded);
+  let changed = false;
+  for (let i = 1; i < parts.length; i++) {
+    const parent = parts.slice(0, i).join("/");
+    if (!next.has(parent)) {
+      next.add(parent);
+      changed = true;
+    }
+  }
+  return changed ? next : expanded;
 }

@@ -7749,7 +7749,9 @@ button.composer-diff {
   justify-content: space-between;
   gap: 8px;
   border-bottom: 1px solid var(--border-subtle);
-  padding: 12px 14px;
+  padding: 10px 12px;
+  min-height: 48px;
+  box-sizing: border-box;
 }
 
 .file-preview-tree-heading small {
@@ -7763,6 +7765,61 @@ button.composer-diff {
 .file-preview-tree-heading span {
   color: var(--text-secondary);
   font-size: 11px;
+}
+
+.file-preview-tree-tabs {
+  display: flex;
+  width: 100%;
+  gap: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 2px;
+  background: var(--surface-inset);
+  box-sizing: border-box;
+}
+
+.file-preview-tree-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 6px;
+  border: 0;
+  border-radius: calc(var(--radius-md) - 2px);
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.file-preview-tree-tab:hover {
+  color: var(--text-primary);
+}
+
+.file-preview-tree-tab.is-active {
+  background: var(--surface-main);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+}
+
+.file-preview-tree-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.file-preview-tree-tab.is-active .file-preview-tree-badge {
+  background: var(--surface-hover);
+  color: var(--text-secondary);
 }
 
 .file-preview-tree-scroll {

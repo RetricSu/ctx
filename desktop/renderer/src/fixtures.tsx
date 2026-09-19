@@ -2065,7 +2065,120 @@ function FilePreviewFixture(props: {
   );
 }
 
-function FileTreePreviewFixture(): ReactElement {
+function FileTreePreviewFixture(props: { initialView?: "changes" | "all" } = {}): ReactElement {
+  const [view, setView] = useState<"changes" | "all">(props.initialView ?? "changes");
+  const changesTree = useMemo(() => makeFileTreeFixture({
+    view: "changes",
+    dirty: true,
+    frozen: false,
+    entries: [
+      {
+        name: "src",
+        path: "src",
+        kind: "directory",
+        status: "modified",
+        additions: 14,
+        deletions: 3,
+        children: [
+          {
+            name: "app.ts",
+            path: "src/app.ts",
+            kind: "file",
+            status: "modified",
+            additions: 14,
+            deletions: 3,
+          },
+          {
+            name: "new.ts",
+            path: "src/new.ts",
+            kind: "file",
+            status: "untracked",
+            additions: null,
+            deletions: null,
+          },
+        ],
+      },
+      {
+        name: "README.md",
+        path: "README.md",
+        kind: "file",
+        status: "modified",
+        additions: 2,
+        deletions: 0,
+      },
+    ],
+    stats: { files: 3, changed: 3, additions: 16, deletions: 3 },
+  }), []);
+
+  const allTree = useMemo(() => makeFileTreeFixture({
+    view: "all",
+    dirty: true,
+    frozen: false,
+    entries: [
+      {
+        name: "docs",
+        path: "docs",
+        kind: "directory",
+        status: "clean",
+        additions: null,
+        deletions: null,
+        children: [
+          {
+            name: "spec.md",
+            path: "docs/spec.md",
+            kind: "file",
+            status: "clean",
+            additions: null,
+            deletions: null,
+          },
+        ],
+      },
+      {
+        name: "src",
+        path: "src",
+        kind: "directory",
+        status: "modified",
+        additions: 14,
+        deletions: 3,
+        children: [
+          {
+            name: "app.ts",
+            path: "src/app.ts",
+            kind: "file",
+            status: "modified",
+            additions: 14,
+            deletions: 3,
+          },
+          {
+            name: "new.ts",
+            path: "src/new.ts",
+            kind: "file",
+            status: "untracked",
+            additions: null,
+            deletions: null,
+          },
+        ],
+      },
+      {
+        name: "package.json",
+        path: "package.json",
+        kind: "file",
+        status: "clean",
+        additions: null,
+        deletions: null,
+      },
+      {
+        name: "README.md",
+        path: "README.md",
+        kind: "file",
+        status: "modified",
+        additions: 2,
+        deletions: 0,
+      },
+    ],
+    stats: { files: 5, changed: 3, additions: 16, deletions: 3 },
+  }), []);
+
   return (
     <div className="workspace-body" style={{ height: 640, width: 1040, display: "flex", position: "relative" }}>
       <div className="workspace-main" style={{ flex: 1, minWidth: 0, position: "relative", display: "flex", flexDirection: "column" }}>
@@ -2088,48 +2201,8 @@ function FileTreePreviewFixture(): ReactElement {
             content: "export function greet(name: string): string {\n  const greeting = `Hello, ${name}`;\n  return greeting;\n}\n",
           }),
         }}
-        tree={makeFileTreeFixture({
-          view: "changes",
-          dirty: true,
-          frozen: false,
-          entries: [
-            {
-              name: "src",
-              path: "src",
-              kind: "directory",
-              status: "modified",
-              additions: 14,
-              deletions: 3,
-              children: [
-                {
-                  name: "app.ts",
-                  path: "src/app.ts",
-                  kind: "file",
-                  status: "modified",
-                  additions: 14,
-                  deletions: 3,
-                },
-                {
-                  name: "new.ts",
-                  path: "src/new.ts",
-                  kind: "file",
-                  status: "untracked",
-                  additions: null,
-                  deletions: null,
-                },
-              ],
-            },
-            {
-              name: "README.md",
-              path: "README.md",
-              kind: "file",
-              status: "modified",
-              additions: 2,
-              deletions: 0,
-            },
-          ],
-          stats: { files: 3, changed: 3, additions: 16, deletions: 3 },
-        })}
+        tree={view === "all" ? allTree : changesTree}
+        onViewChange={setView}
       />
     </div>
   );
@@ -4343,6 +4416,21 @@ const catalog: FixtureSection[] = [
         title: "Preview open",
         note: "preview opens as a wide modal with the file tree embedded on its left",
         frame: "file-tree-preview",
+        render: () => <FileTreePreviewFixture />,
+      },
+      {
+        id: "preview-open-all",
+        title: "Preview open · all files",
+        note: "preview modal with file tree switched to all files mode",
+        frame: "file-tree-preview",
+        render: () => <FileTreePreviewFixture initialView="all" />,
+      },
+      {
+        id: "preview-open-dark",
+        title: "Preview open · dark",
+        note: "preview opens as a wide modal in dark theme",
+        frame: "file-tree-preview",
+        theme: "dark",
         render: () => <FileTreePreviewFixture />,
       },
     ],
