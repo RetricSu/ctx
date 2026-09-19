@@ -4143,6 +4143,44 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "mention-menu-avatars",
+        title: "@ menu · avatars and long names",
+        note: "custom image, default glyph, constrained width and scrollable roster",
+        width: 560,
+        theme: "light",
+        frame: "composer",
+        render: () => (
+          <ComposerPanel
+            value="@"
+            agents={composerRosterAgents}
+            owner={{ type: "agent", id: generalist.id }}
+            mentionCandidates={[
+              { ...forge, name: "设计师 · Designer with a very long display name", previewUrl: forge.previewUrl!.replace("<svg ", "<svg viewBox='0 0 64 64' ").replace("width='64' height='64'", "width='1024' height='1024'") } as FixtureAgent,
+              ...composerRosterAgents.filter((agent) => agent.id !== generalist.id && agent.id !== forge.id),
+            ]}
+          />
+        ),
+      },
+      {
+        id: "mention-menu-avatars-dark",
+        title: "@ menu · avatars and long names",
+        note: "custom image, default glyph, constrained width and scrollable roster",
+        width: 360,
+        theme: "dark",
+        frame: "composer",
+        render: () => (
+          <ComposerPanel
+            value="@"
+            agents={composerRosterAgents}
+            owner={{ type: "agent", id: generalist.id }}
+            mentionCandidates={[
+              { ...forge, name: "设计师 · Designer with a very long display name", previewUrl: forge.previewUrl!.replace("<svg ", "<svg viewBox='0 0 64 64' ").replace("width='64' height='64'", "width='1024' height='1024'") } as FixtureAgent,
+              ...composerRosterAgents.filter((agent) => agent.id !== generalist.id && agent.id !== forge.id),
+            ]}
+          />
+        ),
+      },
+      {
         id: "mention-chips",
         title: "@ mention To-chips",
         note: "chips carry structured ids; send goes to the mentions, not the owner",

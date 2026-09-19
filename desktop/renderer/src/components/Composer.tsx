@@ -115,6 +115,7 @@ export interface QueuedFollowupPreview {
 export function Composer(props: ComposerProps): ReactElement {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const mentionMenuRef = useRef<HTMLDivElement>(null);
   const composingRef = useRef(false);
   const lastEmittedValueRef = useRef(props.value);
   const [dragDepth, setDragDepth] = useState(0);
@@ -127,6 +128,16 @@ export function Composer(props: ComposerProps): ReactElement {
     ? filterMentionCandidates(props.mentionCandidates ?? [], mentionToken.query, new Set(mentions.map((mention) => mention.agentId)))
     : [];
   const mentionMenuOpen = mentionToken !== null && mentionChoices.length > 0;
+  useLayoutEffect(() => {
+    const menu = mentionMenuRef.current;
+    const item = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!menu || !item) return;
+    // Scroll only the options, never the surrounding conversation.
+    if (item.offsetTop < menu.scrollTop) menu.scrollTop = item.offsetTop;
+    else if (item.offsetTop + item.offsetHeight > menu.scrollTop + menu.clientHeight) {
+      menu.scrollTop = item.offsetTop + item.offsetHeight - menu.clientHeight;
+    }
+  }, [mentionIndex, mentionToken?.query, mentionMenuOpen]);
   const updateMentionToken = (value: string, caret: number) => {
     setMentionToken(mentionEnabled ? mentionQueryAt(value, caret) : null);
     setMentionIndex(0);
@@ -327,7 +338,7 @@ export function Composer(props: ComposerProps): ReactElement {
           </div>
         ) : null}
         {mentionMenuOpen ? (
-          <div className="menu-panel composer-mention-menu" role="listbox" aria-label="Mention an Agent for a read-only direct reply">
+          <div ref={mentionMenuRef} className="menu-panel composer-mention-menu" role="listbox" aria-label="Mention an Agent for a read-only direct reply">
             {mentionChoices.map((agent, index) => (
               <button
                 className={`menu-item composer-mention-item${index === mentionIndex ? " is-active" : ""}`}
