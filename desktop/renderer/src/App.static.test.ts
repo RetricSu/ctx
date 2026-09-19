@@ -1399,7 +1399,8 @@ test("composer context bar shows a worktree diff summary that opens the file tre
   assert.match(diffHookSource, /api\.listWorktreeDiffSummary/);
   assert.doesNotMatch(diffHookSource, /setInterval|POLL_MS|setTimeout/);
   assert.match(appSource, /repoId=\{activeProject\?\.repoId \?\? null\}/);
-  assert.match(appSource, /onOpenFileTree=\{\(\) => setFileTreeOpen\(true\)\}/);
+  assert.match(appSource, /onOpenFileTree=\{openWorktreeReview\}/);
+  assert.match(appSource, /setFileTreeAutoPreviewToken/);
   assert.match(appStyles, /\.composer-diff/);
   assert.match(appStyles, /composer-diff-untracked/);
   assert.match(appStyles, /\.composer-diff-committed/);
@@ -1553,6 +1554,9 @@ test("file preview opens as a wide modal with the file tree embedded on its left
   assert.match(filePreviewSource, /aria-modal="true"/);
   assert.match(fileTreeSource, /sidebar=\{tree \? \(/);
   assert.match(fileTreeSource, /className="file-preview-tree-scroll"/);
+  assert.match(fileTreeSource, /file-preview-tree-tab/);
+  assert.match(appStyles, /\.file-preview-tree-tabs/);
+  assert.match(appStyles, /\.file-preview-tree-tab/);
   assert.match(appStyles, /\.file-preview-dialog\.has-sidebar \{[^}]*flex-direction: row;/);
   assert.match(appStyles, /\.file-preview-sidebar \{[^}]*border-right: 1px solid var\(--border-subtle\);/);
   assert.match(appStyles, /\.file-preview-tree-scroll \{[^}]*overflow-y: auto;/);

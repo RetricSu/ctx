@@ -250,6 +250,8 @@ export function App(): ReactElement {
   const [worktreePanelOpen, setWorktreePanelOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
+  const [fileTreeAutoPreviewToken, setFileTreeAutoPreviewToken] = useState(0);
+  const [fileTreeOpenedFromComposer, setFileTreeOpenedFromComposer] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
   const [deskPanelOpen, setDeskPanelOpen] = useState(false);
   // The selected Manager conversation: a run id, or null to follow the latest
@@ -2821,6 +2823,11 @@ export function App(): ReactElement {
     setFocusedAgentRunId(runId ?? null);
     setAgentPanelOpen(true);
   }, []);
+  const openWorktreeReview = useCallback(() => {
+    setFileTreeOpenedFromComposer(true);
+    setFileTreeAutoPreviewToken((token) => token + 1);
+    setFileTreeOpen(true);
+  }, []);
 
   const composerDisabled = composerMode === "disabled"
     || !effectiveRuntimeReady
@@ -3020,7 +3027,10 @@ export function App(): ReactElement {
                   aria-pressed={fileTreeOpen}
                   aria-label="File tree"
                   title="File tree"
-                  onClick={() => setFileTreeOpen((open) => !open)}
+                  onClick={() => {
+                    setFileTreeOpenedFromComposer(false);
+                    setFileTreeOpen((open) => !open);
+                  }}
                 >
                   <PanelRight size={16} />
                 </button>
@@ -3326,7 +3336,7 @@ export function App(): ReactElement {
             branch={composerTask?.branchName ?? activeProject?.branch ?? null}
             repoId={activeProject?.repoId ?? null}
             taskId={composerTask?.id ?? null}
-            onOpenFileTree={() => setFileTreeOpen(true)}
+            onOpenFileTree={openWorktreeReview}
             value={composerValue}
             placeholder={deliveryAccepting
               ? "Accepting delivery… You can chat again when it finishes"
@@ -3435,6 +3445,13 @@ export function App(): ReactElement {
             repoId={activeProject.repoId}
             taskId={selectedTask?.id ?? null}
             projectName={activeProject.name}
+            autoPreviewToken={fileTreeAutoPreviewToken}
+            onClosePreview={() => {
+              if (fileTreeOpenedFromComposer) {
+                setFileTreeOpen(false);
+                setFileTreeOpenedFromComposer(false);
+              }
+            }}
           />
         ) : null}
         </div>
