@@ -31,6 +31,7 @@ export function extractMentionTokens(text: string): string[] {
   const tokens: string[] = [];
   let inFence = false;
   let fenceChar = "";
+  let fenceLength = 0;
   for (const line of text.split("\n")) {
     const fence = FENCE_PATTERN.exec(line);
     if (fence) {
@@ -38,7 +39,8 @@ export function extractMentionTokens(text: string): string[] {
       if (!inFence) {
         inFence = true;
         fenceChar = marker;
-      } else if (marker === fenceChar) {
+        fenceLength = fence[1]!.length;
+      } else if (marker === fenceChar && fence[1]!.length >= fenceLength && line.slice(fence[0].length).trim() === "") {
         inFence = false;
         fenceChar = "";
       }
@@ -46,7 +48,11 @@ export function extractMentionTokens(text: string): string[] {
     }
     if (inFence) continue;
     const stripped = line.replace(INLINE_CODE_PATTERN, " ");
-    for (const match of stripped.matchAll(MENTION_PATTERN)) tokens.push(match[1]!);
+    for (const match of stripped.matchAll(MENTION_PATTERN)) {
+      // Email addresses and embedded identifiers are not invitations.
+      if (match.index > 0 && /[\p{L}\p{N}_.+\-@/]/u.test(stripped[match.index - 1]!)) continue;
+      tokens.push(match[1]!);
+    }
   }
   return tokens;
 }

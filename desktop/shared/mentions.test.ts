@@ -11,6 +11,19 @@ const roster: MentionRosterEntry[] = [
   { id: "agent_archived", name: "Old", status: "archived" },
 ];
 
+test("extractMentionTokens excludes email and embedded identifiers but allows punctuation", () => {
+  assert.deepEqual(
+    extractMentionTokens("mail user@QA or dev+test@Builder; path/@QA @@Builder (@QA) 让 @Builder 看看"),
+    ["QA", "Builder"],
+  );
+});
+
+test("extractMentionTokens keeps nested shorter fences inside code", () => {
+  assert.deepEqual(extractMentionTokens([
+    "````markdown", "```", "@QA", "```", "````not-a-closing-fence", "@Builder", "````", "@Generalist",
+  ].join("\n")), ["Generalist"]);
+});
+
 test("extractMentionTokens ignores fenced code blocks and inline code", () => {
   const text = [
     "@Builder please check this.",
