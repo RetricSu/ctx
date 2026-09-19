@@ -37,6 +37,9 @@ export const SHOW_TEXT_DESCRIPTION = "Show a text file inline in this ctx task c
 export const READ_CHECK_LOG_NAME = "read_check_log";
 export const READ_CHECK_LOG_DESCRIPTION = "Read the latest acceptance-check log for this task by line number. Use it when check output in chat was truncated. Lines are 1-based.";
 
+export const READ_PARENT_TRANSCRIPT_NAME = "read_parent_transcript";
+export const READ_PARENT_TRANSCRIPT_DESCRIPTION = "Read earlier messages from this task's main conversation between the user and the owning Agent, paged by timestamp. Use it when an @ mention needs context older than the excerpt already in your prompt. Side chats, squad-assignment transcripts, and other direct @ conversations are never visible here, and neither are other tasks.";
+
 export const CREATE_AGENT_NAME = "create_agent";
 export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form, including optional runtime/profile/provider/model/reasoning defaults. Adds it to the Agent team; does not start a run or change the default Agent.";
 
@@ -46,17 +49,17 @@ export const UPDATE_AGENT_DESCRIPTION = "Update a personal Agent. Same fields as
 export const CREATE_SQUAD_NAME = "create_squad";
 export const CREATE_SQUAD_DESCRIPTION = "Create a personal Agent squad. Same fields as the Agent Manager New Squad form: name, description, icon, color, leaderAgentId, and memberAgentIds. Adds it to the roster; does not start a run or change the default owner. Members must be existing Agent ids and include the leader.";
 
-export const ASSIGN_SQUAD_MEMBER_NAME = "assign_squad_member";
-export const ASSIGN_SQUAD_MEMBER_DESCRIPTION = "Assign a squad member on this same task. On an Agent-owned task, assigning any roster Agent pulls them into an ad-hoc team on the fly — no preconfigured squad needed; use list_agents to discover who exists. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this.";
+export const ASSIGN_AGENT_WORK_NAME = "assign_agent_work";
+export const ASSIGN_AGENT_WORK_DESCRIPTION = "Dispatch a bounded slice of work to another roster Agent on this same task. On an Agent-owned task, assigning any roster Agent pulls them into an ad-hoc team on the fly — no preconfigured squad needed; use list_agents to discover who exists. Read-only members start immediately in parallel. Writable members start after this turn and run one at a time. They return an inspectable artifact and do not take ownership. Only the squad leader may call this. This is work dispatch that reports back to you, not a conversation: the user's own @ direct conversations with Agents are separate and are never managed through this tool.";
 
-export const STEER_SQUAD_MEMBER_NAME = "steer_squad_member";
-export const STEER_SQUAD_MEMBER_DESCRIPTION = "Interrupt a currently running squad member on this task with a steering message. Use it when the member is stuck, off course, or needs immediate course correction. Leaves the assignment running. Only the squad leader may call this.";
+export const STEER_ASSIGNMENT_NAME = "steer_assignment";
+export const STEER_ASSIGNMENT_DESCRIPTION = "Interrupt a currently running squad member on this task with a steering message. Use it when the member is stuck, off course, or needs immediate course correction. Leaves the assignment running. Only the squad leader may call this, and only for assignments dispatched with assign_agent_work — never for a user's @ direct conversation.";
 
-export const RESUME_SQUAD_MEMBER_NAME = "resume_squad_member";
-export const RESUME_SQUAD_MEMBER_DESCRIPTION = "Resume an ended squad member conversation on this task. Continues the same runtime session instead of starting a fresh assignment. Use it when the member already ran and you want them to keep going. Only the squad leader may call this.";
+export const RESUME_ASSIGNMENT_NAME = "resume_assignment";
+export const RESUME_ASSIGNMENT_DESCRIPTION = "Resume an ended squad member conversation on this task. Continues the same runtime session instead of starting a fresh assignment. Use it when the member already ran and you want them to keep going. Only the squad leader may call this, and only for assignments dispatched with assign_agent_work — never for a user's @ direct conversation.";
 
-export const ASSIGN_SQUAD_MEMBER_GOAL_MAX = 2000;
-export const RESUME_SQUAD_MEMBER_MESSAGE_MAX = 2000;
+export const ASSIGN_AGENT_WORK_GOAL_MAX = 2000;
+export const RESUME_ASSIGNMENT_MESSAGE_MAX = 2000;
 
 export const CREATE_TASK_NAME = "create_task";
 export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; starts the first run unless autostart is false, in which case it stays queued. Does not change this task.";
@@ -426,6 +429,59 @@ export function parseReadCheckLogInput(input: unknown): ReadCheckLogInput {
   };
 }
 
+export function readParentTranscriptTool(
+  execute: (input: ReadParentTranscriptInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: READ_PARENT_TRANSCRIPT_NAME,
+    description: READ_PARENT_TRANSCRIPT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        before: { type: "string", description: "ISO timestamp. When set, only messages older than it are returned; use the oldest timestamp from the previous page to keep paging backwards." },
+        limit: { type: "number", description: `Max messages to return. Default ${LIST_TOOL_LIMIT_DEFAULT}, max ${LIST_TOOL_LIMIT_MAX}.` },
+      },
+      required: [],
+    },
+    policy: {
+      lanes: ["direct"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseReadParentTranscriptInput,
+    execute: (input, context) => execute(input as ReadParentTranscriptInput, context),
+    pi: {
+      label: "Read parent transcript",
+      promptSnippet: "Read earlier messages from the main conversation",
+      promptGuidelines: [
+        "Use read_parent_transcript only when the @ mention needs main-conversation context older than the excerpt in your prompt.",
+        "Page backwards by passing the oldest timestamp you received as before. It cannot read side chats, squad assignments, other direct conversations, or other tasks.",
+      ],
+    },
+  };
+}
+
+export interface ReadParentTranscriptInput {
+  /** ISO timestamp upper bound (exclusive); null reads the latest page. */
+  before: string | null;
+  limit: number;
+}
+
+export function parseReadParentTranscriptInput(input: unknown): ReadParentTranscriptInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { before?: unknown; limit?: unknown }
+    : {};
+  const before = record.before;
+  if (before !== undefined && before !== null && (typeof before !== "string" || !before.trim() || Number.isNaN(Date.parse(before)))) {
+    throw new Error("before must be an ISO timestamp");
+  }
+  return {
+    before: typeof before === "string" && before.trim() ? before.trim() : null,
+    limit: optionalPositiveInt(record.limit, "limit", LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX),
+  };
+}
+
 export function createAgentTool(
   execute: (input: AgentEditableFields, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
@@ -684,12 +740,12 @@ export function parseCreateSquadInput(input: unknown): SquadEditableFields {
   };
 }
 
-export function assignSquadMemberTool(
+export function assignAgentWorkTool(
   execute: (input: AssignSquadMemberInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
   return {
-    name: ASSIGN_SQUAD_MEMBER_NAME,
-    description: ASSIGN_SQUAD_MEMBER_DESCRIPTION,
+    name: ASSIGN_AGENT_WORK_NAME,
+    description: ASSIGN_AGENT_WORK_DESCRIPTION,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -711,10 +767,10 @@ export function assignSquadMemberTool(
       label: "Assign squad member",
       promptSnippet: "Assign a squad member on this task",
       promptGuidelines: [
-        "Use assign_squad_member only as squad leader. Read-only members start immediately in parallel. Writable members start after this turn, one at a time. Do not treat their output as accepted Context.",
+        "Use assign_agent_work only as squad leader. Read-only members start immediately in parallel. Writable members start after this turn, one at a time. Do not treat their output as accepted Context.",
         "Write goal as a short slice (a few sentences), not the user message. The member already has the task briefing. Goals longer than 2000 characters are truncated.",
         "On an Agent-owned task you may assign any roster Agent (see list_agents); they join the ad-hoc team automatically.",
-        "To continue an ended member conversation on the same session, use resume_squad_member instead of assigning again.",
+        "To continue an ended member conversation on the same session, use resume_assignment instead of assigning again.",
       ],
     },
   };
@@ -728,23 +784,23 @@ export function parseAssignSquadMemberInput(input: unknown): AssignSquadMemberIn
   if (typeof record.goal !== "string" || !record.goal.trim()) throw new Error("goal required");
   const goal = record.goal.trim();
   const successCriteria = parseSuccessCriteria(record.successCriteria);
-  if (goal.length <= ASSIGN_SQUAD_MEMBER_GOAL_MAX) {
+  if (goal.length <= ASSIGN_AGENT_WORK_GOAL_MAX) {
     return { agentId: record.agentId.trim(), goal, successCriteria };
   }
   return {
     agentId: record.agentId.trim(),
-    goal: goal.slice(0, ASSIGN_SQUAD_MEMBER_GOAL_MAX),
+    goal: goal.slice(0, ASSIGN_AGENT_WORK_GOAL_MAX),
     successCriteria,
     goalTruncatedFrom: goal.length,
   };
 }
 
-export function steerSquadMemberTool(
+export function steerAssignmentTool(
   execute: (input: SteerSquadMemberInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
   return {
-    name: STEER_SQUAD_MEMBER_NAME,
-    description: STEER_SQUAD_MEMBER_DESCRIPTION,
+    name: STEER_ASSIGNMENT_NAME,
+    description: STEER_ASSIGNMENT_DESCRIPTION,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -765,7 +821,7 @@ export function steerSquadMemberTool(
       label: "Steer squad member",
       promptSnippet: "Steer a live squad member on this task",
       promptGuidelines: [
-        "Use steer_squad_member only as squad leader to interrupt a currently running member. Leaves the assignment running.",
+        "Use steer_assignment only as squad leader to interrupt a currently running member. Leaves the assignment running.",
         "The target member must be currently live on this task.",
       ],
     },
@@ -784,12 +840,12 @@ export function parseSteerSquadMemberInput(input: unknown): SteerSquadMemberInpu
   };
 }
 
-export function resumeSquadMemberTool(
+export function resumeAssignmentTool(
   execute: (input: ResumeSquadMemberInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
   return {
-    name: RESUME_SQUAD_MEMBER_NAME,
-    description: RESUME_SQUAD_MEMBER_DESCRIPTION,
+    name: RESUME_ASSIGNMENT_NAME,
+    description: RESUME_ASSIGNMENT_DESCRIPTION,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -810,9 +866,9 @@ export function resumeSquadMemberTool(
       label: "Resume squad member",
       promptSnippet: "Resume an ended squad member conversation on this task",
       promptGuidelines: [
-        "Use resume_squad_member only as squad leader to continue a member's ended conversation on the same runtime session.",
-        "Do not use it while the member is live; use steer_squad_member instead.",
-        "assign_squad_member starts a fresh session. Use resume when the member already ran and should keep that context.",
+        "Use resume_assignment only as squad leader to continue a member's ended conversation on the same runtime session.",
+        "Do not use it while the member is live; use steer_assignment instead.",
+        "assign_agent_work starts a fresh session. Use resume when the member already ran and should keep that context.",
       ],
     },
   };
@@ -825,12 +881,12 @@ export function parseResumeSquadMemberInput(input: unknown): ResumeSquadMemberIn
   if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
   if (typeof record.message !== "string" || !record.message.trim()) throw new Error("message required");
   const message = record.message.trim();
-  if (message.length <= RESUME_SQUAD_MEMBER_MESSAGE_MAX) {
+  if (message.length <= RESUME_ASSIGNMENT_MESSAGE_MAX) {
     return { agentId: record.agentId.trim(), message };
   }
   return {
     agentId: record.agentId.trim(),
-    message: message.slice(0, RESUME_SQUAD_MEMBER_MESSAGE_MAX),
+    message: message.slice(0, RESUME_ASSIGNMENT_MESSAGE_MAX),
     messageTruncatedFrom: message.length,
   };
 }

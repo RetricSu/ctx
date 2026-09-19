@@ -3775,6 +3775,60 @@ button.composer-diff {
   padding: 14px 20px 4px;
 }
 
+/* To-row of structured @mention chips inside the composer card. */
+.composer-mentions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 20px 0;
+}
+
+.composer-mentions-label {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.composer-mention-remove {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  border-radius: var(--radius-pill);
+  padding: 1px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.composer-mention-remove:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* @ menu: the shared menu-panel shell anchored above the composer card. */
+.composer-mention-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 12px;
+  z-index: 3;
+  max-height: 248px;
+  overflow-y: auto;
+}
+
+.composer-mention-item > span {
+  display: grid;
+  min-width: 0;
+}
+
+.composer-mention-item small {
+  color: var(--text-faint);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+
 .composer-card:has(.composer-attachments) textarea {
   padding-top: 10px;
 }
@@ -7011,6 +7065,14 @@ button.composer-diff {
 .squad-member-card.is-open .squad-member-card-header svg:last-child { transform: rotate(180deg); }
 .squad-member-card-body { display: grid; gap: 10px; border-top: 1px solid var(--border-subtle); padding: 10px 12px 12px; }
 .squad-member-card-brief { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Direct @ card follow-up: the side-chat composer shell, flattened into the card. */
+.side-chat-composer.is-flat { box-shadow: none; background: transparent; }
+.squad-member-card-followup { margin-top: 8px; }
+.squad-member-card-queued { display: block; color: var(--text-faint); font-size: 10.5px; margin-top: 2px; }
+
+/* Mention chips on a timeline message that @-ed Agents directly. */
+.mention-chips { display: inline-flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
 .squad-member-card-alert { margin: 0 12px 10px; color: var(--text-secondary); font-size: 12px; }
 .squad-member-card.is-working { border-color: color-mix(in srgb, var(--accent) 35%, var(--border-subtle)); }
 .squad-member-card.is-success { border-color: color-mix(in srgb, var(--success) 35%, var(--border-subtle)); }

@@ -3171,7 +3171,7 @@ test("agent-owned task leader pulls a roster Agent into an ad-hoc team by assign
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  const result = await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review the diff" });
+  const result = await tools.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: "Review the diff" });
   assert.match(result, /Started Reviewer/);
   assert.match(result, /Invited Reviewer into the ad-hoc team/);
 
@@ -3190,12 +3190,12 @@ test("agent-owned task leader pulls a roster Agent into an ad-hoc team by assign
   assert.equal(runService.listLiveSessions().sessions.filter((session) => session.taskId === task.id).length, 2);
 
   // The ad-hoc leader can steer the invited member.
-  const steer = await tools.invoke("steer_squad_member", { agentId: "agent_reviewer", message: "Focus on the diff ledger." });
+  const steer = await tools.invoke("steer_assignment", { agentId: "agent_reviewer", message: "Focus on the diff ledger." });
   assert.match(steer, /Sent steering interruption to Reviewer/);
 
   // The leader cannot assign themself.
   await assert.rejects(
-    () => tools.invoke("assign_squad_member", { agentId: task.ownerAgentId, goal: "Do it all" }),
+    () => tools.invoke("assign_agent_work", { agentId: task.ownerAgentId, goal: "Do it all" }),
     /not the leader/,
   );
 });
@@ -3226,7 +3226,7 @@ test("fixed squads cannot invite roster Agents outside the snapshot", async () =
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
   await assert.rejects(
-    () => tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement the fix" }),
+    () => tools.invoke("assign_agent_work", { agentId: "agent_builder", goal: "Implement the fix" }),
     /not in this squad snapshot/,
   );
   assert.equal((await projectService.getTask(task.id)).squadSnapshot?.members.length, 2);
@@ -3259,7 +3259,7 @@ test("squad member permission is answered on the member run while the leader sta
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review the diff" });
+  await tools.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: "Review the diff" });
   const assignments = await runService.listTaskAssignments(task.id);
   assert.equal(assignments[0]?.status, "running");
   assert.equal(assignments[0]?.toAgentId, "agent_reviewer");
@@ -3316,7 +3316,7 @@ test("parked squad leader does not enter delivery review while a member is runni
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review the diff" });
+  await tools.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: "Review the diff" });
   let idleSeen = false;
   runService.subscribe((event) => {
     if (event.kind === "idle" && event.taskId === task.id) idleSeen = true;
@@ -3359,8 +3359,8 @@ test("side chat on a squad task does not receive the leader contract", async () 
   await runService.startSideChat({ taskId: task.id, agentId: "agent_reviewer", message: "What is the risk?" });
   assert.match(side.prompts[0]?.system ?? "", /advisory side chat/i);
   assert.doesNotMatch(side.prompts[0]?.system ?? "", /leader of squad/);
-  assert.doesNotMatch(side.prompts[0]?.system ?? "", /assign_squad_member/);
-  assert.doesNotMatch(side.prompts[0]?.system ?? "", /resume_squad_member/);
+  assert.doesNotMatch(side.prompts[0]?.system ?? "", /assign_agent_work/);
+  assert.doesNotMatch(side.prompts[0]?.system ?? "", /resume_assignment/);
 });
 
 test("writable squad members stay serial while leader receives follow-ups", async () => {
@@ -3390,7 +3390,7 @@ test("writable squad members stay serial while leader receives follow-ups", asyn
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  const queued = await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement the fix" });
+  const queued = await tools.invoke("assign_agent_work", { agentId: "agent_builder", goal: "Implement the fix" });
   assert.match(queued, /Queued/);
   assert.equal((await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member"), false);
   leader.emit({ kind: "idle", sessionId: "session-run" });
@@ -3403,7 +3403,7 @@ test("writable squad members stay serial while leader receives follow-ups", asyn
   assert.match(prompt, /A squad member currently has exclusive write access to the worktree/);
   assert.match(prompt, /Keep going on the plan\./);
   await assert.rejects(
-    tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Another write" }),
+    tools.invoke("assign_agent_work", { agentId: "agent_builder", goal: "Another write" }),
     /already running or queued/,
   );
 });
@@ -3438,14 +3438,14 @@ test("squad leader can steer a live member and records member followup", async (
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  await tools.invoke("assign_agent_work", { agentId: "agent_builder", goal: "Implement feature" });
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
 
   const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
   assert.ok(memberRun);
 
-  const steerResult = await tools.invoke("steer_squad_member", {
+  const steerResult = await tools.invoke("steer_assignment", {
     agentId: "agent_builder",
     message: "Stop running tests; inspect types first.",
   });
@@ -3477,7 +3477,7 @@ test("squad leader can steer a live member and records member followup", async (
   assert.equal(assignmentsAfter.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
 });
 
-test("steer_squad_member ignores idle emitted during steer and leaves assignment running", async () => {
+test("steer_assignment ignores idle emitted during steer and leaves assignment running", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-steer-idle-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -3517,7 +3517,7 @@ test("steer_squad_member ignores idle emitted during steer and leaves assignment
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  await tools.invoke("assign_agent_work", { agentId: "agent_builder", goal: "Implement feature" });
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
 
@@ -3526,7 +3526,7 @@ test("steer_squad_member ignores idle emitted during steer and leaves assignment
 
   const leaderPromptsBefore = leader.prompts.length;
 
-  const steerResult = await tools.invoke("steer_squad_member", {
+  const steerResult = await tools.invoke("steer_assignment", {
     agentId: "agent_builder",
     message: "Refocus on the core issue first.",
   });
@@ -3556,7 +3556,7 @@ test("steer_squad_member ignores idle emitted during steer and leaves assignment
   assert.equal(assignmentsAfter.find((item) => item.memberRunId === memberRun.id)?.status, "completed");
 });
 
-test("steer_squad_member leaves sendingFollowup until tool event clears it allowing completion", async () => {
+test("steer_assignment leaves sendingFollowup until tool event clears it allowing completion", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-steer-tool-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -3585,14 +3585,14 @@ test("steer_squad_member leaves sendingFollowup until tool event clears it allow
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  await tools.invoke("assign_agent_work", { agentId: "agent_builder", goal: "Implement feature" });
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
 
   const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
   assert.ok(memberRun);
 
-  await tools.invoke("steer_squad_member", {
+  await tools.invoke("steer_assignment", {
     agentId: "agent_builder",
     message: "Run diagnostics instead.",
   });
@@ -3761,7 +3761,7 @@ test("sequential squad member completions keep structured cards from crossing", 
   first.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("FIRST_RESULT_CARD")));
 
-  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Second review." });
+  await tools.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: "Second review." });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
   leader.emit({ kind: "idle", sessionId: "session-run" });
   second.emit({ kind: "text", sessionId: "session-run", text: "SECOND_RAW_OUTPUT" });
@@ -3801,7 +3801,7 @@ test("empty squad member output skips structured summary and reports no summary"
   assert.equal(memberFake.structuredPrompts.length, 0);
 });
 
-test("steer_squad_member rejects when member is not live or runtime lacks steer", async () => {
+test("steer_assignment rejects when member is not live or runtime lacks steer", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-steer-reject-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -3829,19 +3829,19 @@ test("steer_squad_member rejects when member is not live or runtime lacks steer"
 
   // When no member is running at all
   await assert.rejects(
-    tools.invoke("steer_squad_member", { agentId: "agent_builder", message: "Hello" }),
+    tools.invoke("steer_assignment", { agentId: "agent_builder", message: "Hello" }),
     /not currently running/,
   );
 
   // When agentId is not in squad
   await assert.rejects(
-    tools.invoke("steer_squad_member", { agentId: "agent_unknown", message: "Hello" }),
+    tools.invoke("steer_assignment", { agentId: "agent_unknown", message: "Hello" }),
     /not in this squad snapshot/,
   );
 
   // When steering the leader
   await assert.rejects(
-    tools.invoke("steer_squad_member", { agentId: "agent_generalist", message: "Hello" }),
+    tools.invoke("steer_assignment", { agentId: "agent_generalist", message: "Hello" }),
     /Steer a squad member, not the leader/,
   );
 
@@ -3862,12 +3862,12 @@ test("steer_squad_member rejects when member is not live or runtime lacks steer"
   await unsteerableRunService.runTask(task2.id);
   const unsteerableTools = unsteerableLeader.starts[0]?.toolSession;
   assert.ok(unsteerableTools);
-  await unsteerableTools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  await unsteerableTools.invoke("assign_agent_work", { agentId: "agent_builder", goal: "Implement feature" });
   unsteerableLeader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await unsteerableRunService.listTaskAgentRuns(task2.id)).some((run) => run.lane === "member" && run.status === "running"));
 
   await assert.rejects(
-    unsteerableTools.invoke("steer_squad_member", { agentId: "agent_builder", message: "Hello" }),
+    unsteerableTools.invoke("steer_assignment", { agentId: "agent_builder", message: "Hello" }),
     /does not support steering interruptions/,
   );
 });
@@ -3883,7 +3883,7 @@ test("squad leader can resume an ended member on the same run and session", asyn
   member.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
 
-  const result = await tools.invoke("resume_squad_member", {
+  const result = await tools.invoke("resume_assignment", {
     agentId: "agent_reviewer",
     message: "Also check the error path.",
   });
@@ -3919,7 +3919,7 @@ test("squad leader can resume an ended member on the same run and session", asyn
   assert.equal(assignmentsAfter[0]?.memberRunId, memberRun.id);
 });
 
-test("resume_squad_member falls back to the recorded transcript when session resume fails", async () => {
+test("resume_assignment falls back to the recorded transcript when session resume fails", async () => {
   const resumedMember = new FakeOpenCodeRun();
   resumedMember.resumeSession = async () => {
     throw new Error("session is gone");
@@ -3933,7 +3933,7 @@ test("resume_squad_member falls back to the recorded transcript when session res
   member.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
 
-  await tools.invoke("resume_squad_member", {
+  await tools.invoke("resume_assignment", {
     agentId: "agent_reviewer",
     message: "Continue from the last finding.",
   });
@@ -3949,17 +3949,17 @@ test("resume_squad_member falls back to the recorded transcript when session res
   assert.match(prompt?.prompt ?? "", /internal handoff/);
 });
 
-test("resume_squad_member rejects live members and members who never ran", async () => {
+test("resume_assignment rejects live members and members who never ran", async () => {
   const { tools } = await parkedSquadWithReviewer({
     title: "Resume rejects",
     goal: "Review the diff",
   });
   await assert.rejects(
-    tools.invoke("resume_squad_member", { agentId: "agent_reviewer", message: "Keep going." }),
+    tools.invoke("resume_assignment", { agentId: "agent_reviewer", message: "Keep going." }),
     /currently running/,
   );
   await assert.rejects(
-    tools.invoke("resume_squad_member", { agentId: "agent_builder", message: "Keep going." }),
+    tools.invoke("resume_assignment", { agentId: "agent_builder", message: "Keep going." }),
     /not in this squad snapshot/,
   );
 
@@ -3988,16 +3988,16 @@ test("resume_squad_member rejects live members and members who never ran", async
   const idleTools = leader.starts[0]?.toolSession;
   assert.ok(idleTools);
   await assert.rejects(
-    idleTools.invoke("resume_squad_member", { agentId: "agent_reviewer", message: "Keep going." }),
+    idleTools.invoke("resume_assignment", { agentId: "agent_reviewer", message: "Keep going." }),
     /no ended conversation/,
   );
   await assert.rejects(
-    idleTools.invoke("resume_squad_member", { agentId: "agent_generalist", message: "Keep going." }),
+    idleTools.invoke("resume_assignment", { agentId: "agent_generalist", message: "Keep going." }),
     /Resume a squad member, not the leader/,
   );
 });
 
-test("writable resume_squad_member queues until the leader turn is idle", async () => {
+test("writable resume_assignment queues until the leader turn is idle", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-resume-write-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -4025,7 +4025,7 @@ test("writable resume_squad_member queues until the leader turn is idle", async 
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  await tools.invoke("assign_agent_work", { agentId: "agent_builder", goal: "Implement feature" });
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
   const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
@@ -4034,7 +4034,7 @@ test("writable resume_squad_member queues until the leader turn is idle", async 
   builder.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
 
-  const queued = await tools.invoke("resume_squad_member", {
+  const queued = await tools.invoke("resume_assignment", {
     agentId: "agent_builder",
     message: "Now add tests.",
   });
@@ -4044,7 +4044,7 @@ test("writable resume_squad_member queues until the leader turn is idle", async 
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(() => resumedBuilder.resumes.length > 0);
   assert.deepEqual(resumedBuilder.resumes, ["session-run"]);
-  assert.ok(resumedBuilder.prompts.some((item) => item.prompt.includes("Now add tests.")));
+  await waitForCondition(() => resumedBuilder.prompts.some((item) => item.prompt.includes("Now add tests.")));
   const running = (await runService.listTaskAgentRuns(task.id)).find((run) => run.id === memberRun.id);
   assert.equal(running?.status, "running");
 });
@@ -4074,7 +4074,7 @@ test("stopping a squad member closes the assignment", async () => {
   const services = [leader, member];
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
   await runService.runTask(task.id);
-  await leader.starts[0]?.toolSession?.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review" });
+  await leader.starts[0]?.toolSession?.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: "Review" });
   const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
   assert.ok(memberRun);
   await runService.stopAgentRun(memberRun.id);
@@ -4107,7 +4107,7 @@ test("restart recovery stops interrupted squad assignments", async () => {
   const services = [leader, member];
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
   await runService.runTask(task.id);
-  await leader.starts[0]?.toolSession?.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review" });
+  await leader.starts[0]?.toolSession?.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: "Review" });
   const recovered = new TaskRunService(projectService, fakeRuntimeFactory(() => new FakeOpenCodeRun()));
   await recovered.recoverAfterRestart();
   const assignment = (await recovered.listTaskAssignments(task.id))[0];
@@ -4146,7 +4146,7 @@ test("squad member usage-limit does not fail leader, emits error on member run o
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review changes" });
+  await tools.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: "Review changes" });
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
 
@@ -4245,7 +4245,7 @@ test("squad member failure persists note if leader is released, prepending on re
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: "Review" });
+  await tools.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: "Review" });
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
 
@@ -4462,7 +4462,7 @@ test("RunService.abortToolCall on squad member native tool does not complete ass
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  await tools.invoke("assign_agent_work", { agentId: "agent_builder", goal: "Implement feature" });
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
 
@@ -4550,7 +4550,7 @@ test("RunService.abortToolCall on squad member native tool does not fail assignm
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_builder", goal: "Implement feature" });
+  await tools.invoke("assign_agent_work", { agentId: "agent_builder", goal: "Implement feature" });
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
 
@@ -5301,6 +5301,262 @@ test("approveToolCall fail-closes without sessionId and does not fall back to ru
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("mention follow-up records on the main timeline, never queues the owner, and starts a read-only direct run", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-direct-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Simplify the header", checkCommand: "" });
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const fake = new FakeOpenCodeRun();
+    services.push(fake);
+    return fake;
+  }));
+
+  await runService.runTask(task.id);
+  const owner = services[0]!;
+  assert.equal(owner.prompts.length, 1);
+
+  // A plain follow-up queues for the owner; the @ message must not.
+  await runService.sendFollowup({ taskId: task.id, message: "先把标题收窄一点" });
+  owner.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => owner.prompts.length === 2);
+  owner.emit({ kind: "text", sessionId: "session-run", text: "收到，先改一版。", delta: "收到，先改一版。" });
+  owner.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "这个方案你觉得怎么样",
+    mentions: [{ agentId: "agent_builder", name: "Builder" }],
+  });
+
+  // The owner was never woken: still exactly one dispatched follow-up prompt,
+  // and the task status is untouched by the direct run.
+  assert.equal(owner.prompts.length, 2);
+  assert.equal(owner.prompts.every((entry) => !entry.prompt.includes("这个方案你觉得怎么样")), true);
+  assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+
+  const directRuns = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+  assert.equal(directRuns.length, 1);
+  const directRun = directRuns[0]!;
+  assert.equal(directRun.agent.agentId, "agent_builder");
+  // Read-only is forced regardless of Builder's read_write roster mode.
+  assert.equal(directRun.effectiveAccessMode, "ask");
+  assert.equal(directRun.agent.workspaceMode, "read_only");
+  assert.equal(directRun.invitedBy, undefined);
+  const direct = services[1]!;
+  assert.equal(direct.starts[0]?.workspaceMode, "read_only");
+  assert.equal(direct.starts[0]?.accessMode, "ask");
+  // The prompt carries the @ message plus recent parent-lane messages.
+  assert.match(direct.prompts[0]?.prompt ?? "", /这个方案你觉得怎么样/);
+  assert.match(direct.prompts[0]?.prompt ?? "", /Recent main conversation/);
+  assert.match(direct.prompts[0]?.prompt ?? "", /User: 先把标题收窄一点/);
+  assert.match(direct.prompts[0]?.system ?? "", /direct @ conversation/i);
+
+  // The parent timeline shows the sent message with structured mentions.
+  const mainRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "main")!;
+  const mainEvents = await runService.listRunEvents(mainRun.id);
+  const mentionEvent = mainEvents.find((event) => event.kind === "followup" && event.payload.source === "direct-mention");
+  assert.equal(mentionEvent?.payload.status, "sent");
+  assert.deepEqual(mentionEvent?.payload.mentions, [{ agentId: "agent_builder", name: "Builder" }]);
+  // No queued/cancelled copy of the mention message ever landed on the owner.
+  assert.equal(mainEvents.some((event) => event.kind === "followup" && event.payload.message === "这个方案你觉得怎么样" && event.payload.status === "queued"), false);
+
+  // Re-@ while the direct session is live continues the same run.
+  direct.emit({ kind: "text", sessionId: "session-run", text: "我建议先收窄到一行。", delta: "我建议先收窄到一行。" });
+  direct.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.id === directRun.id && run.status === "idle"));
+  assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "再想想边界情况",
+    mentions: [{ agentId: "agent_builder", name: "Builder" }],
+  });
+  assert.equal((await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct").length, 1);
+  assert.equal(direct.prompts.at(-1)?.prompt, "再想想边界情况");
+  direct.emit({ kind: "text", sessionId: "session-run", text: "补充：注意空状态。", delta: "补充：注意空状态。" });
+  direct.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.id === directRun.id && run.status === "idle"));
+
+  // The owner's next plain message gets one compact notice, not a transcript.
+  await runService.sendFollowup({ taskId: task.id, message: "继续" });
+  await waitForCondition(() => owner.prompts.length === 3);
+  assert.match(owner.prompts[2]?.prompt ?? "", /Since your last turn, the user talked directly with Builder \(4 messages\)/);
+  assert.match(owner.prompts[2]?.prompt ?? "", /not accepted Context/);
+  assert.doesNotMatch(owner.prompts[2]?.prompt ?? "", /我建议先收窄到一行/);
+  owner.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  // After shutdown the live session is gone; a card follow-up resumes the same run id.
+  await runService.shutdown();
+  assert.equal((await projectService.getTask(task.id)).status, "delivery_review");
+  const restarted = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const fake = new FakeOpenCodeRun();
+    services.push(fake);
+    return fake;
+  }));
+  await restarted.sendFollowup({ taskId: task.id, message: "卡片追问一句", runId: directRun.id });
+  assert.equal((await restarted.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct").length, 1);
+  const resumedService = services.at(-1)!;
+  assert.equal(resumedService.resumes.includes("session-run"), true);
+  assert.equal(resumedService.prompts.at(-1)?.prompt, "卡片追问一句");
+  const directEvents = await restarted.listRunEvents(directRun.id);
+  assert.equal(directEvents.some((event) => event.kind === "followup" && event.payload.message === "卡片追问一句" && event.payload.source === "direct-mention"), true);
+  await restarted.shutdown();
+});
+
+test("owner text @mentions spawn direct runs once the turn is idle; code blocks never spawn", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-direct-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Review the plan", checkCommand: "" });
+  let spawnedCount = 0;
+  const owner = new FakeOpenCodeRun();
+  const services: FakeOpenCodeRun[] = [owner];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    if (spawnedCount === 0) {
+      spawnedCount += 1;
+      return owner;
+    }
+    const fake = new FakeOpenCodeRun();
+    services.push(fake);
+    return fake;
+  }));
+  const events: TaskRunEvent[] = [];
+  runService.subscribe((event) => events.push(event));
+
+  await runService.runTask(task.id);
+  owner.emit({
+    kind: "text",
+    sessionId: "session-run",
+    text: "这个方案我建议让 @Builder 过一遍边界。\n\n```\n@QA 代码块里的不算\n```\n\n另外 @Ghost 并不存在。",
+    delta: "这个方案我建议让 @Builder 过一遍边界。\n\n```\n@QA 代码块里的不算\n```\n\n另外 @Ghost 并不存在。",
+  });
+  owner.emit({ kind: "idle", sessionId: "session-run" });
+
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "direct"));
+  const directRuns = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+  assert.equal(directRuns.length, 1);
+  assert.equal(directRuns[0]?.agent.agentId, "agent_builder");
+  assert.equal(directRuns[0]?.invitedBy, "Generalist");
+  const builderDirect = services[1]!;
+  assert.match(builderDirect.prompts[0]?.prompt ?? "", /过一遍边界/);
+  assert.match(builderDirect.prompts[0]?.prompt ?? "", /Generalist, the owning Agent of this task, mentioned you/);
+  assert.equal(builderDirect.starts[0]?.workspaceMode, "read_only");
+  // The unresolved token left a note on the owner run instead of spawning.
+  const ownerNote = events.find((event) => event.kind === "status" && /Ghost/.test(event.message ?? "") && event.lane === "main");
+  assert.ok(ownerNote);
+  await runService.shutdown();
+});
+
+test("read_parent_transcript is the only direct tool and only sees this task's main lane", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-direct-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Transcript visibility", checkCommand: "" });
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const fake = new FakeOpenCodeRun();
+    services.push(fake);
+    return fake;
+  }));
+
+  // A side chat first: its transcript must stay invisible to the direct tool.
+  const sideRun = await runService.startSideChat({ taskId: task.id, agentId: "agent_reviewer", message: "side-secret-question" });
+  const side = services[0]!;
+  side.emit({ kind: "text", sessionId: "session-run", text: "side-secret-answer", delta: "side-secret-answer" });
+  side.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.id === sideRun.id && run.status === "idle"));
+
+  await runService.runTask(task.id);
+  const owner = services[1]!;
+  await runService.sendFollowup({ taskId: task.id, message: "主对话第一条" });
+  owner.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => owner.prompts.length === 2);
+  owner.emit({ kind: "text", sessionId: "session-run", text: "owner-reply-content", delta: "owner-reply-content" });
+
+  // Another task's main lane must stay invisible too.
+  const otherTask = await projectService.createTask({ repoId: preflight.repoId, title: "Other task", checkCommand: "" });
+  await runService.runTask(otherTask.id);
+  const other = services[2]!;
+  await runService.sendFollowup({ taskId: otherTask.id, message: "other-task-secret" });
+  other.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => other.prompts.length === 2);
+
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "看一下上面的讨论",
+    mentions: [{ agentId: "agent_builder", name: "Builder" }],
+  });
+  const directRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct")!;
+  const direct = services[3]!;
+  const toolSession = direct.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  // Only read_parent_transcript is attached.
+  await assert.rejects(() => toolSession.invoke("rename_task", { title: "x", label: "feat" }), /Unknown tool/);
+  await assert.rejects(() => toolSession.invoke("assign_agent_work", { agentId: "agent_qa", goal: "x" }), /Unknown tool/);
+
+  const page = await toolSession.invoke("read_parent_transcript", {});
+  assert.match(page, /主对话第一条/);
+  assert.match(page, /Generalist: owner-reply-content/);
+  assert.match(page, /看一下上面的讨论/);
+  assert.doesNotMatch(page, /side-secret/);
+  assert.doesNotMatch(page, /other-task-secret/);
+
+  // Paging backwards from the oldest row yields nothing more.
+  const oldest = /\[([^\]]+)\]/.exec(page)?.[1];
+  assert.ok(oldest);
+  const earlier = await toolSession.invoke("read_parent_transcript", { before: oldest });
+  assert.equal(earlier, "No earlier main-conversation messages.");
+  await runService.shutdown();
+});
+
+test("mention input rejects the owner, unknown agents, and a task that never started", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-direct-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Guard rails", checkCommand: "" });
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => new FakeOpenCodeRun()));
+
+  await assert.rejects(
+    () => runService.sendFollowup({ taskId: task.id, message: "hi", mentions: [{ agentId: "agent_builder", name: "Builder" }] }),
+    /Start the task before @-mentioning Agents/,
+  );
+  await runService.runTask(task.id);
+  await assert.rejects(
+    () => runService.sendFollowup({ taskId: task.id, message: "hi", mentions: [{ agentId: "agent_generalist", name: "Generalist" }] }),
+    /not the task owner/,
+  );
+  await assert.rejects(
+    () => runService.sendFollowup({ taskId: task.id, message: "hi", mentions: [{ agentId: "agent_missing", name: "Ghost" }] }),
+    /not on the active roster/,
+  );
+  // A card follow-up cannot target the main run.
+  const mainRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "main")!;
+  await assert.rejects(
+    () => runService.sendFollowup({ taskId: task.id, message: "hi", runId: mainRun.id }),
+    /direct @ conversation run/,
+  );
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "ask builder",
+    mentions: [{ agentId: "agent_builder", name: "Builder" }],
+  });
+  const directRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct")!;
+  await assert.rejects(
+    () => runService.retryAgentRun(directRun.id),
+    /card follow-up/,
+  );
+  await runService.shutdown();
+});
+
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-run-repo-"));
   git(repo, "init");
@@ -5407,7 +5663,7 @@ async function parkedSquadWithReviewer(input: {
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_squad_member", { agentId: "agent_reviewer", goal: input.goal });
+  await tools.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: input.goal });
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
   const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");

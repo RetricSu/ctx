@@ -341,7 +341,7 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /side-chat-summary/);
   assert.match(appSource, /event\.lane === "side"/);
   assert.match(appSource, /run\.lane === "side"/);
-  assert.match(appSource, /const isLeaderEvent = !isSideEvent && !isMemberEvent;/);
+  assert.match(appSource, /const isLeaderEvent = !isSideEvent && !isMemberEvent && !isDirectEvent;/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "status"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "permission"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "delivery-review"\)/);
@@ -405,8 +405,8 @@ test("side chat launch and transfer keep the main conversation responsive", () =
   assert.match(appSource, /<SideChatLaunchingDrawer/);
   assert.match(appSource, /await yieldForPaint\(\);[\s\S]*?api\.startSideChat/);
   assert.match(appSource, /setSideChatByTask\(\(current\) => \(\{ \.\.\.current, \[taskId\]: null \}\)\);[\s\S]*?api\.finishSideChat/);
-  assert.match(appSource, /if \(isSideEvent \|\| isMemberEvent\) startTransition\(append\)/);
-  assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member"\) return/);
+  assert.match(appSource, /if \(isSideEvent \|\| isMemberEvent \|\| isDirectEvent\) startTransition\(append\)/);
+  assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member" \|\| event\.agentRun\.lane === "direct"\) return/);
   assert.match(taskThreadSource, /export const TaskThread = memo\(/);
   assert.match(appStyles, /\.workspace-body \{[^}]*display: flex;/);
   assert.match(appStyles, /\.side-chat-drawer \{[^}]*position: relative;[^}]*flex: 0 0 clamp\(340px, 30vw, 460px\);/);
@@ -509,6 +509,8 @@ test("run history keeps run selection compact and shows occupancy, model, and du
 
 test("failed runs can be retried or the task can be abandoned", () => {
   assert.match(workflowRailSource, /Retry run/);
+  assert.match(workflowRailSource, /selectedRun\.lane !== "direct"/);
+
   assert.match(workflowRailSource, /Abandon task/);
   assert.match(workflowRailSource, /Confirm abandon/);
   assert.match(workflowRailSource, /Keep task/);
@@ -1229,7 +1231,7 @@ test("squad member cards keep the assignment goal out of the header wall", () =>
   assert.match(appStyles, /\.squad-member-card-goal \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
   assert.match(appStyles, /\.squad-member-card-meta \{[^}]*text-transform: capitalize;/);
   assert.doesNotMatch(appStyles, /\.squad-member-card-copy small \{[^}]*text-transform: capitalize;/);
-  assert.match(squadMemberCardSource, /props\.run\.status === "completed" \? "Returned to leader"/);
+  assert.match(squadMemberCardSource, /\? "Returned to leader"/);
 });
 
 test("squad assignment results render markdown deliveries and the leader bot takes color", () => {

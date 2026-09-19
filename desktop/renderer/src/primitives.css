@@ -78,7 +78,8 @@
   text-align: left;
 }
 
-.menu-item:hover:not(:disabled) {
+.menu-item:hover:not(:disabled),
+.menu-item.is-active {
   background: var(--surface-hover);
   color: var(--text-primary);
 }

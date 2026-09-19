@@ -998,7 +998,7 @@ function RunHistory(props: {
             >
               <FolderOpen size={14} />Open conversation data
             </button>
-            {!props.terminalTask && isParkedRunStatus(selectedRun.status) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
+            {!props.terminalTask && selectedRun.lane !== "direct" && isParkedRunStatus(selectedRun.status) ? <button className="button-secondary" type="button" disabled={props.busy} onClick={() => props.onRetry(selectedRun.id)}><RotateCcw size={14} />Retry run</button> : null}
             {!props.terminalTask && selectedRunIsLive ? <button className="button-quiet is-danger run-stop-button" type="button" title="Stop this run and release the Agent session" disabled={props.busy} onClick={() => props.onStop(selectedRun.id)}><CircleStop size={16} />Stop run</button> : null}
           </div>
         </div>

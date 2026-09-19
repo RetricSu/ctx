@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type {
   AgentDefinition,
+  AgentMention,
   AgentRun,
   AgentEditableFields,
   FloorRun,
@@ -94,7 +95,6 @@ import { TaskSearchDialog } from "./components/TaskSearchDialog.js";
 import { AgentManager } from "./components/AgentManager.js";
 import { NotificationToast } from "./components/Notification.js";
 import { AgentControlPanel } from "./components/WorkflowRail.js";
-import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
 import { TaskFloor } from "./components/TaskFloor.js";
 import { DeskComposer } from "./components/DeskComposer.js";
@@ -265,6 +265,7 @@ export function App(): ReactElement {
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
+  const [composerMentions, setComposerMentions] = useState<AgentMention[]>([]);
   const [composerImageAttachments, setComposerImageAttachments] = useState<ComposerImageAttachment[]>([]);
   const [composerFileAttachments, setComposerFileAttachments] = useState<ComposerFileAttachment[]>([]);
   const [optimisticInitial, setOptimisticInitial] = useState<{ taskId: string; attachments: ImageAttachmentMetadata[] } | null>(null);
@@ -314,6 +315,7 @@ export function App(): ReactElement {
   const deskStickToBottomRef = useRef(false);
   const sideRunIdsRef = useRef(new Set<string>());
   const memberRunIdsRef = useRef(new Set<string>());
+  const directRunIdsRef = useRef(new Set<string>());
   const hiddenSideChatLaunchTaskRef = useRef<string | null>(null);
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
@@ -512,19 +514,22 @@ export function App(): ReactElement {
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
   const sideRuns = useMemo(() => agentRuns.filter((run) => run.lane === "side"), [agentRuns]);
   const memberRuns = useMemo(() => agentRuns.filter((run) => run.lane === "member"), [agentRuns]);
+  const directRuns = useMemo(() => agentRuns.filter((run) => run.lane === "direct"), [agentRuns]);
   const sideRunIdKey = sideRuns.map((run) => run.id).join("\0");
   const sideRunIds = useMemo(() => new Set(sideRuns.map((run) => run.id)), [sideRunIdKey]);
   const memberRunIds = useMemo(() => new Set(memberRuns.map((run) => run.id)), [memberRuns.map((run) => run.id).join("\0")]);
+  const directRunIdKey = directRuns.map((run) => run.id).join("\0");
+  const directRunIds = useMemo(() => new Set(directRuns.map((run) => run.id)), [directRunIdKey]);
   const mainRunVersion = agentRuns
-    .filter((run) => run.lane !== "side" && run.lane !== "member")
+    .filter((run) => run.lane === "main")
     .map((run) => `${run.id}:${run.updatedAt}`)
     .join("\0");
-  const mainRuns = useMemo(() => agentRuns.filter((run) => run.lane !== "side" && run.lane !== "member"), [mainRunVersion]);
+  const mainRuns = useMemo(() => agentRuns.filter((run) => run.lane === "main"), [mainRunVersion]);
   const latestMainRun = mainRuns.at(-1) ?? null;
   const selectedTimeline = useMemo(() => selectedTask
     ? taskTimeline.filter((item) => item.taskId === selectedTask.id
-      && !(item.kind === "run" && item.event.runId != null && (sideRunIds.has(item.event.runId) || memberRunIds.has(item.event.runId))))
-    : [], [selectedTask, sideRunIds, memberRunIds, taskTimeline]);
+      && !(item.kind === "run" && item.event.runId != null && (sideRunIds.has(item.event.runId) || memberRunIds.has(item.event.runId) || directRunIds.has(item.event.runId))))
+    : [], [selectedTask, sideRunIds, memberRunIds, directRunIds, taskTimeline]);
   const sideChatRun = useMemo(() => {
     if (!selectedTask) return null;
     const runId = sideChatByTask[selectedTask.id];
@@ -1458,6 +1463,7 @@ export function App(): ReactElement {
     if (!canSendFollowup) return;
     const pendingAttachments = composerImageAttachments;
     const pendingFiles = composerFileAttachments;
+    const pendingMentions = composerMentions;
     const text = formatFileAttachmentsForMessage(composerValue, pendingFiles);
     const attachments = imageAttachmentInputs(pendingAttachments);
     const pendingMetadata = imageAttachmentMetadata(pendingAttachments);
@@ -1465,6 +1471,7 @@ export function App(): ReactElement {
     setNotice(null);
     // Clear the composer and show the message immediately so sending does not wait on IPC.
     setComposerValue("");
+    setComposerMentions([]);
     setComposerImageAttachments([]);
     setComposerFileAttachments([]);
     retainComposerPreviews(pendingAttachments);
@@ -1473,7 +1480,12 @@ export function App(): ReactElement {
     }));
     try {
       if (attachments.length > 0) await yieldForPaint();
-      await api.sendTaskFollowup({ taskId: selectedTask.id, message: text, ...(attachments.length ? { attachments } : {}) });
+      await api.sendTaskFollowup({
+        taskId: selectedTask.id,
+        message: text,
+        ...(attachments.length ? { attachments } : {}),
+        ...(pendingMentions.length ? { mentions: pendingMentions } : {}),
+      });
       for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
       await refreshWorkspace();
     } catch (error) {
@@ -1481,10 +1493,11 @@ export function App(): ReactElement {
       setTaskTimeline((current) => current.filter((item) => item.id !== localId));
       setNotice(errorMessage(error));
       setComposerValue((current) => current.trim() ? current : composerValue);
+      setComposerMentions((current) => [...pendingMentions, ...current].slice(0, 3));
       setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
       setComposerFileAttachments((current) => [...pendingFiles, ...current].slice(0, MAX_FILE_ATTACHMENTS));
     }
-  }, [canSendFollowup, composerFileAttachments, composerImageAttachments, composerValue, refreshWorkspace, selectedTask]);
+  }, [canSendFollowup, composerFileAttachments, composerImageAttachments, composerMentions, composerValue, refreshWorkspace, selectedTask]);
 
   const sendDeskMessage = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -2068,6 +2081,19 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
 
+  // Card follow-up: talk to the direct @ conversation, never the owner.
+  const sendDirectCardFollowup = useCallback(async (runId: string, message: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    setNotice(null);
+    try {
+      await api.sendTaskFollowup({ taskId: selectedTask.id, message, runId });
+    } catch (error) {
+      setNotice(errorMessage(error));
+      throw error;
+    }
+  }, [selectedTask]);
+
   const abortToolCall = useCallback(async (input: AbortToolCallInput) => {
     const api = window.ctxDesktop;
     if (!api) return;
@@ -2313,6 +2339,8 @@ export function App(): ReactElement {
     setComposerValue(restored.value);
     setComposerImageAttachments(restored.imageAttachments);
     setComposerFileAttachments(restored.fileAttachments);
+    // Mention chips are per-composer-session, not drafted: a new conversation starts clean.
+    setComposerMentions([]);
     composerSessionKeyRef.current = nextKey;
   }, [activeRepoId, composerTask?.id, floorOpen]);
 
@@ -2449,11 +2477,14 @@ export function App(): ReactElement {
     const runsToHydrate = agentRuns.filter((run) => run.taskId === selectedTask.id);
     if (runsToHydrate.length === 0) return;
     let cancelled = false;
-    const mainRuns = runsToHydrate.filter((run) => run.lane !== "side" && run.lane !== "member");
+    const mainRuns = runsToHydrate.filter((run) => run.lane !== "side" && run.lane !== "member" && run.lane !== "direct");
     const sideHydrate = runsToHydrate.filter((run) => run.lane === "side");
-    const memberHydrate = runsToHydrate.filter((run) => run.lane === "member");
+    const memberHydrate = runsToHydrate.filter((run) => run.lane === "member" || run.lane === "direct");
     for (const run of sideHydrate) sideRunIdsRef.current.add(run.id);
-    for (const run of memberHydrate) memberRunIdsRef.current.add(run.id);
+    for (const run of memberHydrate) {
+      if (run.lane === "direct") directRunIdsRef.current.add(run.id);
+      else memberRunIdsRef.current.add(run.id);
+    }
     void Promise.all([
       Promise.all(mainRuns.map(async (run) => api.listRunEvents(run.id))),
       Promise.all(sideHydrate.map(async (run) => api.listRunEvents(run.id))),
@@ -2500,11 +2531,14 @@ export function App(): ReactElement {
     return api.onTaskEvent((event) => {
       if (event.lane === "side" && event.runId) sideRunIdsRef.current.add(event.runId);
       if (event.lane === "member" && event.runId) memberRunIdsRef.current.add(event.runId);
+      if (event.lane === "direct" && event.runId) directRunIdsRef.current.add(event.runId);
       const isSideEvent = event.lane === "side" || Boolean(event.runId && sideRunIdsRef.current.has(event.runId));
       const isMemberEvent = event.lane === "member" || Boolean(event.runId && memberRunIdsRef.current.has(event.runId));
-      const isLeaderEvent = !isSideEvent && !isMemberEvent;
+      // Direct cards share the member timeline bucket; each card filters by runId.
+      const isDirectEvent = event.lane === "direct" || Boolean(event.runId && directRunIdsRef.current.has(event.runId));
+      const isLeaderEvent = !isSideEvent && !isMemberEvent && !isDirectEvent;
       const append = () => {
-        const appendTo = isSideEvent ? setSideTimeline : isMemberEvent ? setMemberTimeline : setTaskTimeline;
+        const appendTo = isSideEvent ? setSideTimeline : isMemberEvent || isDirectEvent ? setMemberTimeline : setTaskTimeline;
         appendTo((current) => appendRunEvent(
           current,
           event,
@@ -2514,7 +2548,7 @@ export function App(): ReactElement {
       };
       // Side-chat streaming is advisory UI. Keep it at transition priority so
       // typing, closing, and sending remain responsive under a dense event flow.
-      if (isSideEvent || isMemberEvent) startTransition(append);
+      if (isSideEvent || isMemberEvent || isDirectEvent) startTransition(append);
       else append();
       if (isLeaderEvent && event.kind === "status") {
         setTasks((current) => current.map((task) => {
@@ -2610,6 +2644,7 @@ export function App(): ReactElement {
       if (event.kind === "agent-run") {
         if (event.agentRun.lane === "side") sideRunIdsRef.current.add(event.agentRun.id);
         if (event.agentRun.lane === "member") memberRunIdsRef.current.add(event.agentRun.id);
+        if (event.agentRun.lane === "direct") directRunIdsRef.current.add(event.agentRun.id);
         if (event.taskId === selectedTaskId) {
           setAgentRuns((current) => upsertAgentRun(current, event.agentRun));
           if (event.agentRun.lane === "side"
@@ -2627,7 +2662,7 @@ export function App(): ReactElement {
         }
         // Side runs never own task status. Updating their local run record is
         // sufficient and avoids reloading every project, task, Agent, and flow.
-        if (event.agentRun.lane === "side" || event.agentRun.lane === "member") return;
+        if (event.agentRun.lane === "side" || event.agentRun.lane === "member" || event.agentRun.lane === "direct") return;
       }
       if (event.kind === "handoff" && event.taskId === selectedTaskId) setTaskHandoff(event.handoff);
       if (event.kind === "squad-assignment" && event.taskId === selectedTaskId) {
@@ -2805,6 +2840,16 @@ export function App(): ReactElement {
 
   const composerMode = getComposerMode(activeProject, composerTask, memoryStage, floorOpen);
   const currentQuestion = currentMemoryQuestion(memoryInterview);
+  // @ mention candidates: active roster minus the owner, only on an existing task conversation.
+  const composerMentionCandidates = useMemo(() => {
+    if ((composerMode !== "follow-up" && composerMode !== "restart") || !selectedTask || sideChatActive) return undefined;
+    const ownerId = composerOwner?.type === "agent"
+      ? composerOwner.id
+      : composerOwner?.type === "squad"
+        ? squads.find((squad) => squad.id === composerOwner.id)?.leaderAgentId ?? null
+        : null;
+    return agents.filter((agent) => agent.status === "active" && agent.id !== ownerId);
+  }, [composerMode, selectedTask, sideChatActive, composerOwner, squads, agents]);
 
   const submitComposer = () => {
     if (composerMode === "desk") void sendDeskMessage();
@@ -3113,6 +3158,8 @@ export function App(): ReactElement {
               agentRuns={mainRuns}
               memberRuns={memberRuns}
               memberTimeline={memberTimeline}
+              directRuns={directRuns}
+              onDirectFollowup={sendDirectCardFollowup}
               assignments={assignments}
               liveSessions={liveSessions}
               onStopMember={(runId) => void stopRun(runId)}
@@ -3371,6 +3418,11 @@ export function App(): ReactElement {
             fileAttachments={composerFileAttachments}
             attachmentsDisabled={composerMode === "memory-answer" || composerDisabled || deliveryAccepting}
             queuedFollowups={composerMode === "follow-up" && !sideChatActive ? queuedFollowups : []}
+            {...(composerMentionCandidates !== undefined ? {
+              mentionCandidates: composerMentionCandidates,
+              mentions: composerMentions,
+              onMentionsChange: setComposerMentions,
+            } : {})}
             onSteerQueuedFollowup={(messageId) => void interruptQueuedFollowup(messageId)}
             onDiscardQueuedFollowup={(messageId) => void discardQueuedFollowup(messageId)}
             onEditQueuedFollowup={(messageId) => void editQueuedFollowup(messageId)}

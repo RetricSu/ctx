@@ -72,7 +72,7 @@ test("tool detail parsing splits concatenated JSON payloads", () => {
 test("assign squad member summaries use a short goal slice", () => {
   const goal = "Fix vowel-nucleus reuse badge stuck on Pending after a successful GUI run. ".repeat(20);
   const sections = parseToolSections(`Input\n${JSON.stringify({ agentId: "agent_forge", goal }, null, 2)}`);
-  const subject = toolEventSubject("assign_squad_member", "assign_squad_member", sections);
+  const subject = toolEventSubject("assign_agent_work", "assign_agent_work", sections);
   assert.match(subject, /^Fix vowel-nucleus/);
   assert.ok(subject.length <= 120);
 });
