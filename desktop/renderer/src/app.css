@@ -8152,7 +8152,9 @@ button.composer-diff {
 }
 
 .file-preview-source .hljs-comment,
-.file-preview-source .hljs-quote {
+.file-preview-source .hljs-quote,
+.file-preview-diff .hljs-comment,
+.file-preview-diff .hljs-quote {
   color: var(--syntax-comment);
   font-style: italic;
 }
@@ -8160,52 +8162,77 @@ button.composer-diff {
 .file-preview-source .hljs-keyword,
 .file-preview-source .hljs-selector-tag,
 .file-preview-source .hljs-literal,
-.file-preview-source .hljs-doctag {
+.file-preview-source .hljs-doctag,
+.file-preview-diff .hljs-keyword,
+.file-preview-diff .hljs-selector-tag,
+.file-preview-diff .hljs-literal,
+.file-preview-diff .hljs-doctag {
   color: var(--syntax-keyword);
 }
 
 .file-preview-source .hljs-string,
 .file-preview-source .hljs-regexp,
 .file-preview-source .hljs-addition,
-.file-preview-source .hljs-attribute {
+.file-preview-source .hljs-attribute,
+.file-preview-diff .hljs-string,
+.file-preview-diff .hljs-regexp,
+.file-preview-diff .hljs-addition,
+.file-preview-diff .hljs-attribute {
   color: var(--syntax-string);
 }
 
 .file-preview-source .hljs-number,
 .file-preview-source .hljs-symbol,
 .file-preview-source .hljs-bullet,
-.file-preview-source .hljs-link {
+.file-preview-source .hljs-link,
+.file-preview-diff .hljs-number,
+.file-preview-diff .hljs-symbol,
+.file-preview-diff .hljs-bullet,
+.file-preview-diff .hljs-link {
   color: var(--syntax-number);
 }
 
 .file-preview-source .hljs-title,
 .file-preview-source .hljs-section,
 .file-preview-source .hljs-selector-id,
-.file-preview-source .hljs-selector-class {
+.file-preview-source .hljs-selector-class,
+.file-preview-diff .hljs-title,
+.file-preview-diff .hljs-section,
+.file-preview-diff .hljs-selector-id,
+.file-preview-diff .hljs-selector-class {
   color: var(--syntax-title);
 }
 
 .file-preview-source .hljs-built_in,
 .file-preview-source .hljs-type,
-.file-preview-source .hljs-class .hljs-title {
+.file-preview-source .hljs-class .hljs-title,
+.file-preview-diff .hljs-built_in,
+.file-preview-diff .hljs-type,
+.file-preview-diff .hljs-class .hljs-title {
   color: var(--syntax-type);
 }
 
 .file-preview-source .hljs-meta,
 .file-preview-source .hljs-meta .hljs-keyword,
-.file-preview-source .hljs-template-tag {
+.file-preview-source .hljs-template-tag,
+.file-preview-diff .hljs-meta,
+.file-preview-diff .hljs-meta .hljs-keyword,
+.file-preview-diff .hljs-template-tag {
   color: var(--syntax-meta);
 }
 
-.file-preview-source .hljs-deletion {
+.file-preview-source .hljs-deletion,
+.file-preview-diff .hljs-deletion {
   color: var(--danger);
 }
 
-.file-preview-source .hljs-emphasis {
+.file-preview-source .hljs-emphasis,
+.file-preview-diff .hljs-emphasis {
   font-style: italic;
 }
 
-.file-preview-source .hljs-strong {
+.file-preview-source .hljs-strong,
+.file-preview-diff .hljs-strong {
   font-weight: var(--weight-bold);
 }
 

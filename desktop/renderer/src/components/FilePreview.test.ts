@@ -3,7 +3,7 @@ import test from "node:test";
 import type { ProjectFilePreview } from "../../../shared/ipc.js";
 import { buildFileDiffHunks, buildFullFileDiff, diffSides, diffVisibleSegments } from "./FilePreview.js";
 import type { FileDiffLine } from "./FilePreview.js";
-import { highlightFile, languageForFile } from "../syntax-highlighting.js";
+import { highlightCode, highlightFile, highlightLines, languageForFile, splitHighlightedLines } from "../syntax-highlighting.js";
 
 function preview(partial: Partial<ProjectFilePreview> = {}): ProjectFilePreview {
   return {
@@ -97,4 +97,28 @@ test("syntax highlighting escapes source text before adding markup", () => {
   assert.doesNotMatch(highlighted, /<script>/);
   assert.match(highlighted, /&lt;/);
   assert.match(highlighted, /&gt;/);
+});
+
+test("splitHighlightedLines balances tags across newlines", () => {
+  const multiLineHtml = '<span class="hljs-comment">/* multi\nline */</span>\n<span class="hljs-keyword">const</span> x = 1;';
+  const lines = splitHighlightedLines(multiLineHtml);
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0], '<span class="hljs-comment">/* multi</span>');
+  assert.equal(lines[1], '<span class="hljs-comment">line */</span>');
+  assert.equal(lines[2], '<span class="hljs-keyword">const</span> x = 1;');
+});
+
+test("highlightLines provides per-line highlighted markup", () => {
+  const lines = highlightLines("app.ts", "export const a = 1;\nexport const b = 2;\n");
+  assert.ok(lines);
+  assert.equal(lines.length, 2);
+  assert.match(lines[0] ?? "", /hljs-keyword/);
+  assert.match(lines[0] ?? "", /hljs-number/);
+  assert.match(lines[1] ?? "", /hljs-keyword/);
+  assert.match(lines[1] ?? "", /hljs-number/);
+});
+
+test("highlightCode returns highlighted snippet or null for unsupported file", () => {
+  assert.match(highlightCode("app.ts", "const x = 1;") ?? "", /hljs-keyword/);
+  assert.equal(highlightCode("plain.txt", "hello"), null);
 });
