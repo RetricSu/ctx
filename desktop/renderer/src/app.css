@@ -3814,7 +3814,7 @@ button.composer-diff {
 
 .composer-mention-name {
   color: var(--text-primary);
-  font-weight: 500;
+  font-weight: 540;
 }
 
 .composer-mention-chip .runtime-picker {
@@ -3862,11 +3862,6 @@ button.composer-diff {
   left: 0;
   right: auto;
   z-index: var(--z-popover, 70);
-}
-
-.mention-chip-runtime {
-  color: var(--text-faint);
-  font-size: var(--text-2xs);
 }
 
 /* @ menu: the shared menu-panel shell anchored above the composer card. */
