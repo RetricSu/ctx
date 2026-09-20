@@ -66,6 +66,9 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     const terminalColor = (name: string) => css.getPropertyValue(name).trim();
     const readTheme = () => ({
       background: terminalColor("--terminal-background"), foreground: terminalColor("--terminal-foreground"),
+      scrollbarSliderBackground: terminalColor("--scrollbar-thumb"),
+      scrollbarSliderHoverBackground: terminalColor("--scrollbar-thumb"),
+      scrollbarSliderActiveBackground: terminalColor("--scrollbar-thumb"),
       cursor: terminalColor("--terminal-cursor"), cursorAccent: terminalColor("--terminal-background"),
       selectionBackground: terminalColor("--terminal-selection"), selectionForeground: terminalColor("--terminal-foreground"),
       black: terminalColor("--terminal-black"), red: terminalColor("--terminal-red"), green: terminalColor("--terminal-green"),
