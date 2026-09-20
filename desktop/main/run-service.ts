@@ -118,6 +118,7 @@ import {
   persistedKind,
   runtimeIdLabel,
   runtimeLabel,
+  formatAssignmentRuntime,
 } from "./run-helpers.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
@@ -4292,11 +4293,13 @@ ${message}`;
     }
     const member = squad?.members.find((item) => item.agentId === input.agentId);
     if (!squad || !member) throw new Error(`Agent ${input.agentId} could not join this task's team.`);
+    const runtimeOverride = input.runtimeOverride ?? input.runtimeTarget ?? undefined;
     const inventory = await this.runtimeFactory.inspectAll();
     const prepared = await this.agentService.prepareAgentRun({
       taskId: task.id,
       agentId: member.agentId,
       inventory,
+      runtimeOverride: runtimeOverride ?? null,
     });
     const writable = prepared.snapshot.workspaceMode === "read_write";
     if (writable && (this.writableMemberLive(task.id) || await this.hasQueuedWritableAssignment(active, task.id))) {
@@ -4308,6 +4311,7 @@ ${message}`;
       fromRunId: active.runId,
       toAgentId: member.agentId,
       memberRunId: null,
+      runtimeOverride: runtimeOverride ?? null,
       goal: input.goal,
       successCriteria: input.successCriteria,
       inputFingerprint: "",
@@ -4320,9 +4324,10 @@ ${message}`;
       ? ` Goal truncated from ${input.goalTruncatedFrom} to ${input.goal.length} characters; rewrite if the cut lost the slice.`
       : "";
     const inviteNote = invited ? ` Invited ${invited} into the ad-hoc team; list_agents shows who else is available.` : "";
+    const runtimeDesc = formatAssignmentRuntime(prepared.runtimeTarget);
     if (!writable) {
       await this.launchMemberAssignment(active, assignment.id, prepared, member.name);
-      return `Started ${member.name} (${member.workspaceMode}) on this task.${inviteNote} Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.${truncation}`;
+      return `Started ${member.name} (${member.workspaceMode}, ${runtimeDesc}) on this task.${inviteNote} Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.${truncation}`;
     }
     active.pendingSquadAssignmentIds.push(assignment.id);
     await this.recordAndEmit(active, {
@@ -4331,7 +4336,7 @@ ${message}`;
       status: "running",
       message: `Queued assignment to ${member.name}. They take exclusive write access after this turn.`,
     });
-    return `Queued ${member.name} (${member.workspaceMode}).${inviteNote} Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
+    return `Queued ${member.name} (${member.workspaceMode}, ${runtimeDesc}).${inviteNote} Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
   }
 
   private async executeSteerSquadMember(context: ToolContext, input: SteerSquadMemberInput): Promise<string> {
@@ -4502,6 +4507,7 @@ ${message}`;
       taskId: task.id,
       agentId: member.agentId,
       inventory,
+      runtimeOverride: assignment.runtimeOverride ?? null,
     });
     if (prepared.snapshot.workspaceMode === "read_write" && this.writableMemberLive(task.id)) return true;
     const memberName = memberNameOverride ?? member.name;

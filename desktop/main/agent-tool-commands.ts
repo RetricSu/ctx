@@ -108,6 +108,8 @@ export interface AssignSquadMemberInput {
   agentId: string;
   goal: string;
   successCriteria: string[];
+  runtimeOverride?: RuntimeTarget | null;
+  runtimeTarget?: RuntimeTarget | null;
   /** Present when parse truncated `goal`; not persisted. */
   goalTruncatedFrom?: number;
 }
@@ -176,6 +178,14 @@ const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   workspaceMode: { type: "string", enum: WORKSPACE_MODES, description: "read_write or read_only." },
   accessCeiling: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
   runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, omp, or dsh. Omit to leave unset." },
+  profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
+  providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
+  modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
+  reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
+};
+
+export const RUNTIME_OVERRIDE_PROPERTIES: Record<string, ToolInputProperty> = {
+  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Omit to use defaults." },
   profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
   providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
   modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
@@ -644,38 +654,47 @@ function parseOptionalRuntimeDefaults(record: Record<string, unknown>): RuntimeT
   return parsed ?? undefined;
 }
 
-function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | null {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | null {
+  const source = isRecord(record.runtimeOverride)
+    ? record.runtimeOverride
+    : isRecord(record.runtimeTarget)
+      ? record.runtimeTarget
+      : record;
   if (
-    omittedRuntimeField(record.runtimeId)
-    && omittedRuntimeField(record.providerId)
-    && omittedRuntimeField(record.modelId)
-    && omittedRuntimeField(record.profileId)
-    && omittedRuntimeField(record.reasoningEffort)
+    omittedRuntimeField(source.runtimeId)
+    && omittedRuntimeField(source.providerId)
+    && omittedRuntimeField(source.modelId)
+    && omittedRuntimeField(source.profileId)
+    && omittedRuntimeField(source.reasoningEffort)
   ) return null;
-  if (typeof record.runtimeId !== "string" || !RUNTIME_IDS.includes(record.runtimeId as RuntimeId)) {
+  if (typeof source.runtimeId !== "string" || !RUNTIME_IDS.includes(source.runtimeId as RuntimeId)) {
     throw new Error("runtimeId must be opencode, codex, pi, omp, or dsh");
   }
-  const runtimeId = record.runtimeId as RuntimeId;
-  const profileId = optionalNullableText(record.profileId, "profileId");
-  const reasoningEffort = optionalNullableText(record.reasoningEffort, "reasoningEffort");
+  const runtimeId = source.runtimeId as RuntimeId;
+  const profileId = optionalNullableText(source.profileId, "profileId");
+  const reasoningEffort = optionalNullableText(source.reasoningEffort, "reasoningEffort");
   if (runtimeId === "omp" && profileId) throw new Error("Oh My Pi does not support custom profiles");
-  if (omittedRuntimeField(record.modelId) && omittedRuntimeField(record.providerId)) {
+  if (omittedRuntimeField(source.modelId) && omittedRuntimeField(source.providerId)) {
     return { runtimeId, profileId, model: null, reasoningEffort };
   }
-  if (typeof record.modelId !== "string" || !record.modelId.trim()) throw new Error("modelId required when setting a provider or model");
-  if ((runtimeId === "opencode" || runtimeId === "pi" || runtimeId === "omp") && typeof record.providerId !== "string") {
+  if (typeof source.modelId !== "string" || !source.modelId.trim()) throw new Error("modelId required when setting a provider or model");
+  if ((runtimeId === "opencode" || runtimeId === "pi" || runtimeId === "omp") && typeof source.providerId !== "string") {
     if (runtimeId === "omp") throw new Error("Oh My Pi models require providerId");
     throw new Error("OpenCode and Pi models require providerId");
   }
-  if (record.providerId !== undefined && record.providerId !== null && typeof record.providerId !== "string") {
+  if (source.providerId !== undefined && source.providerId !== null && typeof source.providerId !== "string") {
     throw new Error("providerId must be text");
   }
   return {
     runtimeId,
     profileId,
     model: {
-      providerId: typeof record.providerId === "string" ? record.providerId : null,
-      modelId: record.modelId.trim(),
+      providerId: typeof source.providerId === "string" ? source.providerId : null,
+      modelId: source.modelId.trim(),
     },
     reasoningEffort,
   };
@@ -753,6 +772,7 @@ export function assignAgentWorkTool(
         agentId: { type: "string", description: "Member Agent id from the squad snapshot, or any roster Agent id to invite into an ad-hoc team on an Agent-owned task." },
         goal: { type: "string", description: "Short slice of what the member should do, not the user message. Max 2000 chars; longer text is truncated." },
         successCriteria: { type: "string", description: "Optional newline-separated success criteria." },
+        ...RUNTIME_OVERRIDE_PROPERTIES,
       },
       required: ["agentId", "goal"],
     },
@@ -770,6 +790,7 @@ export function assignAgentWorkTool(
         "Use assign_agent_work only as squad leader. Read-only members start immediately in parallel. Writable members start after this turn, one at a time. Do not treat their output as accepted Context.",
         "Write goal as a short slice (a few sentences), not the user message. The member already has the task briefing. Goals longer than 2000 characters are truncated.",
         "On an Agent-owned task you may assign any roster Agent (see list_agents); they join the ad-hoc team automatically.",
+        "Optional runtimeId, profileId, providerId, modelId, and reasoningEffort override the runtime for this assignment only (defaults to the member's runtime defaults).",
         "To continue an ended member conversation on the same session, use resume_assignment instead of assigning again.",
       ],
     },
@@ -778,19 +799,26 @@ export function assignAgentWorkTool(
 
 export function parseAssignSquadMemberInput(input: unknown): AssignSquadMemberInput {
   const record = input && typeof input === "object" && !Array.isArray(input)
-    ? input as { agentId?: unknown; goal?: unknown; successCriteria?: unknown }
+    ? input as Record<string, unknown>
     : {};
   if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
   if (typeof record.goal !== "string" || !record.goal.trim()) throw new Error("goal required");
   const goal = record.goal.trim();
   const successCriteria = parseSuccessCriteria(record.successCriteria);
+  const runtimeOverride = parseRuntimeDefaults(record);
   if (goal.length <= ASSIGN_AGENT_WORK_GOAL_MAX) {
-    return { agentId: record.agentId.trim(), goal, successCriteria };
+    return {
+      agentId: record.agentId.trim(),
+      goal,
+      successCriteria,
+      ...(runtimeOverride ? { runtimeOverride } : {}),
+    };
   }
   return {
     agentId: record.agentId.trim(),
     goal: goal.slice(0, ASSIGN_AGENT_WORK_GOAL_MAX),
     successCriteria,
+    ...(runtimeOverride ? { runtimeOverride } : {}),
     goalTruncatedFrom: goal.length,
   };
 }
@@ -907,11 +935,7 @@ export function createTaskTool(
         ownerId: { type: "string", description: "Owner Agent or Squad id. Omit to keep the current Agent." },
         placement: { type: "string", enum: PLACEMENTS, description: "isolated or primary. Defaults to isolated." },
         autostart: { type: "boolean", description: "Start the first run immediately. Default true; false keeps the task queued on the board." },
-        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Omit to use the owner's default. Squad owners cannot override." },
-        profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
-        providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
-        modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
-        reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
+        ...RUNTIME_OVERRIDE_PROPERTIES,
       },
       required: ["title"],
     },
@@ -1024,11 +1048,7 @@ export function updateTaskTool(
         ownerType: { type: "string", enum: OWNER_TYPES, description: "agent or squad. Defaults to agent." },
         ownerId: { type: "string", description: "Owner Agent or Squad id." },
         accessMode: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
-        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Squad owners cannot override." },
-        profileId: { type: "string", description: "Runtime profile id, for example a Codex profile." },
-        providerId: { type: "string", description: "Model provider id, for example openai or anthropic." },
-        modelId: { type: "string", description: "Model id, for example gpt-5." },
-        reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high." },
+        ...RUNTIME_OVERRIDE_PROPERTIES,
         inheritRuntime: { type: "boolean", description: "Reset runtime to inherit from the owner Agent's defaults." },
       },
       required: ["taskId"],

@@ -734,6 +734,7 @@ export interface SquadAssignment {
   fromRunId: string;
   toAgentId: string;
   memberRunId: string | null;
+  runtimeOverride?: RuntimeTarget | null;
   goal: string;
   successCriteria: string[];
   inputFingerprint: string;

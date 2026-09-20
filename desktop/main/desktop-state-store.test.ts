@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { rename } from "node:fs/promises";
-import type { DeliveryReview, TaskRecord } from "../shared/ipc.js";
+import type { DeliveryReview, SquadAssignment, TaskRecord } from "../shared/ipc.js";
 import {
   DesktopStateStore,
   GENERALIST_AGENT_ID,
@@ -463,6 +463,85 @@ test("DesktopStateStore accepts optional pending initial attachments and rejects
       /invalid pending initial attachments/,
     );
   }
+});
+
+test("DesktopStateStore loads legacy squad assignments and validates runtimeOverride", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-assignment-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const seeded = await store.read();
+
+  const task = sampleTask("task_squad", "delivery_review");
+  seeded.tasks.task_squad = task;
+
+  const legacyAssignment: SquadAssignment = {
+    id: "assign_legacy",
+    taskId: "task_squad",
+    squadId: "squad_test",
+    fromRunId: "run_leader",
+    toAgentId: "agent_reviewer",
+    memberRunId: null,
+    goal: "Review changes",
+    successCriteria: [],
+    inputFingerprint: "fp",
+    outputFingerprint: null,
+    resultSummary: null,
+    status: "pending",
+    createdAt: NOW,
+    completedAt: null,
+  };
+
+  const overrideAssignment: SquadAssignment = {
+    id: "assign_override",
+    taskId: "task_squad",
+    squadId: "squad_test",
+    fromRunId: "run_leader",
+    toAgentId: "agent_builder",
+    memberRunId: null,
+    runtimeOverride: {
+      runtimeId: "omp",
+      profileId: null,
+      model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+      reasoningEffort: null,
+    },
+    goal: "Implement on OMP",
+    successCriteria: ["all tests pass"],
+    inputFingerprint: "fp",
+    outputFingerprint: null,
+    resultSummary: null,
+    status: "pending",
+    createdAt: NOW,
+    completedAt: null,
+  };
+
+  seeded.squadAssignments = {
+    assign_legacy: legacyAssignment,
+    assign_override: overrideAssignment,
+  };
+
+  const statePath = path.join(stateRoot, "desktop-state.json");
+  writeFileSync(statePath, `${JSON.stringify(seeded)}\n`);
+
+  const reloaded = await new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read();
+  assert.equal(reloaded.squadAssignments.assign_legacy?.id, "assign_legacy");
+  assert.equal(reloaded.squadAssignments.assign_legacy?.runtimeOverride, undefined);
+  assert.deepEqual(reloaded.squadAssignments.assign_override?.runtimeOverride, {
+    runtimeId: "omp",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+    reasoningEffort: null,
+  });
+
+  const invalid = structuredClone(seeded) as unknown as Record<string, unknown>;
+  (invalid.squadAssignments as Record<string, unknown>).assign_bad = {
+    ...legacyAssignment,
+    id: "assign_bad",
+    runtimeOverride: { runtimeId: "invalid_runtime" },
+  };
+  writeFileSync(statePath, `${JSON.stringify(invalid)}\n`);
+  await assert.rejects(
+    () => new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read(),
+    /Invalid squad assignment: assign_bad/,
+  );
 });
 
 function sampleTask(id: string, status: "delivery_review" | "accepted"): TaskRecord {
