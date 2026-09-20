@@ -1062,6 +1062,7 @@ export type AgentRunLane = "main" | "side" | "member" | "direct";
 export interface AgentMention {
   agentId: string;
   name: string;
+  runtimeOverride?: RuntimeTarget | null;
 }
 
 export interface AgentRun {

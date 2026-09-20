@@ -5616,6 +5616,115 @@ test("mention follow-up records on the main timeline, never queues the owner, an
   await restarted.shutdown();
 });
 
+test("direct mention starts with runtime override, inherits when omitted, and preserves session on re-mention or card followup", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-direct-override-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Mention override test", checkCommand: "" });
+  const services: FakeOpenCodeRun[] = [];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("pi", "Pi"),
+        fakeRuntimeDescriptor("omp", "Oh My Pi"),
+      ],
+    }),
+    createService: () => {
+      const fake = new FakeOpenCodeRun();
+      services.push(fake);
+      return fake as unknown as AgentRuntimeService;
+    },
+  };
+  const runService = new TaskRunService(projectService, factory);
+  await runService.runTask(task.id);
+
+  // 1. Direct mention WITH runtimeOverride -> direct run starts with override
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "Check on Pi",
+    mentions: [{
+      agentId: "agent_builder",
+      name: "Builder",
+      runtimeOverride: {
+        runtimeId: "pi",
+        profileId: null,
+        model: { providerId: "openai", modelId: "gpt-5" },
+        reasoningEffort: "high",
+      },
+    }],
+  });
+
+  const directRuns = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+  assert.equal(directRuns.length, 1);
+  const builderDirectRun = directRuns[0]!;
+  assert.deepEqual(builderDirectRun.runtimeTarget, {
+    runtimeId: "pi",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: "high",
+  });
+
+  // 2. Re-mention Builder while live with a DIFFERENT override: existing direct session is reused, runtime not changed
+  const builderDirect = services[1]!;
+  builderDirect.emit({ kind: "text", sessionId: "session-run", text: "Pi reply" });
+  builderDirect.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.id === builderDirectRun.id && run.status === "idle"));
+
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "Followup to Builder with omp override attempt",
+    mentions: [{
+      agentId: "agent_builder",
+      name: "Builder",
+      runtimeOverride: {
+        runtimeId: "omp",
+        profileId: null,
+        model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+        reasoningEffort: null,
+      },
+    }],
+  });
+  const directRunsAfter = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+  assert.equal(directRunsAfter.length, 1);
+  assert.deepEqual(directRunsAfter[0]?.runtimeTarget, {
+    runtimeId: "pi",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: "high",
+  });
+
+  // 3. Card follow-up to Builder after shutdown resumes on the same run and preserves runtimeTarget
+  await runService.shutdown();
+  const restarted = new TaskRunService(projectService, factory);
+  await restarted.sendFollowup({ taskId: task.id, message: "Card followup to Builder", runId: builderDirectRun.id });
+  const restartedDirectRun = (await restarted.listTaskAgentRuns(task.id)).find((run) => run.id === builderDirectRun.id);
+  assert.deepEqual(restartedDirectRun?.runtimeTarget, {
+    runtimeId: "pi",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: "high",
+  });
+
+  // 4. Mention a different agent (Reviewer) WITHOUT override -> uses Reviewer's defaults
+  await restarted.sendFollowup({
+    taskId: task.id,
+    message: "Reviewer check with defaults",
+    mentions: [{ agentId: "agent_reviewer", name: "Reviewer" }],
+  });
+  const reviewerDirectRun = (await restarted.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct" && run.agent.agentId === "agent_reviewer");
+  assert.ok(reviewerDirectRun);
+  assert.deepEqual(reviewerDirectRun.runtimeTarget, {
+    runtimeId: "opencode",
+    profileId: null,
+    model: null,
+    reasoningEffort: null,
+  });
+
+  await restarted.shutdown();
+});
+
 test("owner text @mentions spawn direct runs once the turn is idle; code blocks never spawn", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-direct-state-"));

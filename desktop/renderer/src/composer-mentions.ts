@@ -59,3 +59,7 @@ export function addMention(mentions: readonly AgentMention[], mention: AgentMent
 export function removeMention(mentions: readonly AgentMention[], agentId: string): AgentMention[] {
   return mentions.filter((entry) => entry.agentId !== agentId);
 }
+
+export function updateMention(mentions: readonly AgentMention[], updated: AgentMention): AgentMention[] {
+  return mentions.map((entry) => entry.agentId === updated.agentId ? updated : entry);
+}

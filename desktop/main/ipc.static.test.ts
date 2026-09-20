@@ -294,3 +294,10 @@ test("tool call abort stays behind validated IPC and calls runService.abortToolC
   assert.match(ipcSource, /function assertAbortToolCallInput/);
   assert.match(preloadSource, /abortToolCall: \(input: AbortToolCallInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.abortToolCall, input\)/);
 });
+
+test("follow-up mention IPC preserves runtimeOverride and validates through assertRuntimeTarget", () => {
+  assert.match(ipcSource, /function assertAgentMentions/);
+  assert.match(ipcSource, /record\.runtimeOverride === undefined \|\| record\.runtimeOverride === null/);
+  assert.match(ipcSource, /assertRuntimeTarget\(record\.runtimeOverride\)/);
+  assert.match(ipcSource, /\.\.\.\(runtimeOverride \? \{ runtimeOverride \} : \{\}\)/);
+});

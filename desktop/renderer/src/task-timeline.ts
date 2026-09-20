@@ -368,7 +368,10 @@ function isAgentMentions(value: unknown): value is AgentMention[] {
     && typeof entry === "object"
     && !Array.isArray(entry)
     && typeof (entry as AgentMention).agentId === "string"
-    && typeof (entry as AgentMention).name === "string");
+    && typeof (entry as AgentMention).name === "string"
+    && ((entry as AgentMention).runtimeOverride === undefined
+      || (entry as AgentMention).runtimeOverride === null
+      || typeof (entry as AgentMention).runtimeOverride === "object"));
 }
 
 function isRuntimeError(value: unknown): value is RuntimeError {

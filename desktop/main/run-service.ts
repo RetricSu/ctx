@@ -694,7 +694,11 @@ export class TaskRunService {
       const agent = roster.find((candidate) => candidate.id === mention.agentId);
       if (!agent) throw new Error(`Agent ${mention.agentId} is not on the active roster.`);
       if (agent.id === task.ownerAgentId) throw new Error("@ another Agent, not the task owner — the main composer already talks to the owner.");
-      resolved.push({ agentId: agent.id, name: agent.name });
+      resolved.push({
+        agentId: agent.id,
+        name: agent.name,
+        ...(mention.runtimeOverride ? { runtimeOverride: mention.runtimeOverride } : {}),
+      });
       if (resolved.length > MENTION_LIMIT) throw new Error(`Mention at most ${MENTION_LIMIT} Agents per message.`);
     }
     const runs = await this.workflowService.listTaskAgentRuns(taskId);
@@ -757,7 +761,12 @@ export class TaskRunService {
       return;
     }
     const inventory = await this.runtimeFactory.inspectAll();
-    const base = await this.agentService.prepareAgentRun({ taskId, agentId: mention.agentId, inventory });
+    const base = await this.agentService.prepareAgentRun({
+      taskId,
+      agentId: mention.agentId,
+      inventory,
+      runtimeOverride: mention.runtimeOverride ?? null,
+    });
     // Direct conversations share the task worktree without owning it: always
     // read-only, regardless of the mentioned Agent's roster workspace mode.
     const prepared: PreparedAgentRun = {

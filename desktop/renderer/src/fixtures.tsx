@@ -4183,7 +4183,7 @@ const catalog: FixtureSection[] = [
       {
         id: "mention-chips",
         title: "@ mention To-chips",
-        note: "chips carry structured ids; send goes to the mentions, not the owner",
+        note: "chips carry structured ids and optional runtime overrides; send goes to the mentions, not the owner",
         width: 560,
         frame: "composer",
         render: () => (
@@ -4194,7 +4194,16 @@ const catalog: FixtureSection[] = [
             mentionCandidates={composerRosterAgents.filter((agent) => agent.id !== generalist.id)}
             mentions={[
               { agentId: "agent-qa", name: "QA" },
-              { agentId: "agent-sentinel", name: "Sentinel" },
+              {
+                agentId: "agent-sentinel",
+                name: "Sentinel",
+                runtimeOverride: {
+                  runtimeId: "pi",
+                  profileId: null,
+                  model: { providerId: "xai", modelId: "grok-4.6" },
+                  reasoningEffort: "high",
+                },
+              },
             ]}
           />
         ),
