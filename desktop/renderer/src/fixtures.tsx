@@ -4330,7 +4330,7 @@ const catalog: FixtureSection[] = [
       {
         id: "changes",
         title: "With changes",
-        note: "unified diff from jsdiff",
+        note: "unified diff; scroll or expand for more context",
         frame: "file-preview",
         render: () => (
           <FilePreviewFixture
@@ -4343,6 +4343,28 @@ const catalog: FixtureSection[] = [
             })}
           />
         ),
+      },
+      {
+        id: "changes-context",
+        title: "With changes · more context",
+        note: "collapsed context around the edit; expand or scroll to load the rest",
+        frame: "file-preview",
+        render: () => {
+          const lines = Array.from({ length: 36 }, (_, index) => `export const n${index + 1} = ${index + 1};`);
+          const original = `${lines.join("\n")}\n`;
+          const content = original.replace("export const n18 = 18;", "export const n18 = 180;");
+          return (
+            <FilePreviewFixture
+              preview={makeFilePreview({
+                status: "modified",
+                additions: 1,
+                deletions: 1,
+                original,
+                content,
+              })}
+            />
+          );
+        },
       },
       {
         id: "changes-dark",

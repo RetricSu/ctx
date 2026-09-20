@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import type { ReactElement, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ReactElement, ReactNode, WheelEvent } from "react";
 import { diffWords, structuredPatch } from "diff";
 import { File, Image, LoaderCircle, X } from "lucide-react";
 import type { FileTreeStatus, ProjectFilePreview } from "../../../shared/ipc.js";
@@ -16,6 +16,15 @@ export interface FileDiffHunk {
   header: string;
   lines: FileDiffLine[];
 }
+
+export interface DiffVisibleSegment {
+  kind: "run" | "gap";
+  start: number;
+  end: number;
+}
+
+const INITIAL_DIFF_CONTEXT = 3;
+const DIFF_CONTEXT_STEP = 16;
 
 export function diffSides(preview: ProjectFilePreview): { original: string; content: string } | null {
   if (preview.kind !== "text") return null;
@@ -36,8 +45,8 @@ export function diffSides(preview: ProjectFilePreview): { original: string; cont
   return { original, content };
 }
 
-export function buildFileDiffHunks(original: string, content: string): FileDiffHunk[] {
-  const patch = structuredPatch("a", "b", original, content);
+export function buildFileDiffHunks(original: string, content: string, context = 4): FileDiffHunk[] {
+  const patch = structuredPatch("a", "b", original, content, undefined, undefined, { context });
   return patch.hunks.map((hunk) => {
     let oldNumber = hunk.oldStart;
     let newNumber = hunk.newStart;
@@ -66,6 +75,35 @@ export function buildFileDiffHunks(original: string, content: string): FileDiffH
   });
 }
 
+export function buildFullFileDiff(original: string, content: string): FileDiffLine[] {
+  const context = Math.max(splitFileLines(original).length, splitFileLines(content).length, 1);
+  return buildFileDiffHunks(original, content, context).flatMap((hunk) => hunk.lines);
+}
+
+export function diffVisibleSegments(lines: FileDiffLine[], pad: number): DiffVisibleSegment[] {
+  const n = lines.length;
+  if (n === 0) return [];
+  const keep = new Array<boolean>(n).fill(false);
+  let hasChange = false;
+  for (let i = 0; i < n; i++) {
+    const type = lines[i]?.type;
+    if (type !== "add" && type !== "del") continue;
+    hasChange = true;
+    keep.fill(true, Math.max(0, i - pad), Math.min(n - 1, i + pad) + 1);
+  }
+  if (!hasChange) return [{ kind: "run", start: 0, end: n - 1 }];
+  const segments: DiffVisibleSegment[] = [];
+  let i = 0;
+  while (i < n) {
+    const kind: DiffVisibleSegment["kind"] = keep[i] ? "run" : "gap";
+    let j = i;
+    while (j + 1 < n && Boolean(keep[j + 1]) === (kind === "run")) j += 1;
+    segments.push({ kind, start: i, end: j });
+    i = j + 1;
+  }
+  return segments;
+}
+
 export function FilePreview(props: {
   path: string;
   name: string;
@@ -76,15 +114,10 @@ export function FilePreview(props: {
   onClose(): void;
 }): ReactElement {
   const sides = props.preview ? diffSides(props.preview) : null;
-  const hunks = useMemo(
-    () => (sides ? buildFileDiffHunks(sides.original, sides.content) : []),
+  const lines = useMemo(
+    () => (sides ? buildFullFileDiff(sides.original, sides.content) : []),
     [sides?.original, sides?.content],
   );
-  const [pane, setPane] = useState<"file" | "diff">(sides ? "diff" : "file");
-
-  useEffect(() => {
-    setPane(sides ? "diff" : "file");
-  }, [props.path, props.preview?.status, Boolean(sides)]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -137,29 +170,6 @@ export function FilePreview(props: {
           </div>
         </header>
 
-        {sides ? (
-          <div className="file-preview-tabs" role="tablist" aria-label="Preview mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={pane === "file"}
-              className={pane === "file" ? "is-active" : ""}
-              onClick={() => setPane("file")}
-            >
-              File
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={pane === "diff"}
-              className={pane === "diff" ? "is-active" : ""}
-              onClick={() => setPane("diff")}
-            >
-              Changes
-            </button>
-          </div>
-        ) : null}
-
         <div className="file-preview-body">
           {props.loading ? (
             <p className="file-preview-empty">
@@ -170,10 +180,12 @@ export function FilePreview(props: {
             <p className="file-preview-empty is-error">{props.error}</p>
           ) : preview?.truncated ? (
             <p className="file-preview-banner">Showing the first part of this file.</p>
+          ) : !preview ? (
+            <p className="file-preview-empty">No files to show.</p>
           ) : null}
           {!props.loading && !props.error && preview ? (
-            pane === "diff" && sides ? (
-              hunks.length > 0 ? <DiffPane hunks={hunks} /> : (
+            sides ? (
+              lines.length > 0 ? <UnifiedDiffPane lines={lines} /> : (
                 <p className="file-preview-empty">No textual changes to show.</p>
               )
             ) : (
@@ -255,25 +267,90 @@ function ImagePane(props: { preview: ProjectFilePreview }): ReactElement {
   );
 }
 
-function DiffPane(props: { hunks: FileDiffHunk[] }): ReactElement {
+function UnifiedDiffPane(props: { lines: FileDiffLine[] }): ReactElement {
+  const { lines } = props;
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const restoreFromTopRef = useRef<number | null>(null);
+  const expandingRef = useRef(false);
+  const [pad, setPad] = useState(INITIAL_DIFF_CONTEXT);
+  const fullyExpanded = pad >= lines.length;
+  const segments = useMemo(() => diffVisibleSegments(lines, pad), [lines, pad]);
+
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    if (!el || restoreFromTopRef.current === null) return;
+    el.scrollTop += el.scrollHeight - restoreFromTopRef.current;
+    restoreFromTopRef.current = null;
+  }, [pad]);
+
+  useLayoutEffect(() => {
+    expandingRef.current = false;
+  }, [pad]);
+
+  const expand = (from: "top" | "bottom" | "gap") => {
+    if (fullyExpanded || expandingRef.current) return;
+    expandingRef.current = true;
+    const el = scrollerRef.current;
+    if (from === "top" && el) restoreFromTopRef.current = el.scrollHeight;
+    setPad((current) => Math.min(current + DIFF_CONTEXT_STEP, lines.length));
+  };
+
+  const onWheel = (event: WheelEvent<HTMLDivElement>) => {
+    if (fullyExpanded) return;
+    const el = event.currentTarget;
+    if (event.deltaY > 0) {
+      const overflow = el.scrollHeight > el.clientHeight + 2;
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+      if (!overflow || atBottom) {
+        event.preventDefault();
+        expand("bottom");
+      }
+      return;
+    }
+    if (event.deltaY < 0 && el.scrollTop <= 0) {
+      event.preventDefault();
+      expand("top");
+    }
+  };
+
   return (
-    <div className="file-preview-diff" aria-label="File changes">
-      {props.hunks.map((hunk, hunkIndex) => (
-        <div className="file-preview-hunk" key={`hunk-${hunkIndex}-${hunk.header}`}>
-          <div className="file-preview-hunk-header">{hunk.header}</div>
-          {hunk.lines.map((line, lineIndex) => {
-            const paired = pairedWordLine(hunk.lines, lineIndex);
-            return (
-              <div className={`file-preview-line is-${line.type}`} key={`hunk-${hunkIndex}-line-${lineIndex}`}>
-                <span className="file-preview-gutter">{line.oldNumber ?? ""}</span>
-                <span className="file-preview-gutter">{line.newNumber ?? ""}</span>
-                <span className="file-preview-mark" aria-hidden="true">{markFor(line.type)}</span>
-                <span className="file-preview-text">{paired ?? (line.text || " ")}</span>
-              </div>
-            );
-          })}
-        </div>
-      ))}
+    <div
+      ref={scrollerRef}
+      className="file-preview-diff"
+      aria-label="File changes"
+      onWheel={onWheel}
+    >
+      {segments.map((segment) => {
+        if (segment.kind === "gap") {
+          const hidden = segment.end - segment.start + 1;
+          return (
+            <button
+              key={`gap-${segment.start}-${segment.end}`}
+              className="file-preview-gap"
+              type="button"
+              onClick={() => expand("gap")}
+            >
+              ··· {hidden} {hidden === 1 ? "line" : "lines"} ···
+            </button>
+          );
+        }
+        return (
+          <div className="file-preview-hunk" key={`run-${segment.start}-${segment.end}`}>
+            {lines.slice(segment.start, segment.end + 1).map((line, offset) => {
+              const lineIndex = segment.start + offset;
+              const paired = pairedWordLine(lines, lineIndex);
+              return (
+                <div className={`file-preview-line is-${line.type}`} key={`line-${lineIndex}`}>
+                  <span className="file-preview-gutter">{line.oldNumber ?? ""}</span>
+                  <span className="file-preview-gutter">{line.newNumber ?? ""}</span>
+                  <span className="file-preview-mark" aria-hidden="true">{markFor(line.type)}</span>
+                  <span className="file-preview-text">{paired ?? (line.text || " ")}</span>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
     </div>
   );
 }

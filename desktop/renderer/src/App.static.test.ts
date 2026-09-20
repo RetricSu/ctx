@@ -1385,7 +1385,7 @@ test("voice input streams PCM chunks and renders live partial transcripts", () =
   assert.match(appStyles, /\.composer-voice-partial/);
 });
 
-test("composer context bar shows a worktree diff summary that opens the file tree", () => {
+test("composer context bar shows a worktree diff summary that opens the changes review", () => {
   const diffHookSource = readFileSync(path.join(rendererRoot, "hooks", "useWorktreeDiffSummary.ts"), "utf8");
   assert.match(composerSource, /WorktreeDiffBadge/);
   assert.match(composerSource, /useWorktreeDiffSummary/);
@@ -1402,7 +1402,11 @@ test("composer context bar shows a worktree diff summary that opens the file tre
   assert.doesNotMatch(diffHookSource, /setInterval|POLL_MS|setTimeout/);
   assert.match(appSource, /repoId=\{activeProject\?\.repoId \?\? null\}/);
   assert.match(appSource, /onOpenFileTree=\{openWorktreeReview\}/);
-  assert.match(appSource, /setFileTreeAutoPreviewToken/);
+  assert.match(appSource, /setChangesReviewOpen\(true\)/);
+  assert.match(appSource, /variant="review"/);
+  assert.doesNotMatch(appSource, /setFileTreeAutoPreviewToken/);
+  assert.doesNotMatch(appSource, /setFileTreeOpenedFromComposer/);
+  assert.match(composerSource, /Review changes/);
   assert.match(appStyles, /\.composer-diff/);
   assert.match(appStyles, /composer-diff-untracked/);
   assert.match(appStyles, /\.composer-diff-committed/);
@@ -1450,7 +1454,9 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(filePreviewSource, /structuredPatch/);
   assert.match(filePreviewSource, /role="dialog"/);
   assert.match(filePreviewSource, /event\.key === "Escape"/);
-  assert.match(filePreviewSource, /Changes/);
+  assert.match(filePreviewSource, /buildFullFileDiff/);
+  assert.match(filePreviewSource, /file-preview-gap/);
+  assert.doesNotMatch(filePreviewSource, /file-preview-tabs/);
   assert.match(filePreviewSource, /const highlighted = useMemo/);
   assert.match(
     appStyles,
@@ -1540,6 +1546,8 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(appStyles, /\.file-tree-panel/);
   assert.match(appStyles, /\.file-preview-dialog/);
   assert.match(appStyles, /\.file-preview-line\.is-add/);
+  assert.match(appStyles, /\.file-preview-gap/);
+  assert.doesNotMatch(appStyles, /\.file-preview-tabs \{/);
   assert.match(appStyles, /\.file-tree-row\.is-previewing/);
   assert.match(appStyles, /\.terminal-panel/);
   assert.match(appStyles, /\.workspace-tool/);
@@ -1554,7 +1562,8 @@ test("file preview opens as a wide modal with the file tree embedded on its left
   assert.match(filePreviewSource, /file-preview-dialog\$\{props\.sidebar \? " has-sidebar" : ""\}/);
   assert.match(filePreviewSource, /<div className="file-preview-sidebar">\{props\.sidebar\}<\/div>/);
   assert.match(filePreviewSource, /aria-modal="true"/);
-  assert.match(fileTreeSource, /sidebar=\{tree \? \(/);
+  assert.match(fileTreeSource, /sidebar=\{sidebar\}/);
+  assert.match(fileTreeSource, /variant === "review"/);
   assert.match(fileTreeSource, /className="file-preview-tree-scroll"/);
   assert.match(fileTreeSource, /file-preview-tree-tab/);
   assert.match(appStyles, /\.file-preview-tree-tabs/);

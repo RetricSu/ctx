@@ -556,8 +556,8 @@ function worktreeDiffLabel(summary: WorktreeDiffSummary): string {
   if (summary.additions > 0) parts.push(`+${summary.additions}`);
   if (summary.deletions > 0) parts.push(`−${summary.deletions}`);
   if (summary.untracked > 0) parts.push(`${summary.untracked} untracked file${summary.untracked === 1 ? "" : "s"}`);
-  if (summary.frozen) return `${parts.join(", ")}. Recorded task changes. Open file tree`;
-  return `${parts.join(", ")}. Open file tree`;
+  if (summary.frozen) return `${parts.join(", ")}. Recorded task changes. Review changes`;
+  return `${parts.join(", ")}. Review changes`;
 }
 
 function QueuedFollowupRow(props: {
