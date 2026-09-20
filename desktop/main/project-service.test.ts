@@ -72,6 +72,16 @@ test("persists one-shot task scheduling and rejects incomplete schedules", async
     () => service.createTask({ repoId: preflight.repoId, title: "Past schedule", startMode: "scheduled", scheduledAt: "2026-08-23T11:59:00.000Z" }),
     /must be in the future/,
   );
+
+  const rescheduledAt = "2026-08-23T13:30:00.000Z";
+  const rescheduled = await service.updateTaskSchedule(task.id, "scheduled", rescheduledAt);
+  assert.equal(rescheduled.startMode, "scheduled");
+  assert.equal(rescheduled.scheduledAt, rescheduledAt);
+  const manual = await service.updateTaskSchedule(task.id, "manual");
+  assert.equal(manual.startMode, "manual");
+  assert.equal(manual.scheduledAt, undefined);
+  await assert.rejects(() => service.updateTaskSchedule(task.id, "scheduled"), /needs a start time/);
+  await assert.rejects(() => service.updateTaskSchedule(task.id, "scheduled", "2026-08-23T11:00:00.000Z"), /must be in the future/);
 });
 
 function makeRepo(prefix = "ctx-desktop-repo-"): string {

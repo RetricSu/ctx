@@ -1770,6 +1770,23 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
+  const updateSelectedTaskSchedule = useCallback(async (startMode: TaskStartMode, scheduledAt?: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "update-schedule");
+    setNotice(null);
+    try {
+      const updated = await api.updateTaskSchedule({ taskId, startMode, ...(scheduledAt ? { scheduledAt } : {}) });
+      setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+    } catch (error) {
+      setNotice(errorMessage(error));
+      throw error;
+    } finally {
+      endTaskAction(taskId, "update-schedule");
+    }
+  }, [beginTaskAction, endTaskAction, selectedTask]);
+
   const respondQuestion = useCallback(async (
     event: Extract<TaskRunEvent, { kind: "question" }>,
     answers: Record<string, string[]>,
@@ -3174,6 +3191,7 @@ export function App(): ReactElement {
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
               onDeleteTask={canDeleteTask(selectedTask) ? () => void deleteTask() : undefined}
+              onUpdateSchedule={canDeleteTask(selectedTask) ? updateSelectedTaskSchedule : undefined}
               sideChatForwards={sideChatForwards}
               onOpenSideChatRun={openSideChat}
               onAbortToolCall={abortToolCall}

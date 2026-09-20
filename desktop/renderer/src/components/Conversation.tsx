@@ -467,6 +467,28 @@ export function formatScheduledAt(iso: string | null | undefined): string | null
   });
 }
 
+export function formatRelativeScheduledAt(iso: string | null | undefined, nowMs = Date.now()): string | null {
+  if (!iso?.trim()) return null;
+  const targetMs = Date.parse(iso);
+  if (!Number.isFinite(targetMs)) return null;
+  const remainingMs = targetMs - nowMs;
+  if (remainingMs <= 0) return "Starting shortly";
+  const minutes = Math.max(1, Math.ceil(remainingMs / 60_000));
+  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
+  if (minutes < 60) return `Starts ${formatter.format(minutes, "minute")}`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `Starts ${formatter.format(hours, "hour")}`;
+  const days = Math.round(hours / 24);
+  return `Starts ${formatter.format(days, "day")}`;
+}
+
+function scheduledAtToLocalInput(iso: string | null | undefined): string {
+  const date = iso ? new Date(iso) : new Date(Date.now() + 60 * 60_000);
+  if (!Number.isFinite(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 /** Compact idle notice for never-started tasks: status dot + copy + compact Start CTA. */
 export function TaskStartNotice(props: {
   startMode?: TaskStartMode | undefined;
@@ -475,16 +497,96 @@ export function TaskStartNotice(props: {
   busy?: boolean;
   disabled?: boolean;
   confirming?: boolean | undefined;
+  editing?: boolean | undefined;
   onStartTask?(): void;
   onDeleteTask?: (() => void) | undefined;
+  onUpdateSchedule?: ((startMode: TaskStartMode, scheduledAt?: string) => Promise<void>) | undefined;
 }): ReactElement {
   const [internalConfirming, setInternalConfirming] = useState(false);
+  const [editingSchedule, setEditingSchedule] = useState(Boolean(props.editing));
+  const [scheduleDraft, setScheduleDraft] = useState(() => scheduledAtToLocalInput(props.scheduledAt));
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [scheduleAction, setScheduleAction] = useState<TaskStartMode | null>(null);
+  const [nowMs, setNowMs] = useState(Date.now());
   const confirming = props.confirming ?? internalConfirming;
   const isScheduled = props.startMode === "scheduled";
   const formattedScheduledAt = isScheduled ? formatScheduledAt(props.scheduledAt) : null;
+  const relativeScheduledAt = isScheduled ? formatRelativeScheduledAt(props.scheduledAt, nowMs) : null;
   const label = isScheduled
-    ? (formattedScheduledAt ? `Scheduled for ${formattedScheduledAt}` : "Scheduled")
+    ? (relativeScheduledAt ?? "Scheduled")
     : "Not started yet";
+  useEffect(() => {
+    if (!isScheduled) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [isScheduled, props.scheduledAt]);
+  useEffect(() => {
+    if (!editingSchedule) setScheduleDraft(scheduledAtToLocalInput(props.scheduledAt));
+  }, [editingSchedule, props.scheduledAt]);
+
+  const updateSchedule = props.onUpdateSchedule;
+  if (editingSchedule && updateSchedule) {
+    const saveSchedule = async () => {
+      const timestamp = Date.parse(scheduleDraft);
+      if (!Number.isFinite(timestamp) || timestamp <= Date.now()) {
+        setScheduleError("Choose a future time.");
+        return;
+      }
+      setScheduleAction("scheduled");
+      setScheduleError(null);
+      try {
+        await updateSchedule("scheduled", new Date(timestamp).toISOString());
+        setEditingSchedule(false);
+      } catch (error) {
+        setScheduleError(friendlyErrorMessage(error instanceof Error ? error.message : String(error)));
+      } finally {
+        setScheduleAction(null);
+      }
+    };
+    return (
+      <div className="task-schedule-editor" role="group" aria-label="Edit task schedule">
+        <span className="status-dot is-idle" aria-hidden="true" />
+        <label className="field task-schedule-field">
+          <span>Start time</span>
+          <input
+            className="field-input"
+            type="datetime-local"
+            value={scheduleDraft}
+            disabled={props.disabled || scheduleAction !== null}
+            onChange={(event) => {
+              setScheduleDraft(event.target.value);
+              setScheduleError(null);
+            }}
+          />
+        </label>
+        <div className="task-schedule-editor-actions">
+          <button className="button-primary" type="button" disabled={props.disabled || scheduleAction !== null || !scheduleDraft} onClick={() => void saveSchedule()}>
+            {scheduleAction === "scheduled" ? "Saving…" : "Save"}
+          </button>
+          {isScheduled ? (
+            <button
+              className="button-secondary"
+              type="button"
+              disabled={props.disabled || scheduleAction !== null}
+              onClick={() => {
+                setScheduleAction("manual");
+                setScheduleError(null);
+                void updateSchedule("manual")
+                  .then(() => setEditingSchedule(false))
+                  .catch((error: unknown) => setScheduleError(friendlyErrorMessage(error instanceof Error ? error.message : String(error))))
+                  .finally(() => setScheduleAction(null));
+              }}
+            >
+              {scheduleAction === "manual" ? "Updating…" : "Make Todo"}
+            </button>
+          ) : null}
+          <button className="button-quiet" type="button" disabled={scheduleAction !== null} onClick={() => { setEditingSchedule(false); setScheduleError(null); }}>Cancel</button>
+        </div>
+        {scheduleError ? <small className="task-schedule-error" role="alert">{scheduleError}</small> : null}
+      </div>
+    );
+  }
   return (
     <div className="task-start-notice" role="status" aria-label={label}>
       {isScheduled ? (
@@ -494,7 +596,7 @@ export function TaskStartNotice(props: {
       )}
       <span className="task-start-notice-label">
         {isScheduled && formattedScheduledAt ? (
-          <>Scheduled for <time className="task-start-notice-time">{formattedScheduledAt}</time></>
+          <><strong>{relativeScheduledAt}</strong><time className="task-start-notice-time" dateTime={props.scheduledAt ?? undefined}>{formattedScheduledAt}</time></>
         ) : (
           label
         )}
@@ -543,6 +645,17 @@ export function TaskStartNotice(props: {
                 {props.busy ? "Starting…" : `Start ${props.runtimeName}`}
               </button>
             )}
+            {props.onUpdateSchedule ? (
+              <button
+                className="button-quiet"
+                type="button"
+                disabled={props.disabled}
+                onClick={() => { setEditingSchedule(true); setScheduleError(null); }}
+              >
+                <Clock3 size={13} aria-hidden="true" />
+                <span>{isScheduled ? "Edit time" : "Schedule"}</span>
+              </button>
+            ) : null}
             {props.onDeleteTask ? (
               <button
                 className="button-quiet is-danger"

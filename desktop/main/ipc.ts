@@ -51,6 +51,7 @@ import {
   type UpdateAgentInput,
   type UpdateAgentContinuityInput,
   type UpdateTaskAccessModeInput,
+  type UpdateTaskScheduleInput,
   type UpdateTaskOwnerInput,
   type CreateSquadInput,
   type UpdateSquadInput,
@@ -353,6 +354,11 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertSetTaskTitleInput(input);
     return projectService.setTaskTitle(parsed.taskId, parsed.title, parsed.label);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateTaskSchedule, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.updateTaskSchedule(assertUpdateTaskScheduleInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.updateTaskOwner, async (event, input: unknown) => {
@@ -1008,6 +1014,24 @@ function assertTaskStartMode(value: unknown): TaskStartMode | undefined {
     throw new Error("startMode must be manual or scheduled.");
   }
   return value;
+}
+
+function assertUpdateTaskScheduleInput(value: unknown): UpdateTaskScheduleInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task schedule input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  const startMode = assertTaskStartMode(input.startMode);
+  if (!startMode) throw new Error("startMode is required.");
+  const scheduledAt = input.scheduledAt === undefined ? undefined : assertScheduledAt(input.scheduledAt);
+  if (startMode === "scheduled" && scheduledAt === undefined) {
+    throw new Error("scheduledAt is required for scheduled tasks.");
+  }
+  if (startMode === "manual" && scheduledAt !== undefined) {
+    throw new Error("scheduledAt requires startMode scheduled.");
+  }
+  return { taskId: input.taskId, startMode, ...(scheduledAt ? { scheduledAt } : {}) };
 }
 
 function assertScheduledAt(value: unknown): string {

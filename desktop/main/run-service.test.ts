@@ -180,6 +180,48 @@ test("scheduled tasks recover in the main process and start only once", async ()
   await runService.shutdown();
 });
 
+test("editing a queued task replaces or cancels its scheduled timer", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-rescheduled-run-state-"));
+  const clock = { now: Date.now() };
+  const projectService = new ProjectService({
+    stateRoot,
+    now: () => new Date(clock.now),
+    idGenerator: deterministicIds(),
+  });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Move the timer",
+    startMode: "scheduled",
+    scheduledAt: new Date(clock.now + 80).toISOString(),
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => fake),
+    undefined,
+    undefined,
+    undefined,
+    { nowMs: () => clock.now },
+  );
+
+  await runService.recoverAfterRestart();
+  await runService.updateTaskSchedule({ taskId: task.id, startMode: "manual" });
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(fake.starts.length, 0);
+
+  await runService.updateTaskSchedule({
+    taskId: task.id,
+    startMode: "scheduled",
+    scheduledAt: new Date(clock.now + 40).toISOString(),
+  });
+  clock.now += 100;
+  await waitForCondition(() => fake.starts.length === 1);
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+  await runService.shutdown();
+});
+
 function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
   return {
     inspectAll: async () => ({ runtimes: [{
