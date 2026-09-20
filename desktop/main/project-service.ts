@@ -47,6 +47,7 @@ import {
   type TaskLabel,
   type TaskRecord,
   type TaskStatus,
+  type TaskStartMode,
   type AppSettings,
   applyTaskStatus,
   canChangeTaskAccessMode,
@@ -555,6 +556,33 @@ export class ProjectService {
     const updated: TaskRecord = { ...task, updatedAt: this.isoNow() };
     if (metadata.length) updated.pendingInitialAttachments = metadata;
     else delete updated.pendingInitialAttachments;
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
+  async updateTaskSchedule(taskId: string, startMode: TaskStartMode, requestedSchedule?: string): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (!canDeleteTask(task)) {
+      throw new Error("Only unstarted todo tasks can change their start time.");
+    }
+    let scheduledAt: string | undefined;
+    if (startMode === "scheduled") {
+      if (!requestedSchedule?.trim()) throw new Error("A scheduled task needs a start time.");
+      const timestamp = Date.parse(requestedSchedule);
+      if (!Number.isFinite(timestamp)) throw new Error("The scheduled start time is invalid.");
+      if (timestamp <= this.now().getTime()) throw new Error("The scheduled start time must be in the future.");
+      scheduledAt = new Date(timestamp).toISOString();
+    }
+    const updated: TaskRecord = {
+      ...task,
+      startMode,
+      updatedAt: this.isoNow(),
+    };
+    if (scheduledAt) updated.scheduledAt = scheduledAt;
+    else delete updated.scheduledAt;
     state.tasks[taskId] = updated;
     await this.saveState(state);
     return updated;

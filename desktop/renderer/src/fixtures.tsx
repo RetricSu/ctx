@@ -3538,7 +3538,7 @@ const catalog: FixtureSection[] = [
             <div className="user-message-group">
               <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
             </div>
-            <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} />
+            <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} onUpdateSchedule={noopAsyncVoid} />
           </section>
         ),
       },
@@ -3554,10 +3554,56 @@ const catalog: FixtureSection[] = [
             </div>
             <TaskStartNotice
               startMode="scheduled"
-              scheduledAt="2026-09-12T18:00"
+              scheduledAt={new Date(Date.now() + 90 * 60_000).toISOString()}
               runtimeName="Claude"
               onStartTask={noop}
               onDeleteTask={noop}
+              onUpdateSchedule={noopAsyncVoid}
+            />
+          </section>
+        ),
+      },
+      {
+        id: "idle-start-schedule-edit",
+        title: "Edit scheduled task time",
+        note: "inline schedule editor with a path back to a manual Todo",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Edit scheduled task time">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Run the nightly test suite and send the summary.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice
+              startMode="scheduled"
+              scheduledAt={new Date(Date.now() + 90 * 60_000).toISOString()}
+              runtimeName="Claude"
+              editing
+              onStartTask={noop}
+              onDeleteTask={noop}
+              onUpdateSchedule={noopAsyncVoid}
+            />
+          </section>
+        ),
+      },
+      {
+        id: "idle-start-schedule-edit-dark",
+        title: "Edit scheduled task time · dark",
+        note: "schedule editor uses the same semantic surfaces in dark theme",
+        width: 720,
+        theme: "dark",
+        render: () => (
+          <section className="thread" aria-label="Edit scheduled task time in dark theme">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Run the nightly test suite and send the summary.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice
+              startMode="scheduled"
+              scheduledAt={new Date(Date.now() + 90 * 60_000).toISOString()}
+              runtimeName="Claude"
+              editing
+              onStartTask={noop}
+              onDeleteTask={noop}
+              onUpdateSchedule={noopAsyncVoid}
             />
           </section>
         ),

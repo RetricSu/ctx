@@ -136,6 +136,7 @@ import {
   taskQuestionText,
   taskRosterOwner,
   type AbortToolCallInput,
+  type UpdateTaskScheduleInput,
 } from "../shared/ipc.js";
 import { parseMentions, MENTION_LIMIT } from "../shared/mentions.js";
 import {
@@ -1204,6 +1205,12 @@ export class TaskRunService {
       void this.startScheduledTask(task.id);
     }, delay);
     this.scheduledTimers.set(task.id, timer);
+  }
+
+  async updateTaskSchedule(input: UpdateTaskScheduleInput): Promise<TaskRecord> {
+    const task = await this.projectService.updateTaskSchedule(input.taskId, input.startMode, input.scheduledAt);
+    this.scheduleTask(task);
+    return task;
   }
 
   private async startScheduledTask(taskId: string): Promise<void> {

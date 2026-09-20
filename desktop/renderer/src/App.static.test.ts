@@ -874,6 +874,13 @@ test("Todo exposes manual and one-shot scheduled start modes", () => {
   assert.match(appSource, /onTodoStartModeChange: setNewTaskTodoStartMode/);
   assert.match(fixturesSource, /id: "todo-scheduled"/);
   assert.match(appStyles, /\.todo-schedule-field/);
+  assert.match(appSource, /api\.updateTaskSchedule/);
+  assert.match(taskThreadSource, /onUpdateSchedule=\{props\.onUpdateSchedule\}/);
+  assert.match(conversationSource, /formatRelativeScheduledAt/);
+  assert.match(conversationSource, /Make Todo/);
+  assert.match(conversationSource, /Edit time/);
+  assert.match(fixturesSource, /id: "idle-start-schedule-edit"/);
+  assert.match(appStyles, /\.task-schedule-editor/);
 });
 
 test("queued tasks get a human Start even without kickoff candidates", () => {
@@ -887,7 +894,7 @@ test("queued tasks get a human Start even without kickoff candidates", () => {
   assert.match(conversationSource, /status-dot is-idle/);
   assert.match(conversationSource, /status-dot is-todo/);
   assert.match(conversationSource, /Not started yet/);
-  assert.match(conversationSource, /Scheduled for/);
+  assert.match(conversationSource, /Starts/);
   assert.match(conversationSource, /Start now/);
   assert.match(conversationSource, /props\.busy \? "Starting…" : `Start \$\{props\.runtimeName\}`/);
   assert.match(appStyles, /\.task-start-notice/);
