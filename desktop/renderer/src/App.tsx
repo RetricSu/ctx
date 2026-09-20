@@ -2890,6 +2890,21 @@ export function App(): ReactElement {
   const openWorktreeReview = useCallback(() => {
     setChangesReviewOpen(true);
   }, []);
+  const openProjectReview = useCallback((repoId: string) => {
+    if (activeRepoId !== repoId || selectedTask?.repoId !== repoId) {
+      setActiveRepoId(repoId);
+      setSelectedTaskId(null);
+      window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
+    }
+    setContextPanelOpen(false);
+    setFloorOpen(false);
+    setDeskPanelOpen(false);
+    setWorktreePanelOpen(false);
+    setAgentPanelOpen(false);
+    setFileTreeOpenedFromComposer(true);
+    setFileTreeAutoPreviewToken((token) => token + 1);
+    setFileTreeOpen(true);
+  }, [activeRepoId, selectedTask?.repoId]);
 
   const composerDisabled = composerMode === "disabled"
     || !effectiveRuntimeReady
@@ -2954,6 +2969,7 @@ export function App(): ReactElement {
         }}
         onOpenTaskFromNotice={openTaskFromNotice}
         onOpenProjectContext={openProjectContext}
+        onOpenProjectReview={openProjectReview}
         usage={usageSnapshot}
         usageLoading={usageLoading}
         onOpenUsage={() => void inspectUsage()}
