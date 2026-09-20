@@ -1715,11 +1715,12 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   // The runtime menu lives inside the composer card, so the open card must
   // paint above the floating desk panel's local stacking context.
   assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{[^}]*box-shadow: none;[^}]*z-index: 3;/);
-  // Collapsed, the desk is one quiet strip fused as the top of the composer card.
+  // Collapsed, the desk is one quiet strip fused as the top of the composer card,
+  // matching the task composer context tab.
   assert.match(appStyles, /\.desk-strip \{/);
   assert.match(appStyles, /\.desk-strip \{[^}]*border-bottom: 0;/);
-  assert.match(appStyles, /\.desk-strip \{[^}]*border-radius: var\(--radius-xl\) var\(--radius-xl\) 0 0;/);
-  assert.doesNotMatch(appStyles, /\.desk-strip \{[^}]*margin: 0 auto 8px;/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*border-radius: var\(--radius-lg\) var\(--radius-lg\) 0 0;/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*margin: 0 14px;/);
   assert.doesNotMatch(appStyles, /\.desk-strip\.is-open/);
   assert.match(appStyles, /\.desk-strip:hover \{\s*border-color: var\(--border-strong\);/);
   assert.match(appStyles, /\.desk-strip-dot\.is-live \{\s*background: var\(--accent\);/);
