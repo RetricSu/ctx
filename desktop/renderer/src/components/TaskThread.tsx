@@ -14,6 +14,7 @@ import type {
   SquadAssignment,
   TaskRecord,
   TaskRunEvent,
+  TaskStartMode,
 } from "../../../shared/ipc.js";
 import { runtimeDisplayName } from "../../../shared/runtime-labels.js";
 import { currentMemoryQuestion, taskRuntimeTarget, type MemoryStage } from "../composer-mode.js";
@@ -95,6 +96,7 @@ export const TaskThread = memo(function TaskThread(props: {
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
   onDeleteTask?: (() => void) | undefined;
+  onUpdateSchedule?: ((startMode: TaskStartMode, scheduledAt?: string) => Promise<void>) | undefined;
   /** Recorded side-chat summaries the user forwarded; drives the source marker on matching user messages. */
   sideChatForwards: ReadonlyArray<{ runId: string; agentName: string; summary: string }>;
   onOpenSideChatRun(runId: string): void;
@@ -281,6 +283,7 @@ export const TaskThread = memo(function TaskThread(props: {
           disabled={props.busyAction !== null}
           onStartTask={props.onStartTask}
           onDeleteTask={props.onDeleteTask}
+          onUpdateSchedule={props.onUpdateSchedule}
         />
       ) : null}
 
@@ -680,4 +683,3 @@ function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
   if (!brief || !handoff?.successCriteria.includes("Continue this task after switching Agent runtimes.")) return null;
   return brief;
 }
-

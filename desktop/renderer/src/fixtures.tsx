@@ -267,6 +267,7 @@ function FloorPanel(props: {
   nowMs?: number;
   initialView?: FloorView;
   onFloorClick?: (() => void) | undefined;
+  onNewTask?: (() => void) | undefined;
 }): ReactElement {
   return (
     <TaskFloor
@@ -278,6 +279,7 @@ function FloorPanel(props: {
       nowMs={props.nowMs ?? Date.parse(now)}
       {...(props.initialView !== undefined ? { initialView: props.initialView } : {})}
       onSelectTask={() => undefined}
+      onNewTask={props.onNewTask ?? (() => undefined)}
       onFloorClick={props.onFloorClick}
     />
   );
@@ -315,6 +317,7 @@ function BoardReviewFixture({ dark = false }: { dark?: boolean }): ReactElement 
     nowMs={Date.parse(now)}
     initialView="board"
     onSelectTask={(task) => setSelectedTaskId(task.id)}
+    onNewTask={() => undefined}
   />;
 }
 
@@ -339,6 +342,7 @@ function FloorDeskPanel(props: {
   forcePanel?: boolean;
   /** Runs are still being fetched — show the loading line instead of empty copy. */
   loading?: boolean;
+  runtimeHandoffNotice?: string | null;
 }): ReactElement {
   const deskTask = "desk:repo-fixture";
   let minute = 0;
@@ -451,6 +455,7 @@ function FloorDeskPanel(props: {
         onStop={noop}
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
+        runtimeHandoffNotice={props.runtimeHandoffNotice ?? null}
         runtimeDisabled={deskRunning}
         modelCatalog={null}
         runtimeModelState="ready"
@@ -1130,6 +1135,8 @@ function ComposerPanel(props: {
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
   agentMenuOpen?: boolean;
+  mentionModelOpen?: boolean;
+  mentionModelCustom?: boolean;
   diffSummary?: WorktreeDiffSummary | null;
   beforeComposer?: ReactNode;
   showContext?: boolean;
@@ -1144,13 +1151,20 @@ function ComposerPanel(props: {
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (props.mentionModelOpen) {
+      hostRef.current?.querySelector<HTMLButtonElement>(".composer-mention-item")?.click();
+      if (props.mentionModelCustom) requestAnimationFrame(() => {
+        const mode = hostRef.current?.querySelector<HTMLSelectElement>(".composer-mention-model select");
+        if (mode) { mode.value = "custom"; mode.dispatchEvent(new Event("change", { bubbles: true })); }
+      });
+    }
     if (props.agentMenuOpen) {
       hostRef.current?.querySelector("details.agent-picker")?.setAttribute("open", "");
     }
     if (props.runtimeMenuOpen) {
       hostRef.current?.querySelector("details.runtime-picker")?.setAttribute("open", "");
     }
-  }, [props.agentMenuOpen, props.runtimeMenuOpen]);
+  }, [props.agentMenuOpen, props.runtimeMenuOpen, props.mentionModelOpen, props.mentionModelCustom]);
   const availability: ComposerAvailability = {
     composerLocked: props.disabled === true,
     accessLocked: props.accessDisabled === true,
@@ -1181,10 +1195,17 @@ function ComposerPanel(props: {
         agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
         squads={props.squads ?? []}
         owner={props.owner ?? null}
-        runtimeInventory={null}
+        runtimeInventory={props.mentionModelOpen ? makeRuntimeInventory(true) : null}
         runtimeTarget={runtimeTarget}
         {...(props.runtimeInherited !== undefined ? { runtimeInherited: props.runtimeInherited } : {})}
-        modelCatalog={null}
+        modelCatalog={props.mentionModelOpen ? {
+          runtimeId: "opencode", profileId: null,
+          models: ["gpt-5.2", "custom-model"].map((modelId) => ({
+            runtimeId: "opencode", profileId: null, providerId: "github", providerName: "GitHub",
+            modelId, modelName: modelId, status: "active", variants: [],
+            reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "high", isDefault: false,
+          })),
+        } : null}
         runtimeModelState={props.runtimeModelState ?? "ready"}
         voiceStatus="idle"
         voiceElapsedSeconds={0}
@@ -3080,6 +3101,32 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "desk-runtime-notice",
+        title: "Manager desk · runtime notice",
+        note: "switching the model before send shows the handoff notice fused above the composer without leaking shadows or gaps",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            runtimeHandoffNotice="Codex → Pi on next send"
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+            ]}
+            runs={[makeFloorRun("run-1", 19 * 60_000, "idle")]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                status: "idle",
+                messages: [
+                  { role: "user", text: "What are the easiest tasks right now?" },
+                  { role: "assistant", text: "Dispatched and started:\n- task_c2d32315f: copy to default\n- task_b71d52049c: remove blue avatar border" },
+                ],
+              },
+            ]}
+          />
+        ),
+      },
+      {
         id: "desk-stopped",
         title: "Manager desk · stopped",
         note: "a stopped run stays selected: sending continues the same conversation",
@@ -3538,7 +3585,7 @@ const catalog: FixtureSection[] = [
             <div className="user-message-group">
               <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
             </div>
-            <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} />
+            <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} onUpdateSchedule={noopAsyncVoid} />
           </section>
         ),
       },
@@ -3554,10 +3601,56 @@ const catalog: FixtureSection[] = [
             </div>
             <TaskStartNotice
               startMode="scheduled"
-              scheduledAt="2026-09-12T18:00"
+              scheduledAt={new Date(Date.now() + 90 * 60_000).toISOString()}
               runtimeName="Claude"
               onStartTask={noop}
               onDeleteTask={noop}
+              onUpdateSchedule={noopAsyncVoid}
+            />
+          </section>
+        ),
+      },
+      {
+        id: "idle-start-schedule-edit",
+        title: "Edit scheduled task time",
+        note: "inline schedule editor with a path back to a manual Todo",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Edit scheduled task time">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Run the nightly test suite and send the summary.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice
+              startMode="scheduled"
+              scheduledAt={new Date(Date.now() + 90 * 60_000).toISOString()}
+              runtimeName="Claude"
+              editing
+              onStartTask={noop}
+              onDeleteTask={noop}
+              onUpdateSchedule={noopAsyncVoid}
+            />
+          </section>
+        ),
+      },
+      {
+        id: "idle-start-schedule-edit-dark",
+        title: "Edit scheduled task time · dark",
+        note: "schedule editor uses the same semantic surfaces in dark theme",
+        width: 720,
+        theme: "dark",
+        render: () => (
+          <section className="thread" aria-label="Edit scheduled task time in dark theme">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Run the nightly test suite and send the summary.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice
+              startMode="scheduled"
+              scheduledAt={new Date(Date.now() + 90 * 60_000).toISOString()}
+              runtimeName="Claude"
+              editing
+              onStartTask={noop}
+              onDeleteTask={noop}
+              onUpdateSchedule={noopAsyncVoid}
             />
           </section>
         ),
@@ -4181,6 +4274,36 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "mention-model",
+        title: "@ model confirmation",
+        width: 560,
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 180 }}><ComposerPanel value="@" mentionModelOpen mentionCandidates={[forge]} /></div>,
+      },
+      {
+        id: "mention-model-dark",
+        title: "@ model confirmation dark",
+        width: 360,
+        theme: "dark",
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 180 }}><ComposerPanel value="@" mentionModelOpen mentionCandidates={[forge]} /></div>,
+      },
+      {
+        id: "mention-model-custom",
+        title: "@ custom model",
+        width: 560,
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 340 }}><ComposerPanel value="@" mentionModelOpen mentionModelCustom mentionCandidates={[forge]} /></div>,
+      },
+      {
+        id: "mention-model-custom-dark",
+        title: "@ custom model dark",
+        width: 360,
+        theme: "dark",
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 340 }}><ComposerPanel value="@" mentionModelOpen mentionModelCustom mentionCandidates={[forge]} /></div>,
+      },
+      {
         id: "mention-chips",
         title: "@ mention To-chips",
         note: "chips carry structured ids and optional runtime overrides; send goes to the mentions, not the owner",
@@ -4293,7 +4416,7 @@ const catalog: FixtureSection[] = [
       {
         id: "changes",
         title: "With changes",
-        note: "unified diff from jsdiff",
+        note: "unified diff; scroll or expand for more context",
         frame: "file-preview",
         render: () => (
           <FilePreviewFixture
@@ -4306,6 +4429,28 @@ const catalog: FixtureSection[] = [
             })}
           />
         ),
+      },
+      {
+        id: "changes-context",
+        title: "With changes · more context",
+        note: "collapsed context around the edit; expand or scroll to load the rest",
+        frame: "file-preview",
+        render: () => {
+          const lines = Array.from({ length: 36 }, (_, index) => `export const n${index + 1} = ${index + 1};`);
+          const original = `${lines.join("\n")}\n`;
+          const content = original.replace("export const n18 = 18;", "export const n18 = 180;");
+          return (
+            <FilePreviewFixture
+              preview={makeFilePreview({
+                status: "modified",
+                additions: 1,
+                deletions: 1,
+                original,
+                content,
+              })}
+            />
+          );
+        },
       },
       {
         id: "changes-dark",

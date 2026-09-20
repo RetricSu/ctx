@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderGit2, Gauge, GitBranch, Inbox, Moon, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, FileDiff, Folder, FolderGit2, Gauge, GitBranch, Inbox, Moon, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -58,6 +58,7 @@ interface SidebarProps {
   onManageWorktrees(): void;
   onOpenTaskFromNotice?(taskId: string): void;
   onOpenProjectContext?(repoId: string): void;
+  onOpenProjectReview?(repoId: string): void;
   usage: UsageSnapshot | null;
   usageLoading: boolean;
   onOpenUsage(): void;
@@ -247,6 +248,22 @@ export function Sidebar(props: SidebarProps): ReactElement {
                                 tasks={allProjectTasks}
                                 onSelect={() => { setOpenProjectMenu(null); props.onNewPrimaryTask(project.repoId); }}
                               />
+                              <button
+                                className="menu-item project-menu-tool"
+                                type="button"
+                                onClick={() => {
+                                  setOpenProjectMenu(null);
+                                  if (props.onOpenProjectReview) {
+                                    props.onOpenProjectReview(project.repoId);
+                                  } else {
+                                    props.onSelectProject(project.repoId);
+                                  }
+                                }}
+                                aria-label={`Review changes for ${project.name}`}
+                              >
+                                <FileDiff size={16} aria-hidden="true" />
+                                <span>Review changes</span>
+                              </button>
                               <button
                                 className="menu-item project-menu-tool"
                                 type="button"

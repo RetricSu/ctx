@@ -109,7 +109,6 @@ async function capturePng({ chromePath, origin, fixtureId, outFile, deadline }) 
     [
       "--headless=new",
       "--disable-gpu",
-      "--hide-scrollbars",
       "--remote-allow-origins=*",
       "--no-first-run",
       "--no-default-browser-check",

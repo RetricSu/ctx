@@ -70,7 +70,11 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(sidebarSource, /Open \$\{project\.name\} in Finder/);
   assert.match(sidebarSource, /Remove from sidebar/);
   assert.match(sidebarSource, /New task from default branch/);
+  assert.match(sidebarSource, /Review changes/);
   assert.match(sidebarSource, /onNewPrimaryTask/);
+  assert.match(sidebarSource, /onOpenProjectReview/);
+  assert.match(appSource, /onOpenProjectReview=\{openProjectReview\}/);
+  assert.match(appSource, /openProjectReview = useCallback/);
   assert.match(appSource, /api\.revealProject\(repoId\)/);
   assert.match(appSource, /api\.removeProject\(repoId\)/);
   assert.match(appSource, /placement: pendingPrimaryTask \? "primary" : "isolated"/);
@@ -874,6 +878,13 @@ test("Todo exposes manual and one-shot scheduled start modes", () => {
   assert.match(appSource, /onTodoStartModeChange: setNewTaskTodoStartMode/);
   assert.match(fixturesSource, /id: "todo-scheduled"/);
   assert.match(appStyles, /\.todo-schedule-field/);
+  assert.match(appSource, /api\.updateTaskSchedule/);
+  assert.match(taskThreadSource, /onUpdateSchedule=\{props\.onUpdateSchedule\}/);
+  assert.match(conversationSource, /formatRelativeScheduledAt/);
+  assert.match(conversationSource, /Make Todo/);
+  assert.match(conversationSource, /Edit time/);
+  assert.match(fixturesSource, /id: "idle-start-schedule-edit"/);
+  assert.match(appStyles, /\.task-schedule-editor/);
 });
 
 test("queued tasks get a human Start even without kickoff candidates", () => {
@@ -887,7 +898,7 @@ test("queued tasks get a human Start even without kickoff candidates", () => {
   assert.match(conversationSource, /status-dot is-idle/);
   assert.match(conversationSource, /status-dot is-todo/);
   assert.match(conversationSource, /Not started yet/);
-  assert.match(conversationSource, /Scheduled for/);
+  assert.match(conversationSource, /Starts/);
   assert.match(conversationSource, /Start now/);
   assert.match(conversationSource, /props\.busy \? "Starting…" : `Start \$\{props\.runtimeName\}`/);
   assert.match(appStyles, /\.task-start-notice/);
@@ -1385,7 +1396,7 @@ test("voice input streams PCM chunks and renders live partial transcripts", () =
   assert.match(appStyles, /\.composer-voice-partial/);
 });
 
-test("composer context bar shows a worktree diff summary that opens the file tree", () => {
+test("composer context bar shows a worktree diff summary that opens the changes review", () => {
   const diffHookSource = readFileSync(path.join(rendererRoot, "hooks", "useWorktreeDiffSummary.ts"), "utf8");
   assert.match(composerSource, /WorktreeDiffBadge/);
   assert.match(composerSource, /useWorktreeDiffSummary/);
@@ -1402,7 +1413,11 @@ test("composer context bar shows a worktree diff summary that opens the file tre
   assert.doesNotMatch(diffHookSource, /setInterval|POLL_MS|setTimeout/);
   assert.match(appSource, /repoId=\{activeProject\?\.repoId \?\? null\}/);
   assert.match(appSource, /onOpenFileTree=\{openWorktreeReview\}/);
-  assert.match(appSource, /setFileTreeAutoPreviewToken/);
+  assert.match(appSource, /setChangesReviewOpen\(true\)/);
+  assert.match(appSource, /variant="review"/);
+  assert.doesNotMatch(appSource, /setFileTreeAutoPreviewToken/);
+  assert.doesNotMatch(appSource, /setFileTreeOpenedFromComposer/);
+  assert.match(composerSource, /Review changes/);
   assert.match(appStyles, /\.composer-diff/);
   assert.match(appStyles, /composer-diff-untracked/);
   assert.match(appStyles, /\.composer-diff-committed/);
@@ -1450,7 +1465,9 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(filePreviewSource, /structuredPatch/);
   assert.match(filePreviewSource, /role="dialog"/);
   assert.match(filePreviewSource, /event\.key === "Escape"/);
-  assert.match(filePreviewSource, /Changes/);
+  assert.match(filePreviewSource, /buildFullFileDiff/);
+  assert.match(filePreviewSource, /file-preview-gap/);
+  assert.doesNotMatch(filePreviewSource, /file-preview-tabs/);
   assert.match(filePreviewSource, /const highlighted = useMemo/);
   assert.match(
     appStyles,
@@ -1540,6 +1557,8 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(appStyles, /\.file-tree-panel/);
   assert.match(appStyles, /\.file-preview-dialog/);
   assert.match(appStyles, /\.file-preview-line\.is-add/);
+  assert.match(appStyles, /\.file-preview-gap/);
+  assert.doesNotMatch(appStyles, /\.file-preview-tabs \{/);
   assert.match(appStyles, /\.file-tree-row\.is-previewing/);
   assert.match(appStyles, /\.terminal-panel/);
   assert.match(appStyles, /\.workspace-tool/);
@@ -1554,7 +1573,8 @@ test("file preview opens as a wide modal with the file tree embedded on its left
   assert.match(filePreviewSource, /file-preview-dialog\$\{props\.sidebar \? " has-sidebar" : ""\}/);
   assert.match(filePreviewSource, /<div className="file-preview-sidebar">\{props\.sidebar\}<\/div>/);
   assert.match(filePreviewSource, /aria-modal="true"/);
-  assert.match(fileTreeSource, /sidebar=\{tree \? \(/);
+  assert.match(fileTreeSource, /sidebar=\{sidebar\}/);
+  assert.match(fileTreeSource, /variant === "review"/);
   assert.match(fileTreeSource, /className="file-preview-tree-scroll"/);
   assert.match(fileTreeSource, /file-preview-tree-tab/);
   assert.match(appStyles, /\.file-preview-tree-tabs/);
@@ -1715,11 +1735,14 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   // The runtime menu lives inside the composer card, so the open card must
   // paint above the floating desk panel's local stacking context.
   assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{[^}]*box-shadow: none;[^}]*z-index: 3;/);
-  // Collapsed, the desk is one quiet strip fused as the top of the composer card.
+  assert.match(appStyles, /\.desk-anchor\.is-open \.composer-wrap \{\s*position: relative;\s*z-index: 3;/);
+  assert.match(appStyles, /\.desk-anchor\.is-open \.composer-handoff-notice \{\s*margin: 0;\s*padding: 8px 20px 0;/);
+  // Collapsed, the desk is one quiet strip fused as the top of the composer card,
+  // matching the task composer context tab.
   assert.match(appStyles, /\.desk-strip \{/);
   assert.match(appStyles, /\.desk-strip \{[^}]*border-bottom: 0;/);
-  assert.match(appStyles, /\.desk-strip \{[^}]*border-radius: var\(--radius-xl\) var\(--radius-xl\) 0 0;/);
-  assert.doesNotMatch(appStyles, /\.desk-strip \{[^}]*margin: 0 auto 8px;/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*border-radius: var\(--radius-lg\) var\(--radius-lg\) 0 0;/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*margin: 0 14px;/);
   assert.doesNotMatch(appStyles, /\.desk-strip\.is-open/);
   assert.match(appStyles, /\.desk-strip:hover \{\s*border-color: var\(--border-strong\);/);
   assert.match(appStyles, /\.desk-strip-dot\.is-live \{\s*background: var\(--accent\);/);
@@ -1925,6 +1948,21 @@ test("task floor supports view toggle between global floor and board", () => {
   assert.match(fixturesSource, /id: "board-healthy"/);
   assert.match(fixturesSource, /id: "board-bottleneck"/);
   assert.match(fixturesSource, /initialView="board"/);
+});
+
+test("task floor toolbar renders a new task button that triggers project task creation", () => {
+  assert.match(taskFloorComponentSource, /onNewTask\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
+  assert.match(taskFloorComponentSource, /className="floor-new-task-button"/);
+  assert.match(taskFloorComponentSource, /onClick=\{props\.onNewTask\}/);
+  assert.match(taskFloorComponentSource, />\s*New task\s*</);
+
+  assert.match(appSource, /const startProjectTask = useCallback\(\(\) => \{/);
+  assert.match(appSource, /setFloorOpen\(false\);/);
+  assert.match(appSource, /setSelectedTaskId\(null\);/);
+  assert.match(appSource, /<TaskFloor[\s\S]*?onNewTask=\{startProjectTask\}/);
+
+  assert.match(appStyles, /\.floor-new-task-button\s*\{/);
+  assert.match(appStyles, /\.floor-toolbar\s*\{[^}]*justify-content:\s*space-between/);
 });
 
 test("the desk scroller, not main-scroll, follows new Manager messages", () => {

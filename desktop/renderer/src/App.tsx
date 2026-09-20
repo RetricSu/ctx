@@ -250,8 +250,7 @@ export function App(): ReactElement {
   const [worktreePanelOpen, setWorktreePanelOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
-  const [fileTreeAutoPreviewToken, setFileTreeAutoPreviewToken] = useState(0);
-  const [fileTreeOpenedFromComposer, setFileTreeOpenedFromComposer] = useState(false);
+  const [changesReviewOpen, setChangesReviewOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
   const [deskPanelOpen, setDeskPanelOpen] = useState(false);
   // The selected Manager conversation: a run id, or null to follow the latest
@@ -834,6 +833,8 @@ export function App(): ReactElement {
     setSelectedTaskId(null);
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
+    setFloorOpen(false);
+    setDeskPanelOpen(false);
     window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
     setNotice(null);
   }, []);
@@ -911,6 +912,18 @@ export function App(): ReactElement {
     setFloorOpen(false);
     setNotice(null);
   }, [agentPreferences, inboxProject]);
+
+  const startProjectTask = useCallback(() => {
+    if (!activeProject) return;
+    setSelectedAgentId(agentPreferences?.defaultAgentId ?? null);
+    setSelectedOwner(agentPreferences?.defaultOwner ?? (agentPreferences ? { type: "agent", id: agentPreferences.defaultAgentId } : null));
+    setSelectedTaskId(null);
+    setPendingPrimaryTask(false);
+    setContextPanelOpen(false);
+    setFloorOpen(false);
+    setDeskPanelOpen(false);
+    setNotice(null);
+  }, [activeProject, agentPreferences]);
 
   const startPrimaryTask = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
@@ -1771,6 +1784,23 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
+  const updateSelectedTaskSchedule = useCallback(async (startMode: TaskStartMode, scheduledAt?: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "update-schedule");
+    setNotice(null);
+    try {
+      const updated = await api.updateTaskSchedule({ taskId, startMode, ...(scheduledAt ? { scheduledAt } : {}) });
+      setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+    } catch (error) {
+      setNotice(errorMessage(error));
+      throw error;
+    } finally {
+      endTaskAction(taskId, "update-schedule");
+    }
+  }, [beginTaskAction, endTaskAction, selectedTask]);
+
   const respondQuestion = useCallback(async (
     event: Extract<TaskRunEvent, { kind: "question" }>,
     answers: Record<string, string[]>,
@@ -1879,6 +1909,7 @@ export function App(): ReactElement {
     hiddenSideChatLaunchTaskRef.current = null;
     setAgentPanelOpen(false);
     setFileTreeOpen(false);
+    setChangesReviewOpen(false);
     setStartingSideChat({ taskId, agentId, agentName, message });
     beginTaskAction(taskId, "side-chat");
     setNotice(null);
@@ -1933,6 +1964,7 @@ export function App(): ReactElement {
     hiddenSideChatLaunchTaskRef.current = null;
     setAgentPanelOpen(false);
     setFileTreeOpen(false);
+    setChangesReviewOpen(false);
     setSideChatByTask((current) => ({ ...current, [run.taskId]: run.id }));
     const api = window.ctxDesktop;
     if (!api) return;
@@ -2419,6 +2451,7 @@ export function App(): ReactElement {
     if (!activeRepoId) {
       setTerminalOpen(false);
       setFileTreeOpen(false);
+      setChangesReviewOpen(false);
     }
     if (selectedTaskId) {
       void loadCandidates(selectedTaskId);
@@ -2869,10 +2902,21 @@ export function App(): ReactElement {
     setAgentPanelOpen(true);
   }, []);
   const openWorktreeReview = useCallback(() => {
-    setFileTreeOpenedFromComposer(true);
-    setFileTreeAutoPreviewToken((token) => token + 1);
-    setFileTreeOpen(true);
+    setChangesReviewOpen(true);
   }, []);
+  const openProjectReview = useCallback((repoId: string) => {
+    if (activeRepoId !== repoId || selectedTask?.repoId !== repoId) {
+      setActiveRepoId(repoId);
+      setSelectedTaskId(null);
+      window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
+    }
+    setContextPanelOpen(false);
+    setFloorOpen(false);
+    setDeskPanelOpen(false);
+    setWorktreePanelOpen(false);
+    setAgentPanelOpen(false);
+    setFileTreeOpen(true);
+  }, [activeRepoId, selectedTask?.repoId]);
 
   const composerDisabled = composerMode === "disabled"
     || !effectiveRuntimeReady
@@ -2937,6 +2981,7 @@ export function App(): ReactElement {
         }}
         onOpenTaskFromNotice={openTaskFromNotice}
         onOpenProjectContext={openProjectContext}
+        onOpenProjectReview={openProjectReview}
         usage={usageSnapshot}
         usageLoading={usageLoading}
         onOpenUsage={() => void inspectUsage()}
@@ -3073,7 +3118,7 @@ export function App(): ReactElement {
                   aria-label="File tree"
                   title="File tree"
                   onClick={() => {
-                    setFileTreeOpenedFromComposer(false);
+                    setChangesReviewOpen(false);
                     setFileTreeOpen((open) => !open);
                   }}
                 >
@@ -3125,6 +3170,7 @@ export function App(): ReactElement {
                 selectedTaskId={selectedTaskId}
                 nowMs={floorNowMs}
                 onSelectTask={selectTask}
+                onNewTask={startProjectTask}
                 onFloorClick={() => {
                   if (deskPanelOpen) setDeskPanelOpen(false);
                 }}
@@ -3174,6 +3220,7 @@ export function App(): ReactElement {
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
               onDeleteTask={canDeleteTask(selectedTask) ? () => void deleteTask() : undefined}
+              onUpdateSchedule={canDeleteTask(selectedTask) ? updateSelectedTaskSchedule : undefined}
               sideChatForwards={sideChatForwards}
               onOpenSideChatRun={openSideChat}
               onAbortToolCall={abortToolCall}
@@ -3497,13 +3544,15 @@ export function App(): ReactElement {
             repoId={activeProject.repoId}
             taskId={selectedTask?.id ?? null}
             projectName={activeProject.name}
-            autoPreviewToken={fileTreeAutoPreviewToken}
-            onClosePreview={() => {
-              if (fileTreeOpenedFromComposer) {
-                setFileTreeOpen(false);
-                setFileTreeOpenedFromComposer(false);
-              }
-            }}
+          />
+        ) : null}
+        {activeProject && changesReviewOpen ? (
+          <FileTree
+            variant="review"
+            repoId={activeProject.repoId}
+            taskId={selectedTask?.id ?? null}
+            projectName={activeProject.name}
+            onClose={() => setChangesReviewOpen(false)}
           />
         ) : null}
         </div>

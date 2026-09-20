@@ -60,6 +60,13 @@ test("queued task owner changes stay behind validated IPC", () => {
   assert.match(ipcSource, /owner: assertRosterOwner\(input\.owner\)/);
 });
 
+test("queued task schedule changes stay behind validated IPC", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.updateTaskSchedule/);
+  assert.match(ipcSource, /runService\.updateTaskSchedule\(assertUpdateTaskScheduleInput\(input\)\)/);
+  assert.match(ipcSource, /scheduledAt is required for scheduled tasks/);
+  assert.match(preloadSource, /updateTaskSchedule: \(input: UpdateTaskScheduleInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.updateTaskSchedule, input\)/);
+});
+
 test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.inspectUsage/);
   assert.match(ipcSource, /return usageService\.read\(assertInspectUsageInput\(input\)\);/);

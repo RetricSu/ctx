@@ -100,6 +100,8 @@ export interface AgentRuntimeFactory {
   inspectAll(): Promise<RuntimeInventory>;
   createService(target: RuntimeTarget): AgentRuntimeService;
   supportsConversationResume?(target: RuntimeTarget): boolean;
+  /** Runtime-specific boundary for reusing one provider session across targets. */
+  canReuseConversation?(previous: RuntimeTarget, next: RuntimeTarget): boolean;
 }
 
 export class RuntimeStructuredOutputError extends Error {}
@@ -136,4 +138,13 @@ export function runtimeTargetKey(target: RuntimeTarget): string {
     target.model?.modelId ?? "default",
     target.reasoningEffort ?? "default",
   ].join(":");
+}
+
+/** Provider sessions belong to a runtime/profile, not to one model choice.
+ * Models may change per prompt (ADR 0007). Do not infer incompatibility from
+ * model names; runtime-specific compatibility constraints belong here.
+ */
+export function canReuseConversationTarget(previous: RuntimeTarget, next: RuntimeTarget): boolean {
+  return previous.runtimeId === next.runtimeId
+    && (previous.profileId || null) === (next.profileId || null);
 }
