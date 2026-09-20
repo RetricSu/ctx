@@ -4293,13 +4293,13 @@ ${message}`;
     }
     const member = squad?.members.find((item) => item.agentId === input.agentId);
     if (!squad || !member) throw new Error(`Agent ${input.agentId} could not join this task's team.`);
-    const runtimeOverride = input.runtimeOverride ?? input.runtimeTarget ?? undefined;
+    const runtimeOverride = input.runtimeOverride ?? null;
     const inventory = await this.runtimeFactory.inspectAll();
     const prepared = await this.agentService.prepareAgentRun({
       taskId: task.id,
       agentId: member.agentId,
       inventory,
-      runtimeOverride: runtimeOverride ?? null,
+      runtimeOverride,
     });
     const writable = prepared.snapshot.workspaceMode === "read_write";
     if (writable && (this.writableMemberLive(task.id) || await this.hasQueuedWritableAssignment(active, task.id))) {
@@ -4311,7 +4311,7 @@ ${message}`;
       fromRunId: active.runId,
       toAgentId: member.agentId,
       memberRunId: null,
-      runtimeOverride: runtimeOverride ?? null,
+      runtimeOverride,
       goal: input.goal,
       successCriteria: input.successCriteria,
       inputFingerprint: "",

@@ -109,7 +109,6 @@ export interface AssignSquadMemberInput {
   goal: string;
   successCriteria: string[];
   runtimeOverride?: RuntimeTarget | null;
-  runtimeTarget?: RuntimeTarget | null;
   /** Present when parse truncated `goal`; not persisted. */
   goalTruncatedFrom?: number;
 }
@@ -654,47 +653,38 @@ function parseOptionalRuntimeDefaults(record: Record<string, unknown>): RuntimeT
   return parsed ?? undefined;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | null {
-  const source = isRecord(record.runtimeOverride)
-    ? record.runtimeOverride
-    : isRecord(record.runtimeTarget)
-      ? record.runtimeTarget
-      : record;
   if (
-    omittedRuntimeField(source.runtimeId)
-    && omittedRuntimeField(source.providerId)
-    && omittedRuntimeField(source.modelId)
-    && omittedRuntimeField(source.profileId)
-    && omittedRuntimeField(source.reasoningEffort)
+    omittedRuntimeField(record.runtimeId)
+    && omittedRuntimeField(record.providerId)
+    && omittedRuntimeField(record.modelId)
+    && omittedRuntimeField(record.profileId)
+    && omittedRuntimeField(record.reasoningEffort)
   ) return null;
-  if (typeof source.runtimeId !== "string" || !RUNTIME_IDS.includes(source.runtimeId as RuntimeId)) {
+  if (typeof record.runtimeId !== "string" || !RUNTIME_IDS.includes(record.runtimeId as RuntimeId)) {
     throw new Error("runtimeId must be opencode, codex, pi, omp, or dsh");
   }
-  const runtimeId = source.runtimeId as RuntimeId;
-  const profileId = optionalNullableText(source.profileId, "profileId");
-  const reasoningEffort = optionalNullableText(source.reasoningEffort, "reasoningEffort");
+  const runtimeId = record.runtimeId as RuntimeId;
+  const profileId = optionalNullableText(record.profileId, "profileId");
+  const reasoningEffort = optionalNullableText(record.reasoningEffort, "reasoningEffort");
   if (runtimeId === "omp" && profileId) throw new Error("Oh My Pi does not support custom profiles");
-  if (omittedRuntimeField(source.modelId) && omittedRuntimeField(source.providerId)) {
+  if (omittedRuntimeField(record.modelId) && omittedRuntimeField(record.providerId)) {
     return { runtimeId, profileId, model: null, reasoningEffort };
   }
-  if (typeof source.modelId !== "string" || !source.modelId.trim()) throw new Error("modelId required when setting a provider or model");
-  if ((runtimeId === "opencode" || runtimeId === "pi" || runtimeId === "omp") && typeof source.providerId !== "string") {
+  if (typeof record.modelId !== "string" || !record.modelId.trim()) throw new Error("modelId required when setting a provider or model");
+  if ((runtimeId === "opencode" || runtimeId === "pi" || runtimeId === "omp") && typeof record.providerId !== "string") {
     if (runtimeId === "omp") throw new Error("Oh My Pi models require providerId");
     throw new Error("OpenCode and Pi models require providerId");
   }
-  if (source.providerId !== undefined && source.providerId !== null && typeof source.providerId !== "string") {
+  if (record.providerId !== undefined && record.providerId !== null && typeof record.providerId !== "string") {
     throw new Error("providerId must be text");
   }
   return {
     runtimeId,
     profileId,
     model: {
-      providerId: typeof source.providerId === "string" ? source.providerId : null,
-      modelId: source.modelId.trim(),
+      providerId: typeof record.providerId === "string" ? record.providerId : null,
+      modelId: record.modelId.trim(),
     },
     reasoningEffort,
   };
@@ -1064,7 +1054,7 @@ export function updateTaskTool(
       label: "Update task",
       promptSnippet: "Update a queued task in this project before starting it",
       promptGuidelines: [
-        "Use update_task to patch a queued task (ready_to_run) in this project before starting it. taskId is required; only send fields you want to change (title, message, ownerType/ownerId, accessMode, runtime override, or inheritRuntime). It does not change the current task.",
+        "Use update_task to patch a queued task (ready_to_run) in this project before starting it. taskId is required; only send fields you want to change (title, message, ownerType/ownerId, accessMode, runtime override, or inheritRuntime). Squad owners cannot override runtime. It does not change the current task.",
       ],
     },
   };
