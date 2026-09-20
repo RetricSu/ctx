@@ -23,9 +23,10 @@ import type { ComposerAvailability, ComposerModelState } from "../composer-avail
 import { ComposerControls } from "./ComposerControls.js";
 import { ImagePreview } from "./ImagePreview.js";
 import { RuntimeTargetPicker, RuntimeTargetFields, useRuntimeModelCatalog, targetLabel } from "./RuntimeTargetPicker.js";
+import { runtimeDisplayName } from "../../../shared/runtime-labels.js";
 import { AgentAvatarMark } from "./agent-glyphs.js";
 import { dataTransferHasFiles, filesFromDataTransfer, syncTextareaHeight } from "./composer-input.js";
-import { addMention, filterMentionCandidates, mentionQueryAt, removeMention, stripMentionToken, type MentionQuery } from "../composer-mentions.js";
+import { addMention, filterMentionCandidates, mentionQueryAt, removeMention, stripMentionToken, updateMention, type MentionQuery } from "../composer-mentions.js";
 
 export type { ComposerFileAttachment };
 
@@ -112,6 +113,72 @@ export interface QueuedFollowupPreview {
   attachments: ImageAttachmentMetadata[];
 }
 
+interface ComposerMentionChipProps {
+  mention: AgentMention;
+  candidate?: AgentDefinition | undefined;
+  repoId: string | null;
+  runtimeInventory: RuntimeInventory | null;
+  disabled?: boolean | undefined;
+  onUpdate(updated: AgentMention): void;
+  onRemove(): void;
+}
+
+function ComposerMentionChip(props: ComposerMentionChipProps): ReactElement {
+  const agentDefault: RuntimeTarget = props.candidate?.runtimeDefaults ?? {
+    runtimeId: "opencode",
+    profileId: null,
+    model: null,
+    reasoningEffort: null,
+  };
+  const isOverridden = Boolean(props.mention.runtimeOverride);
+  const currentTarget = props.mention.runtimeOverride ?? agentDefault;
+  const { catalog, state: modelState } = useRuntimeModelCatalog(props.repoId, currentTarget);
+
+  const compactLabel = currentTarget.model?.modelId
+    ? `${runtimeDisplayName(currentTarget.runtimeId)} · ${currentTarget.model.modelId}`
+    : currentTarget.profileId
+      ? `${runtimeDisplayName(currentTarget.runtimeId)} (${currentTarget.profileId})`
+      : runtimeDisplayName(currentTarget.runtimeId);
+
+  return (
+    <span className={`chip composer-mention-chip${isOverridden ? " is-overridden" : ""}`}>
+      <span className="composer-mention-name">@{props.mention.name}</span>
+      <RuntimeTargetPicker
+        runtimeInventory={props.runtimeInventory}
+        runtimeTarget={currentTarget}
+        modelCatalog={catalog}
+        disabled={props.disabled === true}
+        modelState={modelState}
+        summaryLabel={isOverridden ? compactLabel : "Default"}
+        summaryMode={isOverridden ? "custom" : "default"}
+        menuHeader={isOverridden ? (
+          <button
+            className="runtime-inherit-button"
+            type="button"
+            onClick={() => props.onUpdate({ ...props.mention, runtimeOverride: null })}
+          >
+            Use {props.mention.name}&apos;s default
+          </button>
+        ) : (
+          <div className="runtime-inherited-header">
+            <div className="runtime-inherited-note">Inheriting {props.mention.name}&apos;s default runtime. Pick below to override.</div>
+          </div>
+        )}
+        onChange={(newTarget) => props.onUpdate({ ...props.mention, runtimeOverride: newTarget })}
+      />
+      <button
+        className="composer-mention-remove"
+        type="button"
+        aria-label={`Remove ${props.mention.name}`}
+        title={`Remove ${props.mention.name}`}
+        onClick={props.onRemove}
+      >
+        <X size={12} />
+      </button>
+    </span>
+  );
+}
+
 export function Composer(props: ComposerProps): ReactElement {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -150,7 +217,7 @@ export function Composer(props: ComposerProps): ReactElement {
     const next = stripMentionToken(props.value, mentionToken, caret);
     lastEmittedValueRef.current = next;
     props.onChange(next);
-    props.onMentionsChange?.(addMention(mentions, { agentId: agent.id, name: agent.name, ...(runtimeTarget ? { runtimeTarget } : {}) }));
+    props.onMentionsChange?.(addMention(mentions, { agentId: agent.id, name: agent.name, ...(runtimeTarget ? { runtimeOverride: runtimeTarget } : {}) }));
     setPendingMention(null);
     setMentionToken(null);
     setMentionIndex(0);
@@ -332,18 +399,16 @@ export function Composer(props: ComposerProps): ReactElement {
           <div className="composer-mentions" aria-label="Direct mentions">
             <span className="composer-mentions-label">To:</span>
             {mentions.map((mention) => (
-              <span className="chip" key={mention.agentId}>
-                @{mention.name} · {mention.runtimeTarget?.model?.modelId ?? (mention.runtimeTarget ? "Custom" : "Default")}
-                <button
-                  className="composer-mention-remove"
-                  type="button"
-                  aria-label={`Remove ${mention.name}`}
-                  title={`Remove ${mention.name}`}
-                  onClick={() => props.onMentionsChange?.(removeMention(mentions, mention.agentId))}
-                >
-                  <X size={12} />
-                </button>
-              </span>
+              <ComposerMentionChip
+                key={mention.agentId}
+                mention={mention}
+                candidate={props.mentionCandidates?.find((agent) => agent.id === mention.agentId)}
+                repoId={props.repoId ?? null}
+                runtimeInventory={props.runtimeInventory}
+                disabled={props.disabled || props.availability.runtimeLocked}
+                onUpdate={(updated) => props.onMentionsChange?.(updateMention(mentions, updated))}
+                onRemove={() => props.onMentionsChange?.(removeMention(mentions, mention.agentId))}
+              />
             ))}
           </div>
         ) : null}

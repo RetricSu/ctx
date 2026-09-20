@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentDefinition } from "../../shared/ipc.js";
-import { addMention, filterMentionCandidates, mentionQueryAt, removeMention, stripMentionToken } from "./composer-mentions.js";
+import { addMention, filterMentionCandidates, mentionQueryAt, removeMention, stripMentionToken, updateMention } from "./composer-mentions.js";
 import { MENTION_LIMIT } from "../../shared/mentions.js";
 
 function agent(id: string, name: string, status: "active" | "archived" = "active"): AgentDefinition {
@@ -67,4 +67,21 @@ test("addMention dedups by agentId and respects the cap; removeMention drops the
   }
   assert.equal(mentions.length, MENTION_LIMIT);
   assert.deepEqual(removeMention(mentions, "agent_qa").some((entry) => entry.agentId === "agent_qa"), false);
+});
+
+test("updateMention updates the matching mention and preserves order", () => {
+  const initial = [
+    { agentId: "agent_qa", name: "QA" },
+    { agentId: "agent_sentinel", name: "Sentinel" },
+  ];
+  const updated = updateMention(initial, {
+    agentId: "agent_sentinel",
+    name: "Sentinel",
+    runtimeOverride: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+  });
+  assert.equal(updated.length, 2);
+  assert.equal(updated[0]?.agentId, "agent_qa");
+  assert.equal(updated[0]?.runtimeOverride, undefined);
+  assert.equal(updated[1]?.agentId, "agent_sentinel");
+  assert.deepEqual(updated[1]?.runtimeOverride, { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null });
 });

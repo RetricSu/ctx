@@ -3801,6 +3801,65 @@ button.composer-diff {
   color: var(--text-primary);
 }
 
+.composer-mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px 2px 8px;
+}
+
+.composer-mention-name {
+  color: var(--text-primary);
+  font-weight: 540;
+}
+
+.composer-mention-chip .runtime-picker {
+  display: inline-flex;
+  align-items: center;
+}
+
+.composer-mention-chip .runtime-picker > summary {
+  width: auto;
+  height: 22px;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-main);
+  line-height: 1;
+}
+
+.composer-mention-chip .runtime-picker > summary:hover,
+.composer-mention-chip .runtime-picker[open] > summary {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.composer-mention-chip.is-overridden .runtime-picker > summary {
+  color: var(--text-secondary);
+  border-color: var(--border-strong);
+}
+
+.composer-mention-chip .runtime-picker > summary > .runtime-picker-label {
+  max-width: 140px;
+}
+
+.composer-mention-chip .runtime-picker > summary > svg {
+  width: 12px;
+  height: 12px;
+}
+
+.composer-mention-chip .runtime-picker .runtime-menu {
+  top: calc(100% + 6px);
+  bottom: auto;
+  left: 0;
+  right: auto;
+  z-index: var(--z-popover, 70);
+}
+
 /* @ menu: the shared menu-panel shell anchored above the composer card. */
 .composer-mention-menu {
   position: absolute;

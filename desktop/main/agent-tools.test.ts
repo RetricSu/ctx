@@ -65,6 +65,7 @@ import {
   parseProtectCandidateInput,
   parseReadCheckLogInput,
   parseRenameTaskInput,
+  parseRuntimeDefaults,
   parseSaveClaimInput,
   parseShowImageInput,
   parseShowTextInput,
@@ -113,6 +114,7 @@ import {
   USE_CANDIDATE_FOR_TASK_NAME,
   verifyClaimTool,
   VERIFY_CLAIM_NAME,
+  RUNTIME_OVERRIDE_PROPERTIES,
 } from "./agent-tool-commands.js";
 import { canChangeTaskAccessMode, type UsageProviderSnapshot, type UsageSnapshot } from "../shared/ipc.js";
 
@@ -721,6 +723,76 @@ test("parseAssignSquadMemberInput truncates a long goal instead of failing", () 
   assert.throws(() => parseAssignSquadMemberInput({}), /agentId required/);
   assert.throws(() => parseAssignSquadMemberInput({ agentId: "agent_builder" }), /goal required/);
   assert.throws(() => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "   " }), /goal required/);
+});
+
+test("parseAssignSquadMemberInput parses optional runtime overrides and validates them", () => {
+  assert.deepEqual(parseAssignSquadMemberInput({
+    agentId: "agent_reviewer",
+    goal: "Review changes",
+    runtimeId: "omp",
+    providerId: "anthropic",
+    modelId: "claude-sonnet-4",
+  }), {
+    agentId: "agent_reviewer",
+    goal: "Review changes",
+    successCriteria: [],
+    runtimeOverride: {
+      runtimeId: "omp",
+      profileId: null,
+      model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+      reasoningEffort: null,
+    },
+  });
+
+  assert.deepEqual(parseAssignSquadMemberInput({
+    agentId: "agent_builder",
+    goal: "Implement feature",
+    runtimeId: "codex",
+    profileId: "custom-profile",
+    reasoningEffort: "high",
+  }), {
+    agentId: "agent_builder",
+    goal: "Implement feature",
+    successCriteria: [],
+    runtimeOverride: {
+      runtimeId: "codex",
+      profileId: "custom-profile",
+      model: null,
+      reasoningEffort: "high",
+    },
+  });
+
+  assert.throws(
+    () => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "Build", runtimeId: "unsupported" }),
+    /runtimeId must be opencode, codex, pi, omp, or dsh/,
+  );
+  assert.throws(
+    () => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "Build", runtimeId: "omp", profileId: "not-supported" }),
+    /Oh My Pi does not support custom profiles/,
+  );
+  assert.throws(
+    () => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "Build", runtimeId: "pi", modelId: "gpt-5" }),
+    /OpenCode and Pi models require providerId/,
+  );
+  assert.throws(
+    () => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "Build", runtimeId: "omp", modelId: "claude-sonnet-4" }),
+    /Oh My Pi models require providerId/,
+  );
+});
+
+test("assign_agent_work, create_task, and update_task share RUNTIME_OVERRIDE_PROPERTIES without drift", () => {
+  const assignTool = assignAgentWorkTool(async () => "");
+  const createTool = createTaskTool(async () => "");
+  const updateTool = updateTaskTool(async () => "");
+
+  const runtimeKeys = Object.keys(RUNTIME_OVERRIDE_PROPERTIES);
+  assert.deepEqual(runtimeKeys.sort(), ["modelId", "profileId", "providerId", "reasoningEffort", "runtimeId"]);
+
+  for (const key of runtimeKeys) {
+    assert.deepEqual(assignTool.inputSchema.properties[key], RUNTIME_OVERRIDE_PROPERTIES[key], `assign_agent_work drifted on ${key}`);
+    assert.deepEqual(createTool.inputSchema.properties[key], RUNTIME_OVERRIDE_PROPERTIES[key], `create_task drifted on ${key}`);
+    assert.deepEqual(updateTool.inputSchema.properties[key], RUNTIME_OVERRIDE_PROPERTIES[key], `update_task drifted on ${key}`);
+  }
 });
 
 test("parseSteerSquadMemberInput requires agentId and message", () => {
@@ -1832,6 +1904,24 @@ test("Pi create_task schema keeps runtime fields optional", async () => {
   try {
     const pi = readFileSync(session.adapters.piExtensionPath, "utf8");
     assert.match(pi, /title: Type\.String/);
+    assert.match(pi, /runtimeId: Type\.Optional\(/);
+    assert.match(pi, /providerId: Type\.Optional\(/);
+    assert.match(pi, /modelId: Type\.Optional\(/);
+    assert.doesNotMatch(pi, /runtimeId: Type\.Union/);
+  } finally {
+    await session.close();
+  }
+});
+
+test("Pi assign_agent_work schema keeps runtime fields optional", async () => {
+  const session = await openAgentToolSession({
+    context,
+    tools: [assignAgentWorkTool(async (input) => input.agentId)],
+  });
+  try {
+    const pi = readFileSync(session.adapters.piExtensionPath, "utf8");
+    assert.match(pi, /agentId: Type\.String/);
+    assert.match(pi, /goal: Type\.String/);
     assert.match(pi, /runtimeId: Type\.Optional\(/);
     assert.match(pi, /providerId: Type\.Optional\(/);
     assert.match(pi, /modelId: Type\.Optional\(/);

@@ -50,6 +50,15 @@ export function runtimeLabel(target: RuntimeTarget): string {
   return runtimeIdLabel(target.runtimeId);
 }
 
+export function formatAssignmentRuntime(target: RuntimeTarget): string {
+  const label = runtimeLabel(target);
+  if (target.model?.modelId) {
+    const model = target.model.providerId ? `${target.model.providerId}/${target.model.modelId}` : target.model.modelId;
+    return `${label} ${model}`;
+  }
+  return label;
+}
+
 export function continuityReasonMessage(reason: "runtime-no-resume" | "runtime-changed" | "briefing-changed"): string {
   if (reason === "runtime-no-resume") return "This runtime cannot resume persisted conversations, so this starts a new run.";
   if (reason === "runtime-changed") return "Starting a new run — the Agent runtime changed.";

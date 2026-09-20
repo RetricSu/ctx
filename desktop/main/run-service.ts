@@ -119,6 +119,7 @@ import {
   persistedKind,
   runtimeIdLabel,
   runtimeLabel,
+  formatAssignmentRuntime,
 } from "./run-helpers.js";
 import { readWorktreeTextPreview } from "./worktree-text-preview.js";
 import {
@@ -685,14 +686,18 @@ export class TaskRunService {
       const agent = roster.find((candidate) => candidate.id === mention.agentId);
       if (!agent) throw new Error(`Agent ${mention.agentId} is not on the active roster.`);
       if (agent.id === task.ownerAgentId) throw new Error("@ another Agent, not the task owner — the main composer already talks to the owner.");
-      resolved.push({ agentId: agent.id, name: agent.name, ...(mention.runtimeTarget ? { runtimeTarget: mention.runtimeTarget } : {}) });
+      resolved.push({
+        agentId: agent.id,
+        name: agent.name,
+        ...(mention.runtimeOverride ? { runtimeOverride: mention.runtimeOverride } : {}),
+      });
       if (resolved.length > MENTION_LIMIT) throw new Error(`Mention at most ${MENTION_LIMIT} Agents per message.`);
     }
     // Validate every target before recording the message or interrupting a conversation.
     const inventory = await this.runtimeFactory.inspectAll();
     for (const mention of resolved) {
       const agent = roster.find((candidate) => candidate.id === mention.agentId)!;
-      const runtimeOverride = mention.runtimeTarget ?? agent.runtimeDefaults;
+      const runtimeOverride = mention.runtimeOverride ?? agent.runtimeDefaults;
       const prepared = await this.agentService.prepareAgentRun({ taskId, agentId: agent.id, inventory, ...(runtimeOverride ? { runtimeOverride } : {}) });
       const live = this.liveDirects(taskId).find((active) => active.agentId === agent.id);
       if (live && !this.canReuseConversation(live.target, prepared.runtimeTarget)
@@ -737,7 +742,7 @@ export class TaskRunService {
   private async mentionDirectRun(taskId: string, mention: AgentMention, message: string, invitedBy: string | null): Promise<void> {
     const inventory = await this.runtimeFactory.inspectAll();
     const agent = (await this.agentService.listAgents()).find((candidate) => candidate.id === mention.agentId);
-    const runtimeOverride = mention.runtimeTarget ?? agent?.runtimeDefaults;
+    const runtimeOverride = mention.runtimeOverride ?? agent?.runtimeDefaults;
     const base = await this.agentService.prepareAgentRun({ taskId, agentId: mention.agentId, inventory, ...(runtimeOverride ? { runtimeOverride } : {}) });
     const live = this.liveDirects(taskId).find((active) => active.agentId === mention.agentId);
     if (live && (invitedBy !== null || this.canReuseConversation(live.target, base.runtimeTarget))) {
@@ -930,10 +935,11 @@ export class TaskRunService {
     if (!text.includes("@")) return;
     const roster = (await this.agentService.listAgents()).filter((agent) => agent.status === "active");
     const resolution = parseMentions(text, roster, active.agentId);
-    if (resolution.mentions.length === 0 && resolution.unresolved.length === 0) return;
+    if (resolution.mentions.length === 0 && resolution.unresolved.length === 0 && !(resolution.invalid && resolution.invalid.length > 0)) return;
     const notes: string[] = [];
     for (const token of resolution.unresolved) notes.push(`@${token} did not match a single active roster Agent`);
     for (const token of resolution.dropped) notes.push(`@${token} exceeded the ${MENTION_LIMIT}-mention limit`);
+    for (const item of resolution.invalid ?? []) notes.push(item);
     if (notes.length > 0) {
       await this.recordAndEmit(active, {
         taskId: active.taskId,
@@ -4333,11 +4339,13 @@ ${message}`;
     }
     const member = squad?.members.find((item) => item.agentId === input.agentId);
     if (!squad || !member) throw new Error(`Agent ${input.agentId} could not join this task's team.`);
+    const runtimeOverride = input.runtimeOverride ?? null;
     const inventory = await this.runtimeFactory.inspectAll();
     const prepared = await this.agentService.prepareAgentRun({
       taskId: task.id,
       agentId: member.agentId,
       inventory,
+      runtimeOverride,
     });
     const writable = prepared.snapshot.workspaceMode === "read_write";
     if (writable && (this.writableMemberLive(task.id) || await this.hasQueuedWritableAssignment(active, task.id))) {
@@ -4349,6 +4357,7 @@ ${message}`;
       fromRunId: active.runId,
       toAgentId: member.agentId,
       memberRunId: null,
+      runtimeOverride,
       goal: input.goal,
       successCriteria: input.successCriteria,
       inputFingerprint: "",
@@ -4361,9 +4370,10 @@ ${message}`;
       ? ` Goal truncated from ${input.goalTruncatedFrom} to ${input.goal.length} characters; rewrite if the cut lost the slice.`
       : "";
     const inviteNote = invited ? ` Invited ${invited} into the ad-hoc team; list_agents shows who else is available.` : "";
+    const runtimeDesc = formatAssignmentRuntime(prepared.runtimeTarget);
     if (!writable) {
       await this.launchMemberAssignment(active, assignment.id, prepared, member.name);
-      return `Started ${member.name} (${member.workspaceMode}) on this task.${inviteNote} Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.${truncation}`;
+      return `Started ${member.name} (${member.workspaceMode}, ${runtimeDesc}) on this task.${inviteNote} Their result will return as an inspectable artifact; it is not accepted Context. You can keep talking to the user.${truncation}`;
     }
     active.pendingSquadAssignmentIds.push(assignment.id);
     await this.recordAndEmit(active, {
@@ -4372,7 +4382,7 @@ ${message}`;
       status: "running",
       message: `Queued assignment to ${member.name}. They take exclusive write access after this turn.`,
     });
-    return `Queued ${member.name} (${member.workspaceMode}).${inviteNote} Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
+    return `Queued ${member.name} (${member.workspaceMode}, ${runtimeDesc}).${inviteNote} Writable members start after this turn and run one at a time. You will receive their inspectable result; it is not accepted Context.${truncation}`;
   }
 
   private async executeSteerSquadMember(context: ToolContext, input: SteerSquadMemberInput): Promise<string> {
@@ -4543,6 +4553,7 @@ ${message}`;
       taskId: task.id,
       agentId: member.agentId,
       inventory,
+      runtimeOverride: assignment.runtimeOverride ?? null,
     });
     if (prepared.snapshot.workspaceMode === "read_write" && this.writableMemberLive(task.id)) return true;
     const memberName = memberNameOverride ?? member.name;

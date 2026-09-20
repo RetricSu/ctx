@@ -1335,8 +1335,8 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
   };
 }
 
-/** Structured @mentions: at most 3 unique Agent ids, each with id and display name. */
-function assertAgentMentions(value: unknown): AgentMention[] {
+/** Structured @mentions: at most 3 unique Agent ids, each with id and display name, and optional runtimeOverride. */
+export function assertAgentMentions(value: unknown): AgentMention[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new Error("mentions must be an array.");
   const mentions: AgentMention[] = [];
@@ -1346,11 +1346,16 @@ function assertAgentMentions(value: unknown): AgentMention[] {
     const record = entry as Record<string, unknown>;
     assertString(record.agentId, "mention agentId");
     assertString(record.name, "mention name");
+    const runtimeOverride = record.runtimeOverride === undefined || record.runtimeOverride === null
+      ? null
+      : assertRuntimeTarget(record.runtimeOverride);
     if (seen.has(record.agentId)) continue;
     seen.add(record.agentId);
     if (seen.size > 3) throw new Error("Mention at most 3 Agents per message.");
-    mentions.push({ agentId: record.agentId, name: record.name,
-      ...(record.runtimeTarget === undefined ? {} : { runtimeTarget: assertRuntimeTarget(record.runtimeTarget) }),
+    mentions.push({
+      agentId: record.agentId,
+      name: record.name,
+      ...(runtimeOverride ? { runtimeOverride } : {}),
     });
   }
   return mentions;

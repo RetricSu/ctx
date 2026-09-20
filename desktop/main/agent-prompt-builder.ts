@@ -68,6 +68,10 @@ export class AgentPromptBuilder {
         "You lead this task solo, but you are not limited to working alone.",
         "If the work calls for it, pull any roster Agent into an ad-hoc team with assign_agent_work (use list_agents to discover who exists). Invited teammates run assignments you define and report back to you; the user keeps talking only to you.",
       ] : []),
+      ...(!input.lane || input.lane === "main" ? [
+        "",
+        "To bring another Agent into a direct conversation from your reply, @-mention them by name (e.g. @Builder). You can optionally override their runtime as @Name:runtimeId, @Name:runtimeId/modelId, or @Name:runtimeId/providerId/modelId (e.g. @Builder:pi/openai/gpt-5).",
+      ] : []),
       ...(input.lane === "member" ? [
         "",
         "This is a squad member assignment. Report to the squad leader, not the human.",

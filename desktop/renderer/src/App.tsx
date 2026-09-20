@@ -2915,8 +2915,6 @@ export function App(): ReactElement {
     setDeskPanelOpen(false);
     setWorktreePanelOpen(false);
     setAgentPanelOpen(false);
-    setFileTreeOpenedFromComposer(true);
-    setFileTreeAutoPreviewToken((token) => token + 1);
     setFileTreeOpen(true);
   }, [activeRepoId, selectedTask?.repoId]);
 

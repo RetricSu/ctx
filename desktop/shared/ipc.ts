@@ -736,6 +736,7 @@ export interface SquadAssignment {
   fromRunId: string;
   toAgentId: string;
   memberRunId: string | null;
+  runtimeOverride?: RuntimeTarget | null;
   goal: string;
   successCriteria: string[];
   inputFingerprint: string;
@@ -1070,7 +1071,7 @@ export interface AgentMention {
   agentId: string;
   name: string;
   /** Omitted uses the Agent default; supplied applies to this direct conversation. */
-  runtimeTarget?: RuntimeTarget;
+  runtimeOverride?: RuntimeTarget | null;
 }
 
 export interface AgentRun {
