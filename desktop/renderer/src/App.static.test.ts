@@ -1948,6 +1948,21 @@ test("task floor supports view toggle between global floor and board", () => {
   assert.match(fixturesSource, /initialView="board"/);
 });
 
+test("task floor toolbar renders a new task button that triggers project task creation", () => {
+  assert.match(taskFloorComponentSource, /onNewTask\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
+  assert.match(taskFloorComponentSource, /className="floor-new-task-button"/);
+  assert.match(taskFloorComponentSource, /onClick=\{props\.onNewTask\}/);
+  assert.match(taskFloorComponentSource, />\s*New task\s*</);
+
+  assert.match(appSource, /const startProjectTask = useCallback\(\(\) => \{/);
+  assert.match(appSource, /setFloorOpen\(false\);/);
+  assert.match(appSource, /setSelectedTaskId\(null\);/);
+  assert.match(appSource, /<TaskFloor[\s\S]*?onNewTask=\{startProjectTask\}/);
+
+  assert.match(appStyles, /\.floor-new-task-button\s*\{/);
+  assert.match(appStyles, /\.floor-toolbar\s*\{[^}]*justify-content:\s*space-between/);
+});
+
 test("the desk scroller, not main-scroll, follows new Manager messages", () => {
   assert.match(appSource, /const deskStickToBottomRef = useRef\(false\);/);
   assert.match(appSource, /if \(!floorOpen \|\| !deskPanelOpen\) return;[\s\S]{0,320}deskStickToBottomRef\.current = true;/);
