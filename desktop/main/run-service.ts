@@ -915,10 +915,11 @@ export class TaskRunService {
     if (!text.includes("@")) return;
     const roster = (await this.agentService.listAgents()).filter((agent) => agent.status === "active");
     const resolution = parseMentions(text, roster, active.agentId);
-    if (resolution.mentions.length === 0 && resolution.unresolved.length === 0) return;
+    if (resolution.mentions.length === 0 && resolution.unresolved.length === 0 && !(resolution.invalid && resolution.invalid.length > 0)) return;
     const notes: string[] = [];
     for (const token of resolution.unresolved) notes.push(`@${token} did not match a single active roster Agent`);
     for (const token of resolution.dropped) notes.push(`@${token} exceeded the ${MENTION_LIMIT}-mention limit`);
+    for (const item of resolution.invalid ?? []) notes.push(item);
     if (notes.length > 0) {
       await this.recordAndEmit(active, {
         taskId: active.taskId,

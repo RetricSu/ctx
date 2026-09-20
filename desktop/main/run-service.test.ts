@@ -5770,6 +5770,69 @@ test("owner text @mentions spawn direct runs once the turn is idle; code blocks 
   await runService.shutdown();
 });
 
+test("owner text @Builder:pi/openai/gpt-5 spawns direct run with matching runtimeTarget", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-owner-mention-override-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Review with override", checkCommand: "" });
+  let spawnedCount = 0;
+  const owner = new FakeOpenCodeRun();
+  const services: FakeOpenCodeRun[] = [owner];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("pi", "Pi"),
+      ],
+    }),
+    createService: () => {
+      if (spawnedCount === 0) {
+        spawnedCount += 1;
+        return owner as unknown as AgentRuntimeService;
+      }
+      const fake = new FakeOpenCodeRun();
+      services.push(fake);
+      return fake as unknown as AgentRuntimeService;
+    },
+  };
+  const runService = new TaskRunService(projectService, factory);
+  await runService.runTask(task.id);
+
+  owner.emit({
+    kind: "text",
+    sessionId: "session-run",
+    text: "让 @Builder:pi/openai/gpt-5 过一遍边界，另外 @QA:please 也看一下。",
+    delta: "让 @Builder:pi/openai/gpt-5 过一遍边界，另外 @QA:please 也看一下。",
+  });
+  owner.emit({ kind: "idle", sessionId: "session-run" });
+
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct").length === 2);
+  const directRuns = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+  const builderRun = directRuns.find((run) => run.agent.agentId === "agent_builder");
+  const qaRun = directRuns.find((run) => run.agent.agentId === "agent_qa");
+  assert.ok(builderRun);
+  assert.ok(qaRun);
+
+  // Builder has overridden runtimeTarget
+  assert.deepEqual(builderRun.runtimeTarget, {
+    runtimeId: "pi",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: null,
+  });
+
+  // QA had :please, which is not a known runtimeId, so it uses QA's default runtime without override
+  assert.deepEqual(qaRun.runtimeTarget, {
+    runtimeId: "opencode",
+    profileId: null,
+    model: null,
+    reasoningEffort: null,
+  });
+
+  await runService.shutdown();
+});
+
 test("read_parent_transcript is the only direct tool and only sees this task's main lane", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-direct-state-"));

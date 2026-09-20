@@ -76,3 +76,69 @@ test("parseMentions combines extraction and resolution", () => {
   assert.deepEqual(resolved.mentions, [{ agentId: "agent_builder", name: "Builder" }]);
   assert.deepEqual(resolved.unresolved, []);
 });
+
+test("parseMentions extracts and resolves runtime override syntax and handles edge cases", () => {
+  // 1. @Name:runtimeId
+  const r1 = parseMentions("请 @Builder:pi 看看", roster, "agent_generalist");
+  assert.deepEqual(r1.mentions, [{
+    agentId: "agent_builder",
+    name: "Builder",
+    runtimeOverride: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+  }]);
+
+  // 2. @Name:codex/modelId (runtime + model without provider)
+  const r2 = parseMentions("@Builder:codex/gpt-5 请核对", roster, "agent_generalist");
+  assert.deepEqual(r2.mentions, [{
+    agentId: "agent_builder",
+    name: "Builder",
+    runtimeOverride: { runtimeId: "codex", profileId: null, model: { providerId: null, modelId: "gpt-5" }, reasoningEffort: null },
+  }]);
+
+  // 3. @Name:pi/providerId/modelId (runtime/provider/model)
+  const r3 = parseMentions("@Builder:pi/openai/gpt-5 请核对", roster, "agent_generalist");
+  assert.deepEqual(r3.mentions, [{
+    agentId: "agent_builder",
+    name: "Builder",
+    runtimeOverride: { runtimeId: "pi", profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null },
+  }]);
+
+  // 4. Case-insensitive runtimeId
+  const r4 = parseMentions("@Builder:PI/openai/gpt-5 请核对", roster, "agent_generalist");
+  assert.deepEqual(r4.mentions, [{
+    agentId: "agent_builder",
+    name: "Builder",
+    runtimeOverride: { runtimeId: "pi", profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null },
+  }]);
+
+  // 5. Non-runtime suffix like :please is NOT treated as runtime override
+  const r5 = parseMentions("请 @Builder:please 看看", roster, "agent_generalist");
+  assert.deepEqual(r5.mentions, [{ agentId: "agent_builder", name: "Builder" }]);
+  assert.equal(r5.mentions[0]?.runtimeOverride, undefined);
+
+  // 6. Suffix with trailing punctuation
+  const r6 = parseMentions("请 @Builder:pi, 看看这个。", roster, "agent_generalist");
+  assert.deepEqual(r6.mentions, [{
+    agentId: "agent_builder",
+    name: "Builder",
+    runtimeOverride: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+  }]);
+
+  // 7. Inside code fences or inline code: ignored
+  const r7 = parseMentions("`@Builder:pi` 不算\n```\n@Builder:omp/anthropic/claude-sonnet-4 不算\n```\n但 @QA:omp 有效", roster, "agent_generalist");
+  assert.deepEqual(r7.mentions, [{
+    agentId: "agent_qa",
+    name: "QA",
+    runtimeOverride: { runtimeId: "omp", profileId: null, model: null, reasoningEffort: null },
+  }]);
+
+  // 8. Invalid combinations (e.g. pi model without provider, too many slashes) are flagged in invalid and not spawned
+  const r8 = parseMentions("请 @Builder:pi/gpt-5 看看", roster, "agent_generalist");
+  assert.equal(r8.mentions.length, 0);
+  assert.ok(r8.invalid && r8.invalid.length === 1);
+  assert.match(r8.invalid[0]!, /OpenCode and Pi models require providerId/);
+
+  const r9 = parseMentions("请 @Builder:pi/openai/gpt-5/extra 看看", roster, "agent_generalist");
+  assert.equal(r9.mentions.length, 0);
+  assert.ok(r9.invalid && r9.invalid.length === 1);
+  assert.match(r9.invalid[0]!, /invalid runtime override format/);
+});

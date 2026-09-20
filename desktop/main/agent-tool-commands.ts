@@ -15,10 +15,16 @@ import {
   type UsageProviderId,
 } from "../shared/ipc.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
+import {
+  RUNTIME_IDS,
+  omittedRuntimeField,
+  parseRuntimeDefaults,
+} from "../shared/runtime-defaults.js";
 import type { ToolContext, ToolDefinition, ToolInputProperty } from "./agent-tools.js";
 import { optionalEnum, optionalNullableText } from "./agent-tool-parse.js";
 
 export { optionalEnum, optionalNullableText } from "./agent-tool-parse.js";
+export { parseRuntimeDefaults } from "../shared/runtime-defaults.js";
 
 export const RENAME_TASK_NAME = "rename_task";
 export const RENAME_TASK_DESCRIPTION = "Rename this ctx task with a required classification label (feat/bug/idea/docs/chore) so the Projects sidebar shows a short name. After the first title, only rename if the overall conversation has shifted — consider every turn, not just the latest follow-up.";
@@ -166,7 +172,6 @@ const USAGE_PROVIDER_IDS: UsageProviderId[] = ["codex", "claude", "grok", "kimi"
 const OWNER_TYPES: RosterOwner["type"][] = ["agent", "squad"];
 const PLACEMENTS: TaskPlacement[] = ["isolated", "primary"];
 const AGENT_ICONS = ["sparkles", "hammer", "search", "check"];
-const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "omp", "dsh"];
 const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   name: { type: "string", description: "Agent name, max 80 chars." },
   description: { type: "string", description: "Short description, max 600 chars." },
@@ -637,10 +642,6 @@ export function applyAgentUpdate(
   };
 }
 
-function omittedRuntimeField(value: unknown): boolean {
-  return value === undefined || value === null || (typeof value === "string" && value.trim() === "");
-}
-
 function parseOptionalRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | undefined {
   if (
     omittedRuntimeField(record.runtimeId)
@@ -651,43 +652,6 @@ function parseOptionalRuntimeDefaults(record: Record<string, unknown>): RuntimeT
   ) return undefined;
   const parsed = parseRuntimeDefaults(record);
   return parsed ?? undefined;
-}
-
-export function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | null {
-  if (
-    omittedRuntimeField(record.runtimeId)
-    && omittedRuntimeField(record.providerId)
-    && omittedRuntimeField(record.modelId)
-    && omittedRuntimeField(record.profileId)
-    && omittedRuntimeField(record.reasoningEffort)
-  ) return null;
-  if (typeof record.runtimeId !== "string" || !RUNTIME_IDS.includes(record.runtimeId as RuntimeId)) {
-    throw new Error("runtimeId must be opencode, codex, pi, omp, or dsh");
-  }
-  const runtimeId = record.runtimeId as RuntimeId;
-  const profileId = optionalNullableText(record.profileId, "profileId");
-  const reasoningEffort = optionalNullableText(record.reasoningEffort, "reasoningEffort");
-  if (runtimeId === "omp" && profileId) throw new Error("Oh My Pi does not support custom profiles");
-  if (omittedRuntimeField(record.modelId) && omittedRuntimeField(record.providerId)) {
-    return { runtimeId, profileId, model: null, reasoningEffort };
-  }
-  if (typeof record.modelId !== "string" || !record.modelId.trim()) throw new Error("modelId required when setting a provider or model");
-  if ((runtimeId === "opencode" || runtimeId === "pi" || runtimeId === "omp") && typeof record.providerId !== "string") {
-    if (runtimeId === "omp") throw new Error("Oh My Pi models require providerId");
-    throw new Error("OpenCode and Pi models require providerId");
-  }
-  if (record.providerId !== undefined && record.providerId !== null && typeof record.providerId !== "string") {
-    throw new Error("providerId must be text");
-  }
-  return {
-    runtimeId,
-    profileId,
-    model: {
-      providerId: typeof record.providerId === "string" ? record.providerId : null,
-      modelId: record.modelId.trim(),
-    },
-    reasoningEffort,
-  };
 }
 
 export function createSquadTool(
