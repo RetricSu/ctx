@@ -8609,6 +8609,13 @@ button.composer-diff {
   animation: desk-panel-in var(--duration-normal) var(--ease-out);
 }
 
+.desk-anchor.is-open .composer-wrap {
+  position: relative;
+  z-index: 3;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  background: var(--surface-main);
+}
+
 /* Fused: while the panel is open the composer card drops its own top border,
    radius, shadow, and surface so head + selector + thread + input read as one
    card with a single outer border. */
@@ -8618,6 +8625,16 @@ button.composer-diff {
   background: var(--surface-main);
   box-shadow: none;
   z-index: 3;
+}
+
+.desk-anchor.is-open .composer-handoff-notice {
+  margin: 0;
+  padding: 8px 20px 0;
+}
+
+.desk-anchor.is-open .composer-attachments {
+  margin-top: 0;
+  padding-top: 8px;
 }
 
 /* Queued follow-ups are the middle piece of the fused card, never a rounded

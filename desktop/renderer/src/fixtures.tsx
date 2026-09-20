@@ -342,6 +342,7 @@ function FloorDeskPanel(props: {
   forcePanel?: boolean;
   /** Runs are still being fetched — show the loading line instead of empty copy. */
   loading?: boolean;
+  runtimeHandoffNotice?: string | null;
 }): ReactElement {
   const deskTask = "desk:repo-fixture";
   let minute = 0;
@@ -454,6 +455,7 @@ function FloorDeskPanel(props: {
         onStop={noop}
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
+        runtimeHandoffNotice={props.runtimeHandoffNotice ?? null}
         runtimeDisabled={deskRunning}
         modelCatalog={null}
         runtimeModelState="ready"
@@ -3092,6 +3094,32 @@ const catalog: FixtureSection[] = [
                 ],
                 statusNotices: [
                   { message: "Summarizing the previous conversation before switching runtimes." },
+                ],
+              },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "desk-runtime-notice",
+        title: "Manager desk · runtime notice",
+        note: "switching the model before send shows the handoff notice fused above the composer without leaking shadows or gaps",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            runtimeHandoffNotice="Codex → Pi on next send"
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+            ]}
+            runs={[makeFloorRun("run-1", 19 * 60_000, "idle")]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                status: "idle",
+                messages: [
+                  { role: "user", text: "What are the easiest tasks right now?" },
+                  { role: "assistant", text: "Dispatched and started:\n- task_c2d32315f: copy to default\n- task_b71d52049c: remove blue avatar border" },
                 ],
               },
             ]}
