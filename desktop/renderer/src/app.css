@@ -3720,7 +3720,9 @@ button.composer-diff {
 }
 
 .composer-context + .composer-card,
-.composer-queued + .composer-card {
+.composer-queued + .composer-card,
+.desk-strip + .composer-wrap,
+.desk-strip + .composer-card {
   margin-top: -8px;
 }
 
@@ -8611,17 +8613,18 @@ button.composer-diff {
   }
 }
 
-/* Collapsed Manager desk: one quiet row fused as the top of the composer card. */
+/* Collapsed Manager desk: quiet tab fused as the top of the composer card,
+   matching the task composer context tab. */
 .desk-strip {
   display: flex;
-  width: 100%;
   min-width: 0;
   align-items: center;
   gap: 8px;
+  margin: 0 14px;
   border: 1px solid var(--border-subtle);
   border-bottom: 0;
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  padding: 7px 26px 15px;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  padding: 8px 18px 16px;
   background: var(--surface-subtle);
   color: var(--text-muted);
   cursor: pointer;
