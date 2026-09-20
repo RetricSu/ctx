@@ -3,6 +3,31 @@
 
 * {
   box-sizing: border-box;
+  /* Keep native scrolling and dragging, without persistent visual chrome. */
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+*:hover,
+*:focus-visible,
+*:focus-within {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+/* xterm draws its own auto-hiding scrollbar; retain its full drag target. */
+.terminal-xterm .xterm .xterm-scrollable-element > .scrollbar > .slider {
+  border: 4px solid transparent;
+  border-radius: var(--radius-pill);
+  background-clip: padding-box;
+}
+
+@media (forced-colors: active) {
+  *,
+  *:hover,
+  *:focus-visible,
+  *:focus-within {
+    scrollbar-color: auto;
+  }
 }
 
 html,
@@ -232,25 +257,6 @@ select:disabled {
   overflow-x: hidden;
   overflow-y: auto;
   padding: 4px 8px 24px;
-}
-
-.sidebar-scroll::-webkit-scrollbar,
-.main-scroll::-webkit-scrollbar,
-.reminders-list::-webkit-scrollbar,
-.agent-picker-menu-scroller::-webkit-scrollbar,
-.agent-dock-panel::-webkit-scrollbar {
-  width: 8px;
-}
-
-.sidebar-scroll::-webkit-scrollbar-thumb,
-.main-scroll::-webkit-scrollbar-thumb,
-.reminders-list::-webkit-scrollbar-thumb,
-.agent-picker-menu-scroller::-webkit-scrollbar-thumb,
-.agent-dock-panel::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 8px;
-  background: var(--scrollbar-thumb);
-  background-clip: padding-box;
 }
 
 .project-row,
@@ -1013,7 +1019,6 @@ button.project-row {
   align-content: start;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   padding: var(--space-1) var(--space-2);
 }
 
@@ -2497,17 +2502,6 @@ button.project-row {
   overflow-x: hidden;
   overflow-y: auto;
   padding: 16px 14px 22px;
-}
-
-.side-chat-thread::-webkit-scrollbar {
-  width: 8px;
-}
-
-.side-chat-thread::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 8px;
-  background: var(--scrollbar-thumb);
-  background-clip: padding-box;
 }
 
 .side-chat-thread .thread-message {
@@ -8870,7 +8864,6 @@ button.composer-diff {
   padding: 6px;
   background: var(--surface-popover);
   box-shadow: var(--shadow-popover);
-  scrollbar-width: thin;
 }
 
 .desk-session-row {
