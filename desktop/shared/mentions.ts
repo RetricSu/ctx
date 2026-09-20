@@ -59,7 +59,7 @@ export function extractMentionTokens(text: string): string[] {
       const rawName = match[1]!;
       const suffix = match[2];
       if (suffix) {
-        const cleanSuffix = suffix.replace(/[.,;!?:)]+$/, "");
+        const cleanSuffix = suffix.replace(/[\p{P}\p{S}]+$/u, "");
         const slashIndex = cleanSuffix.indexOf("/");
         const candidateRuntime = (slashIndex >= 0 ? cleanSuffix.slice(0, slashIndex) : cleanSuffix).toLowerCase();
         if (RUNTIME_IDS.includes(candidateRuntime as any)) {

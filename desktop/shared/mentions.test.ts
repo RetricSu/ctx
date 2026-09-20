@@ -115,12 +115,25 @@ test("parseMentions extracts and resolves runtime override syntax and handles ed
   assert.deepEqual(r5.mentions, [{ agentId: "agent_builder", name: "Builder" }]);
   assert.equal(r5.mentions[0]?.runtimeOverride, undefined);
 
-  // 6. Suffix with trailing punctuation
+  // 6. Suffix with trailing punctuation (ASCII and CJK)
   const r6 = parseMentions("请 @Builder:pi, 看看这个。", roster, "agent_generalist");
   assert.deepEqual(r6.mentions, [{
     agentId: "agent_builder",
     name: "Builder",
     runtimeOverride: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+  }]);
+
+  const r6cjk = parseMentions("让 @Builder:pi/openai/gpt-5。 另外看看边界。", roster, "agent_generalist");
+  assert.deepEqual(r6cjk.mentions, [{
+    agentId: "agent_builder",
+    name: "Builder",
+    runtimeOverride: { runtimeId: "pi", profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null },
+  }]);
+  const r6cjkEnd = parseMentions("请问 @Builder:pi/openai/gpt-5。", roster, "agent_generalist");
+  assert.deepEqual(r6cjkEnd.mentions, [{
+    agentId: "agent_builder",
+    name: "Builder",
+    runtimeOverride: { runtimeId: "pi", profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null },
   }]);
 
   // 7. Inside code fences or inline code: ignored
