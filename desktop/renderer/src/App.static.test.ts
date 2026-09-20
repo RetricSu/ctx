@@ -70,7 +70,11 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(sidebarSource, /Open \$\{project\.name\} in Finder/);
   assert.match(sidebarSource, /Remove from sidebar/);
   assert.match(sidebarSource, /New task from default branch/);
+  assert.match(sidebarSource, /Review changes/);
   assert.match(sidebarSource, /onNewPrimaryTask/);
+  assert.match(sidebarSource, /onOpenProjectReview/);
+  assert.match(appSource, /onOpenProjectReview=\{openProjectReview\}/);
+  assert.match(appSource, /openProjectReview = useCallback/);
   assert.match(appSource, /api\.revealProject\(repoId\)/);
   assert.match(appSource, /api\.removeProject\(repoId\)/);
   assert.match(appSource, /placement: pendingPrimaryTask \? "primary" : "isolated"/);
