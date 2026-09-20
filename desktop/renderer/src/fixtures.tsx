@@ -267,6 +267,7 @@ function FloorPanel(props: {
   nowMs?: number;
   initialView?: FloorView;
   onFloorClick?: (() => void) | undefined;
+  onNewTask?: (() => void) | undefined;
 }): ReactElement {
   return (
     <TaskFloor
@@ -278,6 +279,7 @@ function FloorPanel(props: {
       nowMs={props.nowMs ?? Date.parse(now)}
       {...(props.initialView !== undefined ? { initialView: props.initialView } : {})}
       onSelectTask={() => undefined}
+      onNewTask={props.onNewTask ?? (() => undefined)}
       onFloorClick={props.onFloorClick}
     />
   );
@@ -315,6 +317,7 @@ function BoardReviewFixture({ dark = false }: { dark?: boolean }): ReactElement 
     nowMs={Date.parse(now)}
     initialView="board"
     onSelectTask={(task) => setSelectedTaskId(task.id)}
+    onNewTask={() => undefined}
   />;
 }
 

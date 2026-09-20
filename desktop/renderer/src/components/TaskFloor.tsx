@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactElement } from "react";
+import { Plus } from "lucide-react";
 import type { AgentDefinition, AgentSquad, FloorRun, LiveAgentSession, TaskRecord } from "../../../shared/ipc.js";
 import {
   brickAriaDetail,
@@ -23,6 +24,7 @@ export interface TaskFloorProps {
   nowMs: number;
   initialView?: FloorView;
   onSelectTask(task: TaskRecord): void;
+  onNewTask?: (() => void) | undefined;
   onFloorClick?: (() => void) | undefined;
 }
 
@@ -98,6 +100,16 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
 
   const renderToolbar = () => (
     <div className="floor-toolbar" onClick={(event) => event.stopPropagation()}>
+      {props.onNewTask ? (
+        <button
+          type="button"
+          className="floor-new-task-button"
+          onClick={props.onNewTask}
+        >
+          <Plus size={13} aria-hidden="true" />
+          <span>New task</span>
+        </button>
+      ) : null}
       <div className="floor-view-toggle" role="group" aria-label="Floor view">
         <button
           type="button"

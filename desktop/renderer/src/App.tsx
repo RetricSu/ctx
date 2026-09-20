@@ -833,6 +833,8 @@ export function App(): ReactElement {
     setSelectedTaskId(null);
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
+    setFloorOpen(false);
+    setDeskPanelOpen(false);
     window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
     setNotice(null);
   }, []);
@@ -910,6 +912,18 @@ export function App(): ReactElement {
     setFloorOpen(false);
     setNotice(null);
   }, [agentPreferences, inboxProject]);
+
+  const startProjectTask = useCallback(() => {
+    if (!activeProject) return;
+    setSelectedAgentId(agentPreferences?.defaultAgentId ?? null);
+    setSelectedOwner(agentPreferences?.defaultOwner ?? (agentPreferences ? { type: "agent", id: agentPreferences.defaultAgentId } : null));
+    setSelectedTaskId(null);
+    setPendingPrimaryTask(false);
+    setContextPanelOpen(false);
+    setFloorOpen(false);
+    setDeskPanelOpen(false);
+    setNotice(null);
+  }, [activeProject, agentPreferences]);
 
   const startPrimaryTask = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
@@ -3142,6 +3156,7 @@ export function App(): ReactElement {
                 selectedTaskId={selectedTaskId}
                 nowMs={floorNowMs}
                 onSelectTask={selectTask}
+                onNewTask={startProjectTask}
                 onFloorClick={() => {
                   if (deskPanelOpen) setDeskPanelOpen(false);
                 }}

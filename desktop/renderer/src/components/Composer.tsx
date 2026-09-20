@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
 import { ArrowUp, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Square, Trash2, X } from "lucide-react";
 import type {
@@ -170,6 +170,12 @@ export function Composer(props: ComposerProps): ReactElement {
     }
     syncTextareaHeight(node);
   }, [props.value, props.imageAttachments.length, props.fileAttachments.length, props.runtimeHandoffNotice]);
+
+  useEffect(() => {
+    if (props.taskId === null && !props.disabled) {
+      textareaRef.current?.focus();
+    }
+  }, [props.taskId, props.disabled]);
   const liveDiffSummary = useWorktreeDiffSummary(
     props.diffSummary !== undefined ? null : props.repoId,
     props.taskId,
