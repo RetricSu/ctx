@@ -250,8 +250,7 @@ export function App(): ReactElement {
   const [worktreePanelOpen, setWorktreePanelOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
-  const [fileTreeAutoPreviewToken, setFileTreeAutoPreviewToken] = useState(0);
-  const [fileTreeOpenedFromComposer, setFileTreeOpenedFromComposer] = useState(false);
+  const [changesReviewOpen, setChangesReviewOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
   const [deskPanelOpen, setDeskPanelOpen] = useState(false);
   // The selected Manager conversation: a run id, or null to follow the latest
@@ -1879,6 +1878,7 @@ export function App(): ReactElement {
     hiddenSideChatLaunchTaskRef.current = null;
     setAgentPanelOpen(false);
     setFileTreeOpen(false);
+    setChangesReviewOpen(false);
     setStartingSideChat({ taskId, agentId, agentName, message });
     beginTaskAction(taskId, "side-chat");
     setNotice(null);
@@ -1933,6 +1933,7 @@ export function App(): ReactElement {
     hiddenSideChatLaunchTaskRef.current = null;
     setAgentPanelOpen(false);
     setFileTreeOpen(false);
+    setChangesReviewOpen(false);
     setSideChatByTask((current) => ({ ...current, [run.taskId]: run.id }));
     const api = window.ctxDesktop;
     if (!api) return;
@@ -2419,6 +2420,7 @@ export function App(): ReactElement {
     if (!activeRepoId) {
       setTerminalOpen(false);
       setFileTreeOpen(false);
+      setChangesReviewOpen(false);
     }
     if (selectedTaskId) {
       void loadCandidates(selectedTaskId);
@@ -2869,9 +2871,7 @@ export function App(): ReactElement {
     setAgentPanelOpen(true);
   }, []);
   const openWorktreeReview = useCallback(() => {
-    setFileTreeOpenedFromComposer(true);
-    setFileTreeAutoPreviewToken((token) => token + 1);
-    setFileTreeOpen(true);
+    setChangesReviewOpen(true);
   }, []);
 
   const composerDisabled = composerMode === "disabled"
@@ -3073,7 +3073,7 @@ export function App(): ReactElement {
                   aria-label="File tree"
                   title="File tree"
                   onClick={() => {
-                    setFileTreeOpenedFromComposer(false);
+                    setChangesReviewOpen(false);
                     setFileTreeOpen((open) => !open);
                   }}
                 >
@@ -3497,13 +3497,15 @@ export function App(): ReactElement {
             repoId={activeProject.repoId}
             taskId={selectedTask?.id ?? null}
             projectName={activeProject.name}
-            autoPreviewToken={fileTreeAutoPreviewToken}
-            onClosePreview={() => {
-              if (fileTreeOpenedFromComposer) {
-                setFileTreeOpen(false);
-                setFileTreeOpenedFromComposer(false);
-              }
-            }}
+          />
+        ) : null}
+        {activeProject && changesReviewOpen ? (
+          <FileTree
+            variant="review"
+            repoId={activeProject.repoId}
+            taskId={selectedTask?.id ?? null}
+            projectName={activeProject.name}
+            onClose={() => setChangesReviewOpen(false)}
           />
         ) : null}
         </div>
