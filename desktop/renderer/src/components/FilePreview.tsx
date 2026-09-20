@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactElement, ReactNode, WheelEvent } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { diffWords, structuredPatch } from "diff";
 import { File, Image, LoaderCircle, X } from "lucide-react";
 import type { FileTreeStatus, ProjectFilePreview } from "../../../shared/ipc.js";
-import { highlightFile } from "../syntax-highlighting.js";
+import { highlightCode, highlightFile, highlightLines } from "../syntax-highlighting.js";
 
 export interface FileDiffLine {
   type: "context" | "add" | "del" | "note";
@@ -24,7 +24,6 @@ export interface DiffVisibleSegment {
 }
 
 const INITIAL_DIFF_CONTEXT = 3;
-const DIFF_CONTEXT_STEP = 16;
 
 export function diffSides(preview: ProjectFilePreview): { original: string; content: string } | null {
   if (preview.kind !== "text") return null;
@@ -185,7 +184,15 @@ export function FilePreview(props: {
           ) : null}
           {!props.loading && !props.error && preview ? (
             sides ? (
-              lines.length > 0 ? <UnifiedDiffPane lines={lines} /> : (
+              lines.length > 0 ? (
+                <UnifiedDiffPane
+                  key={props.path}
+                  path={props.path}
+                  lines={lines}
+                  original={sides.original}
+                  content={sides.content}
+                />
+              ) : (
                 <p className="file-preview-empty">No textual changes to show.</p>
               )
             ) : (
@@ -267,50 +274,98 @@ function ImagePane(props: { preview: ProjectFilePreview }): ReactElement {
   );
 }
 
-function UnifiedDiffPane(props: { lines: FileDiffLine[] }): ReactElement {
-  const { lines } = props;
+function getVisibleLineAnchor(scroller: HTMLElement): { index: number; offsetFromTop: number } | null {
+  const lineEls = scroller.querySelectorAll<HTMLElement>("[data-line-index]");
+  const scrollerRect = scroller.getBoundingClientRect();
+  for (const line of lineEls) {
+    const rect = line.getBoundingClientRect();
+    if (rect.bottom >= scrollerRect.top) {
+      const index = Number(line.dataset.lineIndex);
+      if (!Number.isNaN(index)) {
+        return { index, offsetFromTop: rect.top - scrollerRect.top };
+      }
+    }
+  }
+  return null;
+}
+
+function getLineHighlightedHtml(
+  line: FileDiffLine,
+  originalHighlighted: string[] | null,
+  contentHighlighted: string[] | null,
+): string | null {
+  if (line.type === "note") return null;
+  if (line.type === "add") {
+    if (!contentHighlighted || line.newNumber === null) return null;
+    return contentHighlighted[line.newNumber - 1] ?? null;
+  }
+  if (line.type === "del") {
+    if (!originalHighlighted || line.oldNumber === null) return null;
+    return originalHighlighted[line.oldNumber - 1] ?? null;
+  }
+  if (contentHighlighted && line.newNumber !== null) {
+    const html = contentHighlighted[line.newNumber - 1];
+    if (html !== undefined) return html;
+  }
+  if (originalHighlighted && line.oldNumber !== null) {
+    const html = originalHighlighted[line.oldNumber - 1];
+    if (html !== undefined) return html;
+  }
+  return null;
+}
+
+function UnifiedDiffPane(props: {
+  path: string;
+  lines: FileDiffLine[];
+  original: string;
+  content: string;
+}): ReactElement {
+  const { path, lines, original, content } = props;
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const restoreFromTopRef = useRef<number | null>(null);
-  const expandingRef = useRef(false);
-  const [pad, setPad] = useState(INITIAL_DIFF_CONTEXT);
-  const fullyExpanded = pad >= lines.length;
-  const segments = useMemo(() => diffVisibleSegments(lines, pad), [lines, pad]);
+  const isMountedRef = useRef(false);
+  const anchorRef = useRef<{ index: number; offsetFromTop: number } | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+  }, []);
+
+  const originalHighlighted = useMemo(() => highlightLines(path, original), [path, original]);
+  const contentHighlighted = useMemo(() => highlightLines(path, content), [path, content]);
+
+  const segments = useMemo(
+    () => (expanded ? [{ kind: "run" as const, start: 0, end: lines.length - 1 }] : diffVisibleSegments(lines, INITIAL_DIFF_CONTEXT)),
+    [lines, expanded],
+  );
 
   useLayoutEffect(() => {
-    const el = scrollerRef.current;
-    if (!el || restoreFromTopRef.current === null) return;
-    el.scrollTop += el.scrollHeight - restoreFromTopRef.current;
-    restoreFromTopRef.current = null;
-  }, [pad]);
+    if (!expanded || anchorRef.current === null) return;
+    const { index, offsetFromTop } = anchorRef.current;
+    anchorRef.current = null;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const target = scroller.querySelector<HTMLElement>(`[data-line-index="${index}"]`);
+    if (!target) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const currentOffset = targetRect.top - scrollerRect.top;
+    scroller.scrollTop += currentOffset - offsetFromTop;
+  }, [expanded]);
 
-  useLayoutEffect(() => {
-    expandingRef.current = false;
-  }, [pad]);
-
-  const expand = (from: "top" | "bottom" | "gap") => {
-    if (fullyExpanded || expandingRef.current) return;
-    expandingRef.current = true;
-    const el = scrollerRef.current;
-    if (from === "top" && el) restoreFromTopRef.current = el.scrollHeight;
-    setPad((current) => Math.min(current + DIFF_CONTEXT_STEP, lines.length));
+  const expandAll = (anchor?: { index: number; offsetFromTop: number } | null) => {
+    if (expanded) return;
+    anchorRef.current = anchor ?? (scrollerRef.current ? getVisibleLineAnchor(scrollerRef.current) : null);
+    setExpanded(true);
   };
 
-  const onWheel = (event: WheelEvent<HTMLDivElement>) => {
-    if (fullyExpanded) return;
-    const el = event.currentTarget;
-    if (event.deltaY > 0) {
-      const overflow = el.scrollHeight > el.clientHeight + 2;
-      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
-      if (!overflow || atBottom) {
-        event.preventDefault();
-        expand("bottom");
-      }
-      return;
-    }
-    if (event.deltaY < 0 && el.scrollTop <= 0) {
-      event.preventDefault();
-      expand("top");
-    }
+  const onWheel = () => {
+    if (expanded) return;
+    expandAll();
+  };
+
+  const onScroll = () => {
+    if (!isMountedRef.current || expanded) return;
+    expandAll();
   };
 
   return (
@@ -319,6 +374,7 @@ function UnifiedDiffPane(props: { lines: FileDiffLine[] }): ReactElement {
       className="file-preview-diff"
       aria-label="File changes"
       onWheel={onWheel}
+      onScroll={onScroll}
     >
       {segments.map((segment) => {
         if (segment.kind === "gap") {
@@ -328,7 +384,7 @@ function UnifiedDiffPane(props: { lines: FileDiffLine[] }): ReactElement {
               key={`gap-${segment.start}-${segment.end}`}
               className="file-preview-gap"
               type="button"
-              onClick={() => expand("gap")}
+              onClick={() => expandAll({ index: segment.start, offsetFromTop: 0 })}
             >
               ··· {hidden} {hidden === 1 ? "line" : "lines"} ···
             </button>
@@ -338,13 +394,27 @@ function UnifiedDiffPane(props: { lines: FileDiffLine[] }): ReactElement {
           <div className="file-preview-hunk" key={`run-${segment.start}-${segment.end}`}>
             {lines.slice(segment.start, segment.end + 1).map((line, offset) => {
               const lineIndex = segment.start + offset;
-              const paired = pairedWordLine(lines, lineIndex);
+              const paired = pairedWordLine(lines, lineIndex, path);
+              const highlightedHtml = paired ? null : getLineHighlightedHtml(line, originalHighlighted, contentHighlighted);
               return (
-                <div className={`file-preview-line is-${line.type}`} key={`line-${lineIndex}`}>
+                <div
+                  className={`file-preview-line is-${line.type}`}
+                  key={`line-${lineIndex}`}
+                  data-line-index={lineIndex}
+                >
                   <span className="file-preview-gutter">{line.oldNumber ?? ""}</span>
                   <span className="file-preview-gutter">{line.newNumber ?? ""}</span>
                   <span className="file-preview-mark" aria-hidden="true">{markFor(line.type)}</span>
-                  <span className="file-preview-text">{paired ?? (line.text || " ")}</span>
+                  {paired ? (
+                    <span className="file-preview-text hljs">{paired}</span>
+                  ) : highlightedHtml !== null ? (
+                    <span
+                      className="file-preview-text hljs"
+                      dangerouslySetInnerHTML={{ __html: highlightedHtml || " " }}
+                    />
+                  ) : (
+                    <span className="file-preview-text">{line.text || " "}</span>
+                  )}
                 </div>
               );
             })}
@@ -355,21 +425,21 @@ function UnifiedDiffPane(props: { lines: FileDiffLine[] }): ReactElement {
   );
 }
 
-function pairedWordLine(lines: FileDiffLine[], index: number): ReactNode | null {
+function pairedWordLine(lines: FileDiffLine[], index: number, path: string): ReactNode | null {
   const line = lines[index];
   if (!line || line.type === "note" || line.type === "context") return null;
   const previous = lines[index - 1];
   const next = lines[index + 1];
   if (line.type === "del" && next?.type === "add") {
-    return <WordDiff from={line.text} to={next.text} side="from" />;
+    return <WordDiff from={line.text} to={next.text} side="from" path={path} />;
   }
   if (line.type === "add" && previous?.type === "del") {
-    return <WordDiff from={previous.text} to={line.text} side="to" />;
+    return <WordDiff from={previous.text} to={line.text} side="to" path={path} />;
   }
   return null;
 }
 
-function WordDiff(props: { from: string; to: string; side: "from" | "to" }): ReactElement {
+function WordDiff(props: { from: string; to: string; side: "from" | "to"; path: string }): ReactElement {
   const parts = diffWords(props.from, props.to);
   return (
     <>
@@ -377,8 +447,19 @@ function WordDiff(props: { from: string; to: string; side: "from" | "to" }): Rea
         const keep = props.side === "from" ? !part.added : !part.removed;
         if (!keep) return null;
         const highlight = props.side === "from" ? part.removed : part.added;
-        if (highlight) return <mark key={index}>{part.value}</mark>;
-        return <span key={index}>{part.value}</span>;
+        const highlighted = highlightCode(props.path, part.value);
+        if (highlight) {
+          return highlighted !== null ? (
+            <mark key={index} dangerouslySetInnerHTML={{ __html: highlighted }} />
+          ) : (
+            <mark key={index}>{part.value}</mark>
+          );
+        }
+        return highlighted !== null ? (
+          <span key={index} dangerouslySetInnerHTML={{ __html: highlighted }} />
+        ) : (
+          <span key={index}>{part.value}</span>
+        );
       })}
     </>
   );
