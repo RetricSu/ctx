@@ -54,7 +54,7 @@ test("acceptance merge script previews a clean merge before changing master", ()
     git(fixture.task, "add", "task.txt");
     git(fixture.task, "commit", "-m", "task change");
 
-    const result = runAcceptance(fixture);
+    const result = runAcceptance(fixture, "merge");
     assert.equal(result.status, 0, acceptanceOutput(result));
     assert.equal(gitOutput(fixture.primary, "status", "--porcelain"), "");
     assert.notEqual(gitOutput(fixture.primary, "rev-parse", "HEAD"), primaryHeadBefore);
@@ -64,11 +64,35 @@ test("acceptance merge script previews a clean merge before changing master", ()
   }
 });
 
+test("acceptance merge script can squash a task into one commit", () => {
+  const fixture = acceptanceFixture("clean");
+  try {
+    git(fixture.primary, "branch", "-M", "main");
+    writeFile(fixture.task, "first.txt", "first\n");
+    git(fixture.task, "add", "first.txt");
+    git(fixture.task, "commit", "-m", "first task commit");
+    writeFile(fixture.task, "second.txt", "second\n");
+    git(fixture.task, "add", "second.txt");
+    git(fixture.task, "commit", "-m", "second task commit");
+
+    const primaryHeadBefore = gitOutput(fixture.primary, "rev-parse", "HEAD");
+    const result = runAcceptance(fixture, "squash");
+    assert.equal(result.status, 0, acceptanceOutput(result));
+    assert.equal(gitOutput(fixture.primary, "rev-list", "--count", `${primaryHeadBefore}..HEAD`), "1");
+    assert.equal(gitOutput(fixture.primary, "show", "--format=%P", "--no-patch", "HEAD"), primaryHeadBefore);
+    assert.equal(fs.readFileSync(path.join(fixture.primary, "first.txt"), "utf8"), "first\n");
+    assert.equal(fs.readFileSync(path.join(fixture.primary, "second.txt"), "utf8"), "second\n");
+    assert.match(acceptanceOutput(result), /Squash merging .* into main/);
+  } finally {
+    cleanupAcceptanceFixture(fixture);
+  }
+});
+
 test("acceptance merge script rejects conflicts without changing master", () => {
   const fixture = acceptanceFixture("conflict");
   try {
     const primaryHeadBefore = gitOutput(fixture.primary, "rev-parse", "HEAD");
-    const result = runAcceptance(fixture);
+    const result = runAcceptance(fixture, "merge");
     const output = acceptanceOutput(result);
     assert.notEqual(result.status, 0, output);
     assert.equal(gitOutput(fixture.primary, "rev-parse", "HEAD"), primaryHeadBefore);
@@ -148,9 +172,9 @@ function cleanupAcceptanceFixture(fixture: AcceptanceFixture): void {
   fs.rmSync(fixture.root, { recursive: true, force: true });
 }
 
-function runAcceptance(fixture: AcceptanceFixture): { status: number | null; stdout: string; stderr: string } {
-  const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "accept-and-merge-master.sh");
-  const result = spawnSync(script, [], {
+function runAcceptance(fixture: AcceptanceFixture, strategy: "merge" | "squash"): { status: number | null; stdout: string; stderr: string } {
+  const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "merge-and-accept.sh");
+  const result = spawnSync(script, [`--${strategy}`], {
     cwd: fixture.task,
     env: {
       ...process.env,

@@ -421,8 +421,8 @@ button.project-row {
 
 .accept-check-modal {
   display: flex;
-  width: min(500px, calc(100vw - 48px));
-  max-height: min(640px, calc(100vh - 48px));
+  width: min(560px, calc(100vw - 48px));
+  max-height: min(720px, calc(100vh - 48px));
   flex-direction: column;
   overflow: auto;
   border: 1px solid var(--border-strong);
@@ -498,6 +498,92 @@ button.project-row {
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
+}
+
+.accept-check-modal-field > span small {
+  margin-left: var(--space-1);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.accept-check-modal-strategy {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.accept-check-modal-strategy legend {
+  margin-bottom: var(--space-2);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 620;
+}
+
+.accept-check-modal-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-row);
+  background: var(--surface-subtle);
+}
+
+.accept-check-modal-option {
+  position: relative;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.accept-check-modal-option + .accept-check-modal-option {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.accept-check-modal-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.accept-check-modal-option span {
+  display: grid;
+  min-height: 64px;
+  align-content: center;
+  gap: 3px;
+  padding: var(--space-3);
+  color: var(--text-muted);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.accept-check-modal-option strong {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 620;
+}
+
+.accept-check-modal-option small {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.accept-check-modal-option:hover span {
+  background: var(--surface-hover);
+}
+
+.accept-check-modal-option input:checked + span {
+  background: var(--surface-selected);
+  color: var(--text-secondary);
+}
+
+.accept-check-modal-option input:checked + span strong {
+  color: var(--text-primary);
+}
+
+.accept-check-modal-option input:focus-visible + span {
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 
 .accept-check-modal-field textarea,
