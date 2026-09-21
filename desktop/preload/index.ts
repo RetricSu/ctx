@@ -30,6 +30,7 @@ import {
   type UpdateTaskRuntimeTargetInput,
   type UpdateTaskRuntimeSelectionInput,
   type UpdateTaskAccessModeInput,
+  type UpdateTaskScheduleInput,
   type UpdateTaskOwnerInput,
   type UpdateAgentInput,
   type UpdateAgentContinuityInput,
@@ -60,6 +61,7 @@ import {
   type AppSettings,
   type StartPairWatchInput,
   type TrayHistoryWindow,
+  type UsageEventPayload,
 } from "../shared/ipc.js";
 
 const api: DesktopApi = Object.freeze({
@@ -69,6 +71,12 @@ const api: DesktopApi = Object.freeze({
   inspectRuntimes: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntimes),
   listRuntimeModels: (input: ListRuntimeModelsInput) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, input),
   inspectUsage: (input: InspectUsageInput) => ipcRenderer.invoke(DESKTOP_IPC.inspectUsage, input),
+  refreshUsage: () => ipcRenderer.invoke(DESKTOP_IPC.refreshUsage),
+  onUsageEvent: (listener: (payload: UsageEventPayload) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: UsageEventPayload) => listener(payload);
+    ipcRenderer.on(DESKTOP_IPC.usageEvent, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.usageEvent, wrapped);
+  },
   setUsageCredential: (input: SetUsageCredentialInput) => ipcRenderer.invoke(DESKTOP_IPC.setUsageCredential, input),
   inspectSpeech: () => ipcRenderer.invoke(DESKTOP_IPC.inspectSpeech),
   transcribeSpeech: (input: TranscribeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.transcribeSpeech, input),
@@ -104,6 +112,7 @@ const api: DesktopApi = Object.freeze({
   listTasks: () => ipcRenderer.invoke(DESKTOP_IPC.listTasks),
   createTask: (input: CreateTaskInput) => ipcRenderer.invoke(DESKTOP_IPC.createTask, input),
   setTaskTitle: (input: SetTaskTitleInput) => ipcRenderer.invoke(DESKTOP_IPC.setTaskTitle, input),
+  updateTaskSchedule: (input: UpdateTaskScheduleInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskSchedule, input),
   updateTaskOwner: (input: UpdateTaskOwnerInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskOwner, input),
   updateTaskRuntimeTarget: (input: UpdateTaskRuntimeTargetInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskRuntimeTarget, input),
   updateTaskRuntimeSelection: (input: UpdateTaskRuntimeSelectionInput) => ipcRenderer.invoke(DESKTOP_IPC.updateTaskRuntimeSelection, input),

@@ -14,12 +14,14 @@ import type {
   SquadAssignment,
   TaskRecord,
   TaskRunEvent,
+  TaskStartMode,
 } from "../../../shared/ipc.js";
 import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
 import { runtimeDisplayName } from "../../../shared/runtime-labels.js";
 import { currentMemoryQuestion, taskRuntimeTarget, type MemoryStage } from "../composer-mode.js";
 import type { SpeechPlaybackStatus } from "../hooks/useSpeechPlayback.js";
 import { sideChatForwardTarget, type SideChatTransfer } from "../side-chat-state.js";
+import { directForwardTarget, extractDirectLastReply, isDirectReplySent } from "../direct-forward.js";
 import {
   buildMessageTimings,
   shouldShowAgentWorkingHint,
@@ -84,6 +86,7 @@ export const TaskThread = memo(function TaskThread(props: {
   directRuns?: AgentRun[];
   pairRuns?: AgentRun[];
   onDirectFollowup?: ((runId: string, message: string) => Promise<void>) | undefined;
+  onSendDirectToOwner?: ((runId: string) => Promise<void> | void) | undefined;
   assignments?: SquadAssignment[];
   liveSessions?: readonly LiveAgentSession[];
   onStopMember?(runId: string): void;
@@ -98,6 +101,7 @@ export const TaskThread = memo(function TaskThread(props: {
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
   onDeleteTask?: (() => void) | undefined;
+  onUpdateSchedule?: ((startMode: TaskStartMode, scheduledAt?: string) => Promise<void>) | undefined;
   /** Recorded side-chat summaries the user forwarded; drives the source marker on matching user messages. */
   sideChatForwards: ReadonlyArray<{ runId: string; agentName: string; summary: string }>;
   onOpenSideChatRun(runId: string): void;
@@ -284,6 +288,7 @@ export const TaskThread = memo(function TaskThread(props: {
           disabled={props.busyAction !== null}
           onStartTask={props.onStartTask}
           onDeleteTask={props.onDeleteTask}
+          onUpdateSchedule={props.onUpdateSchedule}
         />
       ) : null}
 
@@ -321,11 +326,14 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       if (before && started > before) break;
       const isDirect = run.lane === "direct";
       const isPair = run.lane === "pair";
-      const pairNails = isPair ? extractPairNails(run, (props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id), props.timeline, hasLiveRun(props.liveSessions ?? [], run.id), props.agentRuns.find((r) => r.lane === "main")?.status) : undefined;
+      const cardTimeline = (props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id);
+      const pairNails = isPair ? extractPairNails(run, cardTimeline, props.timeline, hasLiveRun(props.liveSessions ?? [], run.id), props.agentRuns.find((r) => r.lane === "main")?.status) : undefined;
       const isMainAnswering = isPair && ((props.liveSessions ?? []).some((s) => s.lane === "main") || props.agentRuns.some((r) => r.lane === "main" && isAgentRunInProgress(r.status))) && (pairNails?.some((n) => n.state === "Asked") ?? false);
       const isMainNeedsPermission = isPair && (pairNails?.some((n) => n.state === "Held") ?? false);
       const ownerId = props.task.owner?.type === "agent" ? props.task.owner.id : null;
       const ownerName = ownerId ? props.agents.find((a) => a.id === ownerId)?.name ?? props.agentName : props.agentName;
+      const directReply = isDirect ? extractDirectLastReply(cardTimeline) : null;
+      const sentToOwner = isDirect && directReply ? isDirectReplySent(run.agent.name, directReply, props.timeline) : false;
       rendered.push(
         <SquadMemberCard
           key={run.id}
@@ -334,7 +342,10 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           memberMark={props.agents.find((agent) => agent.id === run.agent.agentId) ?? null}
           {...(isDirect ? {
             inviter: run.invitedBy ?? null,
+            ownerName: props.agentName,
             ...(props.onDirectFollowup ? { onFollowup: (message: string) => props.onDirectFollowup!(run.id, message) } : {}),
+            ...(props.onSendDirectToOwner ? { onSendToOwner: () => props.onSendDirectToOwner!(run.id) } : {}),
+            sentToOwner,
           } : {})}
           {...(isPair ? {
             ownerName,
@@ -343,7 +354,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
             ...(pairNails ? { pairNails } : {}),
           } : {})}
           liveSessions={props.liveSessions ?? []}
-          timeline={(props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id)}
+          timeline={cardTimeline}
           busyAction={props.busyAction}
           repliedPermissionIds={props.repliedPermissionIds}
           repliedQuestionIds={props.repliedQuestionIds}
@@ -415,19 +426,41 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   };
 
   const renderSideSource = (text: string | null): ReactElement | null => {
-    const target = text ? sideChatForwardTarget(text, props.sideChatForwards) : null;
-    if (!target) return null;
-    return (
-      <button
-        type="button"
-        className="chip is-live side-chat-source"
-        title={`Open the side chat with ${target.agentName}`}
-        onClick={() => props.onOpenSideChatRun(target.runId)}
-      >
-        <MessagesSquare size={11} />
-        From {target.agentName}
-      </button>
-    );
+    if (!text) return null;
+    const target = sideChatForwardTarget(text, props.sideChatForwards);
+    if (target) {
+      return (
+        <button
+          type="button"
+          className="chip is-live side-chat-source"
+          title={`Open the side chat with ${target.agentName}`}
+          onClick={() => props.onOpenSideChatRun(target.runId)}
+        >
+          <MessagesSquare size={11} />
+          From {target.agentName}
+        </button>
+      );
+    }
+    const directTarget = directForwardTarget(text, props.directRuns);
+    if (directTarget) {
+      return (
+        <button
+          type="button"
+          className="chip is-live side-chat-source direct-forward-source"
+          title={`Scroll to conversation with ${directTarget.agentName}`}
+          onClick={() => {
+            if (directTarget.runId) {
+              const el = document.getElementById(`squad-card-${directTarget.runId}`);
+              el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }
+          }}
+        >
+          <MessagesSquare size={11} />
+          From {directTarget.agentName}
+        </button>
+      );
+    }
+    return null;
   };
 
   const insertDueMembers = (before: string | null) => {
@@ -710,4 +743,3 @@ function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
   if (!brief || !handoff?.successCriteria.includes("Continue this task after switching Agent runtimes.")) return null;
   return brief;
 }
-

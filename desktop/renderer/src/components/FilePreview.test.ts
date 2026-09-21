@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProjectFilePreview } from "../../../shared/ipc.js";
-import { buildFileDiffHunks, diffSides } from "./FilePreview.js";
-import { highlightFile, languageForFile } from "../syntax-highlighting.js";
+import { buildFileDiffHunks, buildFullFileDiff, diffSides, diffVisibleSegments } from "./FilePreview.js";
+import type { FileDiffLine } from "./FilePreview.js";
+import { highlightCode, highlightFile, highlightLines, languageForFile, splitHighlightedLines } from "../syntax-highlighting.js";
 
 function preview(partial: Partial<ProjectFilePreview> = {}): ProjectFilePreview {
   return {
@@ -41,6 +42,32 @@ test("modified files produce hunks with add and delete lines", () => {
   assert.equal(lines.some((line) => line.type === "add" && line.text.includes("n = 2")), true);
 });
 
+test("full file diff keeps unchanged lines around the edit", () => {
+  const original = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join("\n") + "\n";
+  const content = original.replace("line 6", "line 6 changed");
+  const lines = buildFullFileDiff(original, content);
+  assert.equal(lines.some((line) => line.type === "context" && line.text === "line 1"), true);
+  assert.equal(lines.some((line) => line.type === "del" && line.text === "line 6"), true);
+  assert.equal(lines.some((line) => line.type === "add" && line.text === "line 6 changed"), true);
+  assert.equal(lines.some((line) => line.type === "context" && line.text === "line 12"), true);
+});
+
+test("diffVisibleSegments windows context around changes", () => {
+  const lines: FileDiffLine[] = [
+    { type: "context", text: "a", oldNumber: 1, newNumber: 1 },
+    { type: "context", text: "b", oldNumber: 2, newNumber: 2 },
+    { type: "del", text: "c", oldNumber: 3, newNumber: null },
+    { type: "add", text: "C", oldNumber: null, newNumber: 3 },
+    { type: "context", text: "d", oldNumber: 4, newNumber: 4 },
+    { type: "context", text: "e", oldNumber: 5, newNumber: 5 },
+  ];
+  assert.deepEqual(diffVisibleSegments(lines, 1), [
+    { kind: "gap", start: 0, end: 0 },
+    { kind: "run", start: 1, end: 4 },
+    { kind: "gap", start: 5, end: 5 },
+  ]);
+});
+
 test("untracked files diff against an empty original", () => {
   const sides = diffSides(preview({
     status: "untracked",
@@ -70,4 +97,28 @@ test("syntax highlighting escapes source text before adding markup", () => {
   assert.doesNotMatch(highlighted, /<script>/);
   assert.match(highlighted, /&lt;/);
   assert.match(highlighted, /&gt;/);
+});
+
+test("splitHighlightedLines balances tags across newlines", () => {
+  const multiLineHtml = '<span class="hljs-comment">/* multi\nline */</span>\n<span class="hljs-keyword">const</span> x = 1;';
+  const lines = splitHighlightedLines(multiLineHtml);
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0], '<span class="hljs-comment">/* multi</span>');
+  assert.equal(lines[1], '<span class="hljs-comment">line */</span>');
+  assert.equal(lines[2], '<span class="hljs-keyword">const</span> x = 1;');
+});
+
+test("highlightLines provides per-line highlighted markup", () => {
+  const lines = highlightLines("app.ts", "export const a = 1;\nexport const b = 2;\n");
+  assert.ok(lines);
+  assert.equal(lines.length, 2);
+  assert.match(lines[0] ?? "", /hljs-keyword/);
+  assert.match(lines[0] ?? "", /hljs-number/);
+  assert.match(lines[1] ?? "", /hljs-keyword/);
+  assert.match(lines[1] ?? "", /hljs-number/);
+});
+
+test("highlightCode returns highlighted snippet or null for unsupported file", () => {
+  assert.match(highlightCode("app.ts", "const x = 1;") ?? "", /hljs-keyword/);
+  assert.equal(highlightCode("plain.txt", "hello"), null);
 });

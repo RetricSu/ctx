@@ -15,10 +15,16 @@ import {
   type UsageProviderId,
 } from "../shared/ipc.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
+import {
+  RUNTIME_IDS,
+  omittedRuntimeField,
+  parseRuntimeDefaults,
+} from "../shared/runtime-defaults.js";
 import type { ToolContext, ToolDefinition, ToolInputProperty } from "./agent-tools.js";
 import { optionalEnum, optionalNullableText } from "./agent-tool-parse.js";
 
 export { optionalEnum, optionalNullableText } from "./agent-tool-parse.js";
+export { parseRuntimeDefaults } from "../shared/runtime-defaults.js";
 
 export const RENAME_TASK_NAME = "rename_task";
 export const RENAME_TASK_DESCRIPTION = "Rename this ctx task with a required classification label (feat/bug/idea/docs/chore) so the Projects sidebar shows a short name. After the first title, only rename if the overall conversation has shifted — consider every turn, not just the latest follow-up.";
@@ -98,6 +104,12 @@ export const LIST_TASKS_DESCRIPTION = "List tasks in this project as compact id/
 export const INSPECT_USAGE_NAME = "inspect_usage";
 export const INSPECT_USAGE_DESCRIPTION = "Read the current Usage panel snapshot as compact provider rows. Same data as inspectUsage. Experimental sources off by default. Never returns credentials.";
 
+export const INSPECT_AGENT_USAGE_NAME = "inspect_agent_usage";
+export const INSPECT_AGENT_USAGE_DESCRIPTION = "Read one Agent's configured runtime/model and the corresponding shared provider usage. Set refresh=true to wait for an immediate provider refresh. Never returns credentials.";
+
+export const LIST_MODEL_ROUTING_FACTORS_NAME = "list_model_routing_factors";
+export const LIST_MODEL_ROUTING_FACTORS_DESCRIPTION = "List the deterministic model intelligence rank, consumption rank, and current provider capacity. Set refresh=true to wait for an immediate refresh. This tool does not recommend or choose a model.";
+
 export const INSPECT_FLOOR_NAME = "inspect_floor";
 export const INSPECT_FLOOR_DESCRIPTION = "Count open tasks in this project by board band: delivery, unblock, repair, running, queued. Same bands as taskFloorBand. Use list_tasks to find ids.";
 
@@ -112,6 +124,7 @@ export interface AssignSquadMemberInput {
   agentId: string;
   goal: string;
   successCriteria: string[];
+  runtimeOverride?: RuntimeTarget | null;
   /** Present when parse truncated `goal`; not persisted. */
   goalTruncatedFrom?: number;
 }
@@ -169,7 +182,6 @@ const USAGE_PROVIDER_IDS: UsageProviderId[] = ["codex", "claude", "grok", "kimi"
 const OWNER_TYPES: RosterOwner["type"][] = ["agent", "squad"];
 const PLACEMENTS: TaskPlacement[] = ["isolated", "primary"];
 const AGENT_ICONS = ["sparkles", "hammer", "search", "check"];
-const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "omp", "dsh"];
 const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   name: { type: "string", description: "Agent name, max 80 chars." },
   description: { type: "string", description: "Short description, max 600 chars." },
@@ -180,6 +192,14 @@ const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   workspaceMode: { type: "string", enum: WORKSPACE_MODES, description: "read_write or read_only." },
   accessCeiling: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
   runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, omp, or dsh. Omit to leave unset." },
+  profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
+  providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
+  modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
+  reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
+};
+
+export const RUNTIME_OVERRIDE_PROPERTIES: Record<string, ToolInputProperty> = {
+  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Omit to use defaults." },
   profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
   providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
   modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
@@ -199,6 +219,16 @@ export interface ListFilterInput {
 export interface InspectUsageToolInput {
   includeExperimental: boolean;
   providerId: UsageProviderId | null;
+  refresh: boolean;
+}
+
+export interface InspectAgentUsageToolInput {
+  agentId: string;
+  refresh: boolean;
+}
+
+export interface ListModelRoutingFactorsToolInput {
+  refresh: boolean;
 }
 
 export interface InspectTaskToolInput {
@@ -679,10 +709,6 @@ export function applyAgentUpdate(
   };
 }
 
-function omittedRuntimeField(value: unknown): boolean {
-  return value === undefined || value === null || (typeof value === "string" && value.trim() === "");
-}
-
 function parseOptionalRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | undefined {
   if (
     omittedRuntimeField(record.runtimeId)
@@ -693,43 +719,6 @@ function parseOptionalRuntimeDefaults(record: Record<string, unknown>): RuntimeT
   ) return undefined;
   const parsed = parseRuntimeDefaults(record);
   return parsed ?? undefined;
-}
-
-function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTarget | null {
-  if (
-    omittedRuntimeField(record.runtimeId)
-    && omittedRuntimeField(record.providerId)
-    && omittedRuntimeField(record.modelId)
-    && omittedRuntimeField(record.profileId)
-    && omittedRuntimeField(record.reasoningEffort)
-  ) return null;
-  if (typeof record.runtimeId !== "string" || !RUNTIME_IDS.includes(record.runtimeId as RuntimeId)) {
-    throw new Error("runtimeId must be opencode, codex, pi, omp, or dsh");
-  }
-  const runtimeId = record.runtimeId as RuntimeId;
-  const profileId = optionalNullableText(record.profileId, "profileId");
-  const reasoningEffort = optionalNullableText(record.reasoningEffort, "reasoningEffort");
-  if (runtimeId === "omp" && profileId) throw new Error("Oh My Pi does not support custom profiles");
-  if (omittedRuntimeField(record.modelId) && omittedRuntimeField(record.providerId)) {
-    return { runtimeId, profileId, model: null, reasoningEffort };
-  }
-  if (typeof record.modelId !== "string" || !record.modelId.trim()) throw new Error("modelId required when setting a provider or model");
-  if ((runtimeId === "opencode" || runtimeId === "pi" || runtimeId === "omp") && typeof record.providerId !== "string") {
-    if (runtimeId === "omp") throw new Error("Oh My Pi models require providerId");
-    throw new Error("OpenCode and Pi models require providerId");
-  }
-  if (record.providerId !== undefined && record.providerId !== null && typeof record.providerId !== "string") {
-    throw new Error("providerId must be text");
-  }
-  return {
-    runtimeId,
-    profileId,
-    model: {
-      providerId: typeof record.providerId === "string" ? record.providerId : null,
-      modelId: record.modelId.trim(),
-    },
-    reasoningEffort,
-  };
 }
 
 export function createSquadTool(
@@ -804,6 +793,7 @@ export function assignAgentWorkTool(
         agentId: { type: "string", description: "Member Agent id from the squad snapshot, or any roster Agent id to invite into an ad-hoc team on an Agent-owned task." },
         goal: { type: "string", description: "Short slice of what the member should do, not the user message. Max 2000 chars; longer text is truncated." },
         successCriteria: { type: "string", description: "Optional newline-separated success criteria." },
+        ...RUNTIME_OVERRIDE_PROPERTIES,
       },
       required: ["agentId", "goal"],
     },
@@ -821,6 +811,7 @@ export function assignAgentWorkTool(
         "Use assign_agent_work only as squad leader. Read-only members start immediately in parallel. Writable members start after this turn, one at a time. Do not treat their output as accepted Context.",
         "Write goal as a short slice (a few sentences), not the user message. The member already has the task briefing. Goals longer than 2000 characters are truncated.",
         "On an Agent-owned task you may assign any roster Agent (see list_agents); they join the ad-hoc team automatically.",
+        "Optional runtimeId, profileId, providerId, modelId, and reasoningEffort override the runtime for this assignment only (defaults to the member's runtime defaults).",
         "To continue an ended member conversation on the same session, use resume_assignment instead of assigning again.",
       ],
     },
@@ -829,19 +820,26 @@ export function assignAgentWorkTool(
 
 export function parseAssignSquadMemberInput(input: unknown): AssignSquadMemberInput {
   const record = input && typeof input === "object" && !Array.isArray(input)
-    ? input as { agentId?: unknown; goal?: unknown; successCriteria?: unknown }
+    ? input as Record<string, unknown>
     : {};
   if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
   if (typeof record.goal !== "string" || !record.goal.trim()) throw new Error("goal required");
   const goal = record.goal.trim();
   const successCriteria = parseSuccessCriteria(record.successCriteria);
+  const runtimeOverride = parseRuntimeDefaults(record);
   if (goal.length <= ASSIGN_AGENT_WORK_GOAL_MAX) {
-    return { agentId: record.agentId.trim(), goal, successCriteria };
+    return {
+      agentId: record.agentId.trim(),
+      goal,
+      successCriteria,
+      ...(runtimeOverride ? { runtimeOverride } : {}),
+    };
   }
   return {
     agentId: record.agentId.trim(),
     goal: goal.slice(0, ASSIGN_AGENT_WORK_GOAL_MAX),
     successCriteria,
+    ...(runtimeOverride ? { runtimeOverride } : {}),
     goalTruncatedFrom: goal.length,
   };
 }
@@ -958,11 +956,7 @@ export function createTaskTool(
         ownerId: { type: "string", description: "Owner Agent or Squad id. Omit to keep the current Agent." },
         placement: { type: "string", enum: PLACEMENTS, description: "isolated or primary. Defaults to isolated." },
         autostart: { type: "boolean", description: "Start the first run immediately. Default true; false keeps the task queued on the board." },
-        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Omit to use the owner's default. Squad owners cannot override." },
-        profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
-        providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
-        modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
-        reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high. Omit to leave unset." },
+        ...RUNTIME_OVERRIDE_PROPERTIES,
       },
       required: ["title"],
     },
@@ -1075,11 +1069,7 @@ export function updateTaskTool(
         ownerType: { type: "string", enum: OWNER_TYPES, description: "agent or squad. Defaults to agent." },
         ownerId: { type: "string", description: "Owner Agent or Squad id." },
         accessMode: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
-        runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Squad owners cannot override." },
-        profileId: { type: "string", description: "Runtime profile id, for example a Codex profile." },
-        providerId: { type: "string", description: "Model provider id, for example openai or anthropic." },
-        modelId: { type: "string", description: "Model id, for example gpt-5." },
-        reasoningEffort: { type: "string", description: "Reasoning or thinking level, for example xhigh or high." },
+        ...RUNTIME_OVERRIDE_PROPERTIES,
         inheritRuntime: { type: "boolean", description: "Reset runtime to inherit from the owner Agent's defaults." },
       },
       required: ["taskId"],
@@ -1095,7 +1085,7 @@ export function updateTaskTool(
       label: "Update task",
       promptSnippet: "Update a queued task in this project before starting it",
       promptGuidelines: [
-        "Use update_task to patch a queued task (ready_to_run) in this project before starting it. taskId is required; only send fields you want to change (title, message, ownerType/ownerId, accessMode, runtime override, or inheritRuntime). It does not change the current task.",
+        "Use update_task to patch a queued task (ready_to_run) in this project before starting it. taskId is required; only send fields you want to change (title, message, ownerType/ownerId, accessMode, runtime override, or inheritRuntime). Squad owners cannot override runtime. It does not change the current task.",
       ],
     },
   };
@@ -1388,6 +1378,7 @@ export function inspectUsageTool(
           enum: USAGE_PROVIDER_IDS,
           description: "Optional provider id. One of codex, claude, grok, kimi, deepseek, opencode, gemini, cursor.",
         },
+        refresh: { type: "boolean", description: "Wait for an immediate refresh. With providerId, refresh only that provider; otherwise refresh all. Default false." },
       },
       required: [],
     },
@@ -1403,9 +1394,83 @@ export function inspectUsageTool(
       promptSnippet: "Read compact account usage rows",
       promptGuidelines: [
         "Use inspect_usage to check account limits, remaining windows, balances, and consumption. Experimental sources stay off unless includeExperimental is true. Pass providerId to inspect one provider. Rows never include credentials. Credential setup stays in the Usage panel, not this tool.",
+        "Set refresh=true when the decision requires current provider data instead of the background snapshot.",
       ],
     },
   };
+}
+
+export function inspectAgentUsageTool(
+  execute: (input: InspectAgentUsageToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: INSPECT_AGENT_USAGE_NAME,
+    description: INSPECT_AGENT_USAGE_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", description: "Agent id from list_agents." },
+        refresh: { type: "boolean", description: "Wait for an immediate refresh of the corresponding provider. Default false." },
+      },
+      required: ["agentId"],
+    },
+    policy: { lanes: ["main"], risk: "low", approval: "auto" },
+    parse: parseInspectAgentUsageInput,
+    execute: (input, context) => execute(input as InspectAgentUsageToolInput, context),
+    pi: {
+      label: "Inspect Agent usage",
+      promptSnippet: "Read an Agent's model and shared provider quota",
+      promptGuidelines: [
+        "Use inspect_agent_usage to map an Agent's configured runtime/model to its provider usage. refresh=true performs an immediate provider refresh. Usage is generally shared account capacity, not consumption attributable to that Agent.",
+      ],
+    },
+  };
+}
+
+export function parseInspectAgentUsageInput(input: unknown): InspectAgentUsageToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
+  return {
+    agentId: record.agentId.trim(),
+    refresh: optionalBoolean(record.refresh, "refresh"),
+  };
+}
+
+export function listModelRoutingFactorsTool(
+  execute: (input: ListModelRoutingFactorsToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: LIST_MODEL_ROUTING_FACTORS_NAME,
+    description: LIST_MODEL_ROUTING_FACTORS_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        refresh: { type: "boolean", description: "Wait for an immediate refresh of all usage providers. Default false." },
+      },
+      required: [],
+    },
+    policy: { lanes: ["main"], risk: "low", approval: "auto" },
+    parse: parseListModelRoutingFactorsInput,
+    execute: (input, context) => execute(input as ListModelRoutingFactorsToolInput, context),
+    pi: {
+      label: "List model routing factors",
+      promptSnippet: "Compare fixed model ranks with current capacity",
+      promptGuidelines: [
+        "Use list_model_routing_factors to compare deterministic intelligence and consumption ranks with current remaining provider capacity. Rank 1 is best: strongest intelligence or slowest consumption. The tool never recommends a model.",
+      ],
+    },
+  };
+}
+
+export function parseListModelRoutingFactorsInput(input: unknown): ListModelRoutingFactorsToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  return { refresh: optionalBoolean(record.refresh, "refresh") };
 }
 
 export function parseInspectUsageInput(input: unknown): InspectUsageToolInput {
@@ -1415,6 +1480,7 @@ export function parseInspectUsageInput(input: unknown): InspectUsageToolInput {
   return {
     includeExperimental: optionalBoolean(record.includeExperimental, "includeExperimental"),
     providerId: optionalEnum(record.providerId, USAGE_PROVIDER_IDS, "providerId"),
+    refresh: optionalBoolean(record.refresh, "refresh"),
   };
 }
 
@@ -1641,6 +1707,8 @@ export {
   formatTaskList,
   formatInspectFloor,
   formatInspectTask,
+  formatAgentUsage,
+  formatModelRoutingFactors,
   formatUsageSnapshot,
 } from "./agent-tool-inspect-format.js";
 

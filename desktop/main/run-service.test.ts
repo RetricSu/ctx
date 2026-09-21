@@ -180,6 +180,48 @@ test("scheduled tasks recover in the main process and start only once", async ()
   await runService.shutdown();
 });
 
+test("editing a queued task replaces or cancels its scheduled timer", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-rescheduled-run-state-"));
+  const clock = { now: Date.now() };
+  const projectService = new ProjectService({
+    stateRoot,
+    now: () => new Date(clock.now),
+    idGenerator: deterministicIds(),
+  });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Move the timer",
+    startMode: "scheduled",
+    scheduledAt: new Date(clock.now + 80).toISOString(),
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => fake),
+    undefined,
+    undefined,
+    undefined,
+    { nowMs: () => clock.now },
+  );
+
+  await runService.recoverAfterRestart();
+  await runService.updateTaskSchedule({ taskId: task.id, startMode: "manual" });
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(fake.starts.length, 0);
+
+  await runService.updateTaskSchedule({
+    taskId: task.id,
+    startMode: "scheduled",
+    scheduledAt: new Date(clock.now + 40).toISOString(),
+  });
+  clock.now += 100;
+  await waitForCondition(() => fake.starts.length === 1);
+  assert.equal((await projectService.getTask(task.id)).status, "running");
+  await runService.shutdown();
+});
+
 function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
   return {
     inspectAll: async () => ({ runtimes: [{
@@ -761,7 +803,7 @@ test("TaskRunService inspect_agent returns full contract and runtime defaults by
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
-test("TaskRunService inspect_usage returns compact provider rows from UsageService.read", async () => {
+test("TaskRunService inspect_usage returns compact provider rows from UsageService.snapshot", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -773,8 +815,9 @@ test("TaskRunService inspect_usage returns compact provider rows from UsageServi
     accessMode: "auto",
   });
   const reads: Array<{ includeExperimental?: boolean }> = [];
+  const refreshes: string[] = [];
   const usageService = {
-    async read(options: { includeExperimental?: boolean } = {}) {
+    snapshot(options: { includeExperimental?: boolean } = {}) {
       reads.push(options);
       return {
         fetchedAt: "2026-08-31T00:00:00.000Z",
@@ -813,7 +856,26 @@ test("TaskRunService inspect_usage returns compact provider rows from UsageServi
         ],
       };
     },
+    async refreshProvider(providerId: string) {
+      refreshes.push(providerId);
+      return this.snapshot({ includeExperimental: true }).providers[0]!;
+    },
+    async refresh() {
+      refreshes.push("all");
+      return this.snapshot({ includeExperimental: true });
+    },
   };
+  const agentService = new AgentService(projectService.getStateStore());
+  const generalist = (await agentService.listAgents()).find((agent) => agent.id === "agent_generalist")!;
+  await agentService.updateAgent({
+    ...generalist,
+    runtimeDefaults: {
+      runtimeId: "codex",
+      profileId: null,
+      model: { providerId: null, modelId: "gpt-5.6-sol" },
+      reasoningEffort: "high",
+    },
+  });
   const fake = new FakeOpenCodeRun();
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake), undefined, undefined, undefined, { usageService });
   await runService.runTask(task.id);
@@ -831,6 +893,20 @@ test("TaskRunService inspect_usage returns compact provider rows from UsageServi
   assert.deepEqual(reads[1], { includeExperimental: true });
   assert.equal(filtered, "grok  Grok  no-credentials  Paste a Grok token, or sign in with Grok CLI.");
   assert.doesNotMatch(filtered, /codex/);
+
+  const agentUsage = JSON.parse(await toolSession.invoke("inspect_agent_usage", {
+    agentId: "agent_generalist",
+    refresh: true,
+  })) as Record<string, any>;
+  assert.equal(agentUsage.runtime.modelId, "gpt-5.6-sol");
+  assert.equal(agentUsage.routingFactors.intelligenceRank, 4);
+  assert.equal(agentUsage.usage.remainingPercent, 76);
+  assert.equal(agentUsage.usage.scope, "shared-provider-account");
+
+  const routing = JSON.parse(await toolSession.invoke("list_model_routing_factors", { refresh: true })) as Record<string, any>;
+  assert.equal(routing.rankingVersion, "2026-09-22");
+  assert.equal(routing.models[0].modelId, "claude-fable-5-1");
+  assert.deepEqual(refreshes, ["codex", "all"]);
 
   await runService.stopTask(task.id).catch(() => undefined);
 });
@@ -3200,6 +3276,214 @@ test("agent-owned task leader pulls a roster Agent into an ad-hoc team by assign
   );
 });
 
+test("squad assignment with runtime override uses overridden target for member run without changing roster defaults or task runtime selection", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-runtime-override-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Runtime override task",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("pi", "Pi"),
+      ],
+    }),
+    createService: () => services.shift()! as unknown as AgentRuntimeService,
+  };
+  const runService = new TaskRunService(projectService, factory);
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+
+  const originalReviewer = (await agents.listAgents()).find((a) => a.id === "agent_reviewer")!;
+  const originalTask = await projectService.getTask(task.id);
+
+  const result = await tools.invoke("assign_agent_work", {
+    agentId: "agent_reviewer",
+    goal: "Review diff on Pi",
+    runtimeId: "pi",
+    providerId: "openai",
+    modelId: "gpt-5",
+    reasoningEffort: "high",
+  });
+  assert.match(result, /Started Reviewer \(read_only, Pi openai\/gpt-5\)/);
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+  assert.deepEqual(memberRun.runtimeTarget, {
+    runtimeId: "pi",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: "high",
+  });
+
+  const assignments = await runService.listTaskAssignments(task.id);
+  assert.deepEqual(assignments[0]?.runtimeOverride, {
+    runtimeId: "pi",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: "high",
+  });
+
+  const currentReviewer = (await agents.listAgents()).find((a) => a.id === "agent_reviewer")!;
+  assert.deepEqual(currentReviewer.runtimeDefaults, originalReviewer.runtimeDefaults);
+
+  const currentTask = await projectService.getTask(task.id);
+  assert.deepEqual(currentTask.runtimeSelection, originalTask.runtimeSelection);
+});
+
+test("squad assignment omitting runtime fields uses callee Agent runtime defaults", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-omit-runtime-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const reviewer = (await agents.listAgents()).find((a) => a.id === "agent_reviewer")!;
+  await agents.updateAgent({
+    ...reviewer,
+    runtimeDefaults: {
+      runtimeId: "pi",
+      profileId: null,
+      model: { providerId: "anthropic", modelId: "claude-3-7-sonnet" },
+      reasoningEffort: null,
+    },
+  });
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Omit runtime task",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("pi", "Pi"),
+      ],
+    }),
+    createService: () => services.shift()! as unknown as AgentRuntimeService,
+  };
+  const runService = new TaskRunService(projectService, factory);
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+
+  const result = await tools.invoke("assign_agent_work", {
+    agentId: "agent_reviewer",
+    goal: "Review with defaults",
+  });
+  assert.match(result, /Started Reviewer \(read_only, Pi anthropic\/claude-3-7-sonnet\)/);
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+  assert.deepEqual(memberRun.runtimeTarget, {
+    runtimeId: "pi",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-3-7-sonnet" },
+    reasoningEffort: null,
+  });
+
+  const assignments = await runService.listTaskAssignments(task.id);
+  assert.equal(assignments[0]?.runtimeOverride, null);
+});
+
+test("writable squad member with runtime override keeps override when launched from serial queue", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-writable-runtime-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Builders",
+    description: "",
+    icon: "hammer",
+    color: "#e07a3f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_builder"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Writable runtime override",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const builder = new FakeOpenCodeRun();
+  const services = [leader, builder];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("omp", "Oh My Pi"),
+      ],
+    }),
+    createService: () => services.shift()! as unknown as AgentRuntimeService,
+  };
+  const runService = new TaskRunService(projectService, factory);
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+
+  const queued = await tools.invoke("assign_agent_work", {
+    agentId: "agent_builder",
+    goal: "Implement on OMP",
+    runtimeId: "omp",
+    providerId: "anthropic",
+    modelId: "claude-sonnet-4",
+  });
+  assert.match(queued, /Queued Builder \(read_write, Oh My Pi anthropic\/claude-sonnet-4\)/);
+  assert.equal((await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member"), false);
+
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
+  assert.ok(memberRun);
+  assert.deepEqual(memberRun.runtimeTarget, {
+    runtimeId: "omp",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+    reasoningEffort: null,
+  });
+
+  const assignments = await runService.listTaskAssignments(task.id);
+  assert.deepEqual(assignments[0]?.runtimeOverride, {
+    runtimeId: "omp",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+    reasoningEffort: null,
+  });
+});
+
 test("fixed squads cannot invite roster Agents outside the snapshot", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-fixed-squad-assign-"));
@@ -5408,6 +5692,115 @@ test("mention follow-up records on the main timeline, never queues the owner, an
   await restarted.shutdown();
 });
 
+test("direct mention starts with runtime override, inherits when omitted, and preserves session on re-mention or card followup", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-direct-override-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Mention override test", checkCommand: "" });
+  const services: FakeOpenCodeRun[] = [];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("pi", "Pi"),
+        fakeRuntimeDescriptor("omp", "Oh My Pi"),
+      ],
+    }),
+    createService: () => {
+      const fake = new FakeOpenCodeRun();
+      services.push(fake);
+      return fake as unknown as AgentRuntimeService;
+    },
+  };
+  const runService = new TaskRunService(projectService, factory);
+  await runService.runTask(task.id);
+
+  // 1. Direct mention WITH runtimeOverride -> direct run starts with override
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "Check on Pi",
+    mentions: [{
+      agentId: "agent_builder",
+      name: "Builder",
+      runtimeOverride: {
+        runtimeId: "pi",
+        profileId: null,
+        model: { providerId: "openai", modelId: "gpt-5" },
+        reasoningEffort: "high",
+      },
+    }],
+  });
+
+  const directRuns = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+  assert.equal(directRuns.length, 1);
+  const builderDirectRun = directRuns[0]!;
+  assert.deepEqual(builderDirectRun.runtimeTarget, {
+    runtimeId: "pi",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: "high",
+  });
+
+  // 2. Re-mention Builder while idle with a different override: user path may switch runtime; one card remains.
+  const builderDirect = services[1]!;
+  builderDirect.emit({ kind: "text", sessionId: "session-run", text: "Pi reply" });
+  builderDirect.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.id === builderDirectRun.id && run.status === "idle"));
+
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "Followup to Builder with omp override",
+    mentions: [{
+      agentId: "agent_builder",
+      name: "Builder",
+      runtimeOverride: {
+        runtimeId: "omp",
+        profileId: null,
+        model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+        reasoningEffort: null,
+      },
+    }],
+  });
+  const directRunsAfter = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+  assert.equal(directRunsAfter.length, 1);
+  assert.deepEqual(directRunsAfter[0]?.runtimeTarget, {
+    runtimeId: "omp",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+    reasoningEffort: null,
+  });
+
+  // 3. Card follow-up to Builder after shutdown resumes on the same run and preserves runtimeTarget
+  await runService.shutdown();
+  const restarted = new TaskRunService(projectService, factory);
+  await restarted.sendFollowup({ taskId: task.id, message: "Card followup to Builder", runId: builderDirectRun.id });
+  const restartedDirectRun = (await restarted.listTaskAgentRuns(task.id)).find((run) => run.id === builderDirectRun.id);
+  assert.deepEqual(restartedDirectRun?.runtimeTarget, {
+    runtimeId: "omp",
+    profileId: null,
+    model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+    reasoningEffort: null,
+  });
+
+  // 4. Mention a different agent (Reviewer) WITHOUT override -> uses Reviewer's defaults
+  await restarted.sendFollowup({
+    taskId: task.id,
+    message: "Reviewer check with defaults",
+    mentions: [{ agentId: "agent_reviewer", name: "Reviewer" }],
+  });
+  const reviewerDirectRun = (await restarted.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct" && run.agent.agentId === "agent_reviewer");
+  assert.ok(reviewerDirectRun);
+  assert.deepEqual(reviewerDirectRun.runtimeTarget, {
+    runtimeId: "opencode",
+    profileId: null,
+    model: null,
+    reasoningEffort: null,
+  });
+
+  await restarted.shutdown();
+});
+
 test("owner text @mentions spawn direct runs once the turn is idle; code blocks never spawn", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-direct-state-"));
@@ -5450,6 +5843,69 @@ test("owner text @mentions spawn direct runs once the turn is idle; code blocks 
   // The unresolved token left a note on the owner run instead of spawning.
   const ownerNote = events.find((event) => event.kind === "status" && /Ghost/.test(event.message ?? "") && event.lane === "main");
   assert.ok(ownerNote);
+  await runService.shutdown();
+});
+
+test("owner text @Builder:pi/openai/gpt-5 spawns direct run with matching runtimeTarget", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-owner-mention-override-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Review with override", checkCommand: "" });
+  let spawnedCount = 0;
+  const owner = new FakeOpenCodeRun();
+  const services: FakeOpenCodeRun[] = [owner];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("pi", "Pi"),
+      ],
+    }),
+    createService: () => {
+      if (spawnedCount === 0) {
+        spawnedCount += 1;
+        return owner as unknown as AgentRuntimeService;
+      }
+      const fake = new FakeOpenCodeRun();
+      services.push(fake);
+      return fake as unknown as AgentRuntimeService;
+    },
+  };
+  const runService = new TaskRunService(projectService, factory);
+  await runService.runTask(task.id);
+
+  owner.emit({
+    kind: "text",
+    sessionId: "session-run",
+    text: "让 @Builder:pi/openai/gpt-5 过一遍边界，另外 @QA:please 也看一下。",
+    delta: "让 @Builder:pi/openai/gpt-5 过一遍边界，另外 @QA:please 也看一下。",
+  });
+  owner.emit({ kind: "idle", sessionId: "session-run" });
+
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct").length === 2);
+  const directRuns = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+  const builderRun = directRuns.find((run) => run.agent.agentId === "agent_builder");
+  const qaRun = directRuns.find((run) => run.agent.agentId === "agent_qa");
+  assert.ok(builderRun);
+  assert.ok(qaRun);
+
+  // Builder has overridden runtimeTarget
+  assert.deepEqual(builderRun.runtimeTarget, {
+    runtimeId: "pi",
+    profileId: null,
+    model: { providerId: "openai", modelId: "gpt-5" },
+    reasoningEffort: null,
+  });
+
+  // QA had :please, which is not a known runtimeId, so it uses QA's default runtime without override
+  assert.deepEqual(qaRun.runtimeTarget, {
+    runtimeId: "opencode",
+    profileId: null,
+    model: null,
+    reasoningEffort: null,
+  });
+
   await runService.shutdown();
 });
 
@@ -5669,4 +6125,153 @@ async function parkedSquadWithReviewer(input: {
   const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
   assert.ok(memberRun);
   return { projectService, runService, task, leader, member, memberRun, tools };
+}
+
+
+test("direct mentions change models in the same runtime session and resume it after stop", async () => {
+  const repo = makeRepo();
+  const projectService = new ProjectService({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-mention-model-")), idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Mention model", checkCommand: "" });
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const fake = new FakeOpenCodeRun(); services.push(fake); return fake;
+  }));
+  try {
+    await runService.runTask(task.id);
+    const target = { runtimeId: "opencode" as const, profileId: null, model: { providerId: "test", modelId: "custom-model" }, reasoningEffort: null };
+    const mention = { agentId: "agent_builder", name: "Builder", runtimeOverride: target };
+    await runService.sendFollowup({ taskId: task.id, message: "custom question", mentions: [mention] });
+    const direct = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct")!;
+    assert.deepEqual(services[1]!.starts[0]?.target?.model, target.model);
+    const changed = { ...target, model: { providerId: "another-provider", modelId: "another-model" } };
+    await runService.sendFollowup({ taskId: task.id, message: "new model, same session", mentions: [{ ...mention, runtimeOverride: changed }] });
+    services[1]!.emit({ kind: "idle", sessionId: "session-run" });
+    await waitForCondition(() => services[1]!.prompts.length === 2);
+    assert.deepEqual(services[1]!.prompts[1]!.model, changed.model);
+    assert.equal(services[1]!.sessions.length, 1);
+    assert.equal(services.length, 2);
+    await runService.stopAgentRun(direct.id);
+    await runService.sendFollowup({ taskId: task.id, message: "default question", mentions: [{ agentId: "agent_builder", name: "Builder" }] });
+    const runs = (await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct");
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0]!.id, direct.id);
+    assert.notDeepEqual(runs[0]!.runtimeTarget.model, changed.model);
+    assert.deepEqual(services[2]!.resumes, ["session-run"]);
+    assert.equal(services[2]!.sessions.length, 0);
+    assert.equal(services[2]!.prompts[0]!.prompt, "default question");
+  } finally {
+    await runService.shutdown();
+  }
+});
+
+test("a runtime-declared model boundary sends a direct conversation through handoff", async () => {
+  const projectService = new ProjectService({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-direct-model-boundary-")), idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(makeRepo());
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Model boundary", checkCommand: "" });
+  const owner = new FakeOpenCodeRun();
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  const services = [owner, previous, next];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({ runtimes: [fakeRuntimeDescriptor("opencode", "OpenCode")] }),
+    createService: () => services.shift()! as unknown as AgentRuntimeService,
+    supportsConversationResume: () => true,
+    canReuseConversation: (before, after) => before.runtimeId === after.runtimeId
+      && before.profileId === after.profileId
+      && before.model?.modelId === after.model?.modelId,
+  };
+  const runService = new TaskRunService(projectService, factory);
+  const first = {
+    agentId: "agent_builder",
+    name: "Builder",
+    runtimeOverride: { runtimeId: "opencode" as const, profileId: null, model: { providerId: "test", modelId: "small" }, reasoningEffort: null },
+  };
+  try {
+    await runService.runTask(task.id);
+    await runService.sendFollowup({ taskId: task.id, message: "Start small", mentions: [first] });
+    const direct = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct")!;
+    previous.emit({ kind: "text", sessionId: "session-run", text: "Keep the existing contract." });
+    previous.emit({ kind: "idle", sessionId: "session-run" });
+    await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).find((run) => run.id === direct.id)?.status === "idle");
+    previous.promptHook = async (sessionId, prompt) => {
+      if (!prompt.includes("handing this task off")) return;
+      previous.emit({ kind: "text", sessionId, text: "Boundary handoff: preserve the contract." });
+      previous.emit({ kind: "idle", sessionId });
+    };
+    await runService.sendFollowup({
+      taskId: task.id,
+      message: "Continue on the large model",
+      mentions: [{
+        ...first,
+        runtimeOverride: { ...first.runtimeOverride, model: { providerId: "test", modelId: "large" } },
+      }],
+    });
+    assert.equal((await runService.listTaskAgentRuns(task.id)).filter((run) => run.lane === "direct").length, 1);
+    assert.equal(next.resumes.length, 0);
+    assert.equal(next.sessions.length, 1);
+    assert.match(next.prompts[0]?.prompt ?? "", /Boundary handoff: preserve the contract/);
+    assert.match(next.prompts[0]?.prompt ?? "", /Continue on the large model/);
+  } finally {
+    await runService.shutdown();
+  }
+});
+
+for (const scenario of ["live-summary", "offline-summary", "lost-session", "summary-timeout"] as const) {
+  test(`direct runtime handoff uses shared continuity: ${scenario}`, async () => {
+    const projectService = new ProjectService({ stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-direct-handoff-")), idGenerator: deterministicIds() });
+    const preflight = await projectService.selectRepository(makeRepo());
+    const task = await projectService.createTask({ repoId: preflight.repoId, title: "Direct handoff", checkCommand: "" });
+    const owner = new FakeOpenCodeRun();
+    const previous = new FakeOpenCodeRun();
+    const summary = new FakeOpenCodeRun();
+    const next = new FakeOpenCodeRun();
+    const originals = [owner, previous, summary];
+    const factory: AgentRuntimeFactory = {
+      inspectAll: async () => ({ runtimes: [fakeRuntimeDescriptor("opencode", "OpenCode"), fakeRuntimeDescriptor("pi", "Pi")] }),
+      createService: (target) => (target.runtimeId === "pi" ? next : originals.shift()!) as unknown as AgentRuntimeService,
+      supportsConversationResume: () => true,
+    };
+    const runService = new TaskRunService(projectService, factory, undefined, undefined, undefined, { handoffSummaryTimeoutMs: 30 });
+    const mention = { agentId: "agent_builder", name: "Builder" };
+    try {
+      await runService.runTask(task.id);
+      await runService.sendFollowup({ taskId: task.id, message: "Keep this sent decision", mentions: [mention] });
+      const direct = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "direct")!;
+      const switched = { ...mention, runtimeOverride: { runtimeId: "pi" as const, profileId: null, model: null, reasoningEffort: null } };
+      await assert.rejects(runService.sendFollowup({ taskId: task.id, message: "Cannot switch mid-turn", mentions: [switched] }), /still replying/);
+      previous.emit({ kind: "text", sessionId: "session-run", text: "Preserve the cache boundary." });
+      if (scenario === "live-summary") {
+        previous.emit({ kind: "idle", sessionId: "session-run" });
+        await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).find((run) => run.id === direct.id)?.status === "idle");
+      } else {
+        await runService.sendFollowup({ taskId: task.id, message: "UNSENT private draft", mentions: [mention] });
+        await runService.stopAgentRun(direct.id);
+      }
+      const summarizer = scenario === "live-summary" ? previous : summary;
+      if (scenario === "lost-session") summarizer.resumeSession = async () => { throw new Error("Session expired"); };
+      if (scenario === "live-summary" || scenario === "offline-summary") {
+        summarizer.promptHook = async (sessionId, prompt) => {
+          if (!prompt.includes("handing this task off")) return;
+          summarizer.emit({ kind: "text", sessionId, text: "Shared handoff: preserve the cache boundary." });
+          summarizer.emit({ kind: "idle", sessionId });
+        };
+      }
+      await runService.sendFollowup({ taskId: task.id, message: "Continue on Pi", mentions: [switched] });
+      assert.equal(next.resumes.length, 0);
+      assert.equal(next.sessions.length, 1);
+      const prompt = next.prompts[0]!.prompt;
+      assert.match(prompt, /Continue on Pi/);
+      assert.match(prompt, /[Pp]reserve the cache boundary/);
+      assert.doesNotMatch(prompt, /UNSENT private draft|Cannot switch mid-turn/);
+      if (scenario === "live-summary" || scenario === "offline-summary") {
+        assert.match(prompt, /Shared handoff/);
+      } else {
+        assert.match(prompt, /Conversation transcript excerpt/);
+        assert.equal(prompt.split("Keep this sent decision").length - 1, 1);
+      }
+    } finally {
+      await runService.shutdown();
+    }
+  });
 }

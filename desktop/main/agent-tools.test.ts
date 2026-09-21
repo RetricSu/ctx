@@ -40,6 +40,10 @@ import {
   INSPECT_TASK_NAME,
   inspectUsageTool,
   INSPECT_USAGE_NAME,
+  inspectAgentUsageTool,
+  INSPECT_AGENT_USAGE_NAME,
+  listModelRoutingFactorsTool,
+  LIST_MODEL_ROUTING_FACTORS_NAME,
   listAgentsTool,
   LIST_AGENTS_NAME,
   listCandidatesTool,
@@ -62,6 +66,8 @@ import {
   parseInspectAgentInput,
   parseInspectTaskInput,
   parseInspectUsageInput,
+  parseInspectAgentUsageInput,
+  parseListModelRoutingFactorsInput,
   parseListAgentsInput,
   parseListCandidatesInput,
   parseListContextInput,
@@ -69,6 +75,7 @@ import {
   parseProtectCandidateInput,
   parseReadCheckLogInput,
   parseRenameTaskInput,
+  parseRuntimeDefaults,
   parseSaveClaimInput,
   parseShowImageInput,
   parseShowTextInput,
@@ -117,6 +124,7 @@ import {
   USE_CANDIDATE_FOR_TASK_NAME,
   verifyClaimTool,
   VERIFY_CLAIM_NAME,
+  RUNTIME_OVERRIDE_PROPERTIES,
 } from "./agent-tool-commands.js";
 import { canChangeTaskAccessMode, type UsageProviderSnapshot, type UsageSnapshot } from "../shared/ipc.js";
 
@@ -378,6 +386,19 @@ test("selectTools hides inspect_usage from side chats and members", () => {
   assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
+test("selectTools keeps usage routing tools on the main lane", () => {
+  const tools = [
+    inspectAgentUsageTool(async () => "agent usage"),
+    listModelRoutingFactorsTool(async () => "routing factors"),
+  ];
+  assert.deepEqual(selectTools(tools, context).map((item) => item.name), [
+    INSPECT_AGENT_USAGE_NAME,
+    LIST_MODEL_ROUTING_FACTORS_NAME,
+  ]);
+  assert.deepEqual(selectTools(tools, { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools(tools, { ...context, lane: "member" }), []);
+});
+
 test("selectTools hides inspect_floor and inspect_task from side chats and members", () => {
   const tools = [
     inspectFloorTool(async () => "floor"),
@@ -422,7 +443,7 @@ test("run-service registers inspect_usage on main-lane sessions from the UsageSe
   const indexSource = readFileSync(path.join(process.cwd(), "desktop", "main", "index.ts"), "utf8");
   assert.match(runSource, /inspectUsageTool/);
   assert.match(runSource, /executeInspectUsage/);
-  assert.match(runSource, /usageService\.read\(\{\s*includeExperimental: input\.includeExperimental\s*\}\)/);
+  assert.match(runSource, /usageService\.snapshot\(\{\s*includeExperimental: input\.includeExperimental\s*\}\)/);
   assert.doesNotMatch(runSource, /new UsageService/);
   assert.match(indexSource, /new UsageService/);
   assert.match(indexSource, /new TaskRunService\([\s\S]*usageService: usage/);
@@ -756,6 +777,76 @@ test("parseAssignSquadMemberInput truncates a long goal instead of failing", () 
   assert.throws(() => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "   " }), /goal required/);
 });
 
+test("parseAssignSquadMemberInput parses optional runtime overrides and validates them", () => {
+  assert.deepEqual(parseAssignSquadMemberInput({
+    agentId: "agent_reviewer",
+    goal: "Review changes",
+    runtimeId: "omp",
+    providerId: "anthropic",
+    modelId: "claude-sonnet-4",
+  }), {
+    agentId: "agent_reviewer",
+    goal: "Review changes",
+    successCriteria: [],
+    runtimeOverride: {
+      runtimeId: "omp",
+      profileId: null,
+      model: { providerId: "anthropic", modelId: "claude-sonnet-4" },
+      reasoningEffort: null,
+    },
+  });
+
+  assert.deepEqual(parseAssignSquadMemberInput({
+    agentId: "agent_builder",
+    goal: "Implement feature",
+    runtimeId: "codex",
+    profileId: "custom-profile",
+    reasoningEffort: "high",
+  }), {
+    agentId: "agent_builder",
+    goal: "Implement feature",
+    successCriteria: [],
+    runtimeOverride: {
+      runtimeId: "codex",
+      profileId: "custom-profile",
+      model: null,
+      reasoningEffort: "high",
+    },
+  });
+
+  assert.throws(
+    () => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "Build", runtimeId: "unsupported" }),
+    /runtimeId must be opencode, codex, pi, omp, or dsh/,
+  );
+  assert.throws(
+    () => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "Build", runtimeId: "omp", profileId: "not-supported" }),
+    /Oh My Pi does not support custom profiles/,
+  );
+  assert.throws(
+    () => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "Build", runtimeId: "pi", modelId: "gpt-5" }),
+    /OpenCode and Pi models require providerId/,
+  );
+  assert.throws(
+    () => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "Build", runtimeId: "omp", modelId: "claude-sonnet-4" }),
+    /Oh My Pi models require providerId/,
+  );
+});
+
+test("assign_agent_work, create_task, and update_task share RUNTIME_OVERRIDE_PROPERTIES without drift", () => {
+  const assignTool = assignAgentWorkTool(async () => "");
+  const createTool = createTaskTool(async () => "");
+  const updateTool = updateTaskTool(async () => "");
+
+  const runtimeKeys = Object.keys(RUNTIME_OVERRIDE_PROPERTIES);
+  assert.deepEqual(runtimeKeys.sort(), ["modelId", "profileId", "providerId", "reasoningEffort", "runtimeId"]);
+
+  for (const key of runtimeKeys) {
+    assert.deepEqual(assignTool.inputSchema.properties[key], RUNTIME_OVERRIDE_PROPERTIES[key], `assign_agent_work drifted on ${key}`);
+    assert.deepEqual(createTool.inputSchema.properties[key], RUNTIME_OVERRIDE_PROPERTIES[key], `create_task drifted on ${key}`);
+    assert.deepEqual(updateTool.inputSchema.properties[key], RUNTIME_OVERRIDE_PROPERTIES[key], `update_task drifted on ${key}`);
+  }
+});
+
 test("parseSteerSquadMemberInput requires agentId and message", () => {
   assert.deepEqual(parseSteerSquadMemberInput({
     agentId: "agent_builder",
@@ -1020,24 +1111,41 @@ test("parseListAgentsInput defaults to a short active list", () => {
 });
 
 test("parseInspectUsageInput defaults experimental off and accepts a provider filter", () => {
-  assert.deepEqual(parseInspectUsageInput({}), { includeExperimental: false, providerId: null });
+  assert.deepEqual(parseInspectUsageInput({}), { includeExperimental: false, providerId: null, refresh: false });
   assert.deepEqual(parseInspectUsageInput({ includeExperimental: true, providerId: "grok" }), {
     includeExperimental: true,
     providerId: "grok",
+    refresh: false,
   });
   assert.deepEqual(parseInspectUsageInput({ providerId: "gemini" }), {
     includeExperimental: false,
     providerId: "gemini",
+    refresh: false,
   });
   assert.deepEqual(parseInspectUsageInput({ providerId: "cursor" }), {
     includeExperimental: false,
     providerId: "cursor",
+    refresh: false,
   });
   assert.equal(parseInspectUsageInput({ includeExperimental: "true" }).includeExperimental, true);
   assert.throws(() => parseInspectUsageInput({ includeExperimental: "yes" }), /includeExperimental must be true or false/);
   assert.throws(() => parseInspectUsageInput({ providerId: "openai" }), /providerId must be/);
   const tool = inspectUsageTool(async () => "usage");
-  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["includeExperimental", "providerId"]);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["includeExperimental", "providerId", "refresh"]);
+});
+
+test("usage routing tool inputs default to cached reads and accept immediate refresh", () => {
+  assert.deepEqual(parseInspectAgentUsageInput({ agentId: " agent_builder " }), {
+    agentId: "agent_builder",
+    refresh: false,
+  });
+  assert.deepEqual(parseInspectAgentUsageInput({ agentId: "agent_builder", refresh: true }), {
+    agentId: "agent_builder",
+    refresh: true,
+  });
+  assert.throws(() => parseInspectAgentUsageInput({}), /agentId required/);
+  assert.deepEqual(parseListModelRoutingFactorsInput({}), { refresh: false });
+  assert.deepEqual(parseListModelRoutingFactorsInput({ refresh: true }), { refresh: true });
 });
 
 test("formatUsageSnapshot prints one compact line per provider without secrets", () => {
@@ -1865,6 +1973,24 @@ test("Pi create_task schema keeps runtime fields optional", async () => {
   try {
     const pi = readFileSync(session.adapters.piExtensionPath, "utf8");
     assert.match(pi, /title: Type\.String/);
+    assert.match(pi, /runtimeId: Type\.Optional\(/);
+    assert.match(pi, /providerId: Type\.Optional\(/);
+    assert.match(pi, /modelId: Type\.Optional\(/);
+    assert.doesNotMatch(pi, /runtimeId: Type\.Union/);
+  } finally {
+    await session.close();
+  }
+});
+
+test("Pi assign_agent_work schema keeps runtime fields optional", async () => {
+  const session = await openAgentToolSession({
+    context,
+    tools: [assignAgentWorkTool(async (input) => input.agentId)],
+  });
+  try {
+    const pi = readFileSync(session.adapters.piExtensionPath, "utf8");
+    assert.match(pi, /agentId: Type\.String/);
+    assert.match(pi, /goal: Type\.String/);
     assert.match(pi, /runtimeId: Type\.Optional\(/);
     assert.match(pi, /providerId: Type\.Optional\(/);
     assert.match(pi, /modelId: Type\.Optional\(/);

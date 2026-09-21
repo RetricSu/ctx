@@ -52,6 +52,7 @@ import {
   type UpdateAgentInput,
   type UpdateAgentContinuityInput,
   type UpdateTaskAccessModeInput,
+  type UpdateTaskScheduleInput,
   type UpdateTaskOwnerInput,
   type CreateSquadInput,
   type UpdateSquadInput,
@@ -123,6 +124,11 @@ export function registerDesktopIpc(
       window.webContents.send(DESKTOP_IPC.speechStreamEvent, event);
     }
   });
+  const unsubscribeUsageEvents = usageService.onEvent((payload) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(DESKTOP_IPC.usageEvent, payload);
+    }
+  });
 
   ipcMain.handle(DESKTOP_IPC.getAppInfo, (event) => {
     assertTrustedSender(event);
@@ -152,13 +158,24 @@ export function registerDesktopIpc(
 
   ipcMain.handle(DESKTOP_IPC.inspectUsage, async (event, input: unknown) => {
     assertTrustedSender(event);
-    return usageService.read(assertInspectUsageInput(input));
+    const parsed = assertInspectUsageInput(input);
+    const snapshot = usageService.snapshot(parsed);
+    if (usageService.isStale()) {
+      void usageService.refresh().catch(() => undefined);
+    }
+    return snapshot;
+  });
+
+  ipcMain.handle(DESKTOP_IPC.refreshUsage, async (event) => {
+    assertTrustedSender(event);
+    return usageService.refresh();
   });
 
   ipcMain.handle(DESKTOP_IPC.setUsageCredential, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertSetUsageCredentialInput(input);
     await usageService.setConfiguredSecret(parsed.providerId, parsed.secret);
+    await usageService.refreshProvider(parsed.providerId);
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectSpeech, async (event) => {
@@ -354,6 +371,11 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertSetTaskTitleInput(input);
     return projectService.setTaskTitle(parsed.taskId, parsed.title, parsed.label);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateTaskSchedule, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.updateTaskSchedule(assertUpdateTaskScheduleInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.updateTaskOwner, async (event, input: unknown) => {
@@ -900,6 +922,7 @@ export function registerDesktopIpc(
     unsubscribeWorkflowEvents();
     unsubscribeLiveSessions();
     unsubscribeSpeechStreamEvents();
+    unsubscribeUsageEvents();
     void terminalService.stopAll();
     for (const channel of Object.values(DESKTOP_IPC)) {
       if (
@@ -909,6 +932,7 @@ export function registerDesktopIpc(
         && channel !== DESKTOP_IPC.deliveryCheckEvent
         && channel !== DESKTOP_IPC.terminalEvent
         && channel !== DESKTOP_IPC.speechStreamEvent
+        && channel !== DESKTOP_IPC.usageEvent
         && channel !== DESKTOP_IPC.trayTaskOpened
       ) ipcMain.removeHandler(channel);
     }
@@ -1015,6 +1039,24 @@ function assertTaskStartMode(value: unknown): TaskStartMode | undefined {
     throw new Error("startMode must be manual or scheduled.");
   }
   return value;
+}
+
+function assertUpdateTaskScheduleInput(value: unknown): UpdateTaskScheduleInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task schedule input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  const startMode = assertTaskStartMode(input.startMode);
+  if (!startMode) throw new Error("startMode is required.");
+  const scheduledAt = input.scheduledAt === undefined ? undefined : assertScheduledAt(input.scheduledAt);
+  if (startMode === "scheduled" && scheduledAt === undefined) {
+    throw new Error("scheduledAt is required for scheduled tasks.");
+  }
+  if (startMode === "manual" && scheduledAt !== undefined) {
+    throw new Error("scheduledAt requires startMode scheduled.");
+  }
+  return { taskId: input.taskId, startMode, ...(scheduledAt ? { scheduledAt } : {}) };
 }
 
 function assertScheduledAt(value: unknown): string {
@@ -1333,8 +1375,8 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
   };
 }
 
-/** Structured @mentions: at most 3 unique Agent ids, each with id and display name. */
-function assertAgentMentions(value: unknown): AgentMention[] {
+/** Structured @mentions: at most 3 unique Agent ids, each with id and display name, and optional runtimeOverride. */
+export function assertAgentMentions(value: unknown): AgentMention[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new Error("mentions must be an array.");
   const mentions: AgentMention[] = [];
@@ -1344,10 +1386,17 @@ function assertAgentMentions(value: unknown): AgentMention[] {
     const record = entry as Record<string, unknown>;
     assertString(record.agentId, "mention agentId");
     assertString(record.name, "mention name");
+    const runtimeOverride = record.runtimeOverride === undefined || record.runtimeOverride === null
+      ? null
+      : assertRuntimeTarget(record.runtimeOverride);
     if (seen.has(record.agentId)) continue;
     seen.add(record.agentId);
     if (seen.size > 3) throw new Error("Mention at most 3 Agents per message.");
-    mentions.push({ agentId: record.agentId, name: record.name });
+    mentions.push({
+      agentId: record.agentId,
+      name: record.name,
+      ...(runtimeOverride ? { runtimeOverride } : {}),
+    });
   }
   return mentions;
 }

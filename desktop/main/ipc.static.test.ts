@@ -60,13 +60,27 @@ test("queued task owner changes stay behind validated IPC", () => {
   assert.match(ipcSource, /owner: assertRosterOwner\(input\.owner\)/);
 });
 
+test("queued task schedule changes stay behind validated IPC", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.updateTaskSchedule/);
+  assert.match(ipcSource, /runService\.updateTaskSchedule\(assertUpdateTaskScheduleInput\(input\)\)/);
+  assert.match(ipcSource, /scheduledAt is required for scheduled tasks/);
+  assert.match(preloadSource, /updateTaskSchedule: \(input: UpdateTaskScheduleInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.updateTaskSchedule, input\)/);
+});
+
 test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.inspectUsage/);
-  assert.match(ipcSource, /return usageService\.read\(assertInspectUsageInput\(input\)\);/);
+  assert.match(ipcSource, /const snapshot = usageService\.snapshot\(parsed\);/);
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.refreshUsage/);
+  assert.match(ipcSource, /return usageService\.refresh\(\);/);
   assert.match(ipcSource, /includeExperimental must be a boolean/);
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.setUsageCredential/);
   assert.match(ipcSource, /usageService\.setConfiguredSecret\(parsed\.providerId, parsed\.secret\)/);
+  assert.match(ipcSource, /usageService\.onEvent/);
+  assert.match(ipcSource, /DESKTOP_IPC\.usageEvent, payload/);
+  assert.match(ipcSource, /channel !== DESKTOP_IPC\.usageEvent/);
   assert.match(ipcSource, /import \{ UsageService \} from "\.\/usage-service\.js";/);
+  assert.match(preloadSource, /refreshUsage: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.refreshUsage\)/);
+  assert.match(preloadSource, /onUsageEvent: \(listener: \(payload: UsageEventPayload\) => void\)/);
 });
 
 test("the renderer receives the running Electron app version and source commit through read-only IPC", () => {
@@ -293,4 +307,11 @@ test("tool call abort stays behind validated IPC and calls runService.abortToolC
   assert.match(ipcSource, /return runService\.abortToolCall\(parsed\);/);
   assert.match(ipcSource, /function assertAbortToolCallInput/);
   assert.match(preloadSource, /abortToolCall: \(input: AbortToolCallInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.abortToolCall, input\)/);
+});
+
+test("follow-up mention IPC preserves runtimeOverride and validates through assertRuntimeTarget", () => {
+  assert.match(ipcSource, /function assertAgentMentions/);
+  assert.match(ipcSource, /record\.runtimeOverride === undefined \|\| record\.runtimeOverride === null/);
+  assert.match(ipcSource, /assertRuntimeTarget\(record\.runtimeOverride\)/);
+  assert.match(ipcSource, /\.\.\.\(runtimeOverride \? \{ runtimeOverride \} : \{\}\)/);
 });

@@ -110,6 +110,10 @@ import {
   sideChatUiState,
   type SideChatTransfer,
 } from "./side-chat-state.js";
+import {
+  directForwardMessage,
+  extractDirectLastReply,
+} from "./direct-forward.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import {
@@ -199,6 +203,7 @@ type ComposerPatch =
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
 const EMPTY_IMAGE_ATTACHMENTS: ImageAttachmentMetadata[] = [];
 const SIDE_CHAT_BUSY_ACTIONS = new Set(["side-chat", "side-chat-message", "send-side-chat"]);
+const DIRECT_FORWARD_BUSY_ACTIONS = new Set(["send-direct-forward"]);
 
 
 interface TaskQuestionNotice {
@@ -250,8 +255,7 @@ export function App(): ReactElement {
   const [worktreePanelOpen, setWorktreePanelOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
-  const [fileTreeAutoPreviewToken, setFileTreeAutoPreviewToken] = useState(0);
-  const [fileTreeOpenedFromComposer, setFileTreeOpenedFromComposer] = useState(false);
+  const [changesReviewOpen, setChangesReviewOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
   const [deskPanelOpen, setDeskPanelOpen] = useState(false);
   // The selected Manager conversation: a run id, or null to follow the latest
@@ -641,7 +645,7 @@ export function App(): ReactElement {
     ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
     : false;
   const selectedTaskBusyAction = taskBusyAction(taskBusyActions, selectedTask?.id ?? null) ?? busyAction;
-  const selectedTaskBusy = selectedTaskBusyAction !== null;
+  const selectedTaskBusy = selectedTaskBusyAction !== null && !DIRECT_FORWARD_BUSY_ACTIONS.has(selectedTaskBusyAction);
   const hiddenSideUi = hiddenLiveSideRun ? sideChatUiState(hiddenLiveSideRun.status, true) : null;
   const hiddenSideSendBusy = Boolean(selectedTask && selectedTaskBusyAction === "send-side-chat");
   const deliveryAccepting = selectedTaskBusyAction === "finish-task";
@@ -765,18 +769,36 @@ export function App(): ReactElement {
     }
   }, []);
 
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api?.onUsageEvent) return;
+    return api.onUsageEvent((payload) => {
+      setUsageSnapshot(payload.snapshot);
+      setUsageLoading(payload.refreshing);
+    });
+  }, []);
+
   const inspectUsage = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++usageRequestRef.current;
-    setUsageLoading(true);
     try {
       const snapshot = await api.inspectUsage({ includeExperimental: true });
       if (requestId === usageRequestRef.current) setUsageSnapshot(snapshot);
     } catch (error) {
       if (requestId === usageRequestRef.current) setNotice(errorMessage(error));
-    } finally {
-      if (requestId === usageRequestRef.current) setUsageLoading(false);
+    }
+  }, []);
+
+  const refreshUsage = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      setUsageLoading(true);
+      await api.refreshUsage();
+    } catch (error) {
+      setNotice(errorMessage(error));
+      setUsageLoading(false);
     }
   }, []);
 
@@ -838,6 +860,8 @@ export function App(): ReactElement {
     setSelectedTaskId(null);
     setPendingPrimaryTask(false);
     setContextPanelOpen(false);
+    setFloorOpen(false);
+    setDeskPanelOpen(false);
     window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
     setNotice(null);
   }, []);
@@ -915,6 +939,18 @@ export function App(): ReactElement {
     setFloorOpen(false);
     setNotice(null);
   }, [agentPreferences, inboxProject]);
+
+  const startProjectTask = useCallback(() => {
+    if (!activeProject) return;
+    setSelectedAgentId(agentPreferences?.defaultAgentId ?? null);
+    setSelectedOwner(agentPreferences?.defaultOwner ?? (agentPreferences ? { type: "agent", id: agentPreferences.defaultAgentId } : null));
+    setSelectedTaskId(null);
+    setPendingPrimaryTask(false);
+    setContextPanelOpen(false);
+    setFloorOpen(false);
+    setDeskPanelOpen(false);
+    setNotice(null);
+  }, [activeProject, agentPreferences]);
 
   const startPrimaryTask = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
@@ -1775,6 +1811,23 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
+  const updateSelectedTaskSchedule = useCallback(async (startMode: TaskStartMode, scheduledAt?: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "update-schedule");
+    setNotice(null);
+    try {
+      const updated = await api.updateTaskSchedule({ taskId, startMode, ...(scheduledAt ? { scheduledAt } : {}) });
+      setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+    } catch (error) {
+      setNotice(errorMessage(error));
+      throw error;
+    } finally {
+      endTaskAction(taskId, "update-schedule");
+    }
+  }, [beginTaskAction, endTaskAction, selectedTask]);
+
   const respondQuestion = useCallback(async (
     event: Extract<TaskRunEvent, { kind: "question" }>,
     answers: Record<string, string[]>,
@@ -1883,6 +1936,7 @@ export function App(): ReactElement {
     hiddenSideChatLaunchTaskRef.current = null;
     setAgentPanelOpen(false);
     setFileTreeOpen(false);
+    setChangesReviewOpen(false);
     setStartingSideChat({ taskId, agentId, agentName, message });
     beginTaskAction(taskId, "side-chat");
     setNotice(null);
@@ -1954,6 +2008,7 @@ export function App(): ReactElement {
     hiddenSideChatLaunchTaskRef.current = null;
     setAgentPanelOpen(false);
     setFileTreeOpen(false);
+    setChangesReviewOpen(false);
     setSideChatByTask((current) => ({ ...current, [run.taskId]: run.id }));
     const api = window.ctxDesktop;
     if (!api) return;
@@ -2114,6 +2169,38 @@ export function App(): ReactElement {
       throw error;
     }
   }, [selectedTask]);
+
+  // Forward direct @ reply: advisory followup into the main thread, speaking to the owner.
+  const sendDirectForwardToOwner = useCallback(async (runId: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    const run = directRuns.find((item) => item.id === runId);
+    if (!run) return;
+    const cardTimeline = memberTimeline.filter((item) => item.kind === "run" && item.event.runId === runId);
+    const reply = extractDirectLastReply(cardTimeline);
+    if (!reply) return;
+    const message = directForwardMessage(run.agent.name, reply);
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "send-direct-forward");
+    setNotice(null);
+    let optimisticId: string | null = null;
+    try {
+      optimisticId = `local-${++timelineIdRef.current}`;
+      setTaskTimeline((current) => appendLocalMessage(current, taskId, message, optimisticId!));
+      await api.sendTaskFollowup({
+        taskId,
+        message,
+      });
+    } catch (error) {
+      if (optimisticId) {
+        const failedId = optimisticId;
+        setTaskTimeline((current) => current.filter((item) => item.id !== failedId));
+      }
+      setNotice(errorMessage(error));
+    } finally {
+      endTaskAction(taskId, "send-direct-forward");
+    }
+  }, [beginTaskAction, directRuns, endTaskAction, memberTimeline, selectedTask]);
 
   const abortToolCall = useCallback(async (input: AbortToolCallInput) => {
     const api = window.ctxDesktop;
@@ -2440,6 +2527,7 @@ export function App(): ReactElement {
     if (!activeRepoId) {
       setTerminalOpen(false);
       setFileTreeOpen(false);
+      setChangesReviewOpen(false);
     }
     if (selectedTaskId) {
       void loadCandidates(selectedTaskId);
@@ -2893,10 +2981,21 @@ export function App(): ReactElement {
     setAgentPanelOpen(true);
   }, []);
   const openWorktreeReview = useCallback(() => {
-    setFileTreeOpenedFromComposer(true);
-    setFileTreeAutoPreviewToken((token) => token + 1);
-    setFileTreeOpen(true);
+    setChangesReviewOpen(true);
   }, []);
+  const openProjectReview = useCallback((repoId: string) => {
+    if (activeRepoId !== repoId || selectedTask?.repoId !== repoId) {
+      setActiveRepoId(repoId);
+      setSelectedTaskId(null);
+      window.localStorage.setItem(LAST_PROJECT_KEY, repoId);
+    }
+    setContextPanelOpen(false);
+    setFloorOpen(false);
+    setDeskPanelOpen(false);
+    setWorktreePanelOpen(false);
+    setAgentPanelOpen(false);
+    setFileTreeOpen(true);
+  }, [activeRepoId, selectedTask?.repoId]);
 
   const composerDisabled = composerMode === "disabled"
     || !effectiveRuntimeReady
@@ -2961,10 +3060,11 @@ export function App(): ReactElement {
         }}
         onOpenTaskFromNotice={openTaskFromNotice}
         onOpenProjectContext={openProjectContext}
+        onOpenProjectReview={openProjectReview}
         usage={usageSnapshot}
         usageLoading={usageLoading}
         onOpenUsage={() => void inspectUsage()}
-        onRefreshUsage={() => void inspectUsage()}
+        onRefreshUsage={() => void refreshUsage()}
         onConnectUsage={(providerId, secret) => void connectUsage(providerId, secret)}
       />
 
@@ -3098,7 +3198,7 @@ export function App(): ReactElement {
                   aria-label="File tree"
                   title="File tree"
                   onClick={() => {
-                    setFileTreeOpenedFromComposer(false);
+                    setChangesReviewOpen(false);
                     setFileTreeOpen((open) => !open);
                   }}
                 >
@@ -3150,6 +3250,7 @@ export function App(): ReactElement {
                 selectedTaskId={selectedTaskId}
                 nowMs={floorNowMs}
                 onSelectTask={selectTask}
+                onNewTask={startProjectTask}
                 onFloorClick={() => {
                   if (deskPanelOpen) setDeskPanelOpen(false);
                 }}
@@ -3186,6 +3287,7 @@ export function App(): ReactElement {
               directRuns={directRuns}
               pairRuns={pairRuns}
               onDirectFollowup={sendDirectCardFollowup}
+              onSendDirectToOwner={sendDirectForwardToOwner}
               assignments={assignments}
               liveSessions={liveSessions}
               onStopMember={(runId) => void stopRun(runId)}
@@ -3200,6 +3302,7 @@ export function App(): ReactElement {
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
               onDeleteTask={canDeleteTask(selectedTask) ? () => void deleteTask() : undefined}
+              onUpdateSchedule={canDeleteTask(selectedTask) ? updateSelectedTaskSchedule : undefined}
               sideChatForwards={sideChatForwards}
               onOpenSideChatRun={openSideChat}
               onAbortToolCall={abortToolCall}
@@ -3523,13 +3626,15 @@ export function App(): ReactElement {
             repoId={activeProject.repoId}
             taskId={selectedTask?.id ?? null}
             projectName={activeProject.name}
-            autoPreviewToken={fileTreeAutoPreviewToken}
-            onClosePreview={() => {
-              if (fileTreeOpenedFromComposer) {
-                setFileTreeOpen(false);
-                setFileTreeOpenedFromComposer(false);
-              }
-            }}
+          />
+        ) : null}
+        {activeProject && changesReviewOpen ? (
+          <FileTree
+            variant="review"
+            repoId={activeProject.repoId}
+            taskId={selectedTask?.id ?? null}
+            projectName={activeProject.name}
+            onClose={() => setChangesReviewOpen(false)}
           />
         ) : null}
         </div>

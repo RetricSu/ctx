@@ -49,6 +49,7 @@ const taskFloorComponentSource = readFileSync(path.join(rendererRoot, "component
 const taskFloorSource = readFileSync(path.join(rendererRoot, "task-floor.ts"), "utf8");
 const taskSearchSource = readFileSync(path.join(rendererRoot, "components", "TaskSearchDialog.tsx"), "utf8");
 const squadMemberCardSource = readFileSync(path.join(rendererRoot, "components", "SquadMemberCard.tsx"), "utf8");
+const directForwardSource = readFileSync(path.join(rendererRoot, "direct-forward.ts"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
 const dismissibleDetailsSource = readFileSync(path.join(rendererRoot, "hooks", "useDismissibleDetails.ts"), "utf8");
@@ -70,7 +71,11 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(sidebarSource, /Open \$\{project\.name\} in Finder/);
   assert.match(sidebarSource, /Remove from sidebar/);
   assert.match(sidebarSource, /New task from default branch/);
+  assert.match(sidebarSource, /Review changes/);
   assert.match(sidebarSource, /onNewPrimaryTask/);
+  assert.match(sidebarSource, /onOpenProjectReview/);
+  assert.match(appSource, /onOpenProjectReview=\{openProjectReview\}/);
+  assert.match(appSource, /openProjectReview = useCallback/);
   assert.match(appSource, /api\.revealProject\(repoId\)/);
   assert.match(appSource, /api\.removeProject\(repoId\)/);
   assert.match(appSource, /placement: pendingPrimaryTask \? "primary" : "isolated"/);
@@ -189,6 +194,8 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.match(appSource, /const inspectUsage = useCallback/);
   assert.match(appSource, /api\.inspectUsage\(\{/);
   assert.match(appSource, /api\.setUsageCredential\(\{ providerId, secret \}\)/);
+  assert.match(appSource, /api\.onUsageEvent/);
+  assert.match(appSource, /api\.refreshUsage/);
   assert.match(usagePanelSource, /Grok token/);
   assert.match(usagePanelSource, /OpenCode Go API key/);
   assert.match(appSource, /api\.inspectUsage\(\{ includeExperimental: true \}\)/);
@@ -370,6 +377,44 @@ test("forwarded side chats keep a compact source chip on the main-thread message
   assert.match(taskThreadSource, /From \{target\.agentName\}/);
   assert.match(appStyles, /\.side-chat-source \{[^}]*width: fit-content;/);
   assert.match(appStyles, /\.side-chat-source \{[^}]*justify-self: end;/);
+});
+
+test("direct @ cards expose an advisory forward action to the owner and show a source chip on main", () => {
+  // direct-forward module exports
+  assert.match(directForwardSource, /export function directForwardMessage/);
+  assert.match(directForwardSource, /export function truncateDirectReply/);
+  assert.match(directForwardSource, /export function extractDirectLastReply/);
+  assert.match(directForwardSource, /export function directForwardTarget/);
+  assert.match(directForwardSource, /export function isDirectReplySent/);
+  assert.match(directForwardSource, /DIRECT_FORWARD_MAX_CHARS = 2000/);
+  assert.match(directForwardSource, /Treat this as advisory context and incorporate it where appropriate\./);
+
+  // SquadMemberCard displays .button-quiet with Send/Sent to {owner}
+  assert.match(squadMemberCardSource, /isDirect && props\.onSendToOwner/);
+  assert.match(squadMemberCardSource, /className="button-quiet squad-member-forward-button"/);
+  assert.match(squadMemberCardSource, /props\.sentToOwner \? `Sent to \$\{ownerDisplay\}` : `Send to \$\{ownerDisplay\}`/);
+  assert.match(squadMemberCardSource, /const forwardDisabled = !isDirect \|\| !hasReply \|\| isWorking \|\| isSending \|\| Boolean\(props\.sentToOwner\);/);
+
+  // TaskThread wires owner name, forward action, and derives sentToOwner
+  assert.match(taskThreadSource, /const directReply = isDirect \? extractDirectLastReply\(cardTimeline\) : null;/);
+  assert.match(taskThreadSource, /const sentToOwner = isDirect && directReply \? isDirectReplySent\(run\.agent\.name, directReply, props\.timeline\) : false;/);
+  assert.match(taskThreadSource, /ownerName: props\.agentName/);
+  assert.match(taskThreadSource, /onSendToOwner: \(\) => props\.onSendDirectToOwner!\(run\.id\)/);
+
+  // Direct forward chip in main conversation scrolls to the card and never opens the side chat drawer
+  assert.match(taskThreadSource, /directForwardTarget\(text, props\.directRuns\)/);
+  assert.match(taskThreadSource, /className="chip is-live side-chat-source direct-forward-source"/);
+  assert.match(taskThreadSource, /document\.getElementById\(`squad-card-\$\{directTarget\.runId\}`\)/);
+  assert.match(taskThreadSource, /scrollIntoView/);
+  assert.doesNotMatch(taskThreadSource, /props\.onOpenSideChatRun\(directTarget\.runId\)/);
+
+  // App.tsx uses send-direct-forward busy action, sends to owner without runId or mentions, and does not lock composer
+  assert.match(appSource, /const sendDirectForwardToOwner = useCallback/);
+  assert.match(appSource, /beginTaskAction\(taskId, "send-direct-forward"\)/);
+  assert.match(appSource, /api\.sendTaskFollowup\(\{\s*taskId,\s*message,\s*\}\)/);
+  assert.doesNotMatch(appSource, /api\.sendTaskFollowup\(\{\s*taskId,\s*message,\s*runId/);
+  assert.match(appSource, /const DIRECT_FORWARD_BUSY_ACTIONS = new Set\(\["send-direct-forward"\]\);/);
+  assert.match(appSource, /selectedTaskBusyAction !== null && !DIRECT_FORWARD_BUSY_ACTIONS\.has\(selectedTaskBusyAction\)/);
 });
 
 test("side chat follow-ups appear immediately and can be queued while the Agent replies", () => {
@@ -874,6 +919,13 @@ test("Todo exposes manual and one-shot scheduled start modes", () => {
   assert.match(appSource, /onTodoStartModeChange: setNewTaskTodoStartMode/);
   assert.match(fixturesSource, /id: "todo-scheduled"/);
   assert.match(appStyles, /\.todo-schedule-field/);
+  assert.match(appSource, /api\.updateTaskSchedule/);
+  assert.match(taskThreadSource, /onUpdateSchedule=\{props\.onUpdateSchedule\}/);
+  assert.match(conversationSource, /formatRelativeScheduledAt/);
+  assert.match(conversationSource, /Make Todo/);
+  assert.match(conversationSource, /Edit time/);
+  assert.match(fixturesSource, /id: "idle-start-schedule-edit"/);
+  assert.match(appStyles, /\.task-schedule-editor/);
 });
 
 test("queued tasks get a human Start even without kickoff candidates", () => {
@@ -887,7 +939,7 @@ test("queued tasks get a human Start even without kickoff candidates", () => {
   assert.match(conversationSource, /status-dot is-idle/);
   assert.match(conversationSource, /status-dot is-todo/);
   assert.match(conversationSource, /Not started yet/);
-  assert.match(conversationSource, /Scheduled for/);
+  assert.match(conversationSource, /Starts/);
   assert.match(conversationSource, /Start now/);
   assert.match(conversationSource, /props\.busy \? "Starting…" : `Start \$\{props\.runtimeName\}`/);
   assert.match(appStyles, /\.task-start-notice/);
@@ -1385,7 +1437,7 @@ test("voice input streams PCM chunks and renders live partial transcripts", () =
   assert.match(appStyles, /\.composer-voice-partial/);
 });
 
-test("composer context bar shows a worktree diff summary that opens the file tree", () => {
+test("composer context bar shows a worktree diff summary that opens the changes review", () => {
   const diffHookSource = readFileSync(path.join(rendererRoot, "hooks", "useWorktreeDiffSummary.ts"), "utf8");
   assert.match(composerSource, /WorktreeDiffBadge/);
   assert.match(composerSource, /useWorktreeDiffSummary/);
@@ -1402,7 +1454,11 @@ test("composer context bar shows a worktree diff summary that opens the file tre
   assert.doesNotMatch(diffHookSource, /setInterval|POLL_MS|setTimeout/);
   assert.match(appSource, /repoId=\{activeProject\?\.repoId \?\? null\}/);
   assert.match(appSource, /onOpenFileTree=\{openWorktreeReview\}/);
-  assert.match(appSource, /setFileTreeAutoPreviewToken/);
+  assert.match(appSource, /setChangesReviewOpen\(true\)/);
+  assert.match(appSource, /variant="review"/);
+  assert.doesNotMatch(appSource, /setFileTreeAutoPreviewToken/);
+  assert.doesNotMatch(appSource, /setFileTreeOpenedFromComposer/);
+  assert.match(composerSource, /Review changes/);
   assert.match(appStyles, /\.composer-diff/);
   assert.match(appStyles, /composer-diff-untracked/);
   assert.match(appStyles, /\.composer-diff-committed/);
@@ -1450,7 +1506,9 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(filePreviewSource, /structuredPatch/);
   assert.match(filePreviewSource, /role="dialog"/);
   assert.match(filePreviewSource, /event\.key === "Escape"/);
-  assert.match(filePreviewSource, /Changes/);
+  assert.match(filePreviewSource, /buildFullFileDiff/);
+  assert.match(filePreviewSource, /file-preview-gap/);
+  assert.doesNotMatch(filePreviewSource, /file-preview-tabs/);
   assert.match(filePreviewSource, /const highlighted = useMemo/);
   assert.match(
     appStyles,
@@ -1540,6 +1598,8 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(appStyles, /\.file-tree-panel/);
   assert.match(appStyles, /\.file-preview-dialog/);
   assert.match(appStyles, /\.file-preview-line\.is-add/);
+  assert.match(appStyles, /\.file-preview-gap/);
+  assert.doesNotMatch(appStyles, /\.file-preview-tabs \{/);
   assert.match(appStyles, /\.file-tree-row\.is-previewing/);
   assert.match(appStyles, /\.terminal-panel/);
   assert.match(appStyles, /\.workspace-tool/);
@@ -1554,7 +1614,8 @@ test("file preview opens as a wide modal with the file tree embedded on its left
   assert.match(filePreviewSource, /file-preview-dialog\$\{props\.sidebar \? " has-sidebar" : ""\}/);
   assert.match(filePreviewSource, /<div className="file-preview-sidebar">\{props\.sidebar\}<\/div>/);
   assert.match(filePreviewSource, /aria-modal="true"/);
-  assert.match(fileTreeSource, /sidebar=\{tree \? \(/);
+  assert.match(fileTreeSource, /sidebar=\{sidebar\}/);
+  assert.match(fileTreeSource, /variant === "review"/);
   assert.match(fileTreeSource, /className="file-preview-tree-scroll"/);
   assert.match(fileTreeSource, /file-preview-tree-tab/);
   assert.match(appStyles, /\.file-preview-tree-tabs/);
@@ -1715,11 +1776,14 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   // The runtime menu lives inside the composer card, so the open card must
   // paint above the floating desk panel's local stacking context.
   assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{[^}]*box-shadow: none;[^}]*z-index: 3;/);
-  // Collapsed, the desk is one quiet strip fused as the top of the composer card.
+  assert.match(appStyles, /\.desk-anchor\.is-open \.composer-wrap \{\s*position: relative;\s*z-index: 3;/);
+  assert.match(appStyles, /\.desk-anchor\.is-open \.composer-handoff-notice \{\s*margin: 0;\s*padding: 8px 20px 0;/);
+  // Collapsed, the desk is one quiet strip fused as the top of the composer card,
+  // matching the task composer context tab.
   assert.match(appStyles, /\.desk-strip \{/);
   assert.match(appStyles, /\.desk-strip \{[^}]*border-bottom: 0;/);
-  assert.match(appStyles, /\.desk-strip \{[^}]*border-radius: var\(--radius-xl\) var\(--radius-xl\) 0 0;/);
-  assert.doesNotMatch(appStyles, /\.desk-strip \{[^}]*margin: 0 auto 8px;/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*border-radius: var\(--radius-lg\) var\(--radius-lg\) 0 0;/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*margin: 0 14px;/);
   assert.doesNotMatch(appStyles, /\.desk-strip\.is-open/);
   assert.match(appStyles, /\.desk-strip:hover \{\s*border-color: var\(--border-strong\);/);
   assert.match(appStyles, /\.desk-strip-dot\.is-live \{\s*background: var\(--accent\);/);
@@ -1925,6 +1989,21 @@ test("task floor supports view toggle between global floor and board", () => {
   assert.match(fixturesSource, /id: "board-healthy"/);
   assert.match(fixturesSource, /id: "board-bottleneck"/);
   assert.match(fixturesSource, /initialView="board"/);
+});
+
+test("task floor toolbar renders a new task button that triggers project task creation", () => {
+  assert.match(taskFloorComponentSource, /onNewTask\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
+  assert.match(taskFloorComponentSource, /className="floor-new-task-button"/);
+  assert.match(taskFloorComponentSource, /onClick=\{props\.onNewTask\}/);
+  assert.match(taskFloorComponentSource, />\s*New task\s*</);
+
+  assert.match(appSource, /const startProjectTask = useCallback\(\(\) => \{/);
+  assert.match(appSource, /setFloorOpen\(false\);/);
+  assert.match(appSource, /setSelectedTaskId\(null\);/);
+  assert.match(appSource, /<TaskFloor[\s\S]*?onNewTask=\{startProjectTask\}/);
+
+  assert.match(appStyles, /\.floor-new-task-button\s*\{/);
+  assert.match(appStyles, /\.floor-toolbar\s*\{[^}]*justify-content:\s*space-between/);
 });
 
 test("the desk scroller, not main-scroll, follows new Manager messages", () => {

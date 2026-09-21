@@ -326,11 +326,14 @@ app.whenReady().then(async () => {
   await projectService.recoverTransientTasksAfterRestart();
   await projectService.ensureInboxProject();
   const usageCredentialsPath = path.join(app.getPath("userData"), "usage-credentials.json");
+  const usageSnapshotPath = path.join(app.getPath("userData"), "usage-snapshot.json");
   const usage = new UsageService({
     credentialsPath: usageCredentialsPath,
+    snapshotPath: usageSnapshotPath,
     configuredSecrets: await loadConfiguredUsageSecrets(usageCredentialsPath),
   });
   usageService = usage;
+  usage.start();
   runService = new TaskRunService(projectService, runtimeRegistry, agentService, undefined, undefined, {
     usageService: usage,
   });
@@ -415,6 +418,7 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", (event) => {
   quitting = true;
+  usageService?.stop();
   if (quittingAfterCleanup) return;
   event.preventDefault();
   quittingAfterCleanup = true;
@@ -427,6 +431,7 @@ app.on("before-quit", (event) => {
 });
 
 app.on("will-quit", () => {
+  usageService?.stop();
   unregisterIpc?.();
   unregisterIpc = null;
 });

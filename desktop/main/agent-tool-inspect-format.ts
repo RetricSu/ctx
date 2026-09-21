@@ -16,6 +16,13 @@ import {
   type UsageSnapshot,
   type UsageWindow,
 } from "../shared/ipc.js";
+import {
+  limitingUsageWindow,
+  MODEL_ROUTING_FACTORS,
+  MODEL_ROUTING_FACTORS_VERSION,
+  routingFactorForTarget,
+  usageProviderIdForTarget,
+} from "./model-routing-factors.js";
 
 export const LIST_TOOL_NAME_MAX = 40;
 export const LIST_TOOL_TITLE_MAX = 72;
@@ -274,6 +281,94 @@ export function formatUsageSnapshot(snapshot: UsageSnapshot, providerId: UsagePr
     return providerId ? `No matching provider: ${providerId}.` : "No usage providers.";
   }
   return providers.map(formatUsageProviderLine).join("\n");
+}
+
+export function formatAgentUsage(agent: AgentDefinition, snapshot: UsageSnapshot): string {
+  const target = agent.runtimeDefaults;
+  const usageProviderId = usageProviderIdForTarget(target);
+  const provider = usageProviderId
+    ? snapshot.providers.find((item) => item.id === usageProviderId) ?? null
+    : null;
+  const limiting = limitingUsageWindow(provider);
+  const factor = routingFactorForTarget(target);
+  return JSON.stringify({
+    agentId: agent.id,
+    agentName: agent.name,
+    runtime: target
+      ? {
+          runtimeId: target.runtimeId,
+          profileId: target.profileId,
+          providerId: target.model?.providerId ?? null,
+          modelId: target.model?.modelId ?? null,
+          reasoningEffort: target.reasoningEffort,
+          source: "agent-default",
+        }
+      : null,
+    routingFactors: factor
+      ? { intelligenceRank: factor.intelligenceRank, consumptionRank: factor.consumptionRank }
+      : null,
+    usage: provider
+      ? {
+          providerId: provider.id,
+          scope: "shared-provider-account",
+          status: provider.status,
+          remainingPercent: limiting.remainingPercent,
+          limitingWindow: limiting.limitingWindow,
+          resetsAt: epochSecondsToIso(limiting.resetsAt),
+          windows: provider.windows.map((window) => ({
+            label: window.label,
+            usedPercent: window.usedPercent,
+            remainingPercent: window.usedPercent === null ? null : Math.max(0, Math.min(100, 100 - window.usedPercent)),
+            resetsAt: epochSecondsToIso(window.resetsAt),
+          })),
+          balance: provider.balance,
+          fetchedAt: provider.fetchedAt,
+          stale: provider.stale === true,
+          source: provider.source,
+          confidence: provider.confidence,
+          message: provider.message,
+        }
+      : null,
+    note: target
+      ? usageProviderId
+        ? "Usage is shared provider-account capacity, not consumption attributable to this Agent."
+        : "No usage provider mapping is defined for this Agent's model."
+      : "This Agent inherits its runtime; no Agent-specific model can be inspected without task context.",
+  }, null, 2);
+}
+
+export function formatModelRoutingFactors(snapshot: UsageSnapshot): string {
+  const providers = new Map(snapshot.providers.map((provider) => [provider.id, provider]));
+  return JSON.stringify({
+    rankingVersion: MODEL_ROUTING_FACTORS_VERSION,
+    rankMeaning: {
+      intelligenceRank: "1 is strongest general intelligence",
+      consumptionRank: "1 is slowest consumption / most economical",
+    },
+    fetchedAt: snapshot.fetchedAt,
+    models: MODEL_ROUTING_FACTORS.map((factor) => {
+      const provider = providers.get(factor.usageProviderId) ?? null;
+      const limiting = limitingUsageWindow(provider);
+      return {
+        providerId: factor.providerId,
+        modelId: factor.modelId,
+        intelligenceRank: factor.intelligenceRank,
+        consumptionRank: factor.consumptionRank,
+        usageProviderId: factor.usageProviderId,
+        usageStatus: provider?.status ?? "unsupported",
+        remainingPercent: limiting.remainingPercent,
+        limitingWindow: limiting.limitingWindow,
+        resetsAt: epochSecondsToIso(limiting.resetsAt),
+        stale: provider?.stale === true,
+        usageFetchedAt: provider?.fetchedAt ?? null,
+      };
+    }),
+  }, null, 2);
+}
+
+function epochSecondsToIso(value: number | null): string | null {
+  if (value === null || !Number.isFinite(value)) return null;
+  return new Date(value * 1_000).toISOString();
 }
 
 function formatUsageProviderLine(provider: UsageProviderSnapshot): string {

@@ -14,8 +14,9 @@ export interface FileTreeProps {
     name: string;
     preview: ProjectFilePreview | null;
   } | null;
-  autoPreviewToken?: number;
-  onClosePreview?(): void;
+  /** Review dialog from the composer diff badge. No workspace file-tree panel. */
+  variant?: "panel" | "review";
+  onClose?(): void;
   onViewChange?(view: "changes" | "all"): void;
 }
 
@@ -27,7 +28,7 @@ interface PreviewState {
   error: string | null;
 }
 
-export function FileTree(props: FileTreeProps): ReactElement {
+export function FileTree(props: FileTreeProps): ReactElement | null {
   const [tree, setTree] = useState<ProjectFileTree | null>(props.tree ?? null);
   const [view, setView] = useState<"changes" | "all">(props.tree?.view ?? "changes");
   const [loading, setLoading] = useState(false);
@@ -47,17 +48,7 @@ export function FileTree(props: FileTreeProps): ReactElement {
       : null,
   );
   const previewRequest = useRef(0);
-  const lastHandledTokenRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!props.autoPreviewToken || props.autoPreviewToken === lastHandledTokenRef.current) return;
-    if (!tree) return;
-    lastHandledTokenRef.current = props.autoPreviewToken;
-    const firstFile = findFirstFileNode(tree.entries, true);
-    if (firstFile) {
-      void openPreview(firstFile);
-    }
-  }, [props.autoPreviewToken, tree]);
+  const reviewOpenedRef = useRef(false);
 
   useEffect(() => {
     if (props.tree) {
@@ -96,6 +87,7 @@ export function FileTree(props: FileTreeProps): ReactElement {
 
   useEffect(() => {
     if (props.tree) return;
+    reviewOpenedRef.current = false;
     setView("changes");
     void reload(true, "changes");
     setPreview(null);
@@ -143,6 +135,94 @@ export function FileTree(props: FileTreeProps): ReactElement {
       });
     }
   };
+
+  useEffect(() => {
+    if (props.variant !== "review" || !tree || reviewOpenedRef.current) return;
+    const firstFile = findFirstFileNode(tree.entries, true);
+    if (!firstFile) return;
+    reviewOpenedRef.current = true;
+    void openPreview(firstFile);
+  }, [props.variant, tree]);
+
+  const sidebar = tree ? (
+    <div className="file-preview-tree">
+      <div className="file-preview-tree-heading">
+        {props.taskId && !tree.frozen ? (
+          <div className="file-preview-tree-tabs" role="tablist" aria-label="Review filter">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={(tree.view ?? view) === "changes"}
+              className={`file-preview-tree-tab${(tree.view ?? view) === "changes" ? " is-active" : ""}`}
+              onClick={() => void switchView("changes")}
+            >
+              <span>Changes</span>
+              {tree.stats.changed > 0 ? (
+                <span className="file-preview-tree-badge">{tree.stats.changed}</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={(tree.view ?? view) === "all"}
+              className={`file-preview-tree-tab${(tree.view ?? view) === "all" ? " is-active" : ""}`}
+              onClick={() => void switchView("all")}
+            >
+              <span>Files</span>
+              <span className="file-preview-tree-badge">{tree.stats.files}</span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <small>Files</small>
+            <span>{tree.stats.changed > 0 ? `${tree.stats.changed} changed` : `${tree.stats.files} files`}</span>
+          </>
+        )}
+      </div>
+      <div className="file-preview-tree-scroll">
+        {tree.entries.length === 0 ? (
+          <p className="file-tree-empty">
+            {props.taskId && (tree.view ?? view) !== "all"
+              ? "No changes since this task started."
+              : "No files to show."}
+          </p>
+        ) : (
+          tree.entries.map((node) => (
+            <TreeNode
+              key={node.path}
+              node={node}
+              depth={0}
+              expanded={expanded}
+              previewPath={preview?.path ?? null}
+              frozen={Boolean(tree.frozen)}
+              onToggle={toggle}
+              onPreview={(file) => void openPreview(file)}
+            />
+          ))
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  const closePreview = () => {
+    previewRequest.current += 1;
+    setPreview(null);
+    if (props.variant === "review") props.onClose?.();
+  };
+
+  const previewDialog = preview || props.variant === "review" ? (
+    <FilePreview
+      path={preview?.path ?? ""}
+      name={preview?.name ?? props.projectName}
+      preview={preview?.preview ?? null}
+      loading={Boolean(preview?.loading) || (props.variant === "review" && loading && !preview)}
+      error={preview?.error ?? (props.variant === "review" ? error : null)}
+      sidebar={sidebar}
+      onClose={closePreview}
+    />
+  ) : null;
+
+  if (props.variant === "review") return previewDialog;
 
   return (
     <aside className="file-tree-panel" aria-label="Project files">
@@ -227,79 +307,7 @@ export function FileTree(props: FileTreeProps): ReactElement {
           ))
         )}
       </div>
-      {preview ? (
-        <FilePreview
-          path={preview.path}
-          name={preview.name}
-          preview={preview.preview}
-          loading={preview.loading}
-          error={preview.error}
-          sidebar={tree ? (
-            <div className="file-preview-tree">
-              <div className="file-preview-tree-heading">
-                {props.taskId && !tree.frozen ? (
-                  <div className="file-preview-tree-tabs" role="tablist" aria-label="Review filter">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={(tree.view ?? view) === "changes"}
-                      className={`file-preview-tree-tab${(tree.view ?? view) === "changes" ? " is-active" : ""}`}
-                      onClick={() => void switchView("changes")}
-                    >
-                      <span>Changes</span>
-                      {tree.stats.changed > 0 ? (
-                        <span className="file-preview-tree-badge">{tree.stats.changed}</span>
-                      ) : null}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={(tree.view ?? view) === "all"}
-                      className={`file-preview-tree-tab${(tree.view ?? view) === "all" ? " is-active" : ""}`}
-                      onClick={() => void switchView("all")}
-                    >
-                      <span>Files</span>
-                      <span className="file-preview-tree-badge">{tree.stats.files}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <small>Files</small>
-                    <span>{tree.stats.changed > 0 ? `${tree.stats.changed} changed` : `${tree.stats.files} files`}</span>
-                  </>
-                )}
-              </div>
-              <div className="file-preview-tree-scroll">
-                {tree.entries.length === 0 ? (
-                  <p className="file-tree-empty">
-                    {props.taskId && (tree.view ?? view) !== "all"
-                      ? "No changes since this task started."
-                      : "No files to show."}
-                  </p>
-                ) : (
-                  tree.entries.map((node) => (
-                    <TreeNode
-                      key={node.path}
-                      node={node}
-                      depth={0}
-                      expanded={expanded}
-                      previewPath={preview.path}
-                      frozen={Boolean(tree.frozen)}
-                      onToggle={toggle}
-                      onPreview={(file) => void openPreview(file)}
-                    />
-                  ))
-                )}
-              </div>
-            </div>
-          ) : null}
-          onClose={() => {
-            previewRequest.current += 1;
-            setPreview(null);
-            props.onClosePreview?.();
-          }}
-        />
-      ) : null}
+      {previewDialog}
     </aside>
   );
 }

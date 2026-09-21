@@ -106,3 +106,55 @@ export function highlightFile(path: string, source: string): string | null {
     return null;
   }
 }
+
+export function splitHighlightedLines(html: string): string[] {
+  if (!html) return [];
+  const lines: string[] = [];
+  const tagStack: string[] = [];
+  let currentLine = "";
+  let i = 0;
+  while (i < html.length) {
+    if (html[i] === "\n") {
+      for (let t = tagStack.length - 1; t >= 0; t--) {
+        currentLine += "</span>";
+      }
+      lines.push(currentLine);
+      currentLine = "";
+      for (let t = 0; t < tagStack.length; t++) {
+        currentLine += tagStack[t];
+      }
+      i++;
+    } else if (html.startsWith("</span>", i)) {
+      tagStack.pop();
+      currentLine += "</span>";
+      i += 7;
+    } else if (html[i] === "<") {
+      const closeIdx = html.indexOf(">", i);
+      if (closeIdx !== -1) {
+        const tag = html.slice(i, closeIdx + 1);
+        tagStack.push(tag);
+        currentLine += tag;
+        i = closeIdx + 1;
+      } else {
+        currentLine += html[i];
+        i++;
+      }
+    } else {
+      currentLine += html[i];
+      i++;
+    }
+  }
+  lines.push(currentLine);
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+export function highlightLines(path: string, source: string): string[] | null {
+  const highlighted = highlightFile(path, source);
+  if (highlighted === null) return null;
+  return splitHighlightedLines(highlighted);
+}
+
+export function highlightCode(path: string, code: string): string | null {
+  return highlightFile(path, code);
+}

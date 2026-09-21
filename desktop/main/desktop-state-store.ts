@@ -843,6 +843,7 @@ function isSquadAssignment(value: unknown): value is SquadAssignment {
     && typeof value.fromRunId === "string"
     && typeof value.toAgentId === "string"
     && (value.memberRunId === null || typeof value.memberRunId === "string")
+    && (value.runtimeOverride === undefined || value.runtimeOverride === null || isRuntimeTarget(value.runtimeOverride))
     && typeof value.goal === "string"
     && Array.isArray(value.successCriteria)
     && typeof value.inputFingerprint === "string"

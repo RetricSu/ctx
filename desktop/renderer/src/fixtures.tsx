@@ -53,6 +53,7 @@ import type { ComposerAvailability, ComposerModelState } from "./composer-availa
 import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, TaskStartNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
+import { directForwardMessage } from "./direct-forward.js";
 import { FilePreview } from "./components/FilePreview.js";
 import { FileTree } from "./components/FileTree.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
@@ -267,6 +268,7 @@ function FloorPanel(props: {
   nowMs?: number;
   initialView?: FloorView;
   onFloorClick?: (() => void) | undefined;
+  onNewTask?: (() => void) | undefined;
 }): ReactElement {
   return (
     <TaskFloor
@@ -278,6 +280,7 @@ function FloorPanel(props: {
       nowMs={props.nowMs ?? Date.parse(now)}
       {...(props.initialView !== undefined ? { initialView: props.initialView } : {})}
       onSelectTask={() => undefined}
+      onNewTask={props.onNewTask ?? (() => undefined)}
       onFloorClick={props.onFloorClick}
     />
   );
@@ -315,6 +318,7 @@ function BoardReviewFixture({ dark = false }: { dark?: boolean }): ReactElement 
     nowMs={Date.parse(now)}
     initialView="board"
     onSelectTask={(task) => setSelectedTaskId(task.id)}
+    onNewTask={() => undefined}
   />;
 }
 
@@ -339,6 +343,7 @@ function FloorDeskPanel(props: {
   forcePanel?: boolean;
   /** Runs are still being fetched — show the loading line instead of empty copy. */
   loading?: boolean;
+  runtimeHandoffNotice?: string | null;
 }): ReactElement {
   const deskTask = "desk:repo-fixture";
   let minute = 0;
@@ -451,6 +456,7 @@ function FloorDeskPanel(props: {
         onStop={noop}
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
+        runtimeHandoffNotice={props.runtimeHandoffNotice ?? null}
         runtimeDisabled={deskRunning}
         modelCatalog={null}
         runtimeModelState="ready"
@@ -567,6 +573,9 @@ function DirectMentionCardPanel(props: {
   status: AgentRunStatus;
   live?: boolean;
   invitedBy?: string;
+  defaultOpen?: boolean;
+  sent?: boolean;
+  ownerName?: string;
 }): ReactElement {
   const run = makeRun(3, props.status, {
     id: "run-direct-designer",
@@ -612,7 +621,11 @@ function DirectMentionCardPanel(props: {
       goal={null}
       memberMark={reviewer}
       {...(props.invitedBy ? { inviter: props.invitedBy } : {})}
+      ownerName={props.ownerName ?? "Generalist"}
       onFollowup={async () => undefined}
+      onSendToOwner={async () => undefined}
+      sentToOwner={Boolean(props.sent)}
+      defaultOpen={props.defaultOpen ?? props.status === "idle"}
       liveSessions={props.live ? [{ taskId: run.taskId, runId: run.id, lane: "direct" }] : []}
       timeline={timeline}
       busyAction={null}
@@ -1038,6 +1051,27 @@ function SideChatSourceFixture(): ReactElement {
   );
 }
 
+function DirectForwardSourceFixture(): ReactElement {
+  const reply = "建议只保留任务名和状态点，把 runtime 信息收进 tooltip。我可以先给一版对比稿。";
+  const message = directForwardMessage("Designer", reply);
+  return (
+    <div className="user-message-group">
+      <ThreadMessage role="user">
+        <MarkdownMessage text={message} />
+      </ThreadMessage>
+      <FollowupDelivered />
+      <button
+        type="button"
+        className="chip is-live side-chat-source direct-forward-source"
+        title="Scroll to conversation with Designer"
+      >
+        <MessagesSquare size={11} />
+        From Designer
+      </button>
+    </div>
+  );
+}
+
 let sideSequence = 0;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type SideEventInput = DistributiveOmit<TaskRunEvent, "taskId" | "runId" | "lane" | "occurredAt">;
@@ -1179,6 +1213,8 @@ function ComposerPanel(props: {
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
   agentMenuOpen?: boolean;
+  mentionModelOpen?: boolean;
+  mentionModelCustom?: boolean;
   diffSummary?: WorktreeDiffSummary | null;
   beforeComposer?: ReactNode;
   showContext?: boolean;
@@ -1193,13 +1229,20 @@ function ComposerPanel(props: {
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (props.mentionModelOpen) {
+      hostRef.current?.querySelector<HTMLButtonElement>(".composer-mention-item")?.click();
+      if (props.mentionModelCustom) requestAnimationFrame(() => {
+        const mode = hostRef.current?.querySelector<HTMLSelectElement>(".composer-mention-model select");
+        if (mode) { mode.value = "custom"; mode.dispatchEvent(new Event("change", { bubbles: true })); }
+      });
+    }
     if (props.agentMenuOpen) {
       hostRef.current?.querySelector("details.agent-picker")?.setAttribute("open", "");
     }
     if (props.runtimeMenuOpen) {
       hostRef.current?.querySelector("details.runtime-picker")?.setAttribute("open", "");
     }
-  }, [props.agentMenuOpen, props.runtimeMenuOpen]);
+  }, [props.agentMenuOpen, props.runtimeMenuOpen, props.mentionModelOpen, props.mentionModelCustom]);
   const availability: ComposerAvailability = {
     composerLocked: props.disabled === true,
     accessLocked: props.accessDisabled === true,
@@ -1230,10 +1273,17 @@ function ComposerPanel(props: {
         agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
         squads={props.squads ?? []}
         owner={props.owner ?? null}
-        runtimeInventory={null}
+        runtimeInventory={props.mentionModelOpen ? makeRuntimeInventory(true) : null}
         runtimeTarget={runtimeTarget}
         {...(props.runtimeInherited !== undefined ? { runtimeInherited: props.runtimeInherited } : {})}
-        modelCatalog={null}
+        modelCatalog={props.mentionModelOpen ? {
+          runtimeId: "opencode", profileId: null,
+          models: ["gpt-5.2", "custom-model"].map((modelId) => ({
+            runtimeId: "opencode", profileId: null, providerId: "github", providerName: "GitHub",
+            modelId, modelName: modelId, status: "active", variants: [],
+            reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "high", isDefault: false,
+          })),
+        } : null}
         runtimeModelState={props.runtimeModelState ?? "ready"}
         voiceStatus="idle"
         voiceElapsedSeconds={0}
@@ -1963,6 +2013,7 @@ function makeUsageProvider(overrides: Partial<UsageProviderSnapshot> & Pick<Usag
     fetchedAt: "2026-09-02T09:30:00.000Z",
     message: "",
     experimental: false,
+    stale: false,
     ...overrides,
   };
 }
@@ -2559,6 +2610,7 @@ const catalog: FixtureSection[] = [
       { id: "usage-empty", title: "Usage · empty", frame: "sidebar", render: () => <AgentDockFixture openUsage /> },
       { id: "usage-loading", title: "Usage · loading", frame: "sidebar", render: () => <AgentDockFixture openUsage usageLoading /> },
       { id: "usage-refreshing", title: "Usage · refreshing", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={usageSnapshot} usageLoading /> },
+      { id: "usage-stale", title: "Usage · stale", note: "stale numbers preserved with muted tone", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={{ fetchedAt: usageSnapshot.fetchedAt, providers: [makeUsageProvider({ id: "grok", label: "Grok", stale: true, windows: [makeUsageWindow("grok-week", "Weekly window", 82, { resetsAt: Date.parse("2026-09-03T02:30:00.000Z") / 1_000 })] })] }} /> },
       { id: "usage", title: "Usage pane", note: "scrollable provider list", frame: "sidebar", render: () => <AgentDockFixture usage={usageSnapshot} openUsage /> },
       {
         id: "usage-api-default",
@@ -3129,6 +3181,32 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "desk-runtime-notice",
+        title: "Manager desk · runtime notice",
+        note: "switching the model before send shows the handoff notice fused above the composer without leaking shadows or gaps",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            runtimeHandoffNotice="Codex → Pi on next send"
+            tasks={[
+              makeFloorTask("run-1", "running", "Wire the composer queue"),
+            ]}
+            runs={[makeFloorRun("run-1", 19 * 60_000, "idle")]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                status: "idle",
+                messages: [
+                  { role: "user", text: "What are the easiest tasks right now?" },
+                  { role: "assistant", text: "Dispatched and started:\n- task_c2d32315f: copy to default\n- task_b71d52049c: remove blue avatar border" },
+                ],
+              },
+            ]}
+          />
+        ),
+      },
+      {
         id: "desk-stopped",
         title: "Manager desk · stopped",
         note: "a stopped run stays selected: sending continues the same conversation",
@@ -3588,7 +3666,7 @@ const catalog: FixtureSection[] = [
             <div className="user-message-group">
               <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
             </div>
-            <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} />
+            <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} onUpdateSchedule={noopAsyncVoid} />
           </section>
         ),
       },
@@ -3604,10 +3682,56 @@ const catalog: FixtureSection[] = [
             </div>
             <TaskStartNotice
               startMode="scheduled"
-              scheduledAt="2026-09-12T18:00"
+              scheduledAt={new Date(Date.now() + 90 * 60_000).toISOString()}
               runtimeName="Claude"
               onStartTask={noop}
               onDeleteTask={noop}
+              onUpdateSchedule={noopAsyncVoid}
+            />
+          </section>
+        ),
+      },
+      {
+        id: "idle-start-schedule-edit",
+        title: "Edit scheduled task time",
+        note: "inline schedule editor with a path back to a manual Todo",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Edit scheduled task time">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Run the nightly test suite and send the summary.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice
+              startMode="scheduled"
+              scheduledAt={new Date(Date.now() + 90 * 60_000).toISOString()}
+              runtimeName="Claude"
+              editing
+              onStartTask={noop}
+              onDeleteTask={noop}
+              onUpdateSchedule={noopAsyncVoid}
+            />
+          </section>
+        ),
+      },
+      {
+        id: "idle-start-schedule-edit-dark",
+        title: "Edit scheduled task time · dark",
+        note: "schedule editor uses the same semantic surfaces in dark theme",
+        width: 720,
+        theme: "dark",
+        render: () => (
+          <section className="thread" aria-label="Edit scheduled task time in dark theme">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Run the nightly test suite and send the summary.</p></ThreadMessage>
+            </div>
+            <TaskStartNotice
+              startMode="scheduled"
+              scheduledAt={new Date(Date.now() + 90 * 60_000).toISOString()}
+              runtimeName="Claude"
+              editing
+              onStartTask={noop}
+              onDeleteTask={noop}
+              onUpdateSchedule={noopAsyncVoid}
             />
           </section>
         ),
@@ -3755,6 +3879,13 @@ const catalog: FixtureSection[] = [
         note: "compact source chip under the user bubble",
         width: 720,
         render: () => <SideChatSourceFixture />,
+      },
+      {
+        id: "direct-source",
+        title: "Forwarded direct reply",
+        note: "compact source chip under the user bubble",
+        width: 720,
+        render: () => <DirectForwardSourceFixture />,
       },
       {
         id: "provider-reconnect",
@@ -3908,7 +4039,14 @@ const catalog: FixtureSection[] = [
         title: "Direct @ card, returned",
         note: "success tone with the follow-up row ready",
         width: 720,
-        render: () => <DirectMentionCardPanel status="idle" />,
+        render: () => <DirectMentionCardPanel status="idle" defaultOpen />,
+      },
+      {
+        id: "direct-sent",
+        title: "Direct @ card, sent to owner",
+        note: "quiet button transitions to Sent to {owner} once forwarded",
+        width: 720,
+        render: () => <DirectMentionCardPanel status="idle" defaultOpen sent />,
       },
       {
         id: "pair-card-watching",
@@ -4252,9 +4390,39 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "mention-model",
+        title: "@ model confirmation",
+        width: 560,
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 180 }}><ComposerPanel value="@" mentionModelOpen mentionCandidates={[forge]} /></div>,
+      },
+      {
+        id: "mention-model-dark",
+        title: "@ model confirmation dark",
+        width: 360,
+        theme: "dark",
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 180 }}><ComposerPanel value="@" mentionModelOpen mentionCandidates={[forge]} /></div>,
+      },
+      {
+        id: "mention-model-custom",
+        title: "@ custom model",
+        width: 560,
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 340 }}><ComposerPanel value="@" mentionModelOpen mentionModelCustom mentionCandidates={[forge]} /></div>,
+      },
+      {
+        id: "mention-model-custom-dark",
+        title: "@ custom model dark",
+        width: 360,
+        theme: "dark",
+        frame: "composer",
+        render: () => <div style={{ paddingTop: 340 }}><ComposerPanel value="@" mentionModelOpen mentionModelCustom mentionCandidates={[forge]} /></div>,
+      },
+      {
         id: "mention-chips",
         title: "@ mention To-chips",
-        note: "chips carry structured ids; send goes to the mentions, not the owner",
+        note: "chips carry structured ids and optional runtime overrides; send goes to the mentions, not the owner",
         width: 560,
         frame: "composer",
         render: () => (
@@ -4265,7 +4433,16 @@ const catalog: FixtureSection[] = [
             mentionCandidates={composerRosterAgents.filter((agent) => agent.id !== generalist.id)}
             mentions={[
               { agentId: "agent-qa", name: "QA" },
-              { agentId: "agent-sentinel", name: "Sentinel" },
+              {
+                agentId: "agent-sentinel",
+                name: "Sentinel",
+                runtimeOverride: {
+                  runtimeId: "pi",
+                  profileId: null,
+                  model: { providerId: "xai", modelId: "grok-4.6" },
+                  reasoningEffort: "high",
+                },
+              },
             ]}
           />
         ),
@@ -4355,7 +4532,7 @@ const catalog: FixtureSection[] = [
       {
         id: "changes",
         title: "With changes",
-        note: "unified diff from jsdiff",
+        note: "unified diff; scroll or expand for more context",
         frame: "file-preview",
         render: () => (
           <FilePreviewFixture
@@ -4368,6 +4545,28 @@ const catalog: FixtureSection[] = [
             })}
           />
         ),
+      },
+      {
+        id: "changes-context",
+        title: "With changes · more context",
+        note: "collapsed context around the edit; expand or scroll to load the rest",
+        frame: "file-preview",
+        render: () => {
+          const lines = Array.from({ length: 36 }, (_, index) => `export const n${index + 1} = ${index + 1};`);
+          const original = `${lines.join("\n")}\n`;
+          const content = original.replace("export const n18 = 18;", "export const n18 = 180;");
+          return (
+            <FilePreviewFixture
+              preview={makeFilePreview({
+                status: "modified",
+                additions: 1,
+                deletions: 1,
+                original,
+                content,
+              })}
+            />
+          );
+        },
       },
       {
         id: "changes-dark",

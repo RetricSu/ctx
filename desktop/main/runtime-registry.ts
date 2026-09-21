@@ -1,5 +1,5 @@
 import type { RuntimeInventory, RuntimeTarget } from "../shared/ipc.js";
-import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
+import { canReuseConversationTarget, type AgentRuntimeFactory, type AgentRuntimeService } from "./agent-runtime.js";
 import { CodexCliService, inspectCodexInstallation } from "./codex-cli-service.js";
 import { DshWebService, inspectDshInstallation } from "./dsh-web-service.js";
 import { inspectOpenCodeInstallation, OpenCodeService } from "./opencode-service.js";
@@ -60,6 +60,10 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
 
   supportsConversationResume(_target: RuntimeTarget): boolean {
     return true;
+  }
+
+  canReuseConversation(previous: RuntimeTarget, next: RuntimeTarget): boolean {
+    return canReuseConversationTarget(previous, next);
   }
 
   async stopAll(): Promise<void> {
