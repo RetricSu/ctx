@@ -843,6 +843,39 @@ function makeInsight(runId: string, usedTokens: number, windowTokens: number | n
   };
 }
 
+const fixtureSideChatModelCatalog: RuntimeModelCatalog = {
+  runtimeId: "opencode",
+  profileId: null,
+  models: [
+    {
+      runtimeId: "opencode",
+      profileId: null,
+      providerId: "anthropic",
+      providerName: "Anthropic",
+      modelId: "claude-3-5-sonnet",
+      modelName: "Claude 3.5 Sonnet",
+      status: "active",
+      variants: [],
+      reasoningEfforts: [],
+      defaultReasoningEffort: null,
+      isDefault: false,
+    },
+    {
+      runtimeId: "opencode",
+      profileId: null,
+      providerId: "xai",
+      providerName: "xAI",
+      modelId: "grok-4.6",
+      modelName: "Grok 4.6",
+      status: "active",
+      variants: [],
+      reasoningEfforts: ["low", "medium", "high", "xhigh"],
+      defaultReasoningEffort: "xhigh",
+      isDefault: false,
+    },
+  ],
+};
+
 function DeliveryPanel(props: {
   status: TaskStatus;
   initialTab?: AgentControlTab | undefined;
@@ -859,26 +892,73 @@ function DeliveryPanel(props: {
   skipping?: boolean;
   deleteConfirming?: boolean;
   onDelete?: () => void;
+  runtimeInventory?: RuntimeInventory | null;
+  mockModels?: boolean;
+  openSideChat?: boolean;
+  openRuntimeMenu?: boolean;
+  customizeRuntime?: boolean;
 }): ReactElement {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [apiReady, setApiReady] = useState(!props.mockModels);
+
+  useLayoutEffect(() => {
+    if (!props.mockModels) return;
+    const previous = window.ctxDesktop;
+    const api: Pick<DesktopApi, "listRuntimeModels"> = {
+      listRuntimeModels: async () => fixtureSideChatModelCatalog,
+    };
+    window.ctxDesktop = { ...previous, ...api } as DesktopApi;
+    setApiReady(true);
+    return () => {
+      if (previous) window.ctxDesktop = previous;
+      else delete window.ctxDesktop;
+    };
+  }, [props.mockModels]);
+
+  useEffect(() => {
+    if (!apiReady) return;
+    if (props.openSideChat) {
+      const button = hostRef.current?.querySelector<HTMLButtonElement>('button[aria-controls="agent-action-side-form"]');
+      button?.click();
+      if (props.customizeRuntime) {
+        requestAnimationFrame(() => {
+          hostRef.current?.querySelector<HTMLButtonElement>(".runtime-inherit-button")?.click();
+          if (props.openRuntimeMenu) {
+            requestAnimationFrame(() => {
+              hostRef.current?.querySelector<HTMLDetailsElement>(".agent-control-runtime-picker details.runtime-picker")?.setAttribute("open", "");
+            });
+          }
+        });
+      } else if (props.openRuntimeMenu) {
+        requestAnimationFrame(() => {
+          hostRef.current?.querySelector<HTMLDetailsElement>(".agent-control-runtime-picker details.runtime-picker")?.setAttribute("open", "");
+        });
+      }
+    }
+  }, [apiReady, props.openSideChat, props.openRuntimeMenu, props.customizeRuntime]);
+
+  if (!apiReady) return <div ref={hostRef} />;
+
   return (
-    <AgentControlPanel
-      {...(props.initialTab ? { initialTab: props.initialTab } : {})}
-      task={makeTask(props.status)}
-      agent={generalist}
-      agents={[generalist, reviewer]}
-      runs={props.runs ?? [defaultRun]}
-      liveSessions={props.liveSessions ?? []}
-      deliveryReview={props.review ?? null}
-      liveDeliveryCheck={props.live ?? null}
-      deliveryCheckTimeoutMs={120_000}
-      busy={props.accepting === true}
-      deliveryAccepting={props.accepting === true}
-      deliverySkippingCheck={props.skipping === true}
-      handoffProgress={null}
-      canResolveDelivery={true}
-      runtimeInventory={null}
-      open={true}
-      focusedRunId={props.focusedRunId ?? null}
+    <div ref={hostRef}>
+      <AgentControlPanel
+        {...(props.initialTab ? { initialTab: props.initialTab } : {})}
+        task={makeTask(props.status)}
+        agent={generalist}
+        agents={[generalist, reviewer]}
+        runs={props.runs ?? [defaultRun]}
+        liveSessions={props.liveSessions ?? []}
+        deliveryReview={props.review ?? null}
+        liveDeliveryCheck={props.live ?? null}
+        deliveryCheckTimeoutMs={120_000}
+        busy={props.accepting === true}
+        deliveryAccepting={props.accepting === true}
+        deliverySkippingCheck={props.skipping === true}
+        handoffProgress={null}
+        canResolveDelivery={true}
+        runtimeInventory={props.runtimeInventory !== undefined ? props.runtimeInventory : null}
+        open={true}
+        focusedRunId={props.focusedRunId ?? null}
       {...(props.runInsights ? { runInsights: props.runInsights } : {})}
       {...(props.sideChatSnippets ? { sideChatSnippets: props.sideChatSnippets } : {})}
       {...(props.onSendSideChatToMain ? { onSendSideChatToMain: props.onSendSideChatToMain } : {})}
@@ -900,6 +980,7 @@ function DeliveryPanel(props: {
       onSendDeliveryFeedback={noop}
       onStopDeliveryCheck={noop}
     />
+    </div>
   );
 }
 
@@ -3350,6 +3431,43 @@ const catalog: FixtureSection[] = [
       { id: "runs-on-accept", title: "Runs on accept", note: "check not run yet", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "runs-tab", title: "Runs tab", note: "runs tab during review", render: () => <DeliveryPanel status="delivery_review" initialTab="runs" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "actions-tab", title: "Actions tab", note: "side chat, handoff, and leave task", render: () => <DeliveryPanel status="delivery_review" initialTab="actions" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      {
+        id: "actions-side-chat",
+        title: "Side chat default model",
+        note: "agent default model with inherit header",
+        render: () => (
+          <div style={{ paddingBottom: 220 }}>
+            <DeliveryPanel
+              status="delivery_review"
+              initialTab="actions"
+              runtimeInventory={makeRuntimeInventory(true)}
+              mockModels
+              openSideChat
+              openRuntimeMenu
+              review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })}
+            />
+          </div>
+        ),
+      },
+      {
+        id: "actions-side-chat-custom",
+        title: "Side chat custom model",
+        note: "customized model with Use Agent default option",
+        render: () => (
+          <div style={{ paddingBottom: 220 }}>
+            <DeliveryPanel
+              status="delivery_review"
+              initialTab="actions"
+              runtimeInventory={makeRuntimeInventory(true)}
+              mockModels
+              openSideChat
+              customizeRuntime
+              openRuntimeMenu
+              review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })}
+            />
+          </div>
+        ),
+      },
       { id: "actions-disabled", title: "Actions disabled", note: "all tabs stay visible while task actions are unavailable", render: () => <DeliveryPanel status="running" initialTab="actions" runs={[]} /> },
       { id: "skip-check", title: "Skip check & accept", note: "rare escape hatch", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "skip-progress", title: "Skip accepting", note: "no stop", render: () => <DeliveryPanel status="delivery_review" accepting skipping review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },

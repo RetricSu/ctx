@@ -102,14 +102,17 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const [handoffConfirming, setHandoffConfirming] = useState(false);
   const [sideChatMessage, setSideChatMessage] = useState("");
   const [actionNote, setActionNote] = useState("");
-  const [actionRuntimeTarget, setActionRuntimeTarget] = useState<RuntimeTarget>(() => props.task.runtimeTarget ?? {
+  const actionAgent = availableAgents.find((agent) => agent.id === actionAgentId) ?? availableAgents[0] ?? null;
+  const actionAgentDefaultTarget: RuntimeTarget = actionAgent?.runtimeDefaults ?? {
     runtimeId: "opencode",
     profileId: null,
     model: null,
     reasoningEffort: null,
-  });
+  };
+  const [actionRuntimeOverride, setActionRuntimeOverride] = useState<RuntimeTarget | null>(null);
+  const actionRuntimeTarget = actionRuntimeOverride ?? actionAgentDefaultTarget;
+  const isActionRuntimeOverridden = Boolean(actionRuntimeOverride);
   const actionCatalog = useRuntimeModelCatalog(props.task.repoId, actionRuntimeTarget);
-  const actionAgent = availableAgents.find((agent) => agent.id === actionAgentId) ?? availableAgents[0] ?? null;
   const ownerName = props.agent?.name ?? "The current Agent";
   const sideRuns = props.runs.filter((run) => run.lane === "side");
   const agentColorById = new Map(props.agents.map((agent) => [agent.id, agent.color]));
@@ -150,10 +153,16 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   ];
 
   useEffect(() => {
-    if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(defaultSideAgent?.id ?? "");
+    if (!availableAgents.some((agent) => agent.id === actionAgentId)) {
+      setActionAgentId(defaultSideAgent?.id ?? "");
+      setActionRuntimeOverride(null);
+    }
   }, [actionAgentId, availableAgents, defaultSideAgent]);
   useEffect(() => {
-    if (!mainInactive) setActionForm(null);
+    if (!mainInactive) {
+      setActionForm(null);
+      setActionRuntimeOverride(null);
+    }
   }, [mainInactive]);
   useEffect(() => {
     if (actionForm !== "handoff") setHandoffConfirming(false);
@@ -181,6 +190,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           props.onStartSideChat(actionAgent.id, sideChatMessage.trim() || SIDE_CHAT_DEFAULT_OPENING, actionRuntimeTarget);
           setSideChatMessage("");
           setActionForm(null);
+          setActionRuntimeOverride(null);
           return;
         }
         // Hand off starts a new task and hands over ownership, so it needs an
@@ -193,6 +203,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
         setActionNote("");
         setActionForm(null);
         setHandoffConfirming(false);
+        setActionRuntimeOverride(null);
       }}
     >
       <div className="agent-action-config-grid">
@@ -204,7 +215,10 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
               aria-label="Agent role"
               value={actionAgent.id}
               disabled={props.busy}
-              onChange={(event) => setActionAgentId(event.target.value)}
+              onChange={(event) => {
+                setActionAgentId(event.target.value);
+                setActionRuntimeOverride(null);
+              }}
             >
               {availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.id === props.task.ownerAgentId ? " (responsible)" : ""}</option>)}
             </select>
@@ -216,8 +230,32 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
             runtimeInventory={props.runtimeInventory}
             runtimeTarget={actionRuntimeTarget}
             modelCatalog={actionCatalog.catalog}
-            disabled={props.busy || actionCatalog.state !== "ready"}
-            onChange={setActionRuntimeTarget}
+            disabled={props.busy}
+            modelState={actionCatalog.state === "idle" ? "loading" : actionCatalog.state}
+            summaryMode={isActionRuntimeOverridden ? "custom" : "default"}
+            menuHeader={isActionRuntimeOverridden ? (
+              <button
+                className="runtime-inherit-button"
+                type="button"
+                onClick={() => setActionRuntimeOverride(null)}
+              >
+                {actionAgent ? `Use ${actionAgent.name}'s default` : "Use Agent default"}
+              </button>
+            ) : (
+              <div className="runtime-inherited-header">
+                <div className="runtime-inherited-note">
+                  {actionAgent ? `Using ${actionAgent.name}'s runtime default.` : "Using the Agent's runtime default."}
+                </div>
+                <button
+                  className="runtime-inherit-button"
+                  type="button"
+                  onClick={() => setActionRuntimeOverride(actionRuntimeTarget)}
+                >
+                  {actionForm === "side" ? "Customize for this side chat" : "Customize for this handoff"}
+                </button>
+              </div>
+            )}
+            onChange={setActionRuntimeOverride}
           />
           {actionCatalog.state === "error" ? (
             <div className="agent-action-catalog-error" role="alert">
@@ -366,7 +404,10 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                       aria-expanded={actionForm === "side"}
                       aria-controls="agent-action-side-form"
                       disabled={sideChatUnavailable}
-                      onClick={() => setActionForm(actionForm === "side" ? null : "side")}
+                      onClick={() => {
+                        setActionForm(actionForm === "side" ? null : "side");
+                        setActionRuntimeOverride(null);
+                      }}
                     >
                       <span className="agent-action-icon is-consult"><MessagesSquare size={15} /></span>
                       <span className="agent-action-copy">
@@ -384,7 +425,10 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                       aria-expanded={actionForm === "handoff"}
                       aria-controls="agent-action-handoff-form"
                       disabled={actionUnavailable || sideChatActive}
-                      onClick={() => setActionForm(actionForm === "handoff" ? null : "handoff")}
+                      onClick={() => {
+                        setActionForm(actionForm === "handoff" ? null : "handoff");
+                        setActionRuntimeOverride(null);
+                      }}
                     >
                       <span className="agent-action-icon is-handoff"><ArrowRightLeft size={15} /></span>
                       <span className="agent-action-copy">
