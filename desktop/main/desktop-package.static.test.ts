@@ -8,6 +8,7 @@ const packageJson = JSON.parse(readFileSync(path.join(process.cwd(), "package.js
   build: {
     files: Array<string | { filter?: string | string[] }>;
     asarUnpack: string[];
+    extraResources: Array<{ from: string; to: string }>;
   };
 };
 const workerSource = readFileSync(path.join(process.cwd(), "desktop", "main", "speech-worker.ts"), "utf8");
@@ -46,6 +47,13 @@ test("native speech and terminal addons stay production dependencies and unpacke
   assert.ok(packageJson.dependencies["node-pty"]);
   assert.ok(packageJson.build.asarUnpack.includes("**/*.node"));
   assert.ok(packageJson.build.asarUnpack.includes("**/node-pty/**"));
+});
+
+test("the built-in merge-and-accept script ships outside the app archive", () => {
+  assert.deepEqual(packageJson.build.extraResources, [{
+    from: "scripts/merge-and-accept.sh",
+    to: "merge-and-accept.sh",
+  }]);
 });
 
 test("legacy Transformers.js STT source path remains available", () => {

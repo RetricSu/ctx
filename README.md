@@ -150,13 +150,13 @@ The repository's `ci` script builds the CLI, runs all tests, and then executes
 ## Accept and merge from a task worktree
 
 The Desktop acceptance field runs one shell command in the task worktree. It
-supports a command chain or a multiline shell script. For the per-task gate,
-copy `scripts/accept-check-fast.sh` and
-`scripts/accept-and-merge-master.sh` into the project and configure the
-acceptance command as:
+supports a command chain or a multiline shell script. Choose **Merge commit**
+or **Squash merge** in the project acceptance settings to append Ctx Desktop's
+built-in merge action after the project's checks. Projects only need to provide
+their own check command, for example:
 
 ```bash
-pnpm install && ./scripts/accept-check-fast.sh && ./scripts/accept-and-merge-master.sh
+pnpm install && ./scripts/accept-check-fast.sh
 ```
 
 The fast gate runs the repository checks, the desktop typecheck, and the
@@ -173,17 +173,18 @@ pnpm install && ./scripts/pre-release-check.sh
 
 The release gate runs the complete `test:desktop:full` suite and does not merge
 or push. The Agent must commit the task changes before the acceptance command
-runs. `accept-and-merge-master.sh` only verifies that the task worktree is
-clean, the primary checkout is clean and on `master`, and merges the task
-branch with `--no-ff`. It does not create commits, push, or remove the
-worktree. Before changing the primary checkout, it uses
+runs. The built-in `merge-and-accept.sh` verifies that both checkouts are clean,
+uses the branch currently checked out in the primary worktree as its target,
+and either merges with `--no-ff` or creates one squash commit. It does not push
+or remove the worktree. Before changing the primary checkout, it uses
 `git merge-tree --write-tree` to preview the exact two commits and reject
 conflicts. A conflict therefore leaves `master` and its working tree
 untouched; resolve it in the task worktree, commit the fix, and retry
 acceptance. If the real merge fails after a clean preview, the script also
 attempts to abort that merge before reporting failure. Any failed check,
 dirty checkout, wrong branch, or merge conflict fails acceptance. Review the
-merge before pushing.
+merge before pushing. `scripts/accept-and-merge-master.sh` remains as a
+compatibility wrapper for the earlier merge-only setup.
 
 ## Desktop UI fixtures
 

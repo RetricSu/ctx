@@ -322,6 +322,9 @@ app.whenReady().then(async () => {
     stateRoot,
     store: stateStore,
     candidateGenerator: new RuntimeCandidateGenerator((target) => runtimeRegistry.createService(target)),
+    mergeAndAcceptScriptPath: app.isPackaged
+      ? path.join(process.resourcesPath, "merge-and-accept.sh")
+      : path.join(app.getAppPath(), "scripts", "merge-and-accept.sh"),
   });
   await projectService.recoverTransientTasksAfterRestart();
   await projectService.ensureInboxProject();

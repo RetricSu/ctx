@@ -101,7 +101,7 @@ function makeMainRepo(prefix = "ctx-desktop-main-repo-"): string {
 
 function makeService(
   stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-")),
-  options: Pick<ProjectServiceOptions, "candidateGenerator" | "checkTimeoutMs" | "checkEnvironment"> = {},
+  options: Pick<ProjectServiceOptions, "candidateGenerator" | "checkTimeoutMs" | "checkEnvironment" | "mergeAndAcceptScriptPath"> = {},
 ): ProjectService {
   let counter = 0;
   return new ProjectService({
@@ -1602,9 +1602,10 @@ test("acceptance check keeps a tailed sidecar log that readCheckLog can page", a
 
 test("acceptance check uses the saved timeout, streams output, and exposes task worktree variables", async () => {
   const repo = makeRepo();
-  const service = makeService();
+  const mergeScriptPath = "/opt/ctx/merge-and-accept.sh";
+  const service = makeService(undefined, { mergeAndAcceptScriptPath: mergeScriptPath });
   const preflight = await service.selectRepository(repo);
-  const command = "printf '%s\\n%s\\n' \"$CTX_WORKTREE\" \"$CTX_BRANCH\"; printf warning >&2";
+  const command = "printf '%s\\n%s\\n%s\\n' \"$CTX_WORKTREE\" \"$CTX_BRANCH\" \"$CTX_MERGE_AND_ACCEPT\"; printf warning >&2";
   const saved = await service.updateProjectAcceptCheck(preflight.repoId, command, 4_321);
   const task = await service.createTask({ repoId: preflight.repoId, title: "Script environment", checkCommand: "" });
   git(task.worktreePath, "checkout", "-b", "post-check-branch");
@@ -1617,9 +1618,11 @@ test("acceptance check uses the saved timeout, streams output, and exposes task 
   assert.deepEqual(events[0], { taskId: task.id, kind: "started", command, timeoutMs: 4_321 });
   assert.equal(events.some((event) => event.kind === "output" && event.stream === "stdout" && event.text.includes(task.worktreePath)), true);
   assert.equal(events.some((event) => event.kind === "output" && event.stream === "stdout" && event.text.includes("post-check-branch")), true);
+  assert.equal(events.some((event) => event.kind === "output" && event.stream === "stdout" && event.text.includes(mergeScriptPath)), true);
   assert.equal(events.some((event) => event.kind === "output" && event.stream === "stderr" && event.text.includes("warning")), true);
   const review = await service.getLatestDeliveryReview(task.id);
   assert.match(review?.check.stdout ?? "", /post-check-branch/);
+  assert.match(review?.check.stdout ?? "", /merge-and-accept\.sh/);
   assert.match(review?.check.stderr ?? "", /warning/);
 });
 
