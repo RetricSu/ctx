@@ -24,6 +24,7 @@ import {
   type CompleteProjectMemoryInterviewInput,
   type GenerateCandidatesInput,
   type CreateHandoffTaskInput,
+  type StartPairWatchInput,
   type StartSideChatInput,
   type ResumeSideChatInput,
   type ImageAttachmentInput,
@@ -358,6 +359,7 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.updateTaskOwner, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertUpdateTaskOwnerInput(input);
+    await runService.dockPair(parsed.taskId, "Task owner changed.");
     return projectService.setTaskOwner(parsed.taskId, parsed.owner);
   });
 
@@ -512,6 +514,11 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     assertString(storageId, "storageId");
     return runService.readImageAttachment(storageId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.startPairWatch, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.startPairWatch(assertStartPairWatchInput(input));
   });
 
   ipcMain.handle(DESKTOP_IPC.startSideChat, async (event, input: unknown) => {
@@ -1135,6 +1142,21 @@ function assertUpdateAgentContinuityInput(value: unknown): UpdateAgentContinuity
   assertString(input.text, "continuityText");
   if (input.text.length > 600) throw new Error("continuityText is too long.");
   return { id: input.id, text: input.text };
+}
+
+function assertStartPairWatchInput(value: unknown): StartPairWatchInput {
+  const input = assertObject(value, "Pair watch input", ["taskId", "agentId", "message", "runtimeOverride"]);
+  assertString(input.taskId, "taskId");
+  assertString(input.agentId, "agentId");
+  if (input.message !== undefined && (typeof input.message !== "string" || input.message.length > 4_000)) {
+    throw new Error("message must be text no longer than 4,000 characters.");
+  }
+  return {
+    taskId: input.taskId,
+    agentId: input.agentId,
+    ...(input.message !== undefined ? { message: input.message.trim() } : {}),
+    ...(input.runtimeOverride === undefined ? {} : { runtimeOverride: assertRuntimeTarget(input.runtimeOverride) }),
+  };
 }
 
 function assertStartSideChatInput(value: unknown): StartSideChatInput {

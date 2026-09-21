@@ -316,6 +316,7 @@ export function App(): ReactElement {
   const sideRunIdsRef = useRef(new Set<string>());
   const memberRunIdsRef = useRef(new Set<string>());
   const directRunIdsRef = useRef(new Set<string>());
+  const pairRunIdsRef = useRef(new Set<string>());
   const hiddenSideChatLaunchTaskRef = useRef<string | null>(null);
   const memoryTargetRepoRef = useRef<string | null>(null);
   const activeRepoRef = useRef<string | null>(null);
@@ -515,11 +516,14 @@ export function App(): ReactElement {
   const sideRuns = useMemo(() => agentRuns.filter((run) => run.lane === "side"), [agentRuns]);
   const memberRuns = useMemo(() => agentRuns.filter((run) => run.lane === "member"), [agentRuns]);
   const directRuns = useMemo(() => agentRuns.filter((run) => run.lane === "direct"), [agentRuns]);
+  const pairRuns = useMemo(() => agentRuns.filter((run) => run.lane === "pair"), [agentRuns]);
   const sideRunIdKey = sideRuns.map((run) => run.id).join("\0");
   const sideRunIds = useMemo(() => new Set(sideRuns.map((run) => run.id)), [sideRunIdKey]);
   const memberRunIds = useMemo(() => new Set(memberRuns.map((run) => run.id)), [memberRuns.map((run) => run.id).join("\0")]);
   const directRunIdKey = directRuns.map((run) => run.id).join("\0");
   const directRunIds = useMemo(() => new Set(directRuns.map((run) => run.id)), [directRunIdKey]);
+  const pairRunIdKey = pairRuns.map((run) => run.id).join("\0");
+  const pairRunIds = useMemo(() => new Set(pairRuns.map((run) => run.id)), [pairRunIdKey]);
   const mainRunVersion = agentRuns
     .filter((run) => run.lane === "main")
     .map((run) => `${run.id}:${run.updatedAt}`)
@@ -528,8 +532,8 @@ export function App(): ReactElement {
   const latestMainRun = mainRuns.at(-1) ?? null;
   const selectedTimeline = useMemo(() => selectedTask
     ? taskTimeline.filter((item) => item.taskId === selectedTask.id
-      && !(item.kind === "run" && item.event.runId != null && (sideRunIds.has(item.event.runId) || memberRunIds.has(item.event.runId) || directRunIds.has(item.event.runId))))
-    : [], [selectedTask, sideRunIds, memberRunIds, directRunIds, taskTimeline]);
+      && !(item.kind === "run" && item.event.runId != null && (sideRunIds.has(item.event.runId) || memberRunIds.has(item.event.runId) || directRunIds.has(item.event.runId) || pairRunIds.has(item.event.runId))))
+    : [], [selectedTask, sideRunIds, memberRunIds, directRunIds, pairRunIds, taskTimeline]);
   const sideChatRun = useMemo(() => {
     if (!selectedTask) return null;
     const runId = sideChatByTask[selectedTask.id];
@@ -1903,6 +1907,23 @@ export function App(): ReactElement {
     }
   }, [agents, beginTaskAction, endTaskAction, selectedTask]);
 
+  const startPairWatch = useCallback(async (agentId: string, message?: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    const taskId = selectedTask.id;
+    setAgentPanelOpen(false);
+    beginTaskAction(taskId, "pair-watch");
+    setNotice(null);
+    try {
+      await api.startPairWatch({ taskId, agentId, ...(message ? { message } : {}) });
+      await Promise.all([refreshWorkspace(), loadTaskOrchestration(taskId)]);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      endTaskAction(taskId, "pair-watch");
+    }
+  }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, selectedTask]);
+
   const sendSideChatMessage = useCallback(async (message: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || !sideChatRun) return false;
@@ -2477,12 +2498,13 @@ export function App(): ReactElement {
     const runsToHydrate = agentRuns.filter((run) => run.taskId === selectedTask.id);
     if (runsToHydrate.length === 0) return;
     let cancelled = false;
-    const mainRuns = runsToHydrate.filter((run) => run.lane !== "side" && run.lane !== "member" && run.lane !== "direct");
+    const mainRuns = runsToHydrate.filter((run) => run.lane !== "side" && run.lane !== "member" && run.lane !== "direct" && run.lane !== "pair");
     const sideHydrate = runsToHydrate.filter((run) => run.lane === "side");
-    const memberHydrate = runsToHydrate.filter((run) => run.lane === "member" || run.lane === "direct");
+    const memberHydrate = runsToHydrate.filter((run) => run.lane === "member" || run.lane === "direct" || run.lane === "pair");
     for (const run of sideHydrate) sideRunIdsRef.current.add(run.id);
     for (const run of memberHydrate) {
       if (run.lane === "direct") directRunIdsRef.current.add(run.id);
+      else if (run.lane === "pair") pairRunIdsRef.current.add(run.id);
       else memberRunIdsRef.current.add(run.id);
     }
     void Promise.all([
@@ -2532,10 +2554,11 @@ export function App(): ReactElement {
       if (event.lane === "side" && event.runId) sideRunIdsRef.current.add(event.runId);
       if (event.lane === "member" && event.runId) memberRunIdsRef.current.add(event.runId);
       if (event.lane === "direct" && event.runId) directRunIdsRef.current.add(event.runId);
+      if (event.lane === "pair" && event.runId) directRunIdsRef.current.add(event.runId);
       const isSideEvent = event.lane === "side" || Boolean(event.runId && sideRunIdsRef.current.has(event.runId));
       const isMemberEvent = event.lane === "member" || Boolean(event.runId && memberRunIdsRef.current.has(event.runId));
       // Direct cards share the member timeline bucket; each card filters by runId.
-      const isDirectEvent = event.lane === "direct" || Boolean(event.runId && directRunIdsRef.current.has(event.runId));
+      const isDirectEvent = event.lane === "direct" || event.lane === "pair" || Boolean(event.runId && directRunIdsRef.current.has(event.runId));
       const isLeaderEvent = !isSideEvent && !isMemberEvent && !isDirectEvent;
       const append = () => {
         const appendTo = isSideEvent ? setSideTimeline : isMemberEvent || isDirectEvent ? setMemberTimeline : setTaskTimeline;
@@ -2645,6 +2668,7 @@ export function App(): ReactElement {
         if (event.agentRun.lane === "side") sideRunIdsRef.current.add(event.agentRun.id);
         if (event.agentRun.lane === "member") memberRunIdsRef.current.add(event.agentRun.id);
         if (event.agentRun.lane === "direct") directRunIdsRef.current.add(event.agentRun.id);
+        if (event.agentRun.lane === "pair") pairRunIdsRef.current.add(event.agentRun.id);
         if (event.taskId === selectedTaskId) {
           setAgentRuns((current) => upsertAgentRun(current, event.agentRun));
           if (event.agentRun.lane === "side"
@@ -3001,6 +3025,7 @@ export function App(): ReactElement {
                   }
                 }}
                 onStartSideChat={(agentId, message, runtimeTarget) => void startSideChat(agentId, message, runtimeTarget)}
+                onStartPairWatch={(agentId, message) => void startPairWatch(agentId, message)}
                 onCreateHandoffTask={(agentId, note, runtimeTarget) => void createHandoffTask(agentId, note, runtimeTarget)}
                 onOpenSideChat={openSideChat}
                 sideChatSnippets={sideChatSnippets}
@@ -3159,6 +3184,7 @@ export function App(): ReactElement {
               memberRuns={memberRuns}
               memberTimeline={memberTimeline}
               directRuns={directRuns}
+              pairRuns={pairRuns}
               onDirectFollowup={sendDirectCardFollowup}
               assignments={assignments}
               liveSessions={liveSessions}

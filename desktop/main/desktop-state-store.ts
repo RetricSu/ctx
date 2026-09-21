@@ -762,7 +762,7 @@ function isAgentRun(value: unknown): value is AgentRun {
     && typeof value.id === "string"
     && typeof value.taskId === "string"
     && Number.isInteger(value.attempt)
-    && (value.lane === "main" || value.lane === "side" || value.lane === "member" || value.lane === "direct")
+    && (value.lane === "main" || value.lane === "side" || value.lane === "member" || value.lane === "direct" || value.lane === "pair")
     && isRecord(value.agent)
     && isRuntimeTarget(value.runtimeTarget)
     && isTaskAccessMode(value.effectiveAccessMode)

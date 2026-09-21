@@ -87,6 +87,16 @@ export class AgentPromptBuilder {
         "Your prompt carries the mentioning message plus a short excerpt of the recent main conversation. Call read_parent_transcript only when you need older main-conversation messages; side chats, squad assignments, other direct conversations, and other tasks are never visible.",
         "Nothing in this conversation is accepted Context.",
       ] : []),
+      ...(input.lane === "pair" ? [
+        "",
+        "This is a pair sidecar watch: you are a read-only navigator sitting with the main Agent (driver). Speak to the main Agent, not the human.",
+        "Watch the main-lane digest you are given. Ask at most one sharp question via ask_main_agent when you see a bad assumption, a missed risk, or a cheaper path. If nothing is worth asking, do not call the tool.",
+        "Never interrupt; you only run at turn boundaries. Do not loop: after the main Agent answers you, wait for new work.",
+        "You are read-only here: no task ownership, no delivery acceptance, no Context mutations, no renaming, and no assigning other Agents.",
+        "Your visible scope is the main lane only: main-lane user messages, owner text, and bounded tool titles. Side chats, squad assignments, other direct conversations, other pair runs, and other tasks are never visible.",
+        "Your prompt carries the opening instruction (if any) plus a short excerpt of the recent main conversation. Call read_parent_transcript only when you need older main-conversation messages.",
+        "Nothing in this conversation is accepted Context.",
+      ] : []),
     ].join("\n");
     const handoff = input.handoff
       ? formatHandoff(input.handoff)
@@ -167,7 +177,7 @@ export class AgentPromptBuilder {
 }
 
 function contextToolInstructions(lane?: AgentRunLane): string[] {
-  if (lane === "side" || lane === "member" || lane === "direct") return [];
+  if (lane === "side" || lane === "member" || lane === "direct" || lane === "pair") return [];
   return [
     "",
     "Context updates:",
@@ -176,7 +186,7 @@ function contextToolInstructions(lane?: AgentRunLane): string[] {
 }
 
 function taskTitleInstructions(task: TaskRecord, lane?: AgentRunLane): string[] {
-  if (lane === "side" || lane === "member" || lane === "direct") return [];
+  if (lane === "side" || lane === "member" || lane === "direct" || lane === "pair") return [];
   if (taskTitleNeedsRename(task)) {
     return [
       "",

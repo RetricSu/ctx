@@ -11,6 +11,8 @@ import {
   CircleX,
   Clipboard,
   Clock3,
+  ExternalLink,
+  Eye,
   FastForward,
   FolderOpen,
   History,
@@ -50,6 +52,7 @@ export type AgentControlTab = "delivery" | "runs" | "actions";
 
 interface AgentControlPanelProps {
   initialTab?: AgentControlTab | undefined;
+  initialActionForm?: "side" | "handoff" | "pair" | undefined;
   task: TaskRecord;
   agent: AgentDefinition | null;
   squadName?: string | null;
@@ -71,6 +74,7 @@ interface AgentControlPanelProps {
   onStartSideChat(agentId: string, message: string, runtimeTarget: RuntimeTarget): void;
   onCreateHandoffTask(agentId: string, note: string, runtimeTarget: RuntimeTarget): void;
   onOpenSideChat(runId: string): void;
+  onStartPairWatch?(agentId: string, message?: string): void;
   /** One-click forward of a past side chat to the main Agent (same path as the drawer footer). */
   onSendSideChatToMain?(runId: string): void;
   /** First user question per side run, keyed by run id; filled by the App from the recorded timeline. */
@@ -98,9 +102,10 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const availableAgents = props.agents.filter((agent) => agent.status === "active");
   const defaultSideAgent = availableAgents.find((agent) => agent.id !== props.task.ownerAgentId) ?? availableAgents[0] ?? null;
   const [actionAgentId, setActionAgentId] = useState(defaultSideAgent?.id ?? "");
-  const [actionForm, setActionForm] = useState<null | "side" | "handoff">(null);
+  const [actionForm, setActionForm] = useState<null | "side" | "handoff" | "pair">(props.initialActionForm ?? null);
   const [handoffConfirming, setHandoffConfirming] = useState(false);
   const [sideChatMessage, setSideChatMessage] = useState("");
+  const [pairMessage, setPairMessage] = useState("");
   const [actionNote, setActionNote] = useState("");
   const [actionRuntimeTarget, setActionRuntimeTarget] = useState<RuntimeTarget>(() => props.task.runtimeTarget ?? {
     runtimeId: "opencode",
@@ -116,6 +121,11 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const sideChatActive = hasLiveSideSession(props.liveSessions, props.task.id);
   const mainInactive = ["ready_to_run", "needs_attention", "delivery_review"].includes(props.task.status);
   const actionUnavailable = props.busy || !mainInactive || !actionAgent;
+  const taskStarted = props.runs.some((run) => run.lane === "main") || props.task.agentSnapshot !== null || props.task.status !== "ready_to_run";
+  const livePair = props.liveSessions.some((session) => session.lane === "pair" && session.taskId === props.task.id) || props.runs.some((run) => run.lane === "pair" && isAgentRunInProgress(run.status));
+  const notTaskOwner = (candidate: AgentDefinition) => candidate.id !== props.task.ownerAgentId;
+  const pairCandidates = availableAgents.filter(notTaskOwner);
+  const pairUnavailable = !taskStarted || pairCandidates.length === 0 || livePair;
   const sideChatUnavailable = actionUnavailable || sideChatActive;
   const showLeaveTask = canAbandonTask(props.task.status);
   const showDeleteTask = canDeleteTask(props.task) && Boolean(props.onDelete);
@@ -153,8 +163,8 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
     if (!availableAgents.some((agent) => agent.id === actionAgentId)) setActionAgentId(defaultSideAgent?.id ?? "");
   }, [actionAgentId, availableAgents, defaultSideAgent]);
   useEffect(() => {
-    if (!mainInactive) setActionForm(null);
-  }, [mainInactive]);
+    if (!mainInactive && actionForm !== "pair") setActionForm(null);
+  }, [mainInactive, actionForm]);
   useEffect(() => {
     if (actionForm !== "handoff") setHandoffConfirming(false);
   }, [actionForm]);
@@ -265,6 +275,56 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
           </div>
         </div>
       ) : null}
+    </form>
+  ) : null;
+
+  const pairForm = actionForm === "pair" && actionAgent ? (
+    <form
+      id="agent-action-pair-form"
+      className="agent-action-form"
+      aria-label="Configure pair sidecar"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (props.busy || pairUnavailable) return;
+        props.onStartPairWatch?.(actionAgent.id, pairMessage.trim() || undefined);
+        setPairMessage("");
+        setActionForm(null);
+      }}
+    >
+      <div className="agent-action-config-grid">
+        <label className="agent-control-target-picker">
+          <small>Pair with</small>
+          <span className="agent-control-agent-select">
+            <i style={{ background: actionAgent.color }} />
+            <select
+              aria-label="Agent role"
+              value={actionAgent.id}
+              disabled={props.busy}
+              onChange={(event) => setActionAgentId(event.target.value)}
+            >
+              {pairCandidates.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+            </select>
+          </span>
+        </label>
+      </div>
+      <label className="agent-action-prompt">
+        <small>Opening instruction<em>Optional</em></small>
+        <textarea
+          rows={3}
+          maxLength={4000}
+          placeholder="Anything they should watch for? (optional)"
+          value={pairMessage}
+          onChange={(event) => setPairMessage(event.target.value)}
+        />
+      </label>
+      <p className="agent-action-boundary"><ShieldAlert size={13} />Read-only observer; talks to the Main Agent, not to you.</p>
+      <button
+        className="button-primary"
+        type="submit"
+        disabled={props.busy || pairUnavailable}
+      >
+        Start watching
+      </button>
     </form>
   ) : null;
 
@@ -394,6 +454,24 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                       <ChevronRight className="agent-action-chevron" size={15} />
                     </button>
                     {actionForm === "handoff" ? actionConfiguration : null}
+                  </div>
+                  <div className="agent-action-option">
+                    <button
+                      className={`agent-action${actionForm === "pair" ? " is-selected" : ""}`}
+                      type="button"
+                      aria-expanded={actionForm === "pair"}
+                      aria-controls="agent-action-pair-form"
+                      disabled={pairUnavailable}
+                      onClick={() => setActionForm(actionForm === "pair" ? null : "pair")}
+                    >
+                      <span className="agent-action-icon is-pair"><Eye size={15} /></span>
+                      <span className="agent-action-copy">
+                        <strong>Pair</strong>
+                        <small>Watch the main Agent and raise bounded questions. Read-only.</small>
+                      </span>
+                      <ChevronRight className="agent-action-chevron" size={15} />
+                    </button>
+                    {actionForm === "pair" ? pairForm : null}
                   </div>
                 </div>
                 {!actionAgent ? <p className="agent-control-empty">No other active Agent is available.</p> : null}

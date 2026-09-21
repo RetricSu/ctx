@@ -509,3 +509,160 @@ function timelineOrder(sequence: number | undefined, occurredAt: string): number
   const timestamp = Date.parse(occurredAt);
   return Number.isFinite(timestamp) ? timestamp * 1_000 : 0;
 }
+
+export interface PairNail {
+  id: string;
+  question: string;
+  answer: string | null;
+  state: "Asked" | "Answered" | "Held" | "Dropped";
+  askedAt?: string;
+}
+
+export function extractPairNails(
+  pairRun: AgentRun,
+  pairTimeline: TaskTimelineItem[],
+  mainTimeline: TaskTimelineItem[],
+  isLive: boolean,
+  mainStatus?: string,
+): PairNail[] {
+  const nails: PairNail[] = [];
+
+  const askedQuestions: Array<{ id: string; question: string; createdAt?: string }> = [];
+  for (const item of pairTimeline) {
+    if (item.kind !== "run") continue;
+    const event = item.event;
+    if (event.kind === "tool" && event.tool === "ask_main_agent") {
+      let question = event.title || "";
+      if (event.detail) {
+        try {
+          const parsed = JSON.parse(event.detail);
+          if (typeof parsed?.question === "string") question = parsed.question;
+        } catch {
+          if (!question) question = event.detail;
+        }
+      }
+      if (question) {
+        askedQuestions.push({ id: item.id, question, createdAt: item.createdAt });
+      }
+    }
+  }
+
+  const deliveredExchanges: Array<{
+    followupId: string;
+    question: string;
+    answer: string;
+    hasPermissionPending: boolean;
+    isFinished: boolean;
+    createdAt?: string;
+  }> = [];
+
+  let currentExchange: {
+    followupId: string;
+    question: string;
+    answer: string;
+    hasPermissionPending: boolean;
+    isFinished: boolean;
+    createdAt?: string;
+  } | null = null;
+
+  for (const item of mainTimeline) {
+    if (item.kind === "local") {
+      if (currentExchange) {
+        currentExchange.isFinished = true;
+        currentExchange = null;
+      }
+      continue;
+    }
+    if (item.kind !== "run") continue;
+    const event = item.event;
+    if (event.kind === "followup") {
+      if (event.source === "pair-question") {
+        if (currentExchange) currentExchange.isFinished = true;
+        currentExchange = {
+          followupId: item.id,
+          question: event.message,
+          answer: "",
+          hasPermissionPending: false,
+          isFinished: false,
+          createdAt: item.createdAt,
+        };
+        deliveredExchanges.push(currentExchange);
+      } else {
+        if (currentExchange) {
+          currentExchange.isFinished = true;
+          currentExchange = null;
+        }
+      }
+      continue;
+    }
+    if (currentExchange) {
+      if (event.kind === "text") {
+        currentExchange.answer += event.text;
+      } else if (event.kind === "permission" || event.kind === "question") {
+        currentExchange.hasPermissionPending = true;
+      } else if (event.kind === "idle" || (event.kind === "status" && (event.status === "idle" || event.status === "delivery_review"))) {
+        currentExchange.isFinished = true;
+        currentExchange = null;
+      }
+    }
+  }
+
+  const matchedExchangeIndices = new Set<number>();
+
+  for (let i = 0; i < askedQuestions.length; i++) {
+    const asked = askedQuestions[i]!;
+    let matchIdx = deliveredExchanges.findIndex((ex, idx) => !matchedExchangeIndices.has(idx) && (ex.question === asked.question || ex.question.includes(asked.question) || asked.question.includes(ex.question)));
+    if (matchIdx < 0 && i < deliveredExchanges.length && !matchedExchangeIndices.has(i)) {
+      matchIdx = i;
+    }
+
+    if (matchIdx >= 0) {
+      matchedExchangeIndices.add(matchIdx);
+      const ex = deliveredExchanges[matchIdx]!;
+      let state: PairNail["state"] = "Asked";
+      if (ex.hasPermissionPending) {
+        state = "Held";
+      } else if (ex.answer.trim() && (ex.isFinished || mainStatus === "idle" || mainStatus === "delivery_review")) {
+        state = "Answered";
+      } else {
+        state = "Asked";
+      }
+      nails.push({
+        id: asked.id,
+        question: asked.question,
+        answer: ex.answer.trim() || null,
+        state,
+        askedAt: asked.createdAt,
+      });
+    } else {
+      const state: PairNail["state"] = isLive ? "Asked" : "Dropped";
+      nails.push({
+        id: asked.id,
+        question: asked.question,
+        answer: null,
+        state,
+        askedAt: asked.createdAt,
+      });
+    }
+  }
+
+  for (let idx = 0; idx < deliveredExchanges.length; idx++) {
+    if (matchedExchangeIndices.has(idx)) continue;
+    const ex = deliveredExchanges[idx]!;
+    let state: PairNail["state"] = "Asked";
+    if (ex.hasPermissionPending) {
+      state = "Held";
+    } else if (ex.answer.trim()) {
+      state = "Answered";
+    }
+    nails.push({
+      id: ex.followupId,
+      question: ex.question,
+      answer: ex.answer.trim() || null,
+      state,
+      askedAt: ex.createdAt,
+    });
+  }
+
+  return nails;
+}

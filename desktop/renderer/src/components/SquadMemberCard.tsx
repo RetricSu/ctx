@@ -2,10 +2,12 @@ import { useState, type ReactElement } from "react";
 import { ArrowUp, ChevronDown, CircleCheck, CircleX, LoaderCircle, ShieldAlert } from "lucide-react";
 import type { AgentRun, LiveAgentSession, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
 import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
-import type { TaskTimelineItem } from "../task-timeline.js";
+import type { TaskTimelineItem, PairNail } from "../task-timeline.js";
 import { stripContinuityCandidates } from "../task-timeline.js";
 import { friendlyErrorMessage, MarkdownMessage, modelAttributionTitle, oneLineGoal, PermissionPrompt, QuestionPrompt, ThreadMessage, ToolEvent } from "./Conversation.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
+
+
 
 interface SquadMemberCardProps {
   run: AgentRun;
@@ -16,6 +18,14 @@ interface SquadMemberCardProps {
   inviter?: string | null;
   /** Direct lane only: send a card follow-up into this direct conversation. */
   onFollowup?: ((message: string) => Promise<void> | void) | undefined;
+  /** Pair lane only: owner agent name for Discussing with {owner} */
+  ownerName?: string | null;
+  /** Pair lane only: main agent is answering the question */
+  isMainAnswering?: boolean;
+  /** Pair lane only: question is blocked on permission */
+  isMainNeedsPermission?: boolean;
+  /** Pair lane only: extracted nails */
+  pairNails?: PairNail[];
   liveSessions: readonly LiveAgentSession[];
   timeline: TaskTimelineItem[];
   busyAction: string | null;
@@ -30,20 +40,38 @@ interface SquadMemberCardProps {
 export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
   const [open, setOpen] = useState(() => isAgentRunInProgress(props.run.status));
   const isDirect = props.run.lane === "direct";
+  const isPair = props.run.lane === "pair";
   const live = hasLiveRun(props.liveSessions, props.run.id) && isAgentRunInProgress(props.run.status);
   const pendingPermission = props.timeline.some((item) => item.kind === "run" && item.event.kind === "permission" && !props.repliedPermissionIds.has(item.event.request.requestId));
-  const tone = live || pendingPermission ? "working" : props.run.status === "failed" || props.run.status === "needs_attention" ? "danger" : props.run.status === "completed" || (isDirect && props.run.status === "idle") ? "success" : "muted";
-  const StatusIcon = live ? LoaderCircle : props.run.status === "failed" ? CircleX : pendingPermission ? ShieldAlert : CircleCheck;
-  const label = pendingPermission
-    ? "Needs permission"
-    : live
-      ? "Working"
-      : isDirect
-        ? directCardLabel(props.run.status, props.inviter ?? null)
-        : props.run.status === "completed"
-          ? "Returned to leader"
-          : props.run.status.replaceAll("_", " ");
+  const tone = isPair
+    ? (props.run.status === "stopped" || props.run.status === "stale" || props.run.status === "failed" || props.run.status === "completed" || !live
+      ? "muted"
+      : props.isMainNeedsPermission
+        ? "danger"
+        : "working")
+    : (live || pendingPermission ? "working" : props.run.status === "failed" || props.run.status === "needs_attention" ? "danger" : props.run.status === "completed" || (isDirect && props.run.status === "idle") ? "success" : "muted");
+  const StatusIcon = isPair
+    ? (tone === "working" ? LoaderCircle : tone === "danger" ? ShieldAlert : CircleCheck)
+    : (live ? LoaderCircle : props.run.status === "failed" ? CircleX : pendingPermission ? ShieldAlert : CircleCheck);
+  const label = isPair
+    ? (props.run.status === "stopped" || props.run.status === "stale" || props.run.status === "failed" || props.run.status === "completed" || !live
+      ? "Docked"
+      : props.isMainNeedsPermission
+        ? "Needs you"
+        : props.isMainAnswering
+          ? `Discussing with ${props.ownerName ?? "owner"}`
+          : "Watching")
+    : (pendingPermission
+      ? "Needs permission"
+      : live
+        ? "Working"
+        : isDirect
+          ? directCardLabel(props.run.status, props.inviter ?? null)
+          : props.run.status === "completed"
+            ? "Returned to leader"
+            : props.run.status.replaceAll("_", " "));
   const memberAvatarTitle = modelAttributionTitle(props.run.runtimeTarget.model?.modelId);
+  const hasPairAlert = isPair && (props.pairNails?.some((n) => n.state === "Asked" || n.state === "Answered") ?? false);
   return (
     <article className={`squad-member-card is-${tone}${open ? " is-open" : ""}`}>
       <button type="button" className="squad-member-card-header" onClick={() => setOpen((current) => !current)} aria-expanded={open}>
@@ -59,11 +87,45 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
       </button>
       {open ? (
         <div className="squad-member-card-body">
-          {props.goal ? <p className="squad-member-card-brief">{props.goal}</p> : null}
-          {renderMemberTimeline(props)}
-          {isDirect && props.onFollowup ? <DirectFollowupRow agentName={props.run.agent.name} onSend={props.onFollowup} /> : null}
-          {live ? <button className="button-quiet is-danger" type="button" disabled={props.busyAction !== null} onClick={props.onStop}>Stop</button> : null}
+          {isPair ? (
+            <>
+              <p className="squad-member-card-brief">Read-only observer; talks to the Main Agent, not to you.</p>
+              <div className="pair-nails-list">
+                {(props.pairNails ?? []).length === 0 ? (
+                  <p className="muted-answer">{live ? "Watching for questions…" : "No questions asked."}</p>
+                ) : (
+                  (props.pairNails ?? []).map((nail) => (
+                    <div key={nail.id} className={`pair-nail is-${nail.state.toLowerCase()}`}>
+                      <div className="pair-nail-header">
+                        <span className={`pair-nail-pill is-${nail.state.toLowerCase()}`}>{nail.state}</span>
+                        <span className="pair-nail-question">{nail.question}</span>
+                      </div>
+                      {nail.answer ? (
+                        <div className="pair-nail-answer">
+                          <MarkdownMessage text={nail.answer} />
+                        </div>
+                      ) : nail.state === "Held" ? (
+                        <p className="pair-nail-answer is-muted">Waiting for your input on the main timeline.</p>
+                      ) : nail.state === "Dropped" ? (
+                        <p className="pair-nail-answer is-muted">Dropped before delivery.</p>
+                      ) : null}
+                    </div>
+                  ))
+                )}
+              </div>
+              {live ? <button className="button-quiet is-danger" type="button" disabled={props.busyAction !== null} onClick={props.onStop}>End pairing</button> : null}
+            </>
+          ) : (
+            <>
+              {props.goal ? <p className="squad-member-card-brief">{props.goal}</p> : null}
+              {renderMemberTimeline(props)}
+              {isDirect && props.onFollowup ? <DirectFollowupRow agentName={props.run.agent.name} onSend={props.onFollowup} /> : null}
+              {live ? <button className="button-quiet is-danger" type="button" disabled={props.busyAction !== null} onClick={props.onStop}>Stop</button> : null}
+            </>
+          )}
         </div>
+      ) : isPair ? (
+        hasPairAlert ? <p className="squad-member-card-alert">New question — open to read.</p> : null
       ) : pendingPermission ? <p className="squad-member-card-alert">Needs your permission. Open to review.</p> : null}
     </article>
   );

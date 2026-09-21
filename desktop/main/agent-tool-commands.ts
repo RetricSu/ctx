@@ -40,6 +40,10 @@ export const READ_CHECK_LOG_DESCRIPTION = "Read the latest acceptance-check log 
 export const READ_PARENT_TRANSCRIPT_NAME = "read_parent_transcript";
 export const READ_PARENT_TRANSCRIPT_DESCRIPTION = "Read earlier messages from this task's main conversation between the user and the owning Agent, paged by timestamp. Use it when an @ mention needs context older than the excerpt already in your prompt. Side chats, squad-assignment transcripts, and other direct @ conversations are never visible here, and neither are other tasks.";
 
+export const ASK_MAIN_AGENT_NAME = "ask_main_agent";
+export const ASK_MAIN_AGENT_DESCRIPTION = "Raise a bounded question to the main Agent (driver). At most one question will be delivered at the next safe turn boundary after a main work turn. Use only when you see a bad assumption, missed risk, or cheaper path.";
+export const ASK_MAIN_AGENT_QUESTION_MAX = 800;
+
 export const CREATE_AGENT_NAME = "create_agent";
 export const CREATE_AGENT_DESCRIPTION = "Create a personal Agent. Same fields as the Agent Manager Create Agent form, including optional runtime/profile/provider/model/reasoning defaults. Adds it to the Agent team; does not start a run or change the default Agent.";
 
@@ -445,7 +449,7 @@ export function readParentTranscriptTool(
       required: [],
     },
     policy: {
-      lanes: ["direct"],
+      lanes: ["direct", "pair"],
       risk: "low",
       approval: "auto",
     },
@@ -455,8 +459,55 @@ export function readParentTranscriptTool(
       label: "Read parent transcript",
       promptSnippet: "Read earlier messages from the main conversation",
       promptGuidelines: [
-        "Use read_parent_transcript only when the @ mention needs main-conversation context older than the excerpt in your prompt.",
+        "Use read_parent_transcript only when the @ mention or pair watch needs main-conversation context older than the excerpt in your prompt.",
         "Page backwards by passing the oldest timestamp you received as before. It cannot read side chats, squad assignments, other direct conversations, or other tasks.",
+      ],
+    },
+  };
+}
+
+export interface AskMainAgentInput {
+  question: string;
+}
+
+export function parseAskMainAgentInput(input: unknown): AskMainAgentInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { question?: unknown }
+    : {};
+  const question = typeof record.question === "string" ? record.question.trim() : "";
+  if (!question) throw new Error("question is required");
+  if (question.length > ASK_MAIN_AGENT_QUESTION_MAX) {
+    throw new Error(`question exceeds ${ASK_MAIN_AGENT_QUESTION_MAX} characters limit`);
+  }
+  return { question };
+}
+
+export function askMainAgentTool(
+  execute: (input: AskMainAgentInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: ASK_MAIN_AGENT_NAME,
+    description: ASK_MAIN_AGENT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        question: { type: "string", description: "The concise question to ask the main Agent (max 800 characters)." },
+      },
+      required: ["question"],
+    },
+    policy: {
+      lanes: ["pair"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseAskMainAgentInput,
+    execute: (input, context) => execute(input as AskMainAgentInput, context),
+    pi: {
+      label: "Ask main Agent",
+      promptSnippet: "Raise a question to the main Agent",
+      promptGuidelines: [
+        "Use ask_main_agent to raise at most one sharp question to the main Agent at the next safe turn boundary.",
       ],
     },
   };

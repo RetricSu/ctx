@@ -6,6 +6,10 @@ import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinitio
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
 import {
   applyAgentUpdate,
+  askMainAgentTool,
+  ASK_MAIN_AGENT_NAME,
+  parseAskMainAgentInput,
+  ASK_MAIN_AGENT_QUESTION_MAX,
   ASSIGN_AGENT_WORK_GOAL_MAX,
   abortToolCallTool,
   ABORT_TOOL_CALL_NAME,
@@ -278,6 +282,35 @@ test("selectTools gives direct @ conversations only read_parent_transcript", () 
   assert.deepEqual(selectTools([transcript], { ...context, lane: "member" }), []);
   assert.equal(transcript.policy.approval, "auto");
   assert.equal(transcript.policy.risk, "low");
+});
+
+test("selectTools gives pair sidecar only read_parent_transcript and ask_main_agent", () => {
+  const pairContext = { ...context, lane: "pair" as const };
+  const transcript = readParentTranscriptTool(async () => "messages");
+  const askMain = askMainAgentTool(async () => "ok");
+  const assign = assignAgentWorkTool(async () => "ok");
+  const rename = renameTaskTool(async () => "ok");
+  const createAgent = createAgentTool(async () => "ok");
+  assert.deepEqual(selectTools([transcript, askMain], pairContext).map((item) => item.name), [READ_PARENT_TRANSCRIPT_NAME, ASK_MAIN_AGENT_NAME]);
+  assert.deepEqual(selectTools([assign, rename, createAgent], pairContext), []);
+  // ask_main_agent never leaks into other lanes.
+  assert.deepEqual(selectTools([askMain], context), []);
+  assert.deepEqual(selectTools([askMain], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([askMain], { ...context, lane: "member" }), []);
+  assert.deepEqual(selectTools([askMain], { ...context, lane: "direct" }), []);
+  assert.equal(askMain.policy.approval, "auto");
+  assert.equal(askMain.policy.risk, "low");
+  assert.deepEqual(askMain.policy.lanes, ["pair"]);
+});
+
+test("parseAskMainAgentInput validates question presence and 800 character limit", () => {
+  assert.deepEqual(parseAskMainAgentInput({ question: "Why?" }), { question: "Why?" });
+  assert.deepEqual(parseAskMainAgentInput({ question: "   Trimmed question   " }), { question: "Trimmed question" });
+  assert.throws(() => parseAskMainAgentInput({}), /question is required/);
+  assert.throws(() => parseAskMainAgentInput({ question: "" }), /question is required/);
+  assert.throws(() => parseAskMainAgentInput({ question: "   " }), /question is required/);
+  assert.throws(() => parseAskMainAgentInput({ question: "a".repeat(801) }), /exceeds 800 characters/);
+  assert.equal(parseAskMainAgentInput({ question: "a".repeat(800) }).question.length, 800);
 });
 
 test("parseReadParentTranscriptInput defaults and validates paging", () => {

@@ -121,6 +121,7 @@ export const DESKTOP_IPC = {
   inspectAgentRunConversation: "ctx-desktop:run:inspect-conversation",
   revealAgentRunConversation: "ctx-desktop:run:reveal-conversation",
   readImageAttachment: "ctx-desktop:attachment:read-image",
+  startPairWatch: "ctx-desktop:workflow:start-pair-watch",
   startSideChat: "ctx-desktop:workflow:side-chat",
   resumeSideChat: "ctx-desktop:workflow:resume-side-chat",
   finishSideChat: "ctx-desktop:workflow:finish-side-chat",
@@ -470,6 +471,7 @@ export interface DesktopApi {
   inspectAgentRunConversation(runId: string): Promise<AgentRunConversationInsight>;
   revealAgentRunConversation(runId: string): Promise<void>;
   readImageAttachment(storageId: string): Promise<Uint8Array>;
+  startPairWatch(input: StartPairWatchInput): Promise<AgentRun>;
   startSideChat(input: StartSideChatInput): Promise<AgentRun>;
   resumeSideChat(input: ResumeSideChatInput): Promise<AgentRun>;
   finishSideChat(runId: string): Promise<string>;
@@ -1055,7 +1057,7 @@ export function isAgentRunBusy(status: AgentRunStatus): boolean {
   return status === "starting" || status === "running" || status === "checking";
 }
 
-export type AgentRunLane = "main" | "side" | "member" | "direct";
+export type AgentRunLane = "main" | "side" | "member" | "direct" | "pair";
 
 /** Structured @mention of a roster Agent on a task message. */
 export interface AgentMention {
@@ -1178,6 +1180,13 @@ export interface HandoffArtifact {
   /** Bounded exact diff supplied to independent review; never reconstructed from model prose. */
   exactDiff: string;
   createdAt: string;
+}
+
+export interface StartPairWatchInput {
+  taskId: string;
+  agentId: string;
+  message?: string;
+  runtimeOverride?: RuntimeTarget;
 }
 
 export interface StartSideChatInput {
@@ -1495,8 +1504,9 @@ export type TaskRunEvent = TaskRunEventIdentity & (
       message: string;
       attachments?: ImageAttachmentMetadata[];
       status: "queued" | "sent" | "cancelled";
-      source?: "initial" | "followup" | "squad-assignment" | "direct-mention";
+      source?: "initial" | "followup" | "squad-assignment" | "direct-mention" | "pair-question";
       mentions?: AgentMention[];
+      pairAgentName?: string;
     }
   | { kind: "permission"; request: TaskPermissionRequest }
   | { kind: "permission-replied"; sessionId: string; requestId: string; reply: string }
