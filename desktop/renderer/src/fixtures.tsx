@@ -25,6 +25,7 @@ import type {
   LiveAgentSession,
   RosterOwner,
   RuntimeInventory,
+  RuntimeModelCatalog,
   RuntimeTarget,
   UsageProviderSnapshot,
   UsageSnapshot,
