@@ -53,6 +53,7 @@ import type { ComposerAvailability, ComposerModelState } from "./composer-availa
 import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, TaskStartNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
+import { directForwardMessage } from "./direct-forward.js";
 import { FilePreview } from "./components/FilePreview.js";
 import { FileTree } from "./components/FileTree.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
@@ -572,6 +573,9 @@ function DirectMentionCardPanel(props: {
   status: AgentRunStatus;
   live?: boolean;
   invitedBy?: string;
+  defaultOpen?: boolean;
+  sent?: boolean;
+  ownerName?: string;
 }): ReactElement {
   const run = makeRun(3, props.status, {
     id: "run-direct-designer",
@@ -617,7 +621,11 @@ function DirectMentionCardPanel(props: {
       goal={null}
       memberMark={reviewer}
       {...(props.invitedBy ? { inviter: props.invitedBy } : {})}
+      ownerName={props.ownerName ?? "Generalist"}
       onFollowup={async () => undefined}
+      onSendToOwner={async () => undefined}
+      sentToOwner={Boolean(props.sent)}
+      defaultOpen={props.defaultOpen ?? props.status === "idle"}
       liveSessions={props.live ? [{ taskId: run.taskId, runId: run.id, lane: "direct" }] : []}
       timeline={timeline}
       busyAction={null}
@@ -989,6 +997,27 @@ function SideChatSourceFixture(): ReactElement {
       <button type="button" className="chip is-live side-chat-source" title="Open the side chat with Reviewer">
         <MessagesSquare size={11} />
         From Reviewer
+      </button>
+    </div>
+  );
+}
+
+function DirectForwardSourceFixture(): ReactElement {
+  const reply = "建议只保留任务名和状态点，把 runtime 信息收进 tooltip。我可以先给一版对比稿。";
+  const message = directForwardMessage("Designer", reply);
+  return (
+    <div className="user-message-group">
+      <ThreadMessage role="user">
+        <MarkdownMessage text={message} />
+      </ThreadMessage>
+      <FollowupDelivered />
+      <button
+        type="button"
+        className="chip is-live side-chat-source direct-forward-source"
+        title="Scroll to conversation with Designer"
+      >
+        <MessagesSquare size={11} />
+        From Designer
       </button>
     </div>
   );
@@ -3802,6 +3831,13 @@ const catalog: FixtureSection[] = [
         render: () => <SideChatSourceFixture />,
       },
       {
+        id: "direct-source",
+        title: "Forwarded direct reply",
+        note: "compact source chip under the user bubble",
+        width: 720,
+        render: () => <DirectForwardSourceFixture />,
+      },
+      {
         id: "provider-reconnect",
         title: "Provider reconnect",
         note: "countdown chip",
@@ -3953,7 +3989,14 @@ const catalog: FixtureSection[] = [
         title: "Direct @ card, returned",
         note: "success tone with the follow-up row ready",
         width: 720,
-        render: () => <DirectMentionCardPanel status="idle" />,
+        render: () => <DirectMentionCardPanel status="idle" defaultOpen />,
+      },
+      {
+        id: "direct-sent",
+        title: "Direct @ card, sent to owner",
+        note: "quiet button transitions to Sent to {owner} once forwarded",
+        width: 720,
+        render: () => <DirectMentionCardPanel status="idle" defaultOpen sent />,
       },
       {
         id: "assignment-result",
