@@ -36,6 +36,10 @@ import {
   INSPECT_TASK_NAME,
   inspectUsageTool,
   INSPECT_USAGE_NAME,
+  inspectAgentUsageTool,
+  INSPECT_AGENT_USAGE_NAME,
+  listModelRoutingFactorsTool,
+  LIST_MODEL_ROUTING_FACTORS_NAME,
   listAgentsTool,
   LIST_AGENTS_NAME,
   listCandidatesTool,
@@ -58,6 +62,8 @@ import {
   parseInspectAgentInput,
   parseInspectTaskInput,
   parseInspectUsageInput,
+  parseInspectAgentUsageInput,
+  parseListModelRoutingFactorsInput,
   parseListAgentsInput,
   parseListCandidatesInput,
   parseListContextInput,
@@ -345,6 +351,19 @@ test("selectTools hides inspect_usage from side chats and members", () => {
   assert.equal(tool.policy.approval, "auto");
   assert.equal(tool.policy.risk, "low");
   assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("selectTools keeps usage routing tools on the main lane", () => {
+  const tools = [
+    inspectAgentUsageTool(async () => "agent usage"),
+    listModelRoutingFactorsTool(async () => "routing factors"),
+  ];
+  assert.deepEqual(selectTools(tools, context).map((item) => item.name), [
+    INSPECT_AGENT_USAGE_NAME,
+    LIST_MODEL_ROUTING_FACTORS_NAME,
+  ]);
+  assert.deepEqual(selectTools(tools, { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools(tools, { ...context, lane: "member" }), []);
 });
 
 test("selectTools hides inspect_floor and inspect_task from side chats and members", () => {
@@ -1059,24 +1078,41 @@ test("parseListAgentsInput defaults to a short active list", () => {
 });
 
 test("parseInspectUsageInput defaults experimental off and accepts a provider filter", () => {
-  assert.deepEqual(parseInspectUsageInput({}), { includeExperimental: false, providerId: null });
+  assert.deepEqual(parseInspectUsageInput({}), { includeExperimental: false, providerId: null, refresh: false });
   assert.deepEqual(parseInspectUsageInput({ includeExperimental: true, providerId: "grok" }), {
     includeExperimental: true,
     providerId: "grok",
+    refresh: false,
   });
   assert.deepEqual(parseInspectUsageInput({ providerId: "gemini" }), {
     includeExperimental: false,
     providerId: "gemini",
+    refresh: false,
   });
   assert.deepEqual(parseInspectUsageInput({ providerId: "cursor" }), {
     includeExperimental: false,
     providerId: "cursor",
+    refresh: false,
   });
   assert.equal(parseInspectUsageInput({ includeExperimental: "true" }).includeExperimental, true);
   assert.throws(() => parseInspectUsageInput({ includeExperimental: "yes" }), /includeExperimental must be true or false/);
   assert.throws(() => parseInspectUsageInput({ providerId: "openai" }), /providerId must be/);
   const tool = inspectUsageTool(async () => "usage");
-  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["includeExperimental", "providerId"]);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["includeExperimental", "providerId", "refresh"]);
+});
+
+test("usage routing tool inputs default to cached reads and accept immediate refresh", () => {
+  assert.deepEqual(parseInspectAgentUsageInput({ agentId: " agent_builder " }), {
+    agentId: "agent_builder",
+    refresh: false,
+  });
+  assert.deepEqual(parseInspectAgentUsageInput({ agentId: "agent_builder", refresh: true }), {
+    agentId: "agent_builder",
+    refresh: true,
+  });
+  assert.throws(() => parseInspectAgentUsageInput({}), /agentId required/);
+  assert.deepEqual(parseListModelRoutingFactorsInput({}), { refresh: false });
+  assert.deepEqual(parseListModelRoutingFactorsInput({ refresh: true }), { refresh: true });
 });
 
 test("formatUsageSnapshot prints one compact line per provider without secrets", () => {

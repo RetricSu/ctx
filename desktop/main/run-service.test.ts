@@ -815,6 +815,7 @@ test("TaskRunService inspect_usage returns compact provider rows from UsageServi
     accessMode: "auto",
   });
   const reads: Array<{ includeExperimental?: boolean }> = [];
+  const refreshes: string[] = [];
   const usageService = {
     snapshot(options: { includeExperimental?: boolean } = {}) {
       reads.push(options);
@@ -855,7 +856,26 @@ test("TaskRunService inspect_usage returns compact provider rows from UsageServi
         ],
       };
     },
+    async refreshProvider(providerId: string) {
+      refreshes.push(providerId);
+      return this.snapshot({ includeExperimental: true }).providers[0]!;
+    },
+    async refresh() {
+      refreshes.push("all");
+      return this.snapshot({ includeExperimental: true });
+    },
   };
+  const agentService = new AgentService(projectService.getStateStore());
+  const generalist = (await agentService.listAgents()).find((agent) => agent.id === "agent_generalist")!;
+  await agentService.updateAgent({
+    ...generalist,
+    runtimeDefaults: {
+      runtimeId: "codex",
+      profileId: null,
+      model: { providerId: null, modelId: "gpt-5.6-sol" },
+      reasoningEffort: "high",
+    },
+  });
   const fake = new FakeOpenCodeRun();
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake), undefined, undefined, undefined, { usageService });
   await runService.runTask(task.id);
@@ -873,6 +893,20 @@ test("TaskRunService inspect_usage returns compact provider rows from UsageServi
   assert.deepEqual(reads[1], { includeExperimental: true });
   assert.equal(filtered, "grok  Grok  no-credentials  Paste a Grok token, or sign in with Grok CLI.");
   assert.doesNotMatch(filtered, /codex/);
+
+  const agentUsage = JSON.parse(await toolSession.invoke("inspect_agent_usage", {
+    agentId: "agent_generalist",
+    refresh: true,
+  })) as Record<string, any>;
+  assert.equal(agentUsage.runtime.modelId, "gpt-5.6-sol");
+  assert.equal(agentUsage.routingFactors.intelligenceRank, 4);
+  assert.equal(agentUsage.usage.remainingPercent, 76);
+  assert.equal(agentUsage.usage.scope, "shared-provider-account");
+
+  const routing = JSON.parse(await toolSession.invoke("list_model_routing_factors", { refresh: true })) as Record<string, any>;
+  assert.equal(routing.rankingVersion, "2026-09-22");
+  assert.equal(routing.models[0].modelId, "claude-fable-5-1");
+  assert.deepEqual(refreshes, ["codex", "all"]);
 
   await runService.stopTask(task.id).catch(() => undefined);
 });
