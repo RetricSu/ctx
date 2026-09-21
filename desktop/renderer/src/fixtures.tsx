@@ -69,7 +69,7 @@ import type { FloorView } from "./task-floor.js";
 import { TrayPreviewCard } from "./components/TrayPreviewCard.js";
 import { DeskComposer } from "./components/DeskComposer.js";
 import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
-import type { TaskTimelineItem } from "./task-timeline.js";
+import type { TaskTimelineItem, PairNail } from "./task-timeline.js";
 
 // ---------------------------------------------------------------------------
 // Fixture data. Hand-built states rendered with the real components and the
@@ -639,6 +639,53 @@ function DirectMentionCardPanel(props: {
   );
 }
 
+function PairCardPanel(props: {
+  status: AgentRunStatus;
+  live?: boolean;
+  isMainAnswering?: boolean;
+  isMainNeedsPermission?: boolean;
+  nails?: PairNail[];
+}): ReactElement {
+  const run = makeRun(4, props.status, {
+    id: "run-pair-reviewer",
+    lane: "pair",
+    agent: { ...agentSnapshot, agentId: "agent-reviewer", name: "Reviewer" },
+  });
+  const defaultNails: PairNail[] = props.nails ?? [
+    {
+      id: "nail-1",
+      question: "Are we preserving backward compatibility for existing lane values in desktop-state-store?",
+      answer: "Yes, desktop-state-store allows both existing lanes and the new pair lane.",
+      state: "Answered",
+    },
+    {
+      id: "nail-2",
+      question: "Should we also verify the loop latch prevents infinite pair<->main loops?",
+      answer: null,
+      state: "Asked",
+    },
+  ];
+  return (
+    <SquadMemberCard
+      run={run}
+      goal={null}
+      memberMark={reviewer}
+      ownerName="Generalist"
+      {...(props.isMainAnswering ? { isMainAnswering: true } : {})}
+      {...(props.isMainNeedsPermission ? { isMainNeedsPermission: true } : {})}
+      pairNails={defaultNails}
+      liveSessions={props.live ? [{ taskId: run.taskId, runId: run.id, lane: "pair" }] : []}
+      timeline={[]}
+      busyAction={null}
+      repliedPermissionIds={new Set()}
+      repliedQuestionIds={new Set()}
+      onPermission={noop}
+      onQuestion={noop}
+      onStop={noop}
+    />
+  );
+}
+
 const markdownTableCopy = [
   "### 3. Created",
   "",
@@ -847,6 +894,7 @@ function makeInsight(runId: string, usedTokens: number, windowTokens: number | n
 function DeliveryPanel(props: {
   status: TaskStatus;
   initialTab?: AgentControlTab | undefined;
+  initialActionForm?: "side" | "handoff" | "pair" | undefined;
   runs?: AgentRun[];
   focusedRunId?: string | null;
   review?: DeliveryReview | null;
@@ -864,6 +912,7 @@ function DeliveryPanel(props: {
   return (
     <AgentControlPanel
       {...(props.initialTab ? { initialTab: props.initialTab } : {})}
+      {...(props.initialActionForm ? { initialActionForm: props.initialActionForm } : {})}
       task={makeTask(props.status)}
       agent={generalist}
       agents={[generalist, reviewer]}
@@ -3386,6 +3435,7 @@ const catalog: FixtureSection[] = [
       { id: "runs-on-accept", title: "Runs on accept", note: "check not run yet", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "runs-tab", title: "Runs tab", note: "runs tab during review", render: () => <DeliveryPanel status="delivery_review" initialTab="runs" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "actions-tab", title: "Actions tab", note: "side chat, handoff, and leave task", render: () => <DeliveryPanel status="delivery_review" initialTab="actions" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "actions-pair-form", title: "Actions Pair form", note: "composer-adjacent Actions Pair form with target picker and opening input", render: () => <DeliveryPanel status="delivery_review" initialTab="actions" initialActionForm="pair" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "actions-disabled", title: "Actions disabled", note: "all tabs stay visible while task actions are unavailable", render: () => <DeliveryPanel status="running" initialTab="actions" runs={[]} /> },
       { id: "skip-check", title: "Skip check & accept", note: "rare escape hatch", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "skip-progress", title: "Skip accepting", note: "no stop", render: () => <DeliveryPanel status="delivery_review" accepting skipping review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
@@ -4033,6 +4083,27 @@ const catalog: FixtureSection[] = [
         note: "quiet button transitions to Sent to {owner} once forwarded",
         width: 720,
         render: () => <DirectMentionCardPanel status="idle" defaultOpen sent />,
+      },
+      {
+        id: "pair-card-watching",
+        title: "Pair card, watching",
+        note: "read-only observer, Watching state with boundary copy",
+        width: 720,
+        render: () => <PairCardPanel status="idle" live nails={[]} />,
+      },
+      {
+        id: "pair-card-nails",
+        title: "Pair card with Asked/Answered nails",
+        note: "renders Asked and Answered question nails with muted answer excerpts",
+        width: 720,
+        render: () => <PairCardPanel status="idle" live />,
+      },
+      {
+        id: "pair-card-discussing",
+        title: "Pair card, discussing with owner",
+        note: "main agent is answering pair question; header shows Discussing with owner",
+        width: 720,
+        render: () => <PairCardPanel status="idle" live isMainAnswering />,
       },
       {
         id: "assignment-result",

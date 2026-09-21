@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentRun, RunEventRecord, TaskRecord, TaskRunEvent } from "../../shared/ipc.js";
-import { appendLocalMessage, appendRunEvent, appendRunEventRecords, buildMessageTimings, shouldShowAgentWorkingHint, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
+import { appendLocalMessage, appendRunEvent, appendRunEventRecords, buildMessageTimings, extractPairNails, shouldShowAgentWorkingHint, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
 test("task timeline keeps canonical text events around a follow-up", () => {
   let timeline: TaskTimelineItem[] = [];
@@ -598,6 +598,119 @@ test("working hint stays until the current turn has visible assistant work", () 
     busyAction: null,
     runStatuses: ["needs_permission"],
   }), false);
+});
+
+test("extractPairNails matches asked questions with main lane answers and states", () => {
+  const pairRun: AgentRun = {
+    id: "run_pair_1",
+    taskId: "task_1",
+    attempt: 1,
+    lane: "pair",
+    agent: { agentId: "agent_reviewer", name: "Reviewer", instructions: "", outputContract: "", workspaceMode: "read_only", accessCeiling: "ask", continuity: [], capturedAt: "" },
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null },
+    effectiveAccessMode: "ask",
+    status: "idle",
+    sessionId: "sess_pair",
+    baseHead: "",
+    inputFingerprint: "",
+    outputFingerprint: null,
+    inputArtifactIds: [],
+    outputArtifactIds: [],
+    startedAt: null,
+    updatedAt: "",
+    completedAt: null,
+    issue: null,
+  };
+
+  const pairTimeline: TaskTimelineItem[] = [
+    {
+      id: "pair_item_1",
+      kind: "run",
+      taskId: "task_1",
+      createdAt: "2026-09-19T00:00:01.000Z",
+      updatedAt: "2026-09-19T00:00:01.000Z",
+      event: {
+        taskId: "task_1",
+        runId: "run_pair_1",
+        kind: "tool",
+        tool: "ask_main_agent",
+        sessionId: "sess_pair",
+        status: "completed",
+        title: "Is this approach safe?",
+        detail: JSON.stringify({ question: "Is this approach safe?" }),
+      },
+    },
+    {
+      id: "pair_item_2",
+      kind: "run",
+      taskId: "task_1",
+      createdAt: "2026-09-19T00:00:05.000Z",
+      updatedAt: "2026-09-19T00:00:05.000Z",
+      event: {
+        taskId: "task_1",
+        runId: "run_pair_1",
+        kind: "tool",
+        tool: "ask_main_agent",
+        sessionId: "sess_pair",
+        status: "completed",
+        title: "Undelivered question",
+        detail: JSON.stringify({ question: "Undelivered question" }),
+      },
+    },
+  ];
+
+  const mainTimeline: TaskTimelineItem[] = [
+    {
+      id: "main_item_1",
+      kind: "run",
+      taskId: "task_1",
+      createdAt: "2026-09-19T00:00:02.000Z",
+      updatedAt: "2026-09-19T00:00:02.000Z",
+      event: {
+        taskId: "task_1",
+        kind: "followup",
+        messageId: "f_1",
+        message: "Is this approach safe?",
+        source: "pair-question",
+        status: "sent",
+      },
+    },
+    {
+      id: "main_item_2",
+      kind: "run",
+      taskId: "task_1",
+      createdAt: "2026-09-19T00:00:03.000Z",
+      updatedAt: "2026-09-19T00:00:03.000Z",
+      event: {
+        taskId: "task_1",
+        kind: "text",
+        sessionId: "sess_main",
+        text: "Yes, because it is guarded.",
+      },
+    },
+    {
+      id: "main_item_3",
+      kind: "run",
+      taskId: "task_1",
+      createdAt: "2026-09-19T00:00:04.000Z",
+      updatedAt: "2026-09-19T00:00:04.000Z",
+      event: {
+        taskId: "task_1",
+        kind: "idle",
+        sessionId: "sess_main",
+      },
+    },
+  ];
+
+  const nails = extractPairNails(pairRun, pairTimeline, mainTimeline, false, "idle");
+  assert.equal(nails.length, 2);
+  assert.equal(nails[0]?.state, "Answered");
+  assert.equal(nails[0]?.question, "Is this approach safe?");
+  assert.equal(nails[0]?.answer, "Yes, because it is guarded.");
+  // Undelivered question on ended/docked run is Dropped
+  assert.equal(nails[1]?.state, "Dropped");
+  assert.equal(nails[1]?.question, "Undelivered question");
+  assert.equal(nails[1]?.answer, null);
 });
 
 function textEvent(text: string): TaskRunEvent {

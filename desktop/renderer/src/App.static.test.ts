@@ -2227,3 +2227,11 @@ test("running tool cards explain whether cancellation stops a tool or interrupts
   assert.match(fixturesSource, /id:\s*"tool-running-force-end"/);
   assert.match(fixturesSource, /ToolRunningForceEndFixture/);
 });
+
+test("pair cards stay Watching while idle with a live session", () => {
+  assert.match(squadMemberCardSource, /PAIR_DOCKED_STATUSES/);
+  assert.match(squadMemberCardSource, /isPair\s*\?\s*hasLiveRun\(props\.liveSessions, props\.run\.id\) && !PAIR_DOCKED_STATUSES\.has\(props\.run\.status\)/);
+  assert.match(squadMemberCardSource, /End pairing/);
+  assert.match(fixturesSource, /id: "pair-card-watching"/);
+  assert.match(fixturesSource, /PairCardPanel status="idle" live nails=\{\[\]\}/);
+});

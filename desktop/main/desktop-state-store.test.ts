@@ -438,6 +438,68 @@ test("DesktopStateStore accepts missing or null Agent avatars and rejects garbag
   assert.deepEqual(valid.agents[GENERALIST_AGENT_ID]?.avatar, { storageId: "a".repeat(64), mimeType: "image/png" });
 });
 
+test("DesktopStateStore accepts lane 'pair' and rejects unknown lanes", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-pair-"));
+  const statePath = path.join(stateRoot, "desktop-state.json");
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const seeded = await store.read();
+  await store.update((state) => {
+    state.tasks.task_one = sampleTask("task_one", "delivery_review");
+    state.agentRuns.run_pair = {
+      id: "run_pair",
+      taskId: "task_one",
+      attempt: 1,
+      lane: "pair",
+      agent: {
+        agentId: "agent_reviewer",
+        name: "Reviewer",
+        instructions: "Work carefully.",
+        outputContract: "Return results.",
+        workspaceMode: "read_only",
+        accessCeiling: "ask",
+        continuity: [],
+        capturedAt: NOW,
+      },
+      runtimeTarget: { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null },
+      effectiveAccessMode: "ask",
+      status: "running",
+      sessionId: "session_pair",
+      baseHead: "abc",
+      inputFingerprint: "fp",
+      outputFingerprint: null,
+      inputArtifactIds: [],
+      outputArtifactIds: [],
+      startedAt: NOW,
+      updatedAt: NOW,
+      completedAt: null,
+      issue: null,
+    };
+  });
+  const valid = await new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read();
+  assert.equal(valid.agentRuns.run_pair?.lane, "pair");
+
+  const badState = {
+    ...seeded,
+    tasks: {
+      ...seeded.tasks,
+      task_one: sampleTask("task_one", "delivery_review"),
+    },
+    agentRuns: {
+      ...seeded.agentRuns,
+      run_bad: {
+        ...valid.agentRuns.run_pair,
+        id: "run_bad",
+        lane: "unknown_lane",
+      },
+    },
+  };
+  writeFileSync(statePath, `${JSON.stringify(badState)}\n`);
+  await assert.rejects(
+    () => new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read(),
+    /Invalid Agent run: run_bad/,
+  );
+});
+
 test("DesktopStateStore accepts optional pending initial attachments and rejects garbage refs", async () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-pending-"));
   const statePath = path.join(stateRoot, "desktop-state.json");

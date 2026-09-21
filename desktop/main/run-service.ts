@@ -22,6 +22,9 @@ import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolApprovalRequest, type ToolContext } from "./agent-tools.js";
 import {
   applyAgentUpdate,
+  askMainAgentTool,
+  ASK_MAIN_AGENT_NAME,
+  type AskMainAgentInput,
   assignAgentWorkTool,
   createAgentTool,
   createSquadTool,
@@ -180,6 +183,7 @@ import type {
   ResumeSideChatInput,
   SetTaskPendingInitialAttachmentsInput,
   SquadEditableFields,
+  StartPairWatchInput,
   StartSideChatInput,
   TaskConversationOutboxMessage,
   TaskConversationState,
@@ -220,6 +224,8 @@ interface ActiveRun {
   target: RuntimeTarget;
   accessMode: TaskAccessMode;
   outputText: string;
+  currentTurnText?: string;
+  currentTurnTools?: string[];
   pendingFollowups: QueuedFollowup[];
   idleHandling: boolean;
   sendingFollowup: boolean;
@@ -255,7 +261,8 @@ interface QueuedFollowup {
   id: string;
   message: string;
   attachments: ImageAttachmentInput[];
-  source?: "followup" | "squad-assignment" | "direct-mention";
+  source?: "initial" | "followup" | "squad-assignment" | "direct-mention" | "pair-question";
+  pairAgentName?: string;
 }
 
 /** Last prompt ctx dispatched on an active session, so a provider outage can re-issue it. */
@@ -304,6 +311,10 @@ export class TaskRunService {
   private readonly nowMs: () => number;
   private readonly scheduledTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly startingTaskPromises = new Map<string, Promise<TaskRunResult>>();
+  private readonly pairUndeliveredQuestions = new Map<string, Array<{ id: string; question: string; runId: string; askedAt: string }>>();
+  private readonly pairDeliveredThisTurn = new Set<string>();
+  private readonly lastMainTurnKind = new Map<string, "work" | "pair-answer">();
+  private readonly pairLoopLatch = new Set<string>();
 
   constructor(
     private readonly projectService: ProjectService,
@@ -366,7 +377,10 @@ export class TaskRunService {
     if (isDeskTaskId(taskId)) return this.workflowService.listTaskAgentRuns(taskId);
     try {
       const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
-      await this.workflowService.refreshStaleness(taskId, fingerprint);
+      const staleRuns = await this.workflowService.refreshStaleness(taskId, fingerprint);
+      if (staleRuns.some((run) => run.lane === "pair")) {
+        await this.dockPair(taskId, "Worktree changed.");
+      }
     } catch (error) {
       // Removing a stale worktree must not hide the task's persisted run history.
       // There is no current input to compare when the directory is gone, so leave
@@ -409,6 +423,189 @@ export class TaskRunService {
     const target = conversationRevealPath(insight);
     await mkdir(path.extname(target) ? path.dirname(target) : target, { recursive: true });
     return target;
+  }
+
+  getPairQueue(taskId: string): Array<{ id: string; question: string; runId: string; askedAt: string }> {
+    let queue = this.pairUndeliveredQuestions.get(taskId);
+    if (!queue) {
+      queue = [];
+      this.pairUndeliveredQuestions.set(taskId, queue);
+    }
+    return queue;
+  }
+
+  async dockPair(taskId: string, reason = "Pair watch was stopped."): Promise<void> {
+    this.pairUndeliveredQuestions.delete(taskId);
+    this.pairDeliveredThisTurn.delete(taskId);
+    this.pairLoopLatch.delete(taskId);
+    const livePair = this.livePair(taskId);
+    if (livePair) {
+      await this.haltActive(livePair, reason);
+    }
+  }
+
+  async startPairWatch(input: StartPairWatchInput): Promise<AgentRun> {
+    const task = await this.projectService.getTask(input.taskId);
+    if (["accepted", "abandoned"].includes(task.status)) throw new Error(`Task is ${task.status}.`);
+    const runs = await this.workflowService.listTaskAgentRuns(input.taskId);
+    const mainRuns = runs.filter((run) => run.lane === "main");
+    if (mainRuns.length === 0) throw new Error("Start the task before adding a Pair.");
+
+    const roster = (await this.agentService.listAgents()).filter((agent) => agent.status === "active");
+    const agent = roster.find((candidate) => candidate.id === input.agentId);
+    if (!agent) throw new Error("Pair must be an active roster Agent.");
+    if (agent.id === task.ownerAgentId) throw new Error("The task owner cannot pair with itself.");
+
+    const livePair = this.livePair(input.taskId);
+    if (livePair) {
+      if (livePair.agentId === input.agentId) {
+        return this.workflowService.getAgentRun(livePair.runId);
+      }
+      throw new Error("Only one Pair may watch this task at a time.");
+    }
+
+    const currentFingerprint = await this.projectService.getWorktreeFingerprint(input.taskId);
+    const existing = runs.filter((run) => run.lane === "pair" && run.agent.agentId === input.agentId).at(-1) ?? null;
+    if (existing) {
+      if (existing.inputFingerprint === currentFingerprint && existing.status !== "stale") {
+        await this.resumePairRun(existing, input.message?.trim());
+        return this.workflowService.getAgentRun(existing.id);
+      }
+      if (existing.status !== "stale") {
+        await this.workflowService.updateAgentRun(existing.id, {
+          status: "stale",
+          completedAt: new Date().toISOString(),
+          issue: "Worktree changed after pair watched.",
+        });
+      }
+    }
+
+    const inventory = await this.runtimeFactory.inspectAll();
+    const base = await this.agentService.prepareAgentRun({
+      taskId: input.taskId,
+      agentId: input.agentId,
+      inventory,
+      runtimeOverride: input.runtimeOverride ?? null,
+    });
+    const prepared: PreparedAgentRun = {
+      ...base,
+      snapshot: { ...base.snapshot, workspaceMode: "read_only", accessCeiling: "ask" },
+      effectiveAccessMode: "ask",
+    };
+    const run = await this.workflowService.createAgentRun({
+      taskId: input.taskId,
+      lane: "pair",
+      prepared,
+      inputFingerprint: currentFingerprint,
+    });
+    const opening = input.message?.trim();
+    const parentContext = await this.parentLaneContext(input.taskId, DIRECT_PARENT_MESSAGE_COUNT, DIRECT_PARENT_CONTEXT_MAX);
+    const stageInstructions = [
+      "You are a read-only navigator sitting with the main Agent (driver). Speak to the main Agent, not the human.",
+      "Watch the main-lane digest you are given. Ask at most one sharp question via ask_main_agent when you see a bad assumption, a missed risk, or a cheaper path. If nothing is worth asking, do not call the tool.",
+      "Never interrupt; you only run at turn boundaries. Do not loop: after the main Agent answers you, wait for new work.",
+      "Read-only: no ownership, no delivery, no ctx mutation, no assigning others.",
+      "Visible scope: main-lane user messages + owner text + bounded tool titles. Never side / member / other pair / other direct / other tasks.",
+      ...(opening ? ["", "Opening instruction:", opening] : ["", "You are now watching this task. Wait for the next work-turn digest."]),
+      ...(parentContext ? ["", "Recent main conversation (oldest to newest):", parentContext] : []),
+    ].join("\n");
+
+    const messageText = opening || "You are now watching this task. Wait for the next work-turn digest.";
+    await this.executeAgentRun(
+      run,
+      prepared,
+      stageInstructions,
+      null,
+      null,
+      { id: `message_${run.id}`, message: messageText, attachments: [], source: "initial" },
+    );
+    return this.workflowService.getAgentRun(run.id);
+  }
+
+  private async resumePairRun(run: AgentRun, opening?: string): Promise<void> {
+    const task = await this.projectService.getTask(run.taskId);
+    const service = this.runtimeFactory.createService(run.runtimeTarget);
+    const resumed: ActiveRun = {
+      taskId: run.taskId,
+      runId: run.id,
+      agentId: run.agent.agentId,
+      lane: "pair",
+      sessionId: null,
+      service,
+      unsubscribe: () => undefined,
+      checkAbort: null,
+      sessionIdle: false,
+      stopping: false,
+      target: run.runtimeTarget,
+      accessMode: run.effectiveAccessMode,
+      outputText: "",
+      pendingFollowups: [],
+      idleHandling: false,
+      sendingFollowup: false,
+      toolAbortContinuation: false,
+      handoffSummary: null,
+      suppressTextCapture: false,
+      toolSession: null,
+      workspaceMode: "read_only",
+      pendingSquadAssignmentIds: [],
+      reconnect: null,
+      lastReconnectKey: null,
+    };
+    this.listenToService(resumed);
+    this.setActive(resumed);
+    try {
+      await this.workflowService.updateAgentRun(run.id, { status: "starting", issue: null, completedAt: null });
+      await this.attachToolSession(resumed);
+      await service.start({
+        cwd: task.worktreePath,
+        accessMode: run.effectiveAccessMode,
+        workspaceMode: "read_only",
+        target: run.runtimeTarget,
+        ...(resumed.toolSession ? { toolSession: resumed.toolSession } : {}),
+      });
+      let rejoined = false;
+      let sessionId: string | null = null;
+      if (run.sessionId && service.resumeSession) {
+        try {
+          await service.resumeSession(run.sessionId);
+          sessionId = run.sessionId;
+          rejoined = true;
+        } catch {
+          sessionId = null;
+        }
+      }
+      if (!sessionId) sessionId = await service.createSession(`${run.agent.name} pair sidecar`);
+      resumed.sessionId = sessionId;
+      await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
+      await this.recordAndEmit(resumed, {
+        taskId: run.taskId,
+        kind: "status",
+        status: "running",
+        message: rejoined
+          ? `Resumed pair watch with ${runtimeLabel(run.runtimeTarget)}.`
+          : `Restarted pair watch with ${runtimeLabel(run.runtimeTarget)}.`,
+      });
+      const message = opening || "Resumed watching this task. Wait for the next work-turn digest.";
+      await this.recordAndEmit(resumed, {
+        taskId: run.taskId,
+        kind: "followup",
+        messageId: `followup_${randomBytes(6).toString("hex")}`,
+        message,
+        attachments: [],
+        status: "sent",
+        source: "followup",
+      });
+      this.recordTurnPrompt(resumed, message, undefined, resumed.target.model ?? undefined, false);
+      await service.prompt(sessionId, message, undefined, resumed.target.model ?? undefined);
+    } catch (error) {
+      this.clearActive(resumed);
+      await this.workflowService.updateAgentRun(run.id, {
+        status: "failed",
+        completedAt: new Date().toISOString(),
+        issue: errorMessage(error),
+      });
+      throw error;
+    }
   }
 
   readImageAttachment(storageId: string): Promise<Uint8Array> {
@@ -693,6 +890,10 @@ export class TaskRunService {
       const agent = roster.find((candidate) => candidate.id === mention.agentId);
       if (!agent) throw new Error(`Agent ${mention.agentId} is not on the active roster.`);
       if (agent.id === task.ownerAgentId) throw new Error("@ another Agent, not the task owner — the main composer already talks to the owner.");
+      const livePair = this.livePair(taskId);
+      if (livePair && livePair.agentId === agent.id) {
+        throw new Error(`${agent.name} is already watching as Pair.`);
+      }
       resolved.push({
         agentId: agent.id,
         name: agent.name,
@@ -957,6 +1158,15 @@ export class TaskRunService {
     }
     const ownerName = (await this.workflowService.getAgentRun(active.runId)).agent.name;
     for (const mention of resolution.mentions) {
+      if (this.livePair(active.taskId)?.agentId === mention.agentId) {
+        await this.recordAndEmit(active, {
+          taskId: active.taskId,
+          kind: "status",
+          status: "running",
+          message: `No direct conversation started: ${mention.name} is already watching as Pair.`,
+        }).catch(() => undefined);
+        continue;
+      }
       try {
         await this.mentionDirectRun(active.taskId, mention, text.trim().slice(0, 4000), ownerName);
       } catch (error) {
@@ -1000,7 +1210,10 @@ export class TaskRunService {
             && Array.isArray(record.payload.mentions)
             && record.payload.mentions.some((mention) => mention.agentId === excludeDirectAgentId))) {
           flushAssistant();
-          messages.push({ role: "user", name: "User", text: record.payload.message.trim(), createdAt: record.createdAt });
+          const name = record.payload.source === "pair-question"
+            ? (typeof record.payload.pairAgentName === "string" ? `Pair (${record.payload.pairAgentName})` : "Pair")
+            : "User";
+          messages.push({ role: "user", name, text: record.payload.message.trim(), createdAt: record.createdAt });
         }
       }
       flushAssistant();
@@ -1009,7 +1222,7 @@ export class TaskRunService {
   }
 
   /** The last `limit` main-lane messages, hard-capped at `cap` characters. */
-  private async parentLaneContext(taskId: string, limit: number, cap: number, excludeDirectAgentId: string): Promise<string> {
+  private async parentLaneContext(taskId: string, limit: number, cap: number, excludeDirectAgentId?: string): Promise<string> {
     // Direct messages have their own sent/cancelled history. Do not re-inject
     // this Agent's main-timeline mirrors (which can include an undelivered send).
     const page = (await this.parentLaneMessages(taskId, excludeDirectAgentId)).slice(-limit);
@@ -1064,7 +1277,7 @@ export class TaskRunService {
   /** read_parent_transcript: paged older main-lane messages for a direct run. */
   private async executeReadParentTranscript(context: ToolContext, input: ReadParentTranscriptInput): Promise<string> {
     const active = this.activeForTool(context);
-    if (active.lane !== "direct") throw new Error("Only a direct @ conversation can read the parent transcript.");
+    if (active.lane !== "direct" && active.lane !== "pair") throw new Error("Only a direct @ conversation or pair watch can read the parent transcript.");
     const before = input.before;
     const page = (await this.parentLaneMessages(context.taskId))
       .filter((message) => !before || message.createdAt < before)
@@ -1077,6 +1290,26 @@ export class TaskRunService {
       return `[${message.createdAt}] ${message.role === "user" ? "User" : message.name}: ${text}`;
     }).join("\n\n");
     return joined.length > DIRECT_TRANSCRIPT_TOTAL_MAX ? `…\n\n${joined.slice(-DIRECT_TRANSCRIPT_TOTAL_MAX)}` : joined;
+  }
+
+  private async executeAskMainAgent(context: ToolContext, input: AskMainAgentInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (active.lane !== "pair") throw new Error("Only a pair sidecar can ask the main Agent.");
+    if (this.pairDeliveredThisTurn.has(active.taskId)) {
+      throw new Error("already asked this turn");
+    }
+    const queue = this.getPairQueue(active.taskId);
+    if (queue.length >= 3) {
+      throw new Error("queue full");
+    }
+    const record = {
+      id: `pair_q_${randomBytes(6).toString("hex")}`,
+      question: input.question,
+      runId: active.runId,
+      askedAt: new Date().toISOString(),
+    };
+    queue.push(record);
+    return JSON.stringify({ question: input.question, status: "queued" });
   }
 
   async createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord> {
@@ -1139,6 +1372,9 @@ export class TaskRunService {
     const previous = await this.workflowService.getAgentRun(runId);
     if (previous.lane === "direct") {
       throw new Error("Continue a direct conversation with @ or the card follow-up, not Retry run.");
+    }
+    if (previous.lane === "pair") {
+      throw new Error("Start pair watch again, not Retry run.");
     }
     if (this.live(previous.taskId, previous.lane) || this.livesForTask(previous.taskId).length > 0) {
       throw new Error("Stop or finish the active Agent Run before retrying.");
@@ -1213,10 +1449,18 @@ export class TaskRunService {
         await this.haltActive(live, "Direct conversation was ended by the user.");
         return this.workflowService.getAgentRun(runId);
       }
+      if (run.lane === "pair") {
+        await this.haltActive(live, "Pair watch was ended by the user.");
+        await this.dockPair(run.taskId, "Pair watch was ended by the user.");
+        return this.workflowService.getAgentRun(runId);
+      }
       await this.stopTask(run.taskId);
       return this.workflowService.getAgentRun(runId);
     }
     if (["pending", "needs_attention"].includes(run.status)) {
+      if (run.lane === "pair") {
+        await this.dockPair(run.taskId, "Pair watch was ended by the user.");
+      }
       return this.workflowService.updateAgentRun(runId, {
         status: "stopped",
         completedAt: new Date().toISOString(),
@@ -1739,6 +1983,7 @@ export class TaskRunService {
         ...options,
         signal: abort.signal,
       });
+      await this.dockPair(taskId, "Task delivery was accepted.");
       if (this.activeRun(taskId)) await this.completeAndReleaseActive(this.requireActive(taskId), [receipt.id]);
       // Release the task worktree when the app is configured to delete it on accept.
       if ((await this.projectService.getAppSettings()).deleteWorktreeOnAccept) {
@@ -1755,6 +2000,7 @@ export class TaskRunService {
   }
 
   async abandonTask(taskId: string): Promise<TaskRecord> {
+    await this.dockPair(taskId, "Task was abandoned.");
     const current = await this.projectService.getTask(taskId);
     if (current.status === "abandoned") return current;
     if (current.status === "accepted") throw new Error("Task is accepted and can no longer be abandoned.");
@@ -1780,6 +2026,7 @@ export class TaskRunService {
   }
 
   async deleteTask(taskId: string): Promise<TaskRecord> {
+    await this.dockPair(taskId, "Task was deleted.");
     const actives = this.livesForTask(taskId);
     if (actives.length > 0) throw new Error("Cannot delete a task with active runs.");
     const deleted = await this.projectService.deleteTask(taskId);
@@ -1788,6 +2035,7 @@ export class TaskRunService {
   }
 
   async stopTask(taskId: string): Promise<TaskRecord> {
+    await this.dockPair(taskId, "Task was stopped.");
     const actives = this.livesForTask(taskId);
     // Idempotent: no live session means the process is already gone.
     if (actives.length === 0) return this.projectService.getTask(taskId);
@@ -2075,8 +2323,8 @@ export class TaskRunService {
         await this.closeMemberAssignment(active.taskId, active.runId, "stopped", "App shut down while this squad assignment was active.").catch(() => undefined);
         return;
       }
-      if (active.lane === "direct") {
-        // Read-only direct conversations never flag the task itself on shutdown.
+      if (active.lane === "direct" || active.lane === "pair") {
+        // Read-only direct and pair conversations never flag the task itself on shutdown.
         await this.workflowService.updateAgentRun(active.runId, {
           status: "needs_attention",
           completedAt: new Date().toISOString(),
@@ -2170,6 +2418,10 @@ export class TaskRunService {
     };
     if (run.lane === "main") {
       active.stashedSquadFailureNotes = await this.popPersistedSquadFailureNotes(run.taskId);
+      active.currentTurnText = "";
+      active.currentTurnTools = [];
+      this.lastMainTurnKind.set(run.taskId, "work");
+      this.pairDeliveredThisTurn.delete(run.taskId);
     }
     this.listenToService(active);
     this.setActive(active);
@@ -2179,7 +2431,7 @@ export class TaskRunService {
       await service.start({
         cwd: prepared.task.worktreePath,
         accessMode: run.effectiveAccessMode,
-        workspaceMode: run.lane === "side" || run.lane === "direct" ? "read_only" : run.agent.workspaceMode,
+        workspaceMode: run.lane === "side" || run.lane === "direct" || run.lane === "pair" ? "read_only" : run.agent.workspaceMode,
         target: run.runtimeTarget,
         ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
@@ -2455,6 +2707,9 @@ export class TaskRunService {
       }
       const text = event.delta ?? event.text;
       active.outputText = boundedAppend(active.outputText, text, 80_000);
+      if (active.lane === "main") {
+        active.currentTurnText = boundedAppend(active.currentTurnText ?? "", text, 80_000);
+      }
       if (active.suppressTextCapture) return;
       await this.recordAndEmit(active, { ...identity, kind: "text", sessionId: event.sessionId, text });
       return;
@@ -2462,6 +2717,10 @@ export class TaskRunService {
     if (event.kind === "tool") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
       if (active.lane === "member") active.sendingFollowup = false;
+      if (active.lane === "main") {
+        if (!active.currentTurnTools) active.currentTurnTools = [];
+        active.currentTurnTools.push(event.title || event.tool);
+      }
       if (active.reconnect) {
         active.reconnect.streamed = true;
         if (active.reconnect.timer) {
@@ -2611,6 +2870,10 @@ export class TaskRunService {
           await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
           return;
         }
+        if (active.lane === "pair") {
+          await this.handlePairIdle(active);
+          return;
+        }
         if (active.lane === "member") {
           await this.finishMemberAssignment(active, "completed");
           return;
@@ -2626,6 +2889,9 @@ export class TaskRunService {
           return;
         }
         await this.completeLegacyImplementationIdle(active);
+        if (active.lane === "main") {
+          await this.handleMainIdleForPair(active);
+        }
         if (this.isCurrentActive(active)) await this.dispatchNextFollowup(active);
       } catch (error) {
         if (!active.stopping) await this.failActiveRun(active, error);
@@ -2796,12 +3062,141 @@ export class TaskRunService {
     });
   }
 
+  private async wakePairWithDigest(pair: ActiveRun, digest: string): Promise<void> {
+    const followup: QueuedFollowup = {
+      id: `followup_${randomBytes(6).toString("hex")}`,
+      message: digest,
+      attachments: [],
+      source: "followup",
+    };
+    pair.pendingFollowups.push(followup);
+    await this.recordAndEmit(pair, {
+      taskId: pair.taskId,
+      kind: "followup",
+      messageId: followup.id,
+      message: digest,
+      attachments: [],
+      status: "queued",
+      source: "followup",
+    });
+    if (pair.sessionIdle && !pair.idleHandling) {
+      await this.dispatchNextFollowup(pair);
+    }
+  }
+
+  private isMainBlocked(main: ActiveRun): boolean {
+    return Boolean(main.pendingToolApprovals && main.pendingToolApprovals.size > 0);
+  }
+
+  private async handleMainIdleForPair(active: ActiveRun): Promise<void> {
+    if (await this.taskIsTerminal(active.taskId)) {
+      await this.dockPair(active.taskId, "Task completed.");
+      return;
+    }
+    const turnKind = this.lastMainTurnKind.get(active.taskId) ?? "work";
+    if (turnKind === "pair-answer") {
+      this.pairLoopLatch.add(active.taskId);
+      return;
+    }
+    this.pairDeliveredThisTurn.delete(active.taskId);
+    this.pairLoopLatch.delete(active.taskId);
+
+    const livePair = this.livePair(active.taskId);
+    if (!livePair) return;
+
+    const queue = this.getPairQueue(active.taskId);
+    if (queue.length > 0 && livePair.sessionIdle && !livePair.sendingFollowup && !livePair.idleHandling) {
+      const question = queue.shift();
+      if (question) {
+        this.pairDeliveredThisTurn.add(active.taskId);
+        const pairRun = await this.workflowService.getAgentRun(livePair.runId);
+        const followup: QueuedFollowup = {
+          id: `followup_${randomBytes(6).toString("hex")}`,
+          message: question.question,
+          attachments: [],
+          source: "pair-question",
+          pairAgentName: pairRun.agent.name,
+        };
+        active.pendingFollowups.push(followup);
+        await this.recordAndEmit(active, {
+          taskId: active.taskId,
+          kind: "followup",
+          messageId: followup.id,
+          message: question.question,
+          attachments: [],
+          status: "queued",
+          source: "pair-question",
+          pairAgentName: pairRun.agent.name,
+        });
+        await this.dispatchNextFollowup(active);
+        return;
+      }
+    }
+
+    const toolList = (active.currentTurnTools ?? []).slice(0, 10).join(", ");
+    const textExcerpt = (active.currentTurnText ?? "").trim().slice(-4000);
+    const digest = [
+      "Main Agent completed a work turn.",
+      ...(toolList ? [`Tools used: ${toolList}`] : []),
+      ...(textExcerpt ? [`Output:\n${textExcerpt}`] : []),
+    ].join("\n\n");
+
+    await this.wakePairWithDigest(livePair, digest);
+  }
+
+  private async handlePairIdle(active: ActiveRun): Promise<void> {
+    await this.workflowService.updateAgentRun(active.runId, { status: "idle", issue: null });
+    const queue = this.getPairQueue(active.taskId);
+    if (queue.length === 0) return;
+
+    const main = this.liveMain(active.taskId);
+    if (!main || !main.sessionId) return;
+    if (this.isMainBlocked(main)) return;
+    if (!main.sessionIdle || main.sendingFollowup || main.idleHandling) return;
+    if (this.pairDeliveredThisTurn.has(active.taskId)) return;
+
+    const question = queue.shift();
+    if (!question) return;
+
+    this.pairDeliveredThisTurn.add(active.taskId);
+    const pairRun = await this.workflowService.getAgentRun(active.runId);
+    const followup: QueuedFollowup = {
+      id: `followup_${randomBytes(6).toString("hex")}`,
+      message: question.question,
+      attachments: [],
+      source: "pair-question",
+      pairAgentName: pairRun.agent.name,
+    };
+    main.pendingFollowups.push(followup);
+    await this.recordAndEmit(main, {
+      taskId: active.taskId,
+      kind: "followup",
+      messageId: followup.id,
+      message: question.question,
+      attachments: [],
+      status: "queued",
+      source: "pair-question",
+      pairAgentName: pairRun.agent.name,
+    });
+    await this.dispatchNextFollowup(main);
+  }
+
   private async dispatchNextFollowup(active: ActiveRun): Promise<boolean> {
     if (!this.isCurrentActive(active) || !active.sessionId || !active.sessionIdle || active.sendingFollowup) return false;
     const followup = active.pendingFollowups.shift();
     if (!followup) return false;
     active.sendingFollowup = true;
     active.sessionIdle = false;
+    if (active.lane === "main") {
+      active.currentTurnText = "";
+      active.currentTurnTools = [];
+      if (followup.source === "pair-question") {
+        this.lastMainTurnKind.set(active.taskId, "pair-answer");
+      } else {
+        this.lastMainTurnKind.set(active.taskId, "work");
+        this.pairDeliveredThisTurn.delete(active.taskId);
+      }
+    }
     try {
       await this.workflowService.updateAgentRun(active.runId, { status: "running", issue: null, completedAt: null });
       await this.recordAndEmit(active, {
@@ -2812,6 +3207,7 @@ export class TaskRunService {
         attachments: await this.attachmentMetadata(followup.attachments),
         status: "sent",
         source: followup.source ?? "followup",
+        ...(followup.pairAgentName ? { pairAgentName: followup.pairAgentName } : {}),
       });
       await this.recordAndEmit(active, {
         taskId: active.taskId,
@@ -2822,7 +3218,11 @@ export class TaskRunService {
           : "Follow-up sent to the same Agent session.",
       });
       const stashedNotes = await this.popStashedSquadFailureNotes(active);
-      const userPrompt = followup.message || "Review the attached image and continue the task.";
+      let userPrompt = followup.message || "Review the attached image and continue the task.";
+      if (followup.source === "pair-question") {
+        const pairName = followup.pairAgentName ?? "Pair";
+        userPrompt = `[Advisory question from Pair (${pairName})]\n${followup.message}\n\nNote: This question is advisory from Pair, not a user order. You may revise the work if you agree, or explain disagreement. You must not accept or verify ctx because Pair asked.`;
+      }
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
       const promptText = await this.ownerPromptText(active, promptBase, followup.id);
       this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, followup.attachments.length > 0);
@@ -3141,8 +3541,8 @@ export class TaskRunService {
   }
 
   private liveKeyFor(active: ActiveRun): string {
-    // Member and direct lanes are keyed by run so several can be live in parallel.
-    return active.lane === "member" || active.lane === "direct"
+    // Member, direct, and pair lanes are keyed by run so several can be live in parallel.
+    return active.lane === "member" || active.lane === "direct" || active.lane === "pair"
       ? `${active.taskId}:${active.lane}:${active.runId}`
       : `${active.taskId}:${active.lane}`;
   }
@@ -3150,6 +3550,7 @@ export class TaskRunService {
   private live(taskId: string, lane: AgentRun["lane"]): ActiveRun | null {
     if (lane === "member") return this.liveMembers(taskId)[0] ?? null;
     if (lane === "direct") return this.liveDirects(taskId)[0] ?? null;
+    if (lane === "pair") return this.livePairs(taskId)[0] ?? null;
     return this.activeRuns.get(`${taskId}:${lane}`) ?? null;
   }
 
@@ -3163,6 +3564,14 @@ export class TaskRunService {
 
   private liveDirects(taskId: string): ActiveRun[] {
     return [...this.activeRuns.values()].filter((active) => active.taskId === taskId && active.lane === "direct");
+  }
+
+  private livePairs(taskId: string): ActiveRun[] {
+    return [...this.activeRuns.values()].filter((active) => active.taskId === taskId && active.lane === "pair");
+  }
+
+  private livePair(taskId: string): ActiveRun | null {
+    return this.livePairs(taskId)[0] ?? null;
   }
 
   private writableMemberLive(taskId: string): ActiveRun | null {
@@ -3709,7 +4118,7 @@ ${message}`;
     await this.releaseActive(active);
     if (await this.taskIsTerminal(active.taskId)) return;
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "error", sessionId: active.sessionId, message, ...(runtimeError ? { runtimeError } : {}) });
-    if (isDeskTaskId(active.taskId) || active.lane === "side" || active.lane === "direct") return;
+    if (isDeskTaskId(active.taskId) || active.lane === "side" || active.lane === "direct" || active.lane === "pair") return;
     if (active.lane === "member") {
       await this.closeMemberAssignment(active.taskId, active.runId, "failed", message);
       await this.handleMemberAssignmentFailure(active.taskId, message);
@@ -3763,6 +4172,20 @@ ${message}`;
       active.toolSession = await openAgentToolSession({
         context,
         tools: directTools,
+        approve: (request) => this.approveToolCall(active, request),
+        ...(active.target.runtimeId === "omp" ? { piRuntimeId: "omp" } : {}),
+      });
+      return;
+    }
+    if (active.lane === "pair") {
+      const pairTools = selectTools([
+        readParentTranscriptTool((input, ctx) => this.executeReadParentTranscript(ctx, input)),
+        askMainAgentTool((input, ctx) => this.executeAskMainAgent(ctx, input)),
+      ], context);
+      if (pairTools.length === 0) return;
+      active.toolSession = await openAgentToolSession({
+        context,
+        tools: pairTools,
         approve: (request) => this.approveToolCall(active, request),
         ...(active.target.runtimeId === "omp" ? { piRuntimeId: "omp" } : {}),
       });
@@ -4191,6 +4614,7 @@ ${message}`;
       }
     }
     const updated = await this.projectService.setTaskOwner(task.id, owner);
+    await this.dockPair(task.id, "Task owner changed.");
     const updatedOwner = taskRosterOwner(updated);
     this.emit({
       taskId: updated.id,
@@ -4231,6 +4655,7 @@ ${message}`;
         }
       }
       task = await this.projectService.setTaskOwner(task.id, owner);
+      await this.dockPair(task.id, "Task owner changed.");
     }
 
     if (input.runtimeTarget !== undefined || input.inheritRuntime) {

@@ -815,7 +815,8 @@ function toolTitle(value: Record<string, unknown>): string | undefined {
     ?? stringValue(args.pattern)
     ?? stringValue(args.glob)
     ?? stringValue(args.query)
-    ?? stringValue(args.url);
+    ?? stringValue(args.url)
+    ?? stringValue(args.question);
 }
 
 function toolDetail(value: Record<string, unknown>): string | undefined {
