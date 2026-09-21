@@ -3,7 +3,7 @@ import test from "node:test";
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AgentRun } from "../../shared/ipc.js";
+import type { AgentRun, AgentSnapshot, TaskRunEvent } from "../../shared/ipc.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
 import {
   DIRECT_FORWARD_MAX_CHARS,
@@ -19,25 +19,41 @@ import { SquadMemberCard } from "./components/SquadMemberCard.js";
 Object.assign(globalThis, { React });
 
 const now = new Date().toISOString();
+const emptyIds = new Set<string>();
 
-function makeTimelineItem(event: TaskTimelineItem["event"], kind: "run" | "local" = "run", id = `item-${Math.random()}`): TaskTimelineItem {
+function makeTimelineItem(event: TaskRunEvent): TaskTimelineItem;
+function makeTimelineItem(text: string, kind: "local"): TaskTimelineItem;
+function makeTimelineItem(eventOrText: TaskRunEvent | string, kind: "run" | "local" = "run"): TaskTimelineItem {
   if (kind === "local") {
     return {
-      id,
+      id: `item-${Math.random()}`,
       kind: "local",
       taskId: "task-1",
       createdAt: now,
       updatedAt: now,
-      text: typeof (event as { message?: string }).message === "string" ? (event as { message: string }).message : "",
+      text: typeof eventOrText === "string" ? eventOrText : "",
     };
   }
   return {
-    id,
+    id: `item-${Math.random()}`,
     kind: "run",
     taskId: "task-1",
     createdAt: now,
     updatedAt: now,
-    event,
+    event: eventOrText as TaskRunEvent,
+  };
+}
+
+function makeAgent(name: string, agentId = "agent-designer"): AgentSnapshot {
+  return {
+    agentId,
+    name,
+    instructions: "",
+    outputContract: "",
+    workspaceMode: "read_write",
+    accessCeiling: "full",
+    continuity: [],
+    capturedAt: now,
   };
 }
 
@@ -45,19 +61,40 @@ function makeDirectRun(status: AgentRun["status"] = "idle", lane: AgentRun["lane
   return {
     id: "run-direct-1",
     taskId: "task-1",
-    agent: {
-      agentId: "agent-designer",
-      name: "Designer",
-      description: "Designer agent",
-      systemPrompt: "",
-      capabilities: [],
-    },
-    status,
+    attempt: 1,
     lane,
-    runtimeTarget: { runtimeId: "opencode" },
-    createdAt: now,
+    agent: makeAgent("Designer"),
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null },
+    effectiveAccessMode: "ask",
+    status,
+    sessionId: null,
+    baseHead: "head",
+    inputFingerprint: "in",
+    outputFingerprint: null,
+    inputArtifactIds: [],
+    outputArtifactIds: [],
+    startedAt: now,
     updatedAt: now,
-    activeMs: 0,
+    completedAt: null,
+    issue: null,
+  };
+}
+
+function cardProps(overrides: Partial<Parameters<typeof SquadMemberCard>[0]> = {}) {
+  return {
+    run: makeDirectRun("idle"),
+    ownerName: "Generalist",
+    onSendToOwner: () => undefined,
+    defaultOpen: true,
+    liveSessions: [],
+    timeline: [] as TaskTimelineItem[],
+    busyAction: null,
+    repliedPermissionIds: emptyIds,
+    repliedQuestionIds: emptyIds,
+    onPermission: () => undefined,
+    onQuestion: () => undefined,
+    onStop: () => undefined,
+    ...overrides,
   };
 }
 
@@ -77,7 +114,7 @@ test("truncateDirectReply strips continuity candidates and hard-cuts at maxChars
   assert.equal(truncateDirectReply(shortText), "Just a short response.");
 
   const longText = "a".repeat(2500);
-  const truncated = truncateDirectReply(longText, 2000);
+  const truncated = truncateDirectReply(longText, DIRECT_FORWARD_MAX_CHARS);
   assert.equal(truncated.length, 2000);
   assert.equal(truncated, "a".repeat(2000));
 });
@@ -180,7 +217,7 @@ test("isDirectReplySent tracks snapshot forwarding state in main timeline", () =
   // Local optimistic message in main timeline
   const forwardedMessage1 = directForwardMessage(agentName, reply1);
   const localMainTimeline: TaskTimelineItem[] = [
-    makeTimelineItem({ message: forwardedMessage1 } as any, "local"),
+    makeTimelineItem(forwardedMessage1, "local"),
   ];
   assert.equal(isDirectReplySent(agentName, reply1, localMainTimeline), true);
   // reply2 is not sent yet
@@ -207,93 +244,37 @@ test("SquadMemberCard renders Send to Owner button only on direct lane with comp
   ];
 
   // 1. Idle direct card with reply -> enabled Send to Generalist
-  const idleHtml = renderToStaticMarkup(createElement(SquadMemberCard, {
-    run: makeDirectRun("idle"),
-    ownerName: "Generalist",
-    onSendToOwner: () => undefined,
-    defaultOpen: true,
-    liveSessions: [],
-    timeline: replyTimeline,
-    busyAction: null,
-    repliedPermissionIds: new Set(),
-    repliedQuestionIds: new Set(),
-    onPermission: () => undefined,
-    onQuestion: () => undefined,
-    onStop: () => undefined,
-  }));
+  const idleHtml = renderToStaticMarkup(createElement(SquadMemberCard, cardProps({ timeline: replyTimeline })));
   assert.match(idleHtml, /class="button-quiet squad-member-forward-button"/);
   assert.match(idleHtml, />Send to Generalist<\/button>/);
   assert.doesNotMatch(idleHtml, /squad-member-forward-button"[^>]*disabled/);
 
   // 2. Sent state -> disabled Sent to Generalist
-  const sentHtml = renderToStaticMarkup(createElement(SquadMemberCard, {
-    run: makeDirectRun("idle"),
-    ownerName: "Generalist",
-    onSendToOwner: () => undefined,
-    sentToOwner: true,
-    defaultOpen: true,
-    liveSessions: [],
+  const sentHtml = renderToStaticMarkup(createElement(SquadMemberCard, cardProps({
     timeline: replyTimeline,
-    busyAction: null,
-    repliedPermissionIds: new Set(),
-    repliedQuestionIds: new Set(),
-    onPermission: () => undefined,
-    onQuestion: () => undefined,
-    onStop: () => undefined,
-  }));
+    sentToOwner: true,
+  })));
   assert.match(sentHtml, />Sent to Generalist<\/button>/);
   assert.match(sentHtml, /squad-member-forward-button"[^>]*disabled/);
 
   // 3. Working/live state -> disabled Send to Generalist
-  const workingHtml = renderToStaticMarkup(createElement(SquadMemberCard, {
+  const workingHtml = renderToStaticMarkup(createElement(SquadMemberCard, cardProps({
     run: makeDirectRun("running"),
-    ownerName: "Generalist",
-    onSendToOwner: () => undefined,
-    defaultOpen: true,
-    liveSessions: [{ taskId: "task-1", runId: "run-direct-1", lane: "direct" }],
     timeline: replyTimeline,
-    busyAction: null,
-    repliedPermissionIds: new Set(),
-    repliedQuestionIds: new Set(),
-    onPermission: () => undefined,
-    onQuestion: () => undefined,
-    onStop: () => undefined,
-  }));
+    liveSessions: [{ taskId: "task-1", runId: "run-direct-1", lane: "direct" }],
+  })));
   assert.match(workingHtml, />Send to Generalist<\/button>/);
   assert.match(workingHtml, /squad-member-forward-button"[^>]*disabled/);
 
   // 4. No reply -> disabled Send to Generalist
-  const noReplyHtml = renderToStaticMarkup(createElement(SquadMemberCard, {
-    run: makeDirectRun("idle"),
-    ownerName: "Generalist",
-    onSendToOwner: () => undefined,
-    defaultOpen: true,
-    liveSessions: [],
-    timeline: [],
-    busyAction: null,
-    repliedPermissionIds: new Set(),
-    repliedQuestionIds: new Set(),
-    onPermission: () => undefined,
-    onQuestion: () => undefined,
-    onStop: () => undefined,
-  }));
+  const noReplyHtml = renderToStaticMarkup(createElement(SquadMemberCard, cardProps()));
   assert.match(noReplyHtml, />Send to Generalist<\/button>/);
   assert.match(noReplyHtml, /squad-member-forward-button"[^>]*disabled/);
 
   // 5. Member lane (non-direct) -> does not render forward button
-  const memberHtml = renderToStaticMarkup(createElement(SquadMemberCard, {
+  const memberHtml = renderToStaticMarkup(createElement(SquadMemberCard, cardProps({
     run: makeDirectRun("idle", "member"),
-    ownerName: "Generalist",
-    onSendToOwner: () => undefined,
-    defaultOpen: true,
-    liveSessions: [],
     timeline: replyTimeline,
-    busyAction: null,
-    repliedPermissionIds: new Set(),
-    repliedQuestionIds: new Set(),
-    onPermission: () => undefined,
-    onQuestion: () => undefined,
-    onStop: () => undefined,
-  }));
+  })));
   assert.doesNotMatch(memberHtml, /squad-member-forward-button/);
 });

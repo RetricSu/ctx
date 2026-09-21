@@ -1,4 +1,3 @@
-import type { AgentRun } from "../../shared/ipc.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
 import { stripContinuityCandidates } from "./task-timeline.js";
 
@@ -72,7 +71,7 @@ export interface DirectForwardTarget {
 /** Matches a main-thread user message against direct conversation forwards. */
 export function directForwardTarget(
   text: string,
-  directRuns?: ReadonlyArray<Pick<AgentRun, "id" | "agent">>,
+  directRuns?: ReadonlyArray<{ id: string; agent: { name: string } }>,
 ): DirectForwardTarget | null {
   const parsed = parseDirectForwardMessage(text);
   if (!parsed) return null;
