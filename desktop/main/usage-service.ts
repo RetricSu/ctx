@@ -345,6 +345,18 @@ export class UsageService {
   }
 
   async refreshProvider(providerId: UsageProviderId): Promise<UsageProviderSnapshot> {
+    if (this.refreshPromise) {
+      await this.refreshPromise.catch(() => undefined);
+    }
+    const promise = this.performRefreshProvider(providerId);
+    this.refreshPromise = promise.then(() => this.currentSnapshot ?? this.snapshot());
+    void this.refreshPromise.finally(() => {
+      this.refreshPromise = null;
+    });
+    return promise;
+  }
+
+  private async performRefreshProvider(providerId: UsageProviderId): Promise<UsageProviderSnapshot> {
     this.emitEvent(true);
     try {
       let fresh: UsageProviderSnapshot;

@@ -1524,3 +1524,53 @@ test("disk snapshot roundtrip contains no secret fields", async () => {
   const reloaded = await loadUsageSnapshot(snapshotPath);
   assert.deepEqual(reloaded, sampleSnapshot);
 });
+
+test("refreshProvider serializes behind an in-flight refresh() and preserves single-writer consistency", async () => {
+  let grokResolve: () => void = () => undefined;
+  const grokBlocked = new Promise<void>((resolve) => {
+    grokResolve = resolve;
+  });
+
+  const service = new UsageService({
+    deepSeekApiKey: "initial-key",
+    configuredSecrets: {
+      grok: "grok-token",
+    },
+    fetchImpl: async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes("cli-chat-proxy.grok.com")) {
+        await grokBlocked;
+        return new Response(JSON.stringify({ config: { monthlyLimit: 100, used: 10 } }), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (urlStr.includes("api.deepseek.com")) {
+        return new Response(JSON.stringify({
+          is_available: true,
+          balance_infos: [{ currency: "CNY", total_balance: "50" }],
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  // Start full refresh which hangs on Grok
+  const fullRefreshPromise = service.refresh();
+
+  // Concurrently refresh DeepSeek via refreshProvider
+  const providerRefreshPromise = service.refreshProvider("deepseek");
+
+  // Release the grok fetch so full refresh can complete
+  grokResolve();
+
+  const [fullResult, providerResult] = await Promise.all([fullRefreshPromise, providerRefreshPromise]);
+
+  assert.equal(fullResult.providers.find((p) => p.id === "grok")?.windows[0]?.usedPercent, 10);
+  assert.equal(providerResult.id, "deepseek");
+  assert.equal(providerResult.balance?.amount, 50);
+
+  // Final snapshot reflects both
+  const finalSnapshot = service.snapshot();
+  assert.equal(finalSnapshot.providers.find((p) => p.id === "grok")?.windows[0]?.usedPercent, 10);
+  assert.equal(finalSnapshot.providers.find((p) => p.id === "deepseek")?.balance?.amount, 50);
+});

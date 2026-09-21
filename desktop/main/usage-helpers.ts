@@ -1196,18 +1196,6 @@ function jwtExpirySeconds(token: string): number | null {
   }
 }
 
-function grokClientIdFromScope(path: string[]): string | null {
-  const scope = [...path].reverse().find((part) => part.includes("::"));
-  if (!scope) return null;
-  const separator = scope.lastIndexOf("::");
-  const clientId = scope.slice(separator + 2).trim();
-  return clientId && clientId !== "api_key" ? clientId : null;
-}
-
-function isXaiIssuer(value: string): boolean {
-  return value.replace(/\/+$/, "") === "https://auth.x.ai";
-}
-
 function normalizeNamedWindows(value: unknown, names: Array<[string, string]>): UsageWindow[] {
   const root = unwrapUsageRecord(value);
   const windows: UsageWindow[] = [];
@@ -1553,11 +1541,9 @@ export {
   errorStatus,
   findGrokAuthEntry,
   findStringByKeys,
-  grokClientIdFromScope,
   grokCredentialExpiry,
   isRecord,
   isUsableCursorJwt,
-  isXaiIssuer,
   normalizeDeepSeekBalance,
   parseFiniteNumber,
   readCodexAppServer,
@@ -1566,5 +1552,4 @@ export {
   statusMessage,
   stringByKeys,
   valueAtKeys,
-  writeJsonAtomically,
 };
