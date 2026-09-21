@@ -169,7 +169,6 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
     }
   }, [actionAgentId, availableAgents, defaultSideAgent]);
   useEffect(() => {
-  useEffect(() => {
     if (!mainInactive && actionForm !== "pair") {
       setActionForm(null);
       setActionRuntimeOverride(null);
