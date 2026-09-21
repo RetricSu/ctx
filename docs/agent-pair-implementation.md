@@ -117,10 +117,10 @@ Track on the task (in-memory on services is fine if you can recover from events;
 
 **Work turn** = main run turn started by user followup / initial / squad-assignment — **not** `source: "pair-question"`.
 
-When the **main** run becomes **idle** (not `needs_permission` / `needs_input` / `checking` / delivery_review):
+When the **main** run becomes **idle** (not `needs_permission` / `needs_input` / `checking`):
 
 1. If the turn just finished was **pair-answer** → **stop**. Do not wake Pair. Do not deliver another question. Set the loop latch.
-2. If task is in `delivery_review` / accepted / abandoned → dock Pair (stop pair run), drop queue.
+2. If task is **accepted** or **abandoned** → dock Pair, drop queue. Do **not** dock on `delivery_review`: that is the normal idle-after-work resting state, and docking there would kill Pair after every turn.
 3. Else this was a **work** turn:
    1. Wake Pair with a compact digest of that turn (owner text + tool titles, hard-capped). Pair is idle or parked-resumable; queue this digest as a pair followup if Pair is busy.
    2. When Pair becomes idle: if `ask_main_agent` recorded a question for this turn, **deliver** it as a main-run followup `source: "pair-question"` (not a user bubble) and wake main. Cap 1. If Pair called nothing, do nothing.

@@ -7,7 +7,7 @@ import { stripContinuityCandidates } from "../task-timeline.js";
 import { friendlyErrorMessage, MarkdownMessage, modelAttributionTitle, oneLineGoal, PermissionPrompt, QuestionPrompt, ThreadMessage, ToolEvent } from "./Conversation.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 
-
+const PAIR_DOCKED_STATUSES = new Set<AgentRun["status"]>(["stopped", "stale", "failed", "completed"]);
 
 interface SquadMemberCardProps {
   run: AgentRun;
@@ -38,13 +38,16 @@ interface SquadMemberCardProps {
 }
 
 export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
-  const [open, setOpen] = useState(() => isAgentRunInProgress(props.run.status));
   const isDirect = props.run.lane === "direct";
   const isPair = props.run.lane === "pair";
-  const live = hasLiveRun(props.liveSessions, props.run.id) && isAgentRunInProgress(props.run.status);
+  // Pair sits idle between work turns with a live session. Do not treat that as Docked.
+  const live = isPair
+    ? hasLiveRun(props.liveSessions, props.run.id) && !PAIR_DOCKED_STATUSES.has(props.run.status)
+    : hasLiveRun(props.liveSessions, props.run.id) && isAgentRunInProgress(props.run.status);
+  const [open, setOpen] = useState(() => isPair ? live : isAgentRunInProgress(props.run.status));
   const pendingPermission = props.timeline.some((item) => item.kind === "run" && item.event.kind === "permission" && !props.repliedPermissionIds.has(item.event.request.requestId));
   const tone = isPair
-    ? (props.run.status === "stopped" || props.run.status === "stale" || props.run.status === "failed" || props.run.status === "completed" || !live
+    ? (!live
       ? "muted"
       : props.isMainNeedsPermission
         ? "danger"
@@ -54,7 +57,7 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
     ? (tone === "working" ? LoaderCircle : tone === "danger" ? ShieldAlert : CircleCheck)
     : (live ? LoaderCircle : props.run.status === "failed" ? CircleX : pendingPermission ? ShieldAlert : CircleCheck);
   const label = isPair
-    ? (props.run.status === "stopped" || props.run.status === "stale" || props.run.status === "failed" || props.run.status === "completed" || !live
+    ? (!live
       ? "Docked"
       : props.isMainNeedsPermission
         ? "Needs you"
