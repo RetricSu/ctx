@@ -59,6 +59,7 @@ import {
   type WorkflowEvent,
   type TrayPreview,
   type AppSettings,
+  type StartPairWatchInput,
   type TrayHistoryWindow,
   type UsageEventPayload,
 } from "../shared/ipc.js";
@@ -142,6 +143,7 @@ const api: DesktopApi = Object.freeze({
   inspectAgentRunConversation: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.inspectAgentRunConversation, runId),
   revealAgentRunConversation: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.revealAgentRunConversation, runId),
   readImageAttachment: (storageId: string) => ipcRenderer.invoke(DESKTOP_IPC.readImageAttachment, storageId),
+  startPairWatch: (input: StartPairWatchInput) => ipcRenderer.invoke(DESKTOP_IPC.startPairWatch, input),
   startSideChat: (input: StartSideChatInput) => ipcRenderer.invoke(DESKTOP_IPC.startSideChat, input),
   resumeSideChat: (input: ResumeSideChatInput) => ipcRenderer.invoke(DESKTOP_IPC.resumeSideChat, input),
   finishSideChat: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.finishSideChat, runId),

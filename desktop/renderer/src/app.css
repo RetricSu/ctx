@@ -421,8 +421,8 @@ button.project-row {
 
 .accept-check-modal {
   display: flex;
-  width: min(500px, calc(100vw - 48px));
-  max-height: min(640px, calc(100vh - 48px));
+  width: min(560px, calc(100vw - 48px));
+  max-height: min(720px, calc(100vh - 48px));
   flex-direction: column;
   overflow: auto;
   border: 1px solid var(--border-strong);
@@ -498,6 +498,92 @@ button.project-row {
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
+}
+
+.accept-check-modal-field > span small {
+  margin-left: var(--space-1);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.accept-check-modal-strategy {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.accept-check-modal-strategy legend {
+  margin-bottom: var(--space-2);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 620;
+}
+
+.accept-check-modal-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-row);
+  background: var(--surface-subtle);
+}
+
+.accept-check-modal-option {
+  position: relative;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.accept-check-modal-option + .accept-check-modal-option {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.accept-check-modal-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.accept-check-modal-option span {
+  display: grid;
+  min-height: 64px;
+  align-content: center;
+  gap: 3px;
+  padding: var(--space-3);
+  color: var(--text-muted);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.accept-check-modal-option strong {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 620;
+}
+
+.accept-check-modal-option small {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.accept-check-modal-option:hover span {
+  background: var(--surface-hover);
+}
+
+.accept-check-modal-option input:checked + span {
+  background: var(--surface-selected);
+  color: var(--text-secondary);
+}
+
+.accept-check-modal-option input:checked + span strong {
+  color: var(--text-primary);
+}
+
+.accept-check-modal-option input:focus-visible + span {
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 
 .accept-check-modal-field textarea,
@@ -2225,7 +2311,8 @@ button.project-row {
 }
 
 .agent-action-icon.is-consult,
-.agent-action-icon.is-handoff {
+.agent-action-icon.is-handoff,
+.agent-action-icon.is-pair {
   color: var(--text-muted);
 }
 
@@ -7238,6 +7325,73 @@ button.composer-diff {
 .squad-member-card .markdown-body p,
 .squad-assignment-result .markdown-body p {
   white-space: pre-wrap;
+}
+
+/* Pair sidecar card: nails list and status pills */
+.pair-nails-list {
+  display: grid;
+  gap: 8px;
+}
+.pair-nail {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+.pair-nail-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.pair-nail-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.pair-nail-pill.is-asked {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.pair-nail-pill.is-answered {
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+.pair-nail-pill.is-held {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.pair-nail-pill.is-dropped {
+  background: var(--surface-subtle);
+  color: var(--text-faint);
+}
+.pair-nail-question {
+  color: var(--text-primary);
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.pair-nail-answer {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.4;
+  margin-top: 2px;
+  padding-left: 6px;
+  border-left: 2px solid var(--border-subtle);
+}
+.pair-nail-answer.is-muted {
+  color: var(--text-muted);
+  font-style: italic;
+  border-left: none;
+  padding-left: 0;
 }
 .agent-field-grid textarea { resize: vertical; line-height: 1.45; }
 .agent-runtime-default { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; color: var(--text-muted); font-size: 11px; }

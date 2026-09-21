@@ -2,6 +2,11 @@ import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 import { ShieldCheck, X } from "lucide-react";
 import type { SavedProject } from "../../../shared/ipc.js";
+import {
+  buildAcceptanceCommand,
+  splitAcceptanceCommand,
+  type AcceptanceMergeStrategy,
+} from "../acceptance-check-preset.js";
 
 interface AcceptanceCheckDialogProps {
   project: SavedProject | null;
@@ -13,10 +18,13 @@ export function AcceptanceCheckDialog(props: AcceptanceCheckDialogProps): ReactE
   const project = props.project;
   const [acceptCheckDraft, setAcceptCheckDraft] = useState("");
   const [acceptCheckTimeoutSeconds, setAcceptCheckTimeoutSeconds] = useState("120");
+  const [mergeStrategy, setMergeStrategy] = useState<AcceptanceMergeStrategy>("none");
 
   useEffect(() => {
     if (!project) return;
-    setAcceptCheckDraft(project.acceptCheck);
+    const preset = splitAcceptanceCommand(project.acceptCheck);
+    setAcceptCheckDraft(preset.checkCommand);
+    setMergeStrategy(preset.mergeStrategy);
     setAcceptCheckTimeoutSeconds(String(project.acceptCheckTimeoutMs / 1_000));
   }, [project]);
 
@@ -62,16 +70,42 @@ export function AcceptanceCheckDialog(props: AcceptanceCheckDialogProps): ReactE
           aria-label={`Acceptance check for ${project.name}`}
           onSubmit={(event) => {
             event.preventDefault();
-            props.onSave(project.repoId, acceptCheckDraft, Number(acceptCheckTimeoutSeconds) * 1_000);
+            props.onSave(
+              project.repoId,
+              buildAcceptanceCommand(acceptCheckDraft, mergeStrategy),
+              Number(acceptCheckTimeoutSeconds) * 1_000,
+            );
             props.onClose();
           }}
         >
           <p className="accept-check-modal-description" id="accept-check-modal-description">
-            Run a command in the task worktree before delivery is accepted.
+            Run project checks, then optionally land the task in the primary checkout.
           </p>
 
+          <fieldset className="accept-check-modal-strategy">
+            <legend>After checks pass</legend>
+            <div className="accept-check-modal-options">
+              {([
+                ["none", "Accept only", "Keep the task branch separate."],
+                ["merge", "Merge commit", "Preserve the task's commits."],
+                ["squash", "Squash merge", "Land the task as one commit."],
+              ] as const).map(([value, label, detail]) => (
+                <label key={value} className="accept-check-modal-option">
+                  <input
+                    type="radio"
+                    name="accept-merge-strategy"
+                    value={value}
+                    checked={mergeStrategy === value}
+                    onChange={() => setMergeStrategy(value)}
+                  />
+                  <span><strong>{label}</strong><small>{detail}</small></span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
           <label className="accept-check-modal-field">
-            <span>Command</span>
+            <span>{mergeStrategy === "none" ? "Check command" : "Command before merge"} <small>Optional</small></span>
             <textarea
               rows={4}
               maxLength={2_000}
@@ -102,7 +136,11 @@ export function AcceptanceCheckDialog(props: AcceptanceCheckDialogProps): ReactE
 
           <p className="accept-check-modal-hint">
             <ShieldCheck size={15} aria-hidden="true" />
-            <span>Runs with <code>CTX_WORKTREE</code> and <code>CTX_BRANCH</code>. A non-zero exit or timeout blocks delivery. Leave the command empty to disable.</span>
+            <span>
+              {mergeStrategy === "none"
+                ? "A non-zero exit or timeout blocks delivery. Leave the command empty to disable."
+                : `Ctx will verify both checkouts are clean, preview the merge, and land the task without pushing.`}
+            </span>
           </p>
 
           <footer className="accept-check-modal-actions">

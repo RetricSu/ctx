@@ -16,6 +16,7 @@ import type {
   TaskRunEvent,
   TaskStartMode,
 } from "../../../shared/ipc.js";
+import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
 import { runtimeDisplayName } from "../../../shared/runtime-labels.js";
 import { currentMemoryQuestion, taskRuntimeTarget, type MemoryStage } from "../composer-mode.js";
 import type { SpeechPlaybackStatus } from "../hooks/useSpeechPlayback.js";
@@ -26,6 +27,7 @@ import {
   shouldShowAgentWorkingHint,
   splitsAssistantText,
   stripContinuityCandidates,
+  extractPairNails,
   type TaskTimelineItem,
 } from "../task-timeline.js";
 import { SquadMemberCard } from "./SquadMemberCard.js";
@@ -82,6 +84,7 @@ export const TaskThread = memo(function TaskThread(props: {
   memberRuns?: AgentRun[];
   memberTimeline?: TaskTimelineItem[];
   directRuns?: AgentRun[];
+  pairRuns?: AgentRun[];
   onDirectFollowup?: ((runId: string, message: string) => Promise<void>) | undefined;
   onSendDirectToOwner?: ((runId: string) => Promise<void> | void) | undefined;
   assignments?: SquadAssignment[];
@@ -313,7 +316,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   const rendered: ReactElement[] = [];
   // Member assignments and direct @ conversations both render as cards anchored
   // right after their parent message (creation time), never as a second waterfall.
-  const cardRuns = [...(props.memberRuns ?? []), ...(props.directRuns ?? [])]
+  const cardRuns = [...(props.memberRuns ?? []), ...(props.directRuns ?? []), ...(props.pairRuns ?? [])]
     .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
   let nextMember = 0;
   const flushMembers = (before: string | null) => {
@@ -322,7 +325,13 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       const started = run.startedAt ?? run.updatedAt;
       if (before && started > before) break;
       const isDirect = run.lane === "direct";
+      const isPair = run.lane === "pair";
       const cardTimeline = (props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id);
+      const pairNails = isPair ? extractPairNails(run, cardTimeline, props.timeline, hasLiveRun(props.liveSessions ?? [], run.id), props.agentRuns.find((r) => r.lane === "main")?.status) : undefined;
+      const isMainAnswering = isPair && ((props.liveSessions ?? []).some((s) => s.lane === "main") || props.agentRuns.some((r) => r.lane === "main" && isAgentRunInProgress(r.status))) && (pairNails?.some((n) => n.state === "Asked") ?? false);
+      const isMainNeedsPermission = isPair && (pairNails?.some((n) => n.state === "Held") ?? false);
+      const ownerId = props.task.owner?.type === "agent" ? props.task.owner.id : null;
+      const ownerName = ownerId ? props.agents.find((a) => a.id === ownerId)?.name ?? props.agentName : props.agentName;
       const directReply = isDirect ? extractDirectLastReply(cardTimeline) : null;
       const sentToOwner = isDirect && directReply ? isDirectReplySent(run.agent.name, directReply, props.timeline) : false;
       rendered.push(
@@ -337,6 +346,12 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
             ...(props.onDirectFollowup ? { onFollowup: (message: string) => props.onDirectFollowup!(run.id, message) } : {}),
             ...(props.onSendDirectToOwner ? { onSendToOwner: () => props.onSendDirectToOwner!(run.id) } : {}),
             sentToOwner,
+          } : {})}
+          {...(isPair ? {
+            ownerName,
+            isMainAnswering,
+            isMainNeedsPermission,
+            ...(pairNails ? { pairNails } : {}),
           } : {})}
           liveSessions={props.liveSessions ?? []}
           timeline={cardTimeline}
@@ -458,10 +473,12 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     flushMembers(before);
   };
 
+  let inPairAnswerTurn = false;
   for (let itemIndex = 0; itemIndex < props.timeline.length; itemIndex++) {
     const item = props.timeline[itemIndex]!;
     insertDueMembers(item.createdAt);
     if (item.kind === "local") {
+      inPairAnswerTurn = false;
       flushText();
       flushTools();
       rendered.push(
@@ -516,7 +533,20 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       );
       continue;
     }
+    if (event.kind === "followup" && event.source === "pair-question") {
+      flushText();
+      flushTools();
+      inPairAnswerTurn = true;
+      continue;
+    }
+    if (event.kind === "followup" && event.source !== "pair-question") {
+      inPairAnswerTurn = false;
+    }
+    if (event.kind === "idle" || (event.kind === "status" && event.status === "delivery_review")) {
+      inPairAnswerTurn = false;
+    }
     if (event.kind === "text") {
+      if (inPairAnswerTurn) continue;
       const eventRunId = event.runId ?? null;
       if (textKey && textRunId !== eventRunId) flushText();
       if (!textKey) {

@@ -75,6 +75,12 @@
       "buildResources": "build",
       "output": "release"
     },
+    "extraResources": [
+      {
+        "from": "scripts/merge-and-accept.sh",
+        "to": "merge-and-accept.sh"
+      }
+    ],
     "files": [
       "out/**/*",
       "desktop/resources/**/*",

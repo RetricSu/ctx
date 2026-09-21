@@ -2095,24 +2095,25 @@ test("project acceptance check opens in a standalone modal and is surfaced in th
   assert.match(acceptanceCheckSource, /role="dialog"/);
   assert.match(acceptanceCheckSource, /aria-modal="true"/);
   assert.match(acceptanceCheckSource, /event\.key === "Escape"/);
-  assert.match(acceptanceCheckSource, /Leave the command empty to disable/);
+  assert.match(acceptanceCheckSource, /After checks pass/);
+  assert.match(acceptanceCheckSource, /Merge commit/);
+  assert.match(acceptanceCheckSource, /Squash merge/);
   assert.match(appStyles, /\.accept-check-modal-backdrop \{[^}]*position: fixed;[^}]*z-index: var\(--z-modal\);[^}]*inset: 0;/);
-  assert.match(appStyles, /\.accept-check-modal \{[^}]*width: min\(500px, calc\(100vw - 48px\)\);[^}]*max-height: min\(640px, calc\(100vh - 48px\)\);/);
+  assert.match(appStyles, /\.accept-check-modal \{[^}]*width: min\(560px, calc\(100vw - 48px\)\);[^}]*max-height: min\(720px, calc\(100vh - 48px\)\);/);
   assert.match(appStyles, /\.accept-check-modal-form \{[^}]*gap: 18px;[^}]*padding: 21px 22px 22px;/);
   assert.match(appSource, /api\.updateProjectAcceptCheck\(\{ repoId, acceptCheck, acceptCheckTimeoutMs \}\)/);
   assert.match(appSource, /onUpdateAcceptCheck=\{/);
   assert.match(appSource, /acceptCheck: project\.acceptCheck/);
   assert.match(appSource, /acceptCheckTimeoutMs: project\.acceptCheckTimeoutMs/);
   assert.match(acceptanceCheckSource, /acceptCheckTimeoutSeconds/);
-  assert.match(acceptanceCheckSource, /CTX_WORKTREE/);
-  assert.match(acceptanceCheckSource, /CTX_BRANCH/);
+  assert.match(acceptanceCheckSource, /buildAcceptanceCommand/);
   assert.match(workflowRailSource, /DeliveryCheckBlock/);
   assert.match(workflowRailSource, /Live output/);
   assert.match(appSource, /api\.onDeliveryCheckEvent/);
   assert.match(workflowRailSource, /Check passed/);
   assert.match(workflowRailSource, /Check failed/);
   assert.match(workflowRailSource, /DeliveryCheckRecord/);
-  assert.match(acceptanceCheckSource, /before delivery is accepted/);
+  assert.match(acceptanceCheckSource, /land the task in the primary checkout/);
   assert.match(workflowRailSource, /Delivery blocked/);
   assert.match(workflowRailSource, /delivery-blockers/);
   assert.match(appSource, /api\.getLatestDeliveryReview/);
@@ -2230,4 +2231,12 @@ test("running tool cards explain whether cancellation stops a tool or interrupts
   // Fixture thread/tool-running-force-end exists
   assert.match(fixturesSource, /id:\s*"tool-running-force-end"/);
   assert.match(fixturesSource, /ToolRunningForceEndFixture/);
+});
+
+test("pair cards stay Watching while idle with a live session", () => {
+  assert.match(squadMemberCardSource, /PAIR_DOCKED_STATUSES/);
+  assert.match(squadMemberCardSource, /isPair\s*\?\s*hasLiveRun\(props\.liveSessions, props\.run\.id\) && !PAIR_DOCKED_STATUSES\.has\(props\.run\.status\)/);
+  assert.match(squadMemberCardSource, /End pairing/);
+  assert.match(fixturesSource, /id: "pair-card-watching"/);
+  assert.match(fixturesSource, /PairCardPanel status="idle" live nails=\{\[\]\}/);
 });

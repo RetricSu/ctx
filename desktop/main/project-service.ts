@@ -132,6 +132,7 @@ export interface ProjectServiceOptions {
   candidateGenerator?: CandidateGeneratorPort;
   checkTimeoutMs?: number;
   checkEnvironment?: NodeJS.ProcessEnv;
+  mergeAndAcceptScriptPath?: string;
 }
 
 export interface CapturedDeliverySnapshot {
@@ -157,6 +158,7 @@ export class ProjectService {
   private readonly candidateGenerator: CandidateGeneratorPort | null;
   private readonly checkTimeoutMs: number;
   private readonly checkEnvironment: NodeJS.ProcessEnv | undefined;
+  private readonly mergeAndAcceptScriptPath: string;
   private readonly candidatePreviews = new Map<string, {
     repoId: string;
     taskId: string | null;
@@ -174,6 +176,8 @@ export class ProjectService {
     this.candidateGenerator = options.candidateGenerator ?? null;
     this.checkTimeoutMs = options.checkTimeoutMs ?? 120_000;
     this.checkEnvironment = options.checkEnvironment;
+    this.mergeAndAcceptScriptPath = options.mergeAndAcceptScriptPath
+      ?? path.resolve("scripts", "merge-and-accept.sh");
   }
 
   async getAppSettings(): Promise<AppSettings> {
@@ -1426,6 +1430,7 @@ export class ProjectService {
         ...baseEnvironment,
         CTX_WORKTREE: task.worktreePath,
         CTX_BRANCH: currentBranch,
+        CTX_MERGE_AND_ACCEPT: this.mergeAndAcceptScriptPath,
       },
       logPath: reviewCheckLogPath(this.stateRoot, taskId),
       onOutput: (stream, text) => options.onEvent?.({ taskId, kind: "output", stream, text }),

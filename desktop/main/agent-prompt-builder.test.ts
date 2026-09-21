@@ -385,6 +385,49 @@ test("AgentPromptBuilder gives direct @ conversations a read-only reply contract
   assert.match(direct.prompt, /@Designer what do you think\?/);
 });
 
+test("AgentPromptBuilder builds a read-only pair sidecar contract without mutation or assignment tools", () => {
+  const builder = new AgentPromptBuilder();
+  const task = fakeTask();
+  const briefing: TaskBriefing = {
+    taskId: task.id,
+    title: task.title,
+    worktreePath: task.worktreePath,
+    acceptedClaims: [],
+    taskOnlyCandidates: [],
+    prompt: "Accepted ctx claims:\n- product.boundary: Keep Context authoritative.",
+    createdAt: "2026-08-26T08:00:00.000Z",
+  };
+  const agent: AgentSnapshot = {
+    agentId: "agent_reviewer",
+    name: "Reviewer",
+    instructions: "Review carefully.",
+    outputContract: "Return observations.",
+    workspaceMode: "read_only",
+    accessCeiling: "ask",
+    continuity: [],
+    capturedAt: "2026-08-26T08:00:00.000Z",
+  };
+
+  const pair = builder.build({
+    task,
+    briefing,
+    agent,
+    lane: "pair",
+    stageInstructions: "You are a read-only navigator sitting with the main Agent (driver).",
+  });
+  assert.match(pair.system, /pair sidecar watch/i);
+  assert.match(pair.system, /read-only navigator sitting with the main Agent/i);
+  assert.match(pair.system, /ask_main_agent/);
+  assert.match(pair.system, /read_parent_transcript/);
+  assert.match(pair.system, /never interrupt; you only run at turn boundaries/i);
+  assert.match(pair.system, /visible scope is the main lane only/i);
+  assert.doesNotMatch(pair.system, /assign_agent_work/);
+  assert.doesNotMatch(pair.system, /steer_assignment/);
+  assert.doesNotMatch(pair.system, /resume_assignment/);
+  assert.doesNotMatch(pair.prompt, /rename_task/);
+  assert.doesNotMatch(pair.prompt, /verify_claim/);
+});
+
 function fakeTask(): TaskRecord {
   return {
     id: "task_prompt",
