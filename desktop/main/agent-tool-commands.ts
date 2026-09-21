@@ -100,6 +100,12 @@ export const LIST_TASKS_DESCRIPTION = "List tasks in this project as compact id/
 export const INSPECT_USAGE_NAME = "inspect_usage";
 export const INSPECT_USAGE_DESCRIPTION = "Read the current Usage panel snapshot as compact provider rows. Same data as inspectUsage. Experimental sources off by default. Never returns credentials.";
 
+export const INSPECT_AGENT_USAGE_NAME = "inspect_agent_usage";
+export const INSPECT_AGENT_USAGE_DESCRIPTION = "Read one Agent's configured runtime/model and the corresponding shared provider usage. Set refresh=true to wait for an immediate provider refresh. Never returns credentials.";
+
+export const LIST_MODEL_ROUTING_FACTORS_NAME = "list_model_routing_factors";
+export const LIST_MODEL_ROUTING_FACTORS_DESCRIPTION = "List the deterministic model intelligence rank, consumption rank, and current provider capacity. Set refresh=true to wait for an immediate refresh. This tool does not recommend or choose a model.";
+
 export const INSPECT_FLOOR_NAME = "inspect_floor";
 export const INSPECT_FLOOR_DESCRIPTION = "Count open tasks in this project by board band: delivery, unblock, repair, running, queued. Same bands as taskFloorBand. Use list_tasks to find ids.";
 
@@ -209,6 +215,16 @@ export interface ListFilterInput {
 export interface InspectUsageToolInput {
   includeExperimental: boolean;
   providerId: UsageProviderId | null;
+  refresh: boolean;
+}
+
+export interface InspectAgentUsageToolInput {
+  agentId: string;
+  refresh: boolean;
+}
+
+export interface ListModelRoutingFactorsToolInput {
+  refresh: boolean;
 }
 
 export interface InspectTaskToolInput {
@@ -1311,6 +1327,7 @@ export function inspectUsageTool(
           enum: USAGE_PROVIDER_IDS,
           description: "Optional provider id. One of codex, claude, grok, kimi, deepseek, opencode, gemini, cursor.",
         },
+        refresh: { type: "boolean", description: "Wait for an immediate refresh. With providerId, refresh only that provider; otherwise refresh all. Default false." },
       },
       required: [],
     },
@@ -1326,9 +1343,83 @@ export function inspectUsageTool(
       promptSnippet: "Read compact account usage rows",
       promptGuidelines: [
         "Use inspect_usage to check account limits, remaining windows, balances, and consumption. Experimental sources stay off unless includeExperimental is true. Pass providerId to inspect one provider. Rows never include credentials. Credential setup stays in the Usage panel, not this tool.",
+        "Set refresh=true when the decision requires current provider data instead of the background snapshot.",
       ],
     },
   };
+}
+
+export function inspectAgentUsageTool(
+  execute: (input: InspectAgentUsageToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: INSPECT_AGENT_USAGE_NAME,
+    description: INSPECT_AGENT_USAGE_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", description: "Agent id from list_agents." },
+        refresh: { type: "boolean", description: "Wait for an immediate refresh of the corresponding provider. Default false." },
+      },
+      required: ["agentId"],
+    },
+    policy: { lanes: ["main"], risk: "low", approval: "auto" },
+    parse: parseInspectAgentUsageInput,
+    execute: (input, context) => execute(input as InspectAgentUsageToolInput, context),
+    pi: {
+      label: "Inspect Agent usage",
+      promptSnippet: "Read an Agent's model and shared provider quota",
+      promptGuidelines: [
+        "Use inspect_agent_usage to map an Agent's configured runtime/model to its provider usage. refresh=true performs an immediate provider refresh. Usage is generally shared account capacity, not consumption attributable to that Agent.",
+      ],
+    },
+  };
+}
+
+export function parseInspectAgentUsageInput(input: unknown): InspectAgentUsageToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
+  return {
+    agentId: record.agentId.trim(),
+    refresh: optionalBoolean(record.refresh, "refresh"),
+  };
+}
+
+export function listModelRoutingFactorsTool(
+  execute: (input: ListModelRoutingFactorsToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: LIST_MODEL_ROUTING_FACTORS_NAME,
+    description: LIST_MODEL_ROUTING_FACTORS_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        refresh: { type: "boolean", description: "Wait for an immediate refresh of all usage providers. Default false." },
+      },
+      required: [],
+    },
+    policy: { lanes: ["main"], risk: "low", approval: "auto" },
+    parse: parseListModelRoutingFactorsInput,
+    execute: (input, context) => execute(input as ListModelRoutingFactorsToolInput, context),
+    pi: {
+      label: "List model routing factors",
+      promptSnippet: "Compare fixed model ranks with current capacity",
+      promptGuidelines: [
+        "Use list_model_routing_factors to compare deterministic intelligence and consumption ranks with current remaining provider capacity. Rank 1 is best: strongest intelligence or slowest consumption. The tool never recommends a model.",
+      ],
+    },
+  };
+}
+
+export function parseListModelRoutingFactorsInput(input: unknown): ListModelRoutingFactorsToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  return { refresh: optionalBoolean(record.refresh, "refresh") };
 }
 
 export function parseInspectUsageInput(input: unknown): InspectUsageToolInput {
@@ -1338,6 +1429,7 @@ export function parseInspectUsageInput(input: unknown): InspectUsageToolInput {
   return {
     includeExperimental: optionalBoolean(record.includeExperimental, "includeExperimental"),
     providerId: optionalEnum(record.providerId, USAGE_PROVIDER_IDS, "providerId"),
+    refresh: optionalBoolean(record.refresh, "refresh"),
   };
 }
 
@@ -1564,6 +1656,8 @@ export {
   formatTaskList,
   formatInspectFloor,
   formatInspectTask,
+  formatAgentUsage,
+  formatModelRoutingFactors,
   formatUsageSnapshot,
 } from "./agent-tool-inspect-format.js";
 

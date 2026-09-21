@@ -33,6 +33,8 @@ import {
   formatInspectAgent,
   formatInspectFloor,
   formatInspectTask,
+  formatAgentUsage,
+  formatModelRoutingFactors,
   formatSquadList,
   formatTaskList,
   formatUsageSnapshot,
@@ -41,6 +43,8 @@ import {
   inspectFloorTool,
   inspectTaskTool,
   inspectUsageTool,
+  inspectAgentUsageTool,
+  listModelRoutingFactorsTool,
   listAgentsTool,
   listCandidatesTool,
   listContextTool,
@@ -76,6 +80,8 @@ import {
   type InspectAgentToolInput,
   type InspectTaskToolInput,
   type InspectUsageToolInput,
+  type InspectAgentUsageToolInput,
+  type ListModelRoutingFactorsToolInput,
   type ListCandidatesInput,
   type ListContextInput,
   type ListFilterInput,
@@ -95,6 +101,7 @@ import {
   type UseCandidateForTaskInput,
   type VerifyClaimInput,
 } from "./agent-tool-commands.js";
+import { usageProviderIdForTarget } from "./model-routing-factors.js";
 import {
   LEADER_WRITE_LOCK_NOTICE,
   RUNTIME_SWITCH_INSTRUCTIONS,
@@ -275,7 +282,7 @@ export interface TaskRunServiceOptions {
   /** Clock used by the queued-task scheduler; production defaults to Date.now. */
   nowMs?: () => number;
   /** Shared UsageService singleton from desktop startup. Do not construct another. */
-  usageService?: Pick<UsageService, "snapshot">;
+  usageService?: Pick<UsageService, "snapshot" | "refresh" | "refreshProvider">;
 }
 
 export class TaskRunService {
@@ -293,7 +300,7 @@ export class TaskRunService {
   private readonly handoffSummaryTimeoutMs: number;
   private readonly reconnectAttempts: number;
   private readonly reconnectDelayMs: number;
-  private readonly usageService: Pick<UsageService, "snapshot"> | null;
+  private readonly usageService: Pick<UsageService, "snapshot" | "refresh" | "refreshProvider"> | null;
   private readonly nowMs: () => number;
   private readonly scheduledTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly startingTaskPromises = new Map<string, Promise<TaskRunResult>>();
@@ -3789,6 +3796,8 @@ ${message}`;
       inspectFloorTool((ctx) => this.executeInspectFloor(ctx)),
       inspectTaskTool((input, ctx) => this.executeInspectTask(ctx, input)),
       inspectUsageTool((input, ctx) => this.executeInspectUsage(ctx, input)),
+      inspectAgentUsageTool((input, ctx) => this.executeInspectAgentUsage(ctx, input)),
+      listModelRoutingFactorsTool((input, ctx) => this.executeListModelRoutingFactors(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
       updateTaskOwnerTool((input, ctx) => this.executeUpdateTaskOwner(ctx, input)),
@@ -4072,8 +4081,38 @@ ${message}`;
     this.activeForTool(context);
     const usageService = this.usageService;
     if (!usageService) throw new Error("Usage is unavailable.");
+    if (input.refresh) {
+      if (input.providerId) {
+        await usageService.refreshProvider(input.providerId);
+      } else {
+        await usageService.refresh();
+      }
+    }
     const snapshot = usageService.snapshot({ includeExperimental: input.includeExperimental });
     return formatUsageSnapshot(snapshot, input.providerId);
+  }
+
+  private async executeInspectAgentUsage(context: ToolContext, input: InspectAgentUsageToolInput): Promise<string> {
+    this.activeForTool(context);
+    const usageService = this.usageService;
+    if (!usageService) throw new Error("Usage is unavailable.");
+    const agent = (await this.agentService.listAgents()).find((item) => item.id === input.agentId);
+    if (!agent) throw new Error(`Unknown Agent: ${input.agentId}`);
+    const usageProviderId = usageProviderIdForTarget(agent.runtimeDefaults);
+    if (input.refresh && usageProviderId) {
+      await usageService.refreshProvider(usageProviderId);
+    }
+    return formatAgentUsage(agent, usageService.snapshot({ includeExperimental: true }));
+  }
+
+  private async executeListModelRoutingFactors(context: ToolContext, input: ListModelRoutingFactorsToolInput): Promise<string> {
+    this.activeForTool(context);
+    const usageService = this.usageService;
+    if (!usageService) throw new Error("Usage is unavailable.");
+    if (input.refresh) {
+      await usageService.refresh();
+    }
+    return formatModelRoutingFactors(usageService.snapshot({ includeExperimental: true }));
   }
 
   private async executeCreateSquad(context: ToolContext, input: SquadEditableFields): Promise<string> {
