@@ -334,6 +334,11 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(workflowRailSource, /className="agent-action-config-grid"[\s\S]*?<small>Chat with<\/small>[\s\S]*?<small>Run with<\/small>/);
   assert.match(workflowRailSource, /aria-expanded=\{actionForm === "side"\}/);
   assert.match(workflowRailSource, /\{actionForm === "side" \? actionConfiguration : null\}/);
+  assert.match(workflowRailSource, /actionAgent\?\.runtimeDefaults/);
+  assert.match(workflowRailSource, /summaryMode=\{isActionRuntimeOverridden \? "custom" : "default"\}/);
+  assert.match(workflowRailSource, /Use \$\{actionAgent\.name\}'s default/);
+  assert.match(workflowRailSource, /Customize for this side chat/);
+  assert.match(workflowRailSource, /Customize for this handoff/);
   assert.doesNotMatch(workflowRailSource, /<header><strong>Agent actions<\/strong><\/header>/);
   assert.match(appStyles, /\.agent-control-actions \{[^}]*gap: 0;/);
   assert.match(appStyles, /\.agent-action-option \+ \.agent-action-option \{[^}]*border-top: 1px solid var\(--border-subtle\);/);
