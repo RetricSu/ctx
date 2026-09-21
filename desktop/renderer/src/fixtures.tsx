@@ -657,8 +657,8 @@ function PairCardPanel(props: {
       goal={null}
       memberMark={reviewer}
       ownerName="Generalist"
-      isMainAnswering={props.isMainAnswering}
-      isMainNeedsPermission={props.isMainNeedsPermission}
+      {...(props.isMainAnswering ? { isMainAnswering: true } : {})}
+      {...(props.isMainNeedsPermission ? { isMainNeedsPermission: true } : {})}
       pairNails={defaultNails}
       liveSessions={props.live ? [{ taskId: run.taskId, runId: run.id, lane: "pair" }] : []}
       timeline={[]}

@@ -251,7 +251,7 @@ interface QueuedFollowup {
   id: string;
   message: string;
   attachments: ImageAttachmentInput[];
-  source?: "followup" | "squad-assignment" | "direct-mention" | "pair-question";
+  source?: "initial" | "followup" | "squad-assignment" | "direct-mention" | "pair-question";
   pairAgentName?: string;
 }
 

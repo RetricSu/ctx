@@ -600,7 +600,7 @@ export function extractPairNails(
         currentExchange.answer += event.text;
       } else if (event.kind === "permission" || event.kind === "question") {
         currentExchange.hasPermissionPending = true;
-      } else if (event.kind === "idle" || (event.kind === "status" && (event.status === "idle" || event.status === "delivery_review"))) {
+      } else if (event.kind === "idle" || (event.kind === "status" && event.status === "delivery_review")) {
         currentExchange.isFinished = true;
         currentExchange = null;
       }
@@ -632,7 +632,7 @@ export function extractPairNails(
         question: asked.question,
         answer: ex.answer.trim() || null,
         state,
-        askedAt: asked.createdAt,
+        ...(asked.createdAt ? { askedAt: asked.createdAt } : {}),
       });
     } else {
       const state: PairNail["state"] = isLive ? "Asked" : "Dropped";
@@ -641,7 +641,7 @@ export function extractPairNails(
         question: asked.question,
         answer: null,
         state,
-        askedAt: asked.createdAt,
+        ...(asked.createdAt ? { askedAt: asked.createdAt } : {}),
       });
     }
   }
@@ -660,7 +660,7 @@ export function extractPairNails(
       question: ex.question,
       answer: ex.answer.trim() || null,
       state,
-      askedAt: ex.createdAt,
+      ...(ex.createdAt ? { askedAt: ex.createdAt } : {}),
     });
   }
 

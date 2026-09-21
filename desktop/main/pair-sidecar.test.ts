@@ -113,7 +113,6 @@ test("startPairWatch: validates constraints, runs parallel, forces read_only, an
   const task = await projectService.createTask({
     repoId: preflight.repoId,
     title: "Pair watch task",
-    initialMessage: "Build something",
   });
 
   // 1. Task not started: startPairWatch must reject
@@ -185,7 +184,6 @@ test("Pair turn-boundary protocol: idle-after-work wakes pair, pair asks, main a
   const task = await projectService.createTask({
     repoId: preflight.repoId,
     title: "Pair protocol task",
-    initialMessage: "Work turn 1",
   });
 
   await runService.runTask(task.id);
@@ -267,7 +265,6 @@ test("Pair tools, rate limits (queue 3, cap 1), accept delivery does not block, 
   const task = await projectService.createTask({
     repoId: preflight.repoId,
     title: "Pair tools task",
-    initialMessage: "Work turn 1",
   });
 
   await runService.runTask(task.id);

@@ -15,6 +15,7 @@ import type {
   TaskRecord,
   TaskRunEvent,
 } from "../../../shared/ipc.js";
+import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
 import { runtimeDisplayName } from "../../../shared/runtime-labels.js";
 import { currentMemoryQuestion, taskRuntimeTarget, type MemoryStage } from "../composer-mode.js";
 import type { SpeechPlaybackStatus } from "../hooks/useSpeechPlayback.js";
@@ -323,7 +324,8 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       const pairNails = isPair ? extractPairNails(run, (props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id), props.timeline, hasLiveRun(props.liveSessions ?? [], run.id), props.agentRuns.find((r) => r.lane === "main")?.status) : undefined;
       const isMainAnswering = isPair && ((props.liveSessions ?? []).some((s) => s.lane === "main") || props.agentRuns.some((r) => r.lane === "main" && isAgentRunInProgress(r.status))) && (pairNails?.some((n) => n.state === "Asked") ?? false);
       const isMainNeedsPermission = isPair && (pairNails?.some((n) => n.state === "Held") ?? false);
-      const ownerName = props.task.owner?.type === "agent" ? props.agents.find((a) => a.id === props.task.owner.id)?.name ?? props.agentName : props.agentName;
+      const ownerId = props.task.owner?.type === "agent" ? props.task.owner.id : null;
+      const ownerName = ownerId ? props.agents.find((a) => a.id === ownerId)?.name ?? props.agentName : props.agentName;
       rendered.push(
         <SquadMemberCard
           key={run.id}
@@ -338,7 +340,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
             ownerName,
             isMainAnswering,
             isMainNeedsPermission,
-            pairNails,
+            ...(pairNails ? { pairNails } : {}),
           } : {})}
           liveSessions={props.liveSessions ?? []}
           timeline={(props.memberTimeline ?? []).filter((item) => item.kind === "run" && item.event.runId === run.id)}
@@ -507,7 +509,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (event.kind === "followup" && event.source !== "pair-question") {
       inPairAnswerTurn = false;
     }
-    if (event.kind === "idle" || (event.kind === "status" && (event.status === "idle" || event.status === "delivery_review"))) {
+    if (event.kind === "idle" || (event.kind === "status" && event.status === "delivery_review")) {
       inPairAnswerTurn = false;
     }
     if (event.kind === "text") {
