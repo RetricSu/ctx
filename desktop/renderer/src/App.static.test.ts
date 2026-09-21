@@ -49,6 +49,7 @@ const taskFloorComponentSource = readFileSync(path.join(rendererRoot, "component
 const taskFloorSource = readFileSync(path.join(rendererRoot, "task-floor.ts"), "utf8");
 const taskSearchSource = readFileSync(path.join(rendererRoot, "components", "TaskSearchDialog.tsx"), "utf8");
 const squadMemberCardSource = readFileSync(path.join(rendererRoot, "components", "SquadMemberCard.tsx"), "utf8");
+const directForwardSource = readFileSync(path.join(rendererRoot, "direct-forward.ts"), "utf8");
 const voiceSource = readFileSync(path.join(rendererRoot, "hooks", "useVoiceInput.ts"), "utf8");
 const speechPlaybackSource = readFileSync(path.join(rendererRoot, "hooks", "useSpeechPlayback.ts"), "utf8");
 const dismissibleDetailsSource = readFileSync(path.join(rendererRoot, "hooks", "useDismissibleDetails.ts"), "utf8");
@@ -370,6 +371,44 @@ test("forwarded side chats keep a compact source chip on the main-thread message
   assert.match(taskThreadSource, /From \{target\.agentName\}/);
   assert.match(appStyles, /\.side-chat-source \{[^}]*width: fit-content;/);
   assert.match(appStyles, /\.side-chat-source \{[^}]*justify-self: end;/);
+});
+
+test("direct @ cards expose an advisory forward action to the owner and show a source chip on main", () => {
+  // direct-forward module exports
+  assert.match(directForwardSource, /export function directForwardMessage/);
+  assert.match(directForwardSource, /export function truncateDirectReply/);
+  assert.match(directForwardSource, /export function extractDirectLastReply/);
+  assert.match(directForwardSource, /export function directForwardTarget/);
+  assert.match(directForwardSource, /export function isDirectReplySent/);
+  assert.match(directForwardSource, /DIRECT_FORWARD_MAX_CHARS = 2000/);
+  assert.match(directForwardSource, /Treat this as advisory context and incorporate it where appropriate\./);
+
+  // SquadMemberCard displays .button-quiet with Send/Sent to {owner}
+  assert.match(squadMemberCardSource, /isDirect && props\.onSendToOwner/);
+  assert.match(squadMemberCardSource, /className="button-quiet squad-member-forward-button"/);
+  assert.match(squadMemberCardSource, /props\.sentToOwner \? `Sent to \$\{ownerDisplay\}` : `Send to \$\{ownerDisplay\}`/);
+  assert.match(squadMemberCardSource, /const forwardDisabled = !isDirect \|\| !hasReply \|\| isWorking \|\| isSending \|\| Boolean\(props\.sentToOwner\);/);
+
+  // TaskThread wires owner name, forward action, and derives sentToOwner
+  assert.match(taskThreadSource, /const directReply = isDirect \? extractDirectLastReply\(cardTimeline\) : null;/);
+  assert.match(taskThreadSource, /const sentToOwner = isDirect && directReply \? isDirectReplySent\(run\.agent\.name, directReply, props\.timeline\) : false;/);
+  assert.match(taskThreadSource, /ownerName: props\.agentName/);
+  assert.match(taskThreadSource, /onSendToOwner: \(\) => props\.onSendDirectToOwner!\(run\.id\)/);
+
+  // Direct forward chip in main conversation scrolls to the card and never opens the side chat drawer
+  assert.match(taskThreadSource, /directForwardTarget\(text, props\.directRuns\)/);
+  assert.match(taskThreadSource, /className="chip is-live side-chat-source direct-forward-source"/);
+  assert.match(taskThreadSource, /document\.getElementById\(`squad-card-\$\{directTarget\.runId\}`\)/);
+  assert.match(taskThreadSource, /scrollIntoView/);
+  assert.doesNotMatch(taskThreadSource, /props\.onOpenSideChatRun\(directTarget\.runId\)/);
+
+  // App.tsx uses send-direct-forward busy action, sends to owner without runId or mentions, and does not lock composer
+  assert.match(appSource, /const sendDirectForwardToOwner = useCallback/);
+  assert.match(appSource, /beginTaskAction\(taskId, "send-direct-forward"\)/);
+  assert.match(appSource, /api\.sendTaskFollowup\(\{\s*taskId,\s*message,\s*\}\)/);
+  assert.doesNotMatch(appSource, /api\.sendTaskFollowup\(\{\s*taskId,\s*message,\s*runId/);
+  assert.match(appSource, /const DIRECT_FORWARD_BUSY_ACTIONS = new Set\(\["send-direct-forward"\]\);/);
+  assert.match(appSource, /selectedTaskBusyAction !== null && !DIRECT_FORWARD_BUSY_ACTIONS\.has\(selectedTaskBusyAction\)/);
 });
 
 test("side chat follow-ups appear immediately and can be queued while the Agent replies", () => {

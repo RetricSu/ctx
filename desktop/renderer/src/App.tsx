@@ -110,6 +110,10 @@ import {
   sideChatUiState,
   type SideChatTransfer,
 } from "./side-chat-state.js";
+import {
+  directForwardMessage,
+  extractDirectLastReply,
+} from "./direct-forward.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { useSpeechPlayback, type SpeechPlaybackStatus } from "./hooks/useSpeechPlayback.js";
 import {
@@ -199,6 +203,7 @@ type ComposerPatch =
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
 const EMPTY_IMAGE_ATTACHMENTS: ImageAttachmentMetadata[] = [];
 const SIDE_CHAT_BUSY_ACTIONS = new Set(["side-chat", "side-chat-message", "send-side-chat"]);
+const DIRECT_FORWARD_BUSY_ACTIONS = new Set(["send-direct-forward"]);
 
 
 interface TaskQuestionNotice {
@@ -636,7 +641,7 @@ export function App(): ReactElement {
     ? ["running", "needs_permission", "needs_input", "checking", "delivery_review", "ready_to_run", "needs_attention"].includes(selectedTask.status)
     : false;
   const selectedTaskBusyAction = taskBusyAction(taskBusyActions, selectedTask?.id ?? null) ?? busyAction;
-  const selectedTaskBusy = selectedTaskBusyAction !== null;
+  const selectedTaskBusy = selectedTaskBusyAction !== null && !DIRECT_FORWARD_BUSY_ACTIONS.has(selectedTaskBusyAction);
   const hiddenSideUi = hiddenLiveSideRun ? sideChatUiState(hiddenLiveSideRun.status, true) : null;
   const hiddenSideSendBusy = Boolean(selectedTask && selectedTaskBusyAction === "send-side-chat");
   const deliveryAccepting = selectedTaskBusyAction === "finish-task";
@@ -2112,6 +2117,38 @@ export function App(): ReactElement {
     }
   }, [selectedTask]);
 
+  // Forward direct @ reply: advisory followup into the main thread, speaking to the owner.
+  const sendDirectForwardToOwner = useCallback(async (runId: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    const run = directRuns.find((item) => item.id === runId);
+    if (!run) return;
+    const cardTimeline = memberTimeline.filter((item) => item.kind === "run" && item.event.runId === runId);
+    const reply = extractDirectLastReply(cardTimeline);
+    if (!reply) return;
+    const message = directForwardMessage(run.agent.name, reply);
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "send-direct-forward");
+    setNotice(null);
+    let optimisticId: string | null = null;
+    try {
+      optimisticId = `local-${++timelineIdRef.current}`;
+      setTaskTimeline((current) => appendLocalMessage(current, taskId, message, optimisticId!));
+      await api.sendTaskFollowup({
+        taskId,
+        message,
+      });
+    } catch (error) {
+      if (optimisticId) {
+        const failedId = optimisticId;
+        setTaskTimeline((current) => current.filter((item) => item.id !== failedId));
+      }
+      setNotice(errorMessage(error));
+    } finally {
+      endTaskAction(taskId, "send-direct-forward");
+    }
+  }, [beginTaskAction, directRuns, endTaskAction, memberTimeline, selectedTask]);
+
   const abortToolCall = useCallback(async (input: AbortToolCallInput) => {
     const api = window.ctxDesktop;
     if (!api) return;
@@ -3177,6 +3214,7 @@ export function App(): ReactElement {
               memberTimeline={memberTimeline}
               directRuns={directRuns}
               onDirectFollowup={sendDirectCardFollowup}
+              onSendDirectToOwner={sendDirectForwardToOwner}
               assignments={assignments}
               liveSessions={liveSessions}
               onStopMember={(runId) => void stopRun(runId)}

@@ -7152,6 +7152,7 @@ button.composer-diff {
 /* Direct @ card follow-up: the side-chat composer shell, flattened into the card. */
 .side-chat-composer.is-flat { box-shadow: none; background: transparent; }
 .squad-member-card-followup { margin-top: 8px; }
+.squad-member-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .squad-member-card-queued { display: block; color: var(--text-faint); font-size: 10.5px; margin-top: 2px; }
 
 /* Mention chips on a timeline message that @-ed Agents directly. */
