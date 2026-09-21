@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactElement } from "react";
+import React, { useState, type FormEvent, type ReactElement } from "react";
 import { ChevronLeft, RefreshCw } from "lucide-react";
 import type { UsageProfileSnapshot, UsageProviderId, UsageProviderSnapshot, UsageSnapshot, UsageWindow } from "../../../shared/ipc.js";
 
@@ -50,7 +50,7 @@ export function UsagePanel(props: UsagePanelProps): ReactElement {
         </button>
       </header>
 
-      {props.loading && !props.snapshot ? (
+      {props.loading && (!props.snapshot || props.snapshot.providers.length === 0) ? (
         <div className="usage-provider-list" aria-label="Loading usage">
           <UsageSkeleton />
           <UsageSkeleton />
@@ -89,11 +89,16 @@ function UsageProviderRow(props: {
   const meta = provider.plan;
 
   return (
-    <article className={"usage-provider" + (found ? "" : " is-missing")} data-provider={provider.id}>
+    <article className={"usage-provider" + (found ? "" : " is-missing") + (provider.stale ? " is-stale" : "")} data-provider={provider.id}>
       <header className="usage-provider-header">
         <span className="usage-provider-copy">
           <strong>{provider.label}</strong>
           {meta ? <small>{meta}</small> : null}
+          {found && provider.fetchedAt ? (
+            <small className="usage-provider-updated">
+              {formatUpdatedAgo(provider.fetchedAt)}
+            </small>
+          ) : null}
         </span>
         {found ? null : (
           <span className={"usage-provider-status" + (provider.status === "schema-changed" || provider.status === "auth-expired" ? " is-attention" : "")}>
@@ -242,6 +247,25 @@ function statusLabel(status: UsageProviderSnapshot["status"]): string {
   if (status === "network-error") return "Offline";
   if (status === "schema-changed") return "Needs update";
   return "Unavailable";
+}
+
+function formatUpdatedAgo(isoString: string | null): string {
+  if (!isoString) return "";
+  const timestamp = Date.parse(isoString);
+  if (Number.isNaN(timestamp)) return "";
+  const diffMs = Math.max(0, Date.now() - timestamp);
+  const minutes = Math.floor(diffMs / 60_000);
+  let timeStr = "just now";
+  if (minutes >= 60 * 24) {
+    const days = Math.floor(minutes / (60 * 24));
+    timeStr = `${days}d ago`;
+  } else if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    timeStr = `${hours}h ago`;
+  } else if (minutes >= 1) {
+    timeStr = `${minutes}m ago`;
+  }
+  return `Updated ${timeStr}`;
 }
 
 function formatResetAt(value: number | null): string {

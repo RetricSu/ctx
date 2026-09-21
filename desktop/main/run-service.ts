@@ -272,7 +272,7 @@ export interface TaskRunServiceOptions {
   /** Clock used by the queued-task scheduler; production defaults to Date.now. */
   nowMs?: () => number;
   /** Shared UsageService singleton from desktop startup. Do not construct another. */
-  usageService?: Pick<UsageService, "read">;
+  usageService?: Pick<UsageService, "snapshot">;
 }
 
 export class TaskRunService {
@@ -290,7 +290,7 @@ export class TaskRunService {
   private readonly handoffSummaryTimeoutMs: number;
   private readonly reconnectAttempts: number;
   private readonly reconnectDelayMs: number;
-  private readonly usageService: Pick<UsageService, "read"> | null;
+  private readonly usageService: Pick<UsageService, "snapshot"> | null;
   private readonly nowMs: () => number;
   private readonly scheduledTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly startingTaskPromises = new Map<string, Promise<TaskRunResult>>();
@@ -4025,7 +4025,7 @@ ${message}`;
     this.activeForTool(context);
     const usageService = this.usageService;
     if (!usageService) throw new Error("Usage is unavailable.");
-    const snapshot = await usageService.read({ includeExperimental: input.includeExperimental });
+    const snapshot = usageService.snapshot({ includeExperimental: input.includeExperimental });
     return formatUsageSnapshot(snapshot, input.providerId);
   }
 

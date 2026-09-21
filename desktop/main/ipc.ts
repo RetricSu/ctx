@@ -122,6 +122,11 @@ export function registerDesktopIpc(
       window.webContents.send(DESKTOP_IPC.speechStreamEvent, event);
     }
   });
+  const unsubscribeUsageEvents = usageService.onEvent((payload) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(DESKTOP_IPC.usageEvent, payload);
+    }
+  });
 
   ipcMain.handle(DESKTOP_IPC.getAppInfo, (event) => {
     assertTrustedSender(event);
@@ -151,13 +156,24 @@ export function registerDesktopIpc(
 
   ipcMain.handle(DESKTOP_IPC.inspectUsage, async (event, input: unknown) => {
     assertTrustedSender(event);
-    return usageService.read(assertInspectUsageInput(input));
+    const parsed = assertInspectUsageInput(input);
+    const snapshot = usageService.snapshot(parsed);
+    if (usageService.isStale()) {
+      void usageService.refresh().catch(() => undefined);
+    }
+    return snapshot;
+  });
+
+  ipcMain.handle(DESKTOP_IPC.refreshUsage, async (event) => {
+    assertTrustedSender(event);
+    return usageService.refresh();
   });
 
   ipcMain.handle(DESKTOP_IPC.setUsageCredential, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertSetUsageCredentialInput(input);
     await usageService.setConfiguredSecret(parsed.providerId, parsed.secret);
+    await usageService.refreshProvider(parsed.providerId);
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectSpeech, async (event) => {
@@ -893,6 +909,7 @@ export function registerDesktopIpc(
     unsubscribeWorkflowEvents();
     unsubscribeLiveSessions();
     unsubscribeSpeechStreamEvents();
+    unsubscribeUsageEvents();
     void terminalService.stopAll();
     for (const channel of Object.values(DESKTOP_IPC)) {
       if (
@@ -902,6 +919,7 @@ export function registerDesktopIpc(
         && channel !== DESKTOP_IPC.deliveryCheckEvent
         && channel !== DESKTOP_IPC.terminalEvent
         && channel !== DESKTOP_IPC.speechStreamEvent
+        && channel !== DESKTOP_IPC.usageEvent
         && channel !== DESKTOP_IPC.trayTaskOpened
       ) ipcMain.removeHandler(channel);
     }

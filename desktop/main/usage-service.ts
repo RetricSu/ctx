@@ -24,11 +24,10 @@ import {
   errorStatus,
   findGrokAuthEntry,
   findStringByKeys,
-  grokClientIdFromScope,
   grokCredentialExpiry,
   isRecord,
   isUsableCursorJwt,
-  isXaiIssuer,
+  loadUsageSnapshotSync,
   normalizeClaudeUsage,
   normalizeCodexUsage,
   normalizeCursorUsage,
@@ -37,16 +36,15 @@ import {
   normalizeGrokUsage,
   normalizeKimiUsage,
   normalizeOpenCodeGoUsage,
-  parseFiniteNumber,
   readCodexAppServer,
   readEnvFileKey,
   readJsonRecord,
-  replaceRecordAtPath,
   saveConfiguredUsageSecrets,
+  saveUsageSnapshot,
+  sanitizeUsageSnapshot,
   statusMessage,
   stringByKeys,
   valueAtKeys,
-  writeJsonAtomically,
   type ProviderDefinition,
 } from "./usage-helpers.js";
 
@@ -55,6 +53,8 @@ export {
   cursorCookieHeaderFromJwt,
   cursorCookieHeaderFromSecret,
   loadConfiguredUsageSecrets,
+  loadUsageSnapshot,
+  loadUsageSnapshotSync,
   normalizeClaudeUsage,
   normalizeCodexUsage,
   normalizeCursorUsage,
@@ -63,6 +63,8 @@ export {
   normalizeKimiUsage,
   normalizeOpenCodeGoUsage,
   saveConfiguredUsageSecrets,
+  saveUsageSnapshot,
+  sanitizeUsageSnapshot,
   type CodexProfileClassification,
 } from "./usage-helpers.js";
 
@@ -70,21 +72,12 @@ const execFileAsync = promisify(execFile);
 const CODEX_USAGE_ENDPOINT = "https://chatgpt.com/backend-api/wham/usage";
 const CLAUDE_USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
 const GROK_USAGE_ENDPOINT = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
-const GROK_OAUTH_TOKEN_ENDPOINT = "https://auth.x.ai/oauth2/token";
-const GROK_OAUTH_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828";
-const GROK_TOKEN_REFRESH_SKEW_SECONDS = 300;
 const KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages";
 const OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/zen/go/v1/usage";
 const GEMINI_CODE_ASSIST_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
 const GEMINI_USER_QUOTA_SUMMARY_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
 const GEMINI_USER_QUOTA_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 const GEMINI_AVAILABLE_MODELS_ENDPOINT = "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
-const GEMINI_OAUTH_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
-const GEMINI_ANTIGRAVITY_OAUTH_CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
-const GEMINI_ANTIGRAVITY_OAUTH_CLIENT_SECRET = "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";
-const GEMINI_CLI_OAUTH_CLIENT_ID = "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com";
-const GEMINI_CLI_OAUTH_CLIENT_SECRET = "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";
-const GEMINI_TOKEN_REFRESH_SKEW_SECONDS = 300;
 const CURSOR_USAGE_SUMMARY_ENDPOINT = "https://cursor.com/api/usage-summary";
 
 interface UsageServiceOptions {
@@ -99,9 +92,12 @@ interface UsageServiceOptions {
   geminiToken?: string;
   configuredSecrets?: Partial<Record<UsageProviderId, string>>;
   credentialsPath?: string;
+  snapshotPath?: string;
+  initialSnapshot?: UsageSnapshot | null;
   fetchImpl?: typeof fetch;
   requestTimeoutMs?: number;
   now?: () => Date;
+  refreshIntervalMs?: number;
 }
 
 interface UsageReadOptions {
@@ -115,34 +111,18 @@ interface UsageRequestOptions {
 
 interface GrokAuthFile {
   filePath: string;
-  document: Record<string, unknown>;
-  entryPath: string[];
   entry: Record<string, unknown>;
-  tokenKey: string;
-  clientId: string;
-  principalType: string | null;
-  principalId: string | null;
-  refreshable: boolean;
 }
 
 interface GrokCredential {
   token: string;
-  refreshToken: string | null;
-  expiresAt: number | null;
-  authFile: GrokAuthFile | null;
+  expired: boolean;
 }
 
 interface GeminiCredential {
   token: string;
   source: "configured" | "file" | "env";
-  refreshToken: string | null;
-}
-
-interface GrokTokenResponse {
-  access_token?: unknown;
-  refresh_token?: unknown;
-  expires_in?: unknown;
-  expires_at?: unknown;
+  expired: boolean;
 }
 
 export class UsageService {
@@ -155,12 +135,18 @@ export class UsageService {
   private readonly openCodeApiKey: string | null;
   private readonly geminiApiKey: string | null;
   private readonly credentialsPath: string | null;
+  private readonly snapshotPath: string | null;
+  private readonly refreshIntervalMs: number;
   private readonly configuredSecrets: Partial<Record<UsageProviderId, string>>;
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly now: () => Date;
-  private grokRefreshPromise: Promise<GrokCredential | null> | null = null;
-  private geminiRefreshPromise: Promise<string | null> | null = null;
+
+  private currentSnapshot: UsageSnapshot | null;
+  private refreshPromise: Promise<UsageSnapshot> | null = null;
+  private loopTimer: NodeJS.Timeout | null = null;
+  private isRunning = false;
+  private readonly listeners = new Set<(payload: { snapshot: UsageSnapshot; refreshing: boolean }) => void>();
 
   constructor(options: UsageServiceOptions = {}) {
     this.homeDir = options.homeDir ?? os.homedir();
@@ -174,10 +160,230 @@ export class UsageService {
     this.openCodeApiKey = options.openCodeApiKey ?? process.env.OPENCODE_API_KEY?.trim() ?? process.env.OPENCODE_GO_API_KEY?.trim() ?? null;
     this.geminiApiKey = options.geminiApiKey ?? options.geminiToken ?? process.env.GEMINI_API_KEY?.trim() ?? process.env.GEMINI_TOKEN?.trim() ?? null;
     this.credentialsPath = options.credentialsPath ?? null;
+    this.snapshotPath = options.snapshotPath ?? null;
+    this.refreshIntervalMs = options.refreshIntervalMs ?? 10 * 60 * 1_000;
     this.configuredSecrets = { ...(options.configuredSecrets ?? {}) };
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
     this.now = options.now ?? (() => new Date());
+
+    if (options.initialSnapshot) {
+      this.currentSnapshot = sanitizeUsageSnapshot(options.initialSnapshot);
+    } else if (this.snapshotPath) {
+      this.currentSnapshot = loadUsageSnapshotSync(this.snapshotPath);
+    } else {
+      this.currentSnapshot = null;
+    }
+  }
+
+  snapshot(options: { includeExperimental?: boolean } = {}): UsageSnapshot {
+    const base = this.currentSnapshot ?? {
+      fetchedAt: this.now().toISOString(),
+      providers: [],
+    };
+    const includeExperimental = options.includeExperimental === true;
+    if (!includeExperimental) {
+      return {
+        ...base,
+        providers: base.providers.map((p) =>
+          p.experimental
+            ? {
+                ...p,
+                status: "unsupported",
+                windows: [],
+                consumption: null,
+                balance: null,
+                message: "Experimental source is off. Enable it to read this provider.",
+              }
+            : p,
+        ),
+      };
+    }
+    return base;
+  }
+
+  isStale(staleThresholdMs = 10 * 60 * 1_000): boolean {
+    if (!this.currentSnapshot) return true;
+    const fetchedTime = Date.parse(this.currentSnapshot.fetchedAt);
+    if (Number.isNaN(fetchedTime)) return true;
+    return this.now().getTime() - fetchedTime >= staleThresholdMs;
+  }
+
+  start(options?: { intervalMs?: number }): void {
+    if (this.isRunning) return;
+    this.isRunning = true;
+    const interval = options?.intervalMs ?? this.refreshIntervalMs;
+    this.scheduleNextLoop(interval);
+    if (!this.currentSnapshot || this.isStale()) {
+      void this.refresh().catch(() => undefined);
+    }
+  }
+
+  stop(): void {
+    this.isRunning = false;
+    if (this.loopTimer) {
+      clearTimeout(this.loopTimer);
+      this.loopTimer = null;
+    }
+  }
+
+  private scheduleNextLoop(baseIntervalMs: number): void {
+    if (!this.isRunning) return;
+    // 10 min ± 20% jitter: between 0.8 * base and 1.2 * base
+    const jitter = 0.8 + 0.4 * Math.random();
+    const delay = Math.round(baseIntervalMs * jitter);
+    this.loopTimer = setTimeout(() => {
+      if (!this.isRunning) return;
+      this.refresh()
+        .catch(() => undefined)
+        .finally(() => {
+          if (this.isRunning) this.scheduleNextLoop(baseIntervalMs);
+        });
+    }, delay);
+    if (typeof this.loopTimer.unref === "function") {
+      this.loopTimer.unref();
+    }
+  }
+
+  onEvent(listener: (payload: { snapshot: UsageSnapshot; refreshing: boolean }) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emitEvent(refreshing: boolean): void {
+    const payload = {
+      snapshot: this.snapshot({ includeExperimental: true }),
+      refreshing,
+    };
+    for (const listener of this.listeners) {
+      try {
+        listener(payload);
+      } catch {
+        // protection against listener errors
+      }
+    }
+  }
+
+  refresh(): Promise<UsageSnapshot> {
+    if (this.refreshPromise) return this.refreshPromise;
+    const promise = this.performRefresh();
+    this.refreshPromise = promise;
+    void promise.finally(() => {
+      if (this.refreshPromise === promise) this.refreshPromise = null;
+    });
+    return promise;
+  }
+
+  private async performRefresh(): Promise<UsageSnapshot> {
+    this.emitEvent(true);
+    try {
+      const previousMap = new Map<UsageProviderId, UsageProviderSnapshot>();
+      if (this.currentSnapshot) {
+        for (const p of this.currentSnapshot.providers) {
+          previousMap.set(p.id, p);
+        }
+      }
+
+      const readFns: Array<{ id: UsageProviderId; run: () => Promise<UsageProviderSnapshot> }> = [
+        { id: "codex", run: () => this.readCodex(true) },
+        { id: "claude", run: () => this.readClaude() },
+        { id: "grok", run: () => this.readGrok() },
+        { id: "kimi", run: () => this.readKimi() },
+        { id: "deepseek", run: () => this.readDeepSeek() },
+        { id: "opencode", run: () => this.readOpenCode() },
+        { id: "gemini", run: () => this.readGemini() },
+        { id: "cursor", run: () => this.readCursor() },
+      ];
+
+      const results = await Promise.all(
+        readFns.map(async ({ id, run }) => {
+          const previous = previousMap.get(id);
+          try {
+            const fresh = await run();
+            return this.reconcileProvider(fresh, previous);
+          } catch (error) {
+            const errorSnap = this.errorSnapshot(PROVIDERS[id], error, `${PROVIDERS[id].label} usage is unavailable.`);
+            return this.reconcileProvider(errorSnap, previous);
+          }
+        }),
+      );
+
+      const snapshot: UsageSnapshot = {
+        fetchedAt: this.now().toISOString(),
+        providers: results,
+      };
+      this.currentSnapshot = sanitizeUsageSnapshot(snapshot);
+      if (this.snapshotPath) {
+        await saveUsageSnapshot(this.snapshotPath, this.currentSnapshot).catch(() => undefined);
+      }
+      return this.currentSnapshot;
+    } finally {
+      this.emitEvent(false);
+    }
+  }
+
+  private reconcileProvider(fresh: UsageProviderSnapshot, previous?: UsageProviderSnapshot): UsageProviderSnapshot {
+    const hasNumbers = previous && (previous.windows.length > 0 || previous.balance !== null || previous.consumption !== null);
+    if (fresh.status === "network-error" && hasNumbers) {
+      return {
+        ...previous,
+        stale: true,
+      };
+    }
+    if (fresh.status === "ready") {
+      return {
+        ...fresh,
+        stale: false,
+      };
+    }
+    return {
+      ...fresh,
+      stale: false,
+    };
+  }
+
+  async refreshProvider(providerId: UsageProviderId): Promise<UsageProviderSnapshot> {
+    this.emitEvent(true);
+    try {
+      let fresh: UsageProviderSnapshot;
+      switch (providerId) {
+        case "codex": fresh = await this.readCodex(true); break;
+        case "claude": fresh = await this.readClaude(); break;
+        case "grok": fresh = await this.readGrok(); break;
+        case "kimi": fresh = await this.readKimi(); break;
+        case "deepseek": fresh = await this.readDeepSeek(); break;
+        case "opencode": fresh = await this.readOpenCode(); break;
+        case "gemini": fresh = await this.readGemini(); break;
+        case "cursor": fresh = await this.readCursor(); break;
+        default: fresh = this.noCredentials(PROVIDERS[providerId], "Unknown provider.");
+      }
+      const previous = this.currentSnapshot?.providers.find((p) => p.id === providerId);
+      const reconciled = this.reconcileProvider(fresh, previous);
+
+      if (this.currentSnapshot) {
+        const providers = this.currentSnapshot.providers.map((p) => (p.id === providerId ? reconciled : p));
+        if (!providers.some((p) => p.id === providerId)) {
+          providers.push(reconciled);
+        }
+        this.currentSnapshot = sanitizeUsageSnapshot({
+          ...this.currentSnapshot,
+          providers,
+        });
+      } else {
+        this.currentSnapshot = sanitizeUsageSnapshot({
+          fetchedAt: this.now().toISOString(),
+          providers: [reconciled],
+        });
+      }
+      if (this.snapshotPath) {
+        await saveUsageSnapshot(this.snapshotPath, this.currentSnapshot).catch(() => undefined);
+      }
+      return reconciled;
+    } finally {
+      this.emitEvent(false);
+    }
   }
 
   async setConfiguredSecret(providerId: UsageProviderId, secret: string | null): Promise<void> {
@@ -191,31 +397,13 @@ export class UsageService {
   }
 
   async read(options: UsageReadOptions = {}): Promise<UsageSnapshot> {
-    const includeExperimental = options.includeExperimental === true;
-    const providers = await Promise.all([
-      this.readCodex(includeExperimental),
-      includeExperimental
-        ? this.readClaude()
-        : Promise.resolve(this.experimentalDisabled(PROVIDERS.claude)),
-      this.readGrok(),
-      this.readKimi(),
-      this.readDeepSeek(),
-      this.readOpenCode(),
-      this.readGemini(),
-      this.readCursor(),
-    ]);
-    return {
-      fetchedAt: this.now().toISOString(),
-      providers,
-    };
+    await this.refresh();
+    return this.snapshot(options);
   }
 
   private async readCodex(includeExperimental: boolean): Promise<UsageProviderSnapshot> {
     const classification = await classifyCodexProfiles(this.codexHome);
     if (!classification.defaultIsChatGPT) {
-      // The default profile itself uses an API/custom provider, so the
-      // ChatGPT account card does not represent this profile's quota. When
-      // config.toml exists but cannot be parsed, do not claim an API provider.
       return this.ready(PROVIDERS.codex, {
         status: "unsupported",
         message: classification.defaultUnreadable ? CODEX_PROFILE_UNREADABLE_MESSAGE : CODEX_API_DEFAULT_MESSAGE,
@@ -224,8 +412,6 @@ export class UsageService {
     }
     const base = await this.readCodexAccount(includeExperimental);
     if (base.status !== "ready") {
-      // The ChatGPT account card failed; do not leave ChatGPT profiles
-      // claiming their limits are shown above.
       return {
         ...base,
         profiles: classification.profiles.map((profile) =>
@@ -309,6 +495,12 @@ export class UsageService {
     if (!credential) {
       return this.noCredentials(PROVIDERS.grok, "Paste a Grok token, or sign in with Grok CLI.");
     }
+    if (credential.expired) {
+      return this.ready(PROVIDERS.grok, {
+        status: "auth-expired",
+        message: "Sign in again with Grok CLI to refresh, or paste a token.",
+      });
+    }
     try {
       const value = await this.fetchGrokUsage(credential.token);
       const parsed = normalizeGrokUsage(value, this.timestamp());
@@ -317,24 +509,6 @@ export class UsageService {
       }
       return parsed;
     } catch (error) {
-      if (errorStatus(error) === "auth-expired") {
-        const authCredential = credential.authFile ? credential : await this.readGrokAuthCredential();
-        const refreshed = authCredential?.authFile?.refreshable && authCredential.refreshToken
-          ? await this.refreshGrokCredential(authCredential)
-          : authCredential;
-        if (refreshed && refreshed.token !== credential.token) {
-          try {
-            const value = await this.fetchGrokUsage(refreshed.token);
-            const parsed = normalizeGrokUsage(value, this.timestamp());
-            if (parsed.status !== "ready") {
-              return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", false);
-            }
-            return parsed;
-          } catch (retryError) {
-            return this.errorSnapshot(PROVIDERS.grok, retryError, "Grok usage is unavailable.", false);
-          }
-        }
-      }
       return this.errorSnapshot(PROVIDERS.grok, error, "Grok usage is unavailable.");
     }
   }
@@ -407,19 +581,15 @@ export class UsageService {
     if (!credential) {
       return this.noCredentials(PROVIDERS.gemini, "Paste a Gemini token, or sign in with Gemini CLI or Antigravity.");
     }
+    if (credential.expired) {
+      return this.ready(PROVIDERS.gemini, {
+        status: "auth-expired",
+        message: "Sign in with Gemini CLI or Antigravity to refresh, or paste a token.",
+      });
+    }
     try {
       return await this.fetchGeminiUsage(credential.token);
     } catch (error) {
-      if (errorStatus(error) === "auth-expired" && credential.source === "file" && credential.refreshToken) {
-        const refreshedToken = await this.refreshGeminiToken();
-        if (refreshedToken && refreshedToken !== credential.token) {
-          try {
-            return await this.fetchGeminiUsage(refreshedToken);
-          } catch (retryError) {
-            return this.errorSnapshot(PROVIDERS.gemini, retryError, "Gemini usage is unavailable.", false);
-          }
-        }
-      }
       return this.errorSnapshot(PROVIDERS.gemini, error, "Gemini usage is unavailable.");
     }
   }
@@ -579,147 +749,46 @@ export class UsageService {
   private async readGeminiCredential(): Promise<GeminiCredential | null> {
     const configured = this.configuredSecrets.gemini ?? this.geminiApiKey;
     if (configured) {
-      return { token: configured, source: "configured", refreshToken: null };
+      return { token: configured, source: "configured", expired: false };
     }
 
     const credPath = path.join(this.homeDir, ".gemini", "oauth_creds.json");
     const record = await readJsonRecord(credPath);
     if (record) {
       const accessToken = stringByKeys(record, ["access_token", "accessToken", "token"]);
-      const refreshToken = stringByKeys(record, ["refresh_token", "refreshToken"]);
       const rawExpirySec = epochSeconds(valueAtKeys(record, ["expiry_date", "expiryDate", "expires_at", "expiresAt"]));
       const nowSec = Math.floor(this.now().getTime() / 1_000);
-      const isExpired = rawExpirySec !== null && rawExpirySec <= nowSec + GEMINI_TOKEN_REFRESH_SKEW_SECONDS;
-
-      if (accessToken && !isExpired) {
-        return { token: accessToken, source: "file", refreshToken };
-      }
-      if (refreshToken) {
-        const refreshed = await this.refreshGeminiToken();
-        if (refreshed) return { token: refreshed, source: "file", refreshToken };
-      }
+      const isExpired = rawExpirySec !== null && rawExpirySec <= nowSec;
       if (accessToken) {
-        return { token: accessToken, source: "file", refreshToken };
+        return { token: accessToken, source: "file", expired: isExpired };
       }
     }
 
     const envKey = await readEnvFileKey(path.join(this.homeDir, ".gemini", ".env"), ["GEMINI_TOKEN", "GEMINI_API_KEY"]);
     if (envKey) {
-      return { token: envKey, source: "env", refreshToken: null };
+      return { token: envKey, source: "env", expired: false };
     }
 
-    return null;
-  }
-
-  private refreshGeminiToken(): Promise<string | null> {
-    if (this.geminiRefreshPromise) return this.geminiRefreshPromise;
-    const promise = this.performGeminiTokenRefresh();
-    this.geminiRefreshPromise = promise;
-    void promise.then(
-      () => {
-        if (this.geminiRefreshPromise === promise) this.geminiRefreshPromise = null;
-      },
-      () => {
-        if (this.geminiRefreshPromise === promise) this.geminiRefreshPromise = null;
-      },
-    );
-    return promise;
-  }
-
-  private async performGeminiTokenRefresh(): Promise<string | null> {
-    const filePath = path.join(this.homeDir, ".gemini", "oauth_creds.json");
-    const record = await readJsonRecord(filePath);
-    if (!record) return null;
-    const refreshToken = stringByKeys(record, ["refresh_token", "refreshToken"]);
-    if (!refreshToken) return null;
-
-    const envClientId = process.env.GEMINI_OAUTH_CLIENT_ID?.trim();
-    const envClientSecret = process.env.GEMINI_OAUTH_CLIENT_SECRET?.trim();
-
-    const candidates: Array<{ clientId: string; clientSecret: string }> = [];
-    if (envClientId && envClientSecret) {
-      candidates.push({ clientId: envClientId, clientSecret: envClientSecret });
-    }
-    candidates.push(
-      { clientId: GEMINI_ANTIGRAVITY_OAUTH_CLIENT_ID, clientSecret: GEMINI_ANTIGRAVITY_OAUTH_CLIENT_SECRET },
-      { clientId: GEMINI_CLI_OAUTH_CLIENT_ID, clientSecret: GEMINI_CLI_OAUTH_CLIENT_SECRET },
-    );
-
-    for (const client of candidates) {
-      try {
-        const params = new URLSearchParams({
-          client_id: client.clientId,
-          client_secret: client.clientSecret,
-          refresh_token: refreshToken,
-          grant_type: "refresh_token",
-        });
-        const value = await this.fetchJson(GEMINI_OAUTH_TOKEN_ENDPOINT, {
-          "Content-Type": "application/x-www-form-urlencoded",
-        }, {
-          method: "POST",
-          body: params.toString(),
-        });
-        const responseRecord = isRecord(value) ? value : {};
-        const token = typeof responseRecord.access_token === "string" ? responseRecord.access_token.trim() : "";
-        if (!token) continue;
-        const nextRefreshToken = typeof responseRecord.refresh_token === "string" && responseRecord.refresh_token.trim()
-          ? responseRecord.refresh_token.trim()
-          : refreshToken;
-        const expiresIn = parseFiniteNumber(responseRecord.expires_in);
-        const expiryMs = expiresIn !== null && expiresIn >= 0
-          ? this.now().getTime() + expiresIn * 1_000
-          : null;
-        const updatedEntry: Record<string, unknown> = {
-          ...record,
-          access_token: token,
-          refresh_token: nextRefreshToken,
-          ...(expiryMs !== null ? { expiry_date: expiryMs } : {}),
-          ...(typeof responseRecord.id_token === "string" ? { id_token: responseRecord.id_token } : {}),
-        };
-        await writeJsonAtomically(filePath, updatedEntry);
-        return token;
-      } catch {
-        continue;
-      }
-    }
     return null;
   }
 
   private async readGrokCredential(): Promise<GrokCredential | null> {
     const configured = this.configuredSecrets.grok ?? this.grokApiKey;
-    const configuredCredential = configured ? {
-      token: configured,
-      refreshToken: null,
-      expiresAt: grokCredentialExpiry({}, configured),
-      authFile: null,
-    } : null;
-    const configuredExpiry = configuredCredential?.expiresAt ?? null;
-    const now = Math.floor(this.now().getTime() / 1_000);
-    if (configuredCredential && (configuredExpiry === null || configuredExpiry > now + GROK_TOKEN_REFRESH_SKEW_SECONDS)) {
-      return configuredCredential;
+    if (configured) {
+      const expiresAt = grokCredentialExpiry({}, configured);
+      const now = Math.floor(this.now().getTime() / 1_000);
+      const expired = expiresAt !== null && expiresAt <= now;
+      return { token: configured, expired };
     }
 
-    const credential = await this.readGrokAuthCredential();
-    if (credential) {
-      const refreshed = await this.refreshGrokCredentialIfNeeded(credential);
-      if (refreshed) return refreshed;
-      const expired = credential.expiresAt !== null && credential.expiresAt <= now;
-      if (!configuredCredential || !expired) return credential;
-    }
-    return configuredCredential;
-  }
-
-  private async readGrokAuthCredential(): Promise<GrokCredential | null> {
     const authFile = await this.readGrokAuthFile();
     if (!authFile) return null;
     const token = stringByKeys(authFile.entry, GROK_TOKEN_KEYS) ?? "";
     if (!token) return null;
-    return {
-      token,
-      refreshToken: stringByKeys(authFile.entry, ["refresh_token", "refreshToken"]),
-      expiresAt: grokCredentialExpiry(authFile.entry, token),
-      authFile,
-    };
+    const expiresAt = grokCredentialExpiry(authFile.entry, token);
+    const now = Math.floor(this.now().getTime() / 1_000);
+    const expired = expiresAt !== null && expiresAt <= now;
+    return { token, expired };
   }
 
   private async readGrokAuthFile(): Promise<GrokAuthFile | null> {
@@ -727,99 +796,10 @@ export class UsageService {
     const document = await readJsonRecord(filePath);
     const located = findGrokAuthEntry(document);
     if (!document || !located) return null;
-    const issuer = stringByKeys(located.entry, ["oidc_issuer", "oidcIssuer", "issuer"]);
-    const authMode = stringByKeys(located.entry, ["auth_mode", "authMode"])?.toLowerCase();
     return {
       filePath,
-      document,
-      entryPath: located.path,
       entry: located.entry,
-      tokenKey: located.tokenKey,
-      clientId: stringByKeys(located.entry, ["oidc_client_id", "oidcClientId", "client_id", "clientId"])
-        ?? grokClientIdFromScope(located.path)
-        ?? GROK_OAUTH_CLIENT_ID,
-      principalType: stringByKeys(located.entry, ["principal_type", "principalType"]),
-      principalId: stringByKeys(located.entry, ["principal_id", "principalId"]),
-      refreshable: Boolean(stringByKeys(located.entry, ["refresh_token", "refreshToken"]))
-        && (!issuer || isXaiIssuer(issuer))
-        && authMode !== "api_key",
     };
-  }
-
-  private async refreshGrokCredentialIfNeeded(credential: GrokCredential): Promise<GrokCredential | null> {
-    const authFile = credential.authFile;
-    if (!authFile?.refreshable || !credential.refreshToken || credential.expiresAt === null) return credential;
-    const now = Math.floor(this.now().getTime() / 1_000);
-    if (credential.expiresAt > now + GROK_TOKEN_REFRESH_SKEW_SECONDS) return credential;
-    return this.refreshGrokCredential(credential);
-  }
-
-  private refreshGrokCredential(credential: GrokCredential): Promise<GrokCredential | null> {
-    if (this.grokRefreshPromise) return this.grokRefreshPromise;
-    const promise = this.performGrokCredentialRefresh(credential);
-    this.grokRefreshPromise = promise;
-    void promise.then(
-      () => {
-        if (this.grokRefreshPromise === promise) this.grokRefreshPromise = null;
-      },
-      () => {
-        if (this.grokRefreshPromise === promise) this.grokRefreshPromise = null;
-      },
-    );
-    return promise;
-  }
-
-  private async performGrokCredentialRefresh(credential: GrokCredential): Promise<GrokCredential | null> {
-    const authFile = credential.authFile;
-    const refreshToken = credential.refreshToken;
-    if (!authFile?.refreshable || !refreshToken) return null;
-    try {
-      const params = new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token: refreshToken,
-        client_id: authFile.clientId,
-      });
-      if (authFile.principalType) params.set("principal_type", authFile.principalType);
-      if (authFile.principalId) params.set("principal_id", authFile.principalId);
-      const value = await this.fetchJson(GROK_OAUTH_TOKEN_ENDPOINT, {
-        "Content-Type": "application/x-www-form-urlencoded",
-      }, {
-        method: "POST",
-        body: params.toString(),
-      });
-      const responseRecord = isRecord(value) ? value : {};
-      const response = responseRecord as GrokTokenResponse;
-      const token = typeof response.access_token === "string" ? response.access_token.trim() : "";
-      if (!token) return null;
-      const nextRefreshToken = typeof response.refresh_token === "string" && response.refresh_token.trim()
-        ? response.refresh_token.trim()
-        : refreshToken;
-      const expiresIn = parseFiniteNumber(response.expires_in);
-      const expiresAt = epochSeconds(valueAtKeys(responseRecord, ["expires_at", "expiresAt"]))
-        ?? (expiresIn !== null && expiresIn >= 0
-          ? Math.floor(this.now().getTime() / 1_000) + Math.floor(expiresIn)
-          : credential.expiresAt);
-      const updatedEntry: Record<string, unknown> = {
-        ...authFile.entry,
-        [authFile.tokenKey]: token,
-        refresh_token: nextRefreshToken,
-        ...(expiresAt === null ? {} : { expires_at: new Date(expiresAt * 1_000).toISOString() }),
-      };
-      const updatedDocument = replaceRecordAtPath(authFile.document, authFile.entryPath, updatedEntry);
-      await writeJsonAtomically(authFile.filePath, updatedDocument);
-      return {
-        token,
-        refreshToken: nextRefreshToken,
-        expiresAt,
-        authFile: {
-          ...authFile,
-          document: updatedDocument,
-          entry: updatedEntry,
-        },
-      };
-    } catch {
-      return null;
-    }
   }
 
   private async fetchGrokUsage(token: string): Promise<unknown> {
@@ -946,6 +926,7 @@ export class UsageService {
       fetchedAt: null,
       message: "",
       experimental: provider.experimental,
+      stale: false,
       ...overrides,
     };
   }

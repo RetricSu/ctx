@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
@@ -10,6 +11,7 @@ import type {
   UsageProviderId,
   UsageProviderSnapshot,
   UsageProviderStatus,
+  UsageSnapshot,
   UsageSource,
   UsageWindow,
 } from "../shared/ipc.js";
@@ -1053,6 +1055,79 @@ export async function saveConfiguredUsageSecrets(
   await writeFile(filePath, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
 }
 
+export function sanitizeUsageSnapshot(snapshot: UsageSnapshot): UsageSnapshot {
+  return {
+    fetchedAt: snapshot.fetchedAt,
+    providers: (snapshot.providers ?? []).map((p) => ({
+      id: p.id,
+      label: p.label,
+      mark: p.mark,
+      status: p.status,
+      plan: p.plan ?? null,
+      windows: (p.windows ?? []).map((w) => ({
+        id: w.id,
+        label: w.label,
+        usedPercent: w.usedPercent ?? null,
+        resetsAt: w.resetsAt ?? null,
+        windowDurationMinutes: w.windowDurationMinutes ?? null,
+      })),
+      consumption: p.consumption ? {
+        periodLabel: p.consumption.periodLabel,
+        totalTokens: p.consumption.totalTokens ?? null,
+        estimatedCost: p.consumption.estimatedCost ?? null,
+        currency: p.consumption.currency ?? null,
+        source: p.consumption.source,
+      } : null,
+      balance: p.balance ? {
+        amount: p.balance.amount,
+        currency: p.balance.currency,
+      } : null,
+      source: p.source ?? null,
+      confidence: p.confidence ?? "unavailable",
+      fetchedAt: p.fetchedAt ?? null,
+      message: p.message ?? "",
+      experimental: Boolean(p.experimental),
+      ...(p.profiles ? {
+        profiles: p.profiles.map((prof) => ({
+          id: prof.id,
+          label: prof.label,
+          scope: prof.scope,
+          status: prof.status,
+          message: prof.message,
+          providerName: prof.providerName ?? null,
+        })),
+      } : {}),
+      stale: p.stale ?? false,
+    })),
+  };
+}
+
+export async function loadUsageSnapshot(filePath: string): Promise<UsageSnapshot | null> {
+  const record = await readJsonRecord(filePath);
+  if (!record || typeof record.fetchedAt !== "string" || !Array.isArray(record.providers)) return null;
+  return sanitizeUsageSnapshot(record as unknown as UsageSnapshot);
+}
+
+export function loadUsageSnapshotSync(filePath: string): UsageSnapshot | null {
+  try {
+    const raw = readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.fetchedAt !== "string" || !Array.isArray(parsed.providers)) return null;
+    return sanitizeUsageSnapshot(parsed as UsageSnapshot);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveUsageSnapshot(
+  filePath: string,
+  snapshot: UsageSnapshot,
+): Promise<void> {
+  const sanitized = sanitizeUsageSnapshot(snapshot);
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeJsonAtomically(filePath, sanitized as unknown as Record<string, unknown>);
+}
+
 async function readJsonRecord(filePath: string): Promise<Record<string, unknown> | null> {
   try {
     const value = JSON.parse(await readFile(filePath, "utf8")) as unknown;
@@ -1131,22 +1206,6 @@ function grokClientIdFromScope(path: string[]): string | null {
 
 function isXaiIssuer(value: string): boolean {
   return value.replace(/\/+$/, "") === "https://auth.x.ai";
-}
-
-function replaceRecordAtPath(
-  root: Record<string, unknown>,
-  path: string[],
-  replacement: Record<string, unknown>,
-  index = 0,
-): Record<string, unknown> {
-  const key = path[index];
-  if (key === undefined) return replacement;
-  const child = root[key];
-  if (!isRecord(child)) return root;
-  return {
-    ...root,
-    [key]: replaceRecordAtPath(child, path, replacement, index + 1),
-  };
 }
 
 function normalizeNamedWindows(value: unknown, names: Array<[string, string]>): UsageWindow[] {
@@ -1504,7 +1563,6 @@ export {
   readCodexAppServer,
   readEnvFileKey,
   readJsonRecord,
-  replaceRecordAtPath,
   statusMessage,
   stringByKeys,
   valueAtKeys,

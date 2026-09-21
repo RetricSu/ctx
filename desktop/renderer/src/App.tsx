@@ -761,18 +761,36 @@ export function App(): ReactElement {
     }
   }, []);
 
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api?.onUsageEvent) return;
+    return api.onUsageEvent((payload) => {
+      setUsageSnapshot(payload.snapshot);
+      setUsageLoading(payload.refreshing);
+    });
+  }, []);
+
   const inspectUsage = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++usageRequestRef.current;
-    setUsageLoading(true);
     try {
       const snapshot = await api.inspectUsage({ includeExperimental: true });
       if (requestId === usageRequestRef.current) setUsageSnapshot(snapshot);
     } catch (error) {
       if (requestId === usageRequestRef.current) setNotice(errorMessage(error));
-    } finally {
-      if (requestId === usageRequestRef.current) setUsageLoading(false);
+    }
+  }, []);
+
+  const refreshUsage = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      setUsageLoading(true);
+      await api.refreshUsage();
+    } catch (error) {
+      setNotice(errorMessage(error));
+      setUsageLoading(false);
     }
   }, []);
 
@@ -2940,7 +2958,7 @@ export function App(): ReactElement {
         usage={usageSnapshot}
         usageLoading={usageLoading}
         onOpenUsage={() => void inspectUsage()}
-        onRefreshUsage={() => void inspectUsage()}
+        onRefreshUsage={() => void refreshUsage()}
         onConnectUsage={(providerId, secret) => void connectUsage(providerId, secret)}
       />
 

@@ -16,8 +16,11 @@ import {
   normalizeGrokUsage,
   normalizeKimiUsage,
   normalizeOpenCodeGoUsage,
+  loadUsageSnapshot,
+  saveUsageSnapshot,
   UsageService,
 } from "./usage-service.js";
+import type { UsageSnapshot } from "../shared/ipc.js";
 
 test("classifies Codex profiles: missing model_provider shares the ChatGPT account", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-share-"));
@@ -664,20 +667,21 @@ test("reads Grok usage from a pasted token", async () => {
   assert.equal(grok?.experimental, false);
 });
 
-test("refreshes an expired Grok CLI token and persists the rotated credential", async () => {
-  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-refresh-"));
+test("reports auth-expired for an expired Grok token and never refreshes or writes auth.json", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-expired-"));
   const grokDir = path.join(homeDir, ".grok");
   const authPath = path.join(grokDir, "auth.json");
   await mkdir(grokDir, { recursive: true });
-  await writeFile(authPath, JSON.stringify({
+  const rawAuth = JSON.stringify({
     "https://auth.x.ai::test-client": {
-      key: "old-grok-token",
-      refresh_token: "old-refresh-token",
-      expires_at: "2026-09-01T00:01:00.000Z",
+      key: "expired-grok-token",
+      refresh_token: "test-refresh-token",
+      expires_at: "2026-08-31T00:00:00.000Z",
       oidc_issuer: "https://auth.x.ai",
       oidc_client_id: "test-client",
     },
-  }));
+  });
+  await writeFile(authPath, rawAuth, "utf8");
   const requests: Array<{ url: string; init: RequestInit }> = [];
   const service = new UsageService({
     homeDir,
@@ -690,52 +694,33 @@ test("refreshes an expired Grok CLI token and persists the rotated credential", 
     now: () => new Date("2026-09-01T00:00:00.000Z"),
     fetchImpl: async (url, init) => {
       requests.push({ url: String(url), init: init ?? {} });
-      if (String(url) === "https://auth.x.ai/oauth2/token") {
-        return new Response(JSON.stringify({
-          access_token: "new-grok-token",
-          refresh_token: "new-refresh-token",
-          expires_in: 3_600,
-        }), { headers: { "Content-Type": "application/json" } });
-      }
-      return new Response(JSON.stringify({
-        config: { monthlyLimit: 100, used: 22, billingPeriodEnd: 1_800_000_000 },
-      }), { headers: { "Content-Type": "application/json" } });
+      return new Response(null, { status: 500 });
     },
   });
 
   const snapshot = await service.read();
   const grok = snapshot.providers.find((provider) => provider.id === "grok");
-  assert.equal(grok?.status, "ready");
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0]?.url, "https://auth.x.ai/oauth2/token");
-  assert.equal(requests[0]?.init.method, "POST");
-  assert.match(String(requests[0]?.init.body), /grant_type=refresh_token/);
-  assert.match(String(requests[0]?.init.body), /refresh_token=old-refresh-token/);
-  assert.match(String(requests[0]?.init.body), /client_id=test-client/);
-  assert.equal(requests[1]?.url, "https://cli-chat-proxy.grok.com/v1/billing?format=credits");
-  assert.equal(new Headers(requests[1]?.init.headers).get("x-xai-token-auth"), "xai-grok-cli");
-  assert.equal(new Headers(requests[1]?.init.headers).get("authorization"), "Bearer new-grok-token");
+  assert.equal(grok?.status, "auth-expired");
+  assert.equal(requests.length, 0);
 
-  const persisted = JSON.parse(await readFile(authPath, "utf8")) as Record<string, Record<string, unknown>>;
-  const entry = persisted["https://auth.x.ai::test-client"];
-  assert.equal(entry?.key, "new-grok-token");
-  assert.equal(entry?.refresh_token, "new-refresh-token");
-  assert.equal(entry?.expires_at, "2026-09-01T01:00:00.000Z");
+  const persisted = await readFile(authPath, "utf8");
+  assert.equal(persisted, rawAuth);
 });
 
-test("refreshes a Grok CLI token after the billing endpoint rejects it", async () => {
-  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-retry-"));
+test("reports auth-expired when Grok billing endpoint returns 401 without refreshing", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-401-"));
   const grokDir = path.join(homeDir, ".grok");
   await mkdir(grokDir, { recursive: true });
-  await writeFile(path.join(grokDir, "auth.json"), JSON.stringify({
+  const rawAuth = JSON.stringify({
     "https://auth.x.ai::test-client": {
       key: "old-grok-token",
       refresh_token: "old-refresh-token",
       oidc_issuer: "https://auth.x.ai",
       oidc_client_id: "test-client",
     },
-  }));
-  const requestedTokens: string[] = [];
+  });
+  await writeFile(path.join(grokDir, "auth.json"), rawAuth, "utf8");
+  const requests: Array<{ url: string; init: RequestInit }> = [];
   const service = new UsageService({
     homeDir,
     codexHome: path.join(homeDir, ".codex"),
@@ -745,24 +730,19 @@ test("refreshes a Grok CLI token after the billing endpoint rejects it", async (
     grokApiKey: "",
     openCodeApiKey: "",
     fetchImpl: async (url, init) => {
-      if (String(url) === "https://auth.x.ai/oauth2/token") {
-        return new Response(JSON.stringify({ access_token: "new-grok-token", expires_in: 3_600 }), {
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      const authorization = new Headers(init?.headers).get("authorization") ?? "";
-      requestedTokens.push(authorization);
-      if (requestedTokens.length === 1) return new Response(null, { status: 401 });
-      return new Response(JSON.stringify({
-        config: { monthlyLimit: 100, used: 22, billingPeriodEnd: 1_800_000_000 },
-      }), { headers: { "Content-Type": "application/json" } });
+      requests.push({ url: String(url), init: init ?? {} });
+      return new Response(null, { status: 401 });
     },
   });
 
   const snapshot = await service.read();
   const grok = snapshot.providers.find((provider) => provider.id === "grok");
-  assert.equal(grok?.status, "ready");
-  assert.deepEqual(requestedTokens, ["Bearer old-grok-token", "Bearer new-grok-token"]);
+  assert.equal(grok?.status, "auth-expired");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.url, "https://cli-chat-proxy.grok.com/v1/billing?format=credits");
+
+  const persisted = await readFile(path.join(grokDir, "auth.json"), "utf8");
+  assert.equal(persisted, rawAuth);
 });
 
 test("does not treat Grok wrapped-zero monthly credits as a schema change", async () => {
@@ -1034,16 +1014,17 @@ test("reads Gemini usage from ~/.gemini/oauth_creds.json", async () => {
   assert.equal(gemini?.windows[0]?.usedPercent, 30);
 });
 
-test("refreshes an expired Gemini OAuth token and persists the rotated credential", async () => {
-  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-refresh-"));
+test("reports auth-expired for an expired Gemini OAuth token and never refreshes or writes oauth_creds.json", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-expired-"));
   const geminiDir = path.join(homeDir, ".gemini");
   await mkdir(geminiDir, { recursive: true });
   const credPath = path.join(geminiDir, "oauth_creds.json");
-  await writeFile(credPath, JSON.stringify({
+  const rawCreds = JSON.stringify({
     access_token: "expired-token",
     refresh_token: "test-refresh-token",
     expiry_date: 1_000,
-  }));
+  });
+  await writeFile(credPath, rawCreds, "utf8");
 
   const requests: Array<{ url: string; init: RequestInit }> = [];
   const service = new UsageService({
@@ -1051,40 +1032,18 @@ test("refreshes an expired Gemini OAuth token and persists the rotated credentia
     now: () => new Date("2026-09-09T00:00:00.000Z"),
     fetchImpl: async (url, init) => {
       requests.push({ url: String(url), init: init ?? {} });
-      if (String(url) === "https://oauth2.googleapis.com/token") {
-        return new Response(JSON.stringify({
-          access_token: "refreshed-access-token",
-          refresh_token: "refreshed-refresh-token",
-          expires_in: 3_600,
-        }), { headers: { "Content-Type": "application/json" } });
-      }
-      if (String(url).includes("loadCodeAssist")) {
-        return new Response(JSON.stringify({
-          currentTier: { id: "standard-tier", name: "Paid" },
-        }), { headers: { "Content-Type": "application/json" } });
-      }
-      if (String(url).includes("retrieveUserQuota")) {
-        return new Response(JSON.stringify({
-          buckets: [
-            { modelId: "gemini-3.6-flash-high", remainingFraction: 0.88, resetTime: "2026-09-09T05:00:00Z" },
-          ],
-        }), { headers: { "Content-Type": "application/json" } });
-      }
-      return new Response(null, { status: 404 });
+      return new Response(null, { status: 500 });
     },
   });
 
   const snapshot = await service.read();
   const gemini = snapshot.providers.find((p) => p.id === "gemini");
 
-  assert.equal(gemini?.status, "ready");
-  assert.equal(gemini?.windows[0]?.usedPercent, 12);
-  assert.equal(requests[0]?.url, "https://oauth2.googleapis.com/token");
-  assert.match(String(requests[0]?.init.body), /refresh_token=test-refresh-token/);
+  assert.equal(gemini?.status, "auth-expired");
+  assert.equal(requests.length, 0);
 
-  const updatedCreds = JSON.parse(await readFile(credPath, "utf8")) as Record<string, unknown>;
-  assert.equal(updatedCreds.access_token, "refreshed-access-token");
-  assert.equal(updatedCreds.refresh_token, "refreshed-refresh-token");
+  const persisted = await readFile(credPath, "utf8");
+  assert.equal(persisted, rawCreds);
 });
 
 test("falls back to fetchAvailableModels when retrieveUserQuota fails", async () => {
@@ -1416,4 +1375,152 @@ test("cursorCookieHeaderFromSecret formats various secret shapes", () => {
     `WorkosCursorSessionToken=user_777%3A%3A${jwt}`,
   );
   assert.equal(cursorCookieHeaderFromSecret("   "), null);
+});
+
+test("snapshot() does not trigger fetchImpl", () => {
+  let fetched = false;
+  const service = new UsageService({
+    fetchImpl: async () => {
+      fetched = true;
+      throw new Error("fetchImpl should not be called");
+    },
+  });
+  const snapshot = service.snapshot();
+  assert.equal(fetched, false);
+  assert.deepEqual(snapshot.providers, []);
+});
+
+test("first refresh writes memory and disk; second refresh with a network-error keeps previous numbers and marks stale", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-usage-stale-"));
+  const snapshotPath = path.join(homeDir, "usage-snapshot.json");
+  let grokFails = false;
+  let deepSeekBalance = 10;
+
+  const service = new UsageService({
+    homeDir,
+    snapshotPath,
+    deepSeekApiKey: "test-deepseek-key",
+    configuredSecrets: {
+      grok: "test-grok-token",
+    },
+    fetchImpl: async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes("api.deepseek.com")) {
+        return new Response(JSON.stringify({
+          is_available: true,
+          balance_infos: [{ currency: "CNY", total_balance: String(deepSeekBalance) }],
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (urlStr.includes("cli-chat-proxy.grok.com")) {
+        if (grokFails) throw new TypeError("fetch failed");
+        return new Response(JSON.stringify({
+          config: { monthlyLimit: 100, used: 22 },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  // First refresh
+  const snap1 = await service.refresh();
+  const grok1 = snap1.providers.find((p) => p.id === "grok");
+  const deepseek1 = snap1.providers.find((p) => p.id === "deepseek");
+  assert.equal(grok1?.status, "ready");
+  assert.equal(grok1?.windows[0]?.usedPercent, 22);
+  assert.equal(grok1?.stale, false);
+  assert.equal(deepseek1?.balance?.amount, 10);
+  assert.equal(deepseek1?.stale, false);
+
+  // Check disk
+  const disk1 = await loadUsageSnapshot(snapshotPath);
+  assert.ok(disk1);
+  assert.equal(disk1.providers.find((p) => p.id === "grok")?.windows[0]?.usedPercent, 22);
+  assert.equal(disk1.providers.find((p) => p.id === "grok")?.stale, false);
+
+  // Second refresh: Grok fails with network-error, DeepSeek gets updated balance
+  grokFails = true;
+  deepSeekBalance = 15;
+
+  const snap2 = await service.refresh();
+  const grok2 = snap2.providers.find((p) => p.id === "grok");
+  const deepseek2 = snap2.providers.find((p) => p.id === "deepseek");
+  assert.equal(grok2?.status, "ready");
+  assert.equal(grok2?.windows[0]?.usedPercent, 22);
+  assert.equal(grok2?.stale, true);
+  assert.equal(deepseek2?.balance?.amount, 15);
+  assert.equal(deepseek2?.stale, false);
+
+  // Check disk after second refresh
+  const disk2 = await loadUsageSnapshot(snapshotPath);
+  assert.ok(disk2);
+  assert.equal(disk2.providers.find((p) => p.id === "grok")?.stale, true);
+  assert.equal(disk2.providers.find((p) => p.id === "deepseek")?.balance?.amount, 15);
+});
+
+test("concurrent refresh() calls coalesce to a single network cycle", async () => {
+  let grokFetchCount = 0;
+  const service = new UsageService({
+    configuredSecrets: {
+      grok: "test-grok-token",
+    },
+    fetchImpl: async (url) => {
+      if (String(url).includes("cli-chat-proxy.grok.com")) {
+        grokFetchCount += 1;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return new Response(JSON.stringify({
+          config: { monthlyLimit: 100, used: 42 },
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  const [res1, res2, res3] = await Promise.all([
+    service.refresh(),
+    service.refresh(),
+    service.refresh(),
+  ]);
+
+  assert.equal(grokFetchCount, 1);
+  assert.equal(res1, res2);
+  assert.equal(res2, res3);
+  assert.equal(res1.providers.find((p) => p.id === "grok")?.windows[0]?.usedPercent, 42);
+});
+
+test("disk snapshot roundtrip contains no secret fields", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-snapshot-secret-"));
+  const snapshotPath = path.join(homeDir, "usage-snapshot.json");
+  const sampleSnapshot: UsageSnapshot = {
+    fetchedAt: "2026-09-01T12:00:00.000Z",
+    providers: [
+      {
+        id: "deepseek",
+        label: "DeepSeek",
+        mark: "D",
+        status: "ready",
+        plan: null,
+        windows: [],
+        consumption: null,
+        balance: { amount: 25.5, currency: "CNY" },
+        source: "official-api",
+        confidence: "reported",
+        fetchedAt: "2026-09-01T12:00:00.000Z",
+        message: "Account balance",
+        experimental: false,
+        stale: false,
+      },
+    ],
+  };
+
+  await saveUsageSnapshot(snapshotPath, sampleSnapshot);
+  const rawContent = await readFile(snapshotPath, "utf8");
+
+  assert.doesNotMatch(rawContent, /"token"/i);
+  assert.doesNotMatch(rawContent, /"secret"/i);
+  assert.doesNotMatch(rawContent, /"cookie"/i);
+  assert.doesNotMatch(rawContent, /"key"/i);
+  assert.doesNotMatch(rawContent, /"password"/i);
+
+  const reloaded = await loadUsageSnapshot(snapshotPath);
+  assert.deepEqual(reloaded, sampleSnapshot);
 });

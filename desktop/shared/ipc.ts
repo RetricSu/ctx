@@ -67,7 +67,9 @@ export const DESKTOP_IPC = {
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectUsage: "ctx-desktop:usage:inspect",
+  refreshUsage: "ctx-desktop:usage:refresh",
   setUsageCredential: "ctx-desktop:usage:set-credential",
+  usageEvent: "ctx-desktop:usage:event",
   inspectSpeech: "ctx-desktop:speech:inspect",
   transcribeSpeech: "ctx-desktop:speech:transcribe",
   synthesizeSpeech: "ctx-desktop:speech:synthesize",
@@ -287,11 +289,17 @@ export interface UsageProviderSnapshot {
   experimental: boolean;
   /** Codex only: per-profile classification of $CODEX_HOME configs. */
   profiles?: UsageProfileSnapshot[];
+  stale?: boolean;
 }
 
 export interface UsageSnapshot {
   fetchedAt: string;
   providers: UsageProviderSnapshot[];
+}
+
+export interface UsageEventPayload {
+  snapshot: UsageSnapshot;
+  refreshing: boolean;
 }
 
 export interface InspectUsageInput {
@@ -416,6 +424,8 @@ export interface DesktopApi {
   inspectRuntimes(): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;
+  refreshUsage(): Promise<void>;
+  onUsageEvent(listener: (payload: UsageEventPayload) => void): () => void;
   setUsageCredential(input: SetUsageCredentialInput): Promise<void>;
   inspectSpeech(): Promise<SpeechInspection>;
   transcribeSpeech(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
