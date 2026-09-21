@@ -1080,6 +1080,21 @@ button.project-row {
   color: var(--warning);
 }
 
+.usage-provider-status.is-stale {
+  color: var(--text-secondary);
+}
+
+.usage-provider.is-stale {
+  opacity: 0.65;
+}
+
+.usage-provider-updated {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
 .usage-window {
   display: grid;
   gap: var(--space-1);

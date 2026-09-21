@@ -1935,6 +1935,7 @@ function makeUsageProvider(overrides: Partial<UsageProviderSnapshot> & Pick<Usag
     fetchedAt: "2026-09-02T09:30:00.000Z",
     message: "",
     experimental: false,
+    stale: false,
     ...overrides,
   };
 }
@@ -2531,6 +2532,7 @@ const catalog: FixtureSection[] = [
       { id: "usage-empty", title: "Usage · empty", frame: "sidebar", render: () => <AgentDockFixture openUsage /> },
       { id: "usage-loading", title: "Usage · loading", frame: "sidebar", render: () => <AgentDockFixture openUsage usageLoading /> },
       { id: "usage-refreshing", title: "Usage · refreshing", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={usageSnapshot} usageLoading /> },
+      { id: "usage-stale", title: "Usage · stale", note: "stale numbers preserved with muted tone", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={{ fetchedAt: usageSnapshot.fetchedAt, providers: [makeUsageProvider({ id: "grok", label: "Grok", stale: true, windows: [makeUsageWindow("grok-week", "Weekly window", 82, { resetsAt: Date.parse("2026-09-03T02:30:00.000Z") / 1_000 })] })] }} /> },
       { id: "usage", title: "Usage pane", note: "scrollable provider list", frame: "sidebar", render: () => <AgentDockFixture usage={usageSnapshot} openUsage /> },
       {
         id: "usage-api-default",

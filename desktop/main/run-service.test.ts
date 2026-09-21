@@ -803,7 +803,7 @@ test("TaskRunService inspect_agent returns full contract and runtime defaults by
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
-test("TaskRunService inspect_usage returns compact provider rows from UsageService.read", async () => {
+test("TaskRunService inspect_usage returns compact provider rows from UsageService.snapshot", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -816,7 +816,7 @@ test("TaskRunService inspect_usage returns compact provider rows from UsageServi
   });
   const reads: Array<{ includeExperimental?: boolean }> = [];
   const usageService = {
-    async read(options: { includeExperimental?: boolean } = {}) {
+    snapshot(options: { includeExperimental?: boolean } = {}) {
       reads.push(options);
       return {
         fetchedAt: "2026-08-31T00:00:00.000Z",

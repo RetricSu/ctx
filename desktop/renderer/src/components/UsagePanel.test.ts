@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { UsageProviderSnapshot } from "../../../shared/ipc.js";
-import { hasUsageData, partitionUsageProviders } from "./UsagePanel.js";
+import { UsagePanel, hasUsageData, partitionUsageProviders } from "./UsagePanel.js";
 
 function provider(
   partial: Partial<UsageProviderSnapshot> & Pick<UsageProviderSnapshot, "id">,
@@ -43,4 +46,32 @@ test("usage panel lists providers with data before providers without", () => {
     partitionUsageProviders([claude, grok, kimi, codex]),
     { found: [grok, codex], missing: [claude, kimi] },
   );
+});
+
+test("usage panel renders numbers when snapshot exists and loading is true without showing empty state", () => {
+  const grok = provider({
+    id: "grok",
+    label: "Grok",
+    status: "ready",
+    fetchedAt: new Date().toISOString(),
+    windows: [{ id: "week", label: "Weekly", usedPercent: 61, resetsAt: null, windowDurationMinutes: null }],
+  });
+
+  const markup = renderToStaticMarkup(
+    createElement(UsagePanel, {
+      snapshot: {
+        fetchedAt: new Date().toISOString(),
+        providers: [grok],
+      },
+      loading: true,
+      onRefresh: () => undefined,
+      onBack: () => undefined,
+    }),
+  );
+
+  assert.match(markup, /61%/);
+  assert.match(markup, /Grok/);
+  assert.match(markup, /is-loading/);
+  assert.doesNotMatch(markup, /Nothing checked yet/);
+  assert.doesNotMatch(markup, /No usage sources found/);
 });

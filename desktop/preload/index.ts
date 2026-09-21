@@ -60,6 +60,7 @@ import {
   type TrayPreview,
   type AppSettings,
   type TrayHistoryWindow,
+  type UsageEventPayload,
 } from "../shared/ipc.js";
 
 const api: DesktopApi = Object.freeze({
@@ -69,6 +70,12 @@ const api: DesktopApi = Object.freeze({
   inspectRuntimes: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntimes),
   listRuntimeModels: (input: ListRuntimeModelsInput) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, input),
   inspectUsage: (input: InspectUsageInput) => ipcRenderer.invoke(DESKTOP_IPC.inspectUsage, input),
+  refreshUsage: () => ipcRenderer.invoke(DESKTOP_IPC.refreshUsage),
+  onUsageEvent: (listener: (payload: UsageEventPayload) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: UsageEventPayload) => listener(payload);
+    ipcRenderer.on(DESKTOP_IPC.usageEvent, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.usageEvent, wrapped);
+  },
   setUsageCredential: (input: SetUsageCredentialInput) => ipcRenderer.invoke(DESKTOP_IPC.setUsageCredential, input),
   inspectSpeech: () => ipcRenderer.invoke(DESKTOP_IPC.inspectSpeech),
   transcribeSpeech: (input: TranscribeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.transcribeSpeech, input),

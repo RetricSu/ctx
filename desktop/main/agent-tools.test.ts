@@ -391,7 +391,7 @@ test("run-service registers inspect_usage on main-lane sessions from the UsageSe
   const indexSource = readFileSync(path.join(process.cwd(), "desktop", "main", "index.ts"), "utf8");
   assert.match(runSource, /inspectUsageTool/);
   assert.match(runSource, /executeInspectUsage/);
-  assert.match(runSource, /usageService\.read\(\{\s*includeExperimental: input\.includeExperimental\s*\}\)/);
+  assert.match(runSource, /usageService\.snapshot\(\{\s*includeExperimental: input\.includeExperimental\s*\}\)/);
   assert.doesNotMatch(runSource, /new UsageService/);
   assert.match(indexSource, /new UsageService/);
   assert.match(indexSource, /new TaskRunService\([\s\S]*usageService: usage/);

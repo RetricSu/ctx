@@ -69,11 +69,18 @@ test("queued task schedule changes stay behind validated IPC", () => {
 
 test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.inspectUsage/);
-  assert.match(ipcSource, /return usageService\.read\(assertInspectUsageInput\(input\)\);/);
+  assert.match(ipcSource, /const snapshot = usageService\.snapshot\(parsed\);/);
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.refreshUsage/);
+  assert.match(ipcSource, /return usageService\.refresh\(\);/);
   assert.match(ipcSource, /includeExperimental must be a boolean/);
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.setUsageCredential/);
   assert.match(ipcSource, /usageService\.setConfiguredSecret\(parsed\.providerId, parsed\.secret\)/);
+  assert.match(ipcSource, /usageService\.onEvent/);
+  assert.match(ipcSource, /DESKTOP_IPC\.usageEvent, payload/);
+  assert.match(ipcSource, /channel !== DESKTOP_IPC\.usageEvent/);
   assert.match(ipcSource, /import \{ UsageService \} from "\.\/usage-service\.js";/);
+  assert.match(preloadSource, /refreshUsage: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.refreshUsage\)/);
+  assert.match(preloadSource, /onUsageEvent: \(listener: \(payload: UsageEventPayload\) => void\)/);
 });
 
 test("the renderer receives the running Electron app version and source commit through read-only IPC", () => {
