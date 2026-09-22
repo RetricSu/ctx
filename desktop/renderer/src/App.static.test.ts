@@ -1376,7 +1376,7 @@ test("project context opens from the project menu while keeping its list-first c
   assert.match(contextSource, /ContextList/);
   assert.match(contextSource, /ClaimInspector/);
   assert.match(contextSource, /ClaimGraph/);
-  assert.match(contextSource, /context-view-toggle/);
+  assert.match(contextSource, /segmented compact/);
   assert.match(contextSource, /ctx-desktop:context-view/);
   assert.match(appStyles, /\.claim-graph-node \.node-card/);
   assert.doesNotMatch(contextSource, /function ContextGraph/);
@@ -1931,9 +1931,7 @@ test("empty floor sections collapse into chips and the headline reports complete
   assert.match(taskFloorComponentSource, /emptySections\.length > 0/);
   assert.match(taskFloorComponentSource, /chip floor-empty-chip is-\$\{section\.id\}/);
   assert.match(appStyles, /\.floor-empty-sections \{/);
-  assert.match(appStyles, /\.floor-empty-chip\.is-delivery \.floor-empty-dot/);
-  assert.match(appStyles, /\.floor-empty-chip\.is-todo \.floor-empty-dot/);
-  assert.match(appStyles, /\.floor-empty-chip\.is-abandoned \.floor-empty-dot/);
+  assert.match(taskFloorComponentSource, /status-dot is-\$\{floorSectionDotTone\(section\.id\)\}/);
   assert.match(taskFloorSource, /completed \+= 1/);
   assert.match(taskFloorSource, /counts\.todo > 0 \? `\$\{counts\.todo\} todo`/);
   assert.match(taskFloorSource, /counts\.abandoned > 0 \? `\$\{counts\.abandoned\} abandoned`/);
@@ -1951,7 +1949,7 @@ test("task floor supports view toggle between global floor and board", () => {
   assert.match(taskFloorComponentSource, /writeFloorView\(nextView\)/);
 
   // View toggle in component
-  assert.match(taskFloorComponentSource, /className="floor-view-toggle"/);
+  assert.match(taskFloorComponentSource, /className="floor-view-toggle segmented compact"/);
   assert.match(taskFloorComponentSource, /role="group"/);
   assert.match(taskFloorComponentSource, /aria-label="Floor view"/);
   assert.match(taskFloorComponentSource, />\s*Floor\s*</);

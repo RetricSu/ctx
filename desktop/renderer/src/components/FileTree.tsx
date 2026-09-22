@@ -148,7 +148,7 @@ export function FileTree(props: FileTreeProps): ReactElement | null {
     <div className="file-preview-tree">
       <div className="file-preview-tree-heading">
         {props.taskId && !tree.frozen ? (
-          <div className="file-preview-tree-tabs" role="tablist" aria-label="Review filter">
+          <div className="file-preview-tree-tabs segmented" role="tablist" aria-label="Review filter">
             <button
               type="button"
               role="tab"
