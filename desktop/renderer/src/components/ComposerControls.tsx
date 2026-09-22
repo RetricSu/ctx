@@ -106,7 +106,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
             onClick={(event) => { if (props.availability.startNowLocked) event.preventDefault(); }}
           >
             {props.startNow ? <Play size={14} /> : todoStartMode === "scheduled" ? <Clock3 size={14} /> : <ListTodo size={14} />}
-            <span>{todoStartMode === "scheduled" && !props.startNow ? "Scheduled" : props.startNow ? "Start now" : "Todo"}</span>
+            <span className="start-now-picker-label">{todoStartMode === "scheduled" && !props.startNow ? "Scheduled" : props.startNow ? "Start now" : "Todo"}</span>
             <ChevronDown size={14} />
           </summary>
           <div className="start-now-menu" role="menu" aria-label="When should this new task start?">

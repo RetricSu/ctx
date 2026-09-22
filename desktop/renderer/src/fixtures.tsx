@@ -58,7 +58,7 @@ import { directForwardMessage } from "./direct-forward.js";
 import { FilePreview } from "./components/FilePreview.js";
 import { FileTree } from "./components/FileTree.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
-import { ProjectHome } from "./components/ProjectHome.js";
+import { EmptyProject, ProjectHome } from "./components/ProjectHome.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AcceptanceCheckDialog } from "./components/AcceptanceCheckDialog.js";
 import { WorktreeManager } from "./components/WorktreeManager.js";
@@ -1973,6 +1973,14 @@ function ProjectHomeFixture(props: { dark?: boolean } = {}): ReactElement {
   );
 }
 
+function EmptyProjectFixture(): ReactElement {
+  return (
+    <div className="workspace-main" style={{ height: 520 }}>
+      <EmptyProject busy={false} onOpen={noop} />
+    </div>
+  );
+}
+
 const reminderTasks: TaskRecord[] = [
   {
     ...makeTask("needs_input"),
@@ -2828,6 +2836,7 @@ const catalog: FixtureSection[] = [
     fixtures: [
       { id: "default", title: "Project home", note: "project kickoff entry point", width: 720, render: () => <ProjectHomeFixture /> },
       { id: "default-dark", title: "Project home · dark", note: "same hierarchy with dark theme roles", width: 720, theme: "dark", render: () => <ProjectHomeFixture dark /> },
+      { id: "empty", title: "No project open", note: "shared display heading and primary open action", width: 720, render: () => <EmptyProjectFixture /> },
     ],
   },
   {
@@ -2859,6 +2868,15 @@ const catalog: FixtureSection[] = [
         note: "relationship labels and node copy at the actual viewBox scale",
         width: 520,
         frame: "context",
+        render: () => <ProjectContextFixture initialView="graph" />,
+      },
+      {
+        id: "graph-dark",
+        title: "Graph view · dark",
+        note: "relationship labels and node copy at the actual viewBox scale",
+        width: 520,
+        frame: "context",
+        theme: "dark",
         render: () => <ProjectContextFixture initialView="graph" />,
       },
     ],
@@ -4430,6 +4448,14 @@ const catalog: FixtureSection[] = [
         title: "Scheduled Todo",
         note: "Todo can run once at a chosen local time",
         width: 560,
+        frame: "composer",
+        render: () => <ComposerPanel startNow={false} todoStartMode="scheduled" scheduledAt="2026-09-12T18:00" />,
+      },
+      {
+        id: "todo-scheduled-narrow",
+        title: "Scheduled Todo · narrow",
+        note: "owner and runtime remain readable below the 460px container breakpoint",
+        width: 440,
         frame: "composer",
         render: () => <ComposerPanel startNow={false} todoStartMode="scheduled" scheduledAt="2026-09-12T18:00" />,
       },
