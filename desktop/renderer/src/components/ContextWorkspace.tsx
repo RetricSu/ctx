@@ -27,6 +27,7 @@ interface ContextWorkspaceProps {
   open: boolean;
   onOpenChange(open: boolean): void;
   showTrigger?: boolean;
+  initialView?: ContextView;
   snapshot: ProjectContextSnapshot | null;
   loading: boolean;
   busy: boolean;
@@ -50,7 +51,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ContextClaimDraft | null>(null);
-  const [view, setViewState] = useState<ContextView>(readContextView);
+  const [view, setViewState] = useState<ContextView>(props.initialView ?? readContextView);
 
   const nodes = useMemo(() => {
     const needle = query.trim().toLowerCase();
