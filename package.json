@@ -36,7 +36,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.2.8",
     "@fontsource-variable/space-grotesk": "^5.2.8",
     "@huggingface/transformers": "^4.2.0",
-    "@opencode-ai/sdk": "1.17.15",
+    "@opencode-ai/sdk": "1.18.32",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "diff": "^9.0.0",

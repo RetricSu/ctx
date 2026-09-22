@@ -577,7 +577,7 @@ Possible pivots should follow the observed value:
 
 Build only enough Electron UI to prove the official OpenCode headless server,
 SDK, event stream, permission response, abort, and process lifecycle on the
-installed `1.17.15` runtime.
+installed `1.18.32` runtime.
 
 Gate: a real harmless session can stream output, pause for permission, continue
 or reject, abort, and shut down without touching the primary checkout.

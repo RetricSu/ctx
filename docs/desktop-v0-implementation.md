@@ -3,7 +3,7 @@
 - 状态：可以开工
 - 日期：2026-08-23
 - 首个 agent runtime：OpenCode
-- 当前验证版本：OpenCode `1.17.15`
+- 当前验证版本：OpenCode `1.18.32`
 - 产品复盘点：完整跑完 5 个真实任务后
 - 背景判断：[`mvp-product-plan.md`](mvp-product-plan.md)
 
@@ -206,7 +206,7 @@ electron.vite.config.ts
 
 ### 5.3 OpenCode
 
-使用 `@opencode-ai/sdk@1.17.15` 和官方 headless server，不模拟 terminal：
+使用 `@opencode-ai/sdk@1.18.32` 和官方 headless server，不模拟 terminal：
 
 - main 以 task worktree 为 cwd 启动 `opencode serve`；
 - 只绑定 `127.0.0.1`，使用随机 port 与内存中的随机 server password；
@@ -224,7 +224,7 @@ SDK `json_schema` 优先取得已校验对象。若所选模型不兼容 schema 
 校验；不得拼接 SSE 增量。Implementation session 允许 worktree 内 edit，bash
 设为 ask，external-directory 与 subagent task 设为 deny。
 
-OpenCode `1.17.15` 是本机已验证目标；SDK 也精确 pin 同版本。版本不一致先报错，
+OpenCode `1.18.32` 是本机已验证目标；SDK 也精确 pin 同版本。版本不一致先报错，
 不要默默放宽 semver。后续升级应把 binary + SDK + integration smoke 一起升级。
 
 ### 5.4 最小状态机
@@ -340,7 +340,7 @@ Finish task。底层证据不扩张成完整 diff viewer 或独立验收产品�
 ```text
 完整阅读 docs/desktop-v0-implementation.md。现在只实现 M0 和 M1，保留当前
 所有 ctx CLI 行为和已有改动。严格使用 OpenCode headless server +
-@opencode-ai/sdk@1.17.15，不使用 TUI、PTY、--auto 或 session.init。
+@opencode-ai/sdk@1.18.32，不使用 TUI、PTY、--auto 或 session.init。
 
 完成 M0/M1 验收后，汇报改动、测试、真实 permission allow/reject 和 abort 的
 证据，以及 SDK 与文档的差异，然后停下等待检查。不要自行 commit、push，也
