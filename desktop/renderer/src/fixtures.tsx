@@ -2604,6 +2604,17 @@ function DesignLanguageParts(props: { focusField?: boolean } = {}): ReactElement
         <div className="menu-separator" />
         <button type="button" className="menu-item is-destructive">Remove from sidebar</button>
       </div>
+      <h3>Segmented</h3>
+      <div className="parts-row">
+        <div className="segmented" role="group" aria-label="Segmented sample">
+          <button type="button">Floor</button>
+          <button type="button" className="is-active">Board</button>
+        </div>
+        <div className="segmented compact" role="group" aria-label="Compact segmented sample">
+          <button type="button" className="is-active">List</button>
+          <button type="button">Graph</button>
+        </div>
+      </div>
       <h3>Status and chips</h3>
       <div className="parts-row">
         <span className="status-dot is-ready" />

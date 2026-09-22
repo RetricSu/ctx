@@ -380,7 +380,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       <section className="agent-control-panel" aria-label="Agent controls">
         {props.handoffProgress ? <HandoffPanelStatus progress={props.handoffProgress} /> : null}
         <div className="agent-control-tabs-bar">
-          <div className="agent-control-tabs" role="tablist" aria-label="Agent control sections">
+          <div className="agent-control-tabs segmented" role="tablist" aria-label="Agent control sections">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
