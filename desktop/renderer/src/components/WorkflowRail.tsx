@@ -510,7 +510,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
                     >
                       <span className="agent-action-icon is-pair"><Eye size={15} /></span>
                       <span className="agent-action-copy">
-                        <strong>Pair</strong>
+                        <strong>Pair coding</strong>
                         <small>Watch the main Agent and raise bounded questions. Read-only.</small>
                       </span>
                       <ChevronRight className="agent-action-chevron" size={15} />
