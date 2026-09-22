@@ -186,8 +186,8 @@ test("rejects incompatible OpenCode before spawning the server", async () => {
         compatible: false,
         expectedVersion: EXPECTED_OPENCODE_VERSION,
         binaryPath: "/usr/local/bin/opencode",
-        version: "1.17.14",
-        issue: "OpenCode 1.17.15 is required; found 1.17.14.",
+        version: "1.18.31",
+        issue: "OpenCode 1.18.32 is required; found 1.18.31.",
       }),
       reservePort: async () => 41025,
       spawnServer: () => {
@@ -203,7 +203,7 @@ test("rejects incompatible OpenCode before spawning the server", async () => {
 
   await assert.rejects(
     () => service.start({ cwd: process.cwd() }),
-    /1\.17\.15/,
+    /1\.18\.32/,
   );
   assert.equal(spawned, false);
 });

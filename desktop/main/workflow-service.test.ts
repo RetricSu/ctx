@@ -18,9 +18,9 @@ const INVENTORY = { runtimes: [{
   label: "OpenCode",
   installed: true,
   compatible: true,
-  expectedVersion: "1.17.15",
+  expectedVersion: "1.18.32",
   binaryPath: "/fake/opencode",
-  version: "1.17.15",
+  version: "1.18.32",
   issue: null,
   profiles: [{ id: "", label: "Default", isDefault: true }],
 }] };

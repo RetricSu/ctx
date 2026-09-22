@@ -1,4 +1,4 @@
-export const EXPECTED_OPENCODE_VERSION = "1.17.15";
+export const EXPECTED_OPENCODE_VERSION = "1.18.32";
 
 export const MAX_IMAGE_ATTACHMENTS = 4;
 export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
