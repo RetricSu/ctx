@@ -19,7 +19,7 @@
   min-width: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-row);
-  padding: 10px 11px;
+  padding: var(--space-4) var(--space-5);
   background: var(--surface-input);
   color: var(--text-primary);
   outline: 0;
@@ -73,7 +73,7 @@
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-md);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   cursor: pointer;
   text-align: left;
 }
@@ -99,6 +99,58 @@
   margin: 5px 6px;
   background: var(--border-subtle);
   pointer-events: none;
+}
+
+/* Segmented switcher: one canonical implementation for Floor/Board-style
+   toggles, panel tabs, and list/graph switches. Use `.segmented` on the
+   container; buttons carry `is-active`. `.compact` fits dense toolbars. */
+.segmented {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  background: var(--surface-subtle);
+}
+
+.segmented > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  padding: var(--space-1) var(--space-4);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.segmented > button:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.segmented > button.is-active {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+  box-shadow: var(--shadow-control);
+}
+
+.segmented > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.segmented.compact > button {
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
 }
 
 .status-dot {

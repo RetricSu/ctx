@@ -69,6 +69,13 @@ function boardDotTone(tone: FloorBrickTone, live: boolean): string {
   }
 }
 
+function floorSectionDotTone(sectionId: string): string {
+  if (sectionId === "todo") return "todo";
+  if (sectionId === "running") return "live";
+  if (sectionId === "delivery") return "attention";
+  return "idle";
+}
+
 export function TaskFloor(props: TaskFloorProps): ReactElement {
   const [view, setView] = useState<FloorView>(() => props.initialView ?? readFloorView());
 
@@ -110,7 +117,7 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
           <span>New task</span>
         </button>
       ) : null}
-      <div className="floor-view-toggle" role="group" aria-label="Floor view">
+      <div className="floor-view-toggle segmented compact" role="group" aria-label="Floor view">
         <button
           type="button"
           className={view === "global" ? "is-active" : ""}
@@ -150,7 +157,7 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
               <header className="floor-board-column-header" title={section.hint}>
                 <div className="floor-board-column-title-group">
                   <span className="floor-board-column-title">
-                    <span className={`status-dot is-${section.id === "todo" ? "todo" : section.id === "running" ? "live" : section.id === "delivery" ? "attention" : "idle"}`} aria-hidden="true" />
+                    <span className={`status-dot is-${floorSectionDotTone(section.id)}`} aria-hidden="true" />
                     {section.title}
                   </span>
                   <span className="floor-board-column-count">{section.bricks.length}</span>
@@ -206,7 +213,10 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
             <section key={section.id} className={`floor-section is-${section.id}`} aria-labelledby={`floor-section-${section.id}`}>
               <header className="floor-section-heading">
                 <div className="floor-section-label">
-                  <span className="floor-section-title" id={`floor-section-${section.id}`}>{section.title}</span>
+                  <span className="floor-section-title" id={`floor-section-${section.id}`}>
+                    <span className={`status-dot is-${floorSectionDotTone(section.id)}`} aria-hidden="true" />
+                    {section.title}
+                  </span>
                   <span className="floor-section-hint">{section.hint}</span>
                 </div>
                 <span className="floor-section-count">{section.bricks.length}</span>
@@ -238,7 +248,7 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
             <div className="floor-empty-sections" aria-label="Empty sections">
               {emptySections.map((section) => (
                 <span key={section.id} className={`chip floor-empty-chip is-${section.id}`}>
-                  <span className="floor-empty-dot" aria-hidden="true" />
+                  <span className={`status-dot is-${floorSectionDotTone(section.id)}`} aria-hidden="true" />
                   <span>{section.title}</span>
                   <span className="floor-empty-count">0</span>
                 </span>

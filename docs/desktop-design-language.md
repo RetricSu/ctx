@@ -38,7 +38,7 @@
 | 边框 | `--border-subtle` 分割，`--border-strong` 控件，语义边框用 `--border-warning` / `--danger-border*` | `#eee` / `#dedede` / `#d9d9d9` |
 | 语义 | `--accent*` 进行中，`--todo` 待办，`--success*`，`--warning*`，`--danger*`，`--access-full` | 把 accent 当 primary |
 | 代码 | `--syntax-comment/keyword/string/number/title/type/meta` | 在功能 CSS 中另写高亮色 |
-| 圆角 | `xs 5 / sm 8 / row 10 / md 12 / panel 14 / lg 18 / xl 22 / pill` | 13、15、16、19 一次性值 |
+| 圆角 | `xs 5 / sm 8 / control 9 / row 10 / md 12 / panel 14 / lg 18 / xl 22 / pill`；控件（按钮、选择器、picker summary）用 `--radius-control` | 13、15、16、19 一次性值 |
 | 阴影 | `--shadow-composer` 输入卡，`--shadow-popover` 浮层，`--shadow-control/raised/sidebar` 控件与层级 | 再写一套 18px 50px |
 | 字号 | `2xs 10 / xs 11 / sm 12 / md 13 / base 14 / lg 15 / xl 16 / display 21` | 9px 以下的 chrome |
 | 字重 | `regular 400 / medium 540 / semibold 620 / bold 680` | 520、550、560、590、640、650 混用 |
@@ -70,6 +70,7 @@
 | 菜单 | `.menu-panel` `.menu-item` `.menu-separator` | 弹出层。项目菜单、composer 菜单应对齐这个外形 |
 | 状态点 | `.status-dot` + `is-ready/live/todo/attention/danger/idle` | 运行时、任务、提醒 |
 | 芯片 | `.chip` + `is-live` | 侧线、过滤、轻标签 |
+| 分段开关 | `.segmented`（+ `.compact` 紧凑档） | Floor/Board、面板页签、List/Graph 等二~三选一开关；不要再新写一套 toggle |
 
 Composer 是唯一「升起的大圆角输入卡」（`--radius-xl` + `--shadow-composer`）。侧栏行、列表、表单不要复制这张卡。
 

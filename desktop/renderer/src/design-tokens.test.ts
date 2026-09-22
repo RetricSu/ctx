@@ -48,6 +48,7 @@ test("app.css loads tokens and primitives, and accent refs resolve", () => {
   assert.match(primitives, /\.menu-panel/);
   assert.match(primitives, /\.status-dot/);
   assert.match(primitives, /\.field-input/);
+  assert.match(primitives, /\.segmented/);
   assert.match(appStyles, /var\(--accent\)/);
   assert.match(appStyles, /var\(--success-soft\)/);
 });

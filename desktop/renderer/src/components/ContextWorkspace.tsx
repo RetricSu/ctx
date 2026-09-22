@@ -292,7 +292,7 @@ function ListPane(props: {
       ) : null}
 
       <div className="context-toolbar">
-        <div className="context-view-toggle" role="group" aria-label="Context view">
+        <div className="segmented compact" role="group" aria-label="Context view">
           <button type="button" className={props.view === "list" ? "is-active" : ""} aria-pressed={props.view === "list"} onClick={() => props.onView("list")}>
             <List size={13} /> List
           </button>
