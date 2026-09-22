@@ -124,7 +124,7 @@ test("sidebar toggle stays on one shell titlebar baseline across visibility stat
   assert.match(appStyles, /\.sidebar\.is-collapsed \.sidebar-titlebar \{[^}]*-webkit-app-region: no-drag;/);
   assert.doesNotMatch(appStyles, /\.main-titlebar > span:first-child/);
   assert.match(appStyles, /\.sidebar-brand-row \{[^}]*height: 32px;[^}]*flex: 0 0 32px;/);
-  assert.match(appStyles, /\.sidebar-scroll \{[^}]*padding: 4px 8px 24px;/);
+  assert.match(appStyles, /\.sidebar-scroll \{[^}]*padding: var\(--space-1\) var\(--space-3\) var\(--space-7\);/);
 });
 
 test("saved projects and tasks drive the sidebar instead of a single transient project", () => {
@@ -912,6 +912,11 @@ test("new-task composer offers Start now / Todo without a new task status", () =
   assert.doesNotMatch(appSource, /taskStatus.*"todo"/);
   assert.match(appStyles, /\.start-now-picker/);
   assert.match(appStyles, /\.start-now-menu/);
+  assert.match(composerControlsSource, /className="start-now-picker-label"/);
+  assert.match(appStyles, /\.runtime-picker > summary > \.runtime-picker-compact-label \{\s*display: none;/);
+  assert.match(appStyles, /@container composer \(max-width: 560px\) \{[\s\S]*?\.composer-toolbar-right > \.runtime-picker > summary > \.runtime-picker-compact-label \{\s*display: block;/);
+  assert.doesNotMatch(appStyles, /@container composer \(max-width: 520px\)/);
+  assert.match(fixturesSource, /id: "todo-scheduled-narrow"/);
 });
 
 test("Todo exposes manual and one-shot scheduled start modes", () => {
@@ -1782,13 +1787,13 @@ test("the floor keeps the workspace and the desk hinges on the strip", () => {
   // paint above the floating desk panel's local stacking context.
   assert.match(appStyles, /\.desk-anchor\.is-open \.desk-composer-card \{[^}]*box-shadow: none;[^}]*z-index: 3;/);
   assert.match(appStyles, /\.desk-anchor\.is-open \.composer-wrap \{\s*position: relative;\s*z-index: 3;/);
-  assert.match(appStyles, /\.desk-anchor\.is-open \.composer-handoff-notice \{\s*margin: 0;\s*padding: 8px 20px 0;/);
+  assert.match(appStyles, /\.desk-anchor\.is-open \.composer-handoff-notice \{\s*margin: 0;\s*padding: var\(--space-3\) var\(--space-7\) 0;/);
   // Collapsed, the desk is one quiet strip fused as the top of the composer card,
   // matching the task composer context tab.
   assert.match(appStyles, /\.desk-strip \{/);
   assert.match(appStyles, /\.desk-strip \{[^}]*border-bottom: 0;/);
   assert.match(appStyles, /\.desk-strip \{[^}]*border-radius: var\(--radius-lg\) var\(--radius-lg\) 0 0;/);
-  assert.match(appStyles, /\.desk-strip \{[^}]*margin: 0 14px;/);
+  assert.match(appStyles, /\.desk-strip \{[^}]*margin: 0 var\(--space-6\);/);
   assert.doesNotMatch(appStyles, /\.desk-strip\.is-open/);
   assert.match(appStyles, /\.desk-strip:hover \{\s*border-color: var\(--border-strong\);/);
   assert.match(appStyles, /\.desk-strip-dot\.is-live \{\s*background: var\(--accent\);/);
@@ -2098,7 +2103,7 @@ test("project acceptance check opens in a standalone modal and is surfaced in th
   assert.match(acceptanceCheckSource, /Squash merge/);
   assert.match(appStyles, /\.accept-check-modal-backdrop \{[^}]*position: fixed;[^}]*z-index: var\(--z-modal\);[^}]*inset: 0;/);
   assert.match(appStyles, /\.accept-check-modal \{[^}]*width: min\(560px, calc\(100vw - 48px\)\);[^}]*max-height: min\(720px, calc\(100vh - 48px\)\);/);
-  assert.match(appStyles, /\.accept-check-modal-form \{[^}]*gap: 18px;[^}]*padding: 21px 22px 22px;/);
+  assert.match(appStyles, /\.accept-check-modal-form \{[^}]*gap: var\(--space-6\);[^}]*padding: var\(--space-7\) var\(--space-7\) var\(--space-7\);/);
   assert.match(appSource, /api\.updateProjectAcceptCheck\(\{ repoId, acceptCheck, acceptCheckTimeoutMs \}\)/);
   assert.match(appSource, /onUpdateAcceptCheck=\{/);
   assert.match(appSource, /acceptCheck: project\.acceptCheck/);

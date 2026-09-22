@@ -58,6 +58,7 @@ import { directForwardMessage } from "./direct-forward.js";
 import { FilePreview } from "./components/FilePreview.js";
 import { FileTree } from "./components/FileTree.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
+import { EmptyProject, ProjectHome } from "./components/ProjectHome.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AcceptanceCheckDialog } from "./components/AcceptanceCheckDialog.js";
 import { WorktreeManager } from "./components/WorktreeManager.js";
@@ -838,8 +839,10 @@ function makeReview(check: CheckResult, overrides: Partial<DeliveryReview> = {})
 
 const failedReview = makeReview(failedCheck, {
   changedFiles: changedFiles.slice(0, 3),
-  canAccept: false,
-  acceptBlockers: ["The acceptance check failed (exit 1)."],
+  // A failed check blocks the review headline, but the delivery action stays
+  // available so the human can accept known-good work when appropriate.
+  canAccept: true,
+  acceptBlockers: [],
 });
 
 const impactReview = makeReview(noCheck, {
@@ -1916,13 +1919,14 @@ function AgentDockFixture(props: {
   );
 }
 
-function ProjectContextFixture(): ReactElement {
+function ProjectContextFixture(props: { initialView?: "list" | "graph" } = {}): ReactElement {
   const [open, setOpen] = useState(true);
   return (
     <div className="context-fixture-stage">
       <div className="context-fixture-titlebar">Project context card opened from the project menu</div>
       <ContextWorkspace
         showTrigger={false}
+        {...(props.initialView ? { initialView: props.initialView } : {})}
         open={open}
         onOpenChange={(next) => setOpen(next)}
         snapshot={contextFixtureSnapshot}
@@ -1936,6 +1940,43 @@ function ProjectContextFixture(): ReactElement {
         onDelete={noopAsyncVoid}
         onVerify={noopAsyncVoid}
       />
+    </div>
+  );
+}
+
+function ProjectHomeFixture(props: { dark?: boolean } = {}): ReactElement {
+  useLayoutEffect(() => {
+    if (!props.dark) return;
+    const previous = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = "dark";
+    return () => {
+      if (previous) document.documentElement.dataset.theme = previous;
+      else delete document.documentElement.dataset.theme;
+    };
+  }, [props.dark]);
+  return (
+    <div className="workspace-main" style={{ height: 520 }}>
+      <div className="main-scroll">
+        <ProjectHome
+          project={{ ...sidebarProject, name: "context control workspace" }}
+          tasks={[makeTask("accepted")]}
+          runtime={{ status: "ready", message: "" }}
+          context={contextFixtureSnapshot}
+          kickoffDisabled={false}
+          onStartKickoff={noop}
+          onUsePrompt={noop}
+          onSelectTask={noop}
+          onOpenContext={noop}
+        />
+      </div>
+    </div>
+  );
+}
+
+function EmptyProjectFixture(): ReactElement {
+  return (
+    <div className="workspace-main" style={{ height: 520 }}>
+      <EmptyProject busy={false} onOpen={noop} />
     </div>
   );
 }
@@ -2799,6 +2840,17 @@ const catalog: FixtureSection[] = [
     ],
   },
   {
+    id: "project-home",
+    title: "Project home",
+    component: "ProjectHome",
+    files: ["ProjectHome.tsx", "app.css"],
+    fixtures: [
+      { id: "default", title: "Project home", note: "project kickoff entry point", width: 720, render: () => <ProjectHomeFixture /> },
+      { id: "default-dark", title: "Project home · dark", note: "same hierarchy with dark theme roles", width: 720, theme: "dark", render: () => <ProjectHomeFixture dark /> },
+      { id: "empty", title: "No project open", note: "shared display heading and primary open action", width: 720, render: () => <EmptyProjectFixture /> },
+    ],
+  },
+  {
     id: "project-context",
     title: "Project context",
     component: "ContextWorkspace",
@@ -2820,6 +2872,23 @@ const catalog: FixtureSection[] = [
         frame: "context",
         theme: "dark",
         render: () => <ProjectContextFixture />,
+      },
+      {
+        id: "graph",
+        title: "Graph view",
+        note: "relationship labels and node copy at the actual viewBox scale",
+        width: 520,
+        frame: "context",
+        render: () => <ProjectContextFixture initialView="graph" />,
+      },
+      {
+        id: "graph-dark",
+        title: "Graph view · dark",
+        note: "relationship labels and node copy at the actual viewBox scale",
+        width: 520,
+        frame: "context",
+        theme: "dark",
+        render: () => <ProjectContextFixture initialView="graph" />,
       },
     ],
   },
@@ -4390,6 +4459,14 @@ const catalog: FixtureSection[] = [
         title: "Scheduled Todo",
         note: "Todo can run once at a chosen local time",
         width: 560,
+        frame: "composer",
+        render: () => <ComposerPanel startNow={false} todoStartMode="scheduled" scheduledAt="2026-09-12T18:00" />,
+      },
+      {
+        id: "todo-scheduled-narrow",
+        title: "Scheduled Todo · narrow",
+        note: "owner and runtime remain readable below the 460px container breakpoint",
+        width: 440,
         frame: "composer",
         render: () => <ComposerPanel startNow={false} todoStartMode="scheduled" scheduledAt="2026-09-12T18:00" />,
       },

@@ -27,6 +27,7 @@ interface ContextWorkspaceProps {
   open: boolean;
   onOpenChange(open: boolean): void;
   showTrigger?: boolean;
+  initialView?: ContextView;
   snapshot: ProjectContextSnapshot | null;
   loading: boolean;
   busy: boolean;
@@ -50,7 +51,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ContextClaimDraft | null>(null);
-  const [view, setViewState] = useState<ContextView>(readContextView);
+  const [view, setViewState] = useState<ContextView>(props.initialView ?? readContextView);
 
   const nodes = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -758,9 +759,10 @@ function edgeGeometry(source: ClaimPlacement, target: ClaimPlacement, layout: Cl
     c2x = x2 + bulge;
   }
   const mt = 1 - labelT;
+  const labelX = mt * mt * mt * x1 + 3 * mt * mt * labelT * c1x + 3 * mt * labelT * labelT * c2x + labelT * labelT * labelT * x2;
   return {
     d: `M ${x1} ${sy} C ${c1x} ${sy}, ${c2x} ${ty}, ${x2} ${ty}`,
-    labelX: mt * mt * mt * x1 + 3 * mt * mt * labelT * c1x + 3 * mt * labelT * labelT * c2x + labelT * labelT * labelT * x2,
+    labelX: Math.min(layout.width - 30, Math.max(30, labelX)),
     labelY: mt * mt * mt * sy + 3 * mt * mt * labelT * sy + 3 * mt * labelT * labelT * ty + labelT * labelT * labelT * ty - 4,
   };
 }
