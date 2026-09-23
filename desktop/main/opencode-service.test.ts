@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   EXPECTED_OPENCODE_VERSION,
+  type OpenCodeModelCatalog,
   type OpenCodeModelRef,
   type RuntimeInspection,
 } from "../shared/ipc.js";
@@ -44,9 +45,9 @@ class FakeClient implements OpenCodeClientPort {
   healthCalls = 0;
   disposed = false;
   createdTitles: string[] = [];
-  prompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef }> = [];
-  textPrompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef }> = [];
-  structuredPrompts: Array<{ sessionId: string; prompt: string; schema: Record<string, unknown>; system?: string; model?: OpenCodeModelRef }> = [];
+  prompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef; variant?: string }> = [];
+  textPrompts: Array<{ sessionId: string; prompt: string; system?: string; model?: OpenCodeModelRef; variant?: string }> = [];
+  structuredPrompts: Array<{ sessionId: string; prompt: string; schema: Record<string, unknown>; system?: string; model?: OpenCodeModelRef; variant?: string }> = [];
   replies: Array<{ requestId: string; reply: string }> = [];
   questionReplies: Array<{ requestId: string; answers: string[][]; protocol?: "legacy" | "v2" }> = [];
   aborts: string[] = [];
@@ -75,16 +76,16 @@ class FakeClient implements OpenCodeClientPort {
     return { id: `session-${this.createdTitles.length}` };
   }
 
-  async listModels() {
+  async listModels(): Promise<OpenCodeModelCatalog> {
     return { models: [] };
   }
 
-  async promptAsync(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<void> {
-    this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+  async promptAsync(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef, _attachments = [], variant?: string): Promise<void> {
+    this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}), ...(variant ? { variant } : {}) });
   }
 
-  async promptText(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<string> {
-    this.textPrompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+  async promptText(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef, variant?: string): Promise<string> {
+    this.textPrompts.push({ sessionId, prompt, ...(system ? { system } : {}), ...(model ? { model } : {}), ...(variant ? { variant } : {}) });
     return "final text";
   }
 
@@ -94,8 +95,9 @@ class FakeClient implements OpenCodeClientPort {
     schema: Record<string, unknown>,
     system?: string,
     model?: OpenCodeModelRef,
+    variant?: string,
   ): Promise<unknown> {
-    this.structuredPrompts.push({ sessionId, prompt, schema, ...(system ? { system } : {}), ...(model ? { model } : {}) });
+    this.structuredPrompts.push({ sessionId, prompt, schema, ...(system ? { system } : {}), ...(model ? { model } : {}), ...(variant ? { variant } : {}) });
     return { ok: true };
   }
 
@@ -615,10 +617,44 @@ test("relays retry parts and session retry status as reconnect signals", async (
 
 test("routes session prompts, permission replies, and aborts through the SDK port", async () => {
   const { service, client } = createHarness();
+  client.listModels = async () => ({
+    models: [{
+      providerId: "openai",
+      providerName: "OpenAI",
+      modelId: "gpt-5",
+      modelName: "GPT-5",
+      status: "active" as const,
+      variants: ["low", "high"],
+    }],
+  });
 
-  await service.start({ cwd: process.cwd() });
+  await service.start({
+    cwd: process.cwd(),
+    target: {
+      runtimeId: "opencode",
+      profileId: null,
+      model: { providerId: "openai", modelId: "gpt-5" },
+      reasoningEffort: "high",
+    },
+  });
   const sessionId = await service.createSession("M1 smoke");
-  assert.deepEqual(await service.listModels(), { runtimeId: "opencode", profileId: null, models: [] });
+  assert.deepEqual(await service.listModels(), {
+    runtimeId: "opencode",
+    profileId: null,
+    models: [{
+      runtimeId: "opencode",
+      profileId: null,
+      providerId: "openai",
+      providerName: "OpenAI",
+      modelId: "gpt-5",
+      modelName: "GPT-5",
+      status: "active",
+      variants: ["low", "high"],
+      reasoningEfforts: ["low", "high"],
+      defaultReasoningEffort: null,
+      isDefault: false,
+    }],
+  });
   await service.prompt(sessionId, "run pwd", "stay brief", { providerId: "openai", modelId: "gpt-5" });
   assert.equal(await service.promptText(sessionId, "final answer"), "final text");
   assert.deepEqual(
@@ -640,14 +676,16 @@ test("routes session prompts, permission replies, and aborts through the SDK por
     prompt: "run pwd",
     system: "stay brief",
     model: { providerId: "openai", modelId: "gpt-5" },
+    variant: "high",
   }]);
-  assert.deepEqual(client.textPrompts, [{ sessionId, prompt: "final answer" }]);
+  assert.deepEqual(client.textPrompts, [{ sessionId, prompt: "final answer", variant: "high" }]);
   assert.deepEqual(client.structuredPrompts, [{
     sessionId,
     prompt: "return status",
     schema: { type: "object", properties: { ok: { type: "boolean" } } },
     system: "follow schema",
     model: { providerId: "openai", modelId: "gpt-5" },
+    variant: "high",
   }]);
   assert.deepEqual(client.replies, [{ requestId: "p1", reply: "reject" }]);
   assert.deepEqual(client.aborts, [sessionId]);
