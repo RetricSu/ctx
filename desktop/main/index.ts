@@ -19,7 +19,7 @@ import {
   WhisperCppHttpProvider,
 } from "./speech-service.js";
 import { TerminalService } from "./terminal-service.js";
-import { loadConfiguredUsageSecrets, UsageService } from "./usage-service.js";
+import { loadConfiguredUsageProxyUrls, loadConfiguredUsageSecrets, UsageService } from "./usage-service.js";
 
 let mainWindow: BrowserWindow | null = null;
 let unregisterIpc: (() => void) | null = null;
@@ -334,6 +334,7 @@ app.whenReady().then(async () => {
     credentialsPath: usageCredentialsPath,
     snapshotPath: usageSnapshotPath,
     configuredSecrets: await loadConfiguredUsageSecrets(usageCredentialsPath),
+    configuredProxyUrls: await loadConfiguredUsageProxyUrls(usageCredentialsPath),
   });
   usageService = usage;
   usage.start();

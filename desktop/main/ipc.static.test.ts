@@ -74,7 +74,8 @@ test("usage reads stay behind the trusted main-process boundary", () => {
   assert.match(ipcSource, /return usageService\.refresh\(\);/);
   assert.match(ipcSource, /includeExperimental must be a boolean/);
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.setUsageCredential/);
-  assert.match(ipcSource, /usageService\.setConfiguredSecret\(parsed\.providerId, parsed\.secret\)/);
+  assert.match(ipcSource, /usageService\.setConfiguredConnection\(parsed\.providerId, parsed\.secret, parsed\.proxyUrl\)/);
+  assert.match(ipcSource, /proxyUrl is only supported for Gemini/);
   assert.match(ipcSource, /usageService\.onEvent/);
   assert.match(ipcSource, /DESKTOP_IPC\.usageEvent, payload/);
   assert.match(ipcSource, /channel !== DESKTOP_IPC\.usageEvent/);

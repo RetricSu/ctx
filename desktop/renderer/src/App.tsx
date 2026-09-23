@@ -802,11 +802,15 @@ export function App(): ReactElement {
     }
   }, []);
 
-  const connectUsage = useCallback(async (providerId: UsageSnapshot["providers"][number]["id"], secret: string) => {
+  const connectUsage = useCallback(async (
+    providerId: UsageSnapshot["providers"][number]["id"],
+    secret: string,
+    proxyUrl?: string,
+  ) => {
     const api = window.ctxDesktop;
     if (!api) return;
     try {
-      await api.setUsageCredential({ providerId, secret });
+      await api.setUsageCredential({ providerId, secret, ...(proxyUrl ? { proxyUrl } : {}) });
       await inspectUsage();
     } catch (error) {
       setNotice(errorMessage(error));

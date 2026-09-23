@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { ProxyAgent } from "undici";
 import type {
   UsageProviderId,
   UsageProviderSnapshot,
@@ -28,6 +29,7 @@ import {
   isRecord,
   isUsableCursorJwt,
   loadUsageSnapshotSync,
+  loadConfiguredUsageProxyUrls,
   normalizeClaudeUsage,
   normalizeCodexUsage,
   normalizeCursorUsage,
@@ -45,6 +47,7 @@ import {
   statusMessage,
   stringByKeys,
   valueAtKeys,
+  writeJsonAtomically,
   type ProviderDefinition,
 } from "./usage-helpers.js";
 
@@ -53,6 +56,7 @@ export {
   cursorCookieHeaderFromJwt,
   cursorCookieHeaderFromSecret,
   loadConfiguredUsageSecrets,
+  loadConfiguredUsageProxyUrls,
   loadUsageSnapshot,
   loadUsageSnapshotSync,
   normalizeClaudeUsage,
@@ -91,6 +95,7 @@ interface UsageServiceOptions {
   geminiApiKey?: string;
   geminiToken?: string;
   configuredSecrets?: Partial<Record<UsageProviderId, string>>;
+  configuredProxyUrls?: Partial<Record<UsageProviderId, string>>;
   credentialsPath?: string;
   snapshotPath?: string;
   initialSnapshot?: UsageSnapshot | null;
@@ -111,12 +116,15 @@ interface UsageRequestOptions {
 
 interface GrokAuthFile {
   filePath: string;
+  document: Record<string, unknown>;
   entry: Record<string, unknown>;
+  tokenKey: string;
 }
 
 interface GrokCredential {
   token: string;
   expired: boolean;
+  authFile: GrokAuthFile | null;
 }
 
 interface GeminiCredential {
@@ -138,6 +146,7 @@ export class UsageService {
   private readonly snapshotPath: string | null;
   private readonly refreshIntervalMs: number;
   private readonly configuredSecrets: Partial<Record<UsageProviderId, string>>;
+  private readonly configuredProxyUrls: Partial<Record<UsageProviderId, string>>;
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly now: () => Date;
@@ -163,6 +172,7 @@ export class UsageService {
     this.snapshotPath = options.snapshotPath ?? null;
     this.refreshIntervalMs = options.refreshIntervalMs ?? 10 * 60 * 1_000;
     this.configuredSecrets = { ...(options.configuredSecrets ?? {}) };
+    this.configuredProxyUrls = { ...(options.configuredProxyUrls ?? {}) };
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
     this.now = options.now ?? (() => new Date());
@@ -399,13 +409,30 @@ export class UsageService {
   }
 
   async setConfiguredSecret(providerId: UsageProviderId, secret: string | null): Promise<void> {
+    if (secret?.trim()) {
+      await this.setConfiguredConnection(providerId, secret);
+      return;
+    }
+    delete this.configuredSecrets[providerId];
+    if (this.credentialsPath) {
+      await saveConfiguredUsageSecrets(this.credentialsPath, this.configuredSecrets, this.configuredProxyUrls);
+    }
+  }
+
+  async setConfiguredConnection(providerId: UsageProviderId, secret: string, proxyUrl?: string): Promise<void> {
     if (!CONFIGURABLE_USAGE_PROVIDERS.has(providerId)) {
       throw new Error("This provider cannot be connected with a pasted key.");
     }
-    const trimmed = secret?.trim() ?? "";
+    const trimmed = secret.trim();
     if (trimmed) this.configuredSecrets[providerId] = trimmed;
-    else delete this.configuredSecrets[providerId];
-    if (this.credentialsPath) await saveConfiguredUsageSecrets(this.credentialsPath, this.configuredSecrets);
+    if (providerId === "gemini" && proxyUrl !== undefined) {
+      const trimmedProxy = proxyUrl.trim();
+      if (trimmedProxy) this.configuredProxyUrls.gemini = trimmedProxy;
+      else delete this.configuredProxyUrls.gemini;
+    }
+    if (this.credentialsPath) {
+      await saveConfiguredUsageSecrets(this.credentialsPath, this.configuredSecrets, this.configuredProxyUrls);
+    }
   }
 
   async read(options: UsageReadOptions = {}): Promise<UsageSnapshot> {
@@ -503,18 +530,30 @@ export class UsageService {
   }
 
   private async readGrok(): Promise<UsageProviderSnapshot> {
-    const credential = await this.readGrokCredential();
+    let credential = await this.readGrokCredential();
     if (!credential) {
       return this.noCredentials(PROVIDERS.grok, "Paste a Grok token, or sign in with Grok CLI.");
     }
     if (credential.expired) {
-      return this.ready(PROVIDERS.grok, {
-        status: "auth-expired",
-        message: "Sign in again with Grok CLI to refresh, or paste a token.",
-      });
+      credential = await this.refreshGrokCredential(credential);
+      if (!credential) {
+        return this.ready(PROVIDERS.grok, {
+          status: "auth-expired",
+          message: "Automatic renewal failed. Sign in once with Grok CLI, or paste a token.",
+        });
+      }
     }
     try {
-      const value = await this.fetchGrokUsage(credential.token);
+      let value: unknown;
+      try {
+        value = await this.fetchGrokUsage(credential.token);
+      } catch (error) {
+        if (errorStatus(error) !== "auth-expired") throw error;
+        const refreshed = await this.refreshGrokCredential(credential);
+        if (!refreshed) throw error;
+        credential = refreshed;
+        value = await this.fetchGrokUsage(credential.token);
+      }
       const parsed = normalizeGrokUsage(value, this.timestamp());
       if (parsed.status !== "ready") {
         return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", false);
@@ -658,6 +697,7 @@ export class UsageService {
   private async fetchGeminiUsage(token: string): Promise<UsageProviderSnapshot> {
     let codeAssistData: unknown = null;
     let projectId: string | null = null;
+    const proxyUrl = this.configuredProxyUrls.gemini;
     try {
       codeAssistData = await this.fetchJson(
         GEMINI_CODE_ASSIST_ENDPOINT,
@@ -676,6 +716,7 @@ export class UsageService {
             },
           }),
         },
+        proxyUrl,
       );
       if (isRecord(codeAssistData)) {
         const rawProject = codeAssistData.cloudaicompanionProject;
@@ -703,6 +744,7 @@ export class UsageService {
           method: "POST",
           body: JSON.stringify({}),
         },
+        proxyUrl,
       );
       const parsed = normalizeGeminiUsage(summaryData, codeAssistData, this.timestamp());
       if (parsed.windows.length > 0) return parsed;
@@ -723,6 +765,7 @@ export class UsageService {
           method: "POST",
           body: JSON.stringify(projectId ? { project: projectId } : {}),
         },
+        proxyUrl,
       );
       const parsed = normalizeGeminiUsage(quotaData, codeAssistData, this.timestamp());
       if (parsed.windows.length > 0) return parsed;
@@ -745,6 +788,7 @@ export class UsageService {
           method: "POST",
           body: JSON.stringify(projectId ? { project: projectId } : {}),
         },
+        proxyUrl,
       );
       const parsed = normalizeGeminiUsage(modelsData, codeAssistData, this.timestamp());
       if (parsed.windows.length > 0) return parsed;
@@ -790,7 +834,7 @@ export class UsageService {
       const expiresAt = grokCredentialExpiry({}, configured);
       const now = Math.floor(this.now().getTime() / 1_000);
       const expired = expiresAt !== null && expiresAt <= now;
-      return { token: configured, expired };
+      return { token: configured, expired, authFile: null };
     }
 
     const authFile = await this.readGrokAuthFile();
@@ -800,7 +844,7 @@ export class UsageService {
     const expiresAt = grokCredentialExpiry(authFile.entry, token);
     const now = Math.floor(this.now().getTime() / 1_000);
     const expired = expiresAt !== null && expiresAt <= now;
-    return { token, expired };
+    return { token, expired, authFile };
   }
 
   private async readGrokAuthFile(): Promise<GrokAuthFile | null> {
@@ -810,8 +854,47 @@ export class UsageService {
     if (!document || !located) return null;
     return {
       filePath,
+      document,
       entry: located.entry,
+      tokenKey: located.tokenKey,
     };
+  }
+
+  private async refreshGrokCredential(credential: GrokCredential): Promise<GrokCredential | null> {
+    const authFile = credential.authFile;
+    if (!authFile) return null;
+    const issuer = stringByKeys(authFile.entry, ["oidc_issuer", "issuer"]);
+    const clientId = stringByKeys(authFile.entry, ["oidc_client_id", "client_id", "clientId"]);
+    const refreshToken = stringByKeys(authFile.entry, ["refresh_token", "refreshToken"]);
+    if (issuer !== "https://auth.x.ai" || !clientId || !refreshToken) return null;
+
+    try {
+      const form = new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: clientId,
+        refresh_token: refreshToken,
+      });
+      const value = await this.fetchJson(
+        "https://auth.x.ai/oauth2/token",
+        { "Content-Type": "application/x-www-form-urlencoded" },
+        { method: "POST", body: form.toString() },
+      );
+      if (!isRecord(value)) return null;
+      const accessToken = stringByKeys(value, ["access_token", "accessToken"]);
+      if (!accessToken) return null;
+      const nextRefreshToken = stringByKeys(value, ["refresh_token", "refreshToken"]) ?? refreshToken;
+      const expiresIn = Number(value.expires_in);
+      const lifetimeSeconds = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 21_600;
+      const expiresAt = new Date(this.now().getTime() + lifetimeSeconds * 1_000);
+      authFile.entry[authFile.tokenKey] = accessToken;
+      authFile.entry.refresh_token = nextRefreshToken;
+      authFile.entry.create_time = this.timestamp();
+      authFile.entry.expires_at = expiresAt.toISOString();
+      await writeJsonAtomically(authFile.filePath, authFile.document);
+      return { token: accessToken, expired: false, authFile };
+    } catch {
+      return null;
+    }
   }
 
   private async fetchGrokUsage(token: string): Promise<unknown> {
@@ -879,11 +962,17 @@ export class UsageService {
     return findStringByKeys(await readJsonRecord(filePath), keys);
   }
 
-  private async fetchJson(url: string, headers: Record<string, string>, options: UsageRequestOptions = {}): Promise<unknown> {
+  private async fetchJson(
+    url: string,
+    headers: Record<string, string>,
+    options: UsageRequestOptions = {},
+    proxyUrl?: string,
+  ): Promise<unknown> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+    const proxyAgent = proxyUrl ? new ProxyAgent(proxyUrl) : null;
     try {
-      const response = await this.fetchImpl(url, {
+      const requestInit: RequestInit & { dispatcher?: ProxyAgent } = {
         ...(options.method ? { method: options.method } : {}),
         ...(options.body === undefined ? {} : { body: options.body }),
         headers: {
@@ -891,7 +980,9 @@ export class UsageService {
           ...headers,
         },
         signal: controller.signal,
-      });
+        ...(proxyAgent ? { dispatcher: proxyAgent } : {}),
+      };
+      const response = await this.fetchImpl(url, requestInit);
       if (response.status === 401 || response.status === 403) {
         throw new UsageReadError("auth-expired", "Provider authentication expired.");
       }
@@ -913,6 +1004,7 @@ export class UsageService {
       );
     } finally {
       clearTimeout(timeout);
+      if (proxyAgent) await proxyAgent.close().catch(() => undefined);
     }
   }
 

@@ -311,6 +311,7 @@ export interface InspectUsageInput {
 export interface SetUsageCredentialInput {
   providerId: UsageProviderId;
   secret: string;
+  proxyUrl?: string;
 }
 
 export interface RuntimeModelRef {

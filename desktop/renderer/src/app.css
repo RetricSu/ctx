@@ -1305,6 +1305,19 @@ button.project-row {
   gap: var(--space-2);
 }
 
+.usage-connect.is-gemini > input:first-child {
+  grid-column: 1 / -1;
+}
+
+.usage-connect .usage-proxy-input {
+  grid-column: 1;
+}
+
+.usage-connect .usage-proxy-input + button {
+  grid-column: 2;
+  grid-row: 2;
+}
+
 .usage-connect input {
   min-width: 0;
   height: var(--control-sm);

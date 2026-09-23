@@ -7,7 +7,7 @@ interface UsagePanelProps {
   loading: boolean;
   onRefresh(): void;
   onBack(): void;
-  onConnect?(providerId: UsageProviderId, secret: string): void;
+  onConnect?(providerId: UsageProviderId, secret: string, proxyUrl?: string): void;
 }
 
 export function hasUsageData(provider: UsageProviderSnapshot): boolean {
@@ -85,7 +85,11 @@ function UsageProviderRow(props: {
   const { provider } = props;
   const found = hasUsageData(provider);
   const canConnect = Boolean(props.onConnect) && isConfigurableUsageProvider(provider.id)
-    && (provider.status === "no-credentials" || provider.status === "auth-expired");
+    && (
+      provider.status === "no-credentials"
+      || provider.status === "auth-expired"
+      || (provider.id === "gemini" && provider.status === "network-error")
+    );
   const meta = provider.plan;
 
   return (
@@ -102,7 +106,7 @@ function UsageProviderRow(props: {
         </span>
         {found ? null : (
           <span className={"usage-provider-status" + (provider.status === "schema-changed" || provider.status === "auth-expired" ? " is-attention" : "")}>
-            {statusLabel(provider.status)}
+            {statusLabel(provider.status, provider.id)}
           </span>
         )}
       </header>
@@ -128,7 +132,10 @@ function UsageProviderRow(props: {
         <UsageProfileStrip profiles={provider.profiles} />
       ) : null}
 
-      {!found && provider.status !== "no-credentials" ? (
+      {(
+        (!found && (provider.status !== "no-credentials" || provider.id === "gemini"))
+        || (provider.id === "gemini" && provider.status === "network-error")
+      ) ? (
         <p className="usage-provider-message">{usageProviderMessage(provider)}</p>
       ) : null}
 
@@ -141,7 +148,13 @@ function UsageProviderRow(props: {
 
 function usageProviderMessage(provider: UsageProviderSnapshot): string {
   if (provider.id === "grok" && provider.status === "auth-expired") {
-    return "Grok login tokens expire after about 7 days. Sign in with Grok CLI to refresh automatically, or paste a fresh token.";
+    return "Automatic renewal failed. Sign in once with Grok CLI, or paste a fresh token.";
+  }
+  if (provider.id === "gemini" && provider.status === "network-error") {
+    return "Google is unreachable. Add your local HTTP proxy below; it will be used only for Gemini usage.";
+  }
+  if (provider.id === "gemini" && provider.status === "no-credentials") {
+    return "Ctx can reuse Gemini CLI or Antigravity login. Add a token only if no local login exists.";
   }
   return provider.message;
 }
@@ -192,18 +205,22 @@ function UsageWindowRow(props: { window: UsageWindow }): ReactElement {
 
 function UsageConnectForm(props: {
   providerId: UsageProviderId;
-  onConnect(providerId: UsageProviderId, secret: string): void;
+  onConnect(providerId: UsageProviderId, secret: string, proxyUrl?: string): void;
 }): ReactElement {
   const [secret, setSecret] = useState("");
+  const [proxyUrl, setProxyUrl] = useState("");
+  const isGemini = props.providerId === "gemini";
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const trimmed = secret.trim();
-    if (!trimmed) return;
-    props.onConnect(props.providerId, trimmed);
+    const trimmedProxy = proxyUrl.trim();
+    if (!trimmed && !trimmedProxy) return;
+    props.onConnect(props.providerId, trimmed, isGemini ? trimmedProxy : undefined);
     setSecret("");
+    setProxyUrl("");
   };
   return (
-    <form className="usage-connect" onSubmit={submit}>
+    <form className={"usage-connect" + (isGemini ? " is-gemini" : "")} onSubmit={submit}>
       <input
         className="field-input"
         type="password"
@@ -214,7 +231,22 @@ function UsageConnectForm(props: {
         onChange={(event) => setSecret(event.target.value)}
         aria-label={connectPlaceholder(props.providerId)}
       />
-      <button className="button-primary" type="submit" disabled={!secret.trim()}>Connect</button>
+      {isGemini ? (
+        <input
+          className="field-input usage-proxy-input"
+          type="url"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          value={proxyUrl}
+          placeholder="Local proxy · http://127.0.0.1:7890"
+          onChange={(event) => setProxyUrl(event.target.value)}
+          aria-label="Gemini local proxy URL"
+        />
+      ) : null}
+      <button className="button-primary" type="submit" disabled={!secret.trim() && !proxyUrl.trim()}>
+        {isGemini ? "Save" : "Connect"}
+      </button>
     </form>
   );
 }
@@ -227,7 +259,7 @@ function connectPlaceholder(id: UsageProviderId): string {
   if (id === "grok") return "Grok token";
   if (id === "kimi") return "Kimi API key";
   if (id === "opencode") return "OpenCode Go API key";
-  if (id === "gemini") return "Gemini token";
+  if (id === "gemini") return "Gemini token (optional)";
   if (id === "cursor") return "Cursor cookie or JWT";
   return "API key";
 }
@@ -241,10 +273,10 @@ function UsageSkeleton(): ReactElement {
   );
 }
 
-function statusLabel(status: UsageProviderSnapshot["status"]): string {
+function statusLabel(status: UsageProviderSnapshot["status"], providerId: UsageProviderId): string {
   if (status === "no-credentials") return "Not connected";
   if (status === "auth-expired") return "Sign in";
-  if (status === "network-error") return "Offline";
+  if (status === "network-error") return providerId === "gemini" ? "Proxy needed" : "Offline";
   if (status === "schema-changed") return "Needs update";
   return "Unavailable";
 }
