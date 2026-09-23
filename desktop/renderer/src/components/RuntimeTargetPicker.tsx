@@ -63,7 +63,7 @@ export function RuntimeTargetPicker(props: RuntimeTargetPickerProps): ReactEleme
   const menuRef = useRef<HTMLDetailsElement>(null);
   useDismissibleDetails(menuRef);
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
-  const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;
+  const selectedModel = selectedRuntimeModel(props.modelCatalog, props.runtimeTarget);
   const label = props.summaryLabel ?? targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
   const summaryTitle = props.summaryMode ? `${props.summaryMode === "default" ? "Default" : "Custom"} · ${label}` : label;
   const runtimeOnlyLabel = selectedRuntime?.label ?? props.runtimeTarget.runtimeId;
@@ -114,7 +114,7 @@ interface RuntimeTargetFieldsProps {
 
 export function RuntimeTargetFields(props: RuntimeTargetFieldsProps): ReactElement {
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
-  const selectedModel = props.modelCatalog?.models.find((model) => modelKey(model) === modelRefKey(props.runtimeTarget.model)) ?? null;
+  const selectedModel = selectedRuntimeModel(props.modelCatalog, props.runtimeTarget);
   const showDetails = !props.noneSelected;
   const modelState = props.modelState ?? "ready";
   const modelUnavailable = modelState === "loading" || modelState === "error";
@@ -218,6 +218,12 @@ export function modelKey(model: Pick<RuntimeModelOption, "providerId" | "modelId
 
 export function modelRefKey(model: RuntimeTarget["model"]): string {
   return model ? `${model.providerId ?? ""}/${model.modelId}` : DEFAULT_MODEL_KEY;
+}
+
+export function selectedRuntimeModel(catalog: RuntimeModelCatalog | null, target: RuntimeTarget): RuntimeModelOption | null {
+  if (!catalog) return null;
+  if (!target.model) return catalog.models.find((model) => model.isDefault) ?? null;
+  return catalog.models.find((model) => modelKey(model) === modelRefKey(target.model)) ?? null;
 }
 
 function groupModelsByProvider(models: RuntimeModelOption[]): Array<[string, RuntimeModelOption[]]> {

@@ -923,7 +923,7 @@ const fixtureSideChatModelCatalog: RuntimeModelCatalog = {
       variants: [],
       reasoningEfforts: ["low", "medium", "high", "xhigh"],
       defaultReasoningEffort: "xhigh",
-      isDefault: false,
+      isDefault: true,
     },
   ],
 };
@@ -1312,6 +1312,7 @@ function ComposerPanel(props: {
   runtimeModelState?: ComposerModelState;
   runtimeInherited?: boolean;
   runtimeMenuOpen?: boolean;
+  runtimeDefault?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1359,15 +1360,15 @@ function ComposerPanel(props: {
         agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
         squads={props.squads ?? []}
         owner={props.owner ?? null}
-        runtimeInventory={props.mentionModelOpen ? makeRuntimeInventory(true) : null}
-        runtimeTarget={runtimeTarget}
+        runtimeInventory={props.mentionModelOpen || props.runtimeMenuOpen ? makeRuntimeInventory(true) : null}
+        runtimeTarget={props.runtimeDefault ? { ...runtimeTarget, model: null, reasoningEffort: null } : runtimeTarget}
         {...(props.runtimeInherited !== undefined ? { runtimeInherited: props.runtimeInherited } : {})}
-        modelCatalog={props.mentionModelOpen ? {
+        modelCatalog={props.mentionModelOpen || props.runtimeMenuOpen ? {
           runtimeId: "opencode", profileId: null,
           models: ["gpt-5.2", "custom-model"].map((modelId) => ({
             runtimeId: "opencode", profileId: null, providerId: "github", providerName: "GitHub",
             modelId, modelName: modelId, status: "active", variants: [],
-            reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "high", isDefault: false,
+            reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "high", isDefault: modelId === "gpt-5.2",
           })),
         } : null}
         runtimeModelState={props.runtimeModelState ?? "ready"}
@@ -4740,7 +4741,7 @@ const catalog: FixtureSection[] = [
         frame: "composer",
         render: () => (
           <div style={{ paddingTop: 180, paddingBottom: 60 }}>
-            <ComposerPanel runtimeInherited runtimeMenuOpen />
+            <ComposerPanel runtimeInherited runtimeMenuOpen runtimeDefault />
           </div>
         ),
       },
