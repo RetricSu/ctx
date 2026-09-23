@@ -321,7 +321,8 @@ export class OpenCodeService implements AgentRuntimeService {
         providerName: model.providerName,
         reasoningEfforts: model.variants,
         defaultReasoningEffort: null,
-        isDefault: false,
+        isDefault: catalog.defaultModel?.providerId === model.providerId
+          && catalog.defaultModel.modelId === model.modelId,
       })),
     };
   }
@@ -727,9 +728,14 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
       return result.data;
     },
     async listModels() {
-      const result = await client.provider.list({}, { throwOnError: true });
+      const [result, configResult] = await Promise.all([
+        client.provider.list({}, { throwOnError: true }),
+        client.config.get({}, { throwOnError: true }),
+      ]);
       const connected = new Set(result.data.connected);
+      const defaultModel = parseOpenCodeModelRef(configResult.data.model);
       return {
+        defaultModel,
         models: result.data.all
           .filter((provider) => connected.has(provider.id))
           .flatMap((provider) => Object.values(provider.models)
@@ -836,6 +842,13 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
       return result.data;
     },
   };
+}
+
+function parseOpenCodeModelRef(value: unknown): OpenCodeModelRef | null {
+  if (typeof value !== "string") return null;
+  const separator = value.indexOf("/");
+  if (separator <= 0 || separator === value.length - 1) return null;
+  return { providerId: value.slice(0, separator), modelId: value.slice(separator + 1) };
 }
 
 function imageDataUrl(attachment: ImageAttachmentInput): string {

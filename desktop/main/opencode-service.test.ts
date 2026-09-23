@@ -77,7 +77,7 @@ class FakeClient implements OpenCodeClientPort {
   }
 
   async listModels(): Promise<OpenCodeModelCatalog> {
-    return { models: [] };
+    return { models: [], defaultModel: null };
   }
 
   async promptAsync(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef, _attachments = [], variant?: string): Promise<void> {
@@ -618,6 +618,7 @@ test("relays retry parts and session retry status as reconnect signals", async (
 test("routes session prompts, permission replies, and aborts through the SDK port", async () => {
   const { service, client } = createHarness();
   client.listModels = async () => ({
+    defaultModel: { providerId: "openai", modelId: "gpt-5" },
     models: [{
       providerId: "openai",
       providerName: "OpenAI",
@@ -652,7 +653,7 @@ test("routes session prompts, permission replies, and aborts through the SDK por
       variants: ["low", "high"],
       reasoningEfforts: ["low", "high"],
       defaultReasoningEffort: null,
-      isDefault: false,
+      isDefault: true,
     }],
   });
   await service.prompt(sessionId, "run pwd", "stay brief", { providerId: "openai", modelId: "gpt-5" });

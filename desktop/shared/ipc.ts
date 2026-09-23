@@ -560,6 +560,7 @@ export interface OpenCodeModelOption extends OpenCodeModelRef {
 
 export interface OpenCodeModelCatalog {
   models: OpenCodeModelOption[];
+  defaultModel: OpenCodeModelRef | null;
 }
 export type TaskStatus =
   | "context_review"
