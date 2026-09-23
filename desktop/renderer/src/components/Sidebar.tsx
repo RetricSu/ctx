@@ -63,7 +63,7 @@ interface SidebarProps {
   usageLoading: boolean;
   onOpenUsage(): void;
   onRefreshUsage(): void;
-  onConnectUsage(providerId: UsageProviderId, secret: string, proxyUrl?: string): void;
+  onConnectUsage(providerId: UsageProviderId, secret: string): void;
   initialOpenProjectMenu?: string | null;
 }
 

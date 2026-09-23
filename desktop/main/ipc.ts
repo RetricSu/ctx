@@ -174,7 +174,7 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.setUsageCredential, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertSetUsageCredentialInput(input);
-    await usageService.setConfiguredConnection(parsed.providerId, parsed.secret, parsed.proxyUrl);
+    await usageService.setConfiguredSecret(parsed.providerId, parsed.secret);
     await usageService.refreshProvider(parsed.providerId);
   });
 
@@ -1324,7 +1324,7 @@ function assertInspectUsageInput(value: unknown): InspectUsageInput {
 }
 
 function assertSetUsageCredentialInput(value: unknown): SetUsageCredentialInput {
-  const input = assertObject(value, "Usage credential", ["providerId", "secret", "proxyUrl"]);
+  const input = assertObject(value, "Usage credential", ["providerId", "secret"]);
   if (
     input.providerId !== "grok"
     && input.providerId !== "kimi"
@@ -1337,25 +1337,9 @@ function assertSetUsageCredentialInput(value: unknown): SetUsageCredentialInput 
   }
   if (typeof input.secret !== "string") throw new Error("secret must be text.");
   const secret = input.secret.trim();
+  if (!secret) throw new Error("secret is required.");
   if (secret.length > 8_192) throw new Error("secret is too long.");
-  if (input.proxyUrl !== undefined && typeof input.proxyUrl !== "string") {
-    throw new Error("proxyUrl must be text.");
-  }
-  const proxyUrl = typeof input.proxyUrl === "string" ? input.proxyUrl.trim() : "";
-  if (proxyUrl && input.providerId !== "gemini") throw new Error("proxyUrl is only supported for Gemini.");
-  if (proxyUrl) {
-    let parsed: URL;
-    try {
-      parsed = new URL(proxyUrl);
-    } catch {
-      throw new Error("proxyUrl must be a valid URL.");
-    }
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new Error("proxyUrl must use http or https.");
-    }
-  }
-  if (!secret && !proxyUrl) throw new Error("a secret or proxyUrl is required.");
-  return { providerId: input.providerId, secret, ...(proxyUrl ? { proxyUrl } : {}) };
+  return { providerId: input.providerId, secret };
 }
 
 function assertTaskFollowupInput(value: unknown): TaskFollowupInput {

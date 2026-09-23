@@ -46,8 +46,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "sherpa-onnx-node": "1.13.6",
-    "smol-toml": "^1.8.0",
-    "undici": "^7.29.0"
+    "smol-toml": "^1.8.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -1042,33 +1042,15 @@ export async function loadConfiguredUsageSecrets(filePath: string): Promise<Part
   return secrets;
 }
 
-export async function loadConfiguredUsageProxyUrls(filePath: string): Promise<Partial<Record<UsageProviderId, string>>> {
-  const record = await readJsonRecord(filePath);
-  if (!record || !isRecord(record.proxyUrls)) return {};
-  const proxyUrls: Partial<Record<UsageProviderId, string>> = {};
-  for (const id of CONFIGURABLE_USAGE_PROVIDERS) {
-    const value = record.proxyUrls[id];
-    if (typeof value === "string" && value.trim()) proxyUrls[id] = value.trim();
-  }
-  return proxyUrls;
-}
-
 export async function saveConfiguredUsageSecrets(
   filePath: string,
   secrets: Partial<Record<UsageProviderId, string>>,
-  proxyUrls: Partial<Record<UsageProviderId, string>> = {},
 ): Promise<void> {
   const payload: Record<string, unknown> = {};
   for (const id of CONFIGURABLE_USAGE_PROVIDERS) {
     const secret = secrets[id];
     if (secret?.trim()) payload[id] = secret.trim();
   }
-  const savedProxyUrls: Partial<Record<UsageProviderId, string>> = {};
-  for (const id of CONFIGURABLE_USAGE_PROVIDERS) {
-    const proxyUrl = proxyUrls[id];
-    if (proxyUrl?.trim()) savedProxyUrls[id] = proxyUrl.trim();
-  }
-  if (Object.keys(savedProxyUrls).length > 0) payload.proxyUrls = savedProxyUrls;
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeJsonAtomically(filePath, payload);
 }

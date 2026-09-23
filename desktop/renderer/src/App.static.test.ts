@@ -193,13 +193,12 @@ test("Agent Dock exposes a provider-aware usage view with explicit unavailable s
   assert.match(sidebarSource, /onOpenUsage/);
   assert.match(appSource, /const inspectUsage = useCallback/);
   assert.match(appSource, /api\.inspectUsage\(\{/);
-  assert.match(appSource, /api\.setUsageCredential\(\{ providerId, secret,/);
+  assert.match(appSource, /api\.setUsageCredential\(\{ providerId, secret \}\)/);
   assert.match(appSource, /api\.onUsageEvent/);
   assert.match(appSource, /api\.refreshUsage/);
   assert.match(usagePanelSource, /Grok token/);
   assert.match(usagePanelSource, /OpenCode Go API key/);
-  assert.match(usagePanelSource, /Gemini local proxy URL/);
-  assert.match(usagePanelSource, /Proxy needed/);
+  assert.match(usagePanelSource, /Antigravity Tools/);
   assert.match(appSource, /api\.inspectUsage\(\{ includeExperimental: true \}\)/);
   assert.doesNotMatch(appSource, /experimentalUsageEnabled|loadExperimentalUsagePreference/);
   assert.match(appSource, /usage=\{usageSnapshot\}/);

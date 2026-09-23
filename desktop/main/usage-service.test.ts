@@ -16,7 +16,6 @@ import {
   normalizeGrokUsage,
   normalizeKimiUsage,
   normalizeOpenCodeGoUsage,
-  loadConfiguredUsageProxyUrls,
   loadUsageSnapshot,
   saveUsageSnapshot,
   UsageService,
@@ -962,33 +961,53 @@ test("reads Gemini usage from a pasted token", async () => {
   assert.equal(gemini?.windows[0]?.usedPercent, 10);
 });
 
-test("routes only Gemini usage through its saved proxy", async () => {
-  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-proxy-"));
-  const credentialsPath = path.join(homeDir, "usage-credentials.json");
-  let proxiedRequests = 0;
+test("reads the active Antigravity Tools account quota without calling Google", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-antigravity-tools-"));
+  const toolsHome = path.join(homeDir, ".antigravity_tools");
+  const accountId = "account-a";
+  await mkdir(path.join(toolsHome, "accounts"), { recursive: true });
+  await writeFile(path.join(toolsHome, "accounts.json"), JSON.stringify({
+    current_account_id: accountId,
+    accounts: [{ id: accountId }],
+  }));
+  await writeFile(path.join(toolsHome, "accounts", `${accountId}.json`), JSON.stringify({
+    id: accountId,
+    quota: {
+      last_updated: 1_790_202_908,
+      models: [
+        {
+          name: "gemini-3.1-pro-high",
+          display_name: "Gemini 3.1 Pro (High)",
+          percentage: 89,
+          reset_time: "2026-09-24T03:30:13Z",
+        },
+        {
+          name: "gemini-3.7-flash-high",
+          display_name: "Gemini 3.7 Flash (High)",
+          percentage: 76,
+          reset_time: "2026-09-24T03:30:13Z",
+        },
+      ],
+    },
+  }));
   const service = new UsageService({
     homeDir,
-    credentialsPath,
-    fetchImpl: async (url, init) => {
-      if ((init as RequestInit & { dispatcher?: unknown } | undefined)?.dispatcher) proxiedRequests += 1;
-      if (String(url).includes("loadCodeAssist")) {
-        return new Response(JSON.stringify({ paidTier: { name: "Google AI Pro" } }), {
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return new Response(JSON.stringify({
-        groups: [{ displayName: "Gemini", buckets: [{ bucketId: "daily", remainingFraction: 0.75 }] }],
-      }), { headers: { "Content-Type": "application/json" } });
+    codexBinaryPath: path.join(homeDir, "missing-codex"),
+    fetchImpl: async () => {
+      throw new Error("Antigravity Tools quota should not make a network request");
     },
   });
-  await service.setConfiguredConnection("gemini", "test-token", "http://127.0.0.1:7890");
 
   const snapshot = await service.read();
-  assert.equal(snapshot.providers.find((provider) => provider.id === "gemini")?.status, "ready");
-  assert.equal(proxiedRequests, 2);
-  assert.deepEqual(await loadConfiguredUsageProxyUrls(credentialsPath), {
-    gemini: "http://127.0.0.1:7890",
-  });
+  const gemini = snapshot.providers.find((provider) => provider.id === "gemini");
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.plan, "Antigravity Tools");
+  assert.equal(gemini?.source, "local");
+  assert.equal(gemini?.fetchedAt, "2026-09-23T22:35:08.000Z");
+  assert.deepEqual(gemini?.windows.map((window) => [window.id, window.usedPercent]), [
+    ["gemini-pro", 11],
+    ["gemini-flash", 24],
+  ]);
 });
 
 test("prefers Gemini quota summary over legacy per-model quota", async () => {

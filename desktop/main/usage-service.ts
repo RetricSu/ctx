@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { ProxyAgent } from "undici";
 import type {
   UsageProviderId,
   UsageProviderSnapshot,
@@ -29,7 +28,6 @@ import {
   isRecord,
   isUsableCursorJwt,
   loadUsageSnapshotSync,
-  loadConfiguredUsageProxyUrls,
   normalizeClaudeUsage,
   normalizeCodexUsage,
   normalizeCursorUsage,
@@ -56,7 +54,6 @@ export {
   cursorCookieHeaderFromJwt,
   cursorCookieHeaderFromSecret,
   loadConfiguredUsageSecrets,
-  loadConfiguredUsageProxyUrls,
   loadUsageSnapshot,
   loadUsageSnapshotSync,
   normalizeClaudeUsage,
@@ -95,7 +92,6 @@ interface UsageServiceOptions {
   geminiApiKey?: string;
   geminiToken?: string;
   configuredSecrets?: Partial<Record<UsageProviderId, string>>;
-  configuredProxyUrls?: Partial<Record<UsageProviderId, string>>;
   credentialsPath?: string;
   snapshotPath?: string;
   initialSnapshot?: UsageSnapshot | null;
@@ -146,7 +142,6 @@ export class UsageService {
   private readonly snapshotPath: string | null;
   private readonly refreshIntervalMs: number;
   private readonly configuredSecrets: Partial<Record<UsageProviderId, string>>;
-  private readonly configuredProxyUrls: Partial<Record<UsageProviderId, string>>;
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly now: () => Date;
@@ -172,7 +167,6 @@ export class UsageService {
     this.snapshotPath = options.snapshotPath ?? null;
     this.refreshIntervalMs = options.refreshIntervalMs ?? 10 * 60 * 1_000;
     this.configuredSecrets = { ...(options.configuredSecrets ?? {}) };
-    this.configuredProxyUrls = { ...(options.configuredProxyUrls ?? {}) };
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
     this.now = options.now ?? (() => new Date());
@@ -409,30 +403,13 @@ export class UsageService {
   }
 
   async setConfiguredSecret(providerId: UsageProviderId, secret: string | null): Promise<void> {
-    if (secret?.trim()) {
-      await this.setConfiguredConnection(providerId, secret);
-      return;
-    }
-    delete this.configuredSecrets[providerId];
-    if (this.credentialsPath) {
-      await saveConfiguredUsageSecrets(this.credentialsPath, this.configuredSecrets, this.configuredProxyUrls);
-    }
-  }
-
-  async setConfiguredConnection(providerId: UsageProviderId, secret: string, proxyUrl?: string): Promise<void> {
     if (!CONFIGURABLE_USAGE_PROVIDERS.has(providerId)) {
       throw new Error("This provider cannot be connected with a pasted key.");
     }
-    const trimmed = secret.trim();
+    const trimmed = secret?.trim() ?? "";
     if (trimmed) this.configuredSecrets[providerId] = trimmed;
-    if (providerId === "gemini" && proxyUrl !== undefined) {
-      const trimmedProxy = proxyUrl.trim();
-      if (trimmedProxy) this.configuredProxyUrls.gemini = trimmedProxy;
-      else delete this.configuredProxyUrls.gemini;
-    }
-    if (this.credentialsPath) {
-      await saveConfiguredUsageSecrets(this.credentialsPath, this.configuredSecrets, this.configuredProxyUrls);
-    }
+    else delete this.configuredSecrets[providerId];
+    if (this.credentialsPath) await saveConfiguredUsageSecrets(this.credentialsPath, this.configuredSecrets);
   }
 
   async read(options: UsageReadOptions = {}): Promise<UsageSnapshot> {
@@ -628,6 +605,11 @@ export class UsageService {
   }
 
   private async readGemini(): Promise<UsageProviderSnapshot> {
+    if (!(this.configuredSecrets.gemini ?? this.geminiApiKey)) {
+      const antigravityTools = await this.readAntigravityToolsUsage();
+      if (antigravityTools) return antigravityTools;
+    }
+
     const credential = await this.readGeminiCredential();
     if (!credential) {
       return this.noCredentials(PROVIDERS.gemini, "Paste a Gemini token, or sign in with Gemini CLI or Antigravity.");
@@ -697,7 +679,6 @@ export class UsageService {
   private async fetchGeminiUsage(token: string): Promise<UsageProviderSnapshot> {
     let codeAssistData: unknown = null;
     let projectId: string | null = null;
-    const proxyUrl = this.configuredProxyUrls.gemini;
     try {
       codeAssistData = await this.fetchJson(
         GEMINI_CODE_ASSIST_ENDPOINT,
@@ -716,7 +697,6 @@ export class UsageService {
             },
           }),
         },
-        proxyUrl,
       );
       if (isRecord(codeAssistData)) {
         const rawProject = codeAssistData.cloudaicompanionProject;
@@ -744,7 +724,6 @@ export class UsageService {
           method: "POST",
           body: JSON.stringify({}),
         },
-        proxyUrl,
       );
       const parsed = normalizeGeminiUsage(summaryData, codeAssistData, this.timestamp());
       if (parsed.windows.length > 0) return parsed;
@@ -765,7 +744,6 @@ export class UsageService {
           method: "POST",
           body: JSON.stringify(projectId ? { project: projectId } : {}),
         },
-        proxyUrl,
       );
       const parsed = normalizeGeminiUsage(quotaData, codeAssistData, this.timestamp());
       if (parsed.windows.length > 0) return parsed;
@@ -788,7 +766,6 @@ export class UsageService {
           method: "POST",
           body: JSON.stringify(projectId ? { project: projectId } : {}),
         },
-        proxyUrl,
       );
       const parsed = normalizeGeminiUsage(modelsData, codeAssistData, this.timestamp());
       if (parsed.windows.length > 0) return parsed;
@@ -800,6 +777,60 @@ export class UsageService {
     }
 
     return this.schemaChanged(PROVIDERS.gemini, "Gemini usage response changed.", false);
+  }
+
+  private async readAntigravityToolsUsage(): Promise<UsageProviderSnapshot | null> {
+    const toolsHome = path.join(this.homeDir, ".antigravity_tools");
+    const index = await readJsonRecord(path.join(toolsHome, "accounts.json"));
+    if (!index) return null;
+
+    let accountId = stringByKeys(index, ["current_account_id", "currentAccountId"]);
+    if (!accountId && Array.isArray(index.accounts)) {
+      for (const candidate of index.accounts) {
+        if (!isRecord(candidate)) continue;
+        accountId = stringByKeys(candidate, ["id"]);
+        if (accountId) break;
+      }
+    }
+    if (!accountId || path.basename(accountId) !== accountId || !/^[A-Za-z0-9._-]+$/.test(accountId)) {
+      return null;
+    }
+
+    const account = await readJsonRecord(path.join(toolsHome, "accounts", `${accountId}.json`));
+    const quota = account && isRecord(account.quota) ? account.quota : null;
+    if (!quota || !Array.isArray(quota.models)) return null;
+
+    const buckets: Array<Record<string, unknown>> = [];
+    for (const model of quota.models) {
+      if (!isRecord(model)) continue;
+      const modelId = stringByKeys(model, ["name", "modelId", "model_id"]);
+      const rawPercentage = model.percentage;
+      const percentage = typeof rawPercentage === "number"
+        ? rawPercentage
+        : typeof rawPercentage === "string"
+          ? Number(rawPercentage)
+          : Number.NaN;
+      if (!modelId || !Number.isFinite(percentage)) continue;
+      buckets.push({
+        modelId,
+        displayName: stringByKeys(model, ["display_name", "displayName"]),
+        remainingFraction: Math.max(0, Math.min(100, percentage)) / 100,
+        resetTime: stringByKeys(model, ["reset_time", "resetTime"]),
+      });
+    }
+    if (buckets.length === 0) return null;
+
+    const updatedAt = epochSeconds(valueAtKeys(quota, ["last_updated", "lastUpdated"]));
+    const fetchedAt = updatedAt === null ? this.timestamp() : new Date(updatedAt * 1_000).toISOString();
+    return {
+      ...normalizeGeminiUsage(
+        { buckets },
+        { planInfo: { planType: "Antigravity Tools" } },
+        fetchedAt,
+      ),
+      source: "local",
+      message: "Antigravity Tools quota snapshot",
+    };
   }
 
   private async readGeminiCredential(): Promise<GeminiCredential | null> {
@@ -966,13 +997,11 @@ export class UsageService {
     url: string,
     headers: Record<string, string>,
     options: UsageRequestOptions = {},
-    proxyUrl?: string,
   ): Promise<unknown> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
-    const proxyAgent = proxyUrl ? new ProxyAgent(proxyUrl) : null;
     try {
-      const requestInit: RequestInit & { dispatcher?: ProxyAgent } = {
+      const requestInit: RequestInit = {
         ...(options.method ? { method: options.method } : {}),
         ...(options.body === undefined ? {} : { body: options.body }),
         headers: {
@@ -980,7 +1009,6 @@ export class UsageService {
           ...headers,
         },
         signal: controller.signal,
-        ...(proxyAgent ? { dispatcher: proxyAgent } : {}),
       };
       const response = await this.fetchImpl(url, requestInit);
       if (response.status === 401 || response.status === 403) {
@@ -1004,7 +1032,6 @@ export class UsageService {
       );
     } finally {
       clearTimeout(timeout);
-      if (proxyAgent) await proxyAgent.close().catch(() => undefined);
     }
   }
 
