@@ -76,9 +76,10 @@ export interface OpenCodeClientPort {
     system?: string,
     model?: OpenCodeModelRef,
     attachments?: ImageAttachmentInput[],
+    variant?: string,
   ): Promise<void>;
-  promptText(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef): Promise<string>;
-  promptStructured(sessionId: string, prompt: string, schema: Record<string, unknown>, system?: string, model?: OpenCodeModelRef): Promise<unknown>;
+  promptText(sessionId: string, prompt: string, system?: string, model?: OpenCodeModelRef, variant?: string): Promise<string>;
+  promptStructured(sessionId: string, prompt: string, schema: Record<string, unknown>, system?: string, model?: OpenCodeModelRef, variant?: string): Promise<unknown>;
   replyPermission(requestId: string, reply: PermissionReply): Promise<boolean>;
   replyQuestion?(requestId: string, answers: string[][], sessionId?: string, protocol?: "legacy" | "v2"): Promise<boolean>;
   rejectQuestion?(requestId: string, sessionId?: string, protocol?: "legacy" | "v2"): Promise<boolean>;
@@ -155,6 +156,7 @@ export class OpenCodeService implements AgentRuntimeService {
   private stopPromise: Promise<void> | null = null;
   private cleanupPromise: Promise<void> | null = null;
   private stopping = false;
+  private reasoningEffort: string | null = null;
   private readonly pendingQuestions = new Map<string, TaskQuestionRequest>();
   private _status: ServiceStatus = "stopped";
 
@@ -219,6 +221,7 @@ export class OpenCodeService implements AgentRuntimeService {
       }
 
       this.currentDirectory = cwd;
+      this.reasoningEffort = options.target?.reasoningEffort ?? null;
       const port = await this.awaitStart(
         this.dependencies.reservePort(),
         generation,
@@ -316,7 +319,7 @@ export class OpenCodeService implements AgentRuntimeService {
         profileId: null,
         providerId: model.providerId,
         providerName: model.providerName,
-        reasoningEfforts: [],
+        reasoningEfforts: model.variants,
         defaultReasoningEffort: null,
         isDefault: false,
       })),
@@ -330,11 +333,11 @@ export class OpenCodeService implements AgentRuntimeService {
     model?: RuntimeModelRef,
     attachments: ImageAttachmentInput[] = [],
   ): Promise<void> {
-    await this.requireClient().promptAsync(sessionId, prompt, system, asOpenCodeModel(model), attachments);
+    await this.requireClient().promptAsync(sessionId, prompt, system, asOpenCodeModel(model), attachments, this.reasoningEffort ?? undefined);
   }
 
   async promptText(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<string> {
-    return this.requireClient().promptText(sessionId, prompt, system, asOpenCodeModel(model));
+    return this.requireClient().promptText(sessionId, prompt, system, asOpenCodeModel(model), this.reasoningEffort ?? undefined);
   }
 
   async promptStructured(
@@ -344,7 +347,7 @@ export class OpenCodeService implements AgentRuntimeService {
     system?: string,
     model?: RuntimeModelRef,
   ): Promise<unknown> {
-    return this.requireClient().promptStructured(sessionId, prompt, schema, system, asOpenCodeModel(model));
+    return this.requireClient().promptStructured(sessionId, prompt, schema, system, asOpenCodeModel(model), this.reasoningEffort ?? undefined);
   }
 
   async respondPermission(
@@ -388,7 +391,7 @@ export class OpenCodeService implements AgentRuntimeService {
     // OpenCode has no separate steer endpoint. Abort the current turn, then
     // submit the replacement to the same session.
     await this.abort(sessionId);
-    await this.requireClient().promptAsync(sessionId, prompt, undefined, asOpenCodeModel(model), attachments);
+    await this.requireClient().promptAsync(sessionId, prompt, undefined, asOpenCodeModel(model), attachments, this.reasoningEffort ?? undefined);
     return true;
   }
 
@@ -405,6 +408,7 @@ export class OpenCodeService implements AgentRuntimeService {
     this.setStatus("stopping");
     const stopPromise = this.cleanupResources().finally(() => {
       this.pendingQuestions.clear();
+      this.reasoningEffort = null;
       this.stopping = false;
       this.setStatus("stopped");
       if (this.stopPromise === stopPromise) this.stopPromise = null;
@@ -741,7 +745,7 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
           .sort((left, right) => `${left.providerName}/${left.modelName}`.localeCompare(`${right.providerName}/${right.modelName}`)),
       };
     },
-    async promptAsync(sessionId, prompt, system, model, attachments = []) {
+    async promptAsync(sessionId, prompt, system, model, attachments = [], variant) {
       const parameters = {
         sessionID: sessionId,
         parts: [
@@ -755,15 +759,17 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
         ],
         ...(system ? { system } : {}),
         ...(model ? { model: { providerID: model.providerId, modelID: model.modelId } } : {}),
+        ...(variant ? { variant } : {}),
       };
       await client.session.promptAsync(parameters, { throwOnError: true });
     },
-    async promptText(sessionId, prompt, system, model) {
+    async promptText(sessionId, prompt, system, model, variant) {
       const result = await client.session.prompt({
         sessionID: sessionId,
         parts: [{ type: "text", text: prompt }],
         ...(system ? { system } : {}),
         ...(model ? { model: { providerID: model.providerId, modelID: model.modelId } } : {}),
+        ...(variant ? { variant } : {}),
       }, { throwOnError: true });
       if (result.data.info.error) {
         throw new AgentRuntimeError(openCodeRuntimeError(result.data.info.error, "OpenCode response failed."));
@@ -773,13 +779,14 @@ function createSdkClient(options: ClientFactoryOptions): OpenCodeClientPort {
         .map((part) => part.text)
         .join("\n");
     },
-    async promptStructured(sessionId, prompt, schema, system, model) {
+    async promptStructured(sessionId, prompt, schema, system, model, variant) {
       const result = await client.session.prompt({
         sessionID: sessionId,
         parts: [{ type: "text", text: prompt }],
         format: { type: "json_schema", schema },
         ...(system ? { system } : {}),
         ...(model ? { model: { providerID: model.providerId, modelID: model.modelId } } : {}),
+        ...(variant ? { variant } : {}),
       }, { throwOnError: true });
       if (result.data.info.error) {
         const detail = structuredOutputErrorDetail(result.data.info.error);
