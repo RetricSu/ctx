@@ -45,6 +45,7 @@ import {
   statusMessage,
   stringByKeys,
   valueAtKeys,
+  writeJsonAtomically,
   type ProviderDefinition,
 } from "./usage-helpers.js";
 
@@ -111,12 +112,15 @@ interface UsageRequestOptions {
 
 interface GrokAuthFile {
   filePath: string;
+  document: Record<string, unknown>;
   entry: Record<string, unknown>;
+  tokenKey: string;
 }
 
 interface GrokCredential {
   token: string;
   expired: boolean;
+  authFile: GrokAuthFile | null;
 }
 
 interface GeminiCredential {
@@ -503,18 +507,30 @@ export class UsageService {
   }
 
   private async readGrok(): Promise<UsageProviderSnapshot> {
-    const credential = await this.readGrokCredential();
+    let credential = await this.readGrokCredential();
     if (!credential) {
       return this.noCredentials(PROVIDERS.grok, "Paste a Grok token, or sign in with Grok CLI.");
     }
     if (credential.expired) {
-      return this.ready(PROVIDERS.grok, {
-        status: "auth-expired",
-        message: "Sign in again with Grok CLI to refresh, or paste a token.",
-      });
+      credential = await this.refreshGrokCredential(credential);
+      if (!credential) {
+        return this.ready(PROVIDERS.grok, {
+          status: "auth-expired",
+          message: "Automatic renewal failed. Sign in once with Grok CLI, or paste a token.",
+        });
+      }
     }
     try {
-      const value = await this.fetchGrokUsage(credential.token);
+      let value: unknown;
+      try {
+        value = await this.fetchGrokUsage(credential.token);
+      } catch (error) {
+        if (errorStatus(error) !== "auth-expired") throw error;
+        const refreshed = await this.refreshGrokCredential(credential);
+        if (!refreshed) throw error;
+        credential = refreshed;
+        value = await this.fetchGrokUsage(credential.token);
+      }
       const parsed = normalizeGrokUsage(value, this.timestamp());
       if (parsed.status !== "ready") {
         return this.schemaChanged(PROVIDERS.grok, "Grok usage response changed.", false);
@@ -589,6 +605,11 @@ export class UsageService {
   }
 
   private async readGemini(): Promise<UsageProviderSnapshot> {
+    if (!(this.configuredSecrets.gemini ?? this.geminiApiKey)) {
+      const antigravityTools = await this.readAntigravityToolsUsage();
+      if (antigravityTools) return antigravityTools;
+    }
+
     const credential = await this.readGeminiCredential();
     if (!credential) {
       return this.noCredentials(PROVIDERS.gemini, "Paste a Gemini token, or sign in with Gemini CLI or Antigravity.");
@@ -758,6 +779,60 @@ export class UsageService {
     return this.schemaChanged(PROVIDERS.gemini, "Gemini usage response changed.", false);
   }
 
+  private async readAntigravityToolsUsage(): Promise<UsageProviderSnapshot | null> {
+    const toolsHome = path.join(this.homeDir, ".antigravity_tools");
+    const index = await readJsonRecord(path.join(toolsHome, "accounts.json"));
+    if (!index) return null;
+
+    let accountId = stringByKeys(index, ["current_account_id", "currentAccountId"]);
+    if (!accountId && Array.isArray(index.accounts)) {
+      for (const candidate of index.accounts) {
+        if (!isRecord(candidate)) continue;
+        accountId = stringByKeys(candidate, ["id"]);
+        if (accountId) break;
+      }
+    }
+    if (!accountId || path.basename(accountId) !== accountId || !/^[A-Za-z0-9._-]+$/.test(accountId)) {
+      return null;
+    }
+
+    const account = await readJsonRecord(path.join(toolsHome, "accounts", `${accountId}.json`));
+    const quota = account && isRecord(account.quota) ? account.quota : null;
+    if (!quota || !Array.isArray(quota.models)) return null;
+
+    const buckets: Array<Record<string, unknown>> = [];
+    for (const model of quota.models) {
+      if (!isRecord(model)) continue;
+      const modelId = stringByKeys(model, ["name", "modelId", "model_id"]);
+      const rawPercentage = model.percentage;
+      const percentage = typeof rawPercentage === "number"
+        ? rawPercentage
+        : typeof rawPercentage === "string"
+          ? Number(rawPercentage)
+          : Number.NaN;
+      if (!modelId || !Number.isFinite(percentage)) continue;
+      buckets.push({
+        modelId,
+        displayName: stringByKeys(model, ["display_name", "displayName"]),
+        remainingFraction: Math.max(0, Math.min(100, percentage)) / 100,
+        resetTime: stringByKeys(model, ["reset_time", "resetTime"]),
+      });
+    }
+    if (buckets.length === 0) return null;
+
+    const updatedAt = epochSeconds(valueAtKeys(quota, ["last_updated", "lastUpdated"]));
+    const fetchedAt = updatedAt === null ? this.timestamp() : new Date(updatedAt * 1_000).toISOString();
+    return {
+      ...normalizeGeminiUsage(
+        { buckets },
+        { planInfo: { planType: "Antigravity Tools" } },
+        fetchedAt,
+      ),
+      source: "local",
+      message: "Antigravity Tools quota snapshot",
+    };
+  }
+
   private async readGeminiCredential(): Promise<GeminiCredential | null> {
     const configured = this.configuredSecrets.gemini ?? this.geminiApiKey;
     if (configured) {
@@ -790,7 +865,7 @@ export class UsageService {
       const expiresAt = grokCredentialExpiry({}, configured);
       const now = Math.floor(this.now().getTime() / 1_000);
       const expired = expiresAt !== null && expiresAt <= now;
-      return { token: configured, expired };
+      return { token: configured, expired, authFile: null };
     }
 
     const authFile = await this.readGrokAuthFile();
@@ -800,7 +875,7 @@ export class UsageService {
     const expiresAt = grokCredentialExpiry(authFile.entry, token);
     const now = Math.floor(this.now().getTime() / 1_000);
     const expired = expiresAt !== null && expiresAt <= now;
-    return { token, expired };
+    return { token, expired, authFile };
   }
 
   private async readGrokAuthFile(): Promise<GrokAuthFile | null> {
@@ -810,8 +885,47 @@ export class UsageService {
     if (!document || !located) return null;
     return {
       filePath,
+      document,
       entry: located.entry,
+      tokenKey: located.tokenKey,
     };
+  }
+
+  private async refreshGrokCredential(credential: GrokCredential): Promise<GrokCredential | null> {
+    const authFile = credential.authFile;
+    if (!authFile) return null;
+    const issuer = stringByKeys(authFile.entry, ["oidc_issuer", "issuer"]);
+    const clientId = stringByKeys(authFile.entry, ["oidc_client_id", "client_id", "clientId"]);
+    const refreshToken = stringByKeys(authFile.entry, ["refresh_token", "refreshToken"]);
+    if (issuer !== "https://auth.x.ai" || !clientId || !refreshToken) return null;
+
+    try {
+      const form = new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: clientId,
+        refresh_token: refreshToken,
+      });
+      const value = await this.fetchJson(
+        "https://auth.x.ai/oauth2/token",
+        { "Content-Type": "application/x-www-form-urlencoded" },
+        { method: "POST", body: form.toString() },
+      );
+      if (!isRecord(value)) return null;
+      const accessToken = stringByKeys(value, ["access_token", "accessToken"]);
+      if (!accessToken) return null;
+      const nextRefreshToken = stringByKeys(value, ["refresh_token", "refreshToken"]) ?? refreshToken;
+      const expiresIn = Number(value.expires_in);
+      const lifetimeSeconds = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 21_600;
+      const expiresAt = new Date(this.now().getTime() + lifetimeSeconds * 1_000);
+      authFile.entry[authFile.tokenKey] = accessToken;
+      authFile.entry.refresh_token = nextRefreshToken;
+      authFile.entry.create_time = this.timestamp();
+      authFile.entry.expires_at = expiresAt.toISOString();
+      await writeJsonAtomically(authFile.filePath, authFile.document);
+      return { token: accessToken, expired: false, authFile };
+    } catch {
+      return null;
+    }
   }
 
   private async fetchGrokUsage(token: string): Promise<unknown> {
@@ -879,11 +993,15 @@ export class UsageService {
     return findStringByKeys(await readJsonRecord(filePath), keys);
   }
 
-  private async fetchJson(url: string, headers: Record<string, string>, options: UsageRequestOptions = {}): Promise<unknown> {
+  private async fetchJson(
+    url: string,
+    headers: Record<string, string>,
+    options: UsageRequestOptions = {},
+  ): Promise<unknown> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     try {
-      const response = await this.fetchImpl(url, {
+      const requestInit: RequestInit = {
         ...(options.method ? { method: options.method } : {}),
         ...(options.body === undefined ? {} : { body: options.body }),
         headers: {
@@ -891,7 +1009,8 @@ export class UsageService {
           ...headers,
         },
         signal: controller.signal,
-      });
+      };
+      const response = await this.fetchImpl(url, requestInit);
       if (response.status === 401 || response.status === 403) {
         throw new UsageReadError("auth-expired", "Provider authentication expired.");
       }

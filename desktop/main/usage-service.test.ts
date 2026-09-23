@@ -667,7 +667,7 @@ test("reads Grok usage from a pasted token", async () => {
   assert.equal(grok?.experimental, false);
 });
 
-test("reports auth-expired for an expired Grok token and never refreshes or writes auth.json", async () => {
+test("renews an expired Grok CLI token and atomically writes rotated credentials", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-expired-"));
   const grokDir = path.join(homeDir, ".grok");
   const authPath = path.join(grokDir, "auth.json");
@@ -694,20 +694,35 @@ test("reports auth-expired for an expired Grok token and never refreshes or writ
     now: () => new Date("2026-09-01T00:00:00.000Z"),
     fetchImpl: async (url, init) => {
       requests.push({ url: String(url), init: init ?? {} });
-      return new Response(null, { status: 500 });
+      if (String(url) === "https://auth.x.ai/oauth2/token") {
+        assert.match(String(init?.body), /grant_type=refresh_token/);
+        assert.match(String(init?.body), /refresh_token=test-refresh-token/);
+        return new Response(JSON.stringify({
+          access_token: "renewed-grok-token",
+          refresh_token: "rotated-refresh-token",
+          expires_in: 21_600,
+        }), { headers: { "Content-Type": "application/json" } });
+      }
+      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer renewed-grok-token");
+      return new Response(JSON.stringify({
+        config: { monthlyLimit: 100, used: 15, billingPeriodEnd: 1_800_000_000 },
+      }), { headers: { "Content-Type": "application/json" } });
     },
   });
 
   const snapshot = await service.read();
   const grok = snapshot.providers.find((provider) => provider.id === "grok");
-  assert.equal(grok?.status, "auth-expired");
-  assert.equal(requests.length, 0);
+  assert.equal(grok?.status, "ready");
+  assert.equal(requests.length, 2);
 
-  const persisted = await readFile(authPath, "utf8");
-  assert.equal(persisted, rawAuth);
+  const persisted = JSON.parse(await readFile(authPath, "utf8")) as Record<string, Record<string, unknown>>;
+  const entry = persisted["https://auth.x.ai::test-client"];
+  assert.equal(entry?.key, "renewed-grok-token");
+  assert.equal(entry?.refresh_token, "rotated-refresh-token");
+  assert.equal(entry?.expires_at, "2026-09-01T06:00:00.000Z");
 });
 
-test("reports auth-expired when Grok billing endpoint returns 401 without refreshing", async () => {
+test("renews and retries once when Grok billing rejects a cached token", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-401-"));
   const grokDir = path.join(homeDir, ".grok");
   await mkdir(grokDir, { recursive: true });
@@ -731,18 +746,30 @@ test("reports auth-expired when Grok billing endpoint returns 401 without refres
     openCodeApiKey: "",
     fetchImpl: async (url, init) => {
       requests.push({ url: String(url), init: init ?? {} });
-      return new Response(null, { status: 401 });
+      if (String(url) === "https://auth.x.ai/oauth2/token") {
+        return new Response(JSON.stringify({ access_token: "new-grok-token", expires_in: 21_600 }), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (new Headers(init?.headers).get("authorization") === "Bearer old-grok-token") {
+        return new Response(null, { status: 401 });
+      }
+      return new Response(JSON.stringify({
+        config: { monthlyLimit: 100, used: 31, billingPeriodEnd: 1_800_000_000 },
+      }), { headers: { "Content-Type": "application/json" } });
     },
   });
 
   const snapshot = await service.read();
   const grok = snapshot.providers.find((provider) => provider.id === "grok");
-  assert.equal(grok?.status, "auth-expired");
-  assert.equal(requests.length, 1);
+  assert.equal(grok?.status, "ready");
+  assert.equal(requests.length, 3);
   assert.equal(requests[0]?.url, "https://cli-chat-proxy.grok.com/v1/billing?format=credits");
-
-  const persisted = await readFile(path.join(grokDir, "auth.json"), "utf8");
-  assert.equal(persisted, rawAuth);
+  assert.equal(requests[1]?.url, "https://auth.x.ai/oauth2/token");
+  assert.equal(requests[2]?.url, "https://cli-chat-proxy.grok.com/v1/billing?format=credits");
+  const persisted = JSON.parse(await readFile(path.join(grokDir, "auth.json"), "utf8")) as Record<string, Record<string, unknown>>;
+  assert.equal(persisted["https://auth.x.ai::test-client"]?.key, "new-grok-token");
+  assert.equal(persisted["https://auth.x.ai::test-client"]?.refresh_token, "old-refresh-token");
 });
 
 test("does not treat Grok wrapped-zero monthly credits as a schema change", async () => {
@@ -932,6 +959,55 @@ test("reads Gemini usage from a pasted token", async () => {
   assert.equal(gemini?.plan, "Google AI Pro");
   assert.equal(gemini?.windows[0]?.id, "gemini-pro");
   assert.equal(gemini?.windows[0]?.usedPercent, 10);
+});
+
+test("reads the active Antigravity Tools account quota without calling Google", async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-antigravity-tools-"));
+  const toolsHome = path.join(homeDir, ".antigravity_tools");
+  const accountId = "account-a";
+  await mkdir(path.join(toolsHome, "accounts"), { recursive: true });
+  await writeFile(path.join(toolsHome, "accounts.json"), JSON.stringify({
+    current_account_id: accountId,
+    accounts: [{ id: accountId }],
+  }));
+  await writeFile(path.join(toolsHome, "accounts", `${accountId}.json`), JSON.stringify({
+    id: accountId,
+    quota: {
+      last_updated: 1_790_202_908,
+      models: [
+        {
+          name: "gemini-3.1-pro-high",
+          display_name: "Gemini 3.1 Pro (High)",
+          percentage: 89,
+          reset_time: "2026-09-24T03:30:13Z",
+        },
+        {
+          name: "gemini-3.7-flash-high",
+          display_name: "Gemini 3.7 Flash (High)",
+          percentage: 76,
+          reset_time: "2026-09-24T03:30:13Z",
+        },
+      ],
+    },
+  }));
+  const service = new UsageService({
+    homeDir,
+    codexBinaryPath: path.join(homeDir, "missing-codex"),
+    fetchImpl: async () => {
+      throw new Error("Antigravity Tools quota should not make a network request");
+    },
+  });
+
+  const snapshot = await service.read();
+  const gemini = snapshot.providers.find((provider) => provider.id === "gemini");
+  assert.equal(gemini?.status, "ready");
+  assert.equal(gemini?.plan, "Antigravity Tools");
+  assert.equal(gemini?.source, "local");
+  assert.equal(gemini?.fetchedAt, "2026-09-23T22:35:08.000Z");
+  assert.deepEqual(gemini?.windows.map((window) => [window.id, window.usedPercent]), [
+    ["gemini-pro", 11],
+    ["gemini-flash", 24],
+  ]);
 });
 
 test("prefers Gemini quota summary over legacy per-model quota", async () => {

@@ -128,7 +128,7 @@ function UsageProviderRow(props: {
         <UsageProfileStrip profiles={provider.profiles} />
       ) : null}
 
-      {!found && provider.status !== "no-credentials" ? (
+      {!found && (provider.status !== "no-credentials" || provider.id === "gemini") ? (
         <p className="usage-provider-message">{usageProviderMessage(provider)}</p>
       ) : null}
 
@@ -141,7 +141,10 @@ function UsageProviderRow(props: {
 
 function usageProviderMessage(provider: UsageProviderSnapshot): string {
   if (provider.id === "grok" && provider.status === "auth-expired") {
-    return "Grok login tokens expire after about 7 days. Sign in with Grok CLI to refresh automatically, or paste a fresh token.";
+    return "Automatic renewal failed. Sign in once with Grok CLI, or paste a fresh token.";
+  }
+  if (provider.id === "gemini" && provider.status === "no-credentials") {
+    return "Add an account in Antigravity Tools, sign in with Gemini CLI, or paste a token.";
   }
   return provider.message;
 }

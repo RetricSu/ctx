@@ -1046,13 +1046,13 @@ export async function saveConfiguredUsageSecrets(
   filePath: string,
   secrets: Partial<Record<UsageProviderId, string>>,
 ): Promise<void> {
-  const payload: Record<string, string> = {};
+  const payload: Record<string, unknown> = {};
   for (const id of CONFIGURABLE_USAGE_PROVIDERS) {
     const secret = secrets[id];
     if (secret?.trim()) payload[id] = secret.trim();
   }
   await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
+  await writeJsonAtomically(filePath, payload);
 }
 
 export function sanitizeUsageSnapshot(snapshot: UsageSnapshot): UsageSnapshot {
@@ -1552,4 +1552,5 @@ export {
   statusMessage,
   stringByKeys,
   valueAtKeys,
+  writeJsonAtomically,
 };
