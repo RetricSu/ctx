@@ -22,6 +22,12 @@ import {
 } from "../shared/runtime-defaults.js";
 import type { ToolContext, ToolDefinition, ToolInputProperty } from "./agent-tools.js";
 import { optionalEnum, optionalNullableText } from "./agent-tool-parse.js";
+import {
+  DEFAULT_SCREENSHOT_MAX_WIDTH,
+  parseRectText,
+  type ScreenshotInput,
+  type ScreenshotTarget,
+} from "./screenshot.js";
 
 export { optionalEnum, optionalNullableText } from "./agent-tool-parse.js";
 export { parseRuntimeDefaults } from "../shared/runtime-defaults.js";
@@ -39,6 +45,9 @@ export const SHOW_IMAGE_DESCRIPTION = "Show an image file inline in this ctx tas
 
 export const SHOW_TEXT_NAME = "show_text";
 export const SHOW_TEXT_DESCRIPTION = "Show a text file inline in this ctx task conversation. Use it for notes, logs, configs, or other worktree text the human should see — file paths pasted into chat text are not rendered.";
+
+export const SCREENSHOT_NAME = "screenshot";
+export const SCREENSHOT_DESCRIPTION = "Capture the screen, an application window, or the ctx window as a PNG. The image is saved to a file path you can read to view it, and mirrored into the conversation so the human sees what you captured. Screen access is granted once to the ctx Desktop app, so this works where terminal-based agents cannot capture the screen themselves.";
 
 export const READ_CHECK_LOG_NAME = "read_check_log";
 export const READ_CHECK_LOG_DESCRIPTION = "Read the latest acceptance-check log for this task by line number. Use it when check output in chat was truncated. Lines are 1-based.";
@@ -246,6 +255,7 @@ export interface InspectAgentToolInput {
  * - RenameTask — low risk, main lane, auto-approved
  * - ShowImage — low risk, main lane, auto-approved, worktree images only
  * - ShowText — low risk, main lane, auto-approved, worktree text files only
+ * - Screenshot — medium risk, main lane, auto-approved, captures display/app-window/ctx-window to a PNG and mirrors it into the conversation
  * - ReadCheckLog — low risk, main lane, auto-approved, this task's check log only
  * - CreateAgent — same as human Create Agent; adds a teammate to the roster
  * - UpdateAgent — same as human Save Agent; patches roster fields; does not rewrite this task's snapshot
@@ -419,6 +429,64 @@ export function parseShowTextInput(input: unknown): ShowTextInput {
     ? record.caption.trim().slice(0, 200)
     : null;
   return { path: record.path, caption };
+}
+
+export function screenshotTool(
+  execute: (input: ScreenshotInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: SCREENSHOT_NAME,
+    description: SCREENSHOT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        target: { type: "string", enum: [...SCREENSHOT_TARGETS], description: "What to capture: \"display\" (default) a whole monitor, \"app-window\" one application window, \"ctx-window\" the ctx Desktop window, or \"list\" to enumerate displays and windows without capturing." },
+        app: { type: "string", description: "Window name substring for target \"app-window\" (case-insensitive), e.g. \"Safari\" or \"Figma\"." },
+        display: { type: "number", description: "Display index for target \"display\" (0-based, see target \"list\"). Defaults to the primary display." },
+        rect: { type: "string", description: "Optional crop \"x,y,width,height\" in captured image pixels, applied before downscaling." },
+        maxWidth: { type: "number", description: `Downscale the image so its width is at most this many pixels. Defaults to ${DEFAULT_SCREENSHOT_MAX_WIDTH}; 0 keeps the original resolution.` },
+      },
+      required: [],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "medium",
+      approval: "auto",
+    },
+    parse: parseScreenshotInput,
+    execute: (input, context) => execute(input as ScreenshotInput, context),
+    pi: {
+      label: "Screenshot",
+      promptSnippet: "Capture the screen, an app window, or the ctx window to a PNG you can read",
+      promptGuidelines: [
+        "Use screenshot when you need to see the user's screen, a running app window, or the ctx window. It saves a PNG, returns the absolute path, and mirrors the capture into the conversation — read the returned file to view the image.",
+        "Prefer target \"app-window\" or \"ctx-window\" over full \"display\" captures: smaller images, fewer tokens, less unrelated content. Use target \"list\" first when you need display indices or window names.",
+      ],
+    },
+  };
+}
+
+const SCREENSHOT_TARGETS: readonly ScreenshotTarget[] = ["display", "app-window", "ctx-window", "list"];
+
+export function parseScreenshotInput(input: unknown): ScreenshotInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { target?: unknown; app?: unknown; display?: unknown; rect?: unknown; maxWidth?: unknown }
+    : {};
+  const target = optionalEnum(record.target, SCREENSHOT_TARGETS, "target") ?? "display";
+  const app = optionalNullableText(record.app, "app");
+  if (target === "app-window" && !app) {
+    throw new Error('app is required for target "app-window" (a window name substring, e.g. "Safari").');
+  }
+  const display = optionalNonNegativeInt(record.display, "display");
+  const maxWidth = record.maxWidth === undefined || record.maxWidth === null
+    ? DEFAULT_SCREENSHOT_MAX_WIDTH
+    : optionalNonNegativeInt(record.maxWidth, "maxWidth") ?? DEFAULT_SCREENSHOT_MAX_WIDTH;
+  if (record.rect !== undefined && record.rect !== null && typeof record.rect !== "string") {
+    throw new Error("rect must be text");
+  }
+  const rect = typeof record.rect === "string" && record.rect.trim() ? parseRectText(record.rect) : null;
+  return { target, app, display, rect, maxWidth };
 }
 
 export function readCheckLogTool(
@@ -1684,6 +1752,13 @@ function parseSuccessCriteria(value: unknown): string[] {
   }
   if (typeof value !== "string") throw new Error("successCriteria must be text");
   return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean).slice(0, 12);
+}
+
+function optionalNonNegativeInt(value: unknown, label: string): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "number" || !Number.isInteger(value)) throw new Error(`${label} must be an integer`);
+  if (value < 0) throw new Error(`${label} must be >= 0`);
+  return value;
 }
 
 function optionalPositiveInt(value: unknown, label: string, fallback: number, max?: number): number {

@@ -21,6 +21,12 @@ import { WorkflowService } from "./workflow-service.js";
 import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolApprovalRequest, type ToolContext } from "./agent-tools.js";
 import {
+  electronScreenshotBackend,
+  type CapturedScreenshot,
+  type ScreenshotBackend,
+  type ScreenshotInput,
+} from "./screenshot.js";
+import {
   applyAgentUpdate,
   askMainAgentTool,
   ASK_MAIN_AGENT_NAME,
@@ -65,6 +71,7 @@ import {
   saveClaimTool,
   showImageTool,
   showTextTool,
+  screenshotTool,
   startTaskTool,
   deleteTaskTool,
   abortToolCallTool,
@@ -290,6 +297,8 @@ export interface TaskRunServiceOptions {
   nowMs?: () => number;
   /** Shared UsageService singleton from desktop startup. Do not construct another. */
   usageService?: Pick<UsageService, "snapshot" | "refresh" | "refreshProvider">;
+  /** Screenshot capture backend for the `screenshot` tool; tests inject a fake. */
+  screenshotBackend?: ScreenshotBackend;
 }
 
 export class TaskRunService {
@@ -304,6 +313,7 @@ export class TaskRunService {
   private readonly promptBuilder = new AgentPromptBuilder();
   private readonly workflowService: WorkflowService;
   private readonly eventStore: RunEventStore;
+  private readonly screenshotBackend: ScreenshotBackend;
   private readonly handoffSummaryTimeoutMs: number;
   private readonly reconnectAttempts: number;
   private readonly reconnectDelayMs: number;
@@ -332,6 +342,7 @@ export class TaskRunService {
     this.reconnectAttempts = options.reconnectAttempts ?? DEFAULT_RECONNECT_ATTEMPTS;
     this.reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
     this.usageService = options.usageService ?? null;
+    this.screenshotBackend = options.screenshotBackend ?? electronScreenshotBackend;
     this.nowMs = options.nowMs ?? (() => Date.now());
   }
 
@@ -4210,6 +4221,7 @@ ${message}`;
       ]),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       showTextTool((input, ctx) => this.executeShowText(ctx, input)),
+      screenshotTool((input, ctx) => this.executeScreenshot(ctx, input)),
       createAgentTool((input, ctx) => this.executeCreateAgent(ctx, input)),
       updateAgentTool((input, ctx) => this.executeUpdateAgent(ctx, input)),
       inspectAgentTool((input, ctx) => this.executeInspectAgent(ctx, input)),
@@ -5429,6 +5441,32 @@ ${message}`;
   private async executeReadCheckLog(context: ToolContext, input: ReadCheckLogInput): Promise<string> {
     this.activeForTool(context);
     return this.projectService.readCheckLog(context.taskId, input);
+  }
+
+  private async executeScreenshot(context: ToolContext, input: ScreenshotInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (input.target === "list") return this.screenshotBackend.list();
+    const captured: CapturedScreenshot = await this.screenshotBackend.capture(input);
+    const dir = path.join(this.projectService.getStateStore().stateRoot, "screenshots", active.taskId);
+    await mkdir(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const name = `screenshot-${input.target}-${stamp}.png`;
+    const filePath = path.join(dir, name);
+    await writeFile(filePath, captured.png);
+    const kb = Math.max(1, Math.ceil(captured.png.byteLength / 1024));
+    if (captured.png.byteLength <= MAX_IMAGE_ATTACHMENT_BYTES) {
+      const [attachment] = await this.eventStore.saveImageAttachments([{ name, mimeType: "image/png", data: captured.png }]);
+      if (attachment) {
+        await this.recordAndEmit(active, {
+          taskId: active.taskId,
+          kind: "image",
+          attachment,
+          caption: `${captured.sourceLabel} → ${captured.width}×${captured.height} (${kb} KB)`,
+        });
+      }
+    }
+    return `Screenshot saved: ${filePath} (${captured.sourceLabel}, ${captured.width}×${captured.height} PNG, ${kb} KB). `
+      + "Read this file with your file-reading tool to view the image; it has also been shown in the conversation.";
   }
 
   private async storeWorktreeImage(worktreePath: string, imagePath: string): Promise<ImageAttachmentMetadata> {
