@@ -96,6 +96,9 @@ import {
   RENAME_TASK_NAME,
   saveClaimTool,
   SAVE_CLAIM_NAME,
+  screenshotTool,
+  SCREENSHOT_NAME,
+  parseScreenshotInput,
   showImageTool,
   SHOW_IMAGE_NAME,
   showTextTool,
@@ -168,6 +171,35 @@ test("selectTools hides show_image from side chats", () => {
   const tool = showImageTool(async () => "ok");
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), SHOW_IMAGE_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+});
+
+test("selectTools hides screenshot from side chats and members", () => {
+  const tool = screenshotTool(async () => "ok");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), SCREENSHOT_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+});
+
+test("parseScreenshotInput defaults, validates, and parses rect", () => {
+  assert.deepEqual(parseScreenshotInput(undefined), {
+    target: "display",
+    app: null,
+    display: null,
+    rect: null,
+    maxWidth: 1600,
+  });
+  assert.deepEqual(parseScreenshotInput({ target: "app-window", app: " Safari ", rect: "0,0,800,600", maxWidth: 0 }), {
+    target: "app-window",
+    app: "Safari",
+    display: null,
+    rect: { x: 0, y: 0, width: 800, height: 600 },
+    maxWidth: 0,
+  });
+  assert.throws(() => parseScreenshotInput({ target: "app-window" }), /app is required/);
+  assert.throws(() => parseScreenshotInput({ target: "bogus" }), /target must be/);
+  assert.throws(() => parseScreenshotInput({ display: 1.5 }), /display must be an integer/);
+  assert.throws(() => parseScreenshotInput({ maxWidth: -1 }), /maxWidth must be >= 0/);
+  assert.throws(() => parseScreenshotInput({ rect: 42 }), /rect must be text/);
 });
 
 test("selectTools hides show_text from side chats and members", () => {
@@ -493,6 +525,12 @@ test("run-service registers show_text on main-lane sessions", () => {
   assert.match(source, /executeShowText/);
 });
 
+test("run-service registers screenshot on main-lane sessions", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /screenshotTool/);
+  assert.match(source, /executeScreenshot/);
+});
+
 test("ToolHost invokes show_image over HTTP", async () => {
   const session = await openAgentToolSession({
     context,
@@ -515,6 +553,32 @@ test("ToolHost invokes show_image over HTTP", async () => {
     });
     assert.equal(missing.status, 400);
     assert.match(await missing.text(), /path required/);
+  } finally {
+    await session.close();
+  }
+});
+
+test("ToolHost invokes screenshot over HTTP", async () => {
+  const session = await openAgentToolSession({
+    context,
+    tools: [screenshotTool(async (input) => `Screenshot saved: /shots/${input.target}.png (${input.maxWidth})`)],
+  });
+  try {
+    assert.equal(session.ownsTool("screenshot"), true);
+    const response = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "screenshot", arguments: { target: "ctx-window" } }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "Screenshot saved: /shots/ctx-window.png (1600)");
+    const invalid = await fetch(`http://127.0.0.1:${session.loopback.port}/invoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.loopback.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "screenshot", arguments: { target: "app-window" } }),
+    });
+    assert.equal(invalid.status, 400);
+    assert.match(await invalid.text(), /app is required/);
   } finally {
     await session.close();
   }

@@ -11,6 +11,7 @@ import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.j
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
+import type { ScreenshotBackend, ScreenshotInput } from "./screenshot.js";
 import { AgentService } from "./agent-service.js";
 import { DesktopStateStore } from "./desktop-state-store.js";
 import { RunEventStore } from "./run-event-store.js";
@@ -530,6 +531,75 @@ test("TaskRunService show_image stores a worktree image and emits a persisted im
   fs.writeFileSync(note, "hello");
   await assert.rejects(toolSession.invoke("show_image", { path: note }), /PNG, JPEG, WebP, or GIF/);
   await assert.rejects(toolSession.invoke("show_image", { path: "relative.png" }), /absolute/);
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
+test("TaskRunService screenshot stores a PNG, mirrors an image event, and returns the path", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Screenshot task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  // 1x1 transparent PNG.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const calls: ScreenshotInput[] = [];
+  const backend: ScreenshotBackend = {
+    capture: async (input) => {
+      calls.push(input);
+      return { png, width: 1600, height: 1000, sourceLabel: 'window "Safari"' };
+    },
+    list: async () => "displays (1):\n- 0: 1512×982 @2x (primary)\nwindows (1):\n- Safari",
+  };
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => fake),
+    undefined,
+    undefined,
+    undefined,
+    { screenshotBackend: backend },
+  );
+  runService.subscribe((event) => runEvents.push(event));
+
+  const result = await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  const text = await toolSession.invoke("screenshot", { target: "app-window", app: "safari", maxWidth: 800 });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { target: "app-window", app: "safari", display: null, rect: null, maxWidth: 800 });
+  const savedPath = /Screenshot saved: (\S+)/.exec(text)?.[1] ?? "";
+  assert.ok(savedPath.startsWith(path.join(stateRoot, "screenshots", task.id) + path.sep), `unexpected path ${savedPath}`);
+  assert.deepEqual(readFileSync(savedPath), png);
+  assert.match(text, /window "Safari", 1600×1000 PNG/);
+  assert.match(text, /shown in the conversation/);
+
+  const imageEvent = runEvents.find((event) => event.kind === "image");
+  if (imageEvent?.kind !== "image") assert.fail("image event missing");
+  assert.equal(imageEvent.attachment.mimeType, "image/png");
+  assert.equal(imageEvent.attachment.size, png.byteLength);
+  assert.match(imageEvent.caption ?? "", /window "Safari" → 1600×1000/);
+  const stored = await runService.readImageAttachment(imageEvent.attachment.storageId ?? "");
+  assert.deepEqual(Buffer.from(stored), png);
+
+  const records = await runService.listRunEvents(result.runId ?? "");
+  assert.ok(records.some((entry) => entry.kind === "image"));
+
+  const listing = await toolSession.invoke("screenshot", { target: "list" });
+  assert.match(listing, /displays \(1\)/);
+  assert.equal(calls.length, 1); // list never captures
+
+  await assert.rejects(toolSession.invoke("screenshot", { target: "app-window" }), /app is required/);
+  await assert.rejects(toolSession.invoke("screenshot", { target: "bogus" }), /target must be/);
+  await assert.rejects(toolSession.invoke("screenshot", { rect: "1,2" }), /x,y,width,height/);
+  await assert.rejects(toolSession.invoke("screenshot", { display: -1 }), /display must be >= 0/);
 
   await runService.stopTask(task.id).catch(() => undefined);
 });
