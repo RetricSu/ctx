@@ -1842,6 +1842,7 @@ function AgentDockFixture(props: {
   openDock?: boolean;
   openProjectMenu?: boolean;
   narrowSidebar?: boolean;
+  selectedTaskId?: string | null;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const [appSettings, setAppSettings] = useState<AppSettings>(props.appSettings ?? DEFAULT_APP_SETTINGS);
@@ -1883,7 +1884,7 @@ function AgentDockFixture(props: {
         tasks={props.tasks ?? sidebarTasks}
         initialOpenProjectMenu={props.openProjectMenu ? "repo-fixture" : null}
         activeRepoId="repo-fixture"
-        selectedTaskId={null}
+        selectedTaskId={props.selectedTaskId !== undefined ? props.selectedTaskId : null}
         runtime={props.checking
           ? { status: "checking", inspection: null }
           : props.blocked
@@ -2827,6 +2828,28 @@ const catalog: FixtureSection[] = [
         render: () => (
           <AgentDockFixture
             openDock={false}
+            selectedTaskId="label-3"
+            tasks={[
+              { ...makeFloorTask("label-1", "running", "Add GitHub-style labels to tasks"), label: "feat" },
+              { ...makeFloorTask("label-2", "ready_to_run", "Fix sidebar label wrap on narrow windows"), label: "bug" },
+              { ...makeFloorTask("label-3", "delivery_review", "Explore structured metadata for task floor"), label: "idea" },
+              { ...makeFloorTask("label-4", "accepted", "Document task categorization guidelines"), label: "docs" },
+              { ...makeFloorTask("label-5", "ready_to_run", "Refactor task title parser and adapters"), label: "chore" },
+              { ...makeFloorTask("label-6", "running", "Legacy unlabeled task without category chip") },
+            ]}
+          />
+        ),
+      },
+      {
+        id: "task-labels-dark",
+        title: "Task labels · dark",
+        note: "Structured label chips with short titles, dark theme",
+        frame: "sidebar",
+        render: () => (
+          <AgentDockFixture
+            openDock={false}
+            selectedTaskId="label-3"
+            appSettings={{ ...DEFAULT_APP_SETTINGS, theme: "dark" }}
             tasks={[
               { ...makeFloorTask("label-1", "running", "Add GitHub-style labels to tasks"), label: "feat" },
               { ...makeFloorTask("label-2", "ready_to_run", "Fix sidebar label wrap on narrow windows"), label: "bug" },
