@@ -1,8 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { AgentRun } from "../../../shared/ipc.js";
 import type { TaskTimelineItem } from "../task-timeline.js";
-import { formatRelativeScheduledAt, formatScheduledAt, friendlyErrorMessage, isReconnectStatus, isTransportFailure, modelAttributionTitle, parseMarkdownBlocks, parseMarkdownInline, parseReconnectStatus, parseSquadAssignmentResult, parseToolSections, reconnectTargetLabel, shouldShowReconnectNotice, toolEventSubject } from "./Conversation.js";
+import {
+  formatRelativeScheduledAt,
+  formatScheduledAt,
+  friendlyErrorMessage,
+  isReconnectStatus,
+  isTransportFailure,
+  MarkdownCodeBlock,
+  MarkdownMessage,
+  modelAttributionTitle,
+  parseMarkdownBlocks,
+  parseMarkdownInline,
+  parseReconnectStatus,
+  parseSquadAssignmentResult,
+  parseToolSections,
+  reconnectTargetLabel,
+  shouldShowReconnectNotice,
+  toolEventSubject,
+} from "./Conversation.js";
 
 test("scheduled task copy favors a live human-readable countdown", () => {
   const now = Date.parse("2026-09-20T10:00:00.000Z");
@@ -557,4 +576,45 @@ test("formatScheduledAt formats valid dates and tolerates missing or invalid tim
   assert.ok(formatted !== null);
   assert.match(formatted, /Sep|9月|Sept/);
   assert.match(formatted, /\d/);
+});
+
+test("MarkdownMessage renders markdown blocks and code blocks to markup", () => {
+  const markup = renderToStaticMarkup(
+    createElement(MarkdownMessage, {
+      text: [
+        "# Header 1",
+        "",
+        "Paragraph with **bold** and `code`.",
+        "",
+        "```typescript",
+        "const a = 1;",
+        "```",
+        "",
+        "> Quote block",
+      ].join("\n"),
+    }),
+  );
+
+  assert.match(markup, /<div class="markdown-body assistant-copy">/);
+  assert.match(markup, /<h2>Header 1<\/h2>/);
+  assert.match(markup, /<strong>bold<\/strong>/);
+  assert.match(markup, /<code>code<\/code>/);
+  assert.match(markup, /<div class="markdown-code-block">/);
+  assert.match(markup, /<span class="markdown-code-lang">typescript<\/span>/);
+  assert.match(markup, /<code>const a = 1;<\/code>/);
+  assert.match(markup, /<blockquote>Quote block<\/blockquote>/);
+});
+
+test("MarkdownCodeBlock renders language, value, and copy button", () => {
+  const markup = renderToStaticMarkup(
+    createElement(MarkdownCodeBlock, {
+      language: "bash",
+      value: "git status",
+    }),
+  );
+
+  assert.match(markup, /<div class="markdown-code-block">/);
+  assert.match(markup, /<span class="markdown-code-lang">bash<\/span>/);
+  assert.match(markup, /<code>git status<\/code>/);
+  assert.match(markup, /aria-label="Copy code"/);
 });
