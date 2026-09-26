@@ -82,6 +82,14 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(appSource, /New task in project/);
 });
 
+test("workspace refreshes and run hydration are coalesced instead of running per event", () => {
+  assert.match(appSource, /createSingleFlight\(\(\) => runWorkspaceRefreshRef\.current\(\)\)/);
+  assert.match(appSource, /runHydration\.pendingFor\(selectedTask\.id, runsToHydrate\)/);
+  assert.match(appSource, /onlyPending\(mainRuns\)\.map\(/);
+  assert.match(appSource, /onlyPending\(sideHydrate\)\.map\(/);
+  assert.match(appSource, /onlyPending\(memberHydrate\)\.map\(/);
+});
+
 test("the ctx brand mark replaces the generic brain icon throughout the shell", () => {
   assert.match(projectHomeSource, /ctx-logo\.png/);
   assert.match(sidebarSource, /ctx-logo\.png/);

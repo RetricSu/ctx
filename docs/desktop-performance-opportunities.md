@@ -19,7 +19,7 @@
 
 **可观察行为变化（需人工确认）**：PERF-01 的队列只合并“尚未开始处理”的文本，因此同 tick 的多个 delta 现在只发布一次累计文本，而不是每个 delta 各发布一次。发布内容仍是存储层合并后的累计正文，渲染侧取值不变（更长的正文覆盖更短的），但 `text` 事件条数会减少。既有测试 `TaskRunService does not let idle overtake in-flight streamed text` 原本依赖“每个 delta 各发布一次”的形状，已改为先等首个 delta 落定、再压入后续 delta 与 idle，从而继续验证真正的不变量：idle 必须排在该文本 append 之后；合并行为本身由新增的 burst 测试覆盖。
 
-保留的后续工作：App hydration 的跨 run 请求去重、低速流的全文存储/IPC 放大、全局刷新合并、状态写路径、Context worker 隔离、大文件 diff 计算隔离与真实 UI profiling。旧工具无 callId/排序锚点变化的兼容路径仍可能反复排序。没有把这轮算法微基准当成整应用帧率或输入延迟收益。
+保留的后续工作：低速流的全文存储/IPC 放大、状态写路径、Context worker 隔离、大文件 diff 计算隔离与真实 UI profiling。旧工具无 callId/排序锚点变化的兼容路径仍可能反复排序。没有把这轮算法微基准当成整应用帧率或输入延迟收益。
 
 已在 ctx Desktop 创建并确认由 **Forge**（`agent_10d17b1d05`）拥有的三个 queued TODO，未启动：
 
@@ -30,6 +30,18 @@
 三个待办均带有范围、禁区和验收条件；复杂剩余项没有伪装成“简单任务”自动派发。
 
 验证结果（同一 worktree，Node v24.8.0 / macOS arm64）：`zsh scripts/accept-check-fast.sh` 的构建、core 19/19、desktop typecheck 均通过，桌面快测 813 项中 807 通过、6 项失败；`pnpm run test:desktop:full` 1025 项中 1019 通过、6 项失败。两处 6 项失败是同一批 `desktop/main/terminal-service.test.ts` 用例，原因均为 `posix_spawnp failed`（沙箱不允许 node-pty 创建 PTY，见 `AGENTS.md` 第 2 条），与本次改动文件无关；本轮改动不涉及 terminal-service。基准脚本复跑数值与上表一致。新增回归覆盖随机乱序/重复事件与原单事件 reducer 的等价性、工具和问答边界、异步处理期间的新文本、不同 run 隔离、状态只读副本与并发 commit、Context 单次扫描。未在这些条件下验证真实 UI 帧率或输入延迟，也未启动 Electron 做 profiling；PTY 用例需要在放开沙箱的终端里复跑才能得到全绿结果。
+
+## 第二轮实施（2026-09-26）
+
+继续处理第一轮保留项中的两条请求调度问题。两条都只改变“何时发起请求”，不改变持久化格式、事件语义或 Context 校验。
+
+| 范围 | 实现 | 验证 |
+| --- | --- | --- |
+| PERF-02 hydration 去重 | 新增 `desktop/renderer/src/run-hydration.ts`：按当前选择记录已恢复的 run，依赖 `[selectedTask?.id, selectedRunIds]` 的 effect 只拉取尚未恢复的 run。main lane 的 item 不随切换任务被清空，因此跨任务保留；side/member/direct/pair 的 timeline 在选择变化时被清空，对应 run 会重新拉取。抓取失败会 forget 这些 run，使下一次工作区更新重试 | `run-hydration.test.ts` 3 项；`App.static.test.ts` 静态断言只按 pending 子集发请求 |
+| PERF-03 渲染侧刷新合并 | 新增 `desktop/shared/single-flight.ts`：一次在途 + 最多一次排队；在途期间到达的调用等待“在其自身调用之后开始”的那一轮，因此不会拿到比自身调用更旧的数据；被后续轮次取代的失败不再上报。`refreshWorkspace` 经该 gate 调度，`workspaceRequestRef` 的作废语义保留 | `single-flight.test.ts` 6 项 |
+| PERF-03 主进程 badge 合并 | `updateTrayBadge` 拆为 `runTrayBadgeUpdate` + single-flight gate：status/workflow 事件突发不再每个事件读一次任务列表 | `index.static.test.ts` 断言该 gate 存在 |
+
+两轮合计新增 11 项测试（桌面快测 813 → 824）。本轮未做端到端请求计数：`App.tsx` 的接线只有 typecheck 与静态断言，仓库没有 DOM/React 渲染测试，所以“突发折叠为有界轮数”是在模块层证明的，PERF-03 原定的“人为发 100 个事件统计刷新轮数”仍需真实 Electron 或注入式计数才能完成。桌面 desk 分支的 hydration（`deskRunIds` 变化时重拉全部 desk runs）本轮未动。Forge 的 `task_3bca630163`（pair 事件跳过刷新）仍未实现，本轮刻意不改 `App.tsx:2777` 的跳过条件以避免与该待办冲突；两处代码位于不同函数，合并无冲突。
 
 ## 优先级总览
 
