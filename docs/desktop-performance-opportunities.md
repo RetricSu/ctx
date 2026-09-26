@@ -65,6 +65,30 @@
 
 **残留**：整文件锚点对超大文件仍是整文件读取 + 哈希（16 MB 约 32–46 ms，且峰值内存为一个 16 MB 字符串）。若后续要再降，可改为流式 `hash.update`（用 `StringDecoder` 分块解码，哈希值与现在相同），收益主要是峰值内存而非 CPU；本轮未做，因为改动会触及验证哈希语义，收益不足。
 
+## 第四轮实施（2026-09-26）：预览大文件的计算预算
+
+`scripts/file-preview-bench.ts` 用与主进程上限一致的 512 KB 合成输入测量生产路径：
+
+| 场景（512 KB 两侧） | 无预算 | 加预算后（本轮） |
+| --- | --- | --- |
+| 200 处散点改动 | 21 ms | 22 ms，完整 13,000 行 |
+| 整文件重写（每行都改） | **16,201 ms** | **255 ms，明确降级** |
+| 大量重复行 + 1 处改动 | 5 ms | 5 ms，完整 |
+| 单行 512 KB 被替换 | 1 ms | 1 ms |
+| 整文件高亮（单侧） | 163 ms | 超过 192,000 字符直接跳过 |
+| 行内 `diffWords`（2 × 512 KB 行） | 1 ms | 1 ms（不是瓶颈） |
+
+**改动**（`desktop/renderer/src/components/FilePreview.tsx`）：
+
+- `buildFileDiff` 走 jsdiff 自带的 `timeout` 预算（`DIFF_BUDGET_MS = 250`），超预算即返回 `undefined`，转成 `{ hunks: [], lines: [], truncated: true }`。选择超时而非固定 `maxEditLength`，是因为它直接限制冻结时长并随机器速度自适应；`maxEditLength` 也验证可用，但静态阈值在快慢机器上要么过松要么过严。
+- 超预算时不再显示“No textual changes to show.”（那会把“算不动”说成“没改动”），改为一条说明 + 回退显示文件本体（`FilePane`）。
+- 高亮加 192,000 字符上限（`shouldHighlightText`）：超过就跳过 highlight.js，退回纯文本。512 KB 那一档省掉 163 ms/侧，100 KB 仍照常高亮（41 ms）。
+- `buildFileDiffHunks` / `buildFullFileDiff` 保留为薄封装，普通改动行为不变。
+
+**测试**：`FilePreview.test.ts` 新增 3 项（预算内完整、超预算降级且不阻塞、`fullDiffContext` 与高亮上限边界），`App.static.test.ts` 的 FilePreview 断言从“存在 `buildFullFileDiff`”改为断言预算调用、降级分支与高亮门控（桌面快测 824 → 827）。
+
+**未完成**：视觉验证被环境挡住——`pnpm ui:shot` 需要 5173 端口，而该端口被一个非 fixtures 服务占用（`http://127.0.0.1:5173/fixtures.html` 返回 404，`vite.fixtures.config.ts` 里是 `strictPort: true`，脚本明确拒绝复用非 fixtures 进程）。已提交 fixture `file-preview/oversized-change` 复现降级态，端口空出后执行 `pnpm ui:shot file-preview/oversized-change` 即可补拍。因此“降级态长什么样”目前只有源码、静态断言与纯函数测试为依据，没有截图证据。
+
 ## 优先级总览
 
 P1 表示建议首先投入；P2 表示值得排队或先测量，不表示已经测得用户卡顿。成本是相对实现范围，不是工时承诺。
@@ -145,7 +169,8 @@ P1 表示建议首先投入；P2 表示值得排队或先测量，不表示已�
 ## PERF-07：大文件 diff / 高亮计算预算
 
 - **证据**：`desktop/renderer/src/components/FilePreview.tsx:47` 同步 structuredPatch，`:116` 在 render 的 useMemo 内构建全量 diff；`:333` / `:334` 对两侧全文做高亮，再计算可见片段；`:443` 做行内 diffWords。`desktop/main/workspace-view.ts:23` 已限制单侧文本 512,000 bytes，但字节上限不等同于计算时间上限。
-- **任务范围**：测接近上限的长单行、重复行、整文件替换；按耗时证据选择 worker、可取消任务、超时降级或只计算需要展示的内容。保留现有 memo 和上下文折叠，避免先引入复杂虚拟列表。
+- **已量结果（第四轮）**：整文件重写（512 KB、每行都改）在无预算时 `structuredPatch` 耗时 **16.2 s**，足以冻住预览弹窗；散点改动 21 ms、重复行 5 ms、超长单行 1 ms、`diffWords` 对 512 KB 行只有 1 ms。因此瓶颈是行级 diff 的病态输入，不是高亮也不是行内 diff。
+- **任务范围**：测接近上限的长单行、重复行、整文件替换；按耗时证据选择 worker、可取消任务、超时降级或只计算需要展示的内容。实测结论是不上 worker：jsdiff 自带预算即可（超预算返回 `undefined`），降级成本远低于线程化。保留现有 memo 和上下文折叠，避免先引入复杂虚拟列表。
 - **验收**：预览计算期间输入/关闭操作保持响应；快速切换文件不会显示旧计算结果；超预算明确显示纯文本或简化 diff；普通文件的差异/复制内容不变。记录 p95 主线程长任务和峰值内存，不能只看首屏显示行数。
 
 ## PERF-08：合并重复 Git 读取

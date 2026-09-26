@@ -1525,7 +1525,10 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(filePreviewSource, /structuredPatch/);
   assert.match(filePreviewSource, /role="dialog"/);
   assert.match(filePreviewSource, /event\.key === "Escape"/);
-  assert.match(filePreviewSource, /buildFullFileDiff/);
+  assert.match(filePreviewSource, /buildFileDiff\(sides\.original, sides\.content, fullDiffContext\(/);
+  assert.match(filePreviewSource, /diff\?\.truncated \?/);
+  assert.match(filePreviewSource, /too large to lay out line by line/);
+  assert.match(filePreviewSource, /shouldHighlightText\(/);
   assert.match(filePreviewSource, /file-preview-gap/);
   assert.doesNotMatch(filePreviewSource, /file-preview-tabs/);
   assert.match(filePreviewSource, /const highlighted = useMemo/);

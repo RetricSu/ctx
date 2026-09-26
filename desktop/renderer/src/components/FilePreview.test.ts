@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProjectFilePreview } from "../../../shared/ipc.js";
-import { buildFileDiffHunks, buildFullFileDiff, diffSides, diffVisibleSegments } from "./FilePreview.js";
+import { buildFileDiff, buildFileDiffHunks, buildFullFileDiff, diffSides, diffVisibleSegments, fullDiffContext, MAX_HIGHLIGHT_CHARS, shouldHighlightText } from "./FilePreview.js";
 import type { FileDiffLine } from "./FilePreview.js";
 import { highlightCode, highlightFile, highlightLines, languageForFile, splitHighlightedLines } from "../syntax-highlighting.js";
 
@@ -50,6 +50,38 @@ test("full file diff keeps unchanged lines around the edit", () => {
   assert.equal(lines.some((line) => line.type === "del" && line.text === "line 6"), true);
   assert.equal(lines.some((line) => line.type === "add" && line.text === "line 6 changed"), true);
   assert.equal(lines.some((line) => line.type === "context" && line.text === "line 12"), true);
+});
+
+test("buildFileDiff reports complete line detail inside its budget", () => {
+  const original = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join("\n") + "\n";
+  const content = original.replace("line 20", "line 20 changed");
+  const result = buildFileDiff(original, content, 4);
+  assert.equal(result.truncated, false);
+  assert.deepEqual(result.lines, result.hunks.flatMap((hunk) => hunk.lines));
+  assert.equal(result.lines.some((line) => line.type === "add" && line.text === "line 20 changed"), true);
+});
+
+test("buildFileDiff degrades instead of blocking when the diff exceeds its budget", () => {
+  // Every line changed: unbounded this measured ~16 s for a 512 KB file, which is
+  // long enough to freeze the preview dialog.
+  const original = Array.from({ length: 12_000 }, (_, index) => `export const value = compute(${index})`).join("\n");
+  const content = original.split("\n").map((line) => `// rewritten ${line}`).join("\n");
+  const start = Date.now();
+  const result = buildFileDiff(original, content, Number.MAX_SAFE_INTEGER, 50);
+  const elapsed = Date.now() - start;
+  assert.equal(result.truncated, true);
+  assert.deepEqual(result.hunks, []);
+  assert.deepEqual(result.lines, []);
+  assert.deepEqual(buildFileDiffHunks(original, content, Number.MAX_SAFE_INTEGER), []);
+  assert.ok(elapsed < 5_000, `gave up after ${elapsed} ms`);
+});
+
+test("fullDiffContext covers both sides and highlighting has a size ceiling", () => {
+  assert.equal(fullDiffContext("a\nb\n", "a\nb\nc\n"), 3);
+  assert.equal(fullDiffContext("", ""), 1);
+  assert.equal(buildFullFileDiff("a\n", "a\nb\n").length >= 2, true);
+  assert.equal(shouldHighlightText("x".repeat(MAX_HIGHLIGHT_CHARS)), true);
+  assert.equal(shouldHighlightText("x".repeat(MAX_HIGHLIGHT_CHARS + 1)), false);
 });
 
 test("diffVisibleSegments windows context around changes", () => {
