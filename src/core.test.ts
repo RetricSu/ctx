@@ -9,7 +9,9 @@ import {
   deleteClaimObject,
   initializeProject,
   inspectProject,
+  loadVerificationLock,
   relevantClaims,
+  sha256Text,
   upsertClaimObject,
   validateProject,
   verifyClaims,
@@ -118,6 +120,58 @@ test("line watches only become impacted when the selected lines change", () => {
   const impact = inspectProject(repo).impacts[0];
   assert.equal(impact?.claim_id, "a");
   assert.ok(impact?.causes.some((cause) => cause.reason === "anchor_changed"));
+});
+
+test("lines anchors keep the whole-file hash value for every line-ending shape", () => {
+  const cases: Array<{ name: string; content: string; start: number; end: number }> = [
+    { name: "lf with trailing newline", content: "first\nsecond\nthird\n", start: 2, end: 2 },
+    { name: "crlf", content: "first\r\nsecond\r\nthird\r\n", start: 2, end: 3 },
+    { name: "no trailing newline", content: "first\nsecond", start: 2, end: 5 },
+    { name: "range past the end", content: "only\n", start: 4, end: 9 },
+    { name: "range reaching the trailing empty line", content: "a\nb\n", start: 2, end: 3 },
+    { name: "single line without a newline", content: "solo", start: 1, end: 1 },
+    { name: "empty file", content: "", start: 1, end: 1 },
+    { name: "multibyte split across the read chunk", content: `${"x".repeat(65_530)}é\nsecond\nthird\n`, start: 1, end: 2 },
+    { name: "range crossing the read chunk", content: `${"y".repeat(70_000)}\nsecond\nthird\n`, start: 2, end: 3 },
+    { name: "lone carriage return inside the range", content: "a\rb\nsecond\n", start: 1, end: 2 },
+  ];
+  for (const item of cases) {
+    const repo = fixtureRepo();
+    writeFile(repo, "a.md", item.content);
+    initializeProject(repo);
+    writeClaim(repo, {
+      ...claim("a", "a.md"),
+      anchors: [{ kind: "file", path: "a.md", watch: "lines", line_start: item.start, line_end: item.end }],
+    });
+    verifyClaims(repo, ["a"]);
+    const expected = sha256Text(item.content.split(/\r?\n/).slice(item.start - 1, item.end).join("\n"));
+    const key = `lines:a.md:${item.start}:${item.end}`;
+    assert.equal(loadVerificationLock(repo).lock.claims.a?.anchors[key], expected, `hash for ${item.name}`);
+    assert.equal(inspectProject(repo).impacts.length, 0, `impacts for ${item.name}`);
+  }
+});
+
+test("a lines anchor reads only the bytes up to the last watched line", (t) => {
+  const repo = fixtureRepo();
+  const content = `${"line\n".repeat(200_000)}tail\n`;
+  writeFile(repo, "big.md", content);
+  initializeProject(repo);
+  writeClaim(repo, {
+    ...claim("a", "big.md"),
+    anchors: [{ kind: "file", path: "big.md", watch: "lines", line_start: 1, line_end: 3 }],
+  });
+  const readSync = fs.readSync;
+  let bytesRead = 0;
+  t.mock.method(fs, "readSync", (...args: Parameters<typeof fs.readSync>) => {
+    const read = Reflect.apply(readSync, fs, args) as number;
+    bytesRead += read;
+    return read;
+  });
+
+  verifyClaims(repo, ["a"]);
+
+  assert.ok(bytesRead > 0, "the anchor was hashed");
+  assert.ok(bytesRead <= 64 * 1024, `read ${bytesRead} bytes of a ${content.length}-byte file`);
 });
 
 test("a blocking policy downgrade remains blocking until explicitly verified", () => {

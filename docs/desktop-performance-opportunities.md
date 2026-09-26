@@ -43,6 +43,28 @@
 
 两轮合计新增 11 项测试（桌面快测 813 → 824）。本轮未做端到端请求计数：`App.tsx` 的接线只有 typecheck 与静态断言，仓库没有 DOM/React 渲染测试，所以“突发折叠为有界轮数”是在模块层证明的，PERF-03 原定的“人为发 100 个事件统计刷新轮数”仍需真实 Electron 或注入式计数才能完成。桌面 desk 分支的 hydration（`deskRunIds` 变化时重拉全部 desk runs）本轮未动。Forge 的 `task_3bca630163`（pair 事件跳过刷新）仍未实现，本轮刻意不改 `App.tsx:2777` 的跳过条件以避免与该待办冲突；两处代码位于不同函数，合并无冲突。
 
+## 第三轮实施（2026-09-26）：先量后改，判定不做 worker
+
+**先纠正了一个测量陷阱**：未验证的 claim 在 `projectImpacts` 的影响计算里直接落到 `unverified` 并 `continue`，根本不会重新哈希锚点（`src/core.ts:509-521`）。第一版探针用的是未验证 fixture，于是整条热点路径没被走到，读出 11 ms 的假结果。探针改为先 `verifyClaims` 写入验证锁后再测量——这也是真实仓库的常态。
+
+修正后的实测（`pnpm exec tsx scripts/context-check-bench.ts`，Node v24.8.0 / macOS arm64，单次同步调用的阻塞时间）：
+
+| 场景 | inspectProject | projectContextSnapshot |
+| --- | --- | --- |
+| 50 claims，锚点都是小文件 | 3 ms | 5–6 ms |
+| 1 claim，16 MB 文件的第 1–5 行 | **175 ms** | **172 ms** |
+| 1 claim，整文件锚点指向 16 MB 文件 | 30 ms | 32 ms |
+| 200 claims，16 MB 文件的行锚点 | 165 ms | **217 ms** |
+| 200 claims，16 MB 文件的整文件锚点 | 39 ms | 45 ms |
+
+结论：阻塞几乎全部来自行范围读取，而它只需要 5 行却把整个 16 MB 文件读进内存并按行切分（`split(/\r?\n/)` 生成数百万个字符串）。整文件锚点的 30–46 ms 是 sha256 全面哈希的固有成本，没有算法层面的捷径。
+
+**改动**：`src/core.ts` 的 `readLineRange` 改为只读取到最后一个所需行为止（64 KiB 分块 + `StringDecoder` 处理跨块多字节字符），输出语义与原实现逐字节相同。没有引入 worker/子进程：实测表明不需要线程生命周期管理，避免了新增 worker 入口、消息协议与失效策略的复杂度。
+
+**改善**：同样场景下 1 claim 行锚点 172 ms → 2 ms；200 claims 行锚点 217 ms → 18 ms；整文件锚点不变（32–46 ms）。`src/core.test.ts` 新增 2 项测试：10 种换行/边界形态（LF、CRLF、无尾换行、越界范围、空文件、跨块多字节、跨块范围、行内单独 `\r`）下验证锁里的 hash 与原实现逐字节相同，且用 `fs.readSync` 计数证明行锚点对 1 MB 文件只读取不超过 64 KiB（core 测试 19 → 21）。
+
+**残留**：整文件锚点对超大文件仍是整文件读取 + 哈希（16 MB 约 32–46 ms，且峰值内存为一个 16 MB 字符串）。若后续要再降，可改为流式 `hash.update`（用 `StringDecoder` 分块解码，哈希值与现在相同），收益主要是峰值内存而非 CPU；本轮未做，因为改动会触及验证哈希语义，收益不足。
+
 ## 优先级总览
 
 P1 表示建议首先投入；P2 表示值得排队或先测量，不表示已经测得用户卡顿。成本是相对实现范围，不是工时承诺。
@@ -109,8 +131,9 @@ P1 表示建议首先投入；P2 表示值得排队或先测量，不表示已�
 ## PERF-05：复用检查结果，隔离同步 Context 计算
 
 - **证据**：`desktop/main/project-helpers.ts:718` 的 `projectContextSnapshot` 先 `inspectProject`，再调用 `inspectCtx`；后者在 `:701` 又 `inspectProject`。主进程入口包括 `desktop/main/project-service.ts:1951` 和 `:1320`。`src/core.ts:216` 执行验证及影响计算，`:754` 的 anchorHash 同步读取并哈希文件，`:1122` 的行范围读取也先同步读完整文件。外层声明 async 不会让这些同步操作离开主线程。
-- **任务范围**：第一步从同一个 ProjectState 派生状态与图，避免一次请求检查两遍。第二步量 event-loop delay，再将只读检查放入 worker/子进程；暂不将写操作并发化。worker 使用同一 deterministic core，不增加 LLM，也不自动 verify 或接受任何 Context。
-- **验收**：同一 snapshot 请求只执行一次 inspect；与原实现的 claims、diagnostics、impacts 完全一致；大仓库检查期间主进程仍可响应 IPC；对检查途中仓库变化采用失效/重试，交付验收必须使用新的准确结果，不能拿陈旧缓存放行。
+- **已量结果（第三轮）**：`scripts/context-check-bench.ts` 显示主进程阻塞几乎全部来自行范围读取，而不是整文件哈希；实测后**判定不需要 worker/子进程**，改为只读所需行即可。剩余成本是整文件锚点对超大文件做 sha256 的固有开销（16 MB 约 32–46 ms），低于启动 worker 的复杂度门槛。
+- **任务范围**：第一步从同一个 ProjectState 派生状态与图，避免一次请求检查两遍。第二步量 event-loop delay 后再决定是否隔离：实测结论是不隔离，改为消除行范围读取的全文件扫描；暂不将写操作并发化。
+- **验收**：同一 snapshot 请求只执行一次 inspect；与原实现的 claims、diagnostics、impacts 完全一致；行范围锚点的 hash 必须与原实现逐字节相同（否则既有验证锁会失效）；实测主进程阻塞时间下降。
 
 ## PERF-06：隔离流式更新并复用消息渲染
 

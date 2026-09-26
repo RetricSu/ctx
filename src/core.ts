@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import {
   ANCHOR_WATCH_MODES,
   CLAIM_LIFECYCLES,
@@ -32,6 +33,8 @@ import {
 } from "./path-utils.js";
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+/** Chunk size for reading only the wanted lines of a file-anchor target. */
+const LINE_READ_CHUNK_BYTES = 64 * 1024;
 const DEFAULT_AGENT_SKILL = [
   "---",
   "name: use-ctx",
@@ -1119,9 +1122,33 @@ function validateLineNumbers(start?: number, end?: number): boolean {
   return Number.isInteger(end) && end >= start;
 }
 
+/**
+ * Text of lines `lineStart..lineEnd` joined with "\n", with the same semantics as
+ * splitting the whole file: a `\r` before a newline is dropped, a trailing newline
+ * adds a final empty line, and a range past the end of the file yields the lines
+ * that exist. Only the bytes up to the last wanted line are read, so a lines
+ * anchor does not pull an entire large file into memory to hash a few lines.
+ */
 function readLineRange(filePath: string, lineStart: number, lineEnd: number): string {
-  const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
-  return lines.slice(lineStart - 1, lineEnd).join("\n");
+  const decoder = new StringDecoder("utf8");
+  const pieces: string[] = [];
+  let terminators = 0;
+  const handle = fs.openSync(filePath, "r");
+  try {
+    const buffer = Buffer.allocUnsafe(LINE_READ_CHUNK_BYTES);
+    while (terminators < lineEnd) {
+      const read = fs.readSync(handle, buffer, 0, buffer.length, null);
+      if (read <= 0) break;
+      const piece = decoder.write(buffer.subarray(0, read));
+      pieces.push(piece);
+      for (let index = piece.indexOf("\n"); index >= 0; index = piece.indexOf("\n", index + 1)) {
+        terminators += 1;
+      }
+    }
+  } finally {
+    fs.closeSync(handle);
+  }
+  return pieces.join("").split(/\r?\n/).slice(lineStart - 1, lineEnd).join("\n");
 }
 
 function sameDirectory(left: string, right: string): boolean {
