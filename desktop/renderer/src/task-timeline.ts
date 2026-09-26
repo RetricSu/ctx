@@ -248,13 +248,76 @@ export function appendRunEventRecords(
   current: TaskTimelineItem[],
   records: RunEventRecord[],
 ): TaskTimelineItem[] {
-  let next = current;
+  if (records.length === 0) return current;
+  // Index the common persisted identities once. Reuse the single-event reducer
+  // on matched items so hydration and live updates retain the same merge rules.
+  let next = [...current];
+  let changed = false;
+  const byRecord = new Map<string, number>();
+  const byFollowup = new Map<string, number>();
+  const byTool = new Map<string, number>();
+  let hasLocal = false;
+  const toolKey = (event: Extract<TaskRunEvent, { kind: "tool" }>) =>
+    JSON.stringify([event.taskId, event.sessionId, event.callId]);
+  const indexItem = (item: TaskTimelineItem, index: number) => {
+    if (item.kind === "local") {
+      hasLocal = true;
+      return;
+    }
+    const event = item.event;
+    if (event.recordId && !byRecord.has(event.recordId)) byRecord.set(event.recordId, index);
+    if (event.kind === "followup" && !byFollowup.has(event.messageId)) byFollowup.set(event.messageId, index);
+    if (event.kind === "tool" && event.callId) byTool.set(toolKey(event), index);
+  };
+  const rebuild = () => {
+    byRecord.clear();
+    byFollowup.clear();
+    byTool.clear();
+    hasLocal = false;
+    next.forEach(indexItem);
+  };
+  rebuild();
   for (const record of records) {
     const event = taskRunEventFromRecord(record);
     if (!event) continue;
-    next = appendRunEvent(next, event, `persisted-${record.id}`, record.createdAt);
+    const recordIndex = byRecord.get(record.id);
+    const index = recordIndex ?? (event.kind === "followup" ? byFollowup.get(event.messageId)
+      : event.kind === "tool" && event.callId ? byTool.get(toolKey(event)) : undefined);
+    // Legacy tools without call IDs depend on the chronologically last item;
+    // optimistic followups depend on attachment matching. Keep their exact path.
+    if ((recordIndex === undefined && event.kind === "tool" && !event.callId)
+      || (index === undefined && hasLocal && event.kind === "followup" && event.source !== "initial")) {
+      next = appendRunEvent(sortTimeline(next), event, `persisted-${record.id}`, record.createdAt);
+      changed = true;
+      rebuild();
+      continue;
+    }
+    if (index === undefined) {
+      const item: TaskTimelineItem = {
+        id: `persisted-${record.id}`, kind: "run", taskId: event.taskId, event,
+        sequence: event.sequence, createdAt: record.createdAt, updatedAt: record.createdAt,
+      };
+      next.push(item);
+      indexItem(item, next.length - 1);
+      changed = true;
+      continue;
+    }
+    const previous = next[index]!;
+    const merged = appendRunEvent([previous], event, `persisted-${record.id}`, record.createdAt)[0]!;
+    if (merged === previous) continue;
+    // Reordering an existing item can change stable-sort tie order. Sort before
+    // replacing it, just as the live reducer does, then rebuild the indices.
+    if (timelineOrder(previous.sequence, previous.createdAt) !== timelineOrder(merged.sequence, merged.createdAt)) {
+      next = appendRunEvent(sortTimeline(next), event, `persisted-${record.id}`, record.createdAt);
+      rebuild();
+    } else {
+      if (previous.kind === "run" && previous.event.recordId) byRecord.delete(previous.event.recordId);
+      next[index] = merged;
+      indexItem(merged, index);
+    }
+    changed = true;
   }
-  return next;
+  return changed ? sortTimeline(next) : current;
 }
 
 function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {

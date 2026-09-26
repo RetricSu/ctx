@@ -4866,6 +4866,26 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "oversized-change",
+        title: "Change too large to diff",
+        note: "every line changed; falls back to the file plus a notice instead of blocking on the diff",
+        frame: "file-preview",
+        render: () => {
+          const lines = Array.from({ length: 12_800 }, (_, index) => `export const value${index} = compute(${index});`);
+          return (
+            <FilePreviewFixture
+              preview={makeFilePreview({
+                status: "modified",
+                additions: 12_800,
+                deletions: 12_800,
+                original: `${lines.join("\n")}\n`,
+                content: `${lines.map((line) => `// rewritten ${line}`).join("\n")}\n`,
+              })}
+            />
+          );
+        },
+      },
+      {
         id: "changes-context",
         title: "With changes · more context",
         note: "collapsed context around the edit; expand or scroll to load the rest",

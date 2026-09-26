@@ -3,6 +3,49 @@ import test from "node:test";
 import type { AgentRun, RunEventRecord, TaskRecord, TaskRunEvent } from "../../shared/ipc.js";
 import { appendLocalMessage, appendRunEvent, appendRunEventRecords, buildMessageTimings, extractPairNails, shouldShowAgentWorkingHint, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
+test("batch hydration matches live merging for shuffled identities, ties, and optimistic messages", () => {
+  for (let seed = 1; seed <= 30; seed++) {
+    let randomState = seed;
+    const random = (max: number) => {
+      randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
+      return randomState % max;
+    };
+    const current = appendLocalMessage([], "task-1", "followup 0", "local", { occurredAt: "2026-01-01T00:00:00.000Z" });
+    const records: RunEventRecord[] = [];
+    let expected = current;
+    for (let i = 0; i < 200; i++) {
+      const sequence = random(40) + 1;
+      const at = new Date(Date.UTC(2026, 0, 1) + sequence).toISOString();
+      const base = { taskId: "task-1", runId: `run-${random(3)}`, recordId: `record-${random(120)}`, sequence, occurredAt: at };
+      const key = random(8);
+      let event: TaskRunEvent;
+      switch (random(4)) {
+        case 0: event = { ...base, kind: "text", sessionId: "s", text: "x".repeat(i + 1) }; break;
+        case 1: event = { ...base, kind: "tool", sessionId: "s", tool: "bash", status: i % 2 ? "completed" : "running", callId: key === 0 ? null : `call-${key}`, title: null, detail: `Output\n${i}` }; break;
+        case 2: event = { ...base, kind: "followup", messageId: `followup-${key}`, message: `followup ${key}`, status: i % 2 ? "sent" : "queued", source: "followup" }; break;
+        default: event = { ...base, kind: "status", status: "running", message: `step ${i}` };
+      }
+      records.push({ id: base.recordId, runId: base.runId, taskId: base.taskId, sequence, createdAt: at, kind: event.kind, payload: { ...event } });
+      expected = appendRunEvent(expected, event, `persisted-${base.recordId}`, at);
+    }
+    const before = structuredClone(current);
+    assert.deepEqual(appendRunEventRecords(current, records), expected, `seed ${seed}`);
+    assert.deepEqual(current, before, "hydration must not mutate its input");
+  }
+});
+
+test("replaying unchanged persisted history preserves timeline identity", () => {
+  const record: RunEventRecord = {
+    id: "text-1", runId: "run-1", taskId: "task-1", sequence: 1,
+    createdAt: "2026-01-01T00:00:00.000Z", kind: "text", payload: { sessionId: "s", text: "hello" },
+  };
+  const current = appendRunEventRecords([], [record]);
+  assert.equal(appendRunEventRecords(current, [record]), current);
+  const next = appendRunEventRecords(current, [{ ...record, payload: { sessionId: "s", text: "hello again" } }]);
+  assert.equal(next.length, 1);
+  assert.equal(next[0]?.kind === "run" && next[0].event.kind === "text" ? next[0].event.text : null, "hello again");
+});
+
 test("task timeline keeps canonical text events around a follow-up", () => {
   let timeline: TaskTimelineItem[] = [];
   for (let index = 0; index < 300; index += 1) {

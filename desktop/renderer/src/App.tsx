@@ -83,6 +83,8 @@ import { WorktreeManager } from "./components/WorktreeManager.js";
 import { ImagePreview } from "./components/ImagePreview.js";
 import { type HandoffProgressState } from "./components/Conversation.js";
 import { runtimeDisplayName } from "../../shared/runtime-labels.js";
+import { createSingleFlight } from "../../shared/single-flight.js";
+import { createRunHydration } from "./run-hydration.js";
 import {
   composerPlaceholder,
   currentMemoryQuestion,
@@ -666,7 +668,7 @@ export function App(): ReactElement {
   composerImageAttachmentsRef.current = composerImageAttachments;
   composerFileAttachmentsRef.current = composerFileAttachments;
 
-  const refreshWorkspace = useCallback(async () => {
+  const runWorkspaceRefresh = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++workspaceRequestRef.current;
@@ -700,6 +702,17 @@ export function App(): ReactElement {
     });
     setSelectedTaskId((current) => current && nextTasks.some((task) => task.id === current) ? current : null);
   }, []);
+
+  // A burst of task or workflow events must not start one full workspace read per
+  // event: keep one refresh in flight and at most one queued behind it. Callers
+  // still wait for a read that started after their own call.
+  const runWorkspaceRefreshRef = useRef(runWorkspaceRefresh);
+  runWorkspaceRefreshRef.current = runWorkspaceRefresh;
+  const workspaceRefreshRef = useRef<(() => Promise<void>) | null>(null);
+  if (!workspaceRefreshRef.current) {
+    workspaceRefreshRef.current = createSingleFlight(() => runWorkspaceRefreshRef.current());
+  }
+  const refreshWorkspace = workspaceRefreshRef.current;
 
   const loadAppInfo = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -2580,12 +2593,13 @@ export function App(): ReactElement {
     return () => { cancelled = true; };
   }, [deliveryReview?.taskId, memberLive, selectedTask?.id, selectedTask?.status]);
 
+  const runHydration = useMemo(() => createRunHydration(), []);
+
   useEffect(() => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || agentRuns.length === 0) return;
     const runsToHydrate = agentRuns.filter((run) => run.taskId === selectedTask.id);
     if (runsToHydrate.length === 0) return;
-    let cancelled = false;
     const mainRuns = runsToHydrate.filter((run) => run.lane !== "side" && run.lane !== "member" && run.lane !== "direct" && run.lane !== "pair");
     const sideHydrate = runsToHydrate.filter((run) => run.lane === "side");
     const memberHydrate = runsToHydrate.filter((run) => run.lane === "member" || run.lane === "direct" || run.lane === "pair");
@@ -2595,16 +2609,31 @@ export function App(): ReactElement {
       else if (run.lane === "pair") pairRunIdsRef.current.add(run.id);
       else memberRunIdsRef.current.add(run.id);
     }
+    // Only runs whose history is not in the timeline yet: a workspace update on a
+    // task with many runs must not re-read every run's events.
+    const claim = runHydration.claim(selectedTask.id, runsToHydrate);
+    const pending = claim.runs;
+    if (pending.length === 0) return;
+    const pendingIds = new Set(pending.map((run) => run.id));
+    const onlyPending = (runs: typeof runsToHydrate) => runs.filter((run) => pendingIds.has(run.id));
+    let cancelled = false;
     void Promise.all([
-      Promise.all(mainRuns.map(async (run) => api.listRunEvents(run.id))),
-      Promise.all(sideHydrate.map(async (run) => api.listRunEvents(run.id))),
-      Promise.all(memberHydrate.map(async (run) => api.listRunEvents(run.id))),
+      Promise.all(onlyPending(mainRuns).map(async (run) => api.listRunEvents(run.id))),
+      Promise.all(onlyPending(sideHydrate).map(async (run) => api.listRunEvents(run.id))),
+      Promise.all(onlyPending(memberHydrate).map(async (run) => api.listRunEvents(run.id))),
     ]).then(([mainEvents, sideEvents, memberEvents]) => {
-      if (cancelled) return;
+      if (cancelled) {
+        // Superseded while the histories were in flight: their results are dropped,
+        // so give the reservation back and let the next update fetch them again.
+        claim.release();
+        return;
+      }
       setTaskTimeline((current) => appendRunEventRecords(current, mainEvents.flat()));
       setSideTimeline((current) => appendRunEventRecords(current, sideEvents.flat()));
       setMemberTimeline((current) => appendRunEventRecords(current, memberEvents.flat()));
     }).catch((error) => {
+      // A failed fetch stays unhydrated so the next workspace update retries it.
+      claim.release();
       if (!cancelled) setNotice(errorMessage(error));
     });
     return () => { cancelled = true; };

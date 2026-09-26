@@ -82,6 +82,15 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(appSource, /New task in project/);
 });
 
+test("workspace refreshes and run hydration are coalesced instead of running per event", () => {
+  assert.match(appSource, /createSingleFlight\(\(\) => runWorkspaceRefreshRef\.current\(\)\)/);
+  assert.match(appSource, /runHydration\.claim\(selectedTask\.id, runsToHydrate\)/);
+  assert.match(appSource, /if \(cancelled\) \{[\s\S]{0,200}?claim\.release\(\);/, "a superseded hydration pass must release its claim");
+  assert.match(appSource, /onlyPending\(mainRuns\)\.map\(/);
+  assert.match(appSource, /onlyPending\(sideHydrate\)\.map\(/);
+  assert.match(appSource, /onlyPending\(memberHydrate\)\.map\(/);
+});
+
 test("the ctx brand mark replaces the generic brain icon throughout the shell", () => {
   assert.match(projectHomeSource, /ctx-logo\.png/);
   assert.match(sidebarSource, /ctx-logo\.png/);
@@ -1517,7 +1526,10 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(filePreviewSource, /structuredPatch/);
   assert.match(filePreviewSource, /role="dialog"/);
   assert.match(filePreviewSource, /event\.key === "Escape"/);
-  assert.match(filePreviewSource, /buildFullFileDiff/);
+  assert.match(filePreviewSource, /buildFileDiff\(sides\.original, sides\.content, fullDiffContext\(/);
+  assert.match(filePreviewSource, /diff\?\.truncated \?/);
+  assert.match(filePreviewSource, /too large to lay out line by line/);
+  assert.match(filePreviewSource, /shouldHighlightText\(/);
   assert.match(filePreviewSource, /file-preview-gap/);
   assert.doesNotMatch(filePreviewSource, /file-preview-tabs/);
   assert.match(filePreviewSource, /const highlighted = useMemo/);

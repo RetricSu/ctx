@@ -231,8 +231,8 @@ export class ProjectService {
   }
 
   async listProjects(): Promise<SavedProject[]> {
-    const state = await this.loadState();
-    return Object.values(state.repos)
+    const repos = await this.store.readSection("repos");
+    return Object.values(repos)
       .map((repo) => this.toSavedProject(repo))
       .sort((left, right) => {
         if (left.kind !== right.kind) return left.kind === "inbox" ? -1 : 1;
@@ -252,8 +252,8 @@ export class ProjectService {
   }
 
   async listTasks(): Promise<TaskRecord[]> {
-    const state = await this.loadState();
-    return Object.values(state.tasks).sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    const tasks = await this.store.readSection("tasks");
+    return Object.values(tasks).sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
   async recoverTransientTasksAfterRestart(): Promise<TaskRecord[]> {

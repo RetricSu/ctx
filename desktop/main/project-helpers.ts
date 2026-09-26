@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { inspectProject } from "../../src/core.js";
-import type { ContextClaim } from "../../src/types.js";
+import type { ContextClaim, ProjectState } from "../../src/types.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { MAX_MEMORY_QUESTIONS, sourceInventoryHash } from "./candidates.js";
 import type { DesktopStateV4 } from "./desktop-state-store.js";
@@ -693,12 +693,12 @@ export function isCtxRemovalDirty(status: CtxStatus, dirtySummary: string[]): bo
   return status === "uninitialized" && dirtySummary.length > 0 && dirtySummary.every(isCtxScopedDirtyEntry);
 }
 
-export function inspectCtx(repoRoot: string): { status: CtxStatus; summary: string } {
+export function inspectCtx(repoRoot: string, inspected?: ProjectState): { status: CtxStatus; summary: string } {
   if (!fs.existsSync(path.join(repoRoot, ".ctx"))) {
     return { status: "uninitialized", summary: "ctx is not initialized." };
   }
 
-  const state = inspectProject(repoRoot);
+  const state = inspected ?? inspectProject(repoRoot);
   const errors = state.diagnostics.filter((diagnostic) => diagnostic.level === "error");
   if (errors.length > 0) {
     return { status: "needs_attention", summary: errors[0]?.message ?? "ctx has validation errors." };
@@ -717,7 +717,7 @@ export function inspectCtx(repoRoot: string): { status: CtxStatus; summary: stri
 
 export function projectContextSnapshot(repoId: string, repoRoot: string, loadedAt: string): ProjectContextSnapshot {
   const state = inspectProject(repoRoot);
-  const contextStatus = inspectCtx(repoRoot);
+  const contextStatus = inspectCtx(repoRoot, state);
   const impactsById = new Map(state.impacts.map((impact) => [impact.claim_id, impact]));
   const invalidIds = new Set(
     state.diagnostics

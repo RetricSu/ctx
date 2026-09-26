@@ -5,6 +5,11 @@ import test from "node:test";
 
 const mainSource = readFileSync(path.join(process.cwd(), "desktop", "main", "index.ts"), "utf8");
 
+test("tray badge refreshes collapse into one read plus one queued read", () => {
+  assert.match(mainSource, /async function runTrayBadgeUpdate\(\): Promise<void>/);
+  assert.match(mainSource, /const updateTrayBadge = createSingleFlight\(\(\) => runTrayBadgeUpdate\(\)\)/);
+});
+
 test("Electron permits trusted clipboard writes and audio capture, and keeps other media denied", () => {
   assert.match(mainSource, /setPermissionCheckHandler/);
   assert.match(mainSource, /clipboard-sanitized-write/);

@@ -17,6 +17,7 @@ import { ProjectService, type CapturedDeliverySnapshot } from "./project-service
 import { AgentService, intersectAccessModes, resolveInventoryRuntimeTarget, type PreparedAgentRun, type PreparedDeskRun } from "./agent-service.js";
 import { AgentPromptBuilder, extractContinuityCandidates } from "./agent-prompt-builder.js";
 import { RunEventStore } from "./run-event-store.js";
+import { RuntimeEventQueue } from "./runtime-event-queue.js";
 import { WorkflowService } from "./workflow-service.js";
 import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolApprovalRequest, type ToolContext } from "./agent-tools.js";
@@ -2696,10 +2697,8 @@ export class TaskRunService {
   }
 
   private listenToService(active: ActiveRun): void {
-    let chain = Promise.resolve();
-    active.unsubscribe = active.service.subscribe((event) => {
-      chain = chain.then(() => this.handleServiceEvent(active, event).catch(() => undefined));
-    });
+    const queue = new RuntimeEventQueue((event) => this.handleServiceEvent(active, event));
+    active.unsubscribe = active.service.subscribe((event) => queue.push(event));
   }
 
   private async handleServiceEvent(active: ActiveRun, event: AgentRuntimeEvent): Promise<void> {
