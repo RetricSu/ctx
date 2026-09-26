@@ -1116,6 +1116,33 @@ function ToolRunningForceEndFixture(): ReactElement {
   );
 }
 
+function ToolStackCompactFixture(props: { dark?: boolean } = {}): ReactElement {
+  useLayoutEffect(() => {
+    if (!props.dark) return;
+    const previous = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = "dark";
+    return () => {
+      if (previous) document.documentElement.dataset.theme = previous;
+      else delete document.documentElement.dataset.theme;
+    };
+  }, [props.dark]);
+  return (
+    <section className="thread" aria-label="Tool stack compact">
+      <div className="tool-event-stack">
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="bash" title='rg "project-row" desktop/renderer/src/' detail='rg "project-row" desktop/renderer/src/' status="completed" />
+        <ToolEvent tool="bash" title='rg -n -C 20 "project-row" desktop/renderer/src/app.css' detail='rg -n -C 20 "project-row" desktop/renderer/src/app.css' status="completed" />
+        <ToolEvent tool="bash" title='rg "stroke" desktop/renderer/' detail='rg "stroke" desktop/renderer/' status="completed" />
+        <ToolEvent tool="bash" title='rg -n -C 5 "stroke-width" desktop/renderer/src/app.css' detail='rg -n -C 5 "stroke-width" desktop/renderer/src/app.css' status="completed" />
+        <ToolEvent tool="read" title="docs/desktop-design-language.md" detail="path: docs/desktop-design-language.md" status="completed" />
+      </div>
+    </section>
+  );
+}
+
 function SideChatSourceFixture(): ReactElement {
   return (
     <div className="user-message-group">
@@ -4253,6 +4280,20 @@ const catalog: FixtureSection[] = [
         note: "runtime tools disclose turn interruption; ctx-hosted tools disclose precise cancellation",
         width: 720,
         render: () => <ToolRunningForceEndFixture />,
+      },
+      {
+        id: "tools-compact",
+        title: "Compact tool stack",
+        note: "completed tool call logs in a tight compact stack",
+        width: 720,
+        render: () => <ToolStackCompactFixture />,
+      },
+      {
+        id: "tools-compact-dark",
+        title: "Compact tool stack · dark",
+        note: "completed tool call logs in a tight compact stack, dark theme",
+        width: 720,
+        render: () => <ToolStackCompactFixture dark />,
       },
     ],
   },

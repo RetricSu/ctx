@@ -98,9 +98,24 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
     let toolBuffer: ReactElement[] = [];
     let toolStackKey = "";
     let toolStackRunId: string | null = null;
+    const flushTools = () => {
+      if (toolBuffer.length === 0) return;
+      rendered.push(<div className="tool-event-stack" data-run-id={toolStackRunId || undefined} key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
+      toolBuffer = [];
+      toolStackKey = "";
+      toolStackRunId = null;
+    };
     const flushText = () => {
       if (!textKey) return;
       const copyText = stripContinuityCandidates(textBuffer);
+      if (!copyText.trim()) {
+        textBuffer = "";
+        textKey = "";
+        textTimingKey = "";
+        textRunId = null;
+        return;
+      }
+      flushTools();
       const runId = textRunId;
       rendered.push(
         <ThreadMessage
@@ -123,13 +138,6 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
       textKey = "";
       textTimingKey = "";
       textRunId = null;
-    };
-    const flushTools = () => {
-      if (toolBuffer.length === 0) return;
-      rendered.push(<div className="tool-event-stack" data-run-id={toolStackRunId || undefined} key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
-      toolBuffer = [];
-      toolStackKey = "";
-      toolStackRunId = null;
     };
     // The runtime-switch handoff is a status notice, not a task-status chip: it
     // spells out what the desk is doing during the blank hand-off window and, on
@@ -170,7 +178,6 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
         const eventRunId = event.runId ?? null;
         if (textKey && textRunId !== eventRunId) flushText();
         if (!textKey) {
-          flushTools();
           textKey = item.id;
           textRunId = eventRunId;
         }

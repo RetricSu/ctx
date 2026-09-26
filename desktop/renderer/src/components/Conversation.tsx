@@ -919,7 +919,7 @@ export function ToolEvent(props: {
         <strong>{presentation.label}</strong>
         {presentation.subject ? <span className="tool-event-subject" title={presentation.tooltip || undefined}>{presentation.subject}</span> : null}
         <small>{status.icon}{status.label}</small>
-        {hasDetails ? <ChevronRight className="tool-event-chevron" size={14} /> : <span />}
+        {hasDetails ? <ChevronRight className="tool-event-chevron" size={13} /> : <span />}
       </summary>
       {hasDetails ? (
         <div className="tool-event-content">
@@ -973,16 +973,16 @@ function toolPresentation(tool: string, title: string | null | undefined, sectio
   const todos = todoItems(sections);
   if (/todo|plan/.test(normalized) || todos.length > 0) {
     const subject = todos.length ? `${todos.length} tasks` : toolEventSubject(tool, title, sections);
-    return { label: "Updated plan", subject, tooltip: subject, icon: <CircleCheck size={14} /> };
+    return { label: "Updated plan", subject, tooltip: subject, icon: <CircleCheck size={13} /> };
   }
   const selected = selectToolSubject(tool, title, sections);
-  if (/bash|shell|command|terminal|commandexecution/.test(normalized)) return { label: "Ran command", ...selected, icon: <SquareTerminal size={14} /> };
-  if (/read|file/.test(normalized) && !/edit|write|change/.test(normalized)) return { label: "Read", ...selected, icon: <FileCode2 size={14} /> };
-  if (/edit|write|patch|change/.test(normalized)) return { label: "Changed files", ...selected, icon: <FileCode2 size={14} /> };
-  if (/grep|glob|search|find/.test(normalized)) return { label: "Searched", ...selected, icon: <Search size={14} /> };
-  if (/web|fetch|browser/.test(normalized)) return { label: "Opened web", ...selected, icon: <Globe2 size={14} /> };
-  if (/assignsquadmember/.test(normalized)) return { label: "Assign squad member", ...selected, icon: <Users size={14} /> };
-  return { label: titleCaseTool(tool), ...selected, icon: <Wrench size={14} /> };
+  if (/bash|shell|command|terminal|commandexecution/.test(normalized)) return { label: "Ran command", ...selected, icon: <SquareTerminal size={13} /> };
+  if (/read|file/.test(normalized) && !/edit|write|change/.test(normalized)) return { label: "Read", ...selected, icon: <FileCode2 size={13} /> };
+  if (/edit|write|patch|change/.test(normalized)) return { label: "Changed files", ...selected, icon: <FileCode2 size={13} /> };
+  if (/grep|glob|search|find/.test(normalized)) return { label: "Searched", ...selected, icon: <Search size={13} /> };
+  if (/web|fetch|browser/.test(normalized)) return { label: "Opened web", ...selected, icon: <Globe2 size={13} /> };
+  if (/assignsquadmember/.test(normalized)) return { label: "Assign squad member", ...selected, icon: <Users size={13} /> };
+  return { label: titleCaseTool(tool), ...selected, icon: <Wrench size={13} /> };
 }
 
 function renderToolSection(section: ParsedToolSection, index: number): ReactElement {
@@ -1031,10 +1031,10 @@ function renderToolSection(section: ParsedToolSection, index: number): ReactElem
 }
 
 function toolStatus(status?: string): { label: string; icon: ReactElement } {
-  if (status === "completed") return { label: "Done", icon: <CircleCheck size={13} /> };
-  if (status === "error") return { label: "Failed", icon: <CircleAlert size={13} /> };
-  if (status === "running") return { label: "Running", icon: <LoaderCircle className="tool-event-spinner" size={13} /> };
-  return { label: "Queued", icon: <Clock3 size={13} /> };
+  if (status === "completed") return { label: "Done", icon: <CircleCheck size={12} /> };
+  if (status === "error") return { label: "Failed", icon: <CircleAlert size={12} /> };
+  if (status === "running") return { label: "Running", icon: <LoaderCircle className="tool-event-spinner" size={12} /> };
+  return { label: "Queued", icon: <Clock3 size={12} /> };
 }
 
 export function PermissionPrompt(props: {
