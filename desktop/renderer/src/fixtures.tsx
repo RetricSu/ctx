@@ -1619,6 +1619,15 @@ const sidebarProject: SavedProject = {
 
 const sidebarProjects: SavedProject[] = [sidebarProject];
 
+const multiSidebarProjects: SavedProject[] = [
+  { ...sidebarProject, repoId: "repo-inbox", name: "Inbox", kind: "inbox" },
+  { ...sidebarProject, repoId: "repo-icam", name: "icam" },
+  sidebarProject,
+  { ...sidebarProject, repoId: "repo-obfuscate", name: "obfuscate-player" },
+  { ...sidebarProject, repoId: "repo-ckb", name: "ckb-on-ramp" },
+  { ...sidebarProject, repoId: "repo-builder", name: "builderPulse" },
+];
+
 const sidebarTasks: TaskRecord[] = [
   makeTask("running"),
   { ...makeTask("delivery_review"), id: "task-fixture-2", title: "Polish the agent dock panel" },
@@ -2769,7 +2778,7 @@ const catalog: FixtureSection[] = [
     files: ["Sidebar.tsx"],
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
-      { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar /> },
+      { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={multiSidebarProjects} /> },
       { id: "project-menu-active-check", title: "Project menu · active check", note: "menu shows green status dot for active acceptance check", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={[{ ...sidebarProject, acceptCheck: "pnpm test" }]} /> },
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
       { id: "checking", title: "Runtime checking", frame: "sidebar", render: () => <AgentDockFixture checking /> },
@@ -2828,6 +2837,7 @@ const catalog: FixtureSection[] = [
         render: () => (
           <AgentDockFixture
             openDock={false}
+            projects={multiSidebarProjects}
             selectedTaskId="label-3"
             tasks={[
               { ...makeFloorTask("label-1", "running", "Add GitHub-style labels to tasks"), label: "feat" },
@@ -2848,6 +2858,7 @@ const catalog: FixtureSection[] = [
         render: () => (
           <AgentDockFixture
             openDock={false}
+            projects={multiSidebarProjects}
             selectedTaskId="label-3"
             appSettings={{ ...DEFAULT_APP_SETTINGS, theme: "dark" }}
             tasks={[

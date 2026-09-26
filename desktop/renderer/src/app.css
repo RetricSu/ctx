@@ -247,6 +247,10 @@ select:disabled {
 }
 
 .sidebar-brand-actions .icon-button .lucide,
+.sidebar-section-heading .icon-button .lucide,
+.project-row-main > .lucide,
+.project-row-actions .icon-button .lucide,
+.empty-project > .lucide,
 .reminders-control > summary .lucide {
   stroke-width: 1.55;
 }
@@ -270,8 +274,8 @@ select:disabled {
 }
 
 button.project-row {
-  grid-template-columns: 21px minmax(0, 1fr) auto;
-  padding: 0 10px;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  padding: 0 var(--space-3);
 }
 
 .sidebar-section-heading {
@@ -315,7 +319,7 @@ button.project-row {
   align-items: center;
   gap: 2px;
   border-radius: var(--radius-row);
-  padding: 0 4px 0 10px;
+  padding: 0 4px 0 var(--space-3);
   color: var(--text-secondary);
   font-size: var(--text-lg);
 }
@@ -324,7 +328,7 @@ button.project-row {
   display: grid;
   min-width: 0;
   height: var(--row-height);
-  grid-template-columns: 21px minmax(0, 1fr) auto;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-3);
   border: 0;

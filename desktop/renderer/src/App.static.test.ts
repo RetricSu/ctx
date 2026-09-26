@@ -143,7 +143,7 @@ test("New task uses the default inbox instead of the selected project", () => {
   assert.match(projectHomeSource, /What should we do\?/);
   assert.match(projectHomeSource, /isInboxProject\(props\.project\)/);
   assert.match(sidebarSource, /isInboxProject\(project\)/);
-  assert.match(sidebarSource, /<Inbox size=\{19\}/);
+  assert.match(sidebarSource, /<Inbox size=\{16\}/);
   assert.match(sidebarSource, /isInboxProject\(project\) \? null : \(/);
 });
 
