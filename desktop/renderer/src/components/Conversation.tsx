@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import React, { Fragment, memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import {
   Bot,
@@ -675,14 +675,19 @@ export function TaskStartNotice(props: {
   );
 }
 
-export function MarkdownMessage(props: { text: string }): ReactElement {
+const MemoizedMarkdownMessage = memo(function MemoizedMarkdownMessage(props: { text: string }): ReactElement {
+  const blocks = useMemo(() => parseMarkdownBlocks(props.text), [props.text]);
   return (
     <div className="markdown-body assistant-copy">
-      {parseMarkdownBlocks(props.text).map((block, index) => (
+      {blocks.map((block, index) => (
         <MarkdownBlockView block={block} key={`${block.type}-${index}`} />
       ))}
     </div>
   );
+});
+
+export function MarkdownMessage(props: { text: string }): ReactElement {
+  return <MemoizedMarkdownMessage text={props.text} />;
 }
 
 const SQUAD_ASSIGNMENT_FOOTER = "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.";
@@ -753,7 +758,7 @@ export function SquadAssignmentResult(props: {
   );
 }
 
-function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
+const MarkdownBlockView = memo(function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
   const block = props.block;
   if (block.type === "heading") {
     const Tag = block.level <= 2 ? "h2" : block.level === 3 ? "h3" : "h4";
@@ -800,21 +805,21 @@ function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
     );
   }
   return <p>{renderInline(block.text)}</p>;
-}
+});
 
-export function MarkdownCodeBlock(props: { language?: string; value: string }): ReactElement {
+const MemoizedMarkdownCodeBlock = memo(function MemoizedMarkdownCodeBlock(props: { language?: string | undefined; value: string }): ReactElement {
   const [copied, setCopied] = useCopiedFeedback();
 
-  const copyCode = async () => {
+  const copyCode = useCallback(async () => {
     try {
       await copyToClipboard(props.value);
       setCopied();
     } catch (error) {
       console.warn("Failed to copy code block:", error);
     }
-  };
+  }, [props.value, setCopied]);
 
-  const language = props.language?.trim() || "";
+  const language = useMemo(() => props.language?.trim() || "", [props.language]);
 
   return (
     <div className="markdown-code-block">
@@ -834,6 +839,10 @@ export function MarkdownCodeBlock(props: { language?: string; value: string }): 
       <pre><code>{props.value}</code></pre>
     </div>
   );
+});
+
+export function MarkdownCodeBlock(props: { language?: string | undefined; value: string }): ReactElement {
+  return <MemoizedMarkdownCodeBlock language={props.language} value={props.value} />;
 }
 
 function tableAlignProps(align: MarkdownTableAlign | null | undefined): { "data-align": MarkdownTableAlign } | Record<string, never> {

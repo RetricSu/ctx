@@ -217,6 +217,7 @@ P1 表示建议首先投入；P2 表示值得排队或先测量，不表示已�
 - **证据**：`desktop/renderer/src/task-timeline.ts:157` 的 append 包含 `findIndex`、复制和 `sortTimeline`；`:247` 对所有记录逐条重复调用。`desktop/renderer/src/App.tsx:2583` 对当前任务的全部 runs 拉历史，新的 run ID 出现时再次拉取这一组 runs，然后批量恢复到已有 timeline。
 - **任务范围**：一次建立 recordId/tool call/followup 索引，批量合并后只排序一次；有序增量采用尾部快路径，保留乱序回退；记录已恢复 run，后续只读新增 run 或有明确游标的增量。分别提交算法与 hydration 调度，便于核对行为。
 - **验收**：同机重复探针，建议目标 10k 条恢复中位耗时至少下降 70%（拟定目标，非当前保证）；用乱序、重复全文更新、tool detail 合并、followup 乐观消息、跨 run sequence 验证等价；新增 run 不应重新读取所有稳定历史。不要靠丢弃旧消息达标。
+- **已知跟进**：快速切换任务（A → B → A）时，若在途请求尚未 settle 即切回 A，由于旧 claim 尚未 release 导致新 pass 判定 `pending.length === 0` 提前 return；随后的 cancel release 虽归还了 reservation 但未触发补取。可在独立跟进任务中引入 `hydrationRevision`（在 cancelled release 后递增）并在 deps 中监听以触发补取。
 
 ## PERF-03：合并工作区和托盘刷新
 
