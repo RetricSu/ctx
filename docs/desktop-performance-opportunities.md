@@ -1,0 +1,107 @@
+# Desktop 性能机会与可派发任务
+
+审查日期：2026-09-26。源码基线：`cf1d54d`。这是性能审查与待办建议，不是已验证的生产故障，也不是 accepted Context；未执行 Context 变更或交付接受。
+
+范围：Desktop 启动、IPC、Agent 事件持久化、状态存储、工作区刷新、聊天历史及 Markdown、文件树/预览、Context 检查；另抽查 usage、语音 worker、terminal。没有运行真实 Electron 性能录制、外部模型请求或读取个人任务库，不能据此宣称全应用没有其他瓶颈。
+
+## 优先级总览
+
+P1 表示建议首先投入；P2 表示值得排队或先测量，不表示已经测得用户卡顿。成本是相对实现范围，不是工时承诺。
+
+| ID | 可直接派发的任务标题 | 优先级 / 成本 | 触发场景 | 证据强度 |
+| --- | --- | --- | --- | --- |
+| PERF-01 | 降低流式文本持久化与 IPC 的累计全文放大 | P1 / 中 | 长回答、高频分片、多 Agent 并行 | 源码 + 合成探针 |
+| PERF-02 | 批量恢复历史消息，避免逐条全量扫描和排序 | P1 / 中 | 多轮任务、重新打开长会话 | 源码 + 合成计时 |
+| PERF-03 | 合并工作区刷新与托盘刷新请求 | P1 / 小至中 | 状态/工作流事件密集到达 | 源码，待端到端计数 |
+| PERF-04 | 为状态存储增加窄范围只读查询 | P2 / 中 | 历史任务和 runs 累积 | 源码，待规模基准 |
+| PERF-05 | 复用 Context 检查结果并隔离主进程同步计算 | P1 / 中至大 | 大仓库打开 Context、检查交付 | 明确重复调用 + 同步路径 |
+| PERF-06 | 隔离聊天流式更新，复用已完成消息渲染 | P2 / 中 | 长聊天同时输入、后台 Agent 输出 | 源码，需 React Profiler |
+| PERF-07 | 限制大文件 diff 和高亮的主线程计算 | P2 / 中 | 大文件、压缩文本、整文件重写 | 源码，需最坏输入录制 |
+| PERF-08 | 合并重复 Git 读取并减少串行等待 | P2 / 小至中 | 文件树/摘要切换和窗口唤醒 | 源码，需 Git 调用计数 |
+
+建议顺序：先 02、03，再 01；05 的“去重”可独立先做，worker 隔离另立小任务。04、06、07、08 先补基准，按真实 p95 排序。01/02/06 同属消息链路，分别负责存储传输、数据合并、视图渲染，避免三个 Agent 同时修改 App 协议。
+
+## 实测与复现边界
+
+运行 `pnpm exec tsx scripts/perf-opportunities-bench.ts`。脚本直接调用当前实现，使用合成数据，临时事件目录在结束后清理；不启动 Electron。环境：Node v24.8.0，macOS arm64。下表是本次运行数据，不是固定 CI 门槛。
+
+| 历史事件数 | 三次恢复耗时（ms，升序） | 中位数（ms） |
+| --- | --- | --- |
+| 1,000 | 13 / 15 / 18 | 15 |
+| 5,000 | 220 / 241 / 286 | 241 |
+| 10,000 | 874 / 876 / 905 | 876 |
+
+历史探针按每个 run 1,000 条、多个 run 构造状态事件，测 `appendRunEventRecords([], records)`，包含合并和排序，不包含 IPC/React/磁盘；真实事件混合可能有不同开销。10,000 条不是单个 run 的默认存储上限。5,000→10,000 条中位耗时约 3.6 倍，符合反复扫描/排序的放大风险。
+
+| 连续 64-byte 文本分片数 | 最终正文 bytes | 返回的累计正文 bytes | 正文放大倍数 | append 总耗时 ms |
+| --- | --- | --- | --- | --- |
+| 128 | 8,192 | 528,384 | 64.5 | 25 |
+| 256 | 16,384 | 2,105,344 | 128.5 | 43 |
+| 512 | 32,768 | 8,404,992 | 256.5 | 96 |
+
+累计正文量是逐次返回的 `record.payload.text` 长度之和，不是系统级磁盘写入或真实 IPC 抓包。源码显示同一正文被用于 JSONL 尾记录重写和 IPC 发布；不计 JSON 字段开销，n 个等长分片的正文处理量为 `chunkBytes × n(n+1)/2`。因此最终仅 32 KiB 的消息会累计返回约 8.0 MiB 正文。耗时只做单次观察，不据此推算生产延迟。
+
+## PERF-01：降低流式文本持久化与 IPC 放大
+
+- **证据**：`desktop/main/run-service.ts:2698` 按 run 串行处理 runtime 事件；`:2708` 每个文本事件调用 `recordAndEmit`；`:5492` 等待落盘后发出合并后的完整文本。`desktop/main/run-event-store.ts:157` 拼接旧正文，`:217` truncate + append 重写尾记录；`:288` 使用 store 级串行队列，历史读取也走此队列。一个 run 的大量 I/O 会与其他 run 竞争同一队列。
+- **已有边界**：已有连续文本合并、tail cache、按事件数/字节压缩，不能再提“加一个尾缓存”作为修复。合并减少记录数量，但没有减少每个分片的全文重写。
+- **任务范围**：先计数 append 次数、排队时间、发布字节；选择有界短窗口合并，或独立的 delta 传输。不要一次同时重构磁盘格式与 renderer 协议。若增加缓冲，明确确认持久化的时机及崩溃丢失窗口。
+- **验收**：同一 512 分片输入的累计正文处理量明显下降；文本最终逐字一致；tool/permission/question/idle/stop 前正确 flush；交错 runs 不串消息；重启、破损尾行、全局 sequence 和重放去重仍正确。必须保留现有事件存储测试，并补有界延迟及顺序测试。
+
+## PERF-02：批量恢复历史消息
+
+- **证据**：`desktop/renderer/src/task-timeline.ts:157` 的 append 包含 `findIndex`、复制和 `sortTimeline`；`:247` 对所有记录逐条重复调用。`desktop/renderer/src/App.tsx:2583` 对当前任务的全部 runs 拉历史，新的 run ID 出现时再次拉取这一组 runs，然后批量恢复到已有 timeline。
+- **任务范围**：一次建立 recordId/tool call/followup 索引，批量合并后只排序一次；有序增量采用尾部快路径，保留乱序回退；记录已恢复 run，后续只读新增 run 或有明确游标的增量。分别提交算法与 hydration 调度，便于核对行为。
+- **验收**：同机重复探针，建议目标 10k 条恢复中位耗时至少下降 70%（拟定目标，非当前保证）；用乱序、重复全文更新、tool detail 合并、followup 乐观消息、跨 run sequence 验证等价；新增 run 不应重新读取所有稳定历史。不要靠丢弃旧消息达标。
+
+## PERF-03：合并工作区和托盘刷新
+
+- **证据**：`desktop/renderer/src/App.tsx:669` 每次刷新发 5 个 IPC 请求；requestId 只丢弃过时结果，不阻止已发起的工作。`:2733` 附近 task 事件和 `:2739` workflow 事件均可刷新；已有 side/member/direct 的跳过逻辑，pair 未包含在同一跳过条件中。`desktop/main/index.ts:217` 更新 badge 要读取 tasks，`:411` 每个 workflow 事件都会触发它。
+- **任务范围**：同一在途刷新复用 promise，期间有新失效标记时最多补一次；按事件更新/失效相应资源；tray 仅在影响 badge 的事件刷新。核对 pair 语义后再决定是否走局部更新，不能直接照抄其他 lane。
+- **验收**：人为发出 100 个相关事件，记录刷新轮数、各 IPC 调用量和 `store.read` 次数；一个突发窗口应折叠成有界轮数，最后状态与全量读取一致；快速切任务、任务删除、权限问答、失败重试不丢更新；隐藏 tray 不产生无意义历史读取。
+
+## PERF-04：缩小状态读写范围
+
+- **证据**：`desktop/main/desktop-state-store.ts:96` 每次 read 对整个缓存做两次 `structuredClone`；`:107` update clone 整库并验证；`:122` commit 递归比较/合并；`:192` write 排序、验证并序列化完整 JSON。`desktop/main/project-service.ts:233` / `:254` 的项目、任务列表都通过 `:2170` 的整库 read；多个小查询会重复支付这笔成本。
+- **已有边界**：磁盘读取已有内存 cache；大型 review diff、handoff diff 已有 sidecar 外置。不应声称“每次读都会重新读 JSON 文件”或建议重复做外置。
+- **任务范围**：优先增加只读 selector，在内部缓存上选取后只 clone 返回子集，不建立可提交 baseline；保留 read/commit 的并发合并语义。实测写热点后再决定是否需要小粒度存储，暂不默认迁移数据库。
+- **验收**：构造 100/1,000/10,000 tasks 与匹配 runs，量列表读取耗时、分配量、event-loop delay；修改查询结果不得污染缓存；并发提交不覆盖其他修改，原子写失败恢复及迁移测试保持通过。03 完成后再比较剩余收益。
+
+## PERF-05：复用检查结果，隔离同步 Context 计算
+
+- **证据**：`desktop/main/project-helpers.ts:718` 的 `projectContextSnapshot` 先 `inspectProject`，再调用 `inspectCtx`；后者在 `:701` 又 `inspectProject`。主进程入口包括 `desktop/main/project-service.ts:1951` 和 `:1320`。`src/core.ts:216` 执行验证及影响计算，`:754` 的 anchorHash 同步读取并哈希文件，`:1122` 的行范围读取也先同步读完整文件。外层声明 async 不会让这些同步操作离开主线程。
+- **任务范围**：第一步从同一个 ProjectState 派生状态与图，避免一次请求检查两遍。第二步量 event-loop delay，再将只读检查放入 worker/子进程；暂不将写操作并发化。worker 使用同一 deterministic core，不增加 LLM，也不自动 verify 或接受任何 Context。
+- **验收**：同一 snapshot 请求只执行一次 inspect；与原实现的 claims、diagnostics、impacts 完全一致；大仓库检查期间主进程仍可响应 IPC；对检查途中仓库变化采用失效/重试，交付验收必须使用新的准确结果，不能拿陈旧缓存放行。
+
+## PERF-06：隔离流式更新并复用消息渲染
+
+- **证据**：`desktop/renderer/src/App.tsx:2638` 的订阅将各任务事件写入顶层 timeline；`:537` 再筛出选中任务。`desktop/renderer/src/components/TaskThread.tsx:315` / `:477` 每次渲染遍历 timeline。`desktop/renderer/src/components/Conversation.tsx:678` 的 `MarkdownMessage` 每次调用都重新 parse blocks，未做消息级 memo。
+- **已有边界**：TaskThread 已 memo；side/member/direct 文本已用 startTransition。前者挡不住当前 timeline 变化，后者改变调度优先级但不减少计算量。不能把“加 memo 到 TaskThread”列为新方案。
+- **任务范围**：先用 Profiler 区分数据合并与视图成本；隔离按 task/run 的订阅，使后台输出不重绘前台历史；复用已完成消息的解析结果/组件，控制缓存生命周期。只有 DOM 数量仍是瓶颈时才引入窗口化。
+- **验收**：长会话流式输出时，已完成消息不持续重新解析；后台任务输出不提交前台消息子树；记录输入延迟、commit duration、解析调用数、内存；保留滚动锚点、文本选择、复制、工具展开、引用和消息排序。用仓库 `pnpm ui:shot` 的现有 fixtures 做视觉回归，不启动 Electron 截图。
+
+## PERF-07：大文件 diff / 高亮计算预算
+
+- **证据**：`desktop/renderer/src/components/FilePreview.tsx:47` 同步 structuredPatch，`:116` 在 render 的 useMemo 内构建全量 diff；`:333` / `:334` 对两侧全文做高亮，再计算可见片段；`:443` 做行内 diffWords。`desktop/main/workspace-view.ts:23` 已限制单侧文本 512,000 bytes，但字节上限不等同于计算时间上限。
+- **任务范围**：测接近上限的长单行、重复行、整文件替换；按耗时证据选择 worker、可取消任务、超时降级或只计算需要展示的内容。保留现有 memo 和上下文折叠，避免先引入复杂虚拟列表。
+- **验收**：预览计算期间输入/关闭操作保持响应；快速切换文件不会显示旧计算结果；超预算明确显示纯文本或简化 diff；普通文件的差异/复制内容不变。记录 p95 主线程长任务和峰值内存，不能只看首屏显示行数。
+
+## PERF-08：合并重复 Git 读取
+
+- **证据**：`desktop/main/workspace-view.ts:139` 的文件树路径串行读取 name-status、numstat、status；`:293` 的摘要再次读取重叠信息。`desktop/renderer/src/hooks/useWorktreeDiffSummary.ts:25` 的 seq 仅防过时结果落 UI，focus/visibilitychange 等触发的在途请求仍执行。
+- **已有边界**：摘要不是定时轮询，document.hidden 时会跳过；已有 4,000 文件/50 worktrees 等显示边界。因此没有证据建议“停止每秒全仓扫描”。
+- **任务范围**：同一 cwd/base/view 的在途只读操作合并；可独立的 Git 查询使用有界并发；树和摘要若处于同一刷新周期，可共享一次收集结果。不要用永久缓存；文件变更、commit、base 切换必须失效。
+- **验收**：重复唤醒/切换时 Git 子进程数量下降；大仓库 p50/p95 读取耗时下降；rename、untracked、dirty 与 base diff 语义保持一致；记录并发进程峰值，避免一次对所有 worktrees 无界并发。交付准确性路径不得复用过时展示缓存。
+
+## 暂不直接派修的区域
+
+- 启动：`desktop/main/index.ts:320` 附近恢复任务、inbox、runs 在 createWindow 前执行，可能影响首窗时间；需分阶段启动计时，不能在没弄清恢复依赖前挪到后台。
+- Usage：已有快照、约 10 分钟 jitter 调度和前一次完成后再调度，不符合高频忙轮询的证据特征。
+- 语音：已有 worker provider 隔离；本轮没有模型下载/初始化与设备录音的真实耗时，不猜测收益。
+- Terminal：pty 数据直传值得在大输出场景检查背压，但没有吞吐/内存证据，暂不排在已测得放大的消息链路之前。
+
+## 派发与验证约定
+
+每个任务先记录同一机器、同一输入的 baseline，再实现一个范围内的优化。性能数字与正确性检查一起报告；不要因速度优化弱化持久化、顺序、Context 校验或 human acceptance。上述建议验收阈值由后续任务结合实际硬件确认。
+
+本次只新增本文和合成探针，不改变应用行为。快速验收 `scripts/accept-check-fast.sh` 已通过：core 19 tests、desktop 快测 805 tests、desktop typecheck；合成探针断言通过，`git diff --check` 通过。未跑完整桌面套件、桌面构建或真实 UI profiling；不调用 merge-and-accept，不把检查通过视为用户接受。后续应用代码修复按仓库约定跑对应测试和快速验收，发布前补全完整桌面套件。
