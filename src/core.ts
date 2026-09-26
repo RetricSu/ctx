@@ -1145,6 +1145,9 @@ function readLineRange(filePath: string, lineStart: number, lineEnd: number): st
         terminators += 1;
       }
     }
+    // Flush a character left incomplete at the end of the file, so the decoded text
+    // matches decoding the whole file at once.
+    pieces.push(decoder.end());
   } finally {
     fs.closeSync(handle);
   }

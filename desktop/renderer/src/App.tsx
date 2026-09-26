@@ -2611,7 +2611,8 @@ export function App(): ReactElement {
     }
     // Only runs whose history is not in the timeline yet: a workspace update on a
     // task with many runs must not re-read every run's events.
-    const pending = runHydration.pendingFor(selectedTask.id, runsToHydrate);
+    const claim = runHydration.claim(selectedTask.id, runsToHydrate);
+    const pending = claim.runs;
     if (pending.length === 0) return;
     const pendingIds = new Set(pending.map((run) => run.id));
     const onlyPending = (runs: typeof runsToHydrate) => runs.filter((run) => pendingIds.has(run.id));
@@ -2621,13 +2622,18 @@ export function App(): ReactElement {
       Promise.all(onlyPending(sideHydrate).map(async (run) => api.listRunEvents(run.id))),
       Promise.all(onlyPending(memberHydrate).map(async (run) => api.listRunEvents(run.id))),
     ]).then(([mainEvents, sideEvents, memberEvents]) => {
-      if (cancelled) return;
+      if (cancelled) {
+        // Superseded while the histories were in flight: their results are dropped,
+        // so give the reservation back and let the next update fetch them again.
+        claim.release();
+        return;
+      }
       setTaskTimeline((current) => appendRunEventRecords(current, mainEvents.flat()));
       setSideTimeline((current) => appendRunEventRecords(current, sideEvents.flat()));
       setMemberTimeline((current) => appendRunEventRecords(current, memberEvents.flat()));
     }).catch((error) => {
       // A failed fetch stays unhydrated so the next workspace update retries it.
-      for (const run of pending) runHydration.forget(run.id);
+      claim.release();
       if (!cancelled) setNotice(errorMessage(error));
     });
     return () => { cancelled = true; };

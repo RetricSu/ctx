@@ -151,6 +151,24 @@ test("lines anchors keep the whole-file hash value for every line-ending shape",
   }
 });
 
+test("a lines anchor matches the whole-file hash when the file ends mid-character", () => {
+  const repo = fixtureRepo();
+  fs.mkdirSync(repo, { recursive: true });
+  // A truncated multi-byte character at EOF decodes to one replacement character
+  // when the whole file is read at once; chunked reading must not drop it.
+  const bytes = Buffer.concat([Buffer.from("first\nsecond\n"), Buffer.from([0xe2, 0x82])]);
+  fs.writeFileSync(path.join(repo, "a.md"), bytes);
+  initializeProject(repo);
+  writeClaim(repo, {
+    ...claim("a", "a.md"),
+    anchors: [{ kind: "file", path: "a.md", watch: "lines", line_start: 3, line_end: 3 }],
+  });
+  verifyClaims(repo, ["a"]);
+  const expected = sha256Text(bytes.toString("utf8").split(/\r?\n/).slice(2, 3).join("\n"));
+  assert.equal(loadVerificationLock(repo).lock.claims.a?.anchors["lines:a.md:3:3"], expected);
+  assert.equal(inspectProject(repo).impacts.length, 0);
+});
+
 test("a lines anchor reads only the bytes up to the last watched line", (t) => {
   const repo = fixtureRepo();
   const content = `${"line\n".repeat(200_000)}tail\n`;

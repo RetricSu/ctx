@@ -158,6 +158,16 @@
 
 任务 A（A1 + A2）已建为 queued TODO `task_d8d1d4f2fd`（负责人 Forge `agent_10d17b1d05`，未启动）。任务 B 仍只在本文件里，尚未建任务。
 
+### 评审跟进
+
+Reviewer 指出 hydration 去重引入取消竞态，**已核实为真实回归并修复**：`pendingFor` 在 effect 同步阶段就把 run 标记为已恢复，而 `.then` 的 `cancelled` 分支只 `return` 不释放，于是被 supersede（切换任务、或在途期间该任务有新 run 启动）的那批 main lane run 永不再拉取——旧实现每次全量重拉可以自愈，去重把自愈切断了。现改为预留语义 `claim()` / `release()`：取消与失败两条路径都归还预留；新增模块测试（释放后可重新认领）与静态断言（`cancelled` 分支必须 `claim.release()`）。
+
+同一份 review 的另一条（「旧实现有 `console.error("Failed to handle runtime event")` 被一并移除」）**经核实不成立**：全库与所有分支都搜不到该字符串，`5880622` 的旧实现本身就是 `chain.then(() => this.handleServiceEvent(active, event).catch(() => undefined))`，改动前后 `console.` 出现次数一致（各 4 处）。静默吞掉失败是既有设计而非本次引入；加诊断属于新增功能，未纳入本 PR。
+
+Reviewer 的 nit 1（`readLineRange` 未 `decoder.end()`）也修了：文件尾部为不完整 UTF-8 时，分块解码会丢字符，hash 与整文件读取不一致、导致验证锁假失配。新增测试在移除该行时失败、加回后通过。nit 2 顺带消除：`run-hydration` 只保留实际使用的 `claim()`，测试专用成员已删除。
+
+**验证**：在放开沙箱的终端里跑通——`scripts/accept-check-fast.sh` 全绿（core 22/22、桌面 typecheck、桌面快测 827/827），`pnpm run test:desktop:full` 1039/1039 通过、0 失败，桌面生产构建通过。此前 6 项 `terminal-service.test.ts` 失败确认纯属沙箱：同一文件放开沙箱后 8/8 通过。
+
 ## 优先级总览
 
 P1 表示建议首先投入；P2 表示值得排队或先测量，不表示已经测得用户卡顿。成本是相对实现范围，不是工时承诺。

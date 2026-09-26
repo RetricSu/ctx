@@ -1,5 +1,17 @@
 import type { AgentRun, AgentRunLane } from "../../shared/ipc.js";
 
+export interface RunHydrationClaim {
+  /** Runs whose history is missing from the timeline; reserved until released. */
+  runs: AgentRun[];
+  /**
+   * Give the reservation back. Call this whenever the fetched history was dropped
+   * instead of merged — the effect was superseded, or the fetch failed — so the
+   * next workspace update fetches these runs again instead of assuming their
+   * history is already in the timeline.
+   */
+  release(): void;
+}
+
 /**
  * Remembers which runs already had their persisted history merged into the
  * timeline. Workspace updates only fetch runs that are new to the selection
@@ -14,8 +26,7 @@ export function createRunHydration() {
   const hydrated = new Map<string, AgentRunLane>();
 
   return {
-    /** Runs still needing a history fetch; every returned run is marked hydrated. */
-    pendingFor(scope: string, runs: readonly AgentRun[]): AgentRun[] {
+    claim(scope: string, runs: readonly AgentRun[]): RunHydrationClaim {
       if (scope !== selected) {
         selected = scope;
         for (const [runId, lane] of hydrated) {
@@ -24,19 +35,12 @@ export function createRunHydration() {
       }
       const fresh = runs.filter((run) => !hydrated.has(run.id));
       for (const run of fresh) hydrated.set(run.id, run.lane);
-      return fresh;
-    },
-    /** Drop one run so its history is fetched again, e.g. after a rebuild. */
-    forget(runId: string): void {
-      hydrated.delete(runId);
-    },
-    /** Forget everything, e.g. when the timeline is emptied. */
-    reset(): void {
-      selected = null;
-      hydrated.clear();
-    },
-    hydratedCount(): number {
-      return hydrated.size;
+      return {
+        runs: fresh,
+        release: () => {
+          for (const run of fresh) hydrated.delete(run.id);
+        },
+      };
     },
   };
 }
