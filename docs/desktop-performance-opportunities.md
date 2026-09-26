@@ -87,7 +87,26 @@
 
 **测试**：`FilePreview.test.ts` 新增 3 项（预算内完整、超预算降级且不阻塞、`fullDiffContext` 与高亮上限边界），`App.static.test.ts` 的 FilePreview 断言从“存在 `buildFullFileDiff`”改为断言预算调用、降级分支与高亮门控（桌面快测 824 → 827）。
 
-**未完成**：视觉验证被环境挡住——`pnpm ui:shot` 需要 5173 端口，而该端口被一个非 fixtures 服务占用（`http://127.0.0.1:5173/fixtures.html` 返回 404，`vite.fixtures.config.ts` 里是 `strictPort: true`，脚本明确拒绝复用非 fixtures 进程）。已提交 fixture `file-preview/oversized-change` 复现降级态，端口空出后执行 `pnpm ui:shot file-preview/oversized-change` 即可补拍。因此“降级态长什么样”目前只有源码、静态断言与纯函数测试为依据，没有截图证据。
+**视觉/行为验证**：`pnpm ui:shot` 一开始被环境挡住——5173 端口被一个非 fixtures 服务占用，而 fixtures 服务端口是硬编码 `strictPort`。已让端口可由 `CTX_FIXTURES_PORT` 覆盖（默认仍是 5173，行为不变），随后在真实 Chrome 里验证了降级态：没有 diff 面板、回退为纯文本代码面板，并显示说明文案；对照的普通 diff 仍渲染 diff 面板。第五轮又用 `pnpm ui:perf` 量到了冻结时长的前后对比，详见下节。
+
+## 第五轮实施（2026-09-26）：真实浏览器测量与工具修复
+
+**真实 Electron profiling 在本环境不可行**：沙箱内 Chrome 无法初始化自己的 sandbox（`sandbox initialization failed: Operation not permitted`，进程随即 `Trace/BPT trap`）。目标里预判的这条成立了，因此改用真实浏览器 + fixtures 的可执行替代方案：新增 `scripts/ui-perf.mjs`（`pnpm ui:perf <section/id>`），它复用 fixtures 服务，用 headless Chrome + CDP 注入 rAF 采样器，报告「ready 时间、最长帧间隔、≥50 ms 的冻结帧数与总时长、DOM 元素数、渲染出的面板形态」。它测的是真实渲染管线（Vite + React + 浏览器布局），不是 Electron 主进程与真实任务数据；这层差异必须在引用数字时说明。
+
+**前后对比（同一 fixture、同一浏览器、生产代码路径）**：把 `DIFF_BUDGET_MS` 临时调到 600,000 复现修复前行为，测完立即还原（`DIFF_BUDGET_MS = 250`，工作区干净）：
+
+| file-preview/oversized-change | 修复前 | 修复后 |
+| --- | --- | --- |
+| ready（导航起算） | 18,641 ms | 679 ms |
+| 最长帧间隔 | **17,488 ms** | **274 ms** |
+| DOM 元素 | 128,372 | 354 |
+| 渲染形态 | 25,600 个 diff 行节点 | 无 diff 面板，纯文本面板 + 说明 |
+
+对照 `file-preview/changes`（普通改动）：ready 338 ms、最长帧 57 ms、5 个 diff 行节点——说明预算没有伤到常规 diff。修复前的 17.5 s 冻结与 128,372 个 DOM 元素也补充了 Node 探针看不到的第二个成本：病态 diff 不只算得慢，还会一次性把整份 diff 铺进 DOM。
+
+**工具修复**（`scripts/ui-fixtures-lib.mjs`）：fixtures 端口改为 `CTX_FIXTURES_PORT` 可覆盖（默认 5173 不变），并把 `--port` 传给 vite；冲突报错改为提示这个逃生口。此前任何 `ui:shot` / `ui:fixtures:*` 在 5173 被 dev server 占用时都会直接失败，而不只是本任务受影响。`AGENTS.md` 与 `package.json` 已同步记录端口逃生口和 `pnpm ui:perf`。
+
+**仍未做**：真实 Electron 进程内的 profiling（主进程 IPC、真实任务数据、React Profiler 提交耗时）在本沙箱下无法执行，也没有注入式请求计数的端到端验证；这些留待用户在正常终端里跑。
 
 ## 优先级总览
 
