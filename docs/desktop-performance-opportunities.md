@@ -140,8 +140,23 @@
 
 ### 建议单独立项的两个任务（本轮未做，供派发）
 
-- **任务 A（PERF-01 残余，中至大）**：delta 传输。范围：`run-event-store.ts` 允许「分片记录」与「累计记录」两种形态共存；`run-service.ts` 发布增量而非累计正文；`task-timeline.ts` 的 text 合并按 `runId+sessionId` 连续性追加而非按「更长则替换」。验收：慢速流场景累计重写正文从 n(n+1)/2 降到 O(n)；乱序/丢事件/重连/hydration 后正文逐字正确；旧记录（累计形态）仍可正确恢复；4,000 分片场景的耗时与 IPC 字节数下降一个数量级。
+任务 A 拆成 A1/A2 两半，因为现有实现里有两条**刻意设计**的保证，A2 会动到它们：
+
+- `fc8ea76`「coalesce streamed run text on write」：连续同 session 的文本合并进最后一条 JSONL 记录，界面按 recordId 原地增长——这是「一条回复 = 一条记录 = 一个气泡」的来源。
+- `0fe7c7d`「keep Pi assistant replies from splitting across idle」：串行化 run 事件，idle 不得超越在途文本，静默事件不得新开气泡。回复被拆成多条正是当初修掉的问题。
+- `45aee7e`「refuse torn or stale tails before coalescing run text」：尾部重写只在最后一行仍能解析成缓存记录且文件大小一致时才做，否则另起记录，避免崩溃后拼接出重复 id 或错位分片。
+
+还有一条不显眼但很值钱的性质：**每次发布的都是「到目前为止的整段正文」**，所以丢一段/乱序/重复会被下一次发布的全文覆盖而**自愈**。A2 放弃的正是这个性质，代价是「丢片段 = 静默截断」，这就是"消息错乱"最现实的形态。
+
+- **任务 A1（PERF-01 磁盘侧，中，建议先做，UI 零风险）**：分片直接追加，读取时再拼回整段。范围：`run-event-store.ts` 以 O(1) 追加分片记录替代「截断 + 重写整段尾记录」，`list()` 读取时按 `runId + sessionId + 序号` 把分片拼回一条累计正文记录；`run-service.ts` 的发布保持**累计正文不变**，渲染协议、气泡合并规则、自愈性全部不动。验收：慢速流累计重写正文从 `n(n+1)/2` 降到 `O(n)`（基准：`scripts/stream-amplification-bench.ts`，4,000 × 100 B 场景 800 MB → 约 0.4 MB）；4,000 分片总耗时从 2.4 s 降到几十毫秒量级；`listRunEvents` 返回的正文与旧实现逐字节相同；旧文件（累计形态）仍可正确读取；崩溃后最多丢失正在到达的那一片，且不产生重复 id 或错位分片；`compactIfNeeded` 仍能把分片整理掉。**不得**改动渲染侧任何 text 合并逻辑。
+- **任务 A2（PERF-01 IPC 侧，大，需单独评估后再决定是否做）**：发布增量而非累计正文 + 渲染侧按连续性合并。范围：`run-service.ts` 发布片段（带分组标识），`task-timeline.ts` 的 text 合并从「同 recordId 取更长」改为「按 `runId + sessionId` 连续性追加」。**这是放弃自愈性的改动**：必须先用机制替代它（例如分片序号链，检测到缺口就重建整段），否则丢一段会静默少一句话。验收：乱序、丢事件、重复事件、控制事件插在分片之间、断线重连、重启后 hydration 六类场景下正文逐字正确；`run-service.test.ts` 的 `does not let idle overtake in-flight streamed text` 与 `692e28d`「chat events in canonical order」两条既有不变量必须保持通过；一条回复仍只显示一个气泡。前置条件：A1 已落地并给出实测收益。
 - **任务 B（PERF-04 写路径，中，10k 量级才有意义）**：把 `ProjectService` 的高频变更从 `read()`+`commit()` 迁到 `update()`，或按 section 分文件。前置条件：先确认用户侧真实状态规模（当前 21 个任务时写路径约 1 ms，收益不可见）。验收：同一变更路径的耗时不高于 `update()` 基线；`commit()` 的并发合并语义不得回退（需并发写测试）。
+
+### 本 PR 的停止点
+
+用户决定此 PR（分支 `ctx/task-aef39b968f`）在此停止，不再继续实现。PERF-01 残余与 PERF-04 写路径以 A1/A2/B 三条待办形式交接（见上），实现在后续任务里进行，本 PR 不包含其代码改动。
+
+任务 A（A1 + A2）已建为 queued TODO `task_d8d1d4f2fd`（负责人 Forge `agent_10d17b1d05`，未启动）。任务 B 仍只在本文件里，尚未建任务。
 
 ## 优先级总览
 
