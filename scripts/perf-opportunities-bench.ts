@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { RunEventStore } from "../desktop/main/run-event-store.js";
+import { RuntimeEventQueue } from "../desktop/main/runtime-event-queue.js";
+import { DesktopStateStore, GENERALIST_AGENT_ID } from "../desktop/main/desktop-state-store.js";
 import { appendRunEventRecords } from "../desktop/renderer/src/task-timeline.js";
 import type { RunEventRecord } from "../desktop/shared/ipc.js";
 
@@ -63,4 +65,60 @@ for (const chunks of [128, 256, 512]) {
   } finally {
     await rm(stateRoot, { recursive: true, force: true });
   }
+}
+
+// Compare a same-tick runtime burst against the unbatched store probe above.
+{
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-perf-burst-"));
+  try {
+    const store = new RunEventStore({ stateRoot });
+    let writes = 0, cumulativeReturnedTextBytes = 0;
+    const queue = new RuntimeEventQueue(async (event) => {
+      assert.equal(event.kind, "text");
+      if (event.kind !== "text") return;
+      const record = await store.append({ runId: "run_bench", taskId: "task_bench", kind: "text", payload: { sessionId: event.sessionId, text: event.delta ?? event.text } });
+      writes++;
+      cumulativeReturnedTextBytes += Buffer.byteLength(String(record.payload.text));
+    });
+    const start = performance.now();
+    for (let i = 0; i < 512; i++) queue.push({ kind: "text", sessionId: "session_bench", text: "x".repeat(64) });
+    await queue.drain();
+    assert.equal(String((await store.list("run_bench"))[0]!.payload.text), "x".repeat(32_768));
+    console.log(JSON.stringify({ probe: "stream-burst-queue", chunks: 512, writes, cumulativeReturnedTextBytes, elapsedMs: Math.round(performance.now() - start) }));
+  } finally { await rm(stateRoot, { recursive: true, force: true }); }
+}
+
+// The five workspace list endpoints used to clone the whole store twice each.
+for (const count of [100, 1_000, 10_000]) {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-perf-sections-"));
+  try {
+    const store = new DesktopStateStore({ stateRoot });
+    const now = "2026-01-01T00:00:00.000Z";
+    await store.update((state) => {
+      for (let i = 0; i < count; i++) {
+        const id = `task_${i}`;
+        state.tasks[id] = {
+          id, repoId: "repo_bench", title: id, checkCommand: "", initialMessage: "x".repeat(256),
+          runtimeSelection: { mode: "inherit", target: null }, ownerAgentId: GENERALIST_AGENT_ID,
+          owner: { type: "agent", id: GENERALIST_AGENT_ID }, agentSnapshot: null, squadSnapshot: null,
+          handedOffToTaskId: null, handedOffFromTaskId: null, status: "accepted", ctxInit: "not_needed",
+          branchName: `ctx/${id}`, baseHead: "abc", worktreePath: "/tmp/synthetic-unused",
+          createdAt: now, updatedAt: now, issue: null,
+        };
+      }
+    });
+    const keys = ["repos", "tasks", "agents", "agentSquads", "preferences"] as const;
+    for (const mode of ["full-read", "section-read"] as const) {
+      const samples = [];
+      for (let repeat = 0; repeat < 4; repeat++) {
+        const start = performance.now();
+        const result = await Promise.all(keys.map(async (key) => mode === "full-read" ? (await store.read())[key] : store.readSection(key)));
+        const elapsed = performance.now() - start;
+        assert.equal(Object.keys(result[1]!).length, count);
+        if (repeat) samples.push(elapsed);
+      }
+      samples.sort((a, b) => a - b);
+      console.log(JSON.stringify({ probe: "workspace-reads", mode, tasks: count, medianMs: Math.round(samples[1]!), samplesMs: samples.map(Math.round) }));
+    }
+  } finally { await rm(stateRoot, { recursive: true, force: true }); }
 }

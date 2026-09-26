@@ -93,6 +93,15 @@ export class DesktopStateStore {
     this.renameImpl = options.rename ?? rename;
   }
 
+  /** Detached read-only query result; unlike read(), cannot be used with commit(). */
+  readSection<K extends keyof DesktopStateV4>(key: K): Promise<DesktopStateV4[K]> {
+    return this.serialized(async () => {
+      const loaded = await this.load();
+      if (loaded.needsWrite) await this.write(loaded.state);
+      return structuredClone(this.requireCache()[key]);
+    });
+  }
+
   read(): Promise<DesktopStateV4> {
     return this.serialized(async () => {
       const loaded = await this.load();

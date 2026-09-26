@@ -4,6 +4,33 @@
 
 范围：Desktop 启动、IPC、Agent 事件持久化、状态存储、工作区刷新、聊天历史及 Markdown、文件树/预览、Context 检查；另抽查 usage、语音 worker、terminal。没有运行真实 Electron 性能录制、外部模型请求或读取个人任务库，不能据此宣称全应用没有其他瓶颈。
 
+## 第一轮实施（2026-09-26）
+
+按用户后续指令，本任务实现了以下范围；下文原审查保留为基线和剩余待办，不代表所有 PERF 项目已经关闭。
+
+| 范围 | 本轮实现 | 合成验证 |
+| --- | --- | --- |
+| PERF-02 历史合并 | record/followup/tool identity 索引；批量追加后排序；复用单事件合并规则；旧工具无 callId、乐观消息匹配、排序锚点变化保留兼容路径 | 原相同 10k 状态事件探针中位 876 ms → 2 ms |
+| PERF-01 文本突发 | 每个 run 独立 RuntimeEventQueue，合并已在等待的同 session 相邻文本，合并块最大 16,384 字符；无 debounce timer；control event 保留顺序边界 | 同 tick 512 × 64-byte 分片：store append 512 → 2，累计返回正文 8,404,992 → 49,152 bytes |
+| PERF-04 状态查询 | readSection 返回单个 section 的深复制，不创建可提交 baseline；项目、任务、Agent、Squad、偏好五个列表查询改用窄读 | 10k 合成任务、五次查询：整库 read 中位 375/333 ms → section read 33/27 ms（两轮运行） |
+| PERF-05 检查去重 | Context snapshot 的状态与图共享这一次 inspectProject 结果 | 回归测试确认 claims 目录只扫描一次，未验证/损坏等状态仍由原 core 推导 |
+
+计时环境仍为 Node v24.8.0 / macOS arm64，取三次样本中位数；状态查询先暖机一次，只测数据查询/复制，不含 UI 和 IPC。毫秒数字做了整数舍入，0 ms 不表示零成本。突发文本的 2 次写入只适用于这个合成 burst；缓慢独立到达的分片仍会逐次持久化。未改事件 JSONL 格式、持久化后发布的顺序、全局 sequence 或 human acceptance。
+
+**可观察行为变化（需人工确认）**：PERF-01 的队列只合并“尚未开始处理”的文本，因此同 tick 的多个 delta 现在只发布一次累计文本，而不是每个 delta 各发布一次。发布内容仍是存储层合并后的累计正文，渲染侧取值不变（更长的正文覆盖更短的），但 `text` 事件条数会减少。既有测试 `TaskRunService does not let idle overtake in-flight streamed text` 原本依赖“每个 delta 各发布一次”的形状，已改为先等首个 delta 落定、再压入后续 delta 与 idle，从而继续验证真正的不变量：idle 必须排在该文本 append 之后；合并行为本身由新增的 burst 测试覆盖。
+
+保留的后续工作：App hydration 的跨 run 请求去重、低速流的全文存储/IPC 放大、全局刷新合并、状态写路径、Context worker 隔离、大文件 diff 计算隔离与真实 UI profiling。旧工具无 callId/排序锚点变化的兼容路径仍可能反复排序。没有把这轮算法微基准当成整应用帧率或输入延迟收益。
+
+已在 ctx Desktop 创建并确认由 **Forge**（`agent_10d17b1d05`）拥有的三个 queued TODO，未启动：
+
+- `task_97415bf5d6`：复用已完成 Markdown 消息的渲染（PERF-06 小范围子任务）。
+- `task_7757c62142`：并发读取文件树和摘要中的独立 Git 信息（PERF-08 小范围子任务）。
+- `task_3bca630163`：避免 pair 更新触发无关工作区全量刷新（PERF-03 小范围子任务）。
+
+三个待办均带有范围、禁区和验收条件；复杂剩余项没有伪装成“简单任务”自动派发。
+
+验证结果（同一 worktree，Node v24.8.0 / macOS arm64）：`zsh scripts/accept-check-fast.sh` 的构建、core 19/19、desktop typecheck 均通过，桌面快测 813 项中 807 通过、6 项失败；`pnpm run test:desktop:full` 1025 项中 1019 通过、6 项失败。两处 6 项失败是同一批 `desktop/main/terminal-service.test.ts` 用例，原因均为 `posix_spawnp failed`（沙箱不允许 node-pty 创建 PTY，见 `AGENTS.md` 第 2 条），与本次改动文件无关；本轮改动不涉及 terminal-service。基准脚本复跑数值与上表一致。新增回归覆盖随机乱序/重复事件与原单事件 reducer 的等价性、工具和问答边界、异步处理期间的新文本、不同 run 隔离、状态只读副本与并发 commit、Context 单次扫描。未在这些条件下验证真实 UI 帧率或输入延迟，也未启动 Electron 做 profiling；PTY 用例需要在放开沙箱的终端里复跑才能得到全绿结果。
+
 ## 优先级总览
 
 P1 表示建议首先投入；P2 表示值得排队或先测量，不表示已经测得用户卡顿。成本是相对实现范围，不是工时承诺。
@@ -104,4 +131,4 @@ P1 表示建议首先投入；P2 表示值得排队或先测量，不表示已�
 
 每个任务先记录同一机器、同一输入的 baseline，再实现一个范围内的优化。性能数字与正确性检查一起报告；不要因速度优化弱化持久化、顺序、Context 校验或 human acceptance。上述建议验收阈值由后续任务结合实际硬件确认。
 
-本次只新增本文和合成探针，不改变应用行为。快速验收 `scripts/accept-check-fast.sh` 已通过：core 19 tests、desktop 快测 805 tests、desktop typecheck；合成探针断言通过，`git diff --check` 通过。未跑完整桌面套件、桌面构建或真实 UI profiling；不调用 merge-and-accept，不把检查通过视为用户接受。后续应用代码修复按仓库约定跑对应测试和快速验收，发布前补全完整桌面套件。
+初始审查提交 `5880622` 只新增本文和合成探针，不改变应用行为；当时快速验收通过 core 19 tests、desktop 快测 805 tests 和 desktop typecheck，未跑完整桌面套件或桌面构建。第一轮代码实施的检查结果另记在上方实施记录。不调用 merge-and-accept，不把检查通过视为用户接受。

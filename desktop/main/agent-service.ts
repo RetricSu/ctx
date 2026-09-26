@@ -86,8 +86,8 @@ export class AgentService {
   }
 
   async listAgents(): Promise<AgentDefinition[]> {
-    const state = await this.store.read();
-    return Object.values(state.agents)
+    const agents = await this.store.readSection("agents");
+    return Object.values(agents)
       .sort((left, right) => {
         if (left.status !== right.status) return left.status === "active" ? -1 : 1;
         return left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id);
@@ -95,13 +95,12 @@ export class AgentService {
   }
 
   async getPreferences(): Promise<AgentPreferences> {
-    const state = await this.store.read();
-    return structuredClone(state.preferences);
+    return this.store.readSection("preferences");
   }
 
   async listSquads(): Promise<AgentSquad[]> {
-    const state = await this.store.read();
-    return Object.values(state.agentSquads).sort((left, right) => {
+    const squads = await this.store.readSection("agentSquads");
+    return Object.values(squads).sort((left, right) => {
       if (left.status !== right.status) return left.status === "active" ? -1 : 1;
       return left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id);
     });

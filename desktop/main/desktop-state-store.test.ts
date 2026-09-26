@@ -17,6 +17,27 @@ import {
 
 const NOW = "2026-08-26T08:00:00.000Z";
 
+test("section reads initialize storage and return detached data without commit authority", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-section-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const agents = await store.readSection("agents");
+  assert.ok(existsSync(path.join(stateRoot, "desktop-state.json")));
+  const name = agents[GENERALIST_AGENT_ID]!.name;
+  agents[GENERALIST_AGENT_ID]!.name = "Mutated query result";
+  assert.equal((await store.readSection("agents"))[GENERALIST_AGENT_ID]!.name, name);
+  assert.throws(() => store.commit(agents as never), /must be read from this store/);
+  const baseline = await store.read();
+  baseline.agents[GENERALIST_AGENT_ID]!.description = "Changed via commit";
+  const update = store.update((state) => { state.agents[GENERALIST_AGENT_ID]!.name = "Concurrent update"; });
+  const queuedRead = store.readSection("agents");
+  await update;
+  assert.equal((await queuedRead)[GENERALIST_AGENT_ID]!.name, "Concurrent update");
+  await store.commit(baseline);
+  const result = (await store.readSection("agents"))[GENERALIST_AGENT_ID]!;
+  assert.equal(result.name, "Concurrent update");
+  assert.equal(result.description, "Changed via commit");
+});
+
 test("reviewCheckLogPath sits beside the review diff sidecar", () => {
   assert.equal(reviewCheckLogPath("/tmp/state", "task_1"), path.join("/tmp/state", "reviews", "task_1", "check.log"));
   assert.throws(() => reviewCheckLogPath("/tmp/state", "../x"), /invalid format/);

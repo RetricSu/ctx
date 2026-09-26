@@ -288,6 +288,35 @@ function fakeSwitchFactory(
   };
 }
 
+test("TaskRunService persists burst text in bounded batches before tool barriers", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-burst-"));
+  const projects = new ProjectService({ stateRoot });
+  const preflight = await projects.selectRepository(repo);
+  const task = await projects.createTask({ repoId: preflight.repoId, title: "Burst", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runs = new TaskRunService(projects, fakeRuntimeFactory(() => fake));
+  const emitted: TaskRunEvent[] = [];
+  runs.subscribe((event) => emitted.push(event));
+  try {
+    await runs.runTask(task.id);
+    for (let i = 0; i < 512; i++) fake.emit({ kind: "text", sessionId: "session-run", text: "x".repeat(64) });
+    fake.emit({ kind: "tool", sessionId: "session-run", tool: "bash", status: "completed", callId: "barrier" });
+    fake.emit({ kind: "text", sessionId: "session-run", text: "after tool" });
+    await waitForCondition(() => emitted.some((event) => event.kind === "text" && event.text === "after tool"));
+    const texts = emitted.filter((event) => event.kind === "text");
+    assert.equal(texts.length, 3);
+    assert.equal(texts[1]?.text, "x".repeat(32_768));
+    const run = (await runs.listTaskAgentRuns(task.id)).at(-1)!;
+    const stored = await runs.listRunEvents(run.id);
+    assert.deepEqual(stored.filter((event) => event.kind === "text").map((event) => event.payload.text), ["x".repeat(32_768), "after tool"]);
+    const relevant = emitted.filter((event) => event.kind === "text" || event.kind === "tool");
+    assert.deepEqual(relevant.map((event) => event.kind), ["text", "text", "tool", "text"]);
+  } finally {
+    await runs.shutdown();
+  }
+});
+
 test("TaskRunService starts a main-lane Agent, handles permissions, follow-up, and stop", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
@@ -3258,6 +3287,10 @@ test("TaskRunService does not let idle overtake in-flight streamed text", async 
 
   await runService.runTask(task.id);
   fake.emit({ kind: "text", sessionId: "session-run", text: "ahead of `origin" });
+  // Let the first delta settle before queueing the rest, so the second delta and
+  // idle both have to wait behind a slow text append instead of being coalesced
+  // into it in the same tick.
+  await waitForCondition(() => sequence.length === 1);
   fake.emit({ kind: "text", sessionId: "session-run", text: "/master` by 4). Not pushed." });
   fake.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(() => sequence.filter((entry) => entry === "idle").length === 1 && sequence.length >= 3);
