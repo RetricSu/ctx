@@ -213,10 +213,17 @@ function renderSideTimeline(props: SideChatDrawerProps, onQuote: (text: string) 
   let textKey = "";
   let toolBuffer: ReactElement[] = [];
   let toolStackKey = "";
+  const flushTools = () => {
+    if (toolBuffer.length === 0) return;
+    rendered.push(<div className="tool-event-stack" key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
+    toolBuffer = [];
+    toolStackKey = "";
+  };
   const flushText = () => {
     if (!textBuffer.trim()) return;
     const copyText = stripContinuityCandidates(textBuffer).trim();
     if (!copyText) { textBuffer = ""; textKey = ""; return; }
+    flushTools();
     rendered.push(
       <ThreadMessage
         role="assistant"
@@ -232,12 +239,6 @@ function renderSideTimeline(props: SideChatDrawerProps, onQuote: (text: string) 
     textBuffer = "";
     textKey = "";
   };
-  const flushTools = () => {
-    if (toolBuffer.length === 0) return;
-    rendered.push(<div className="tool-event-stack" key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
-    toolBuffer = [];
-    toolStackKey = "";
-  };
   for (const item of props.timeline) {
     if (item.kind === "local") {
       flushText();
@@ -248,7 +249,6 @@ function renderSideTimeline(props: SideChatDrawerProps, onQuote: (text: string) 
     const event = item.event;
     if (event.kind === "text") {
       if (!textKey) {
-        flushTools();
         textKey = item.id;
       }
       textBuffer += event.text;

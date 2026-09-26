@@ -1116,6 +1116,33 @@ function ToolRunningForceEndFixture(): ReactElement {
   );
 }
 
+function ToolStackCompactFixture(props: { dark?: boolean } = {}): ReactElement {
+  useLayoutEffect(() => {
+    if (!props.dark) return;
+    const previous = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = "dark";
+    return () => {
+      if (previous) document.documentElement.dataset.theme = previous;
+      else delete document.documentElement.dataset.theme;
+    };
+  }, [props.dark]);
+  return (
+    <section className="thread" aria-label="Tool stack compact">
+      <div className="tool-event-stack">
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="bash" title='rg "project-row" desktop/renderer/src/' detail='rg "project-row" desktop/renderer/src/' status="completed" />
+        <ToolEvent tool="bash" title='rg -n -C 20 "project-row" desktop/renderer/src/app.css' detail='rg -n -C 20 "project-row" desktop/renderer/src/app.css' status="completed" />
+        <ToolEvent tool="bash" title='rg "stroke" desktop/renderer/' detail='rg "stroke" desktop/renderer/' status="completed" />
+        <ToolEvent tool="bash" title='rg -n -C 5 "stroke-width" desktop/renderer/src/app.css' detail='rg -n -C 5 "stroke-width" desktop/renderer/src/app.css' status="completed" />
+        <ToolEvent tool="read" title="docs/desktop-design-language.md" detail="path: docs/desktop-design-language.md" status="completed" />
+      </div>
+    </section>
+  );
+}
+
 function SideChatSourceFixture(): ReactElement {
   return (
     <div className="user-message-group">
@@ -1618,6 +1645,15 @@ const sidebarProject: SavedProject = {
 };
 
 const sidebarProjects: SavedProject[] = [sidebarProject];
+
+const multiSidebarProjects: SavedProject[] = [
+  { ...sidebarProject, repoId: "repo-inbox", name: "Inbox", kind: "inbox" },
+  { ...sidebarProject, repoId: "repo-icam", name: "icam" },
+  sidebarProject,
+  { ...sidebarProject, repoId: "repo-obfuscate", name: "obfuscate-player" },
+  { ...sidebarProject, repoId: "repo-ckb", name: "ckb-on-ramp" },
+  { ...sidebarProject, repoId: "repo-builder", name: "builderPulse" },
+];
 
 const sidebarTasks: TaskRecord[] = [
   makeTask("running"),
@@ -2769,7 +2805,7 @@ const catalog: FixtureSection[] = [
     files: ["Sidebar.tsx"],
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
-      { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar /> },
+      { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={multiSidebarProjects} /> },
       { id: "project-menu-active-check", title: "Project menu · active check", note: "menu shows green status dot for active acceptance check", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={[{ ...sidebarProject, acceptCheck: "pnpm test" }]} /> },
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
       { id: "checking", title: "Runtime checking", frame: "sidebar", render: () => <AgentDockFixture checking /> },
@@ -2828,6 +2864,7 @@ const catalog: FixtureSection[] = [
         render: () => (
           <AgentDockFixture
             openDock={false}
+            projects={multiSidebarProjects}
             selectedTaskId="label-3"
             tasks={[
               { ...makeFloorTask("label-1", "running", "Add GitHub-style labels to tasks"), label: "feat" },
@@ -2848,6 +2885,7 @@ const catalog: FixtureSection[] = [
         render: () => (
           <AgentDockFixture
             openDock={false}
+            projects={multiSidebarProjects}
             selectedTaskId="label-3"
             appSettings={{ ...DEFAULT_APP_SETTINGS, theme: "dark" }}
             tasks={[
@@ -4242,6 +4280,20 @@ const catalog: FixtureSection[] = [
         note: "runtime tools disclose turn interruption; ctx-hosted tools disclose precise cancellation",
         width: 720,
         render: () => <ToolRunningForceEndFixture />,
+      },
+      {
+        id: "tools-compact",
+        title: "Compact tool stack",
+        note: "completed tool call logs in a tight compact stack",
+        width: 720,
+        render: () => <ToolStackCompactFixture />,
+      },
+      {
+        id: "tools-compact-dark",
+        title: "Compact tool stack · dark",
+        note: "completed tool call logs in a tight compact stack, dark theme",
+        width: 720,
+        render: () => <ToolStackCompactFixture dark />,
       },
     ],
   },
