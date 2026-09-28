@@ -2409,6 +2409,10 @@ class AbortableProjectService {
     return this.store;
   }
 
+  async listProjects() {
+    return [];
+  }
+
   async getTask(): Promise<TaskRecord> {
     return this.task;
   }
@@ -2748,6 +2752,113 @@ test("TaskRunService keeps the live session when the runtime switch is reverted 
   await waitForCondition(() => previous.prompts.some((item) => item.prompt === "Stay on OpenCode."));
   assert.equal(next.sessions.length, 0);
   assert.equal(previous.stopped, false);
+});
+
+test("TaskRunService allows resetting to Agent default runtime after session has started", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Reset to default",
+    checkCommand: "",
+    runtimeTarget: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+  });
+  assert.equal(task.runtimeSelection.mode, "override");
+  assert.equal(task.runtimeTarget?.runtimeId, "pi");
+
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  const runEvents: unknown[] = [];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("pi", "Pi"),
+      ],
+    }),
+    createService: (target) => (target.runtimeId === "pi" ? previous : next) as unknown as AgentRuntimeService,
+    supportsConversationResume: () => true,
+  };
+  const runService = new TaskRunService(projectService, factory);
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+
+  // Mid-turn attempt to reset to inherit is rejected
+  await assert.rejects(
+    () => runService.updateTaskRuntimeSelection({
+      taskId: task.id,
+      runtimeSelection: { mode: "inherit", target: null },
+    }),
+    /finish this turn before switching runtimes/,
+  );
+
+  previous.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  assert.equal(previous.stopped, false);
+
+  // Once idle in delivery_review, resetting to inherit succeeds
+  const updated = await runService.updateTaskRuntimeSelection({
+    taskId: task.id,
+    runtimeSelection: { mode: "inherit", target: null },
+  });
+  assert.equal(updated.runtimeSelection.mode, "inherit");
+  assert.equal(updated.runtimeTarget?.runtimeId, "opencode");
+  assert.equal(previous.stopped, false);
+
+  previous.promptHook = async (sessionId, prompt) => {
+    if (!prompt.includes("handing this task off")) return;
+    previous.emit({ kind: "text", sessionId, text: "Summary from pi session." });
+    previous.emit({ kind: "idle", sessionId });
+  };
+
+  await runService.sendFollowup({ taskId: task.id, message: "Continue with default." });
+
+  assert.ok(previous.prompts.some((item) => item.prompt.includes("handing this task off")));
+  assert.equal(previous.stopped, true);
+  assert.equal(next.sessions.length, 1);
+  assert.match(next.prompts[0]?.prompt ?? "", /Summary from pi session/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Continue with default/);
+});
+
+test("TaskRunService rejects overriding runtime for squad-owned tasks", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-runtime-reject-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Squad task",
+    owner: { type: "squad", id: squad.id },
+  });
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => new FakeOpenCodeRun()));
+
+  await assert.rejects(
+    () => runService.updateTaskRuntimeTarget({
+      taskId: task.id,
+      runtimeTarget: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+    }),
+    /Squad owners cannot override runtime/,
+  );
+
+  await assert.rejects(
+    () => runService.updateTaskRuntimeSelection({
+      taskId: task.id,
+      runtimeSelection: { mode: "override", target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null } },
+    }),
+    /Squad owners cannot override runtime/,
+  );
 });
 
 test("TaskRunService recycles the live process and resumes the same conversation when access mode changes", async () => {

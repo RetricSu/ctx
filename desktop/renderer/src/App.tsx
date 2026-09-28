@@ -1783,6 +1783,9 @@ export function App(): ReactElement {
         return;
       }
       case "runtime-inherit": {
+        const owner = taskRosterOwner(task);
+        if (owner?.type === "squad") return;
+        if (!canChangeTaskRuntime(task.status)) return;
         const taskId = task.id;
         beginTaskAction(taskId, "inherit-runtime");
         setNotice(null);
@@ -1792,7 +1795,7 @@ export function App(): ReactElement {
             runtimeSelection: { mode: "inherit", target: null },
           });
           setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
-          persistProjectComposerPrefs(updated.repoId, { runtimeOverride: false, runtimeTarget: selectedRuntimeTarget });
+          persistProjectComposerPrefs(updated.repoId, { runtimeOverride: false, runtimeTarget: updated.runtimeTarget ?? selectedRuntimeTarget });
         } catch (error) {
           setNotice(errorMessage(error));
         } finally {
