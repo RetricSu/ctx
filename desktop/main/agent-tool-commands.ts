@@ -55,6 +55,9 @@ export const READ_CHECK_LOG_DESCRIPTION = "Read the latest acceptance-check log 
 export const READ_PARENT_TRANSCRIPT_NAME = "read_parent_transcript";
 export const READ_PARENT_TRANSCRIPT_DESCRIPTION = "Read earlier messages from this task's main conversation between the user and the owning Agent, paged by timestamp. Use it when an @ mention needs context older than the excerpt already in your prompt. Side chats, squad-assignment transcripts, and other direct @ conversations are never visible here, and neither are other tasks.";
 
+export const READ_TASK_TRANSCRIPT_NAME = "read_task_transcript";
+export const READ_TASK_TRANSCRIPT_DESCRIPTION = "Read one task's main conversation between the user and owning Agent, paged backwards by timestamp. Manager only. The task must belong to this project. Omits side chats, squad assignments, direct conversations, tool output, worktrees, and prompts.";
+
 export const ASK_MAIN_AGENT_NAME = "ask_main_agent";
 export const ASK_MAIN_AGENT_DESCRIPTION = "Raise a bounded question to the main Agent (driver). At most one question will be delivered at the next safe turn boundary after a main work turn. Use only when you see a bad assumption, missed risk, or cheaper path.";
 export const ASK_MAIN_AGENT_QUESTION_MAX = 800;
@@ -247,6 +250,10 @@ export interface InspectTaskToolInput {
   taskId: string;
 }
 
+export interface ReadTaskTranscriptInput extends ReadParentTranscriptInput {
+  taskId: string;
+}
+
 export interface InspectAgentToolInput {
   agentId: string;
 }
@@ -266,6 +273,7 @@ export interface InspectAgentToolInput {
  * - ListAgents / ListSquads / ListTasks — compact read-only rows, capped, current project for tasks
  * - InspectFloor — open-task counts by taskFloorBand, current project
  * - InspectTask — one current-project task row; no transcripts, worktrees, or prompts
+ * - ReadTaskTranscript — one current-project task's bounded main conversation; Manager only
  * - InspectUsage — compact Usage panel snapshot, main lane, no credentials
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
@@ -567,6 +575,40 @@ export function readParentTranscriptTool(
   };
 }
 
+export function readTaskTranscriptTool(
+  execute: (input: ReadTaskTranscriptInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: READ_TASK_TRANSCRIPT_NAME,
+    description: READ_TASK_TRANSCRIPT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks or inspect_task. Must belong to this project." },
+        before: { type: "string", description: "ISO timestamp. When set, only messages older than it are returned; use the oldest timestamp from the previous page to keep paging backwards." },
+        limit: { type: "number", description: `Max messages to return. Default ${LIST_TOOL_LIMIT_DEFAULT}, max ${LIST_TOOL_LIMIT_MAX}.` },
+      },
+      required: ["taskId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseReadTaskTranscriptInput,
+    execute: (input, context) => execute(input as ReadTaskTranscriptInput, context),
+    pi: {
+      label: "Read task transcript",
+      promptSnippet: "Read a task's bounded main conversation",
+      promptGuidelines: [
+        "Manager may use read_task_transcript after list_tasks or inspect_task when task status alone is insufficient.",
+        "Page backwards with the oldest returned timestamp. Only the task's main user/owner conversation is visible; side, direct, pair, member, tool, and prompt content is omitted.",
+      ],
+    },
+  };
+}
+
 export interface AskMainAgentInput {
   question: string;
 }
@@ -631,6 +673,17 @@ export function parseReadParentTranscriptInput(input: unknown): ReadParentTransc
   return {
     before: typeof before === "string" && before.trim() ? before.trim() : null,
     limit: optionalPositiveInt(record.limit, "limit", LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX),
+  };
+}
+
+export function parseReadTaskTranscriptInput(input: unknown): ReadTaskTranscriptInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string" || !record.taskId.trim()) throw new Error("taskId required");
+  return {
+    taskId: record.taskId.trim(),
+    ...parseReadParentTranscriptInput(record),
   };
 }
 

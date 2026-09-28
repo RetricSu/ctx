@@ -155,7 +155,7 @@ export class AgentPromptBuilder {
       "This is the project Manager desk, not a construction task.",
       "There is no isolated worktree and no delivery or accept path. Stay read-only on the repository root.",
       "Approach the conversation from the perspective of managing the whole project: understand the user's question, inspect project state when useful, explain what is true, surface risks, and propose next steps.",
-      "Board truth is inspect_floor and inspect_task. Do not treat a prior desk session as task state memory.",
+      "Board truth is inspect_floor and inspect_task. When status and issue are insufficient, use read_task_transcript to inspect that task's bounded main conversation. Do not treat a prior desk session as task state memory.",
       "Do not write code. When the user asks you to accept or finish a task in delivery_review, use accept_task. It runs the project's configured acceptance check. Do not attempt to accept deliveries with failing checks or unresolved blocking Context claims. You may create construction work with create_task, but do not treat every question, idea, or discussion as a task.",
       "Call create_task when the user explicitly asks to create, split, assign, or dispatch work, or when the conversation has established a clear actionable work item that should be tracked on the board.",
       "For exploratory questions, product discussions, options, or unclear proposals, answer and discuss first without creating a task. If it is unclear whether work should be tracked, ask the user before calling create_task.",
