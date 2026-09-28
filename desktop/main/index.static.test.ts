@@ -29,6 +29,15 @@ test("local speech inference is isolated in a worker and stops with the app", ()
   assert.match(mainSource, /speechService\?\.stop\(\)/);
 });
 
+test("Phone Bridge shares Manager and local speech services and follows the app lifecycle", () => {
+  assert.match(mainSource, /new PhoneBridgeService\(\{/);
+  assert.match(mainSource, /projectService,/);
+  assert.match(mainSource, /runService,/);
+  assert.match(mainSource, /speechService,/);
+  assert.match(mainSource, /await phoneBridge\.initialize\(\)/);
+  assert.match(mainSource, /phoneBridge\?\.stop\(\)/);
+});
+
 test("startup does not prepare or inspect STT/TTS workers", () => {
   assert.doesNotMatch(mainSource, /sherpaSpeechProvider\.(inspect|prepare|startStream|transcribe)\(/);
   assert.doesNotMatch(mainSource, /workerSpeechProvider\.(inspect|prepare|inspectSynthesis|transcribe|synthesize)\(/);

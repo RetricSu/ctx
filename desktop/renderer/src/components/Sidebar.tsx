@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, FileDiff, Folder, FolderGit2, Gauge, GitBranch, Inbox, Moon, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, FileDiff, Folder, FolderGit2, Gauge, GitBranch, Inbox, Moon, Phone, Plus, RotateCcw, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
   type AgentDefinition,
   type AgentSquad,
   type AppSettings,
+  type PhoneBridgeStatus,
+  type UpdatePhoneBridgeInput,
   type RosterOwner,
   type RuntimeInventory,
   type SavedProject,
@@ -39,6 +41,7 @@ interface SidebarProps {
   appVersion: string | null;
   appCommit: string | null;
   appSettings?: AppSettings | null;
+  phoneBridge?: PhoneBridgeStatus | null;
   collapsed: boolean;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
@@ -46,6 +49,7 @@ interface SidebarProps {
   onRemoveProject(repoId: string): void;
   onUpdateAcceptCheck(repoId: string, acceptCheck: string, acceptCheckTimeoutMs: number): void;
   onUpdateAppSettings?(settings: AppSettings): void;
+  onUpdatePhoneBridge?(input: UpdatePhoneBridgeInput): void;
   onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenTaskSearch?(): void;
@@ -437,6 +441,9 @@ export function Sidebar(props: SidebarProps): ReactElement {
                         </span>
                       </button>
                     ) : null}
+                    {props.phoneBridge && props.onUpdatePhoneBridge ? (
+                      <PhoneBridgeSettings status={props.phoneBridge} onUpdate={props.onUpdatePhoneBridge} />
+                    ) : null}
                     <button
                       className="menu-item agent-dock-tool"
                       type="button"
@@ -503,6 +510,38 @@ export function Sidebar(props: SidebarProps): ReactElement {
         onSave={props.onUpdateAcceptCheck}
       />
     </>
+  );
+}
+
+function PhoneBridgeSettings(props: { status: PhoneBridgeStatus; onUpdate(input: UpdatePhoneBridgeInput): void }): ReactElement {
+  const [port, setPort] = useState(String(props.status.port));
+  useEffect(() => setPort(String(props.status.port)), [props.status.port]);
+  const commitPort = () => {
+    const next = Number(port);
+    if (Number.isInteger(next) && next !== props.status.port) props.onUpdate({ port: next });
+  };
+  return (
+    <section className="phone-settings" aria-label="Manager phone line">
+      <button
+        className="menu-item agent-dock-tool"
+        type="button"
+        role="switch"
+        aria-checked={props.status.enabled}
+        onClick={() => props.onUpdate({ enabled: !props.status.enabled })}
+      >
+        <Phone size={16} aria-hidden="true" />
+        <span>Phone Call line</span>
+        <span className={`settings-switch${props.status.enabled ? " is-on" : ""}`} aria-hidden="true"><span /></span>
+      </button>
+      {props.status.enabled ? (
+        <div className="phone-settings-details">
+          <label><span>Port</span><input value={port} inputMode="numeric" onChange={(event) => setPort(event.target.value)} onBlur={commitPort} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
+          <div className="phone-setting-value"><span>Address</span><code>{props.status.localUrl}</code><button className="icon-button compact" type="button" aria-label="Copy phone line address" title="Copy address" onClick={() => void navigator.clipboard.writeText(props.status.localUrl)}><Copy size={14} /></button></div>
+          <div className="phone-setting-value"><span>PIN</span><code className="phone-pin">{props.status.pin}</code><button className="icon-button compact" type="button" aria-label="Reset phone line PIN" title="Reset PIN" onClick={() => props.onUpdate({ resetPin: true })}><RotateCcw size={14} /></button></div>
+          <small className={props.status.error ? "phone-setting-error" : undefined}>{props.status.error ?? (props.status.activeCall ? "Call in progress" : "Ready for a secure connection")}</small>
+        </div>
+      ) : null}
+    </section>
   );
 }
 

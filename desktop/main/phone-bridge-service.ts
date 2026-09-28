@@ -1,0 +1,281 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import path from "node:path";
+import { WebSocket, WebSocketServer } from "ws";
+import { deskTaskId, type TaskRunEvent } from "../shared/ipc.js";
+import type { ProjectService } from "./project-service.js";
+import type { TaskRunService } from "./run-service.js";
+import type { LocalSpeechService } from "./speech-service.js";
+import { PHONE_PWA_HTML, PHONE_PWA_MANIFEST, PHONE_PWA_SERVICE_WORKER } from "./phone-pwa.js";
+
+const DEFAULT_PORT = 4100;
+const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
+const PHONE_PERSONA = `你正在通过语音电话向 CEO 口头汇报。只用自然口语，不要 Markdown、列表、代码或排版标记。先说结论和异常，控制在两到三句话、100 字以内；需要决策时用一个简短问题收尾。`;
+
+export interface PhoneBridgeStatus {
+  enabled: boolean;
+  listening: boolean;
+  port: number;
+  localUrl: string;
+  pin: string;
+  activeCall: boolean;
+  error: string | null;
+}
+
+export interface UpdatePhoneBridgeInput {
+  enabled?: boolean;
+  port?: number;
+  resetPin?: boolean;
+}
+
+interface PersistedPhoneBridgeConfig { enabled: boolean; port: number; pin: string }
+interface FailureWindow { count: number; firstAt: number; lockedUntil: number }
+
+export class PhoneBridgeService {
+  private config: PersistedPhoneBridgeConfig = { enabled: false, port: DEFAULT_PORT, pin: createPin() };
+  private secret = randomBytes(32);
+  private readonly failures = new Map<string, FailureWindow>();
+  private server: Server | null = null;
+  private socketServer: WebSocketServer | null = null;
+  private activeSocket: WebSocket | null = null;
+  private error: string | null = null;
+
+  constructor(private readonly options: {
+    stateRoot: string;
+    iconPath: string;
+    projectService: Pick<ProjectService, "listProjects">;
+    runService: Pick<TaskRunService, "sendManagerDesk" | "subscribe">;
+    speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream" | "synthesize">;
+    host?: string;
+  }) {}
+
+  async initialize(): Promise<void> {
+    try {
+      const parsed = JSON.parse(await readFile(this.configPath, "utf8")) as Partial<PersistedPhoneBridgeConfig>;
+      this.config = normalizeConfig(parsed);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.error = errorMessage(error);
+      await this.persist();
+    }
+    if (this.config.enabled) await this.start().catch((error) => { this.error = errorMessage(error); });
+  }
+
+  status(): PhoneBridgeStatus {
+    return {
+      enabled: this.config.enabled,
+      listening: Boolean(this.server?.listening),
+      port: this.config.port,
+      localUrl: `http://127.0.0.1:${this.config.port}`,
+      pin: this.config.pin,
+      activeCall: this.activeSocket?.readyState === WebSocket.OPEN,
+      error: this.error,
+    };
+  }
+
+  async update(input: UpdatePhoneBridgeInput): Promise<PhoneBridgeStatus> {
+    const next = { ...this.config };
+    if (input.enabled !== undefined) next.enabled = input.enabled;
+    if (input.port !== undefined) next.port = validPort(input.port);
+    if (input.resetPin) {
+      next.pin = createPin();
+      this.secret = randomBytes(32);
+      this.activeSocket?.close(4001, "Phone PIN reset");
+    }
+    const needsRestart = next.port !== this.config.port && Boolean(this.server);
+    this.config = next;
+    await this.persist();
+    try {
+      if (!next.enabled) await this.stop();
+      else if (needsRestart) { await this.stop(); await this.start(); }
+      else if (!this.server) await this.start();
+      this.error = null;
+    } catch (error) {
+      this.error = errorMessage(error);
+    }
+    return this.status();
+  }
+
+  async stop(): Promise<void> {
+    this.activeSocket?.close(1001, "Phone Bridge stopped");
+    this.activeSocket = null;
+    this.socketServer?.close();
+    this.socketServer = null;
+    const server = this.server;
+    this.server = null;
+    if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+    await this.options.speechService.cancelStream().catch(() => undefined);
+  }
+
+  private async start(): Promise<void> {
+    if (this.server) return;
+    const server = createServer((request, response) => void this.handleHttp(request, response));
+    const socketServer = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
+    server.on("upgrade", (request, socket, head) => {
+      const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+      if (url.pathname !== "/ws/call" || !this.verifyToken(url.searchParams.get("token") ?? "")) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
+      }
+      if (this.activeSocket?.readyState === WebSocket.OPEN) {
+        socket.write("HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
+      }
+      socketServer.handleUpgrade(request, socket, head, (webSocket) => socketServer.emit("connection", webSocket, request));
+    });
+    socketServer.on("connection", (socket) => this.acceptCall(socket));
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(this.config.port, this.options.host ?? "0.0.0.0", () => { server.off("error", reject); resolve(); });
+    });
+    this.server = server;
+    this.socketServer = socketServer;
+  }
+
+  private async handleHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    setSecurityHeaders(response);
+    const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+    if (request.method === "GET" && url.pathname === "/") return send(response, 200, "text/html; charset=utf-8", PHONE_PWA_HTML);
+    if (request.method === "GET" && url.pathname === "/manifest.json") return send(response, 200, "application/manifest+json", PHONE_PWA_MANIFEST);
+    if (request.method === "GET" && url.pathname === "/sw.js") return send(response, 200, "text/javascript; charset=utf-8", PHONE_PWA_SERVICE_WORKER);
+    if (request.method === "GET" && url.pathname === "/icon.png") {
+      try { return send(response, 200, "image/png", await readFile(this.options.iconPath)); }
+      catch { return sendJson(response, 404, { error: "Icon unavailable" }); }
+    }
+    if (request.method === "GET" && url.pathname === "/api/session") return sendJson(response, this.authorized(request) ? 200 : 401, { ok: this.authorized(request) });
+    if (request.method === "POST" && url.pathname === "/api/auth") return this.authenticate(request, response);
+    sendJson(response, 404, { error: "Not found" });
+  }
+
+  private async authenticate(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const ip = request.socket.remoteAddress ?? "unknown";
+    const failure = this.failures.get(ip);
+    if (failure && failure.lockedUntil > Date.now()) return sendJson(response, 429, { error: "尝试次数过多，请十五分钟后再试。" });
+    try {
+      const body = JSON.parse(await readBody(request)) as { pin?: unknown };
+      if (!safeEqual(String(body.pin ?? ""), this.config.pin)) {
+        this.recordFailure(ip); return sendJson(response, 401, { error: "PIN 不正确。" });
+      }
+      this.failures.delete(ip);
+      return sendJson(response, 200, { token: this.createToken() });
+    } catch { return sendJson(response, 400, { error: "请求无效。" }); }
+  }
+
+  private acceptCall(socket: WebSocket): void {
+    this.activeSocket = socket;
+    let repoId = "";
+    let streamOpen = false;
+    let turn = 0;
+    let replyText = "";
+    let pendingText = "";
+    let synthesisChain = Promise.resolve();
+    const sendJsonMessage = (value: unknown) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
+    const status = (state: string) => sendJsonMessage({ type: "call:status", state });
+    const speak = (text: string, currentTurn: number) => {
+      if (!text.trim()) return;
+      sendJsonMessage({ type: "transcript:agent", textChunk: text });
+      synthesisChain = synthesisChain.then(async () => {
+        if (currentTurn !== turn || socket.readyState !== WebSocket.OPEN) return;
+        status("speaking");
+        const audio = await this.options.speechService.synthesize(text, "zh");
+        if (currentTurn !== turn || socket.readyState !== WebSocket.OPEN) return;
+        sendJsonMessage({ type: "audio:chunk", mimeType: audio.mimeType, audio: Buffer.from(audio.audio).toString("base64") });
+      }).catch((error) => sendJsonMessage({ type: "call:error", message: errorMessage(error) }));
+    };
+    const unsubscribe = this.options.runService.subscribe((event: TaskRunEvent) => {
+      if (!repoId || event.taskId !== deskTaskId(repoId)) return;
+      if (event.kind === "text") {
+        replyText += event.text;
+        pendingText += event.text;
+        const split = splitSentences(pendingText);
+        pendingText = split.rest;
+        for (const sentence of split.sentences) speak(sentence, turn);
+      }
+      if (event.kind === "idle") {
+        if (pendingText.trim()) speak(pendingText.trim(), turn);
+        pendingText = "";
+        if (!replyText.trim()) status("listening");
+      }
+      if (event.kind === "error") sendJsonMessage({ type: "call:error", message: event.message });
+    });
+    socket.on("message", async (data, isBinary) => {
+      try {
+        if (isBinary) {
+          if (streamOpen) this.options.speechService.pushStreamChunk(new Uint8Array(data as Buffer));
+          return;
+        }
+        const message = JSON.parse(data.toString()) as { type?: string; repoId?: string };
+        if (message.type === "call:start") {
+          const projects = await this.options.projectService.listProjects();
+          repoId = projects.some((project) => project.repoId === message.repoId) ? message.repoId! : projects.find((project) => project.kind !== "inbox")?.repoId ?? projects[0]?.repoId ?? "";
+          if (!repoId) throw new Error("No project is available for this call.");
+          await this.options.speechService.startStream(); streamOpen = true; status("connected"); status("listening"); return;
+        }
+        if (message.type === "audio:vad_end" && streamOpen) {
+          streamOpen = false; status("thinking");
+          const transcription = await this.options.speechService.endStream();
+          sendJsonMessage({ type: "transcript:user", text: transcription.text, isFinal: true });
+          replyText = ""; pendingText = ""; const currentTurn = ++turn;
+          await this.options.runService.sendManagerDesk({ repoId, message: `${PHONE_PERSONA}\n\nCEO 说：${transcription.text}` });
+          if (currentTurn === turn) { await this.options.speechService.startStream(); streamOpen = true; }
+          return;
+        }
+        if (message.type === "call:interrupt") {
+          turn++; pendingText = ""; replyText = ""; sendJsonMessage({ type: "call:interrupted" }); status("listening");
+          if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
+          return;
+        }
+        if (message.type === "call:end") socket.close(1000, "Call ended");
+        if (message.type === "call:ping") sendJsonMessage({ type: "call:pong" });
+      } catch (error) { sendJsonMessage({ type: "call:error", message: errorMessage(error) }); status("listening"); }
+    });
+    socket.on("close", () => {
+      unsubscribe(); turn++; if (this.activeSocket === socket) this.activeSocket = null;
+      void this.options.speechService.cancelStream().catch(() => undefined);
+    });
+  }
+
+  private createToken(): string {
+    const payload = Buffer.from(JSON.stringify({ exp: Date.now() + TOKEN_TTL_MS })).toString("base64url");
+    const signature = createHmac("sha256", this.secret).update(payload).digest("base64url");
+    return `${payload}.${signature}`;
+  }
+
+  private verifyToken(token: string): boolean {
+    const [payload, signature] = token.split(".");
+    if (!payload || !signature) return false;
+    const expected = createHmac("sha256", this.secret).update(payload).digest("base64url");
+    if (!safeEqual(signature, expected)) return false;
+    try { return Number((JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { exp?: unknown }).exp) > Date.now(); }
+    catch { return false; }
+  }
+
+  private authorized(request: IncomingMessage): boolean {
+    return this.verifyToken(request.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "");
+  }
+
+  private recordFailure(ip: string): void {
+    const now = Date.now(); const previous = this.failures.get(ip);
+    const next = !previous || now - previous.firstAt > 15 * 60_000 ? { count: 1, firstAt: now, lockedUntil: 0 } : { ...previous, count: previous.count + 1 };
+    if (next.count >= 5) next.lockedUntil = now + 15 * 60_000;
+    this.failures.set(ip, next);
+  }
+
+  private async persist(): Promise<void> {
+    await mkdir(path.dirname(this.configPath), { recursive: true });
+    await writeFile(this.configPath, `${JSON.stringify(this.config, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  }
+
+  private get configPath(): string { return path.join(this.options.stateRoot, "phone-bridge.json"); }
+}
+
+function normalizeConfig(value: Partial<PersistedPhoneBridgeConfig>): PersistedPhoneBridgeConfig {
+  return { enabled: value.enabled === true, port: validPort(value.port ?? DEFAULT_PORT), pin: /^\d{6}$/.test(value.pin ?? "") ? value.pin! : createPin() };
+}
+function validPort(value: number): number { if (!Number.isInteger(value) || value < 1024 || value > 65535) throw new Error("Phone Bridge port must be between 1024 and 65535."); return value; }
+function createPin(): string { return String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0"); }
+function safeEqual(left: string, right: string): boolean { const a = Buffer.from(left); const b = Buffer.from(right); return a.length === b.length && timingSafeEqual(a, b); }
+function readBody(request: IncomingMessage): Promise<string> { return new Promise((resolve, reject) => { const chunks: Buffer[] = []; let size = 0; request.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 4096) { reject(new Error("Body too large")); request.destroy(); } else chunks.push(chunk); }); request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8"))); request.on("error", reject); }); }
+function send(response: ServerResponse, status: number, contentType: string, body: string | Buffer): void { response.writeHead(status, { "content-type": contentType, "content-length": Buffer.byteLength(body) }); response.end(body); }
+function sendJson(response: ServerResponse, status: number, value: unknown): void { send(response, status, "application/json; charset=utf-8", JSON.stringify(value)); }
+function setSecurityHeaders(response: ServerResponse): void { response.setHeader("content-security-policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' ws: wss:; media-src 'self' blob:"); response.setHeader("x-content-type-options", "nosniff"); response.setHeader("referrer-policy", "no-referrer"); response.setHeader("cache-control", "no-store"); }
+function splitSentences(text: string): { sentences: string[]; rest: string } { const parts = text.split(/(?<=[。！？!?；;])\s*/); if (parts.length < 2) return { sentences: [], rest: text }; return { sentences: parts.slice(0, -1).filter(Boolean), rest: parts.at(-1) ?? "" }; }
+function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }

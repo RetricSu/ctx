@@ -51,6 +51,8 @@ import type {
   TaskRunEvent,
   AbortToolCallInput,
   AppSettings,
+  PhoneBridgeStatus,
+  UpdatePhoneBridgeInput,
 } from "../../shared/ipc.js";
 import {
   MANAGER_AGENT_ID,
@@ -224,6 +226,7 @@ export function App(): ReactElement {
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [appCommit, setAppCommit] = useState<string | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const [phoneBridge, setPhoneBridge] = useState<PhoneBridgeStatus | null>(null);
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = appSettings.theme;
@@ -753,6 +756,23 @@ export function App(): ReactElement {
       setNotice(errorMessage(error));
     }
   }, [appSettings.deleteWorktreeOnAccept]);
+
+  const loadPhoneBridge = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try { setPhoneBridge(await api.inspectPhoneBridge()); }
+    catch (error) { setNotice(errorMessage(error)); }
+  }, []);
+
+  const updatePhoneBridge = useCallback(async (input: UpdatePhoneBridgeInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      const next = await api.updatePhoneBridge(input);
+      setPhoneBridge(next);
+      setNotice(next.enabled ? "Manager phone line is ready." : "Manager phone line is off.");
+    } catch (error) { setNotice(errorMessage(error)); }
+  }, []);
 
   const inspectRuntime = useCallback(async () => {
     setRuntime({ status: "checking", inspection: null, message: "Checking agent runtimes…" });
@@ -2440,8 +2460,8 @@ export function App(): ReactElement {
   }, [activeRepoId, beginTaskAction, endTaskAction, refreshWorkspace, selectedTask, selectedTaskId]);
 
   useEffect(() => {
-    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo(), loadAppSettings()]);
-  }, [inspectRuntime, loadAppInfo, loadAppSettings, refreshWorkspace]);
+    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo(), loadAppSettings(), loadPhoneBridge()]);
+  }, [inspectRuntime, loadAppInfo, loadAppSettings, loadPhoneBridge, refreshWorkspace]);
 
   useEffect(() => () => {
     disposeComposerDrafts(composerDraftsRef.current, releasePreviewUrl);
@@ -3081,6 +3101,7 @@ export function App(): ReactElement {
         appVersion={appVersion}
         appCommit={appCommit}
         appSettings={appSettings}
+        phoneBridge={phoneBridge}
         agents={agents}
         defaultAgentId={agentPreferences?.defaultAgentId ?? null}
         squads={squads}
@@ -3092,6 +3113,7 @@ export function App(): ReactElement {
         onRemoveProject={(repoId) => void removeProject(repoId)}
         onUpdateAcceptCheck={(repoId, acceptCheck, acceptCheckTimeoutMs) => void updateAcceptCheck(repoId, acceptCheck, acceptCheckTimeoutMs)}
         onUpdateAppSettings={(settings) => void updateAppSettings(settings)}
+        onUpdatePhoneBridge={(input) => void updatePhoneBridge(input)}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
         onOpenTaskSearch={() => setTaskSearchOpen(true)}

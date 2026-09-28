@@ -64,6 +64,8 @@ export const DESKTOP_IPC = {
   getAppInfo: "ctx-desktop:app:info",
   getAppSettings: "ctx-desktop:app:get-settings",
   updateAppSettings: "ctx-desktop:app:update-settings",
+  inspectPhoneBridge: "ctx-desktop:phone:inspect",
+  updatePhoneBridge: "ctx-desktop:phone:update",
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectUsage: "ctx-desktop:usage:inspect",
@@ -420,10 +422,29 @@ export interface AppInfo {
   commit: string | null;
 }
 
+export interface PhoneBridgeStatus {
+  enabled: boolean;
+  listening: boolean;
+  port: number;
+  localUrl: string;
+  /** Displayed only in the trusted desktop settings surface. */
+  pin: string;
+  activeCall: boolean;
+  error: string | null;
+}
+
+export interface UpdatePhoneBridgeInput {
+  enabled?: boolean;
+  port?: number;
+  resetPin?: boolean;
+}
+
 export interface DesktopApi {
   getAppInfo(): Promise<AppInfo>;
   getAppSettings(): Promise<AppSettings>;
   updateAppSettings(settings: AppSettings): Promise<AppSettings>;
+  inspectPhoneBridge(): Promise<PhoneBridgeStatus>;
+  updatePhoneBridge(input: UpdatePhoneBridgeInput): Promise<PhoneBridgeStatus>;
   inspectRuntimes(): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;

@@ -272,6 +272,17 @@ test("Agent Dock settings show About/version and the accept-worktree policy togg
   assert.doesNotMatch(appStyles, /\.agent-settings-list-title|\.agent-settings-copy|\.agent-settings-row/);
 });
 
+test("Agent Dock settings control the authenticated Manager phone line", () => {
+  assert.match(sidebarSource, /Phone Call line/);
+  assert.match(sidebarSource, /aria-label="Manager phone line"/);
+  assert.match(sidebarSource, /props\.onUpdate\(\{ resetPin: true \}\)/);
+  assert.match(sidebarSource, /navigator\.clipboard\.writeText\(props\.status\.localUrl\)/);
+  assert.match(appSource, /api\.inspectPhoneBridge\(\)/);
+  assert.match(appSource, /api\.updatePhoneBridge\(input\)/);
+  assert.match(fixturesSource, /id: "settings-phone"/);
+  assert.match(appStyles, /\.phone-settings-details \{/);
+});
+
 test("menu-like details dismiss on outside interaction and Escape", () => {
   assert.match(composerControlsSource, /useDismissibleDetails\(accessMenuRef, startNowMenuRef, agentMenuRef\)/);
   assert.match(runtimePickerSource, /useDismissibleDetails\(menuRef\)/);
