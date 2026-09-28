@@ -1386,7 +1386,7 @@ button.project-row {
 .usage-skeleton span {
   display: block;
   height: 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--surface-selected);
   animation: usage-pulse 1.25s ease-in-out infinite;
 }
@@ -5150,7 +5150,7 @@ button.composer-diff {
   width: 24px;
   height: 24px;
   place-items: center;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-main);
   color: var(--text-muted);
 }
@@ -5242,7 +5242,7 @@ button.composer-diff {
   width: auto;
   max-width: min(78%, 560px);
   flex: 0 1 auto;
-  border-radius: 17px 17px 5px 17px;
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
   padding: var(--space-4) var(--space-5) var(--space-3);
   background: var(--surface-user-message);
   box-shadow: inset 0 0 0 1px var(--border-user-content);
@@ -5344,7 +5344,7 @@ button.composer-diff {
   margin: 0;
   overflow: hidden;
   border: 1px solid var(--border-user-content);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--surface-user-raised);
 }
 
@@ -5354,7 +5354,7 @@ button.composer-diff {
   height: 32px;
   overflow: hidden;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 0;
   background: transparent;
 }
@@ -5680,7 +5680,7 @@ button.composer-diff {
 }
 
 .markdown-body code {
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0.1em 0.32em;
   background: var(--surface-code);
   font-family: var(--font-mono);
@@ -6148,7 +6148,7 @@ button.composer-diff {
 
 .handoff-file-status {
   flex: 0 0 auto;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   padding: 1px 6px;
   background: var(--surface-subtle);
   color: var(--text-muted);
@@ -6181,7 +6181,7 @@ button.composer-diff {
 
 .handoff-severity {
   justify-self: start;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   padding: 1px 6px;
   background: var(--surface-subtle);
   color: var(--text-muted);
@@ -6210,7 +6210,7 @@ button.composer-diff {
 }
 
 .handoff-claim-list li code {
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   padding: 2px 6px;
   background: var(--surface-subtle);
   color: var(--text-secondary);
@@ -6521,7 +6521,7 @@ button.composer-diff {
   width: 20px;
   height: 20px;
   place-items: center;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: var(--surface-subtle);
   color: var(--text-icon);
 }
@@ -6855,7 +6855,7 @@ button.composer-diff {
 
 .inline-card blockquote {
   margin: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   padding: var(--space-4) var(--space-4);
   background: var(--surface-user-message);
   color: var(--text-secondary);
@@ -7409,7 +7409,7 @@ button.composer-diff {
   display: grid;
   gap: 4px;
   padding: 8px 10px;
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
@@ -7515,7 +7515,7 @@ button.composer-diff {
 .node-health-dot.health-inactive { fill: var(--text-faint); }
 .context-graph-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 12px 12px; }
 .context-graph-legend span { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-muted); font-size: 9.5px; }
-.context-graph-legend .legend-dot { width: 7px; height: 7px; border-radius: 2.5px; }
+.context-graph-legend .legend-dot { width: 7px; height: 7px; border-radius: var(--radius-pill); }
 .context-graph-legend .legend-line { width: 12px; border-top: 2px solid transparent; }
 .context-graph-legend .legend-hint { color: var(--text-faint); }
 .claim-health { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
@@ -7587,7 +7587,7 @@ button.composer-diff {
 .agent-run-tabs button { display: flex; min-width: 148px; align-items: center; gap: var(--space-3); border: 0; border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); background: transparent; text-align: left; cursor: pointer; transition: background var(--duration-fast) var(--ease-out); }
 .agent-run-tabs button:hover { background: var(--surface-subtle); }
 .agent-run-tabs button.is-selected { background: var(--surface-subtle); }
-.run-status-icon { display: inline-grid; flex: 0 0 auto; width: 22px; height: 22px; place-items: center; border-radius: 6px; background: transparent; color: var(--text-muted); }
+.run-status-icon { display: inline-grid; flex: 0 0 auto; width: 22px; height: 22px; place-items: center; border-radius: var(--radius-xs); background: transparent; color: var(--text-muted); }
 .run-status-icon.is-working, .run-status-pill.is-working { background: var(--accent-soft); color: var(--accent-text); }
 .run-status-icon.is-success, .run-status-pill.is-success { background: var(--success-soft); color: var(--success); }
 .run-status-icon.is-danger, .run-status-pill.is-danger { background: var(--danger-soft); color: var(--danger); }
@@ -8049,7 +8049,7 @@ button.composer-diff {
   align-items: center;
   gap: var(--space-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: var(--space-1) var(--space-2) var(--space-1) 0;
   background: transparent;
   color: var(--text-secondary);
@@ -8593,7 +8593,7 @@ button.composer-diff {
 }
 
 .file-preview-line mark {
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   padding: 0 1px;
   background: var(--diff-add-highlight);
   color: inherit;
@@ -9028,7 +9028,7 @@ button.composer-diff {
   width: 6px;
   height: 6px;
   flex: 0 0 auto;
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
   background: var(--text-faint);
 }
 
@@ -9270,7 +9270,7 @@ button.composer-diff {
   width: 6px;
   height: 6px;
   flex: 0 0 auto;
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
   background: var(--text-faint);
 }
 
@@ -9598,7 +9598,7 @@ button.composer-diff {
   height: 6px;
   padding: 0;
   border: 0;
-  border-radius: 1px;
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--text-muted) 22%, var(--surface-subtle));
   cursor: pointer;
 }
