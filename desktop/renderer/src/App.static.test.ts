@@ -2015,7 +2015,7 @@ test("task floor supports view toggle between global floor and board", () => {
 test("task floor toolbar renders a new task button that triggers project task creation", () => {
   assert.match(taskFloorComponentSource, /onNewTask\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
   assert.match(taskFloorComponentSource, /className="floor-new-task-button"/);
-  assert.match(taskFloorComponentSource, /onClick=\{props\.onNewTask\}/);
+  assert.match(taskFloorComponentSource, /props\.onNewTask\?\.\(\)/);
   assert.match(taskFloorComponentSource, />\s*New task\s*</);
 
   assert.match(appSource, /const startProjectTask = useCallback\(\(\) => \{/);
@@ -2070,7 +2070,11 @@ test("the floor chat panel expands on composer focus and collapses when clicking
   assert.match(taskFloorComponentSource, /className=\{`task-floor is-\$\{view\}`\}/);
   assert.match(taskFloorComponentSource, /className=\{`task-floor is-empty is-\$\{view\}`\}/);
   assert.match(taskFloorComponentSource, /onClick=\{props\.onFloorClick\}/);
-  assert.match(taskFloorComponentSource, /floor-toolbar" onClick=\{\(event\) => event\.stopPropagation\(\)\}/);
+  // Empty toolbar space is floor background and must not swallow the click.
+  assert.doesNotMatch(taskFloorComponentSource, /className="floor-toolbar"[^>]*onClick=/);
+  // New task and Floor/Board keep the panel open.
+  assert.match(taskFloorComponentSource, /floor-new-task-button"[\s\S]*?event\.stopPropagation\(\);/);
+  assert.match(taskFloorComponentSource, /floor-view-toggle segmented compact"[\s\S]*?onClick=\{\(event\) => event\.stopPropagation\(\)\}/);
   assert.match(appSource, /<TaskFloor[\s\S]*?onFloorClick=\{\(\) => \{\s*if \(deskPanelOpen\) setDeskPanelOpen\(false\);\s*\}\}/);
   assert.match(appSource, /selectTask = useCallback[\s\S]*?setDeskPanelOpen\(false\);/);
 });
