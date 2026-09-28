@@ -4,6 +4,7 @@ import {
   assertRunnableTask,
   boundedAppend,
   continuityReasonMessage,
+  ownerFollowupPromptText,
   errorMessage,
   imageMimeTypeForPath,
   isMissingDirectoryError,
@@ -32,6 +33,23 @@ test("runtime labels match the product names", () => {
   assert.equal(runtimeIdLabel("opencode"), "OpenCode");
   assert.equal(runtimeLabel({ runtimeId: "codex", profileId: "personal", model: null, reasoningEffort: null }), "Codex (personal)");
   assert.equal(runtimeLabel({ runtimeId: "pi", profileId: null, model: null, reasoningEffort: null }), "Pi");
+});
+
+test("owner follow-up prompts keep Pair and Manager distinct from user messages", () => {
+  assert.equal(ownerFollowupPromptText({ message: "Please continue." }), "Please continue.");
+  assert.match(
+    ownerFollowupPromptText({ message: "Is this tested?", source: "pair-question", pairAgentName: "Reviewer" }),
+    /\[Advisory question from Pair \(Reviewer\)\]/,
+  );
+  const manager = ownerFollowupPromptText({
+    message: "Stay on the data path.",
+    source: "manager-intervention",
+    reason: "Unrelated restyle.",
+  });
+  assert.match(manager, /\[Intervention from Manager\]/);
+  assert.match(manager, /Reason: Unrelated restyle/);
+  assert.match(manager, /not a user order/);
+  assert.doesNotMatch(manager, /\[Advisory question from Pair/);
 });
 
 test("continuity copy distinguishes resume, runtime, and briefing changes", () => {

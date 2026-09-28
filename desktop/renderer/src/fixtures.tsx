@@ -51,7 +51,7 @@ import { Composer } from "./components/Composer.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
 import type { ComposerAvailability, ComposerModelState } from "./composer-availability.js";
-import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, TaskStartNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
+import { AgentSharedText, FollowupDelivered, HandoffProgress, ManagerInterventionNotice, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, TaskStartNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { directForwardMessage } from "./direct-forward.js";
@@ -3964,6 +3964,24 @@ const catalog: FixtureSection[] = [
               <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
             </div>
             <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} onUpdateSchedule={noopAsyncVoid} />
+          </section>
+        ),
+      },
+      {
+        id: "manager-intervention",
+        title: "Manager intervention",
+        note: "not a user bubble; labeled Manager",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Manager intervention">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Ship the sidebar refresh.</p></ThreadMessage>
+            </div>
+            <ThreadMessage role="assistant"><p>Working through the layout now.</p></ThreadMessage>
+            <ManagerInterventionNotice
+              message="Stop the visual restyle. Keep the current tokens and finish the data path only."
+              reason="Owner drifted into unrelated UI polish."
+            />
           </section>
         ),
       },

@@ -1124,6 +1124,16 @@ test("stop buttons follow live sessions instead of persisted idle or checking st
   );
 });
 
+test("task thread renders Manager interventions as a distinct source, not a user message", () => {
+  assert.match(taskThreadSource, /source === "manager-intervention"/);
+  assert.match(taskThreadSource, /<ManagerInterventionNotice/);
+  assert.match(conversationSource, /export function ManagerInterventionNotice/);
+  assert.match(conversationSource, /aria-label="Manager intervention"/);
+  assert.match(appStyles, /\.manager-intervention \{/);
+  assert.match(fixturesSource, /id: "manager-intervention"/);
+  assert.doesNotMatch(taskThreadSource, /source === "manager-intervention"[\s\S]{0,240}role="user"/);
+});
+
 test("question cards, queued follow-up strip, and first-message attachments are part of the conversation", () => {
   assert.match(appSource, /api\.respondTaskQuestion/);
   assert.match(taskThreadSource, /<QuestionPrompt/);

@@ -235,6 +235,26 @@ test("task timeline hydrates question events and follow-up source", () => {
   assert.equal(timeline[1]?.kind === "run" && timeline[1].event.kind === "followup" ? timeline[1].event.source : null, "initial");
 });
 
+test("task timeline hydrates Manager intervention source and reason", () => {
+  const timeline = appendRunEventRecords([], [{
+    id: "event-m",
+    runId: "run-1",
+    taskId: "task-1",
+    kind: "followup",
+    payload: {
+      messageId: "mgr-1",
+      message: "Stay on the data path.",
+      status: "sent",
+      source: "manager-intervention",
+      reason: "Unrelated restyle.",
+    },
+    createdAt: "2026-08-28T00:00:02.000Z",
+  }]);
+  assert.equal(timeline.length, 1);
+  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.kind === "followup" ? timeline[0].event.source : null, "manager-intervention");
+  assert.equal(timeline[0]?.kind === "run" && timeline[0].event.kind === "followup" ? timeline[0].event.reason : null, "Unrelated restyle.");
+});
+
 test("task timeline preserves normalized runtime errors from persisted events", () => {
   const timeline = appendRunEventRecords([], [{
     id: "event-error",

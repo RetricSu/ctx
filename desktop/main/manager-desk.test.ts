@@ -307,6 +307,184 @@ test("Manager can page a task's main conversation without seeing side conversati
   await runService.shutdown();
 });
 
+test("Manager can message a live idle owner as a distinct intervention", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-intervene-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const service = new FakeOpenCodeRun();
+    services.push(service);
+    return service;
+  }));
+
+  await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Watch the floor", runtimeTarget: DEFAULT_TARGET });
+  const manager = services[0]!;
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ship the sidebar", checkCommand: "" });
+  await runService.runTask(task.id);
+  const owner = services[1]!;
+  await assert.rejects(
+    () => owner.starts[0]!.toolSession!.invoke("message_task_owner", { taskId: task.id, message: "Nope" }),
+    /Unknown tool/,
+  );
+  owner.emit({ kind: "text", sessionId: owner.sessions[0]!, text: "Working the layout.", delta: "Working the layout." });
+  owner.emit({ kind: "idle", sessionId: owner.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "main" && run.status === "idle"));
+
+  const managerTools = manager.starts[0]?.toolSession;
+  assert.ok(managerTools);
+  const result = await managerTools.invoke("message_task_owner", {
+    taskId: task.id,
+    message: "Stay on the data path.",
+    reason: "Unrelated restyle.",
+  });
+  assert.match(result, /"status":"sent"/);
+  assert.match(result, /Unrelated restyle/);
+  await waitFor(() => owner.prompts.some((prompt) => prompt.prompt.includes("[Intervention from Manager]")));
+  assert.equal(owner.prompts.some((prompt) => prompt.prompt.includes("Reason: Unrelated restyle.")), true);
+  assert.equal(owner.prompts.some((prompt) => prompt.prompt.includes("not a user order")), true);
+
+  const ownerRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "main");
+  assert.ok(ownerRun);
+  const events = await runService.listRunEvents(ownerRun.id);
+  const intervention = events.find((event) => event.kind === "followup" && event.payload.source === "manager-intervention" && event.payload.status === "sent");
+  assert.ok(intervention);
+  assert.equal(intervention.payload.message, "Stay on the data path.");
+  assert.equal(intervention.payload.reason, "Unrelated restyle.");
+
+  const page = await managerTools.invoke("read_task_transcript", { taskId: task.id });
+  assert.match(page, /Manager: Stay on the data path/);
+  await runService.shutdown();
+});
+
+test("Manager queues an intervention until the owner is idle", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-queue-intervene-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const service = new FakeOpenCodeRun();
+    services.push(service);
+    return service;
+  }));
+
+  await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Watch the floor", runtimeTarget: DEFAULT_TARGET });
+  const manager = services[0]!;
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Busy owner", checkCommand: "" });
+  await runService.runTask(task.id);
+  const owner = services[1]!;
+  assert.ok(owner.sessions[0]);
+
+  const queued = await manager.starts[0]!.toolSession!.invoke("message_task_owner", {
+    taskId: task.id,
+    message: "Pause the restyle.",
+  });
+  assert.match(queued, /"status":"queued"/);
+  const ownerRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "main");
+  assert.ok(ownerRun);
+  const queuedEvents = await runService.listRunEvents(ownerRun.id);
+  assert.equal(
+    queuedEvents.some((event) => event.kind === "followup" && event.payload.source === "manager-intervention" && event.payload.status === "queued"),
+    true,
+  );
+  assert.equal(owner.prompts.some((prompt) => prompt.prompt.includes("[Intervention from Manager]")), false);
+
+  owner.emit({ kind: "idle", sessionId: owner.sessions[0]! });
+  await waitFor(() => owner.prompts.some((prompt) => prompt.prompt.includes("[Intervention from Manager]")));
+  const sentEvents = await runService.listRunEvents(ownerRun.id);
+  assert.equal(
+    sentEvents.some((event) => event.kind === "followup" && event.payload.source === "manager-intervention" && event.payload.status === "sent"),
+    true,
+  );
+  await runService.shutdown();
+});
+
+test("message_task_owner rejects desk, other projects, terminal, and unstarted tasks", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-intervene-reject-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Watch the floor", runtimeTarget: DEFAULT_TARGET });
+  const tools = fake.starts[0]?.toolSession;
+  assert.ok(tools);
+  const deskId = deskTaskId(preflight.repoId);
+  await assert.rejects(tools.invoke("message_task_owner", { taskId: deskId, message: "Hi" }), /Desk is not a construction task/);
+
+  const queued = await projectService.createTask({ repoId: preflight.repoId, title: "Queued never started", checkCommand: "" });
+  await assert.rejects(
+    tools.invoke("message_task_owner", { taskId: queued.id, message: "Start this?" }),
+    /no owner session/,
+  );
+
+  const otherRepo = makeRepo();
+  const other = await projectService.selectRepository(otherRepo);
+  const foreign = await projectService.createTask({ repoId: other.repoId, title: "Other project", checkCommand: "" });
+  await assert.rejects(
+    tools.invoke("message_task_owner", { taskId: foreign.id, message: "Cross talk" }),
+    /not in this project/,
+  );
+
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Finish then lock", checkCommand: "" });
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: fake.sessions[1] ?? fake.sessions[0]! });
+  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
+  await runService.acceptDelivery(task.id, { skipCheck: true });
+  await assert.rejects(
+    tools.invoke("message_task_owner", { taskId: task.id, message: "Too late" }),
+    /accepted and cannot be messaged/,
+  );
+  await runService.shutdown();
+});
+
+test("Manager can resume a parked owner with a Manager intervention", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-intervene-resume-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const service = new FakeOpenCodeRun();
+    services.push(service);
+    return service;
+  }));
+
+  await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Watch the floor", runtimeTarget: DEFAULT_TARGET });
+  const manager = services[0]!;
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Parked owner", checkCommand: "" });
+  await runService.runTask(task.id);
+  const owner = services[1]!;
+  owner.emit({ kind: "idle", sessionId: owner.sessions[0]! });
+  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
+  await runService.shutdown();
+  assert.equal(runService.listLiveSessions().sessions.length, 0);
+
+  const resumed = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const service = new FakeOpenCodeRun();
+    services.push(service);
+    return service;
+  }));
+  await resumed.sendManagerDesk({ repoId: preflight.repoId, message: "Steer the parked task", runtimeTarget: DEFAULT_TARGET });
+  const resumedManager = services.at(-1)!;
+  const result = await resumedManager.starts[0]!.toolSession!.invoke("message_task_owner", {
+    taskId: task.id,
+    message: "Keep the current tokens.",
+  });
+  assert.match(result, /"status":"sent"/);
+  const ownerService = services.find((service) => service.prompts.some((prompt) => prompt.prompt.includes("[Intervention from Manager]")));
+  assert.ok(ownerService);
+  const ownerRuns = await resumed.listTaskAgentRuns(task.id);
+  const events = (await Promise.all(ownerRuns.filter((run) => run.lane === "main").map((run) => resumed.listRunEvents(run.id)))).flat();
+  assert.equal(
+    events.some((event) => event.kind === "followup" && event.payload.source === "manager-intervention"),
+    true,
+  );
+  await resumed.shutdown();
+});
+
 test("an idle desk run survives shutdown and the next message starts fresh", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));

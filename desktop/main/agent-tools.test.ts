@@ -95,6 +95,11 @@ import {
   readTaskTranscriptTool,
   READ_TASK_TRANSCRIPT_NAME,
   parseReadTaskTranscriptInput,
+  messageTaskOwnerTool,
+  MESSAGE_TASK_OWNER_NAME,
+  MESSAGE_TASK_OWNER_MESSAGE_MAX,
+  MESSAGE_TASK_OWNER_REASON_MAX,
+  parseMessageTaskOwnerInput,
   renameTaskTool,
   RENAME_TASK_NAME,
   saveClaimTool,
@@ -387,6 +392,36 @@ test("parseReadParentTranscriptInput defaults and validates paging", () => {
   assert.throws(() => parseReadParentTranscriptInput({ limit: 41 }), /<= 40/);
 });
 
+test("message_task_owner is a bounded main-lane Manager tool", () => {
+  const tool = messageTaskOwnerTool(async () => "ok");
+  assert.equal(tool.name, MESSAGE_TASK_OWNER_NAME);
+  assert.deepEqual(selectTools([tool], context).map((item) => item.name), [MESSAGE_TASK_OWNER_NAME]);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "direct" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "pair" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(
+    parseMessageTaskOwnerInput({ taskId: " task_1 ", message: "  Stay on the data path.  ", reason: "  Drifted.  " }),
+    { taskId: "task_1", message: "Stay on the data path.", reason: "Drifted." },
+  );
+  assert.deepEqual(
+    parseMessageTaskOwnerInput({ taskId: "task_1", message: "Stay on the data path." }),
+    { taskId: "task_1", message: "Stay on the data path.", reason: null },
+  );
+  assert.throws(() => parseMessageTaskOwnerInput({}), /taskId required/);
+  assert.throws(() => parseMessageTaskOwnerInput({ taskId: "task_1" }), /message is required/);
+  assert.throws(() => parseMessageTaskOwnerInput({ taskId: "task_1", message: "   " }), /message is required/);
+  assert.throws(
+    () => parseMessageTaskOwnerInput({ taskId: "task_1", message: "a".repeat(MESSAGE_TASK_OWNER_MESSAGE_MAX + 1) }),
+    /exceeds 2000 characters/,
+  );
+  assert.throws(
+    () => parseMessageTaskOwnerInput({ taskId: "task_1", message: "Stay.", reason: "a".repeat(MESSAGE_TASK_OWNER_REASON_MAX + 1) }),
+    /exceeds 400 characters/,
+  );
+});
+
 test("read_task_transcript is a bounded main-lane tool with task paging", () => {
   const tool = readTaskTranscriptTool(async () => "messages");
   assert.deepEqual(selectTools([tool], context).map((item) => item.name), [READ_TASK_TRANSCRIPT_NAME]);
@@ -527,8 +562,23 @@ test("run-service registers floor, task, and Manager transcript inspection", () 
   assert.match(source, /executeInspectTask/);
   assert.match(source, /readTaskTranscriptTool/);
   assert.match(source, /executeReadTaskTranscript/);
+  assert.match(source, /messageTaskOwnerTool/);
+  assert.match(source, /executeMessageTaskOwner/);
   assert.match(source, /hasLiveMainSession/);
   assert.doesNotMatch(source, /countFloorTasks/);
+});
+
+test("run-service registers message_task_owner on the Manager desk tool list", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  const deskToolsStart = source.indexOf("...(desk ? [\n        readTaskTranscriptTool");
+  assert.ok(deskToolsStart >= 0);
+  const deskToolsEnd = source.indexOf("] : [],", deskToolsStart);
+  const deskTools = source.slice(deskToolsStart, deskToolsEnd);
+  assert.match(deskTools, /readTaskTranscriptTool/);
+  assert.match(deskTools, /messageTaskOwnerTool/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /messageTaskOwnerTool/);
 });
 
 test("run-service registers inspect_agent on main-lane sessions", () => {

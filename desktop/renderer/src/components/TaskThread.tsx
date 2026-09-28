@@ -35,6 +35,7 @@ import {
   AnalysisMessage,
   CandidateCard,
   FollowupDelivered,
+  ManagerInterventionNotice,
   friendlyErrorMessage,
   HandoffProgress,
   type HandoffProgressState,
@@ -609,6 +610,17 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (event.kind === "followup") {
       // Queued follow-ups live above the composer (Codex-style strip) until they are
       // sent; discarded ones leave no trace in the thread at all.
+      if (event.source === "manager-intervention") {
+        if (event.status !== "sent") continue;
+        rendered.push(
+          <ManagerInterventionNotice
+            key={item.id}
+            message={event.message}
+            reason={event.reason ?? null}
+          />,
+        );
+        continue;
+      }
       if (event.source === "squad-assignment") {
         if (event.status !== "sent") continue;
         rendered.push(

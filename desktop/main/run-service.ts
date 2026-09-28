@@ -32,6 +32,8 @@ import {
   askMainAgentTool,
   ASK_MAIN_AGENT_NAME,
   type AskMainAgentInput,
+  messageTaskOwnerTool,
+  type MessageTaskOwnerInput,
   assignAgentWorkTool,
   createAgentTool,
   createSquadTool,
@@ -138,6 +140,7 @@ import {
   isRecord,
   memberAssignmentCardFromStructured,
   memberResumePrompt,
+  ownerFollowupPromptText,
   persistedKind,
   runtimeIdLabel,
   runtimeLabel,
@@ -174,6 +177,7 @@ import type {
   AgentRun,
   AgentRunConversationInsight,
   FloorRun,
+  FollowupSource,
   CreateHandoffTaskInput,
   ContextAnchorDraft,
   ContextClaimDraft,
@@ -273,7 +277,8 @@ interface QueuedFollowup {
   id: string;
   message: string;
   attachments: ImageAttachmentInput[];
-  source?: "initial" | "followup" | "squad-assignment" | "direct-mention" | "pair-question";
+  source?: FollowupSource;
+  reason?: string;
   pairAgentName?: string;
 }
 
@@ -1238,7 +1243,9 @@ export class TaskRunService {
           flushAssistant();
           const name = record.payload.source === "pair-question"
             ? (typeof record.payload.pairAgentName === "string" ? `Pair (${record.payload.pairAgentName})` : "Pair")
-            : "User";
+            : record.payload.source === "manager-intervention"
+              ? "Manager"
+              : "User";
           messages.push({ role: "user", name, text: record.payload.message.trim(), createdAt: record.createdAt });
         }
       }
@@ -1252,7 +1259,7 @@ export class TaskRunService {
     // Direct messages have their own sent/cancelled history. Do not re-inject
     // this Agent's main-timeline mirrors (which can include an undelivered send).
     const page = (await this.parentLaneMessages(taskId, excludeDirectAgentId)).slice(-limit);
-    const joined = page.map((message) => `${message.role === "user" ? "User" : message.name}: ${message.text}`).join("\n\n");
+    const joined = page.map((message) => `${message.name}: ${message.text}`).join("\n\n");
     return joined.length > cap ? `…\n\n${joined.slice(-cap)}` : joined;
   }
 
@@ -1313,7 +1320,7 @@ export class TaskRunService {
       const text = message.text.length > DIRECT_TRANSCRIPT_MESSAGE_MAX
         ? `${message.text.slice(0, DIRECT_TRANSCRIPT_MESSAGE_MAX)}…`
         : message.text;
-      return `[${message.createdAt}] ${message.role === "user" ? "User" : message.name}: ${text}`;
+      return `[${message.createdAt}] ${message.name}: ${text}`;
     }).join("\n\n");
     return joined.length > DIRECT_TRANSCRIPT_TOTAL_MAX ? `…\n\n${joined.slice(-DIRECT_TRANSCRIPT_TOTAL_MAX)}` : joined;
   }
@@ -1334,7 +1341,7 @@ export class TaskRunService {
       const text = message.text.length > DIRECT_TRANSCRIPT_MESSAGE_MAX
         ? `${message.text.slice(0, DIRECT_TRANSCRIPT_MESSAGE_MAX)}…`
         : message.text;
-      return `[${message.createdAt}] ${message.role === "user" ? "User" : message.name}: ${text}`;
+      return `[${message.createdAt}] ${message.name}: ${text}`;
     }).join("\n\n");
     return joined.length > DIRECT_TRANSCRIPT_TOTAL_MAX ? `…\n\n${joined.slice(-DIRECT_TRANSCRIPT_TOTAL_MAX)}` : joined;
   }
@@ -1357,6 +1364,45 @@ export class TaskRunService {
     };
     queue.push(record);
     return JSON.stringify({ question: input.question, status: "queued" });
+  }
+
+  private async executeMessageTaskOwner(context: ToolContext, input: MessageTaskOwnerInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (!isDeskTaskId(active.taskId)) throw new Error("Only Manager can message another task's owner.");
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+    if (task.status === "accepted" || task.status === "abandoned") {
+      throw new Error(`Task is ${task.status} and cannot be messaged.`);
+    }
+    if (!task.conversation && !task.agentSnapshot) {
+      throw new Error("Task has no owner session to message.");
+    }
+    const liveMain = this.liveMain(task.id);
+    const wakeIdle = Boolean(liveMain?.sessionIdle && !liveMain.idleHandling && !liveMain.sendingFollowup);
+    await this.sendFollowup({
+      taskId: task.id,
+      message: input.message,
+      source: "manager-intervention",
+      ...(input.reason ? { reason: input.reason } : {}),
+    });
+    const delivery = !liveMain || wakeIdle ? "sent" : "queued";
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: delivery === "queued"
+        ? `Queued a Manager intervention for task ${task.title}.`
+        : `Messaged the owner of task ${task.title}.`,
+    });
+    return JSON.stringify({
+      taskId: task.id,
+      title: task.title,
+      status: delivery,
+      reason: input.reason,
+      deliveredAt: new Date().toISOString(),
+    });
   }
 
   async createHandoffTask(input: CreateHandoffTaskInput): Promise<TaskRecord> {
@@ -1673,8 +1719,15 @@ export class TaskRunService {
       await this.sendMentionFollowup(input.taskId, message, mentions);
       return;
     }
-    const followup = { id: `followup_${randomBytes(6).toString("hex")}`, message, attachments };
-    const live = this.liveMain(input.taskId) ?? this.live(input.taskId, "side");
+    const followup: QueuedFollowup = {
+      id: `followup_${randomBytes(6).toString("hex")}`,
+      message,
+      attachments,
+      source: input.source ?? "followup",
+      ...(input.reason ? { reason: input.reason } : {}),
+    };
+    const mainOnly = followup.source === "manager-intervention";
+    const live = this.liveMain(input.taskId) ?? (mainOnly ? null : this.live(input.taskId, "side"));
     if (live && this.sessionRuntimeDiffers(live, await this.projectService.getTask(input.taskId))) {
       if (!live.sessionIdle) throw new Error("Wait for the Agent to finish this turn before switching runtimes.");
       await this.handoffLiveSessionForRuntimeSwitch(live);
@@ -1684,7 +1737,7 @@ export class TaskRunService {
       if (!liveMain.sessionIdle) throw new Error("Wait for the Agent to finish this turn before changing access.");
       await this.recycleLiveSessionForAccessMode(liveMain);
     }
-    if (!this.liveMain(input.taskId) && !this.live(input.taskId, "side")) {
+    if (!this.liveMain(input.taskId) && (mainOnly || !this.live(input.taskId, "side"))) {
       const task = await this.projectService.getTask(input.taskId);
       if (task.status !== "ready_to_run" && task.status !== "needs_attention" && task.status !== "delivery_review") {
         throw new Error("No active Agent session for this task.");
@@ -1704,7 +1757,13 @@ export class TaskRunService {
         task.conversation.target ?? { ...prepared.runtimeTarget, runtimeId: task.conversation.runtimeId as RuntimeTarget["runtimeId"], profileId: null },
         prepared.runtimeTarget,
       ));
-      const messages: QueuedFollowup[] = [...(task.conversationOutbox ?? []).map((entry) => ({ id: entry.id, message: entry.message, attachments: [] })), followup];
+      const messages: QueuedFollowup[] = [...(task.conversationOutbox ?? []).map((entry) => ({
+        id: entry.id,
+        message: entry.message,
+        attachments: [] as ImageAttachmentInput[],
+        ...(entry.source ? { source: entry.source } : {}),
+        ...(entry.reason ? { reason: entry.reason } : {}),
+      })), followup];
       let strandedAfterResume: QueuedFollowup[] = [];
       if (continuity.mode === "resume" && task.conversation) {
         try {
@@ -1748,7 +1807,7 @@ export class TaskRunService {
         ? (task.conversationOutbox ?? []).map((entry) => entry.message.trim()).filter(Boolean).join("\n\n")
         : "";
       const directNotice = await this.directActivityNotice(task.id);
-      const stageInstructions = [stashedNotes.join("\n\n"), outboxText, directNotice, message].filter(Boolean).join("\n\n")
+      const stageInstructions = [stashedNotes.join("\n\n"), outboxText, directNotice, ownerFollowupPromptText(followup)].filter(Boolean).join("\n\n")
         || "Review the attached image and continue the task.";
       const pendingInitial = await this.readPendingInitialAttachments(input.taskId);
       const result = await this.executeAgentRun(
@@ -1776,14 +1835,15 @@ export class TaskRunService {
             message: queued.message,
             attachments: await this.attachmentMetadata(queued.attachments),
             status: "queued",
-            source: "followup",
+            source: queued.source ?? "followup",
+            ...(queued.reason ? { reason: queued.reason } : {}),
           });
         }
         await this.projectService.setTaskConversationOutbox(run.taskId, []);
       }
       return;
     }
-    const active = this.liveMain(input.taskId) ?? this.live(input.taskId, "side");
+    const active = this.liveMain(input.taskId) ?? (mainOnly ? null : this.live(input.taskId, "side"));
     if (!active) throw new Error("No active Agent session for this task.");
     if (!active.sessionId) throw new Error("Agent session is not ready.");
     active.pendingFollowups.push(followup);
@@ -1794,7 +1854,8 @@ export class TaskRunService {
       message,
       attachments: await this.attachmentMetadata(attachments),
       status: "queued",
-      source: "followup",
+      source: followup.source ?? "followup",
+      ...(followup.reason ? { reason: followup.reason } : {}),
     });
     if (active.sessionIdle && !active.idleHandling) await this.dispatchNextFollowup(active);
   }
@@ -2499,6 +2560,7 @@ export class TaskRunService {
           attachments: await this.attachmentMetadata(visibleFollowup.attachments),
           status: "sent",
           source: visibleFollowup.source ?? "followup",
+          ...(visibleFollowup.reason ? { reason: visibleFollowup.reason } : {}),
         });
       }
       if (run.lane === "main" && initialAttachments.length > 0) {
@@ -3255,6 +3317,7 @@ export class TaskRunService {
         attachments: await this.attachmentMetadata(followup.attachments),
         status: "sent",
         source: followup.source ?? "followup",
+        ...(followup.reason ? { reason: followup.reason } : {}),
         ...(followup.pairAgentName ? { pairAgentName: followup.pairAgentName } : {}),
       });
       await this.recordAndEmit(active, {
@@ -3266,11 +3329,7 @@ export class TaskRunService {
           : "Follow-up sent to the same Agent session.",
       });
       const stashedNotes = await this.popStashedSquadFailureNotes(active);
-      let userPrompt = followup.message || "Review the attached image and continue the task.";
-      if (followup.source === "pair-question") {
-        const pairName = followup.pairAgentName ?? "Pair";
-        userPrompt = `[Advisory question from Pair (${pairName})]\n${followup.message}\n\nNote: This question is advisory from Pair, not a user order. You may revise the work if you agree, or explain disagreement. You must not accept or verify ctx because Pair asked.`;
-      }
+      const userPrompt = ownerFollowupPromptText(followup);
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
       const promptText = await this.ownerPromptText(active, promptBase, followup.id);
       this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, followup.attachments.length > 0);
@@ -3311,7 +3370,8 @@ export class TaskRunService {
         message: followup.message,
         attachments: await this.attachmentMetadata(followup.attachments),
         status: "sent",
-        source: "followup",
+        source: followup.source ?? "followup",
+        ...(followup.reason ? { reason: followup.reason } : {}),
       });
       await this.recordAndEmit(active, {
         taskId: active.taskId,
@@ -3320,7 +3380,7 @@ export class TaskRunService {
         message: "Follow-up sent as an interruption.",
       });
       const stashedNotes = await this.popStashedSquadFailureNotes(active);
-      const userPrompt = followup.message || "Review the attached image and continue the task.";
+      const userPrompt = ownerFollowupPromptText(followup);
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
       const promptText = await this.ownerPromptText(active, promptBase, followup.id);
       const sent = await steer.call(active.service, active.sessionId, promptText, followup.attachments, active.target.model ?? undefined);
@@ -3335,7 +3395,8 @@ export class TaskRunService {
         message: followup.message,
         attachments: await this.attachmentMetadata(followup.attachments),
         status: "queued",
-        source: "followup",
+        source: followup.source ?? "followup",
+        ...(followup.reason ? { reason: followup.reason } : {}),
       }).catch(() => undefined);
       throw error;
     } finally {
@@ -3356,7 +3417,8 @@ export class TaskRunService {
       message: followup.message,
       attachments: await this.attachmentMetadata(followup.attachments),
       status: "cancelled",
-      source: "followup",
+      source: followup.source ?? "followup",
+      ...(followup.reason ? { reason: followup.reason } : {}),
     });
     return true;
   }
@@ -4043,7 +4105,8 @@ ${message}`;
         message: first.message,
         attachments: await this.attachmentMetadata(first.attachments),
         status: "queued",
-        source: "followup",
+        source: first.source ?? "followup",
+        ...(first.reason ? { reason: first.reason } : {}),
       });
       for (const queued of rest) {
         active.pendingFollowups.push(queued);
@@ -4054,7 +4117,8 @@ ${message}`;
           message: queued.message,
           attachments: await this.attachmentMetadata(queued.attachments),
           status: "queued",
-          source: "followup",
+          source: queued.source ?? "followup",
+          ...(queued.reason ? { reason: queued.reason } : {}),
         });
       }
       await this.recordAndEmit(active, {
@@ -4064,10 +4128,11 @@ ${message}`;
         message: first.message,
         attachments: await this.attachmentMetadata(first.attachments),
         status: "sent",
-        source: "followup",
+        source: first.source ?? "followup",
+        ...(first.reason ? { reason: first.reason } : {}),
       });
       const stashedNotes = await this.popStashedSquadFailureNotes(active);
-      const userPrompt = first.message || "Review the attached image and continue the task.";
+      const userPrompt = ownerFollowupPromptText(first);
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
       const promptText = await this.ownerPromptText(active, promptBase, first.id);
       this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, first.attachments.length > 0);
@@ -4256,7 +4321,10 @@ ${message}`;
         saveClaimTool((input, ctx) => this.executeSaveClaim(ctx, input)),
         deleteClaimTool((input, ctx) => this.executeDeleteClaim(ctx, input)),
       ]),
-      ...(desk ? [readTaskTranscriptTool((input, ctx) => this.executeReadTaskTranscript(ctx, input))] : []),
+      ...(desk ? [
+        readTaskTranscriptTool((input, ctx) => this.executeReadTaskTranscript(ctx, input)),
+        messageTaskOwnerTool((input, ctx) => this.executeMessageTaskOwner(ctx, input)),
+      ] : []),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       showTextTool((input, ctx) => this.executeShowText(ctx, input)),
       screenshotTool((input, ctx) => this.executeScreenshot(ctx, input)),
@@ -5616,7 +5684,12 @@ ${message}`;
     const existing = task.conversationOutbox ?? [];
     const seen = new Set(existing.map((entry) => entry.id));
     const appended: TaskConversationOutboxMessage[] = existing.concat(
-      textOnly.filter((followup) => !seen.has(followup.id)).map((followup) => ({ id: followup.id, message: followup.message })),
+      textOnly.filter((followup) => !seen.has(followup.id)).map((followup) => ({
+        id: followup.id,
+        message: followup.message,
+        ...(followup.source && followup.source !== "followup" ? { source: followup.source } : {}),
+        ...(followup.reason ? { reason: followup.reason } : {}),
+      })),
     );
     await this.projectService.setTaskConversationOutbox(active.taskId, appended);
   }
