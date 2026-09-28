@@ -331,7 +331,10 @@ test("Manager can message a live idle owner as a distinct intervention", async (
   );
   owner.emit({ kind: "text", sessionId: owner.sessions[0]!, text: "Working the layout.", delta: "Working the layout." });
   owner.emit({ kind: "idle", sessionId: owner.sessions[0]! });
-  await waitFor(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "main" && run.status === "idle"));
+  await waitFor(() => {
+    const live = (runService as unknown as { liveMain(id: string): { sessionIdle: boolean; idleHandling: boolean; sendingFollowup: boolean } | null }).liveMain(task.id);
+    return Boolean(live && live.sessionIdle && !live.idleHandling && !live.sendingFollowup);
+  });
 
   const managerTools = manager.starts[0]?.toolSession;
   assert.ok(managerTools);

@@ -2070,23 +2070,27 @@ export class TaskRunService {
   }
 
   async updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord> {
-    const task = await this.projectService.getTask(input.taskId);
-    if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and its conversation model can no longer be changed.`);
-    const active = this.activeRun(input.taskId);
-    const runtimeChanged = Boolean(active && !this.canReuseConversation(active.target, input.runtimeTarget));
-    if (active && runtimeChanged && !active.sessionIdle) {
-      throw new Error("Wait for the Agent to finish this turn before switching runtimes.");
-    }
-    const updated = await this.projectService.setTaskRuntimeTarget(input.taskId, input.runtimeTarget);
-    if (active && !runtimeChanged) active.target = input.runtimeTarget;
-    return updated;
+    return this.updateTaskRuntimeSelection({
+      taskId: input.taskId,
+      runtimeSelection: { mode: "override", target: input.runtimeTarget },
+    });
   }
 
   async updateTaskRuntimeSelection(input: UpdateTaskRuntimeSelectionInput): Promise<TaskRecord> {
     const task = await this.projectService.getTask(input.taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and its runtime can no longer be changed.`);
-    if (this.activeRun(input.taskId)) throw new Error("Runtime inheritance cannot be changed after an Agent session has started.");
-    return this.projectService.setTaskRuntimeSelection(input.taskId, input.runtimeSelection);
+    if (taskRosterOwner(task).type === "squad" && input.runtimeSelection.mode === "override") {
+      throw new Error("Squad owners cannot override runtime");
+    }
+    const nextTarget = await this.projectService.resolveTaskRuntimeSelection(input.taskId, input.runtimeSelection);
+    const active = this.activeRun(input.taskId);
+    const runtimeChanged = Boolean(active && !this.canReuseConversation(active.target, nextTarget));
+    if (active && runtimeChanged && !active.sessionIdle) {
+      throw new Error("Wait for the Agent to finish this turn before switching runtimes.");
+    }
+    const updated = await this.projectService.setTaskRuntimeSelection(input.taskId, input.runtimeSelection);
+    if (active && !runtimeChanged) active.target = nextTarget;
+    return updated;
   }
 
   async respondPermission(input: TaskPermissionResponseInput): Promise<boolean> {

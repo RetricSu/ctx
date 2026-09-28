@@ -54,8 +54,10 @@ import {
   applyTaskStatus,
   canChangeTaskAccessMode,
   canChangeTaskOwner,
+  canChangeTaskRuntime,
   canDeleteTask,
   taskOccupiesPrimaryCheckout,
+  taskRosterOwner,
 } from "../shared/ipc.js";
 import { deleteClaimObject, initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
 import { runtimeProcessEnvironment } from "./runtime-binary.js";
@@ -504,33 +506,41 @@ export class ProjectService {
   }
 
   async setTaskRuntimeTarget(taskId: string, runtimeTarget: RuntimeTarget): Promise<TaskRecord> {
+    return this.setTaskRuntimeSelection(taskId, { mode: "override", target: runtimeTarget });
+  }
+
+  async resolveTaskRuntimeSelection(taskId: string, runtimeSelection: TaskRecord["runtimeSelection"]): Promise<RuntimeTarget> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    const updated: TaskRecord = {
-      ...task,
-      runtimeTarget,
-      runtimeSelection: { mode: "override", target: runtimeTarget },
-      updatedAt: this.isoNow(),
-    };
-    state.tasks[taskId] = updated;
-    await this.saveState(state);
-    return updated;
+    return this.resolveRuntimeTargetForSelection(task, runtimeSelection, state);
+  }
+
+  private resolveRuntimeTargetForSelection(
+    task: TaskRecord,
+    runtimeSelection: TaskRecord["runtimeSelection"],
+    state: DesktopStateV4,
+  ): RuntimeTarget {
+    const owner = state.agents[task.ownerAgentId];
+    if (!owner) throw new Error(`Task Agent no longer exists: ${task.ownerAgentId}`);
+    if (taskRosterOwner(task).type === "squad" && runtimeSelection.mode === "override") {
+      throw new Error("Squad owners cannot override runtime");
+    }
+    const resolved = runtimeSelection.mode === "override"
+      ? runtimeSelection.target
+      : owner.runtimeDefaults ?? defaultRuntimeTarget();
+    if (!resolved) throw new Error("An overridden runtime target is required.");
+    return resolved;
   }
 
   async setTaskRuntimeSelection(taskId: string, runtimeSelection: TaskRecord["runtimeSelection"]): Promise<TaskRecord> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    if (!["ready_to_run", "needs_attention", "context_review"].includes(task.status)) {
+    if (!canChangeTaskRuntime(task.status)) {
       throw new Error(`Task runtime cannot be changed while the task is ${task.status}.`);
     }
-    const owner = state.agents[task.ownerAgentId];
-    if (!owner) throw new Error(`Task Agent no longer exists: ${task.ownerAgentId}`);
-    const resolved = runtimeSelection.mode === "override"
-      ? runtimeSelection.target
-      : owner.runtimeDefaults ?? defaultRuntimeTarget();
-    if (!resolved) throw new Error("An overridden runtime target is required.");
+    const resolved = this.resolveRuntimeTargetForSelection(task, runtimeSelection, state);
     const updated: TaskRecord = {
       ...task,
       runtimeTarget: resolved,
