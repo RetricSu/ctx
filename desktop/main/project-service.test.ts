@@ -1701,6 +1701,131 @@ test("removeAcceptedTaskWorktree is a no-op for a task that is not accepted", as
   await assert.rejects(() => service.removeAcceptedTaskWorktree(task.id), /accepted/);
 });
 
+test("rebaseTaskWorktree rebases an unstarted todo task worktree onto the advanced primary HEAD and updates baseHead", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const initialHead = preflight.head!;
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Queued todo" });
+  assert.equal(task.baseHead, initialHead);
+  assert.equal(fs.existsSync(path.join(task.worktreePath, "upstream.txt")), false);
+
+  // Advance primary repository with a new commit
+  writeFileSync(path.join(repo, "upstream.txt"), "upstream content\n");
+  git(repo, "add", "upstream.txt");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "advance primary");
+  const newPrimaryHead = git(repo, "rev-parse", "HEAD").trim();
+  assert.notEqual(newPrimaryHead, initialHead);
+
+  // Rebase the unstarted todo task worktree
+  const rebased = await service.rebaseTaskWorktree(task.id);
+  assert.equal(rebased.baseHead, newPrimaryHead);
+  assert.equal(fs.readFileSync(path.join(task.worktreePath, "upstream.txt"), "utf8"), "upstream content\n");
+
+  const stored = await service.getTask(task.id);
+  assert.equal(stored.baseHead, newPrimaryHead);
+
+  // Calling rebaseTaskWorktree again when already up to date is a clean no-op
+  const second = await service.rebaseTaskWorktree(task.id);
+  assert.equal(second.baseHead, newPrimaryHead);
+});
+
+test("rebaseTaskWorktree replays task commits onto the advanced primary HEAD", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Task with commits" });
+
+  // Make a commit in the task worktree
+  writeFileSync(path.join(task.worktreePath, "task-file.txt"), "task content\n");
+  git(task.worktreePath, "add", "task-file.txt");
+  git(task.worktreePath, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "task commit");
+
+  // Advance primary repo
+  writeFileSync(path.join(repo, "upstream.txt"), "upstream content\n");
+  git(repo, "add", "upstream.txt");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "advance primary");
+  const newPrimaryHead = git(repo, "rev-parse", "HEAD").trim();
+
+  const rebased = await service.rebaseTaskWorktree(task.id);
+  assert.equal(rebased.baseHead, newPrimaryHead);
+  assert.equal(fs.readFileSync(path.join(task.worktreePath, "upstream.txt"), "utf8"), "upstream content\n");
+  assert.equal(fs.readFileSync(path.join(task.worktreePath, "task-file.txt"), "utf8"), "task content\n");
+
+  const taskLog = git(task.worktreePath, "log", "-n", "2", "--oneline");
+  assert.match(taskLog, /task commit/);
+  assert.match(taskLog, /advance primary/);
+});
+
+test("rebaseTaskWorktree aborts cleanly and rejects when there is a merge conflict", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Conflicting task" });
+
+  // Edit README in task worktree
+  writeFileSync(path.join(task.worktreePath, "README.md"), "# task version\n");
+  git(task.worktreePath, "add", "README.md");
+  git(task.worktreePath, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "task readme");
+
+  // Edit README in primary repo with conflicting changes
+  writeFileSync(path.join(repo, "README.md"), "# upstream version\n");
+  git(repo, "add", "README.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "upstream readme");
+
+  await assert.rejects(
+    () => service.rebaseTaskWorktree(task.id),
+    /Failed to auto-rebase task worktree/,
+  );
+
+  // Worktree must be clean and not in an in-progress rebase state
+  const gitDir = path.join(task.worktreePath, ".git");
+  assert.equal(fs.existsSync(path.join(gitDir, "rebase-merge")), false);
+  assert.equal(fs.existsSync(path.join(gitDir, "rebase-apply")), false);
+  assert.equal(fs.readFileSync(path.join(task.worktreePath, "README.md"), "utf8"), "# task version\n");
+});
+
+test("rebaseTaskWorktree rejects when worktree has uncommitted tracked changes", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Dirty worktree task" });
+
+  // Advance primary repo
+  writeFileSync(path.join(repo, "upstream.txt"), "upstream content\n");
+  git(repo, "add", "upstream.txt");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "advance primary");
+
+  // Dirty tracked file in task worktree
+  writeFileSync(path.join(task.worktreePath, "README.md"), "# modified dirty\n");
+
+  await assert.rejects(
+    () => service.rebaseTaskWorktree(task.id),
+    /uncommitted changes detected/,
+  );
+});
+
+test("rebaseTaskWorktree skips rebasing for primary placement or already-started tasks", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+
+  // Primary placement task
+  const primaryTask = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Primary task",
+    placement: "primary",
+  });
+  const samePrimary = await service.rebaseTaskWorktree(primaryTask.id);
+  assert.equal(samePrimary.baseHead, primaryTask.baseHead);
+
+  // Non-ready_to_run status task
+  const isolatedTask = await service.createTask({ repoId: preflight.repoId, title: "Isolated task" });
+  await service.setTaskStatus(isolatedTask.id, "running");
+  const runningTask = await service.rebaseTaskWorktree(isolatedTask.id);
+  assert.equal(runningTask.baseHead, isolatedTask.baseHead);
+});
+
 test("acceptance check finds cargo on a Finder-style PATH", async () => {
   const homeDir = mkdtempSync(path.join(os.tmpdir(), "ctx-check-home-"));
   const cargoDir = path.join(homeDir, ".cargo", "bin");

@@ -20,9 +20,11 @@ import type {
   DeliveryImpactCard,
   DeliveryReview,
   DesktopApi,
+  FollowupSource,
   ProjectTerminalEvent,
   HandoffProgressPhase,
   LiveAgentSession,
+  ManagerSupervisorMode,
   RosterOwner,
   RuntimeInventory,
   RuntimeModelCatalog,
@@ -51,7 +53,7 @@ import { Composer } from "./components/Composer.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
 import type { ComposerImageAttachment, QueuedFollowupPreview } from "./components/Composer.js";
 import type { ComposerAvailability, ComposerModelState } from "./composer-availability.js";
-import { AgentSharedText, FollowupDelivered, HandoffProgress, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, TaskStartNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
+import { AgentSharedText, FollowupDelivered, HandoffProgress, ManagerInterventionNotice, MarkdownMessage, ReconnectNotice, SquadAssignmentResult, TaskStartNotice, ThreadMessage, ToolEvent } from "./components/Conversation.js";
 import type { HandoffProgressState } from "./components/Conversation.js";
 import { SquadMemberCard } from "./components/SquadMemberCard.js";
 import { directForwardMessage } from "./direct-forward.js";
@@ -272,6 +274,8 @@ function FloorPanel(props: {
   selectedTaskId?: string | null;
   nowMs?: number;
   initialView?: FloorView;
+  supervisorMode?: ManagerSupervisorMode | undefined;
+  onToggleSupervisor?: (() => void) | undefined;
   onFloorClick?: (() => void) | undefined;
   onNewTask?: (() => void) | undefined;
 }): ReactElement {
@@ -283,6 +287,8 @@ function FloorPanel(props: {
       liveSessions={props.live ?? []}
       selectedTaskId={props.selectedTaskId ?? null}
       nowMs={props.nowMs ?? Date.parse(now)}
+      supervisorMode={props.supervisorMode}
+      onToggleSupervisor={props.onToggleSupervisor}
       {...(props.initialView !== undefined ? { initialView: props.initialView } : {})}
       onSelectTask={() => undefined}
       onNewTask={props.onNewTask ?? (() => undefined)}
@@ -331,11 +337,13 @@ function FloorDeskPanel(props: {
   tasks: TaskRecord[];
   runs?: AgentRun[];
   live?: LiveAgentSession[];
+  supervisorMode?: ManagerSupervisorMode;
+  onToggleSupervisor?: (() => void) | undefined;
   sessions: Array<{
     id: string;
     status?: AgentRunStatus;
     issue?: string | null;
-    messages: Array<{ role: "user" | "assistant"; text: string }>
+    messages: Array<{ role: "user" | "assistant"; text: string; source?: FollowupSource }>
     /** Runtime-switch handoff status events to surface in the thread (e.g. "Summarizing…"). */
     statusNotices?: Array<{ message: string }>;
   }>;
@@ -362,7 +370,7 @@ function FloorDeskPanel(props: {
         kind: "run",
         taskId: deskTask,
         event: (message.role === "user"
-          ? { taskId: deskTask, runId: session.id, kind: "followup", messageId: `desk-m-${minute}`, message: message.text, status: "sent", source: "followup" }
+          ? { taskId: deskTask, runId: session.id, kind: "followup", messageId: `desk-m-${minute}`, message: message.text, status: "sent", source: message.source ?? "followup" }
           : { taskId: deskTask, runId: session.id, kind: "text", sessionId: `session-${session.id}`, text: message.text }) as TaskRunEvent,
         sequence: minute,
         createdAt: at,
@@ -416,6 +424,8 @@ function FloorDeskPanel(props: {
           tasks={props.tasks}
           {...(props.runs ? { runs: props.runs } : {})}
           {...(props.live ? { live: props.live } : {})}
+          supervisorMode={props.supervisorMode}
+          onToggleSupervisor={props.onToggleSupervisor}
           onFloorClick={() => setDeskOpen(false)}
         />
       </div>
@@ -1118,6 +1128,33 @@ function ToolRunningForceEndFixture(): ReactElement {
   );
 }
 
+function ToolStackCompactFixture(props: { dark?: boolean } = {}): ReactElement {
+  useLayoutEffect(() => {
+    if (!props.dark) return;
+    const previous = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = "dark";
+    return () => {
+      if (previous) document.documentElement.dataset.theme = previous;
+      else delete document.documentElement.dataset.theme;
+    };
+  }, [props.dark]);
+  return (
+    <section className="thread" aria-label="Tool stack compact">
+      <div className="tool-event-stack">
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="read" title="desktop/renderer/src/components/Sidebar.tsx" detail="path: desktop/renderer/src/components/Sidebar.tsx" status="completed" />
+        <ToolEvent tool="bash" title='rg "project-row" desktop/renderer/src/' detail='rg "project-row" desktop/renderer/src/' status="completed" />
+        <ToolEvent tool="bash" title='rg -n -C 20 "project-row" desktop/renderer/src/app.css' detail='rg -n -C 20 "project-row" desktop/renderer/src/app.css' status="completed" />
+        <ToolEvent tool="bash" title='rg "stroke" desktop/renderer/' detail='rg "stroke" desktop/renderer/' status="completed" />
+        <ToolEvent tool="bash" title='rg -n -C 5 "stroke-width" desktop/renderer/src/app.css' detail='rg -n -C 5 "stroke-width" desktop/renderer/src/app.css' status="completed" />
+        <ToolEvent tool="read" title="docs/desktop-design-language.md" detail="path: docs/desktop-design-language.md" status="completed" />
+      </div>
+    </section>
+  );
+}
+
 function SideChatSourceFixture(): ReactElement {
   return (
     <div className="user-message-group">
@@ -1620,6 +1657,15 @@ const sidebarProject: SavedProject = {
 };
 
 const sidebarProjects: SavedProject[] = [sidebarProject];
+
+const multiSidebarProjects: SavedProject[] = [
+  { ...sidebarProject, repoId: "repo-inbox", name: "Inbox", kind: "inbox" },
+  { ...sidebarProject, repoId: "repo-icam", name: "icam" },
+  sidebarProject,
+  { ...sidebarProject, repoId: "repo-obfuscate", name: "obfuscate-player" },
+  { ...sidebarProject, repoId: "repo-ckb", name: "ckb-on-ramp" },
+  { ...sidebarProject, repoId: "repo-builder", name: "builderPulse" },
+];
 
 const sidebarTasks: TaskRecord[] = [
   makeTask("running"),
@@ -2827,7 +2873,7 @@ const catalog: FixtureSection[] = [
     files: ["Sidebar.tsx"],
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
-      { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar /> },
+      { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={multiSidebarProjects} /> },
       { id: "project-add-menu", title: "Project add menu", note: "menu on plus icon with new and open options", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openAddProjectMenu narrowSidebar /> },
       { id: "project-menu-active-check", title: "Project menu · active check", note: "menu shows green status dot for active acceptance check", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={[{ ...sidebarProject, acceptCheck: "pnpm test" }]} /> },
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
@@ -2887,6 +2933,7 @@ const catalog: FixtureSection[] = [
         render: () => (
           <AgentDockFixture
             openDock={false}
+            projects={multiSidebarProjects}
             selectedTaskId="label-3"
             tasks={[
               { ...makeFloorTask("label-1", "running", "Add GitHub-style labels to tasks"), label: "feat" },
@@ -2907,6 +2954,7 @@ const catalog: FixtureSection[] = [
         render: () => (
           <AgentDockFixture
             openDock={false}
+            projects={multiSidebarProjects}
             selectedTaskId="label-3"
             appSettings={{ ...DEFAULT_APP_SETTINGS, theme: "dark" }}
             tasks={[
@@ -3338,6 +3386,39 @@ const catalog: FixtureSection[] = [
                 { role: "assistant" as const, text: `Round ${session + 1} answered: the docs pass is still queued; **Wire the composer queue** keeps running and the bricks stay on the floor above.` },
               ],
             }))}
+          />
+        ),
+      },
+      {
+        id: "desk-supervisor",
+        title: "Manager desk · supervisor",
+        note: "automated supervisor prompt rendered distinctly with Supervisor origin, not as a human user message",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            supervisorMode="review_and_continue"
+            tasks={[
+              makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+              makeFloorTask("q1", "ready_to_run", "Docs pass"),
+            ]}
+            runs={[makeFloorRun("d1", 42 * 60_000)]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                messages: [
+                  {
+                    role: "user",
+                    source: "manager-supervisor",
+                    text: "[Manager Supervisor]\nProject supervision is enabled by the user.\nTask \"Accept the sidebar rename\" (d1) entered delivery_review at revision delivery:d1:r1:2026-09-02T08:42:00.000Z.\nInspect only this task. If its evidence is sufficient, call accept_task.\nIf acceptance fails or correction is needed, send one bounded message_task_owner intervention.\nNever verify or mutate Context. Do not inspect unrelated tasks. Stop after this action.",
+                  },
+                  {
+                    role: "assistant",
+                    text: "Accepted delivery of task \"Accept the sidebar rename\" (d1) with check passed (exit 0).",
+                  },
+                ],
+              },
+            ]}
           />
         ),
       },
@@ -3993,6 +4074,24 @@ const catalog: FixtureSection[] = [
         ),
       },
       {
+        id: "manager-intervention",
+        title: "Manager intervention",
+        note: "not a user bubble; labeled Manager",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Manager intervention">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Ship the sidebar refresh.</p></ThreadMessage>
+            </div>
+            <ThreadMessage role="assistant"><p>Working through the layout now.</p></ThreadMessage>
+            <ManagerInterventionNotice
+              message="Stop the visual restyle. Keep the current tokens and finish the data path only."
+              reason="Owner drifted into unrelated UI polish."
+            />
+          </section>
+        ),
+      },
+      {
         id: "idle-start-scheduled",
         title: "Idle scheduled task start notice",
         note: "never-started scheduled task: user bubble followed by an idle status dot + Scheduled for time + compact Start now button",
@@ -4305,6 +4404,20 @@ const catalog: FixtureSection[] = [
         note: "runtime tools disclose turn interruption; ctx-hosted tools disclose precise cancellation",
         width: 720,
         render: () => <ToolRunningForceEndFixture />,
+      },
+      {
+        id: "tools-compact",
+        title: "Compact tool stack",
+        note: "completed tool call logs in a tight compact stack",
+        width: 720,
+        render: () => <ToolStackCompactFixture />,
+      },
+      {
+        id: "tools-compact-dark",
+        title: "Compact tool stack · dark",
+        note: "completed tool call logs in a tight compact stack, dark theme",
+        width: 720,
+        render: () => <ToolStackCompactFixture dark />,
       },
     ],
   },
@@ -4875,6 +4988,26 @@ const catalog: FixtureSection[] = [
             })}
           />
         ),
+      },
+      {
+        id: "oversized-change",
+        title: "Change too large to diff",
+        note: "every line changed; falls back to the file plus a notice instead of blocking on the diff",
+        frame: "file-preview",
+        render: () => {
+          const lines = Array.from({ length: 12_800 }, (_, index) => `export const value${index} = compute(${index});`);
+          return (
+            <FilePreviewFixture
+              preview={makeFilePreview({
+                status: "modified",
+                additions: 12_800,
+                deletions: 12_800,
+                original: `${lines.join("\n")}\n`,
+                content: `${lines.map((line) => `// rewritten ${line}`).join("\n")}\n`,
+              })}
+            />
+          );
+        },
       },
       {
         id: "changes-context",

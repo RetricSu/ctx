@@ -11,6 +11,7 @@ import { DesktopStateStore } from "./desktop-state-store.js";
 import { AgentService } from "./agent-service.js";
 import { TrayBadgeTracker } from "./tray-badge.js";
 import { clampTrayHeight, DEFAULT_TRAY_HEIGHT } from "../shared/tray-geometry.js";
+import { createSingleFlight } from "../shared/single-flight.js";
 import {
   LocalSpeechService,
   KokoroSpeechProvider,
@@ -214,7 +215,7 @@ async function createTrayWindow(): Promise<BrowserWindow> {
   return window;
 }
 
-async function updateTrayBadge(): Promise<void> {
+async function runTrayBadgeUpdate(): Promise<void> {
   if (!tray || !projectService) return;
   try {
     const tasks = await projectService.listTasks();
@@ -231,6 +232,10 @@ async function updateTrayBadge(): Promise<void> {
     // Keep tray responsive on inspection error
   }
 }
+
+// The badge only depends on the reminder projection of the task list, so a burst
+// of run and workflow events must not start one task read per event.
+const updateTrayBadge = createSingleFlight(() => runTrayBadgeUpdate());
 
 async function showTrayPreview(): Promise<void> {
   cancelTrayHide();

@@ -92,6 +92,14 @@ import {
   readParentTranscriptTool,
   READ_PARENT_TRANSCRIPT_NAME,
   parseReadParentTranscriptInput,
+  readTaskTranscriptTool,
+  READ_TASK_TRANSCRIPT_NAME,
+  parseReadTaskTranscriptInput,
+  messageTaskOwnerTool,
+  MESSAGE_TASK_OWNER_NAME,
+  MESSAGE_TASK_OWNER_MESSAGE_MAX,
+  MESSAGE_TASK_OWNER_REASON_MAX,
+  parseMessageTaskOwnerInput,
   renameTaskTool,
   RENAME_TASK_NAME,
   saveClaimTool,
@@ -108,6 +116,9 @@ import {
   deleteTaskTool,
   DELETE_TASK_NAME,
   parseDeleteTaskInput,
+  acceptTaskTool,
+  ACCEPT_TASK_NAME,
+  parseAcceptTaskInput,
   steerAssignmentTool,
   STEER_ASSIGNMENT_NAME,
   assignAgentWorkTool,
@@ -262,6 +273,22 @@ test("selectTools hides delete_task from side chats and members", () => {
   assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
+test("selectTools hides accept_task from side chats and members", () => {
+  const tool = acceptTaskTool(async (input) => input.taskId);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), ACCEPT_TASK_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("parseAcceptTaskInput requires a task id", () => {
+  assert.deepEqual(parseAcceptTaskInput({ taskId: "task_123" }), { taskId: "task_123" });
+  assert.throws(() => parseAcceptTaskInput({}), /taskId required/);
+  assert.throws(() => parseAcceptTaskInput({ taskId: "   " }), /taskId required/);
+});
+
 test("parseDeleteTaskInput requires a task id", () => {
   assert.deepEqual(parseDeleteTaskInput({ taskId: "task_123" }), { taskId: "task_123" });
   assert.throws(() => parseDeleteTaskInput({}), /taskId required/);
@@ -363,6 +390,52 @@ test("parseReadParentTranscriptInput defaults and validates paging", () => {
   assert.throws(() => parseReadParentTranscriptInput({ before: "not-a-date" }), /ISO timestamp/);
   assert.throws(() => parseReadParentTranscriptInput({ limit: 0 }), />= 1/);
   assert.throws(() => parseReadParentTranscriptInput({ limit: 41 }), /<= 40/);
+});
+
+test("message_task_owner is a bounded main-lane Manager tool", () => {
+  const tool = messageTaskOwnerTool(async () => "ok");
+  assert.equal(tool.name, MESSAGE_TASK_OWNER_NAME);
+  assert.deepEqual(selectTools([tool], context).map((item) => item.name), [MESSAGE_TASK_OWNER_NAME]);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "direct" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "pair" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(
+    parseMessageTaskOwnerInput({ taskId: " task_1 ", message: "  Stay on the data path.  ", reason: "  Drifted.  " }),
+    { taskId: "task_1", message: "Stay on the data path.", reason: "Drifted." },
+  );
+  assert.deepEqual(
+    parseMessageTaskOwnerInput({ taskId: "task_1", message: "Stay on the data path." }),
+    { taskId: "task_1", message: "Stay on the data path.", reason: null },
+  );
+  assert.throws(() => parseMessageTaskOwnerInput({}), /taskId required/);
+  assert.throws(() => parseMessageTaskOwnerInput({ taskId: "task_1" }), /message is required/);
+  assert.throws(() => parseMessageTaskOwnerInput({ taskId: "task_1", message: "   " }), /message is required/);
+  assert.throws(
+    () => parseMessageTaskOwnerInput({ taskId: "task_1", message: "a".repeat(MESSAGE_TASK_OWNER_MESSAGE_MAX + 1) }),
+    /exceeds 2000 characters/,
+  );
+  assert.throws(
+    () => parseMessageTaskOwnerInput({ taskId: "task_1", message: "Stay.", reason: "a".repeat(MESSAGE_TASK_OWNER_REASON_MAX + 1) }),
+    /exceeds 400 characters/,
+  );
+});
+
+test("read_task_transcript is a bounded main-lane tool with task paging", () => {
+  const tool = readTaskTranscriptTool(async () => "messages");
+  assert.deepEqual(selectTools([tool], context).map((item) => item.name), [READ_TASK_TRANSCRIPT_NAME]);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "direct" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(
+    parseReadTaskTranscriptInput({ taskId: " task_1 ", before: "2026-09-18T10:00:00.000Z", limit: 5 }),
+    { taskId: "task_1", before: "2026-09-18T10:00:00.000Z", limit: 5 },
+  );
+  assert.throws(() => parseReadTaskTranscriptInput({}), /taskId required/);
+  assert.throws(() => parseReadTaskTranscriptInput({ taskId: "task_1", before: "not-a-date" }), /ISO timestamp/);
+  assert.throws(() => parseReadTaskTranscriptInput({ taskId: "task_1", limit: 41 }), /<= 40/);
 });
 
 test("dispatch tools use the assign/steer/resume_assignment names, not the retired squad_member names", () => {
@@ -481,14 +554,31 @@ test("run-service registers inspect_usage on main-lane sessions from the UsageSe
   assert.match(indexSource, /new TaskRunService\([\s\S]*usageService: usage/);
 });
 
-test("run-service registers inspect_floor and inspect_task on main-lane sessions", () => {
+test("run-service registers floor, task, and Manager transcript inspection", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
   assert.match(source, /inspectFloorTool/);
   assert.match(source, /executeInspectFloor/);
   assert.match(source, /inspectTaskTool/);
   assert.match(source, /executeInspectTask/);
+  assert.match(source, /readTaskTranscriptTool/);
+  assert.match(source, /executeReadTaskTranscript/);
+  assert.match(source, /messageTaskOwnerTool/);
+  assert.match(source, /executeMessageTaskOwner/);
   assert.match(source, /hasLiveMainSession/);
   assert.doesNotMatch(source, /countFloorTasks/);
+});
+
+test("run-service registers message_task_owner on the Manager desk tool list", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  const deskToolsStart = source.indexOf("...(desk ? [\n        readTaskTranscriptTool");
+  assert.ok(deskToolsStart >= 0);
+  const deskToolsEnd = source.indexOf("] : [],", deskToolsStart);
+  const deskTools = source.slice(deskToolsStart, deskToolsEnd);
+  assert.match(deskTools, /readTaskTranscriptTool/);
+  assert.match(deskTools, /messageTaskOwnerTool/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /messageTaskOwnerTool/);
 });
 
 test("run-service registers inspect_agent on main-lane sessions", () => {
@@ -1877,6 +1967,34 @@ test("Pi adapters emit valid parameters for tools with no inputs", async () => {
   }
 });
 
+test("ToolHost enforces authorize callback for all tools including auto-approved", async () => {
+  let executed = 0;
+  const autoTool = stubTool({
+    name: "auto_action",
+    policy: { risk: "low", approval: "auto" },
+    parse: () => ({}),
+    execute: async () => {
+      executed += 1;
+      return "done";
+    },
+  });
+  let allowed = false;
+  const session = await openAgentToolSession({
+    context,
+    tools: [autoTool],
+    authorize: (name) => allowed ? { allowed: true } : { allowed: false, reason: `Tool ${name} is blocked by policy.` },
+  });
+  try {
+    await assert.rejects(session.invoke("auto_action", {}), /Tool auto_action is blocked by policy/);
+    assert.equal(executed, 0);
+    allowed = true;
+    assert.equal(await session.invoke("auto_action", {}), "done");
+    assert.equal(executed, 1);
+  } finally {
+    await session.close();
+  }
+});
+
 test("human-approval tools fail closed unless approve returns true", async () => {
   let executed = 0;
   const requests: string[] = [];
@@ -2017,6 +2135,16 @@ test("run-service registers delete_task for desk callers too, rejecting only des
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
   assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
   assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /deleteTaskTool/);
+});
+
+test("run-service registers accept_task for desk callers too, rejecting only desk targets", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /acceptTaskTool\(/);
+  assert.match(source, /executeAcceptTask/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /acceptTaskTool/);
 });
 
 test("task status machine stays closed: todo is ready_to_run, no new status or floor band", () => {

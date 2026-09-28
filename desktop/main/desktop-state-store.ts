@@ -13,6 +13,7 @@ import type {
   DeliveryReceipt,
   DeliveryReview,
   HandoffArtifact,
+  ManagerSupervisorMode,
   ProjectKind,
   ProjectPreflight,
   RosterOwner,
@@ -44,6 +45,8 @@ export interface ProjectRecord {
   acceptCheck?: string;
   /** Project-level acceptance check timeout. Missing records use the application default. */
   acceptCheckTimeoutMs?: number;
+  managerSupervisorMode?: ManagerSupervisorMode;
+  managerSupervisorMaxConcurrent?: number;
 }
 
 export interface DesktopStateV7 {
@@ -91,6 +94,15 @@ export class DesktopStateStore {
     this.now = options.now ?? (() => new Date());
     this.writeFileImpl = options.writeFile ?? writeFile;
     this.renameImpl = options.rename ?? rename;
+  }
+
+  /** Detached read-only query result; unlike read(), cannot be used with commit(). */
+  readSection<K extends keyof DesktopStateV4>(key: K): Promise<DesktopStateV4[K]> {
+    return this.serialized(async () => {
+      const loaded = await this.load();
+      if (loaded.needsWrite) await this.write(loaded.state);
+      return structuredClone(this.requireCache()[key]);
+    });
   }
 
   read(): Promise<DesktopStateV4> {
@@ -349,9 +361,9 @@ export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
     {
       id: MANAGER_AGENT_ID,
       name: "Manager",
-      description: "Project Manager for understanding the whole project, coordinating clear work, and escalating blockers to the human.",
-      instructions: "Manage the whole project from the board. Understand questions, inspect state when useful, discuss options, and create or assign work only when it is clearly requested or actionable. Do not write code or accept delivery.",
-      outputContract: "Return the relevant project view, what was discussed or assigned, and what needs the human.",
+      description: "Project Manager for turning intent into coordinated progress and verified outcomes across the whole project.",
+      instructions: "Manage the project for outcomes, not for the task board. Clarify goals and priorities, coordinate owners, track dependencies and risks, steer work, and follow it through delivery. Use the board when execution state matters. Do not write code.",
+      outputContract: "Return the current judgment, decisions or actions taken, resulting project state, and anything that still needs the human.",
       icon: "sparkles",
       color: "#3d6b8a",
       status: "active",

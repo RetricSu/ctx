@@ -95,6 +95,7 @@ export const DESKTOP_IPC = {
   revealProject: "ctx-desktop:project:reveal",
   removeProject: "ctx-desktop:project:remove",
   updateProjectAcceptCheck: "ctx-desktop:project:update-accept-check",
+  updateProjectSupervisorMode: "ctx-desktop:project:update-supervisor-mode",
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
   setTaskTitle: "ctx-desktop:task:set-title",
@@ -459,6 +460,7 @@ export interface DesktopApi {
   revealProject(repoId: string): Promise<void>;
   removeProject(repoId: string): Promise<void>;
   updateProjectAcceptCheck(input: UpdateProjectAcceptCheckInput): Promise<SavedProject>;
+  updateProjectSupervisorMode(input: UpdateProjectSupervisorModeInput): Promise<SavedProject>;
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
   setTaskTitle(input: SetTaskTitleInput): Promise<TaskRecord>;
@@ -878,6 +880,26 @@ export interface SavedProject extends ProjectPreflight {
   acceptCheck: string;
   /** Maximum runtime for the acceptance check. */
   acceptCheckTimeoutMs: number;
+  managerSupervisorMode?: ManagerSupervisorMode;
+  managerSupervisorMaxConcurrent?: number;
+}
+
+export type ManagerSupervisorMode = "off" | "review_and_continue";
+export const MANAGER_SUPERVISOR_MODES = ["off", "review_and_continue"] as const;
+export function isManagerSupervisorMode(value: unknown): value is ManagerSupervisorMode {
+  return typeof value === "string" && (MANAGER_SUPERVISOR_MODES as readonly string[]).includes(value);
+}
+
+export type SupervisorActionClass = "delivery" | "attention" | "start";
+export const SUPERVISOR_ACTION_CLASSES = ["delivery", "attention", "start"] as const;
+export function isSupervisorActionClass(value: unknown): value is SupervisorActionClass {
+  return typeof value === "string" && (SUPERVISOR_ACTION_CLASSES as readonly string[]).includes(value);
+}
+
+export interface UpdateProjectSupervisorModeInput {
+  repoId: string;
+  mode: ManagerSupervisorMode;
+  maxConcurrent?: number;
 }
 
 export interface UpdateProjectAcceptCheckInput {
@@ -895,9 +917,25 @@ export interface TaskConversationState {
   target?: RuntimeTarget;
 }
 
+export const FOLLOWUP_SOURCES = [
+  "initial",
+  "followup",
+  "squad-assignment",
+  "direct-mention",
+  "pair-question",
+  "manager-intervention",
+  "manager-supervisor",
+] as const;
+export type FollowupSource = (typeof FOLLOWUP_SOURCES)[number];
+export function isFollowupSource(value: unknown): value is FollowupSource {
+  return typeof value === "string" && (FOLLOWUP_SOURCES as readonly string[]).includes(value);
+}
+
 export interface TaskConversationOutboxMessage {
   id: string;
   message: string;
+  source?: FollowupSource;
+  reason?: string;
 }
 
 export const TASK_LABELS = ["feat", "bug", "idea", "docs", "chore"] as const;
@@ -1562,7 +1600,8 @@ export type TaskRunEvent = TaskRunEventIdentity & (
       message: string;
       attachments?: ImageAttachmentMetadata[];
       status: "queued" | "sent" | "cancelled";
-      source?: "initial" | "followup" | "squad-assignment" | "direct-mention" | "pair-question";
+      source?: FollowupSource;
+      reason?: string;
       mentions?: AgentMention[];
       pairAgentName?: string;
     }
@@ -1606,6 +1645,10 @@ export interface TaskFollowupInput {
   taskId: string;
   message: string;
   attachments?: ImageAttachmentInput[];
+  /** Internal delivery source. User IPC never sets this. */
+  source?: FollowupSource;
+  /** Optional Manager reason; user IPC never sets this. */
+  reason?: string;
   /** Structured @mentions from the composer: start/resume a read-only direct run per Agent instead of messaging the owner. */
   mentions?: AgentMention[];
   /** Card follow-up: send into the live or ended direct run with this id. */
@@ -1629,6 +1672,8 @@ export interface ManagerDeskSendInput {
   interrupt?: boolean;
   /** Remove an already queued desk follow-up without ever sending it. */
   discard?: boolean;
+  source?: FollowupSource;
+  actionClass?: SupervisorActionClass;
 }
 
 export interface TaskPermissionResponseInput {

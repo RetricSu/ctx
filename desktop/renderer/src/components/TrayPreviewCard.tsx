@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
-import { Bell, ChevronLeft, ExternalLink, Folder } from "lucide-react";
+import { Bell, ChevronLeft, ExternalLink } from "lucide-react";
 import { SEEN_REMINDERS_KEY } from "../../../shared/reminders.js";
 import { MIN_TRAY_HEIGHT, TRAY_HEIGHT_KEY } from "../../../shared/tray-geometry.js";
 import type { TrayNotification, TrayPreview, TrayPreviewMessage, TrayPreviewAgent } from "../../../shared/ipc.js";
@@ -256,41 +256,34 @@ export function TrayPreviewCard(props: {
       style={fixtureHeight !== null ? { height: fixtureHeight } : undefined}
     >
       <header className="tray-selector">
-        <div className="tray-selector-top">
-          <span className="tray-selector-project" title={task.projectName}>
-            <Folder size={12} aria-hidden="true" />
-            <span className="tray-selector-project-name">{task.projectName}</span>
-          </span>
-          <div className="tray-selector-actions">
-            <TrayNotificationButton
-              count={unseenCount}
-              total={notifications.length}
-              onClick={openNotifications}
-            />
-            <button
-              className="icon-button compact tray-open"
-              type="button"
-              onClick={props.onOpen}
-              aria-label={openLabel}
-              title={openLabel}
-            >
-              <ExternalLink size={14} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-        <div className="tray-selector-row">
-          <select
-            className="tray-task-select"
-            value={task.id}
-            onChange={(event) => props.onSelect(event.target.value)}
-            aria-label="Tasks"
+        <select
+          className="tray-task-select"
+          value={task.id}
+          onChange={(event) => props.onSelect(event.target.value)}
+          aria-label="Tasks"
+          title={task.projectName}
+        >
+          {tasks.map((item) => (
+            <option key={item.id} value={item.id} title={`${item.title} · ${item.projectName}`}>
+              {item.title}
+            </option>
+          ))}
+        </select>
+        <div className="tray-selector-actions">
+          <TrayNotificationButton
+            count={unseenCount}
+            total={notifications.length}
+            onClick={openNotifications}
+          />
+          <button
+            className="icon-button compact tray-open"
+            type="button"
+            onClick={props.onOpen}
+            aria-label={openLabel}
+            title={openLabel}
           >
-            {tasks.map((item) => (
-              <option key={item.id} value={item.id} title={item.title}>
-                {item.title}
-              </option>
-            ))}
-          </select>
+            <ExternalLink size={14} aria-hidden="true" />
+          </button>
         </div>
       </header>
       {props.error ? <p className="tray-refresh-error" role="status">{props.error}</p> : null}

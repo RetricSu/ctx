@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import React, { Fragment, memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import {
   Bot,
@@ -180,6 +180,23 @@ export function FollowupDelivered(): ReactElement {
       <Check size={12} aria-hidden="true" />
       <span className="sr-only">Delivered</span>
     </span>
+  );
+}
+
+export function ManagerInterventionNotice(props: {
+  message: string;
+  reason?: string | null;
+}): ReactElement {
+  return (
+    <aside className="manager-intervention" aria-label="Manager intervention">
+      <span className="chip">Manager</span>
+      {props.reason?.trim() ? <p className="manager-intervention-reason">{props.reason.trim()}</p> : null}
+      {props.message.trim() ? (
+        <div className="manager-intervention-body">
+          <MarkdownMessage text={props.message} />
+        </div>
+      ) : null}
+    </aside>
   );
 }
 
@@ -675,14 +692,19 @@ export function TaskStartNotice(props: {
   );
 }
 
-export function MarkdownMessage(props: { text: string }): ReactElement {
+const MemoizedMarkdownMessage = memo(function MemoizedMarkdownMessage(props: { text: string }): ReactElement {
+  const blocks = useMemo(() => parseMarkdownBlocks(props.text), [props.text]);
   return (
     <div className="markdown-body assistant-copy">
-      {parseMarkdownBlocks(props.text).map((block, index) => (
+      {blocks.map((block, index) => (
         <MarkdownBlockView block={block} key={`${block.type}-${index}`} />
       ))}
     </div>
   );
+});
+
+export function MarkdownMessage(props: { text: string }): ReactElement {
+  return <MemoizedMarkdownMessage text={props.text} />;
 }
 
 const SQUAD_ASSIGNMENT_FOOTER = "Treat this as an inspectable member artifact, not as accepted Context. Continue as squad leader.";
@@ -753,7 +775,7 @@ export function SquadAssignmentResult(props: {
   );
 }
 
-function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
+const MarkdownBlockView = memo(function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
   const block = props.block;
   if (block.type === "heading") {
     const Tag = block.level <= 2 ? "h2" : block.level === 3 ? "h3" : "h4";
@@ -800,21 +822,21 @@ function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
     );
   }
   return <p>{renderInline(block.text)}</p>;
-}
+});
 
-export function MarkdownCodeBlock(props: { language?: string; value: string }): ReactElement {
+const MemoizedMarkdownCodeBlock = memo(function MemoizedMarkdownCodeBlock(props: { language?: string | undefined; value: string }): ReactElement {
   const [copied, setCopied] = useCopiedFeedback();
 
-  const copyCode = async () => {
+  const copyCode = useCallback(async () => {
     try {
       await copyToClipboard(props.value);
       setCopied();
     } catch (error) {
       console.warn("Failed to copy code block:", error);
     }
-  };
+  }, [props.value, setCopied]);
 
-  const language = props.language?.trim() || "";
+  const language = useMemo(() => props.language?.trim() || "", [props.language]);
 
   return (
     <div className="markdown-code-block">
@@ -834,6 +856,10 @@ export function MarkdownCodeBlock(props: { language?: string; value: string }): 
       <pre><code>{props.value}</code></pre>
     </div>
   );
+});
+
+export function MarkdownCodeBlock(props: { language?: string | undefined; value: string }): ReactElement {
+  return <MemoizedMarkdownCodeBlock language={props.language} value={props.value} />;
 }
 
 function tableAlignProps(align: MarkdownTableAlign | null | undefined): { "data-align": MarkdownTableAlign } | Record<string, never> {
@@ -919,7 +945,7 @@ export function ToolEvent(props: {
         <strong>{presentation.label}</strong>
         {presentation.subject ? <span className="tool-event-subject" title={presentation.tooltip || undefined}>{presentation.subject}</span> : null}
         <small>{status.icon}{status.label}</small>
-        {hasDetails ? <ChevronRight className="tool-event-chevron" size={14} /> : <span />}
+        {hasDetails ? <ChevronRight className="tool-event-chevron" size={13} /> : <span />}
       </summary>
       {hasDetails ? (
         <div className="tool-event-content">
@@ -973,16 +999,16 @@ function toolPresentation(tool: string, title: string | null | undefined, sectio
   const todos = todoItems(sections);
   if (/todo|plan/.test(normalized) || todos.length > 0) {
     const subject = todos.length ? `${todos.length} tasks` : toolEventSubject(tool, title, sections);
-    return { label: "Updated plan", subject, tooltip: subject, icon: <CircleCheck size={14} /> };
+    return { label: "Updated plan", subject, tooltip: subject, icon: <CircleCheck size={13} /> };
   }
   const selected = selectToolSubject(tool, title, sections);
-  if (/bash|shell|command|terminal|commandexecution/.test(normalized)) return { label: "Ran command", ...selected, icon: <SquareTerminal size={14} /> };
-  if (/read|file/.test(normalized) && !/edit|write|change/.test(normalized)) return { label: "Read", ...selected, icon: <FileCode2 size={14} /> };
-  if (/edit|write|patch|change/.test(normalized)) return { label: "Changed files", ...selected, icon: <FileCode2 size={14} /> };
-  if (/grep|glob|search|find/.test(normalized)) return { label: "Searched", ...selected, icon: <Search size={14} /> };
-  if (/web|fetch|browser/.test(normalized)) return { label: "Opened web", ...selected, icon: <Globe2 size={14} /> };
-  if (/assignsquadmember/.test(normalized)) return { label: "Assign squad member", ...selected, icon: <Users size={14} /> };
-  return { label: titleCaseTool(tool), ...selected, icon: <Wrench size={14} /> };
+  if (/bash|shell|command|terminal|commandexecution/.test(normalized)) return { label: "Ran command", ...selected, icon: <SquareTerminal size={13} /> };
+  if (/read|file/.test(normalized) && !/edit|write|change/.test(normalized)) return { label: "Read", ...selected, icon: <FileCode2 size={13} /> };
+  if (/edit|write|patch|change/.test(normalized)) return { label: "Changed files", ...selected, icon: <FileCode2 size={13} /> };
+  if (/grep|glob|search|find/.test(normalized)) return { label: "Searched", ...selected, icon: <Search size={13} /> };
+  if (/web|fetch|browser/.test(normalized)) return { label: "Opened web", ...selected, icon: <Globe2 size={13} /> };
+  if (/assignsquadmember/.test(normalized)) return { label: "Assign squad member", ...selected, icon: <Users size={13} /> };
+  return { label: titleCaseTool(tool), ...selected, icon: <Wrench size={13} /> };
 }
 
 function renderToolSection(section: ParsedToolSection, index: number): ReactElement {
@@ -1031,10 +1057,10 @@ function renderToolSection(section: ParsedToolSection, index: number): ReactElem
 }
 
 function toolStatus(status?: string): { label: string; icon: ReactElement } {
-  if (status === "completed") return { label: "Done", icon: <CircleCheck size={13} /> };
-  if (status === "error") return { label: "Failed", icon: <CircleAlert size={13} /> };
-  if (status === "running") return { label: "Running", icon: <LoaderCircle className="tool-event-spinner" size={13} /> };
-  return { label: "Queued", icon: <Clock3 size={13} /> };
+  if (status === "completed") return { label: "Done", icon: <CircleCheck size={12} /> };
+  if (status === "error") return { label: "Failed", icon: <CircleAlert size={12} /> };
+  if (status === "running") return { label: "Running", icon: <LoaderCircle className="tool-event-spinner" size={12} /> };
+  return { label: "Queued", icon: <Clock3 size={12} /> };
 }
 
 export function PermissionPrompt(props: {

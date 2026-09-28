@@ -25,6 +25,36 @@ export interface DiffVisibleSegment {
 
 const INITIAL_DIFF_CONTEXT = 3;
 
+/**
+ * Wall-clock budget for one line diff. jsdiff stops and returns undefined once the
+ * budget is spent, which is what keeps a pathological diff from freezing the
+ * preview: a 512 KB file whose every line changed measured ~16 s unbounded.
+ */
+export const DIFF_BUDGET_MS = 250;
+
+/**
+ * Above this source size highlighting is skipped. Highlighting is decoration that
+ * costs time proportional to the whole file (512 KB measured ~163 ms per side),
+ * not to what is actually on screen.
+ */
+export const MAX_HIGHLIGHT_CHARS = 192_000;
+
+export function shouldHighlightText(source: string): boolean {
+  return source.length <= MAX_HIGHLIGHT_CHARS;
+}
+
+export interface FileDiffResult {
+  hunks: FileDiffHunk[];
+  lines: FileDiffLine[];
+  /** True when the diff exceeded its budget: there are changes, but no line detail. */
+  truncated: boolean;
+}
+
+/** Context large enough to return every line, so expanding a gap needs no new diff. */
+export function fullDiffContext(original: string, content: string): number {
+  return Math.max(splitFileLines(original).length, splitFileLines(content).length, 1);
+}
+
 export function diffSides(preview: ProjectFilePreview): { original: string; content: string } | null {
   if (preview.kind !== "text") return null;
   if (preview.status === "clean") return null;
@@ -44,9 +74,15 @@ export function diffSides(preview: ProjectFilePreview): { original: string; cont
   return { original, content };
 }
 
-export function buildFileDiffHunks(original: string, content: string, context = 4): FileDiffHunk[] {
-  const patch = structuredPatch("a", "b", original, content, undefined, undefined, { context });
-  return patch.hunks.map((hunk) => {
+export function buildFileDiff(
+  original: string,
+  content: string,
+  context = 4,
+  budgetMs = DIFF_BUDGET_MS,
+): FileDiffResult {
+  const patch = structuredPatch("a", "b", original, content, undefined, undefined, { context, timeout: budgetMs });
+  if (!patch) return { hunks: [], lines: [], truncated: true };
+  const hunks = patch.hunks.map((hunk) => {
     let oldNumber = hunk.oldStart;
     let newNumber = hunk.newStart;
     const lines: FileDiffLine[] = [];
@@ -72,11 +108,15 @@ export function buildFileDiffHunks(original: string, content: string, context = 
       lines,
     };
   });
+  return { hunks, lines: hunks.flatMap((hunk) => hunk.lines), truncated: false };
+}
+
+export function buildFileDiffHunks(original: string, content: string, context = 4): FileDiffHunk[] {
+  return buildFileDiff(original, content, context).hunks;
 }
 
 export function buildFullFileDiff(original: string, content: string): FileDiffLine[] {
-  const context = Math.max(splitFileLines(original).length, splitFileLines(content).length, 1);
-  return buildFileDiffHunks(original, content, context).flatMap((hunk) => hunk.lines);
+  return buildFileDiff(original, content, fullDiffContext(original, content)).lines;
 }
 
 export function diffVisibleSegments(lines: FileDiffLine[], pad: number): DiffVisibleSegment[] {
@@ -113,10 +153,11 @@ export function FilePreview(props: {
   onClose(): void;
 }): ReactElement {
   const sides = props.preview ? diffSides(props.preview) : null;
-  const lines = useMemo(
-    () => (sides ? buildFullFileDiff(sides.original, sides.content) : []),
+  const diff = useMemo(
+    () => (sides ? buildFileDiff(sides.original, sides.content, fullDiffContext(sides.original, sides.content)) : null),
     [sides?.original, sides?.content],
   );
+  const lines = diff?.lines ?? [];
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -184,7 +225,14 @@ export function FilePreview(props: {
           ) : null}
           {!props.loading && !props.error && preview ? (
             sides ? (
-              lines.length > 0 ? (
+              diff?.truncated ? (
+                <>
+                  <p className="file-preview-banner">
+                    This change is too large to lay out line by line. Showing the file instead.
+                  </p>
+                  <FilePane preview={preview} />
+                </>
+              ) : lines.length > 0 ? (
                 <UnifiedDiffPane
                   key={props.path}
                   path={props.path}
@@ -227,7 +275,7 @@ function TextFilePane(props: { preview: ProjectFilePreview; text: string }): Rea
   const lines = splitFileLines(text);
   const displayText = lines.join("\n");
   const highlighted = useMemo(
-    () => highlightFile(preview.path, displayText),
+    () => (shouldHighlightText(displayText) ? highlightFile(preview.path, displayText) : null),
     [preview.path, displayText],
   );
   return (
@@ -330,8 +378,14 @@ function UnifiedDiffPane(props: {
     isMountedRef.current = true;
   }, []);
 
-  const originalHighlighted = useMemo(() => highlightLines(path, original), [path, original]);
-  const contentHighlighted = useMemo(() => highlightLines(path, content), [path, content]);
+  const originalHighlighted = useMemo(
+    () => (shouldHighlightText(original) ? highlightLines(path, original) : null),
+    [path, original],
+  );
+  const contentHighlighted = useMemo(
+    () => (shouldHighlightText(content) ? highlightLines(path, content) : null),
+    [path, content],
+  );
 
   const segments = useMemo(
     () => (expanded ? [{ kind: "run" as const, start: 0, end: lines.length - 1 }] : diffVisibleSegments(lines, INITIAL_DIFF_CONTEXT)),

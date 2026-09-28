@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   DESKTOP_IPC,
   isDeskTaskId,
+  isManagerSupervisorMode,
   isTaskLabel,
   TASK_LABELS,
   type TaskLabel,
@@ -404,6 +405,24 @@ export function registerDesktopIpc(
     assertPossiblyEmptyString(parsed.acceptCheck, "acceptCheck");
     assertIntegerInRange(parsed.acceptCheckTimeoutMs, "acceptCheckTimeoutMs", 1_000, 24 * 60 * 60 * 1_000);
     return projectService.updateProjectAcceptCheck(parsed.repoId, parsed.acceptCheck, parsed.acceptCheckTimeoutMs);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updateProjectSupervisorMode, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    if (typeof input !== "object" || input === null || Array.isArray(input)) {
+      throw new Error("Supervisor mode input must be an object.");
+    }
+    const parsed = input as Record<string, unknown>;
+    assertString(parsed.repoId, "repoId");
+    if (!isManagerSupervisorMode(parsed.mode)) {
+      throw new Error(`Invalid supervisor mode: ${String(parsed.mode)}`);
+    }
+    const maxConcurrent = parsed.maxConcurrent !== undefined
+      ? (assertIntegerInRange(parsed.maxConcurrent, "maxConcurrent", 1, 16), parsed.maxConcurrent as number)
+      : undefined;
+    const updated = await projectService.updateProjectSupervisorMode(parsed.repoId, parsed.mode, maxConcurrent);
+    runService.notifyRepoChanged(parsed.repoId);
+    return updated;
   });
 
   ipcMain.handle(DESKTOP_IPC.listTasks, async (event) => {
@@ -1435,6 +1454,9 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
     throw new Error("Follow-up input must be an object.");
   }
   const input = value as Record<string, unknown>;
+  if (input.source === "manager-supervisor") {
+    throw new Error("Internal supervisor source cannot be sent from renderer.");
+  }
   assertString(input.taskId, "taskId");
   if (typeof input.message !== "string") throw new Error("message must be text.");
   const attachments = assertImageAttachments(input.attachments);
@@ -1494,6 +1516,9 @@ function assertManagerDeskSendInput(value: unknown): ManagerDeskSendInput {
     throw new Error("Desk input must be an object.");
   }
   const input = value as Record<string, unknown>;
+  if (input.source === "manager-supervisor") {
+    throw new Error("Internal supervisor source cannot be sent from renderer.");
+  }
   assertString(input.repoId, "repoId");
   if (typeof input.message !== "string") throw new Error("message must be text.");
   const attachments = assertImageAttachments(input.attachments);

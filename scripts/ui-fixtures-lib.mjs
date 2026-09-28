@@ -11,7 +11,8 @@ export const shotsDir = path.join(root, ".ctx-ui-shots");
 export const serverMetaPath = path.join(shotsDir, "server.json");
 export const viteBin = path.join(root, "node_modules/vite/bin/vite.js");
 export const viteLogPath = path.join(shotsDir, "vite.log");
-export const fixturesPort = 5173;
+/** Overridable so a dev server already holding the default port does not block shots. */
+export const fixturesPort = Number.parseInt(process.env.CTX_FIXTURES_PORT ?? "", 10) || 5173;
 export const candidateOrigins = [
   `http://127.0.0.1:${fixturesPort}`,
   `http://localhost:${fixturesPort}`,
@@ -193,7 +194,7 @@ export async function ensureFixturesServer() {
       throw new Error(`fixtures server on port ${fixturesPort} did not become ready.`);
     }
     throw new Error(
-      `port ${fixturesPort} is in use by a non-fixtures process${pid ? ` (pid ${pid})` : ""}. Stop it and retry.`,
+      `port ${fixturesPort} is in use by a non-fixtures process${pid ? ` (pid ${pid})` : ""}. Stop it, or pick another port with CTX_FIXTURES_PORT=<port>.`,
     );
   }
 
@@ -203,7 +204,7 @@ export async function ensureFixturesServer() {
 
   mkdirSync(shotsDir, { recursive: true });
   const logFd = openSync(viteLogPath, "w");
-  const child = spawn(process.execPath, [viteBin, "--config", "desktop/renderer/vite.fixtures.config.ts"], {
+  const child = spawn(process.execPath, [viteBin, "--config", "desktop/renderer/vite.fixtures.config.ts", "--port", String(fixturesPort)], {
     cwd: root,
     detached: true,
     stdio: ["ignore", logFd, logFd],

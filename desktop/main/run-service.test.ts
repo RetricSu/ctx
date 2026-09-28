@@ -288,6 +288,35 @@ function fakeSwitchFactory(
   };
 }
 
+test("TaskRunService persists burst text in bounded batches before tool barriers", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-burst-"));
+  const projects = new ProjectService({ stateRoot });
+  const preflight = await projects.selectRepository(repo);
+  const task = await projects.createTask({ repoId: preflight.repoId, title: "Burst", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runs = new TaskRunService(projects, fakeRuntimeFactory(() => fake));
+  const emitted: TaskRunEvent[] = [];
+  runs.subscribe((event) => emitted.push(event));
+  try {
+    await runs.runTask(task.id);
+    for (let i = 0; i < 512; i++) fake.emit({ kind: "text", sessionId: "session-run", text: "x".repeat(64) });
+    fake.emit({ kind: "tool", sessionId: "session-run", tool: "bash", status: "completed", callId: "barrier" });
+    fake.emit({ kind: "text", sessionId: "session-run", text: "after tool" });
+    await waitForCondition(() => emitted.some((event) => event.kind === "text" && event.text === "after tool"));
+    const texts = emitted.filter((event) => event.kind === "text");
+    assert.equal(texts.length, 3);
+    assert.equal(texts[1]?.text, "x".repeat(32_768));
+    const run = (await runs.listTaskAgentRuns(task.id)).at(-1)!;
+    const stored = await runs.listRunEvents(run.id);
+    assert.deepEqual(stored.filter((event) => event.kind === "text").map((event) => event.payload.text), ["x".repeat(32_768), "after tool"]);
+    const relevant = emitted.filter((event) => event.kind === "text" || event.kind === "tool");
+    assert.deepEqual(relevant.map((event) => event.kind), ["text", "text", "tool", "text"]);
+  } finally {
+    await runs.shutdown();
+  }
+});
+
 test("TaskRunService starts a main-lane Agent, handles permissions, follow-up, and stop", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
@@ -2380,6 +2409,10 @@ class AbortableProjectService {
     return this.store;
   }
 
+  async listProjects() {
+    return [];
+  }
+
   async getTask(): Promise<TaskRecord> {
     return this.task;
   }
@@ -2402,6 +2435,11 @@ class AbortableProjectService {
 
   async getWorktreeFingerprint() {
     return "sha256:fake";
+  }
+
+  async rebaseTaskWorktree(taskId: string): Promise<TaskRecord> {
+    assert.equal(taskId, this.task.id);
+    return this.task;
   }
 
   async setTaskStatus(taskId: string, status: TaskRecord["status"], issue: string | null = null): Promise<TaskRecord> {
@@ -2714,6 +2752,113 @@ test("TaskRunService keeps the live session when the runtime switch is reverted 
   await waitForCondition(() => previous.prompts.some((item) => item.prompt === "Stay on OpenCode."));
   assert.equal(next.sessions.length, 0);
   assert.equal(previous.stopped, false);
+});
+
+test("TaskRunService allows resetting to Agent default runtime after session has started", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Reset to default",
+    checkCommand: "",
+    runtimeTarget: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+  });
+  assert.equal(task.runtimeSelection.mode, "override");
+  assert.equal(task.runtimeTarget?.runtimeId, "pi");
+
+  const previous = new FakeOpenCodeRun();
+  const next = new FakeOpenCodeRun();
+  const runEvents: unknown[] = [];
+  const factory: AgentRuntimeFactory = {
+    inspectAll: async () => ({
+      runtimes: [
+        fakeRuntimeDescriptor("opencode", "OpenCode"),
+        fakeRuntimeDescriptor("pi", "Pi"),
+      ],
+    }),
+    createService: (target) => (target.runtimeId === "pi" ? previous : next) as unknown as AgentRuntimeService,
+    supportsConversationResume: () => true,
+  };
+  const runService = new TaskRunService(projectService, factory);
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+
+  // Mid-turn attempt to reset to inherit is rejected
+  await assert.rejects(
+    () => runService.updateTaskRuntimeSelection({
+      taskId: task.id,
+      runtimeSelection: { mode: "inherit", target: null },
+    }),
+    /finish this turn before switching runtimes/,
+  );
+
+  previous.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  assert.equal(previous.stopped, false);
+
+  // Once idle in delivery_review, resetting to inherit succeeds
+  const updated = await runService.updateTaskRuntimeSelection({
+    taskId: task.id,
+    runtimeSelection: { mode: "inherit", target: null },
+  });
+  assert.equal(updated.runtimeSelection.mode, "inherit");
+  assert.equal(updated.runtimeTarget?.runtimeId, "opencode");
+  assert.equal(previous.stopped, false);
+
+  previous.promptHook = async (sessionId, prompt) => {
+    if (!prompt.includes("handing this task off")) return;
+    previous.emit({ kind: "text", sessionId, text: "Summary from pi session." });
+    previous.emit({ kind: "idle", sessionId });
+  };
+
+  await runService.sendFollowup({ taskId: task.id, message: "Continue with default." });
+
+  assert.ok(previous.prompts.some((item) => item.prompt.includes("handing this task off")));
+  assert.equal(previous.stopped, true);
+  assert.equal(next.sessions.length, 1);
+  assert.match(next.prompts[0]?.prompt ?? "", /Summary from pi session/);
+  assert.match(next.prompts[0]?.prompt ?? "", /Continue with default/);
+});
+
+test("TaskRunService rejects overriding runtime for squad-owned tasks", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-runtime-reject-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Squad task",
+    owner: { type: "squad", id: squad.id },
+  });
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => new FakeOpenCodeRun()));
+
+  await assert.rejects(
+    () => runService.updateTaskRuntimeTarget({
+      taskId: task.id,
+      runtimeTarget: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null },
+    }),
+    /Squad owners cannot override runtime/,
+  );
+
+  await assert.rejects(
+    () => runService.updateTaskRuntimeSelection({
+      taskId: task.id,
+      runtimeSelection: { mode: "override", target: { runtimeId: "pi", profileId: null, model: null, reasoningEffort: null } },
+    }),
+    /Squad owners cannot override runtime/,
+  );
 });
 
 test("TaskRunService recycles the live process and resumes the same conversation when access mode changes", async () => {
@@ -3258,6 +3403,10 @@ test("TaskRunService does not let idle overtake in-flight streamed text", async 
 
   await runService.runTask(task.id);
   fake.emit({ kind: "text", sessionId: "session-run", text: "ahead of `origin" });
+  // Let the first delta settle before queueing the rest, so the second delta and
+  // idle both have to wait behind a slow text append instead of being coalesced
+  // into it in the same tick.
+  await waitForCondition(() => sequence.length === 1);
   fake.emit({ kind: "text", sessionId: "session-run", text: "/master` by 4). Not pushed." });
   fake.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(() => sequence.filter((entry) => entry === "idle").length === 1 && sequence.length >= 3);
@@ -6345,3 +6494,39 @@ for (const scenario of ["live-summary", "offline-summary", "lost-session", "summ
     }
   });
 }
+
+test("runTask automatically rebases an unstarted todo task onto the advanced primary HEAD before starting", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-rebase-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const initialHead = preflight.head!;
+
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Queued task to auto-rebase",
+    checkCommand: "",
+  });
+  assert.equal(task.baseHead, initialHead);
+  assert.equal(fs.existsSync(path.join(task.worktreePath, "feature.txt")), false);
+
+  // Advance primary repo with a new commit while the task is queued
+  writeFileSync(path.join(repo, "feature.txt"), "feature from upstream\n");
+  git(repo, "add", "feature.txt");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "upstream commit");
+  const advancedPrimaryHead = git(repo, "rev-parse", "HEAD").trim();
+  assert.notEqual(advancedPrimaryHead, initialHead);
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+
+  // Task worktree was automatically rebased before the agent started
+  const rebasedTask = await projectService.getTask(task.id);
+  assert.equal(rebasedTask.baseHead, advancedPrimaryHead);
+  assert.equal(fs.readFileSync(path.join(task.worktreePath, "feature.txt"), "utf8"), "feature from upstream\n");
+  assert.equal(rebasedTask.status, "running");
+  assert.equal(fake.starts.length, 1);
+  assert.equal(fake.starts[0]?.cwd, task.worktreePath);
+});

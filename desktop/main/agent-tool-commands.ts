@@ -55,6 +55,14 @@ export const READ_CHECK_LOG_DESCRIPTION = "Read the latest acceptance-check log 
 export const READ_PARENT_TRANSCRIPT_NAME = "read_parent_transcript";
 export const READ_PARENT_TRANSCRIPT_DESCRIPTION = "Read earlier messages from this task's main conversation between the user and the owning Agent, paged by timestamp. Use it when an @ mention needs context older than the excerpt already in your prompt. Side chats, squad-assignment transcripts, and other direct @ conversations are never visible here, and neither are other tasks.";
 
+export const READ_TASK_TRANSCRIPT_NAME = "read_task_transcript";
+export const READ_TASK_TRANSCRIPT_DESCRIPTION = "Read one task's main conversation between the user and owning Agent, paged backwards by timestamp. Manager only. The task must belong to this project. Omits side chats, squad assignments, direct conversations, tool output, worktrees, and prompts.";
+
+export const MESSAGE_TASK_OWNER_NAME = "message_task_owner";
+export const MESSAGE_TASK_OWNER_DESCRIPTION = "Send guidance to the owner of a construction task in this project. Delivers into the owner's main conversation as a Manager intervention, never as a user message. If the owner is busy, the message waits for the next safe turn boundary; if idle, it wakes the existing session. Same-project, non-terminal tasks with an owner session only. No attachments or forced interruption. Does not grant write access, mutate Context, or accept delivery.";
+export const MESSAGE_TASK_OWNER_MESSAGE_MAX = 2000;
+export const MESSAGE_TASK_OWNER_REASON_MAX = 400;
+
 export const ASK_MAIN_AGENT_NAME = "ask_main_agent";
 export const ASK_MAIN_AGENT_DESCRIPTION = "Raise a bounded question to the main Agent (driver). At most one question will be delivered at the next safe turn boundary after a main work turn. Use only when you see a bad assumption, missed risk, or cheaper path.";
 export const ASK_MAIN_AGENT_QUESTION_MAX = 800;
@@ -94,6 +102,9 @@ export const START_TASK_DESCRIPTION = "Start a queued ctx task in this project f
 
 export const DELETE_TASK_NAME = "delete_task";
 export const DELETE_TASK_DESCRIPTION = "Delete an unstarted queued (ready_to_run) Todo task from this project and clean up its worktree. taskId is required. Does not change this task.";
+
+export const ACCEPT_TASK_NAME = "accept_task";
+export const ACCEPT_TASK_DESCRIPTION = "Accept delivery of a finished ctx task in delivery_review. Runs the project's configured acceptance check in the task worktree. Fails if the check fails, if there are unresolved blocking Context claims, or if the task is not in delivery_review. taskId comes from list_tasks or inspect_task. Does not change the current task.";
 
 export const ABORT_TOOL_CALL_NAME = "abort_tool_call";
 export const ABORT_TOOL_CALL_DESCRIPTION = "Force-end a stuck running tool call. taskId defaults to the current task or can name another task in the same project. Optionally specify callId or runId. It does not stop the task.";
@@ -244,6 +255,16 @@ export interface InspectTaskToolInput {
   taskId: string;
 }
 
+export interface ReadTaskTranscriptInput extends ReadParentTranscriptInput {
+  taskId: string;
+}
+
+export interface MessageTaskOwnerInput {
+  taskId: string;
+  message: string;
+  reason: string | null;
+}
+
 export interface InspectAgentToolInput {
   agentId: string;
 }
@@ -263,6 +284,7 @@ export interface InspectAgentToolInput {
  * - ListAgents / ListSquads / ListTasks — compact read-only rows, capped, current project for tasks
  * - InspectFloor — open-task counts by taskFloorBand, current project
  * - InspectTask — one current-project task row; no transcripts, worktrees, or prompts
+ * - ReadTaskTranscript — one current-project task's bounded main conversation; Manager only
  * - InspectUsage — compact Usage panel snapshot, main lane, no credentials
  * - CreateSquad — same as human Create Squad; composes existing Agents
  * - AssignSquadMember — leader-only, same-task dispatch, queued until this turn ends
@@ -564,6 +586,40 @@ export function readParentTranscriptTool(
   };
 }
 
+export function readTaskTranscriptTool(
+  execute: (input: ReadTaskTranscriptInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: READ_TASK_TRANSCRIPT_NAME,
+    description: READ_TASK_TRANSCRIPT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks or inspect_task. Must belong to this project." },
+        before: { type: "string", description: "ISO timestamp. When set, only messages older than it are returned; use the oldest timestamp from the previous page to keep paging backwards." },
+        limit: { type: "number", description: `Max messages to return. Default ${LIST_TOOL_LIMIT_DEFAULT}, max ${LIST_TOOL_LIMIT_MAX}.` },
+      },
+      required: ["taskId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseReadTaskTranscriptInput,
+    execute: (input, context) => execute(input as ReadTaskTranscriptInput, context),
+    pi: {
+      label: "Read task transcript",
+      promptSnippet: "Read a task's bounded main conversation",
+      promptGuidelines: [
+        "Manager may use read_task_transcript after list_tasks or inspect_task when task status alone is insufficient.",
+        "Page backwards with the oldest returned timestamp. Only the task's main user/owner conversation is visible; side, direct, pair, member, tool, and prompt content is omitted.",
+      ],
+    },
+  };
+}
+
 export interface AskMainAgentInput {
   question: string;
 }
@@ -611,6 +667,61 @@ export function askMainAgentTool(
   };
 }
 
+export function parseMessageTaskOwnerInput(input: unknown): MessageTaskOwnerInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { taskId?: unknown; message?: unknown; reason?: unknown }
+    : {};
+  if (typeof record.taskId !== "string" || !record.taskId.trim()) throw new Error("taskId required");
+  const message = typeof record.message === "string" ? record.message.trim() : "";
+  if (!message) throw new Error("message is required");
+  if (message.length > MESSAGE_TASK_OWNER_MESSAGE_MAX) {
+    throw new Error(`message exceeds ${MESSAGE_TASK_OWNER_MESSAGE_MAX} characters limit`);
+  }
+  const reason = typeof record.reason === "string" ? record.reason.trim() : "";
+  if (reason.length > MESSAGE_TASK_OWNER_REASON_MAX) {
+    throw new Error(`reason exceeds ${MESSAGE_TASK_OWNER_REASON_MAX} characters limit`);
+  }
+  return {
+    taskId: record.taskId.trim(),
+    message,
+    reason: reason || null,
+  };
+}
+
+export function messageTaskOwnerTool(
+  execute: (input: MessageTaskOwnerInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: MESSAGE_TASK_OWNER_NAME,
+    description: MESSAGE_TASK_OWNER_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks or inspect_task. Must belong to this project." },
+        message: { type: "string", description: `Guidance for the task owner (max ${MESSAGE_TASK_OWNER_MESSAGE_MAX} characters).` },
+        reason: { type: "string", description: `Optional short reason for the intervention (max ${MESSAGE_TASK_OWNER_REASON_MAX} characters).` },
+      },
+      required: ["taskId", "message"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseMessageTaskOwnerInput,
+    execute: (input, context) => execute(input as MessageTaskOwnerInput, context),
+    pi: {
+      label: "Message task owner",
+      promptSnippet: "Send guidance to a construction task's owner",
+      promptGuidelines: [
+        "Use message_task_owner after inspect_task or read_task_transcript when the user asks you to steer, unblock, or correct in-progress work.",
+        "The message is guidance from Manager, not a user order. It queues until a safe turn boundary if the owner is busy, or wakes an idle session. Do not poll the board or send autonomous interventions.",
+      ],
+    },
+  };
+}
+
 export interface ReadParentTranscriptInput {
   /** ISO timestamp upper bound (exclusive); null reads the latest page. */
   before: string | null;
@@ -628,6 +739,17 @@ export function parseReadParentTranscriptInput(input: unknown): ReadParentTransc
   return {
     before: typeof before === "string" && before.trim() ? before.trim() : null,
     limit: optionalPositiveInt(record.limit, "limit", LIST_TOOL_LIMIT_DEFAULT, LIST_TOOL_LIMIT_MAX),
+  };
+}
+
+export function parseReadTaskTranscriptInput(input: unknown): ReadTaskTranscriptInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string" || !record.taskId.trim()) throw new Error("taskId required");
+  return {
+    taskId: record.taskId.trim(),
+    ...parseReadParentTranscriptInput(record),
   };
 }
 
@@ -1270,6 +1392,10 @@ export interface DeleteTaskToolInput {
   taskId: string;
 }
 
+export interface AcceptTaskToolInput {
+  taskId: string;
+}
+
 export function deleteTaskTool(
   execute: (input: DeleteTaskToolInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
@@ -1302,6 +1428,47 @@ export function deleteTaskTool(
 }
 
 export function parseDeleteTaskInput(input: unknown): DeleteTaskToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string") throw new Error("taskId required");
+  const taskId = record.taskId.trim();
+  if (!taskId) throw new Error("taskId required");
+  return { taskId };
+}
+
+export function acceptTaskTool(
+  execute: (input: AcceptTaskToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: ACCEPT_TASK_NAME,
+    description: ACCEPT_TASK_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks or inspect_task. Must be in this project and in delivery_review." },
+      },
+      required: ["taskId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseAcceptTaskInput,
+    execute: (input, context) => execute(input as AcceptTaskToolInput, context),
+    pi: {
+      label: "Accept task",
+      promptSnippet: "Accept delivery of a finished task in delivery_review",
+      promptGuidelines: [
+        "Use accept_task to accept delivery of a finished task in delivery_review. It runs the project's configured acceptance check in the task worktree. taskId comes from list_tasks or inspect_task. Fails if checks fail or if there are blocking Context claims. It does not change the current task.",
+      ],
+    },
+  };
+}
+
+export function parseAcceptTaskInput(input: unknown): AcceptTaskToolInput {
   const record = input && typeof input === "object" && !Array.isArray(input)
     ? input as Record<string, unknown>
     : {};

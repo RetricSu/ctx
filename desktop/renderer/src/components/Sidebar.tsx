@@ -213,7 +213,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 onToggle={(event) => setOpenAddMenu(event.currentTarget.open)}
               >
                 <summary className="icon-button compact" aria-label="Add project">
-                  <Plus size={16} />
+                  <Plus size={15} />
                 </summary>
                 <div className="menu-panel project-add-menu-panel">
                   <button
@@ -242,7 +242,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
               </details>
             ) : (
               <button className="icon-button compact" type="button" onClick={props.onOpenProject} aria-label="Open project">
-                <Plus size={16} />
+                <Plus size={15} />
               </button>
             )}
           </div>
@@ -262,7 +262,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 <div className="project-group" key={project.repoId}>
                   <div className={`project-row${active && props.selectedTaskId === null ? " is-selected" : ""}`}>
                     <button className="project-row-main" type="button" onClick={() => props.onSelectProject(project.repoId)}>
-                      {isInboxProject(project) ? <Inbox size={19} /> : <Folder size={19} />}
+                      {isInboxProject(project) ? <Inbox size={16} /> : <Folder size={16} />}
                       <span>{project.name}</span>
                       {project.ctxStatus === "needs_attention" ? <i className="project-attention" aria-label="ctx needs attention" /> : null}
                     </button>
@@ -406,12 +406,12 @@ export function Sidebar(props: SidebarProps): ReactElement {
               <div className="sidebar-empty-project-actions">
                 {props.onNewProject ? (
                   <button className="project-row empty-project" type="button" onClick={props.onNewProject}>
-                    <FolderPlus size={19} />
+                    <FolderPlus size={16} />
                     <span>New project</span>
                   </button>
                 ) : null}
                 <button className="project-row empty-project" type="button" onClick={props.onOpenProject}>
-                  <Folder size={19} />
+                  <Folder size={16} />
                   <span>Open a project</span>
                 </button>
               </div>

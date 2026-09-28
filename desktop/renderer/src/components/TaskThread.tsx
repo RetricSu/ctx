@@ -35,6 +35,7 @@ import {
   AnalysisMessage,
   CandidateCard,
   FollowupDelivered,
+  ManagerInterventionNotice,
   friendlyErrorMessage,
   HandoffProgress,
   type HandoffProgressState,
@@ -384,6 +385,13 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   let toolBuffer: ReactElement[] = [];
   let toolStackKey = "";
   let toolStackRunId: string | null = null;
+  const flushTools = () => {
+    if (toolBuffer.length === 0) return;
+    rendered.push(<div className="tool-event-stack" data-run-id={toolStackRunId || undefined} key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
+    toolBuffer = [];
+    toolStackKey = "";
+    toolStackRunId = null;
+  };
   const flushText = () => {
     if (!textBuffer.trim()) {
       textBuffer = "";
@@ -394,6 +402,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     }
     const copyText = stripContinuityCandidates(textBuffer).trim();
     if (!copyText) { textBuffer = ""; textKey = ""; textTimingKey = ""; textRunId = null; return; }
+    flushTools();
     const runId = textRunId;
     rendered.push(
       <ThreadMessage
@@ -416,13 +425,6 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     textKey = "";
     textTimingKey = "";
     textRunId = null;
-  };
-  const flushTools = () => {
-    if (toolBuffer.length === 0) return;
-    rendered.push(<div className="tool-event-stack" data-run-id={toolStackRunId || undefined} key={`tools-${toolStackKey}`}>{toolBuffer}</div>);
-    toolBuffer = [];
-    toolStackKey = "";
-    toolStackRunId = null;
   };
 
   const renderSideSource = (text: string | null): ReactElement | null => {
@@ -550,7 +552,6 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       const eventRunId = event.runId ?? null;
       if (textKey && textRunId !== eventRunId) flushText();
       if (!textKey) {
-        flushTools();
         textKey = item.id;
         textRunId = eventRunId;
       }
@@ -609,6 +610,29 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     if (event.kind === "followup") {
       // Queued follow-ups live above the composer (Codex-style strip) until they are
       // sent; discarded ones leave no trace in the thread at all.
+      if (event.source === "manager-intervention") {
+        if (event.status !== "sent") continue;
+        rendered.push(
+          <ManagerInterventionNotice
+            key={item.id}
+            message={event.message}
+            reason={event.reason ?? null}
+          />,
+        );
+        continue;
+      }
+      if (event.source === "manager-supervisor") {
+        if (event.status !== "sent") continue;
+        rendered.push(
+          <aside className="manager-supervisor-message" aria-label="Supervisor" key={item.id}>
+            <span className="chip">Supervisor</span>
+            <div className="manager-supervisor-body">
+              <MarkdownMessage text={event.message} />
+            </div>
+          </aside>,
+        );
+        continue;
+      }
       if (event.source === "squad-assignment") {
         if (event.status !== "sent") continue;
         rendered.push(

@@ -24,6 +24,8 @@ import {
   type DeliveryReview,
   type MemoryInterview,
   type MemoryInterviewTurn,
+  type ManagerSupervisorMode,
+  isManagerSupervisorMode,
   type RuntimeId,
   type RuntimeTarget,
   type ProjectKind,
@@ -53,8 +55,10 @@ import {
   applyTaskStatus,
   canChangeTaskAccessMode,
   canChangeTaskOwner,
+  canChangeTaskRuntime,
   canDeleteTask,
   taskOccupiesPrimaryCheckout,
+  taskRosterOwner,
 } from "../shared/ipc.js";
 import { deleteClaimObject, initializeProject, inspectProject, upsertClaimObject, verifyClaims } from "../../src/core.js";
 import { runtimeProcessEnvironment } from "./runtime-binary.js";
@@ -369,8 +373,8 @@ export class ProjectService {
   }
 
   async listProjects(): Promise<SavedProject[]> {
-    const state = await this.loadState();
-    return Object.values(state.repos)
+    const repos = await this.store.readSection("repos");
+    return Object.values(repos)
       .map((repo) => this.toSavedProject(repo))
       .sort((left, right) => {
         if (left.kind !== right.kind) return left.kind === "inbox" ? -1 : 1;
@@ -390,8 +394,8 @@ export class ProjectService {
   }
 
   async listTasks(): Promise<TaskRecord[]> {
-    const state = await this.loadState();
-    return Object.values(state.tasks).sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    const tasks = await this.store.readSection("tasks");
+    return Object.values(tasks).sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
   async recoverTransientTasksAfterRestart(): Promise<TaskRecord[]> {
@@ -449,6 +453,22 @@ export class ProjectService {
       updatedAt: this.isoNow(),
     };
     if (!trimmed) delete state.repos[repoId]!.acceptCheck;
+    await this.saveState(state);
+    return this.toSavedProject(state.repos[repoId]!);
+  }
+
+  async updateProjectSupervisorMode(repoId: string, mode: ManagerSupervisorMode, maxConcurrent?: number): Promise<SavedProject> {
+    if (!isManagerSupervisorMode(mode)) throw new Error(`Invalid supervisor mode: ${mode}`);
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    const concurrent = maxConcurrent !== undefined ? Math.max(1, Math.min(16, maxConcurrent)) : (repo.managerSupervisorMaxConcurrent ?? 1);
+    state.repos[repoId] = {
+      ...repo,
+      managerSupervisorMode: mode,
+      managerSupervisorMaxConcurrent: concurrent,
+      updatedAt: this.isoNow(),
+    };
     await this.saveState(state);
     return this.toSavedProject(state.repos[repoId]!);
   }
@@ -624,33 +644,41 @@ export class ProjectService {
   }
 
   async setTaskRuntimeTarget(taskId: string, runtimeTarget: RuntimeTarget): Promise<TaskRecord> {
+    return this.setTaskRuntimeSelection(taskId, { mode: "override", target: runtimeTarget });
+  }
+
+  async resolveTaskRuntimeSelection(taskId: string, runtimeSelection: TaskRecord["runtimeSelection"]): Promise<RuntimeTarget> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    const updated: TaskRecord = {
-      ...task,
-      runtimeTarget,
-      runtimeSelection: { mode: "override", target: runtimeTarget },
-      updatedAt: this.isoNow(),
-    };
-    state.tasks[taskId] = updated;
-    await this.saveState(state);
-    return updated;
+    return this.resolveRuntimeTargetForSelection(task, runtimeSelection, state);
+  }
+
+  private resolveRuntimeTargetForSelection(
+    task: TaskRecord,
+    runtimeSelection: TaskRecord["runtimeSelection"],
+    state: DesktopStateV4,
+  ): RuntimeTarget {
+    const owner = state.agents[task.ownerAgentId];
+    if (!owner) throw new Error(`Task Agent no longer exists: ${task.ownerAgentId}`);
+    if (taskRosterOwner(task).type === "squad" && runtimeSelection.mode === "override") {
+      throw new Error("Squad owners cannot override runtime");
+    }
+    const resolved = runtimeSelection.mode === "override"
+      ? runtimeSelection.target
+      : owner.runtimeDefaults ?? defaultRuntimeTarget();
+    if (!resolved) throw new Error("An overridden runtime target is required.");
+    return resolved;
   }
 
   async setTaskRuntimeSelection(taskId: string, runtimeSelection: TaskRecord["runtimeSelection"]): Promise<TaskRecord> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    if (!["ready_to_run", "needs_attention", "context_review"].includes(task.status)) {
+    if (!canChangeTaskRuntime(task.status)) {
       throw new Error(`Task runtime cannot be changed while the task is ${task.status}.`);
     }
-    const owner = state.agents[task.ownerAgentId];
-    if (!owner) throw new Error(`Task Agent no longer exists: ${task.ownerAgentId}`);
-    const resolved = runtimeSelection.mode === "override"
-      ? runtimeSelection.target
-      : owner.runtimeDefaults ?? defaultRuntimeTarget();
-    if (!resolved) throw new Error("An overridden runtime target is required.");
+    const resolved = this.resolveRuntimeTargetForSelection(task, runtimeSelection, state);
     const updated: TaskRecord = {
       ...task,
       runtimeTarget: resolved,
@@ -971,6 +999,134 @@ export class ProjectService {
     state.tasks[sourceTaskId] = { ...source, handedOffToTaskId: targetTaskId, updatedAt: now };
     state.tasks[targetTaskId] = { ...target, handedOffFromTaskId: sourceTaskId, updatedAt: now };
     await this.saveState(state);
+  }
+
+  /**
+   * Automatically rebases an unstarted todo task's isolated worktree onto the
+   * current HEAD of the primary repository if upstream has advanced since the task
+   * worktree was created. Updates task.baseHead and clears stale diff ledgers.
+   */
+  async rebaseTaskWorktree(taskId: string): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+
+    // Tasks using the primary checkout do not have an isolated worktree to rebase.
+    if (task.placement === "primary") return task;
+
+    // Only unstarted queued (ready_to_run) tasks are automatically rebased.
+    // In-progress or multi-turn tasks should never be rebased unexpectedly.
+    if (task.status !== "ready_to_run" || task.agentSnapshot !== null) {
+      return task;
+    }
+
+    const repo = state.repos[task.repoId];
+    if (!repo) throw new Error(`Unknown repository: ${task.repoId}`);
+
+    const worktree = await stat(task.worktreePath).catch(() => null);
+    if (!worktree?.isDirectory()) {
+      return task;
+    }
+
+    const repoRoot = repo.repoRoot;
+    const primaryHead = await git(repoRoot, ["rev-parse", "--verify", "HEAD"])
+      .then((value) => value.trim())
+      .catch(() => "");
+    if (!primaryHead || primaryHead === task.baseHead) {
+      return task;
+    }
+
+    const taskHead = await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"])
+      .then((value) => value.trim())
+      .catch(() => "");
+    if (!taskHead) {
+      return task;
+    }
+
+    // Check if the primary HEAD has advanced from the task's base commit.
+    const primaryAdvancedFromBase = await git(repoRoot, [
+      "merge-base",
+      "--is-ancestor",
+      task.baseHead,
+      primaryHead,
+    ]).then(() => true).catch(() => false);
+
+    if (!primaryAdvancedFromBase) {
+      return task;
+    }
+
+    // If the task branch already contains primaryHead, update baseHead if needed and return.
+    const taskContainsPrimary = await git(repoRoot, [
+      "merge-base",
+      "--is-ancestor",
+      primaryHead,
+      taskHead,
+    ]).then(() => true).catch(() => false);
+
+    if (taskContainsPrimary) {
+      if (task.baseHead !== primaryHead) {
+        const now = this.isoNow();
+        const updatedTask: TaskRecord = {
+          ...task,
+          baseHead: primaryHead,
+          diffLedger: null,
+          updatedAt: now,
+        };
+        state.tasks[taskId] = updatedTask;
+        await this.saveState(state);
+        return updatedTask;
+      }
+      return task;
+    }
+
+    // Check for uncommitted tracked changes before attempting rebase
+    const dirtySummary = await gitStatusPorcelain(task.worktreePath);
+    const hasTrackedChanges = dirtySummary.some((entry) => !entry.startsWith("??"));
+    if (hasTrackedChanges) {
+      throw new Error(
+        `Cannot auto-rebase task worktree: uncommitted changes detected in ${task.worktreePath}. Commit or stash changes before starting.`,
+      );
+    }
+
+    // Ensure the task branch is checked out in the worktree
+    const currentBranch = await git(task.worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"])
+      .then((v) => v.trim())
+      .catch(() => "");
+    if (currentBranch === "HEAD" && task.branchName) {
+      await git(task.worktreePath, ["checkout", task.branchName]).catch(() => "");
+    }
+
+    const hasUserName = await git(task.worktreePath, ["config", "user.name"])
+      .then((v) => Boolean(v.trim()))
+      .catch(() => false);
+    const identArgs = hasUserName ? [] : ["-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid"];
+
+    try {
+      await git(task.worktreePath, [...identArgs, "rebase", primaryHead]);
+    } catch (error) {
+      await git(task.worktreePath, ["rebase", "--abort"]).catch(() => "");
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Failed to auto-rebase task worktree onto latest project commit (${primaryHead.slice(0, 8)}): ${detail}`,
+      );
+    }
+
+    let ctxInit = task.ctxInit;
+    if (ctxInit === "pending" && fs.existsSync(path.join(task.worktreePath, ".ctx"))) {
+      ctxInit = "not_needed";
+    }
+
+    const now = this.isoNow();
+    const updatedTask: TaskRecord = {
+      ...task,
+      baseHead: primaryHead,
+      ctxInit,
+      diffLedger: null,
+      updatedAt: now,
+    };
+    state.tasks[taskId] = updatedTask;
+    await this.saveState(state);
+    return updatedTask;
   }
 
   async previewCtxInit(taskId: string): Promise<CtxInitPreview> {
@@ -2343,6 +2499,8 @@ export class ProjectService {
       updatedAt: repo.updatedAt,
       acceptCheck: repo.acceptCheck ?? "",
       acceptCheckTimeoutMs: repo.acceptCheckTimeoutMs ?? this.checkTimeoutMs,
+      managerSupervisorMode: repo.managerSupervisorMode ?? "off",
+      managerSupervisorMaxConcurrent: repo.managerSupervisorMaxConcurrent ?? 1,
     };
   }
 
@@ -2360,6 +2518,8 @@ export class ProjectService {
       // Project settings (e.g. the acceptance check) survive preflight rebuilds.
       ...(existing?.acceptCheck ? { acceptCheck: existing.acceptCheck } : {}),
       ...(existing?.acceptCheckTimeoutMs !== undefined ? { acceptCheckTimeoutMs: existing.acceptCheckTimeoutMs } : {}),
+      ...(existing?.managerSupervisorMode ? { managerSupervisorMode: existing.managerSupervisorMode } : {}),
+      ...(existing?.managerSupervisorMaxConcurrent !== undefined ? { managerSupervisorMaxConcurrent: existing.managerSupervisorMaxConcurrent } : {}),
     };
   }
 

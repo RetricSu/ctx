@@ -82,6 +82,15 @@ test("Codex-style shell is project-first and keeps one composer for tasks and fo
   assert.match(appSource, /New task in project/);
 });
 
+test("workspace refreshes and run hydration are coalesced instead of running per event", () => {
+  assert.match(appSource, /createSingleFlight\(\(\) => runWorkspaceRefreshRef\.current\(\)\)/);
+  assert.match(appSource, /runHydration\.claim\(selectedTask\.id, runsToHydrate\)/);
+  assert.match(appSource, /if \(cancelled\) \{[\s\S]{0,200}?claim\.release\(\);/, "a superseded hydration pass must release its claim");
+  assert.match(appSource, /onlyPending\(mainRuns\)\.map\(/);
+  assert.match(appSource, /onlyPending\(sideHydrate\)\.map\(/);
+  assert.match(appSource, /onlyPending\(memberHydrate\)\.map\(/);
+});
+
 test("the ctx brand mark replaces the generic brain icon throughout the shell", () => {
   assert.match(projectHomeSource, /ctx-logo\.png/);
   assert.match(sidebarSource, /ctx-logo\.png/);
@@ -143,7 +152,7 @@ test("New task uses the default inbox instead of the selected project", () => {
   assert.match(projectHomeSource, /What should we do\?/);
   assert.match(projectHomeSource, /isInboxProject\(props\.project\)/);
   assert.match(sidebarSource, /isInboxProject\(project\)/);
-  assert.match(sidebarSource, /<Inbox size=\{19\}/);
+  assert.match(sidebarSource, /<Inbox size=\{16\}/);
   assert.match(sidebarSource, /isInboxProject\(project\) \? null : \(/);
 });
 
@@ -1141,6 +1150,16 @@ test("stop buttons follow live sessions instead of persisted idle or checking st
   );
 });
 
+test("task thread renders Manager interventions as a distinct source, not a user message", () => {
+  assert.match(taskThreadSource, /source === "manager-intervention"/);
+  assert.match(taskThreadSource, /<ManagerInterventionNotice/);
+  assert.match(conversationSource, /export function ManagerInterventionNotice/);
+  assert.match(conversationSource, /aria-label="Manager intervention"/);
+  assert.match(appStyles, /\.manager-intervention \{/);
+  assert.match(fixturesSource, /id: "manager-intervention"/);
+  assert.doesNotMatch(taskThreadSource, /source === "manager-intervention"[\s\S]{0,240}role="user"/);
+});
+
 test("question cards, queued follow-up strip, and first-message attachments are part of the conversation", () => {
   assert.match(appSource, /api\.respondTaskQuestion/);
   assert.match(taskThreadSource, /<QuestionPrompt/);
@@ -1543,7 +1562,10 @@ test("workspace tools keep terminal and file tree in the titlebar while worktree
   assert.match(filePreviewSource, /structuredPatch/);
   assert.match(filePreviewSource, /role="dialog"/);
   assert.match(filePreviewSource, /event\.key === "Escape"/);
-  assert.match(filePreviewSource, /buildFullFileDiff/);
+  assert.match(filePreviewSource, /buildFileDiff\(sides\.original, sides\.content, fullDiffContext\(/);
+  assert.match(filePreviewSource, /diff\?\.truncated \?/);
+  assert.match(filePreviewSource, /too large to lay out line by line/);
+  assert.match(filePreviewSource, /shouldHighlightText\(/);
   assert.match(filePreviewSource, /file-preview-gap/);
   assert.doesNotMatch(filePreviewSource, /file-preview-tabs/);
   assert.match(filePreviewSource, /const highlighted = useMemo/);
@@ -2029,7 +2051,7 @@ test("task floor supports view toggle between global floor and board", () => {
 test("task floor toolbar renders a new task button that triggers project task creation", () => {
   assert.match(taskFloorComponentSource, /onNewTask\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
   assert.match(taskFloorComponentSource, /className="floor-new-task-button"/);
-  assert.match(taskFloorComponentSource, /onClick=\{props\.onNewTask\}/);
+  assert.match(taskFloorComponentSource, /props\.onNewTask\?\.\(\)/);
   assert.match(taskFloorComponentSource, />\s*New task\s*</);
 
   assert.match(appSource, /const startProjectTask = useCallback\(\(\) => \{/);
@@ -2084,7 +2106,11 @@ test("the floor chat panel expands on composer focus and collapses when clicking
   assert.match(taskFloorComponentSource, /className=\{`task-floor is-\$\{view\}`\}/);
   assert.match(taskFloorComponentSource, /className=\{`task-floor is-empty is-\$\{view\}`\}/);
   assert.match(taskFloorComponentSource, /onClick=\{props\.onFloorClick\}/);
-  assert.match(taskFloorComponentSource, /floor-toolbar" onClick=\{\(event\) => event\.stopPropagation\(\)\}/);
+  // Empty toolbar space is floor background and must not swallow the click.
+  assert.doesNotMatch(taskFloorComponentSource, /className="floor-toolbar"[^>]*onClick=/);
+  // New task and Floor/Board keep the panel open.
+  assert.match(taskFloorComponentSource, /floor-new-task-button"[\s\S]*?event\.stopPropagation\(\);/);
+  assert.match(taskFloorComponentSource, /floor-view-toggle segmented compact"[\s\S]*?onClick=\{\(event\) => event\.stopPropagation\(\)\}/);
   assert.match(appSource, /<TaskFloor[\s\S]*?onFloorClick=\{\(\) => \{\s*if \(deskPanelOpen\) setDeskPanelOpen\(false\);\s*\}\}/);
   assert.match(appSource, /selectTask = useCallback[\s\S]*?setDeskPanelOpen\(false\);/);
 });

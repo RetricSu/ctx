@@ -262,14 +262,14 @@ test("AgentPromptBuilder offers ad-hoc teaming to a solo Agent and describes an 
   assert.doesNotMatch(side.system, /lead this task solo/);
 });
 
-test("desk prompt keeps Manager identity and forbids delivery without a task briefing", () => {
+test("desk prompt positions Manager around project outcomes rather than board narration", () => {
   const builder = new AgentPromptBuilder();
   const prompt = builder.buildDesk({
     agent: {
       agentId: "agent_manager",
       name: "Manager",
-      instructions: "Manage the whole project from the board. Understand questions, inspect state when useful, discuss options, and create or assign work only when it is clearly requested or actionable. Do not write code or accept delivery.",
-      outputContract: "Return the relevant project view, what was discussed or assigned, and what needs the human.",
+      instructions: "Manage the project for outcomes. Coordinate owners and follow work through delivery. Do not write code.",
+      outputContract: "Return the current judgment, actions, resulting state, and what needs the human.",
       workspaceMode: "read_only",
       accessCeiling: "auto",
       continuity: [{ id: "c1", kind: "working_pattern", text: "Ask before splitting large work." }],
@@ -279,9 +279,17 @@ test("desk prompt keeps Manager identity and forbids delivery without a task bri
   });
   assert.match(prompt.system, /Name: Manager/);
   assert.match(prompt.system, /Workspace mode: read_only/);
-  assert.match(prompt.system, /project Manager desk/);
+  assert.match(prompt.system, /project's Manager/);
+  assert.match(prompt.system, /Manage for project outcomes, not for the task board/);
+  assert.match(prompt.system, /task floor is one management instrument, not the boundary of your role/);
+  assert.match(prompt.system, /do not inspect the board by default/i);
   assert.match(prompt.system, /inspect_floor/);
-  assert.match(prompt.system, /Do not write code or accept delivery/);
+  assert.match(prompt.system, /read_task_transcript/);
+  assert.match(prompt.system, /message_task_owner/);
+  assert.match(prompt.system, /manager-supervisor turn is a narrow action authorized/);
+  assert.match(prompt.system, /You do not own construction work/);
+  assert.match(prompt.system, /Do not write code/);
+  assert.match(prompt.system, /deterministic accept_task path/);
   assert.match(prompt.system, /do not treat every question, idea, or discussion as a task/i);
   assert.match(prompt.system, /ask the user before calling create_task/i);
   assert.match(prompt.system, /default construction owner/);
@@ -292,7 +300,8 @@ test("desk prompt keeps Manager identity and forbids delivery without a task bri
   assert.match(prompt.system, /Ask before splitting large work/);
   assert.doesNotMatch(prompt.system, /squad member assignment/);
   assert.match(prompt.prompt, /What's stuck\?/);
-  assert.match(prompt.prompt, /Inspect the floor before acting/);
+  assert.match(prompt.prompt, /management tools when they are relevant/);
+  assert.doesNotMatch(prompt.prompt, /Inspect the floor before acting/);
   assert.doesNotMatch(prompt.prompt, /rename_task/);
   assert.doesNotMatch(prompt.prompt, /Accepted ctx claims/);
 });
