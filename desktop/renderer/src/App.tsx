@@ -25,6 +25,7 @@ import type {
   SquadAssignment,
   UpdateSquadInput,
   CandidateRecord,
+  CreateProjectInput,
   DeliveryImpactCard,
   DeliveryReview,
   HandoffArtifact,
@@ -73,6 +74,8 @@ import {
   taskRosterOwner,
 } from "../../shared/ipc.js";
 import { Composer } from "./components/Composer.js";
+import { CreateProjectDialog } from "./components/CreateProjectDialog.js";
+import { GitInitConfirmDialog } from "./components/GitInitConfirmDialog.js";
 import { EmptyProject, ProjectHome } from "./components/ProjectHome.js";
 import { TaskThread } from "./components/TaskThread.js";
 import { TaskTitleMenu } from "./components/TaskTitleMenu.js";
@@ -229,6 +232,9 @@ export function App(): ReactElement {
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [projects, setProjects] = useState<SavedProject[]>([]);
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [gitInitTarget, setGitInitTarget] = useState<string | null>(null);
+  const [defaultParentPath, setDefaultParentPath] = useState<string>("");
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
   const [squads, setSquads] = useState<AgentSquad[]>([]);
@@ -820,14 +826,18 @@ export function App(): ReactElement {
     setNotice(null);
     try {
       const result = await api.chooseProject();
-      if (!result.cancelled && result.project) {
-        setActiveRepoId(result.project.repoId);
-        setSelectedTaskId(null);
-        setPendingPrimaryTask(false);
-        setContextPanelOpen(false);
-        window.localStorage.setItem(LAST_PROJECT_KEY, result.project.repoId);
-        await refreshWorkspace();
-        setActiveRepoId(result.project.repoId);
+      if (!result.cancelled) {
+        if (result.project) {
+          setActiveRepoId(result.project.repoId);
+          setSelectedTaskId(null);
+          setPendingPrimaryTask(false);
+          setContextPanelOpen(false);
+          window.localStorage.setItem(LAST_PROJECT_KEY, result.project.repoId);
+          await refreshWorkspace();
+          setActiveRepoId(result.project.repoId);
+        } else if (result.needsGitInit && result.directoryPath) {
+          setGitInitTarget(result.directoryPath);
+        }
       }
     } catch (error) {
       setNotice(errorMessage(error));
@@ -835,6 +845,93 @@ export function App(): ReactElement {
       setBusyAction(null);
     }
   }, [refreshWorkspace]);
+
+  const openNewProjectDialog = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (api) {
+      try {
+        const parent = await api.getDefaultProjectParent();
+        if (parent) setDefaultParentPath(parent);
+      } catch {
+        // keep fallback
+      }
+    }
+    setCreateProjectOpen(true);
+  }, []);
+
+  const createProject = useCallback(async (input: CreateProjectInput) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setBusyAction("create-project");
+    setNotice(null);
+    try {
+      const preflight = await api.createProject(input);
+      setActiveRepoId(preflight.repoId);
+      setSelectedTaskId(null);
+      setPendingPrimaryTask(false);
+      setContextPanelOpen(false);
+      window.localStorage.setItem(LAST_PROJECT_KEY, preflight.repoId);
+      await refreshWorkspace();
+      setActiveRepoId(preflight.repoId);
+      setCreateProjectOpen(false);
+    } catch (error) {
+      setNotice(errorMessage(error));
+      throw error;
+    } finally {
+      setBusyAction(null);
+    }
+  }, [refreshWorkspace]);
+
+  const chooseDirectoryForNewProject = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return null;
+    try {
+      const result = await api.chooseDirectory({ defaultPath: defaultParentPath });
+      return result.directoryPath;
+    } catch (error) {
+      setNotice(errorMessage(error));
+      return null;
+    }
+  }, [defaultParentPath]);
+
+  const initGitAndOpen = useCallback(async (directoryPath: string) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    setBusyAction("init-git");
+    setNotice(null);
+    try {
+      const preflight = await api.initGitRepository({ directoryPath });
+      setActiveRepoId(preflight.repoId);
+      setSelectedTaskId(null);
+      setPendingPrimaryTask(false);
+      setContextPanelOpen(false);
+      window.localStorage.setItem(LAST_PROJECT_KEY, preflight.repoId);
+      await refreshWorkspace();
+      setActiveRepoId(preflight.repoId);
+      setGitInitTarget(null);
+    } catch (error) {
+      setNotice(errorMessage(error));
+      throw error;
+    } finally {
+      setBusyAction(null);
+    }
+  }, [refreshWorkspace]);
+
+  const createInitialCommit = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api || !activeProject) return;
+    setBusyAction("create-initial-commit");
+    setNotice(null);
+    try {
+      const updated = await api.createInitialCommit({ repoId: activeProject.repoId });
+      setProjects((current) => current.map((project) => project.repoId === activeProject.repoId ? { ...project, ...updated } : project));
+      await refreshWorkspace();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [activeProject, refreshWorkspace]);
 
   const refreshProjectById = useCallback(async (repoId: string) => {
     const api = window.ctxDesktop;
@@ -3039,6 +3136,7 @@ export function App(): ReactElement {
         squads={squads}
         defaultOwner={agentPreferences?.defaultOwner ?? null}
         collapsed={sidebarCollapsed}
+        onNewProject={() => void openNewProjectDialog()}
         onOpenProject={() => void chooseProject()}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onRevealProject={(repoId) => void revealProject(repoId)}
@@ -3237,7 +3335,11 @@ export function App(): ReactElement {
         <div className="workspace-main">
         {!activeProject ? (
           <div className="main-scroll" ref={scrollRef}>
-            <EmptyProject onOpen={() => void chooseProject()} busy={busyAction === "choose-project"} />
+            <EmptyProject
+              onNew={() => void openNewProjectDialog()}
+              onOpen={() => void chooseProject()}
+              busy={busyAction === "choose-project" || busyAction === "create-project"}
+            />
           </div>
         ) : floorOpen ? (
           <div className="floor-workspace">
@@ -3354,6 +3456,7 @@ export function App(): ReactElement {
               onUsePrompt={(prompt) => setComposerValue(prompt)}
               onSelectTask={selectTask}
               onOpenContext={openContext}
+              onCreateInitialCommit={() => void createInitialCommit()}
             />
           )}
           </div>
@@ -3676,6 +3779,21 @@ export function App(): ReactElement {
         tasks={tasks}
         onSelectTask={selectTask}
         onClose={() => setTaskSearchOpen(false)}
+      />
+
+      <CreateProjectDialog
+        open={createProjectOpen}
+        defaultParentPath={defaultParentPath}
+        onClose={() => setCreateProjectOpen(false)}
+        onCreate={createProject}
+        onChooseDirectory={chooseDirectoryForNewProject}
+      />
+
+      <GitInitConfirmDialog
+        open={Boolean(gitInitTarget)}
+        directoryPath={gitInitTarget}
+        onClose={() => setGitInitTarget(null)}
+        onConfirm={initGitAndOpen}
       />
     </div>
   );

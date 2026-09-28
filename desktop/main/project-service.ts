@@ -11,6 +11,7 @@ import {
   type CandidateDraft,
   type CheckResult,
   type ChangedFileSummary,
+  type CreateProjectInput,
   type CreateTaskInput,
   type CtxDiagnosticCard,
   type CtxInitPreview,
@@ -101,6 +102,7 @@ import {
   inspectCtx,
   inventoryFromCandidate,
   isCtxRemovalDirty,
+  isGitRepository,
   kickoffMeetingSource,
   listPreviewFiles,
   memoryInterviewView,
@@ -216,6 +218,142 @@ export class ProjectService {
     const preflight = await this.inspectRepository(repoRoot);
     const state = await this.loadState();
     state.repos[preflight.repoId] = this.projectRecordFromPreflight(preflight, state.repos[preflight.repoId], this.isoNow());
+    await this.saveState(state);
+    return preflight;
+  }
+
+  async isGitRepository(inputPath: string): Promise<boolean> {
+    return isGitRepository(inputPath);
+  }
+
+  async getDefaultProjectParent(): Promise<string> {
+    const state = await this.loadState();
+    const nonInbox = Object.values(state.repos).filter((r) => r.kind !== "inbox");
+    if (nonInbox.length > 0) {
+      const sorted = [...nonInbox].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const first = sorted[0];
+      if (first) {
+        const parent = path.dirname(first.repoRoot);
+        const parentStat = await stat(parent).catch(() => null);
+        if (parentStat?.isDirectory()) return parent;
+      }
+    }
+    const home = os.homedir();
+    const projectsDir = path.join(home, "Projects");
+    const projectsStat = await stat(projectsDir).catch(() => null);
+    if (projectsStat?.isDirectory()) return projectsDir;
+    return home;
+  }
+
+  private async commitBaseline(cwd: string, message: string): Promise<void> {
+    const userName = await git(cwd, ["config", "user.name"]).catch(() => "").then((s) => s.trim());
+    const userEmail = await git(cwd, ["config", "user.email"]).catch(() => "").then((s) => s.trim());
+    const args = ["-c", "commit.gpgsign=false"];
+    if (!userName) {
+      args.push("-c", "user.name=ctx");
+    }
+    if (!userEmail) {
+      args.push("-c", "user.email=ctx@example.invalid");
+    }
+    args.push("commit", "-m", message);
+    await git(cwd, args);
+  }
+
+  async createProject(input: CreateProjectInput): Promise<ProjectPreflight> {
+    const name = input.name.trim();
+    if (!name) throw new Error("Project name is required.");
+    if (name.includes("/") || name.includes("\\") || name === "." || name === "..") {
+      throw new Error("Project name contains invalid characters.");
+    }
+    const parentPath = path.resolve(input.parentPath.trim());
+    await assertDirectory(parentPath);
+    const targetDir = path.join(parentPath, name);
+
+    const existingStat = await stat(targetDir).catch(() => null);
+    if (existingStat) {
+      if (!existingStat.isDirectory()) {
+        throw new Error(`A file named “${name}” already exists in that location.`);
+      }
+      const files = await fs.promises.readdir(targetDir);
+      if (files.length > 0) {
+        throw new Error(`Directory “${name}” already exists and is not empty.`);
+      }
+    } else {
+      await mkdir(targetDir, { recursive: true });
+    }
+
+    const initGit = input.initGit !== false;
+    if (initGit) {
+      await git(targetDir, ["init"]);
+      const readmePath = path.join(targetDir, "README.md");
+      const readmeStat = await stat(readmePath).catch(() => null);
+      if (!readmeStat) {
+        await writeFile(readmePath, `# ${name}\n\nProject created with ctx.\n`);
+      }
+      const gitignorePath = path.join(targetDir, ".gitignore");
+      const gitignoreStat = await stat(gitignorePath).catch(() => null);
+      if (!gitignoreStat) {
+        await writeFile(gitignorePath, ".DS_Store\nnode_modules\n.ctx/tmp\n");
+      }
+      await git(targetDir, ["add", "-A"]);
+      await this.commitBaseline(targetDir, "Initial commit");
+    }
+
+    const preflight = await this.inspectRepository(targetDir);
+    const state = await this.loadState();
+    state.repos[preflight.repoId] = this.projectRecordFromPreflight(preflight, state.repos[preflight.repoId], this.isoNow());
+    await this.saveState(state);
+    return preflight;
+  }
+
+  async initGitRepository(targetDir: string): Promise<ProjectPreflight> {
+    const resolved = path.resolve(targetDir);
+    await assertDirectory(resolved);
+    const isGit = await this.isGitRepository(resolved);
+    if (!isGit) {
+      await git(resolved, ["init"]);
+    }
+    const head = await git(resolved, ["rev-parse", "--verify", "HEAD"]).then((v) => v.trim()).catch(() => null);
+    if (!head) {
+      const files = await fs.promises.readdir(resolved);
+      const nonGitFiles = files.filter((f) => f !== ".git");
+      if (nonGitFiles.length === 0) {
+        const folderName = path.basename(resolved);
+        const readmePath = path.join(resolved, "README.md");
+        await writeFile(readmePath, `# ${folderName}\n\nProject initialized with ctx.\n`);
+      }
+      await git(resolved, ["add", "-A"]);
+      await this.commitBaseline(resolved, "Initial commit");
+    }
+    const preflight = await this.inspectRepository(resolved);
+    const state = await this.loadState();
+    state.repos[preflight.repoId] = this.projectRecordFromPreflight(preflight, state.repos[preflight.repoId], this.isoNow());
+    await this.saveState(state);
+    return preflight;
+  }
+
+  async createInitialCommit(repoId: string): Promise<ProjectPreflight> {
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    const resolved = repo.repoRoot;
+    await assertDirectory(resolved);
+
+    const head = await git(resolved, ["rev-parse", "--verify", "HEAD"]).then((v) => v.trim()).catch(() => null);
+    if (!head) {
+      const files = await fs.promises.readdir(resolved);
+      const nonGitFiles = files.filter((f) => f !== ".git");
+      if (nonGitFiles.length === 0) {
+        const folderName = repo.name || path.basename(resolved);
+        const readmePath = path.join(resolved, "README.md");
+        await writeFile(readmePath, `# ${folderName}\n\nProject initialized with ctx.\n`);
+      }
+      await git(resolved, ["add", "-A"]);
+      await this.commitBaseline(resolved, "Initial commit");
+    }
+
+    const preflight = await this.inspectRepository(resolved);
+    state.repos[repoId] = this.projectRecordFromPreflight(preflight, repo, this.isoNow());
     await this.saveState(state);
     return preflight;
   }

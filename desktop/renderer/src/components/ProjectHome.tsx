@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { RefreshCw, ShieldCheck, Sparkles, TriangleAlert, Waypoints } from "lucide-react";
+import { FolderOpen, FolderPlus, RefreshCw, ShieldCheck, Sparkles, TriangleAlert, Waypoints } from "lucide-react";
 import {
   isInboxProject,
   type ProjectContextSnapshot,
@@ -18,15 +18,24 @@ export function projectHomeClaimLabel(project: SavedProject, context: ProjectCon
   return `${context.counts.total} claims · ${needsReview} need review`;
 }
 
-export function EmptyProject(props: { busy: boolean; onOpen(): void }): ReactElement {
+export function EmptyProject(props: { busy: boolean; onNew?(): void; onOpen(): void }): ReactElement {
   return (
     <section className="empty-project-view">
       <img className="ctx-mark" src={ctxLogoUrl} alt="" aria-hidden="true" />
-      <h1>Open a local project</h1>
-      <p>Choose a Git repository to start a task with an agent runtime.</p>
-      <button className="button-primary" type="button" onClick={props.onOpen} disabled={props.busy}>
-        {props.busy ? "Opening…" : "Open project"}
-      </button>
+      <h1>Get started with a project</h1>
+      <p>Create a new project or choose an existing Git repository to start a task with an agent runtime.</p>
+      <div className="empty-project-actions">
+        {props.onNew ? (
+          <button className="button-primary" type="button" onClick={props.onNew} disabled={props.busy}>
+            <FolderPlus size={16} />
+            <span>New project</span>
+          </button>
+        ) : null}
+        <button className={props.onNew ? "button-secondary" : "button-primary"} type="button" onClick={props.onOpen} disabled={props.busy}>
+          <FolderOpen size={16} />
+          <span>{props.busy ? "Opening…" : "Open project"}</span>
+        </button>
+      </div>
     </section>
   );
 }
@@ -42,6 +51,7 @@ export function ProjectHome(props: {
   onUsePrompt(prompt: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenContext(): void;
+  onCreateInitialCommit?(): void;
 }): ReactElement {
   if (isInboxProject(props.project)) {
     return (
@@ -97,7 +107,13 @@ export function ProjectHome(props: {
       </div>
 
       {!props.project.canCreateTask && !(props.suppressDirtyWarning && props.project.dirty && props.project.hasCommit && props.project.ctxStatus !== "needs_attention") ? (
-        props.project.ctxStatus === "needs_attention" ? (
+        !props.project.hasCommit && props.onCreateInitialCommit ? (
+          <button className="home-warning is-action" type="button" onClick={props.onCreateInitialCommit} disabled={props.kickoffDisabled}>
+            <TriangleAlert size={18} />
+            <span>Repository needs an initial commit before creating tasks.</span>
+            <strong>Create initial commit</strong>
+          </button>
+        ) : props.project.ctxStatus === "needs_attention" ? (
           <button className="home-warning is-action" type="button" onClick={props.onOpenContext}>
             <TriangleAlert size={18} />
             <span>{props.project.issue ?? props.project.ctxSummary}</span>

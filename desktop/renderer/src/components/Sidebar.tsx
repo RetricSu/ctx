@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, FileDiff, Folder, FolderGit2, Gauge, GitBranch, Inbox, Moon, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, FileDiff, Folder, FolderGit2, FolderOpen, FolderPlus, Gauge, GitBranch, Inbox, Moon, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -40,6 +40,7 @@ interface SidebarProps {
   appCommit: string | null;
   appSettings?: AppSettings | null;
   collapsed: boolean;
+  onNewProject?(): void;
   onOpenProject(): void;
   onSelectProject(repoId: string): void;
   onRevealProject(repoId: string): void;
@@ -80,11 +81,14 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const remindersRef = useRef<HTMLDetailsElement>(null);
   const [visibleTaskCounts, setVisibleTaskCounts] = useState<Record<string, number>>({});
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(props.initialOpenProjectMenu ?? null);
+  const [openAddMenu, setOpenAddMenu] = useState(false);
   const [acceptCheckProject, setAcceptCheckProject] = useState<SavedProject | null>(null);
   const [agentDockPane, setAgentDockPane] = useState<"team" | "usage" | "settings">("team");
   const [seenReminderIds, setSeenReminderIds] = useState<string[]>(() => loadSeenReminderIds());
   const projectMenuRef = useRef<HTMLDetailsElement>(null);
+  const addMenuRef = useRef<HTMLDetailsElement>(null);
   useDismissibleDetails(agentDockRef, remindersRef, projectMenuRef);
+  useDismissibleDetails(addMenuRef);
   const closeAgentDock = () => agentDockRef.current?.removeAttribute("open");
   const openAgentDock = () => agentDockRef.current?.setAttribute("open", "");
   const closeReminders = () => remindersRef.current?.removeAttribute("open");
@@ -201,9 +205,46 @@ export function Sidebar(props: SidebarProps): ReactElement {
         <nav className="sidebar-scroll">
           <div className="sidebar-section-heading">
             <span>Projects</span>
-            <button className="icon-button compact" type="button" onClick={props.onOpenProject} aria-label="Open project">
-              <Plus size={16} />
-            </button>
+            {props.onNewProject ? (
+              <details
+                className="project-menu project-add-menu"
+                ref={addMenuRef}
+                open={openAddMenu}
+                onToggle={(event) => setOpenAddMenu(event.currentTarget.open)}
+              >
+                <summary className="icon-button compact" aria-label="Add project">
+                  <Plus size={16} />
+                </summary>
+                <div className="menu-panel project-add-menu-panel">
+                  <button
+                    className="menu-item project-menu-tool"
+                    type="button"
+                    onClick={() => {
+                      setOpenAddMenu(false);
+                      props.onNewProject?.();
+                    }}
+                  >
+                    <FolderPlus size={16} aria-hidden="true" />
+                    <span>New project…</span>
+                  </button>
+                  <button
+                    className="menu-item project-menu-tool"
+                    type="button"
+                    onClick={() => {
+                      setOpenAddMenu(false);
+                      props.onOpenProject();
+                    }}
+                  >
+                    <FolderOpen size={16} aria-hidden="true" />
+                    <span>Open existing project…</span>
+                  </button>
+                </div>
+              </details>
+            ) : (
+              <button className="icon-button compact" type="button" onClick={props.onOpenProject} aria-label="Open project">
+                <Plus size={16} />
+              </button>
+            )}
           </div>
 
           <div className="project-list">
@@ -362,10 +403,18 @@ export function Sidebar(props: SidebarProps): ReactElement {
             })}
 
             {props.projects.length === 0 ? (
-              <button className="project-row empty-project" type="button" onClick={props.onOpenProject}>
-                <Folder size={19} />
-                <span>Open a project</span>
-              </button>
+              <div className="sidebar-empty-project-actions">
+                {props.onNewProject ? (
+                  <button className="project-row empty-project" type="button" onClick={props.onNewProject}>
+                    <FolderPlus size={19} />
+                    <span>New project</span>
+                  </button>
+                ) : null}
+                <button className="project-row empty-project" type="button" onClick={props.onOpenProject}>
+                  <Folder size={19} />
+                  <span>Open a project</span>
+                </button>
+              </div>
             ) : null}
           </div>
         </nav>
