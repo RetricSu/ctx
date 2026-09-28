@@ -91,7 +91,8 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   assert.equal(fake.starts[0]?.cwd === (await projectService.listTasks())[0]?.worktreePath, false);
   assert.equal((await projectService.listTasks()).length, 0);
   assert.deepEqual((await runService.listTaskFloorRuns(preflight.repoId)).map((run) => run.id), []);
-  assert.match(fake.prompts[0]?.system ?? "", /project Manager desk/);
+  assert.match(fake.prompts[0]?.system ?? "", /project's Manager/);
+  assert.match(fake.prompts[0]?.system ?? "", /Manage for project outcomes, not for the task board/);
   assert.match(fake.prompts[0]?.prompt ?? "", /What's stuck on the floor\?/);
   assert.doesNotMatch(fake.prompts[0]?.prompt ?? "", /rename_task/);
   assert.equal(await fake.starts[0]?.toolSession?.invoke("inspect_floor", {}), "No open tasks in this project.");
