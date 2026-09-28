@@ -1559,10 +1559,13 @@ export class TaskRunService {
     if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
       throw new Error(`Task must be ready_to_run or needs_attention before starting an agent; found ${task.status}.`);
     }
+    const currentTask = task.status === "ready_to_run" && typeof this.projectService.rebaseTaskWorktree === "function"
+      ? await this.projectService.rebaseTaskWorktree(taskId)
+      : task;
     const inventory = await this.runtimeFactory.inspectAll();
-    const prepared = task.agentSnapshot === null
+    const prepared = currentTask.agentSnapshot === null
       ? await this.agentService.prepareTaskRun(taskId, inventory)
-      : await this.agentService.prepareAgentRun({ taskId, agentId: task.ownerAgentId, inventory });
+      : await this.agentService.prepareAgentRun({ taskId, agentId: currentTask.ownerAgentId, inventory });
     const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
     const run = await this.workflowService.createAgentRun({ taskId, prepared, inputFingerprint: fingerprint });
     const pendingInitial = await this.readPendingInitialAttachments(taskId);
