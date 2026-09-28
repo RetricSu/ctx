@@ -2433,6 +2433,11 @@ class AbortableProjectService {
     return "sha256:fake";
   }
 
+  async rebaseTaskWorktree(taskId: string): Promise<TaskRecord> {
+    assert.equal(taskId, this.task.id);
+    return this.task;
+  }
+
   async setTaskStatus(taskId: string, status: TaskRecord["status"], issue: string | null = null): Promise<TaskRecord> {
     assert.equal(taskId, this.task.id);
     this.task = { ...this.task, status, issue, updatedAt: new Date().toISOString() };
@@ -6378,3 +6383,39 @@ for (const scenario of ["live-summary", "offline-summary", "lost-session", "summ
     }
   });
 }
+
+test("runTask automatically rebases an unstarted todo task onto the advanced primary HEAD before starting", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-rebase-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const initialHead = preflight.head!;
+
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Queued task to auto-rebase",
+    checkCommand: "",
+  });
+  assert.equal(task.baseHead, initialHead);
+  assert.equal(fs.existsSync(path.join(task.worktreePath, "feature.txt")), false);
+
+  // Advance primary repo with a new commit while the task is queued
+  writeFileSync(path.join(repo, "feature.txt"), "feature from upstream\n");
+  git(repo, "add", "feature.txt");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "upstream commit");
+  const advancedPrimaryHead = git(repo, "rev-parse", "HEAD").trim();
+  assert.notEqual(advancedPrimaryHead, initialHead);
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+
+  await runService.runTask(task.id);
+
+  // Task worktree was automatically rebased before the agent started
+  const rebasedTask = await projectService.getTask(task.id);
+  assert.equal(rebasedTask.baseHead, advancedPrimaryHead);
+  assert.equal(fs.readFileSync(path.join(task.worktreePath, "feature.txt"), "utf8"), "feature from upstream\n");
+  assert.equal(rebasedTask.status, "running");
+  assert.equal(fake.starts.length, 1);
+  assert.equal(fake.starts[0]?.cwd, task.worktreePath);
+});
