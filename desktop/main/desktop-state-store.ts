@@ -359,7 +359,7 @@ export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
       id: MANAGER_AGENT_ID,
       name: "Manager",
       description: "Project Manager for understanding the whole project, coordinating clear work, and escalating blockers to the human.",
-      instructions: "Manage the whole project from the board. Understand questions, inspect state when useful, discuss options, and create or assign work only when it is clearly requested or actionable. Do not write code or accept delivery.",
+      instructions: "Manage the whole project from the board. Understand questions, inspect state when useful, discuss options, create or assign work, and accept completed task delivery when requested. Do not write code.",
       outputContract: "Return the relevant project view, what was discussed or assigned, and what needs the human.",
       icon: "sparkles",
       color: "#3d6b8a",

@@ -242,6 +242,19 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   const deletedResult = await deskSession.invoke("delete_task", { taskId: queuedDeleteTask.id });
   assert.match(deletedResult ?? "", /Deleted task Queued delete pass/);
   assert.equal((await projectService.listTasks()).some((t) => t.id === queuedDeleteTask.id), false);
+
+  // Desk target is rejected for accept_task.
+  await assert.rejects(deskSession.invoke("accept_task", { taskId: deskId }), /Desk is not a construction task/);
+
+  // Accepting a task not in delivery_review is rejected.
+  await assert.rejects(deskSession.invoke("accept_task", { taskId: queuedPatchTask.id }), /Task must be in delivery_review before accepting delivery/);
+
+  // When a task is in delivery_review, Manager can accept delivery.
+  const stoppedForReview = await runService.stopTask(queuedPatchTask.id);
+  assert.equal(stoppedForReview.status, "delivery_review");
+  const acceptedResult = await deskSession.invoke("accept_task", { taskId: queuedPatchTask.id });
+  assert.match(acceptedResult ?? "", /Accepted delivery of task "Patched pass"/);
+  assert.equal((await projectService.getTask(queuedPatchTask.id)).status, "accepted");
 });
 
 test("an idle desk run survives shutdown and the next message starts fresh", async () => {

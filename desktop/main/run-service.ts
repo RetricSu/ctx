@@ -75,6 +75,7 @@ import {
   screenshotTool,
   startTaskTool,
   deleteTaskTool,
+  acceptTaskTool,
   abortToolCallTool,
   resumeAssignmentTool,
   steerAssignmentTool,
@@ -87,6 +88,7 @@ import {
   type CreateTaskToolInput,
   type DeleteClaimInput,
   type DeleteTaskToolInput,
+  type AcceptTaskToolInput,
   type IgnoreCandidateInput,
   type InspectAgentToolInput,
   type InspectTaskToolInput,
@@ -4238,6 +4240,7 @@ ${message}`;
       updateTaskTool((input, ctx) => this.executeUpdateTask(ctx, input)),
       startTaskTool((input, ctx) => this.executeStartTask(ctx, input)),
       deleteTaskTool((input, ctx) => this.executeDeleteTask(ctx, input)),
+      acceptTaskTool((input, ctx) => this.executeAcceptTask(ctx, input)),
       abortToolCallTool((input, ctx) => this.executeAbortToolCall(ctx, input)),
     ], context);
     if (tools.length === 0) return;
@@ -4766,6 +4769,29 @@ ${message}`;
       message: `Deleted task ${task.title}.`,
     });
     return `Deleted task ${task.title} (${task.id}). It does not change this task.`;
+  }
+
+  private async executeAcceptTask(context: ToolContext, input: AcceptTaskToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+    if (task.id === active.taskId) throw new Error("A task cannot accept its own delivery.");
+    if (task.status !== "delivery_review") {
+      throw new Error(`Task must be in delivery_review before accepting delivery; found ${task.status}.`);
+    }
+    const receipt = await this.acceptDelivery(task.id, { skipCheck: false });
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Accepted delivery of task ${task.title}.`,
+    });
+    const checkSummary = receipt.checkSkipped
+      ? "check skipped"
+      : `check passed (exit ${receipt.checkExitCode ?? 0})`;
+    return `Accepted delivery of task "${task.title}" (${task.id}) with ${checkSummary}.`;
   }
 
   private async executeAbortToolCall(context: ToolContext, input: AbortToolCallToolInput): Promise<string> {
