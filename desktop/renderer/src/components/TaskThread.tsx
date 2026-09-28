@@ -621,6 +621,18 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
         );
         continue;
       }
+      if (event.source === "manager-supervisor") {
+        if (event.status !== "sent") continue;
+        rendered.push(
+          <aside className="manager-supervisor-message" aria-label="Supervisor" key={item.id}>
+            <span className="chip">Supervisor</span>
+            <div className="manager-supervisor-body">
+              <MarkdownMessage text={event.message} />
+            </div>
+          </aside>,
+        );
+        continue;
+      }
       if (event.source === "squad-assignment") {
         if (event.status !== "sent") continue;
         rendered.push(

@@ -13,6 +13,7 @@ import type {
   DeliveryReceipt,
   DeliveryReview,
   HandoffArtifact,
+  ManagerSupervisorMode,
   ProjectKind,
   ProjectPreflight,
   RosterOwner,
@@ -44,6 +45,8 @@ export interface ProjectRecord {
   acceptCheck?: string;
   /** Project-level acceptance check timeout. Missing records use the application default. */
   acceptCheckTimeoutMs?: number;
+  managerSupervisorMode?: ManagerSupervisorMode;
+  managerSupervisorMaxConcurrent?: number;
 }
 
 export interface DesktopStateV7 {
