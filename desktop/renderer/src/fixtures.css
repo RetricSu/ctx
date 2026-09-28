@@ -307,6 +307,22 @@ body {
   max-height: 640px;
 }
 
+.fixture-frame-create-project {
+  width: 560px;
+  max-width: 100%;
+}
+
+.fixture-frame-create-project .create-project-modal-backdrop {
+  position: static;
+  padding: 0;
+  background: transparent;
+}
+
+.fixture-frame-create-project .create-project-modal,
+.fixture-frame-create-project .git-init-confirm-modal {
+  width: 100%;
+}
+
 .fixture-frame-toast {
   position: relative;
   width: 560px;

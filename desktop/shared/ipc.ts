@@ -85,6 +85,11 @@ export const DESKTOP_IPC = {
   trayTaskOpened: "ctx-desktop:tray:task-opened",
   markRemindersSeen: "ctx-desktop:reminders:mark-seen",
   chooseProject: "ctx-desktop:project:choose",
+  createProject: "ctx-desktop:project:create",
+  chooseDirectory: "ctx-desktop:project:choose-directory",
+  initGitRepository: "ctx-desktop:project:init-git",
+  createInitialCommit: "ctx-desktop:project:create-initial-commit",
+  getDefaultProjectParent: "ctx-desktop:project:get-default-parent",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
   revealProject: "ctx-desktop:project:reveal",
@@ -445,6 +450,11 @@ export interface DesktopApi {
   onTrayTaskOpened(listener: (taskId: string) => void): () => void;
   markRemindersSeen(taskIds?: string[] | null): Promise<void>;
   chooseProject(): Promise<ProjectSelectionResult>;
+  createProject(input: CreateProjectInput): Promise<ProjectPreflight>;
+  chooseDirectory(options?: ChooseDirectoryOptions): Promise<ChooseDirectoryResult>;
+  initGitRepository(input: InitGitRepositoryInput): Promise<ProjectPreflight>;
+  createInitialCommit(input: CreateInitialCommitInput): Promise<ProjectPreflight>;
+  getDefaultProjectParent(): Promise<string>;
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
   revealProject(repoId: string): Promise<void>;
@@ -835,6 +845,32 @@ export function isInboxProject(project: { kind?: ProjectKind | null }): boolean 
 export interface ProjectSelectionResult {
   cancelled: boolean;
   project: ProjectPreflight | null;
+  needsGitInit?: boolean;
+  directoryPath?: string | null;
+}
+
+export interface CreateProjectInput {
+  name: string;
+  parentPath: string;
+  initGit?: boolean;
+}
+
+export interface ChooseDirectoryOptions {
+  title?: string;
+  defaultPath?: string;
+}
+
+export interface ChooseDirectoryResult {
+  cancelled: boolean;
+  directoryPath: string | null;
+}
+
+export interface InitGitRepositoryInput {
+  directoryPath: string;
+}
+
+export interface CreateInitialCommitInput {
+  repoId: string;
 }
 
 export interface SavedProject extends ProjectPreflight {

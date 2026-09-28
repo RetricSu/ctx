@@ -661,6 +661,15 @@ export async function resolveGitRoot(inputPath: string): Promise<string> {
   return path.resolve(root.trim());
 }
 
+export async function isGitRepository(inputPath: string): Promise<boolean> {
+  const resolved = path.resolve(inputPath);
+  const entry = await stat(resolved).catch(() => null);
+  if (!entry?.isDirectory()) return false;
+  return git(resolved, ["rev-parse", "--show-toplevel"])
+    .then(() => true)
+    .catch(() => false);
+}
+
 export async function assertDirectory(directory: string): Promise<void> {
   const entry = await stat(directory).catch(() => null);
   if (!entry?.isDirectory()) throw new Error(`Directory does not exist: ${directory}`);
