@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, FileDiff, Folder, FolderGit2, FolderOpen, FolderPlus, Gauge, GitBranch, Inbox, Moon, Plus, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
+import QRCode from "qrcode";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, FileDiff, Folder, FolderGit2, FolderOpen, FolderPlus, Gauge, GitBranch, Inbox, LoaderCircle, Moon, Phone, Plus, Radio, RotateCcw, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
   type AgentDefinition,
   type AgentSquad,
   type AppSettings,
+  type PhoneBridgeStatus,
+  type UpdatePhoneBridgeInput,
   type RosterOwner,
   type RuntimeInventory,
   type SavedProject,
@@ -39,6 +42,7 @@ interface SidebarProps {
   appVersion: string | null;
   appCommit: string | null;
   appSettings?: AppSettings | null;
+  phoneBridge?: PhoneBridgeStatus | null;
   collapsed: boolean;
   onNewProject?(): void;
   onOpenProject(): void;
@@ -47,6 +51,9 @@ interface SidebarProps {
   onRemoveProject(repoId: string): void;
   onUpdateAcceptCheck(repoId: string, acceptCheck: string, acceptCheckTimeoutMs: number): void;
   onUpdateAppSettings?(settings: AppSettings): void;
+  onUpdatePhoneBridge?(input: UpdatePhoneBridgeInput): void;
+  onStartPhoneTunnel?(): void;
+  onStopPhoneTunnel?(): void;
   onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
   onOpenTaskSearch?(): void;
@@ -486,6 +493,15 @@ export function Sidebar(props: SidebarProps): ReactElement {
                         </span>
                       </button>
                     ) : null}
+                    {props.phoneBridge && props.onUpdatePhoneBridge ? (
+                      <PhoneBridgeSettings
+                        status={props.phoneBridge}
+                        repoId={props.activeRepoId}
+                        onUpdate={props.onUpdatePhoneBridge}
+                        {...(props.onStartPhoneTunnel ? { onStartTunnel: props.onStartPhoneTunnel } : {})}
+                        {...(props.onStopPhoneTunnel ? { onStopTunnel: props.onStopPhoneTunnel } : {})}
+                      />
+                    ) : null}
                     <button
                       className="menu-item agent-dock-tool"
                       type="button"
@@ -553,6 +569,100 @@ export function Sidebar(props: SidebarProps): ReactElement {
       />
     </>
   );
+}
+
+function PhoneBridgeSettings(props: {
+  status: PhoneBridgeStatus;
+  repoId: string | null;
+  onUpdate(input: UpdatePhoneBridgeInput): void;
+  onStartTunnel?(): void;
+  onStopTunnel?(): void;
+}): ReactElement {
+  const [port, setPort] = useState(String(props.status.port));
+  const [qrCode, setQrCode] = useState<string | null>(null);
+  const installUrl = phoneInstallUrl(props.status.tunnel.publicUrl, props.repoId);
+  useEffect(() => setPort(String(props.status.port)), [props.status.port]);
+  useEffect(() => {
+    let active = true;
+    if (!installUrl) { setQrCode(null); return () => { active = false; }; }
+    void QRCode.toDataURL(installUrl, { width: 176, margin: 1, errorCorrectionLevel: "M" })
+      .then((value) => { if (active) setQrCode(value); })
+      .catch(() => { if (active) setQrCode(null); });
+    return () => { active = false; };
+  }, [installUrl]);
+  const commitPort = () => {
+    const next = Number(port);
+    if (Number.isInteger(next) && next !== props.status.port) props.onUpdate({ port: next });
+  };
+  return (
+    <section className="phone-settings" aria-label="Manager phone line">
+      <button
+        className="menu-item agent-dock-tool"
+        type="button"
+        role="switch"
+        aria-checked={props.status.enabled}
+        onClick={() => props.onUpdate({ enabled: !props.status.enabled })}
+      >
+        <Phone size={16} aria-hidden="true" />
+        <span>Phone Call line</span>
+        <span className={`settings-switch${props.status.enabled ? " is-on" : ""}`} aria-hidden="true"><span /></span>
+      </button>
+      {props.status.enabled ? (
+        <div className="phone-settings-details">
+          <label><span>Port</span><input value={port} inputMode="numeric" onChange={(event) => setPort(event.target.value)} onBlur={commitPort} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
+          <div className="phone-setting-value"><span>Address</span><code>{props.status.localUrl}</code><button className="icon-button compact" type="button" aria-label="Copy phone line address" title="Copy address" onClick={() => void navigator.clipboard.writeText(props.status.localUrl)}><Copy size={14} /></button></div>
+          <div className="phone-setting-value"><span>PIN</span><code className="phone-pin">{props.status.pin}</code><button className="icon-button compact" type="button" aria-label="Reset phone line PIN" title="Reset PIN" onClick={() => props.onUpdate({ resetPin: true })}><RotateCcw size={14} /></button></div>
+          <small className={props.status.error ? "phone-setting-error" : undefined}>{props.status.error ?? (props.status.activeCall ? "Call in progress" : "Ready for a secure connection")}</small>
+          <div className="phone-tunnel-divider" />
+          {installUrl && qrCode ? (
+            <div className="phone-install">
+              <img src={qrCode} alt="QR code for the Manager phone line" />
+              <strong>Scan to install</strong>
+              <span>Open in Safari or Chrome, enter the PIN, then add Manager to the Home Screen.</span>
+            </div>
+          ) : null}
+          {installUrl ? (
+            <div className="phone-setting-value"><span>Public</span><code>{installUrl}</code><button className="icon-button compact" type="button" aria-label="Copy public phone address" title="Copy public address" onClick={() => void navigator.clipboard.writeText(installUrl)}><Copy size={14} /></button></div>
+          ) : null}
+          {props.status.tunnel.state === "unavailable" ? (
+            <div className="phone-install-help">
+              <span>Install Cloudflare Tunnel first</span>
+              <code>{props.status.tunnel.installCommand}</code>
+              <button className="button-secondary compact" type="button" onClick={() => void navigator.clipboard.writeText(props.status.tunnel.installCommand)}><Copy size={14} /> Copy install info</button>
+            </div>
+          ) : null}
+          <button
+            className="button-secondary phone-tunnel-action"
+            type="button"
+            disabled={props.status.tunnel.state === "starting"}
+            onClick={props.status.tunnel.state === "running" ? props.onStopTunnel : props.onStartTunnel}
+          >
+            {props.status.tunnel.state === "starting" ? <LoaderCircle className="spin" size={15} /> : <Radio size={15} />}
+            {phoneTunnelActionLabel(props.status.tunnel.state)}
+          </button>
+          <small className={props.status.tunnel.state === "failed" ? "phone-setting-error" : undefined}>{props.status.tunnel.detail}</small>
+          {props.status.tunnel.state === "running" ? <small>Quick Tunnel is temporary. Its address changes after restart.</small> : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function phoneInstallUrl(publicUrl: string | null, repoId: string | null): string | null {
+  if (!publicUrl) return null;
+  try {
+    const url = new URL(publicUrl);
+    if (repoId) url.searchParams.set("repoId", repoId);
+    return url.toString();
+  } catch { return null; }
+}
+
+function phoneTunnelActionLabel(state: PhoneBridgeStatus["tunnel"]["state"]): string {
+  if (state === "running") return "Stop remote access";
+  if (state === "starting") return "Creating secure address…";
+  if (state === "unavailable") return "Check again and connect";
+  if (state === "failed") return "Try again";
+  return "Create secure phone address";
 }
 
 function PrimaryTaskMenuButton(props: {

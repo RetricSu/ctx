@@ -100,6 +100,21 @@ test("global app settings are read and written through the project service", () 
   assert.match(preloadSource, /updateAppSettings: \(settings: AppSettings\) => ipcRenderer\.invoke\(DESKTOP_IPC\.updateAppSettings, settings\)/);
 });
 
+test("Phone Bridge control stays behind trusted, validated IPC", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.inspectPhoneBridge/);
+  assert.match(ipcSource, /return phoneBridge\.status\(\)/);
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.updatePhoneBridge/);
+  assert.match(ipcSource, /enabled must be boolean/);
+  assert.match(ipcSource, /port must be a number/);
+  assert.match(preloadSource, /inspectPhoneBridge: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.inspectPhoneBridge\)/);
+  assert.match(preloadSource, /updatePhoneBridge: \(input: UpdatePhoneBridgeInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.updatePhoneBridge, input\)/);
+  assert.match(ipcSource, /return phoneBridge\.startTunnel\(\)/);
+  assert.match(ipcSource, /return phoneBridge\.stopTunnel\(\)/);
+  assert.match(ipcSource, /phoneBridge\.subscribe/);
+  assert.match(ipcSource, /DESKTOP_IPC\.phoneBridgeEvent, status/);
+  assert.match(preloadSource, /onPhoneBridgeEvent: \(listener: \(status: PhoneBridgeStatus\) => void\)/);
+});
+
 test("context writes validate claim shape and keep project service as the mutation boundary", () => {
   assert.match(ipcSource, /const parsed = assertSaveProjectClaimInput\(input\);/);
   assert.match(ipcSource, /return projectService\.saveProjectClaim\(/);

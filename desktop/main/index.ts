@@ -21,6 +21,7 @@ import {
 } from "./speech-service.js";
 import { TerminalService } from "./terminal-service.js";
 import { loadConfiguredUsageSecrets, UsageService } from "./usage-service.js";
+import { PhoneBridgeService } from "./phone-bridge-service.js";
 
 let mainWindow: BrowserWindow | null = null;
 let unregisterIpc: (() => void) | null = null;
@@ -41,6 +42,7 @@ let runService: TaskRunService | null = null;
 let speechService: LocalSpeechService | null = null;
 let terminalService: TerminalService | null = null;
 let usageService: UsageService | null = null;
+let phoneBridge: PhoneBridgeService | null = null;
 
 async function createWindow(): Promise<void> {
   const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png");
@@ -366,6 +368,14 @@ app.whenReady().then(async () => {
     transcriptionProvider,
     new KokoroSpeechProvider(workerSpeechProvider),
   );
+  phoneBridge = new PhoneBridgeService({
+    stateRoot,
+    iconPath: path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png"),
+    projectService,
+    runService,
+    speechService,
+  });
+  await phoneBridge.initialize();
   terminalService = new TerminalService((webContentsId, payload) => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (window.webContents.id === webContentsId && !window.webContents.isDestroyed()) {
@@ -373,7 +383,7 @@ app.whenReady().then(async () => {
       }
     }
   });
-  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usage, {
+  unregisterIpc = registerDesktopIpc(projectService, agentService, runService, speechService, terminalService, usage, phoneBridge, {
     onOpenTaskFromTray: focusTaskFromTray,
     onSetTrayHeight: updateTrayHeight,
     onRemindersSeen: (taskIds) => {
@@ -434,6 +444,7 @@ app.on("before-quit", (event) => {
     runService?.shutdown() ?? Promise.resolve(),
     runtimeRegistry.shutdown(),
     speechService?.stop() ?? Promise.resolve(),
+    phoneBridge?.stop() ?? Promise.resolve(),
     terminalService?.stopAll() ?? Promise.resolve(),
   ]).finally(() => app.quit());
 });

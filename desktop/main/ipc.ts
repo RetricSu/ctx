@@ -82,6 +82,7 @@ import { ProjectService } from "./project-service.js";
 import { AgentService } from "./agent-service.js";
 import { TaskRunService } from "./run-service.js";
 import { LocalSpeechService } from "./speech-service.js";
+import type { PhoneBridgeService } from "./phone-bridge-service.js";
 import { TerminalService } from "./terminal-service.js";
 import { UsageService } from "./usage-service.js";
 
@@ -98,6 +99,7 @@ export function registerDesktopIpc(
   speechService: LocalSpeechService,
   terminalService: TerminalService,
   usageService: UsageService,
+  phoneBridge: PhoneBridgeService,
   options: DesktopIpcOptions = {},
 ): () => void {
   const trayEvents = new Map<string, Promise<RunEventRecord[]>>();
@@ -134,6 +136,11 @@ export function registerDesktopIpc(
       window.webContents.send(DESKTOP_IPC.usageEvent, payload);
     }
   });
+  const unsubscribePhoneBridgeEvents = phoneBridge.subscribe((status) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(DESKTOP_IPC.phoneBridgeEvent, status);
+    }
+  });
 
   ipcMain.handle(DESKTOP_IPC.getAppInfo, (event) => {
     assertTrustedSender(event);
@@ -148,6 +155,35 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.updateAppSettings, async (event, input: unknown) => {
     assertTrustedSender(event);
     return projectService.updateAppSettings(assertAppSettingsInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.inspectPhoneBridge, (event) => {
+    assertTrustedSender(event);
+    return phoneBridge.status();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.updatePhoneBridge, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error("Invalid Phone Bridge settings.");
+    const value = input as Record<string, unknown>;
+    if (value.enabled !== undefined && typeof value.enabled !== "boolean") throw new Error("enabled must be boolean");
+    if (value.port !== undefined && typeof value.port !== "number") throw new Error("port must be a number");
+    if (value.resetPin !== undefined && typeof value.resetPin !== "boolean") throw new Error("resetPin must be boolean");
+    return phoneBridge.update({
+      ...(typeof value.enabled === "boolean" ? { enabled: value.enabled } : {}),
+      ...(typeof value.port === "number" ? { port: value.port } : {}),
+      ...(typeof value.resetPin === "boolean" ? { resetPin: value.resetPin } : {}),
+    });
+  });
+
+  ipcMain.handle(DESKTOP_IPC.startPhoneTunnel, async (event) => {
+    assertTrustedSender(event);
+    return phoneBridge.startTunnel();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.stopPhoneTunnel, async (event) => {
+    assertTrustedSender(event);
+    return phoneBridge.stopTunnel();
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event) => {
@@ -993,6 +1029,7 @@ export function registerDesktopIpc(
     unsubscribeLiveSessions();
     unsubscribeSpeechStreamEvents();
     unsubscribeUsageEvents();
+    unsubscribePhoneBridgeEvents();
     void terminalService.stopAll();
     for (const channel of Object.values(DESKTOP_IPC)) {
       if (
@@ -1003,6 +1040,7 @@ export function registerDesktopIpc(
         && channel !== DESKTOP_IPC.terminalEvent
         && channel !== DESKTOP_IPC.speechStreamEvent
         && channel !== DESKTOP_IPC.usageEvent
+        && channel !== DESKTOP_IPC.phoneBridgeEvent
         && channel !== DESKTOP_IPC.trayTaskOpened
       ) ipcMain.removeHandler(channel);
     }

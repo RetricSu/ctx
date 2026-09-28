@@ -1087,6 +1087,12 @@ button.project-row {
   gap: var(--space-2);
 }
 
+.agent-settings-pane {
+  max-height: calc(100dvh - 160px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .agent-dock-tools {
   display: grid;
 }
@@ -1215,6 +1221,112 @@ button.project-row {
 
 .settings-switch.is-on > span {
   transform: translateX(16px);
+}
+
+.phone-settings {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.phone-settings-details {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.phone-settings-details label,
+.phone-setting-value {
+  display: grid;
+  grid-template-columns: 50px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.phone-settings-details input {
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-2);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.phone-setting-value code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-setting-value .phone-pin {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  letter-spacing: .12em;
+}
+
+.phone-setting-error {
+  color: var(--danger);
+}
+
+.phone-tunnel-divider {
+  height: 1px;
+  margin: var(--space-1) 0;
+  background: var(--border-subtle);
+}
+
+.phone-install {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-row);
+  background: var(--surface-subtle);
+  text-align: center;
+}
+
+.phone-install img {
+  display: block;
+  width: 132px;
+  height: 132px;
+  border-radius: var(--radius-sm);
+}
+
+.phone-install strong {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.phone-install span {
+  max-width: 28ch;
+  line-height: 1.45;
+}
+
+.phone-install-help {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.phone-install-help code {
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.phone-install-help .button-secondary,
+.phone-tunnel-action {
+  justify-content: center;
 }
 
 

@@ -206,6 +206,16 @@ Manager LLM Token 输出:
   3. 生成包含配置好的外网 URL 与 PIN 码的扫码直连二维码，手机相机扫一扫即可一键打开并保存至主屏幕；
   4. 内嵌简单的 `cloudflared` 一键启动脚本与配置指引。
 
+#### 已实现的使用路径
+
+1. 在 Desktop 左下角打开 `Settings`，启用 **Phone Call line**。
+2. 若系统尚未安装 `cloudflared`，设置页会显示当前平台的安装命令；macOS 使用 `brew install cloudflared`。
+3. 点击 **Create secure phone address**。Desktop 负责启动并托管 Quick Tunnel 进程，成功后实时显示 `https://*.trycloudflare.com` 地址和安装二维码。
+4. 手机扫码后输入 Desktop 单独显示的六位 PIN，再从 Safari / Chrome 添加到主屏幕。二维码只包含 HTTPS 地址和当前项目标识，不包含 PIN。
+5. 点击 **Stop remote access**、关闭 Phone Call line 或退出 Desktop，都会停止由 Desktop 启动的 Tunnel 进程。
+
+Quick Tunnel 是无需 Cloudflare 账户的临时入口，重启后地址会变化，仅适合个人试用。长期使用应在 Cloudflare 控制台创建命名 Tunnel，把公开 Hostname 指向设置页显示的本地地址，并按第四章启用 Zero Trust Access。
+
 ---
 
 ## 七、验收标准与质量指标
