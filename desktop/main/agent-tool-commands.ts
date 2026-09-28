@@ -58,6 +58,11 @@ export const READ_PARENT_TRANSCRIPT_DESCRIPTION = "Read earlier messages from th
 export const READ_TASK_TRANSCRIPT_NAME = "read_task_transcript";
 export const READ_TASK_TRANSCRIPT_DESCRIPTION = "Read one task's main conversation between the user and owning Agent, paged backwards by timestamp. Manager only. The task must belong to this project. Omits side chats, squad assignments, direct conversations, tool output, worktrees, and prompts.";
 
+export const MESSAGE_TASK_OWNER_NAME = "message_task_owner";
+export const MESSAGE_TASK_OWNER_DESCRIPTION = "Send guidance to the owner of a construction task in this project. Delivers into the owner's main conversation as a Manager intervention, never as a user message. If the owner is busy, the message waits for the next safe turn boundary; if idle, it wakes the existing session. Same-project, non-terminal tasks with an owner session only. No attachments or forced interruption. Does not grant write access, mutate Context, or accept delivery.";
+export const MESSAGE_TASK_OWNER_MESSAGE_MAX = 2000;
+export const MESSAGE_TASK_OWNER_REASON_MAX = 400;
+
 export const ASK_MAIN_AGENT_NAME = "ask_main_agent";
 export const ASK_MAIN_AGENT_DESCRIPTION = "Raise a bounded question to the main Agent (driver). At most one question will be delivered at the next safe turn boundary after a main work turn. Use only when you see a bad assumption, missed risk, or cheaper path.";
 export const ASK_MAIN_AGENT_QUESTION_MAX = 800;
@@ -252,6 +257,12 @@ export interface InspectTaskToolInput {
 
 export interface ReadTaskTranscriptInput extends ReadParentTranscriptInput {
   taskId: string;
+}
+
+export interface MessageTaskOwnerInput {
+  taskId: string;
+  message: string;
+  reason: string | null;
 }
 
 export interface InspectAgentToolInput {
@@ -651,6 +662,61 @@ export function askMainAgentTool(
       promptSnippet: "Raise a question to the main Agent",
       promptGuidelines: [
         "Use ask_main_agent to raise at most one sharp question to the main Agent at the next safe turn boundary.",
+      ],
+    },
+  };
+}
+
+export function parseMessageTaskOwnerInput(input: unknown): MessageTaskOwnerInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { taskId?: unknown; message?: unknown; reason?: unknown }
+    : {};
+  if (typeof record.taskId !== "string" || !record.taskId.trim()) throw new Error("taskId required");
+  const message = typeof record.message === "string" ? record.message.trim() : "";
+  if (!message) throw new Error("message is required");
+  if (message.length > MESSAGE_TASK_OWNER_MESSAGE_MAX) {
+    throw new Error(`message exceeds ${MESSAGE_TASK_OWNER_MESSAGE_MAX} characters limit`);
+  }
+  const reason = typeof record.reason === "string" ? record.reason.trim() : "";
+  if (reason.length > MESSAGE_TASK_OWNER_REASON_MAX) {
+    throw new Error(`reason exceeds ${MESSAGE_TASK_OWNER_REASON_MAX} characters limit`);
+  }
+  return {
+    taskId: record.taskId.trim(),
+    message,
+    reason: reason || null,
+  };
+}
+
+export function messageTaskOwnerTool(
+  execute: (input: MessageTaskOwnerInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: MESSAGE_TASK_OWNER_NAME,
+    description: MESSAGE_TASK_OWNER_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks or inspect_task. Must belong to this project." },
+        message: { type: "string", description: `Guidance for the task owner (max ${MESSAGE_TASK_OWNER_MESSAGE_MAX} characters).` },
+        reason: { type: "string", description: `Optional short reason for the intervention (max ${MESSAGE_TASK_OWNER_REASON_MAX} characters).` },
+      },
+      required: ["taskId", "message"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseMessageTaskOwnerInput,
+    execute: (input, context) => execute(input as MessageTaskOwnerInput, context),
+    pi: {
+      label: "Message task owner",
+      promptSnippet: "Send guidance to a construction task's owner",
+      promptGuidelines: [
+        "Use message_task_owner after inspect_task or read_task_transcript when the user asks you to steer, unblock, or correct in-progress work.",
+        "The message is guidance from Manager, not a user order. It queues until a safe turn boundary if the owner is busy, or wakes an idle session. Do not poll the board or send autonomous interventions.",
       ],
     },
   };

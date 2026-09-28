@@ -1,5 +1,5 @@
 import { mergeToolDetail } from "../../shared/tool-detail.js";
-import { isTaskLabel, type AgentMention, type AgentRun, type ImageAttachmentMetadata, type RunEventRecord, type RuntimeError, type TaskPermissionRequest, type TaskQuestionRequest, type TaskRecord, type TaskRunEvent, type TaskStatus } from "../../shared/ipc.js";
+import { isFollowupSource, isTaskLabel, type AgentMention, type AgentRun, type ImageAttachmentMetadata, type RunEventRecord, type RuntimeError, type TaskPermissionRequest, type TaskQuestionRequest, type TaskRecord, type TaskRunEvent, type TaskStatus } from "../../shared/ipc.js";
 
 export interface MessageTiming {
   startedAt: string;
@@ -381,7 +381,8 @@ function taskRunEventFromRecord(record: RunEventRecord): TaskRunEvent | null {
       message: payload.message,
       status: payload.status,
       ...(isImageAttachments(payload.attachments) ? { attachments: payload.attachments } : {}),
-      ...(payload.source === "initial" || payload.source === "followup" || payload.source === "squad-assignment" || payload.source === "direct-mention" ? { source: payload.source } : {}),
+      ...(isFollowupSource(payload.source) ? { source: payload.source } : {}),
+      ...(typeof payload.reason === "string" && payload.reason.trim() ? { reason: payload.reason } : {}),
       ...(isAgentMentions(payload.mentions) ? { mentions: payload.mentions } : {}),
     };
   }

@@ -589,7 +589,7 @@ export function App(): ReactElement {
   }, [selectedTask, sideTimeline, sideRuns]);
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
   const queuedFollowups = useMemo(() => selectedTimeline.flatMap((item) => (
-    item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
+    item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && (item.event.source === "followup" || item.event.source == null)
       ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
       : []
   )), [selectedTimeline]);
@@ -632,7 +632,7 @@ export function App(): ReactElement {
   const deskWorking = Boolean(deskLiveRun && isAgentRunInProgress(deskLiveRun.status))
     || taskBusyAction(taskBusyActions, deskId) === "desk-send";
   const deskQueuedFollowups = useMemo(() => deskTimeline.flatMap((item) => (
-    item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && item.event.source !== "initial"
+    item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && (item.event.source === "followup" || item.event.source == null)
       ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
       : []
   )), [deskTimeline]);

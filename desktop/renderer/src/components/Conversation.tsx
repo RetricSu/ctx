@@ -183,6 +183,23 @@ export function FollowupDelivered(): ReactElement {
   );
 }
 
+export function ManagerInterventionNotice(props: {
+  message: string;
+  reason?: string | null;
+}): ReactElement {
+  return (
+    <aside className="manager-intervention" aria-label="Manager intervention">
+      <span className="chip">Manager</span>
+      {props.reason?.trim() ? <p className="manager-intervention-reason">{props.reason.trim()}</p> : null}
+      {props.message.trim() ? (
+        <div className="manager-intervention-body">
+          <MarkdownMessage text={props.message} />
+        </div>
+      ) : null}
+    </aside>
+  );
+}
+
 /** Text file shared by the Agent via the show_text tool, rendered inline on the assistant side. */
 export function AgentSharedText(props: {
   name: string;

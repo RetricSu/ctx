@@ -859,9 +859,24 @@ export interface TaskConversationState {
   target?: RuntimeTarget;
 }
 
+export const FOLLOWUP_SOURCES = [
+  "initial",
+  "followup",
+  "squad-assignment",
+  "direct-mention",
+  "pair-question",
+  "manager-intervention",
+] as const;
+export type FollowupSource = (typeof FOLLOWUP_SOURCES)[number];
+export function isFollowupSource(value: unknown): value is FollowupSource {
+  return typeof value === "string" && (FOLLOWUP_SOURCES as readonly string[]).includes(value);
+}
+
 export interface TaskConversationOutboxMessage {
   id: string;
   message: string;
+  source?: FollowupSource;
+  reason?: string;
 }
 
 export const TASK_LABELS = ["feat", "bug", "idea", "docs", "chore"] as const;
@@ -1526,7 +1541,8 @@ export type TaskRunEvent = TaskRunEventIdentity & (
       message: string;
       attachments?: ImageAttachmentMetadata[];
       status: "queued" | "sent" | "cancelled";
-      source?: "initial" | "followup" | "squad-assignment" | "direct-mention" | "pair-question";
+      source?: FollowupSource;
+      reason?: string;
       mentions?: AgentMention[];
       pairAgentName?: string;
     }
@@ -1570,6 +1586,10 @@ export interface TaskFollowupInput {
   taskId: string;
   message: string;
   attachments?: ImageAttachmentInput[];
+  /** Internal delivery source. User IPC never sets this. */
+  source?: FollowupSource;
+  /** Optional Manager reason; user IPC never sets this. */
+  reason?: string;
   /** Structured @mentions from the composer: start/resume a read-only direct run per Agent instead of messaging the owner. */
   mentions?: AgentMention[];
   /** Card follow-up: send into the live or ended direct run with this id. */

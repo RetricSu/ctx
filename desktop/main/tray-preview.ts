@@ -115,6 +115,7 @@ export function extractTrayPreviewMessages(events: readonly RunEventRecord[]): T
       if (text) messages.push({ id: event.id, role: "assistant", text });
     }
     if (event.kind !== "followup" || payload.source === "initial") continue;
+    if (payload.source === "manager-intervention" || payload.source === "pair-question") continue;
     const message = trayText(payload.message);
     if (!message) continue;
     const messageId = typeof payload.messageId === "string" ? payload.messageId : null;
