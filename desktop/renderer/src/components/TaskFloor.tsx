@@ -105,19 +105,29 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
   const filledSections = sections.filter((section) => section.bricks.length > 0);
   const emptySections = sections.filter((section) => section.bricks.length === 0);
 
+  // Empty toolbar space is floor background and collapses the desk.
+  // Only New task and Floor/Board swallow the click.
   const renderToolbar = () => (
-    <div className="floor-toolbar" onClick={(event) => event.stopPropagation()}>
+    <div className="floor-toolbar">
       {props.onNewTask ? (
         <button
           type="button"
           className="floor-new-task-button"
-          onClick={props.onNewTask}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onNewTask?.();
+          }}
         >
           <Plus size={13} aria-hidden="true" />
           <span>New task</span>
         </button>
       ) : null}
-      <div className="floor-view-toggle segmented compact" role="group" aria-label="Floor view">
+      <div
+        className="floor-view-toggle segmented compact"
+        role="group"
+        aria-label="Floor view"
+        onClick={(event) => event.stopPropagation()}
+      >
         <button
           type="button"
           className={view === "global" ? "is-active" : ""}
