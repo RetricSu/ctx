@@ -17,6 +17,10 @@ import {
   type AgentEditableFields,
   type AgentMention,
   type CreateAgentInput,
+  type CreateProjectInput,
+  type ChooseDirectoryOptions,
+  type InitGitRepositoryInput,
+  type CreateInitialCommitInput,
   type CreateTaskInput,
   type TaskStartMode,
   type SetTaskTitleInput,
@@ -349,10 +353,57 @@ export function registerDesktopIpc(
     if (result.canceled || !result.filePaths[0]) {
       return { cancelled: true, project: null };
     }
+    const targetPath = result.filePaths[0];
+    const isGit = await projectService.isGitRepository(targetPath);
+    if (!isGit) {
+      return {
+        cancelled: false,
+        project: null,
+        needsGitInit: true,
+        directoryPath: targetPath,
+      };
+    }
     return {
       cancelled: false,
-      project: await projectService.selectRepository(result.filePaths[0]),
+      project: await projectService.selectRepository(targetPath),
     };
+  });
+
+  ipcMain.handle(DESKTOP_IPC.createProject, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertCreateProjectInput(input);
+    return projectService.createProject(parsed);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.chooseDirectory, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertChooseDirectoryOptions(input);
+    const result = await dialog.showOpenDialog({
+      properties: ["openDirectory", "createDirectory"],
+      title: parsed.title ?? "Select project location",
+      ...(parsed.defaultPath ? { defaultPath: parsed.defaultPath } : {}),
+    });
+    if (result.canceled || !result.filePaths[0]) {
+      return { cancelled: true, directoryPath: null };
+    }
+    return { cancelled: false, directoryPath: result.filePaths[0] };
+  });
+
+  ipcMain.handle(DESKTOP_IPC.initGitRepository, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertInitGitRepositoryInput(input);
+    return projectService.initGitRepository(parsed.directoryPath);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.createInitialCommit, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertCreateInitialCommitInput(input);
+    return projectService.createInitialCommit(parsed.repoId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.getDefaultProjectParent, async (event) => {
+    assertTrustedSender(event);
+    return projectService.getDefaultProjectParent();
   });
 
   ipcMain.handle(DESKTOP_IPC.listProjects, async (event) => {
@@ -1056,6 +1107,43 @@ function assertIntegerInRange(value: unknown, name: string, minimum: number, max
   if (!Number.isInteger(value) || Number(value) < minimum || Number(value) > maximum) {
     throw new Error(`${name} must be an integer from ${minimum} to ${maximum}.`);
   }
+}
+
+function assertCreateProjectInput(value: unknown): CreateProjectInput {
+  const parsed = assertObject(value, "Create project", ["name", "parentPath", "initGit"]);
+  assertString(parsed.name, "name");
+  assertString(parsed.parentPath, "parentPath");
+  if (parsed.initGit !== undefined && typeof parsed.initGit !== "boolean") {
+    throw new Error("initGit must be a boolean when provided.");
+  }
+  return {
+    name: parsed.name,
+    parentPath: parsed.parentPath,
+    ...(parsed.initGit !== undefined ? { initGit: parsed.initGit } : {}),
+  };
+}
+
+function assertChooseDirectoryOptions(value: unknown): ChooseDirectoryOptions {
+  if (value === undefined || value === null) return {};
+  const parsed = assertObject(value, "Choose directory", ["title", "defaultPath"]);
+  if (parsed.title !== undefined) assertString(parsed.title, "title");
+  if (parsed.defaultPath !== undefined) assertString(parsed.defaultPath, "defaultPath");
+  return {
+    ...(parsed.title !== undefined ? { title: parsed.title as string } : {}),
+    ...(parsed.defaultPath !== undefined ? { defaultPath: parsed.defaultPath as string } : {}),
+  };
+}
+
+function assertInitGitRepositoryInput(value: unknown): InitGitRepositoryInput {
+  const parsed = assertObject(value, "Init Git repository", ["directoryPath"]);
+  assertString(parsed.directoryPath, "directoryPath");
+  return { directoryPath: parsed.directoryPath };
+}
+
+function assertCreateInitialCommitInput(value: unknown): CreateInitialCommitInput {
+  const parsed = assertObject(value, "Create initial commit", ["repoId"]);
+  assertString(parsed.repoId, "repoId");
+  return { repoId: parsed.repoId };
 }
 
 function assertCreateTaskInput(value: unknown): CreateTaskInput {

@@ -62,6 +62,8 @@ import { FilePreview } from "./components/FilePreview.js";
 import { FileTree } from "./components/FileTree.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
 import { EmptyProject, ProjectHome } from "./components/ProjectHome.js";
+import { CreateProjectDialog } from "./components/CreateProjectDialog.js";
+import { GitInitConfirmDialog } from "./components/GitInitConfirmDialog.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { AcceptanceCheckDialog } from "./components/AcceptanceCheckDialog.js";
 import { WorktreeManager } from "./components/WorktreeManager.js";
@@ -1889,6 +1891,7 @@ function AgentDockFixture(props: {
   projects?: SavedProject[];
   openDock?: boolean;
   openProjectMenu?: boolean;
+  openAddProjectMenu?: boolean;
   narrowSidebar?: boolean;
   selectedTaskId?: string | null;
 }): ReactElement {
@@ -1904,6 +1907,9 @@ function AgentDockFixture(props: {
     }
     if (props.openSettings) {
       hostRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Open settings"]')?.click();
+    }
+    if (props.openAddProjectMenu) {
+      hostRef.current?.querySelector("details.project-add-menu")?.setAttribute("open", "");
     }
   }, []);
   useEffect(() => {
@@ -1955,6 +1961,7 @@ function AgentDockFixture(props: {
         agents={props.agents ?? teamAgents}
         defaultAgentId={props.defaultAgentId === undefined ? generalist.id : props.defaultAgentId}
         collapsed={false}
+        onNewProject={noop}
         onOpenProject={noop}
         onSelectProject={noop}
         onRevealProject={noop}
@@ -2033,11 +2040,62 @@ function ProjectHomeFixture(props: { dark?: boolean } = {}): ReactElement {
   );
 }
 
+function ProjectHomeNoCommitsFixture(): ReactElement {
+  return (
+    <div className="workspace-main" style={{ height: 520 }}>
+      <div className="main-scroll">
+        <ProjectHome
+          project={{
+            ...sidebarProject,
+            name: "brand-new-project",
+            hasCommit: false,
+            canCreateTask: false,
+            canStartKickoff: false,
+            issue: "Repository must have at least one commit before creating a task.",
+          }}
+          tasks={[]}
+          runtime={{ status: "ready", message: "" }}
+          context={null}
+          kickoffDisabled={false}
+          onStartKickoff={noop}
+          onUsePrompt={noop}
+          onSelectTask={noop}
+          onOpenContext={noop}
+          onCreateInitialCommit={noop}
+        />
+      </div>
+    </div>
+  );
+}
+
 function EmptyProjectFixture(): ReactElement {
   return (
     <div className="workspace-main" style={{ height: 520 }}>
-      <EmptyProject busy={false} onOpen={noop} />
+      <EmptyProject busy={false} onNew={noop} onOpen={noop} />
     </div>
+  );
+}
+
+function CreateProjectDialogFixture(props: { dark?: boolean }): ReactElement {
+  return (
+    <CreateProjectDialog
+      open
+      defaultParentPath="/Users/ctx-user/Projects"
+      onClose={noop}
+      onCreate={noopAsyncVoid}
+      onChooseDirectory={async () => null}
+    />
+  );
+}
+
+function GitInitConfirmDialogFixture(props: { dark?: boolean }): ReactElement {
+  return (
+    <GitInitConfirmDialog
+      open
+      directoryPath="/Users/ctx-user/Projects/untracked-app"
+      onClose={noop}
+      onConfirm={noopAsyncVoid}
+    />
   );
 }
 
@@ -2742,7 +2800,7 @@ interface FixtureEntry {
   note?: string;
   width?: number;
   theme?: "light" | "dark";
-  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "file-tree-preview" | "terminal" | "worktree" | "tray" | "context";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "file-tree-preview" | "terminal" | "worktree" | "tray" | "context" | "create-project";
   render(): ReactElement;
 }
 
@@ -2828,6 +2886,7 @@ const catalog: FixtureSection[] = [
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
       { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={multiSidebarProjects} /> },
+      { id: "project-add-menu", title: "Project add menu", note: "menu on plus icon with new and open options", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openAddProjectMenu narrowSidebar /> },
       { id: "project-menu-active-check", title: "Project menu · active check", note: "menu shows green status dot for active acceptance check", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={[{ ...sidebarProject, acceptCheck: "pnpm test" }]} /> },
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },
       { id: "checking", title: "Runtime checking", frame: "sidebar", render: () => <AgentDockFixture checking /> },
@@ -2933,7 +2992,11 @@ const catalog: FixtureSection[] = [
     fixtures: [
       { id: "default", title: "Project home", note: "project kickoff entry point", width: 720, render: () => <ProjectHomeFixture /> },
       { id: "default-dark", title: "Project home · dark", note: "same hierarchy with dark theme roles", width: 720, theme: "dark", render: () => <ProjectHomeFixture dark /> },
+      { id: "no-commits", title: "Project with 0 commits", note: "actionable button to create initial commit", width: 720, render: () => <ProjectHomeNoCommitsFixture /> },
       { id: "empty", title: "No project open", note: "shared display heading and primary open action", width: 720, render: () => <EmptyProjectFixture /> },
+      { id: "create-dialog", title: "New project dialog", note: "modal to create a new project and initialize git", width: 560, frame: "create-project", render: () => <CreateProjectDialogFixture /> },
+      { id: "create-dialog-dark", title: "New project dialog · dark", note: "modal in dark theme", width: 560, frame: "create-project", theme: "dark", render: () => <CreateProjectDialogFixture dark /> },
+      { id: "git-init-confirm", title: "Initialize Git dialog", note: "modal prompt when opening non-git directory", width: 560, frame: "create-project", render: () => <GitInitConfirmDialogFixture /> },
     ],
   },
   {

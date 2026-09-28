@@ -295,8 +295,36 @@ button.project-row {
   transition: opacity var(--duration-fast) ease;
 }
 
-.sidebar-section-heading:hover .icon-button {
+.sidebar-section-heading:hover .icon-button,
+.sidebar-section-heading details.project-add-menu[open] .icon-button,
+.sidebar-section-heading:focus-within .icon-button {
   opacity: 1;
+}
+
+.project-add-menu {
+  position: relative;
+}
+
+.project-add-menu summary {
+  list-style: none;
+}
+
+.project-add-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.project-add-menu-panel {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  z-index: var(--z-popover);
+  width: 190px;
+}
+
+.sidebar-empty-project-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .project-list,
@@ -671,6 +699,115 @@ button.project-row {
   justify-content: flex-end;
   gap: 8px;
   padding-top: 1px;
+}
+
+.create-project-modal-form {
+  gap: var(--space-5);
+}
+
+.create-project-field input {
+  height: 38px;
+}
+
+.create-project-location-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.create-project-location-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.create-project-browse-button {
+  flex: 0 0 auto;
+  height: 38px;
+  padding: 0 var(--space-4);
+  white-space: nowrap;
+}
+
+.create-project-preview-path {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.create-project-preview-path code {
+  margin-left: var(--space-1);
+  border-radius: var(--radius-xs);
+  padding: 1px var(--space-2);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+
+.create-project-git-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-row);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.create-project-git-hint .lucide {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.create-project-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-row);
+  padding: var(--space-3) var(--space-4);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.create-project-error .lucide {
+  flex-shrink: 0;
+}
+
+.git-init-confirm-modal {
+  width: min(500px, calc(100vw - 48px));
+}
+
+.git-init-confirm-form {
+  gap: var(--space-5);
+}
+
+.git-init-location-box {
+  display: grid;
+  gap: var(--space-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-row);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-subtle);
+}
+
+.git-init-location-box small {
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.git-init-location-box code {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  word-break: break-all;
 }
 
 .project-row:hover,
@@ -3377,6 +3514,24 @@ button.project-row {
 .project-home > p {
   margin: 10px 0 22px;
   color: var(--text-muted);
+}
+
+.empty-project-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+}
+
+.empty-project-actions .button-primary,
+.empty-project-actions .button-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-lg);
+  padding: 0 var(--space-5);
+  font-size: var(--text-md);
+  border-radius: var(--radius-control);
 }
 
 .home-heading {

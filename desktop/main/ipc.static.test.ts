@@ -169,6 +169,17 @@ test("project row actions reveal and remove through validated IPC", () => {
   assert.match(ipcSource, /projectService\.removeProject\(repoId\)/);
 });
 
+test("project creation and git initialization use validated IPC", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.createProject/);
+  assert.match(ipcSource, /projectService\.createProject\(parsed\)/);
+  assert.match(ipcSource, /DESKTOP_IPC\.chooseDirectory/);
+  assert.match(ipcSource, /DESKTOP_IPC\.initGitRepository/);
+  assert.match(ipcSource, /projectService\.initGitRepository\(parsed\.directoryPath\)/);
+  assert.match(ipcSource, /DESKTOP_IPC\.createInitialCommit/);
+  assert.match(ipcSource, /projectService\.createInitialCommit\(parsed\.repoId\)/);
+  assert.match(ipcSource, /DESKTOP_IPC\.getDefaultProjectParent/);
+});
+
 test("task placement is validated in main", () => {
   assert.match(ipcSource, /function assertTaskPlacement/);
   assert.match(ipcSource, /placement must be isolated or primary/);

@@ -302,6 +302,32 @@ test("menu-like details dismiss on outside interaction and Escape", () => {
   assert.match(dismissibleDetailsSource, /details\.open = false/);
 });
 
+test("project creation and git initialization flows provide dedicated dialogs and auto-commit actions", () => {
+  const createProjectSource = readFileSync(path.join(rendererRoot, "components", "CreateProjectDialog.tsx"), "utf8");
+  const gitInitSource = readFileSync(path.join(rendererRoot, "components", "GitInitConfirmDialog.tsx"), "utf8");
+
+  assert.match(createProjectSource, /Project name/);
+  assert.match(createProjectSource, /Location/);
+  assert.match(createProjectSource, /Git repository and baseline commit will be configured automatically/);
+  assert.match(createProjectSource, /Create project/);
+
+  assert.match(gitInitSource, /Initialize Git repository/);
+  assert.match(gitInitSource, /is not a Git repository yet/);
+  assert.match(gitInitSource, /Initialize Git & Open/);
+
+  assert.match(projectHomeSource, /Create initial commit/);
+  assert.match(projectHomeSource, /Repository needs an initial commit before creating tasks/);
+
+  assert.match(sidebarSource, /New project…/);
+  assert.match(sidebarSource, /Open existing project…/);
+
+  assert.match(appSource, /<CreateProjectDialog/);
+  assert.match(appSource, /<GitInitConfirmDialog/);
+  assert.match(appSource, /api\.createProject\(input\)/);
+  assert.match(appSource, /api\.initGitRepository\(\{ directoryPath \}\)/);
+  assert.match(appSource, /api\.createInitialCommit\(\{ repoId: activeProject\.repoId \}\)/);
+});
+
 test("custom Agent avatars render through one shared mark with glyph fallback", () => {
   const glyphSource = readFileSync(path.join(rendererRoot, "components", "agent-glyphs.tsx"), "utf8");
   assert.match(glyphSource, /readAgentAvatar/);

@@ -2430,6 +2430,132 @@ test("deleteTask rejects deleting tasks with non-ready_to_run status or started 
   await assert.rejects(() => service.deleteTask(task.id), /Task has already started and cannot be deleted/);
 });
 
+test("createProject initializes a directory with git, readme, gitignore, and initial commit ready for tasks", async () => {
+  const tempParent = mkdtempSync(path.join(os.tmpdir(), "ctx-create-parent-"));
+  const service = makeService();
+
+  const preflight = await service.createProject({
+    name: "cool-project",
+    parentPath: tempParent,
+    initGit: true,
+  });
+
+  assert.equal(preflight.name, "cool-project");
+  assert.equal(preflight.dirty, false);
+  assert.equal(preflight.hasCommit, true);
+  assert.equal(preflight.canCreateTask, true);
+  assert.equal(preflight.ctxStatus, "uninitialized");
+
+  const projectDir = path.join(tempParent, "cool-project");
+  assert.equal(fs.existsSync(path.join(projectDir, "README.md")), true);
+  assert.equal(fs.existsSync(path.join(projectDir, ".gitignore")), true);
+
+  // Ready to create a task immediately
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "First task in new project",
+  });
+  assert.equal(task.title, "First task in new project");
+  assert.equal(task.status, "ready_to_run");
+});
+
+test("createProject rejects invalid names and non-empty existing directories", async () => {
+  const tempParent = mkdtempSync(path.join(os.tmpdir(), "ctx-create-parent-"));
+  const service = makeService();
+
+  await assert.rejects(
+    () => service.createProject({ name: "   ", parentPath: tempParent }),
+    /Project name is required/,
+  );
+  await assert.rejects(
+    () => service.createProject({ name: "foo/bar", parentPath: tempParent }),
+    /invalid characters/,
+  );
+  await assert.rejects(
+    () => service.createProject({ name: "..", parentPath: tempParent }),
+    /invalid characters/,
+  );
+
+  const existingDir = path.join(tempParent, "occupied");
+  fs.mkdirSync(existingDir);
+  fs.writeFileSync(path.join(existingDir, "file.txt"), "hello");
+  await assert.rejects(
+    () => service.createProject({ name: "occupied", parentPath: tempParent }),
+    /already exists and is not empty/,
+  );
+});
+
+test("initGitRepository initializes git in a non-git directory and creates initial commit", async () => {
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), "ctx-non-git-"));
+  fs.writeFileSync(path.join(tempDir, "index.js"), "console.log('hi');");
+  const service = makeService();
+
+  assert.equal(await service.isGitRepository(tempDir), false);
+
+  const preflight = await service.initGitRepository(tempDir);
+  assert.equal(preflight.hasCommit, true);
+  assert.equal(preflight.canCreateTask, true);
+  assert.equal(await service.isGitRepository(tempDir), true);
+});
+
+test("createInitialCommit creates baseline commit for an empty git repo with 0 commits", async () => {
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), "ctx-empty-git-"));
+  git(tempDir, "init");
+  const service = makeService();
+
+  // Inspect preflight directly without selectRepository since selectRepository requires a valid HEAD
+  const repoId = `repo_${path.basename(tempDir)}`;
+  const store = service.getStateStore();
+  await store.update((state) => {
+    state.repos[repoId] = {
+      id: repoId,
+      repoRoot: fs.realpathSync(tempDir),
+      name: path.basename(tempDir),
+      kind: "repo",
+      createdAt: "2026-08-23T12:00:00.000Z",
+      updatedAt: "2026-08-23T12:00:00.000Z",
+      lastPreflight: {
+        repoId,
+        repoRoot: fs.realpathSync(tempDir),
+        name: path.basename(tempDir),
+        kind: "repo",
+        branch: "master",
+        head: null,
+        hasCommit: false,
+        dirty: false,
+        dirtySummary: [],
+        ctxStatus: "uninitialized",
+        ctxSummary: "ctx is not initialized.",
+        canCreateTask: false,
+        canStartKickoff: false,
+        issue: "Repository must have at least one commit before creating a task.",
+        checkedAt: "2026-08-23T12:00:00.000Z",
+      },
+    };
+  });
+
+  const updated = await service.createInitialCommit(repoId);
+  assert.equal(updated.hasCommit, true);
+  assert.equal(updated.canCreateTask, true);
+  assert.equal(updated.issue, null);
+});
+
+test("getDefaultProjectParent returns parent of most recent project or fallback", async () => {
+  const tempParent = mkdtempSync(path.join(os.tmpdir(), "ctx-parent-test-"));
+  const repo = path.join(tempParent, "my-repo");
+  fs.mkdirSync(repo);
+  git(repo, "init");
+  fs.writeFileSync(path.join(repo, "README.md"), "# my-repo\n");
+  git(repo, "add", "README.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "init");
+
+  const service = makeService();
+  await service.selectRepository(repo);
+
+  const defaultParent = await service.getDefaultProjectParent();
+  assert.equal(defaultParent, fs.realpathSync(tempParent));
+});
+
 function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, {
     cwd: repo,
