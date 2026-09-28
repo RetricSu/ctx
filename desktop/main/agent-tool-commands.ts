@@ -95,6 +95,9 @@ export const START_TASK_DESCRIPTION = "Start a queued ctx task in this project f
 export const DELETE_TASK_NAME = "delete_task";
 export const DELETE_TASK_DESCRIPTION = "Delete an unstarted queued (ready_to_run) Todo task from this project and clean up its worktree. taskId is required. Does not change this task.";
 
+export const ACCEPT_TASK_NAME = "accept_task";
+export const ACCEPT_TASK_DESCRIPTION = "Accept delivery of a finished ctx task in delivery_review. Runs the project's configured acceptance check in the task worktree. Fails if the check fails, if there are unresolved blocking Context claims, or if the task is not in delivery_review. taskId comes from list_tasks or inspect_task. Does not change the current task.";
+
 export const ABORT_TOOL_CALL_NAME = "abort_tool_call";
 export const ABORT_TOOL_CALL_DESCRIPTION = "Force-end a stuck running tool call. taskId defaults to the current task or can name another task in the same project. Optionally specify callId or runId. It does not stop the task.";
 
@@ -1270,6 +1273,10 @@ export interface DeleteTaskToolInput {
   taskId: string;
 }
 
+export interface AcceptTaskToolInput {
+  taskId: string;
+}
+
 export function deleteTaskTool(
   execute: (input: DeleteTaskToolInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
@@ -1302,6 +1309,47 @@ export function deleteTaskTool(
 }
 
 export function parseDeleteTaskInput(input: unknown): DeleteTaskToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string") throw new Error("taskId required");
+  const taskId = record.taskId.trim();
+  if (!taskId) throw new Error("taskId required");
+  return { taskId };
+}
+
+export function acceptTaskTool(
+  execute: (input: AcceptTaskToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: ACCEPT_TASK_NAME,
+    description: ACCEPT_TASK_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks or inspect_task. Must be in this project and in delivery_review." },
+      },
+      required: ["taskId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseAcceptTaskInput,
+    execute: (input, context) => execute(input as AcceptTaskToolInput, context),
+    pi: {
+      label: "Accept task",
+      promptSnippet: "Accept delivery of a finished task in delivery_review",
+      promptGuidelines: [
+        "Use accept_task to accept delivery of a finished task in delivery_review. It runs the project's configured acceptance check in the task worktree. taskId comes from list_tasks or inspect_task. Fails if checks fail or if there are blocking Context claims. It does not change the current task.",
+      ],
+    },
+  };
+}
+
+export function parseAcceptTaskInput(input: unknown): AcceptTaskToolInput {
   const record = input && typeof input === "object" && !Array.isArray(input)
     ? input as Record<string, unknown>
     : {};
