@@ -67,6 +67,7 @@ import {
   protectCandidateTool,
   readCheckLogTool,
   readParentTranscriptTool,
+  readTaskTranscriptTool,
   renameTaskTool,
   type RenameTaskToolInput,
   saveClaimTool,
@@ -101,6 +102,7 @@ import {
   type ProtectCandidateInput,
   type ReadCheckLogInput,
   type ReadParentTranscriptInput,
+  type ReadTaskTranscriptInput,
   type SaveClaimInput,
   type ShowImageInput,
   type ShowTextInput,
@@ -1194,10 +1196,19 @@ export class TaskRunService {
     }
   }
 
-  /** Messages of this task's main lane only: user follow-ups and owner assistant text. */
+  /** Messages of this task's main lane only: initial request, user follow-ups, and owner assistant text. */
   private async parentLaneMessages(taskId: string, excludeDirectAgentId?: string): Promise<Array<{ role: "user" | "assistant"; name: string; text: string; createdAt: string }>> {
-    const mainRuns = (await this.workflowService.listTaskAgentRuns(taskId)).filter((run) => run.lane === "main");
-    const messages: Array<{ role: "user" | "assistant"; name: string; text: string; createdAt: string }> = [];
+    const [task, runs] = await Promise.all([
+      this.projectService.getTask(taskId),
+      this.workflowService.listTaskAgentRuns(taskId),
+    ]);
+    const mainRuns = runs.filter((run) => run.lane === "main");
+    const messages: Array<{ role: "user" | "assistant"; name: string; text: string; createdAt: string }> = [{
+      role: "user",
+      name: "User",
+      text: task.initialMessage ?? task.title,
+      createdAt: task.createdAt,
+    }];
     for (const run of mainRuns) {
       const events = await this.eventStore.list(run.id);
       let assistant = "";
@@ -1218,6 +1229,7 @@ export class TaskRunService {
           && typeof record.payload.message === "string"
           && record.payload.message.trim()
           && record.payload.status === "sent"
+          && record.payload.source !== "initial"
           && record.payload.source !== "squad-assignment"
           && !(record.payload.source === "direct-mention"
             && excludeDirectAgentId
@@ -1295,6 +1307,27 @@ export class TaskRunService {
     const before = input.before;
     const page = (await this.parentLaneMessages(context.taskId))
       .filter((message) => !before || message.createdAt < before)
+      .slice(-input.limit);
+    if (page.length === 0) return "No earlier main-conversation messages.";
+    const joined = page.map((message) => {
+      const text = message.text.length > DIRECT_TRANSCRIPT_MESSAGE_MAX
+        ? `${message.text.slice(0, DIRECT_TRANSCRIPT_MESSAGE_MAX)}…`
+        : message.text;
+      return `[${message.createdAt}] ${message.role === "user" ? "User" : message.name}: ${text}`;
+    }).join("\n\n");
+    return joined.length > DIRECT_TRANSCRIPT_TOTAL_MAX ? `…\n\n${joined.slice(-DIRECT_TRANSCRIPT_TOTAL_MAX)}` : joined;
+  }
+
+  /** read_task_transcript: bounded cross-task main-lane history for Manager. */
+  private async executeReadTaskTranscript(context: ToolContext, input: ReadTaskTranscriptInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (!isDeskTaskId(active.taskId)) throw new Error("Only Manager can read another task's transcript.");
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+    const page = (await this.parentLaneMessages(task.id))
+      .filter((message) => !input.before || message.createdAt < input.before)
       .slice(-input.limit);
     if (page.length === 0) return "No earlier main-conversation messages.";
     const joined = page.map((message) => {
@@ -4223,6 +4256,7 @@ ${message}`;
         saveClaimTool((input, ctx) => this.executeSaveClaim(ctx, input)),
         deleteClaimTool((input, ctx) => this.executeDeleteClaim(ctx, input)),
       ]),
+      ...(desk ? [readTaskTranscriptTool((input, ctx) => this.executeReadTaskTranscript(ctx, input))] : []),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       showTextTool((input, ctx) => this.executeShowText(ctx, input)),
       screenshotTool((input, ctx) => this.executeScreenshot(ctx, input)),

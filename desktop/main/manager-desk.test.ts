@@ -257,6 +257,56 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   assert.equal((await projectService.getTask(queuedPatchTask.id)).status, "accepted");
 });
 
+test("Manager can page a task's main conversation without seeing side conversations", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-transcript-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const service = new FakeOpenCodeRun();
+    services.push(service);
+    return service;
+  }));
+
+  await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Inspect the work", runtimeTarget: DEFAULT_TARGET });
+  const manager = services[0]!;
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Initial task request", checkCommand: "" });
+  await runService.runTask(task.id);
+  const owner = services[1]!;
+  await assert.rejects(() => owner.starts[0]!.toolSession!.invoke("read_task_transcript", { taskId: task.id }), /Unknown tool/);
+  owner.emit({ kind: "text", sessionId: owner.sessions[0]!, text: "owner-visible-answer", delta: "owner-visible-answer" });
+  owner.emit({ kind: "idle", sessionId: owner.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "main" && run.status === "idle"));
+
+  await runService.sendFollowup({ taskId: task.id, message: "visible-follow-up" });
+  await waitFor(() => owner.prompts.length >= 2);
+  owner.emit({ kind: "text", sessionId: owner.sessions[0]!, text: "owner-second-answer", delta: "owner-second-answer" });
+  owner.emit({ kind: "idle", sessionId: owner.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "main" && run.status === "idle"));
+
+  await runService.startSideChat({ taskId: task.id, agentId: "agent_reviewer", message: "side-secret-question" });
+  const side = services[2]!;
+  side.emit({ kind: "text", sessionId: side.sessions[0]!, text: "side-secret-answer", delta: "side-secret-answer" });
+
+  const managerTools = manager.starts[0]?.toolSession;
+  assert.ok(managerTools);
+  const page = await managerTools.invoke("read_task_transcript", { taskId: task.id });
+  assert.match(page, /Initial task request/);
+  assert.match(page, /owner-visible-answer/);
+  assert.match(page, /visible-follow-up/);
+  assert.match(page, /owner-second-answer/);
+  assert.doesNotMatch(page, /side-secret/);
+
+  const oldest = /\[([^\]]+)\]/.exec(page)?.[1];
+  assert.ok(oldest);
+  assert.equal(
+    await managerTools.invoke("read_task_transcript", { taskId: task.id, before: oldest }),
+    "No earlier main-conversation messages.",
+  );
+  await runService.shutdown();
+});
+
 test("an idle desk run survives shutdown and the next message starts fresh", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-state-"));

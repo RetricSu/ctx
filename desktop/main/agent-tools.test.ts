@@ -92,6 +92,9 @@ import {
   readParentTranscriptTool,
   READ_PARENT_TRANSCRIPT_NAME,
   parseReadParentTranscriptInput,
+  readTaskTranscriptTool,
+  READ_TASK_TRANSCRIPT_NAME,
+  parseReadTaskTranscriptInput,
   renameTaskTool,
   RENAME_TASK_NAME,
   saveClaimTool,
@@ -384,6 +387,22 @@ test("parseReadParentTranscriptInput defaults and validates paging", () => {
   assert.throws(() => parseReadParentTranscriptInput({ limit: 41 }), /<= 40/);
 });
 
+test("read_task_transcript is a bounded main-lane tool with task paging", () => {
+  const tool = readTaskTranscriptTool(async () => "messages");
+  assert.deepEqual(selectTools([tool], context).map((item) => item.name), [READ_TASK_TRANSCRIPT_NAME]);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "direct" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(
+    parseReadTaskTranscriptInput({ taskId: " task_1 ", before: "2026-09-18T10:00:00.000Z", limit: 5 }),
+    { taskId: "task_1", before: "2026-09-18T10:00:00.000Z", limit: 5 },
+  );
+  assert.throws(() => parseReadTaskTranscriptInput({}), /taskId required/);
+  assert.throws(() => parseReadTaskTranscriptInput({ taskId: "task_1", before: "not-a-date" }), /ISO timestamp/);
+  assert.throws(() => parseReadTaskTranscriptInput({ taskId: "task_1", limit: 41 }), /<= 40/);
+});
+
 test("dispatch tools use the assign/steer/resume_assignment names, not the retired squad_member names", () => {
   assert.equal(assignAgentWorkTool(async () => "ok").name, "assign_agent_work");
   assert.equal(steerAssignmentTool(async () => "ok").name, "steer_assignment");
@@ -500,12 +519,14 @@ test("run-service registers inspect_usage on main-lane sessions from the UsageSe
   assert.match(indexSource, /new TaskRunService\([\s\S]*usageService: usage/);
 });
 
-test("run-service registers inspect_floor and inspect_task on main-lane sessions", () => {
+test("run-service registers floor, task, and Manager transcript inspection", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
   assert.match(source, /inspectFloorTool/);
   assert.match(source, /executeInspectFloor/);
   assert.match(source, /inspectTaskTool/);
   assert.match(source, /executeInspectTask/);
+  assert.match(source, /readTaskTranscriptTool/);
+  assert.match(source, /executeReadTaskTranscript/);
   assert.match(source, /hasLiveMainSession/);
   assert.doesNotMatch(source, /countFloorTasks/);
 });
