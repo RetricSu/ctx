@@ -108,6 +108,11 @@ test("Phone Bridge control stays behind trusted, validated IPC", () => {
   assert.match(ipcSource, /port must be a number/);
   assert.match(preloadSource, /inspectPhoneBridge: \(\) => ipcRenderer\.invoke\(DESKTOP_IPC\.inspectPhoneBridge\)/);
   assert.match(preloadSource, /updatePhoneBridge: \(input: UpdatePhoneBridgeInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.updatePhoneBridge, input\)/);
+  assert.match(ipcSource, /return phoneBridge\.startTunnel\(\)/);
+  assert.match(ipcSource, /return phoneBridge\.stopTunnel\(\)/);
+  assert.match(ipcSource, /phoneBridge\.subscribe/);
+  assert.match(ipcSource, /DESKTOP_IPC\.phoneBridgeEvent, status/);
+  assert.match(preloadSource, /onPhoneBridgeEvent: \(listener: \(status: PhoneBridgeStatus\) => void\)/);
 });
 
 test("context writes validate claim shape and keep project service as the mutation boundary", () => {

@@ -281,6 +281,14 @@ test("Agent Dock settings control the authenticated Manager phone line", () => {
   assert.match(appSource, /api\.updatePhoneBridge\(input\)/);
   assert.match(fixturesSource, /id: "settings-phone"/);
   assert.match(appStyles, /\.phone-settings-details \{/);
+  assert.match(sidebarSource, /QRCode\.toDataURL\(installUrl/);
+  assert.match(sidebarSource, /Scan to install/);
+  assert.match(sidebarSource, /Create secure phone address/);
+  assert.match(sidebarSource, /Install Cloudflare Tunnel first/);
+  assert.match(appSource, /api\.startPhoneTunnel\(\)/);
+  assert.match(appSource, /api\.stopPhoneTunnel\(\)/);
+  assert.match(appSource, /api\.onPhoneBridgeEvent\(setPhoneBridge\)/);
+  assert.match(fixturesSource, /id: "settings-phone-install"/);
 });
 
 test("menu-like details dismiss on outside interaction and Escape", () => {

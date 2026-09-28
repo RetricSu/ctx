@@ -132,6 +132,11 @@ export function registerDesktopIpc(
       window.webContents.send(DESKTOP_IPC.usageEvent, payload);
     }
   });
+  const unsubscribePhoneBridgeEvents = phoneBridge.subscribe((status) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(DESKTOP_IPC.phoneBridgeEvent, status);
+    }
+  });
 
   ipcMain.handle(DESKTOP_IPC.getAppInfo, (event) => {
     assertTrustedSender(event);
@@ -165,6 +170,16 @@ export function registerDesktopIpc(
       ...(typeof value.port === "number" ? { port: value.port } : {}),
       ...(typeof value.resetPin === "boolean" ? { resetPin: value.resetPin } : {}),
     });
+  });
+
+  ipcMain.handle(DESKTOP_IPC.startPhoneTunnel, async (event) => {
+    assertTrustedSender(event);
+    return phoneBridge.startTunnel();
+  });
+
+  ipcMain.handle(DESKTOP_IPC.stopPhoneTunnel, async (event) => {
+    assertTrustedSender(event);
+    return phoneBridge.stopTunnel();
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event) => {
@@ -963,6 +978,7 @@ export function registerDesktopIpc(
     unsubscribeLiveSessions();
     unsubscribeSpeechStreamEvents();
     unsubscribeUsageEvents();
+    unsubscribePhoneBridgeEvents();
     void terminalService.stopAll();
     for (const channel of Object.values(DESKTOP_IPC)) {
       if (
@@ -973,6 +989,7 @@ export function registerDesktopIpc(
         && channel !== DESKTOP_IPC.terminalEvent
         && channel !== DESKTOP_IPC.speechStreamEvent
         && channel !== DESKTOP_IPC.usageEvent
+        && channel !== DESKTOP_IPC.phoneBridgeEvent
         && channel !== DESKTOP_IPC.trayTaskOpened
       ) ipcMain.removeHandler(channel);
     }

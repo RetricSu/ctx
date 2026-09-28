@@ -1950,6 +1950,8 @@ function AgentDockFixture(props: {
           ...(input.port !== undefined ? { port: input.port, localUrl: `http://127.0.0.1:${input.port}` } : {}),
           ...(input.resetPin ? { pin: "731905" } : {}),
         } : current)}
+        onStartPhoneTunnel={() => setPhoneBridge((current) => current ? { ...current, tunnel: { ...current.tunnel, state: "running", publicUrl: "https://amber-orbit-ctx.trycloudflare.com", detail: "Temporary HTTPS address is live." } } : current)}
+        onStopPhoneTunnel={() => setPhoneBridge((current) => current ? { ...current, tunnel: { ...current.tunnel, state: "stopped", publicUrl: null, detail: "Remote phone address is off." } } : current)}
         agents={props.agents ?? teamAgents}
         defaultAgentId={props.defaultAgentId === undefined ? generalist.id : props.defaultAgentId}
         collapsed={false}
@@ -2834,7 +2836,8 @@ const catalog: FixtureSection[] = [
       { id: "no-agents", title: "No agents", note: "empty roster", frame: "sidebar", render: () => <AgentDockFixture agents={[]} defaultAgentId={null} /> },
       { id: "settings", title: "Settings · About", note: "dark theme switch, version + commit, manage worktrees button", frame: "sidebar", render: () => <AgentDockFixture openSettings /> },
       { id: "settings-dark", title: "Settings · dark theme", note: "dark theme applied from the settings switch", frame: "sidebar", render: () => <AgentDockFixture openSettings appSettings={{ ...DEFAULT_APP_SETTINGS, theme: "dark" }} /> },
-      { id: "settings-phone", title: "Settings · phone line", note: "local address, PIN, port and service state", frame: "sidebar", render: () => <AgentDockFixture openSettings phoneBridge={{ enabled: true, listening: true, port: 4100, localUrl: "http://127.0.0.1:4100", pin: "528104", activeCall: false, error: null }} /> },
+      { id: "settings-phone", title: "Settings · phone line", note: "public address, install QR, PIN and tunnel control", frame: "sidebar", render: () => <AgentDockFixture openSettings phoneBridge={{ enabled: true, listening: true, port: 4100, localUrl: "http://127.0.0.1:4100", pin: "528104", activeCall: false, error: null, tunnel: { state: "running", publicUrl: "https://amber-orbit-ctx.trycloudflare.com", detail: "Temporary HTTPS address is live.", installCommand: "brew install cloudflared" } }} /> },
+      { id: "settings-phone-install", title: "Settings · install cloudflared", note: "copyable installation guidance when the helper is missing", frame: "sidebar", render: () => <AgentDockFixture openSettings phoneBridge={{ enabled: true, listening: true, port: 4100, localUrl: "http://127.0.0.1:4100", pin: "528104", activeCall: false, error: null, tunnel: { state: "unavailable", publicUrl: null, detail: "Install cloudflared to create the secure phone address.", installCommand: "brew install cloudflared" } }} /> },
       { id: "usage-connect", title: "Usage · sign in", frame: "sidebar", render: () => <AgentDockFixture openUsage usage={{ fetchedAt: usageSnapshot.fetchedAt, providers: [makeUsageProvider({ id: "grok", label: "Grok", status: "auth-expired", message: "Sign in again." }), makeUsageProvider({ id: "gemini", label: "Gemini", status: "no-credentials", message: "No Antigravity Tools account found." }), makeUsageProvider({ id: "kimi", label: "Kimi", status: "no-credentials" })] }} /> },
       { id: "usage-empty", title: "Usage · empty", frame: "sidebar", render: () => <AgentDockFixture openUsage /> },
       { id: "usage-loading", title: "Usage · loading", frame: "sidebar", render: () => <AgentDockFixture openUsage usageLoading /> },

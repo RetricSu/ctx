@@ -66,6 +66,9 @@ export const DESKTOP_IPC = {
   updateAppSettings: "ctx-desktop:app:update-settings",
   inspectPhoneBridge: "ctx-desktop:phone:inspect",
   updatePhoneBridge: "ctx-desktop:phone:update",
+  startPhoneTunnel: "ctx-desktop:phone:tunnel-start",
+  stopPhoneTunnel: "ctx-desktop:phone:tunnel-stop",
+  phoneBridgeEvent: "ctx-desktop:phone:event",
   inspectRuntimes: "ctx-desktop:runtime:inspect-all",
   listRuntimeModels: "ctx-desktop:runtime:list-models",
   inspectUsage: "ctx-desktop:usage:inspect",
@@ -431,6 +434,12 @@ export interface PhoneBridgeStatus {
   pin: string;
   activeCall: boolean;
   error: string | null;
+  tunnel: {
+    state: "unavailable" | "stopped" | "starting" | "running" | "failed";
+    publicUrl: string | null;
+    detail: string;
+    installCommand: string;
+  };
 }
 
 export interface UpdatePhoneBridgeInput {
@@ -445,6 +454,9 @@ export interface DesktopApi {
   updateAppSettings(settings: AppSettings): Promise<AppSettings>;
   inspectPhoneBridge(): Promise<PhoneBridgeStatus>;
   updatePhoneBridge(input: UpdatePhoneBridgeInput): Promise<PhoneBridgeStatus>;
+  startPhoneTunnel(): Promise<PhoneBridgeStatus>;
+  stopPhoneTunnel(): Promise<PhoneBridgeStatus>;
+  onPhoneBridgeEvent(listener: (status: PhoneBridgeStatus) => void): () => void;
   inspectRuntimes(): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;

@@ -8,6 +8,7 @@ import type { ProjectService } from "./project-service.js";
 import type { TaskRunService } from "./run-service.js";
 import type { LocalSpeechService } from "./speech-service.js";
 import { PHONE_PWA_HTML, PHONE_PWA_MANIFEST, PHONE_PWA_SERVICE_WORKER } from "./phone-pwa.js";
+import { PhoneTunnelService, type PhoneTunnelStatus } from "./phone-tunnel-service.js";
 
 const DEFAULT_PORT = 4100;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
@@ -21,6 +22,7 @@ export interface PhoneBridgeStatus {
   pin: string;
   activeCall: boolean;
   error: string | null;
+  tunnel: PhoneTunnelStatus;
 }
 
 export interface UpdatePhoneBridgeInput {
@@ -40,6 +42,8 @@ export class PhoneBridgeService {
   private socketServer: WebSocketServer | null = null;
   private activeSocket: WebSocket | null = null;
   private error: string | null = null;
+  private readonly tunnel: PhoneTunnelService;
+  private readonly listeners = new Set<(status: PhoneBridgeStatus) => void>();
 
   constructor(private readonly options: {
     stateRoot: string;
@@ -47,8 +51,12 @@ export class PhoneBridgeService {
     projectService: Pick<ProjectService, "listProjects">;
     runService: Pick<TaskRunService, "sendManagerDesk" | "subscribe">;
     speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream" | "synthesize">;
+    tunnelService?: PhoneTunnelService;
     host?: string;
-  }) {}
+  }) {
+    this.tunnel = options.tunnelService ?? new PhoneTunnelService();
+    this.tunnel.subscribe(() => this.emit());
+  }
 
   async initialize(): Promise<void> {
     try {
@@ -58,6 +66,7 @@ export class PhoneBridgeService {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.error = errorMessage(error);
       await this.persist();
     }
+    await this.tunnel.inspect();
     if (this.config.enabled) await this.start().catch((error) => { this.error = errorMessage(error); });
   }
 
@@ -70,7 +79,13 @@ export class PhoneBridgeService {
       pin: this.config.pin,
       activeCall: this.activeSocket?.readyState === WebSocket.OPEN,
       error: this.error,
+      tunnel: this.tunnel.status(),
     };
+  }
+
+  subscribe(listener: (status: PhoneBridgeStatus) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   async update(input: UpdatePhoneBridgeInput): Promise<PhoneBridgeStatus> {
@@ -93,10 +108,23 @@ export class PhoneBridgeService {
     } catch (error) {
       this.error = errorMessage(error);
     }
-    return this.status();
+    return this.emit();
+  }
+
+  async startTunnel(): Promise<PhoneBridgeStatus> {
+    if (!this.config.enabled || !this.server?.listening) await this.update({ enabled: true });
+    if (!this.server?.listening) throw new Error(this.error ?? "Phone Bridge is not listening.");
+    await this.tunnel.start(`http://127.0.0.1:${this.config.port}`);
+    return this.emit();
+  }
+
+  async stopTunnel(): Promise<PhoneBridgeStatus> {
+    await this.tunnel.stop();
+    return this.emit();
   }
 
   async stop(): Promise<void> {
+    await this.tunnel.stop();
     this.activeSocket?.close(1001, "Phone Bridge stopped");
     this.activeSocket = null;
     this.socketServer?.close();
@@ -161,6 +189,7 @@ export class PhoneBridgeService {
 
   private acceptCall(socket: WebSocket): void {
     this.activeSocket = socket;
+    this.emit();
     let repoId = "";
     let streamOpen = false;
     let turn = 0;
@@ -229,6 +258,7 @@ export class PhoneBridgeService {
     });
     socket.on("close", () => {
       unsubscribe(); turn++; if (this.activeSocket === socket) this.activeSocket = null;
+      this.emit();
       void this.options.speechService.cancelStream().catch(() => undefined);
     });
   }
@@ -265,6 +295,12 @@ export class PhoneBridgeService {
   }
 
   private get configPath(): string { return path.join(this.options.stateRoot, "phone-bridge.json"); }
+
+  private emit(): PhoneBridgeStatus {
+    const status = this.status();
+    for (const listener of this.listeners) listener(status);
+    return status;
+  }
 }
 
 function normalizeConfig(value: Partial<PersistedPhoneBridgeConfig>): PersistedPhoneBridgeConfig {

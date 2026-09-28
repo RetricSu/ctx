@@ -61,6 +61,7 @@ import {
   type TrayPreview,
   type AppSettings,
   type UpdatePhoneBridgeInput,
+  type PhoneBridgeStatus,
   type StartPairWatchInput,
   type TrayHistoryWindow,
   type UsageEventPayload,
@@ -72,6 +73,13 @@ const api: DesktopApi = Object.freeze({
   updateAppSettings: (settings: AppSettings) => ipcRenderer.invoke(DESKTOP_IPC.updateAppSettings, settings),
   inspectPhoneBridge: () => ipcRenderer.invoke(DESKTOP_IPC.inspectPhoneBridge),
   updatePhoneBridge: (input: UpdatePhoneBridgeInput) => ipcRenderer.invoke(DESKTOP_IPC.updatePhoneBridge, input),
+  startPhoneTunnel: () => ipcRenderer.invoke(DESKTOP_IPC.startPhoneTunnel),
+  stopPhoneTunnel: () => ipcRenderer.invoke(DESKTOP_IPC.stopPhoneTunnel),
+  onPhoneBridgeEvent: (listener: (status: PhoneBridgeStatus) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, status: PhoneBridgeStatus) => listener(status);
+    ipcRenderer.on(DESKTOP_IPC.phoneBridgeEvent, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.phoneBridgeEvent, wrapped);
+  },
   inspectRuntimes: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntimes),
   listRuntimeModels: (input: ListRuntimeModelsInput) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, input),
   inspectUsage: (input: InspectUsageInput) => ipcRenderer.invoke(DESKTOP_IPC.inspectUsage, input),

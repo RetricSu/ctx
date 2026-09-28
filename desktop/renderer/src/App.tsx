@@ -774,6 +774,20 @@ export function App(): ReactElement {
     } catch (error) { setNotice(errorMessage(error)); }
   }, []);
 
+  const startPhoneTunnel = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try { setPhoneBridge(await api.startPhoneTunnel()); }
+    catch (error) { setNotice(errorMessage(error)); }
+  }, []);
+
+  const stopPhoneTunnel = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try { setPhoneBridge(await api.stopPhoneTunnel()); }
+    catch (error) { setNotice(errorMessage(error)); }
+  }, []);
+
   const inspectRuntime = useCallback(async () => {
     setRuntime({ status: "checking", inspection: null, message: "Checking agent runtimes…" });
     try {
@@ -2463,6 +2477,12 @@ export function App(): ReactElement {
     void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo(), loadAppSettings(), loadPhoneBridge()]);
   }, [inspectRuntime, loadAppInfo, loadAppSettings, loadPhoneBridge, refreshWorkspace]);
 
+  useEffect(() => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    return api.onPhoneBridgeEvent(setPhoneBridge);
+  }, []);
+
   useEffect(() => () => {
     disposeComposerDrafts(composerDraftsRef.current, releasePreviewUrl);
     for (const attachment of composerImageAttachmentsRef.current) releasePreviewUrl(attachment.previewUrl);
@@ -3114,6 +3134,8 @@ export function App(): ReactElement {
         onUpdateAcceptCheck={(repoId, acceptCheck, acceptCheckTimeoutMs) => void updateAcceptCheck(repoId, acceptCheck, acceptCheckTimeoutMs)}
         onUpdateAppSettings={(settings) => void updateAppSettings(settings)}
         onUpdatePhoneBridge={(input) => void updatePhoneBridge(input)}
+        onStartPhoneTunnel={() => void startPhoneTunnel()}
+        onStopPhoneTunnel={() => void stopPhoneTunnel()}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
         onOpenTaskSearch={() => setTaskSearchOpen(true)}
