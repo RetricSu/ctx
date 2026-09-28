@@ -283,6 +283,7 @@ test("desk prompt keeps Manager identity and forbids delivery without a task bri
   assert.match(prompt.system, /inspect_floor/);
   assert.match(prompt.system, /read_task_transcript/);
   assert.match(prompt.system, /message_task_owner/);
+  assert.match(prompt.system, /manager-supervisor turn is a narrow action authorized/);
   assert.match(prompt.system, /You do not own construction work/);
   assert.match(prompt.system, /Do not write code or accept delivery/);
   assert.match(prompt.system, /do not treat every question, idea, or discussion as a task/i);

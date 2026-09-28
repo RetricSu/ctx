@@ -51,6 +51,8 @@ export interface ToolApprovalRequest {
 
 export type ToolApprovalHandler = (request: ToolApprovalRequest) => Promise<boolean>;
 
+export type ToolAuthorizer = (toolName: string) => { allowed: boolean; reason?: string };
+
 export interface ToolDefinition {
   name: string;
   description: string;
@@ -95,13 +97,14 @@ export async function openAgentToolSession(options: {
   context: ToolContext;
   tools: ToolDefinition[];
   approve?: ToolApprovalHandler;
+  authorize?: ToolAuthorizer;
   piRuntimeId?: PiAdapterRuntimeId;
 }): Promise<AgentToolSession> {
   const tools = selectTools(options.tools, options.context);
   if (tools.length === 0) throw new Error("No Agent tools are visible in this session.");
   const token = randomBytes(24).toString("hex");
   const dir = path.join(os.tmpdir(), `ctx-agent-tools-${randomBytes(6).toString("hex")}`);
-  const host = new ToolHost(options.context, tools, options.approve);
+  const host = new ToolHost(options.context, tools, options.approve, options.authorize);
   const server = createServer((request, response) => {
     if (request.method !== "POST" || request.url !== "/invoke" || request.headers.authorization !== `Bearer ${token}`) {
       response.writeHead(404).end();
@@ -180,6 +183,7 @@ class ToolHost {
     private readonly context: ToolContext,
     tools: ToolDefinition[],
     private readonly approve: ToolApprovalHandler | undefined,
+    private readonly authorize: ToolAuthorizer | undefined,
   ) {
     this.toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
   }
@@ -192,6 +196,12 @@ class ToolHost {
     if (this.closed) throw new Error("Task is no longer active.");
     const tool = this.toolsByName.get(name);
     if (!tool) throw new Error(`Unknown tool: ${name}`);
+    if (this.authorize) {
+      const auth = this.authorize(name);
+      if (!auth.allowed) {
+        throw new Error(auth.reason ?? `Tool ${name} is not permitted.`);
+      }
+    }
     if (toolCallId) {
       const cached = this.callResults.get(`${name}:${toolCallId}`);
       if (cached !== undefined) return cached;

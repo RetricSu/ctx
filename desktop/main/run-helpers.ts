@@ -189,9 +189,9 @@ export function imageMimeTypeForPath(filePath: string): ImageAttachmentMimeType 
 
 export function ownerFollowupPromptText(followup: {
   message: string;
-  source?: FollowupSource;
-  pairAgentName?: string;
-  reason?: string;
+  source?: FollowupSource | undefined;
+  pairAgentName?: string | undefined;
+  reason?: string | undefined;
 }): string {
   const message = followup.message.trim();
   if (followup.source === "pair-question") {

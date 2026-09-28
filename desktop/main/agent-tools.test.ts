@@ -1967,6 +1967,34 @@ test("Pi adapters emit valid parameters for tools with no inputs", async () => {
   }
 });
 
+test("ToolHost enforces authorize callback for all tools including auto-approved", async () => {
+  let executed = 0;
+  const autoTool = stubTool({
+    name: "auto_action",
+    policy: { risk: "low", approval: "auto" },
+    parse: () => ({}),
+    execute: async () => {
+      executed += 1;
+      return "done";
+    },
+  });
+  let allowed = false;
+  const session = await openAgentToolSession({
+    context,
+    tools: [autoTool],
+    authorize: (name) => allowed ? { allowed: true } : { allowed: false, reason: `Tool ${name} is blocked by policy.` },
+  });
+  try {
+    await assert.rejects(session.invoke("auto_action", {}), /Tool auto_action is blocked by policy/);
+    assert.equal(executed, 0);
+    allowed = true;
+    assert.equal(await session.invoke("auto_action", {}), "done");
+    assert.equal(executed, 1);
+  } finally {
+    await session.close();
+  }
+});
+
 test("human-approval tools fail closed unless approve returns true", async () => {
   let executed = 0;
   const requests: string[] = [];

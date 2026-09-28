@@ -33,6 +33,7 @@ import type {
   ImageAttachmentMimeType,
   LiveAgentSession,
   LiveSessionSnapshot,
+  ManagerSupervisorMode,
   MemoryInterview,
   ProjectContextSnapshot,
   RuntimeId,
@@ -861,6 +862,8 @@ export function App(): ReactElement {
             updatedAt: project.updatedAt,
             acceptCheck: project.acceptCheck,
             acceptCheckTimeoutMs: project.acceptCheckTimeoutMs,
+            ...(project.managerSupervisorMode ? { managerSupervisorMode: project.managerSupervisorMode } : {}),
+            ...(project.managerSupervisorMaxConcurrent !== undefined ? { managerSupervisorMaxConcurrent: project.managerSupervisorMaxConcurrent } : {}),
           }
         : project));
     } catch (error) {
@@ -1373,6 +1376,18 @@ export function App(): ReactElement {
       setBusyAction(null);
     }
   }, [activeProject, loadProjectCandidates, refreshProjectById, refreshWorkspace]);
+
+  const handleToggleSupervisor = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api || !activeProject) return;
+    const nextMode: ManagerSupervisorMode = activeProject.managerSupervisorMode === "review_and_continue" ? "off" : "review_and_continue";
+    try {
+      const updated = await api.updateProjectSupervisorMode({ repoId: activeProject.repoId, mode: nextMode });
+      setProjects((current) => current.map((p) => p.repoId === updated.repoId ? updated : p));
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, [activeProject]);
 
   const startTask = useCallback(async (
     task: TaskRecord,
@@ -3278,6 +3293,8 @@ export function App(): ReactElement {
                 liveSessions={liveSessions}
                 selectedTaskId={selectedTaskId}
                 nowMs={floorNowMs}
+                supervisorMode={activeProject?.managerSupervisorMode ?? "off"}
+                onToggleSupervisor={handleToggleSupervisor}
                 onSelectTask={selectTask}
                 onNewTask={startProjectTask}
                 onFloorClick={() => {

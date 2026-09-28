@@ -20,9 +20,11 @@ import type {
   DeliveryImpactCard,
   DeliveryReview,
   DesktopApi,
+  FollowupSource,
   ProjectTerminalEvent,
   HandoffProgressPhase,
   LiveAgentSession,
+  ManagerSupervisorMode,
   RosterOwner,
   RuntimeInventory,
   RuntimeModelCatalog,
@@ -270,6 +272,8 @@ function FloorPanel(props: {
   selectedTaskId?: string | null;
   nowMs?: number;
   initialView?: FloorView;
+  supervisorMode?: ManagerSupervisorMode | undefined;
+  onToggleSupervisor?: (() => void) | undefined;
   onFloorClick?: (() => void) | undefined;
   onNewTask?: (() => void) | undefined;
 }): ReactElement {
@@ -281,6 +285,8 @@ function FloorPanel(props: {
       liveSessions={props.live ?? []}
       selectedTaskId={props.selectedTaskId ?? null}
       nowMs={props.nowMs ?? Date.parse(now)}
+      supervisorMode={props.supervisorMode}
+      onToggleSupervisor={props.onToggleSupervisor}
       {...(props.initialView !== undefined ? { initialView: props.initialView } : {})}
       onSelectTask={() => undefined}
       onNewTask={props.onNewTask ?? (() => undefined)}
@@ -329,11 +335,13 @@ function FloorDeskPanel(props: {
   tasks: TaskRecord[];
   runs?: AgentRun[];
   live?: LiveAgentSession[];
+  supervisorMode?: ManagerSupervisorMode;
+  onToggleSupervisor?: (() => void) | undefined;
   sessions: Array<{
     id: string;
     status?: AgentRunStatus;
     issue?: string | null;
-    messages: Array<{ role: "user" | "assistant"; text: string }>
+    messages: Array<{ role: "user" | "assistant"; text: string; source?: FollowupSource }>
     /** Runtime-switch handoff status events to surface in the thread (e.g. "Summarizing…"). */
     statusNotices?: Array<{ message: string }>;
   }>;
@@ -360,7 +368,7 @@ function FloorDeskPanel(props: {
         kind: "run",
         taskId: deskTask,
         event: (message.role === "user"
-          ? { taskId: deskTask, runId: session.id, kind: "followup", messageId: `desk-m-${minute}`, message: message.text, status: "sent", source: "followup" }
+          ? { taskId: deskTask, runId: session.id, kind: "followup", messageId: `desk-m-${minute}`, message: message.text, status: "sent", source: message.source ?? "followup" }
           : { taskId: deskTask, runId: session.id, kind: "text", sessionId: `session-${session.id}`, text: message.text }) as TaskRunEvent,
         sequence: minute,
         createdAt: at,
@@ -414,6 +422,8 @@ function FloorDeskPanel(props: {
           tasks={props.tasks}
           {...(props.runs ? { runs: props.runs } : {})}
           {...(props.live ? { live: props.live } : {})}
+          supervisorMode={props.supervisorMode}
+          onToggleSupervisor={props.onToggleSupervisor}
           onFloorClick={() => setDeskOpen(false)}
         />
       </div>
@@ -3313,6 +3323,39 @@ const catalog: FixtureSection[] = [
                 { role: "assistant" as const, text: `Round ${session + 1} answered: the docs pass is still queued; **Wire the composer queue** keeps running and the bricks stay on the floor above.` },
               ],
             }))}
+          />
+        ),
+      },
+      {
+        id: "desk-supervisor",
+        title: "Manager desk · supervisor",
+        note: "automated supervisor prompt rendered distinctly with Supervisor origin, not as a human user message",
+        width: 720,
+        render: () => (
+          <FloorDeskPanel
+            deskOpen
+            supervisorMode="review_and_continue"
+            tasks={[
+              makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
+              makeFloorTask("q1", "ready_to_run", "Docs pass"),
+            ]}
+            runs={[makeFloorRun("d1", 42 * 60_000)]}
+            sessions={[
+              {
+                id: "desk-run-1",
+                messages: [
+                  {
+                    role: "user",
+                    source: "manager-supervisor",
+                    text: "[Manager Supervisor]\nProject supervision is enabled by the user.\nTask \"Accept the sidebar rename\" (d1) entered delivery_review at revision delivery:d1:r1:2026-09-02T08:42:00.000Z.\nInspect only this task. If its evidence is sufficient, call accept_task.\nIf acceptance fails or correction is needed, send one bounded message_task_owner intervention.\nNever verify or mutate Context. Do not inspect unrelated tasks. Stop after this action.",
+                  },
+                  {
+                    role: "assistant",
+                    text: "Accepted delivery of task \"Accept the sidebar rename\" (d1) with check passed (exit 0).",
+                  },
+                ],
+              },
+            ]}
           />
         ),
       },

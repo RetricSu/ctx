@@ -23,6 +23,8 @@ import {
   type DeliveryReview,
   type MemoryInterview,
   type MemoryInterviewTurn,
+  type ManagerSupervisorMode,
+  isManagerSupervisorMode,
   type RuntimeId,
   type RuntimeTarget,
   type ProjectKind,
@@ -311,6 +313,22 @@ export class ProjectService {
       updatedAt: this.isoNow(),
     };
     if (!trimmed) delete state.repos[repoId]!.acceptCheck;
+    await this.saveState(state);
+    return this.toSavedProject(state.repos[repoId]!);
+  }
+
+  async updateProjectSupervisorMode(repoId: string, mode: ManagerSupervisorMode, maxConcurrent?: number): Promise<SavedProject> {
+    if (!isManagerSupervisorMode(mode)) throw new Error(`Invalid supervisor mode: ${mode}`);
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+    const concurrent = maxConcurrent !== undefined ? Math.max(1, Math.min(16, maxConcurrent)) : (repo.managerSupervisorMaxConcurrent ?? 1);
+    state.repos[repoId] = {
+      ...repo,
+      managerSupervisorMode: mode,
+      managerSupervisorMaxConcurrent: concurrent,
+      updatedAt: this.isoNow(),
+    };
     await this.saveState(state);
     return this.toSavedProject(state.repos[repoId]!);
   }
@@ -2333,6 +2351,8 @@ export class ProjectService {
       updatedAt: repo.updatedAt,
       acceptCheck: repo.acceptCheck ?? "",
       acceptCheckTimeoutMs: repo.acceptCheckTimeoutMs ?? this.checkTimeoutMs,
+      managerSupervisorMode: repo.managerSupervisorMode ?? "off",
+      managerSupervisorMaxConcurrent: repo.managerSupervisorMaxConcurrent ?? 1,
     };
   }
 
@@ -2350,6 +2370,8 @@ export class ProjectService {
       // Project settings (e.g. the acceptance check) survive preflight rebuilds.
       ...(existing?.acceptCheck ? { acceptCheck: existing.acceptCheck } : {}),
       ...(existing?.acceptCheckTimeoutMs !== undefined ? { acceptCheckTimeoutMs: existing.acceptCheckTimeoutMs } : {}),
+      ...(existing?.managerSupervisorMode ? { managerSupervisorMode: existing.managerSupervisorMode } : {}),
+      ...(existing?.managerSupervisorMaxConcurrent !== undefined ? { managerSupervisorMaxConcurrent: existing.managerSupervisorMaxConcurrent } : {}),
     };
   }
 

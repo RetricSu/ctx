@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactElement } from "react";
 import { Plus } from "lucide-react";
-import type { AgentDefinition, AgentSquad, FloorRun, LiveAgentSession, TaskRecord } from "../../../shared/ipc.js";
+import type { AgentDefinition, AgentSquad, FloorRun, LiveAgentSession, ManagerSupervisorMode, TaskRecord } from "../../../shared/ipc.js";
 import {
   brickAriaDetail,
   buildTaskFloor,
@@ -23,6 +23,8 @@ export interface TaskFloorProps {
   selectedTaskId: string | null;
   nowMs: number;
   initialView?: FloorView;
+  supervisorMode?: ManagerSupervisorMode | undefined;
+  onToggleSupervisor?: (() => void) | undefined;
   onSelectTask(task: TaskRecord): void;
   onNewTask?: (() => void) | undefined;
   onFloorClick?: (() => void) | undefined;
@@ -122,28 +124,44 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
           <span>New task</span>
         </button>
       ) : null}
-      <div
-        className="floor-view-toggle segmented compact"
-        role="group"
-        aria-label="Floor view"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <button
-          type="button"
-          className={view === "global" ? "is-active" : ""}
-          aria-pressed={view === "global"}
-          onClick={() => handleViewChange("global")}
+      <div className="floor-toolbar-actions">
+        {props.onToggleSupervisor || props.supervisorMode !== undefined ? (
+          <button
+            type="button"
+            className={`floor-supervisor-toggle${props.supervisorMode === "review_and_continue" ? " is-active" : ""}`}
+            aria-pressed={props.supervisorMode === "review_and_continue"}
+            title={props.supervisorMode === "review_and_continue" ? "Manager Supervisor is active for this project" : "Enable Manager Supervisor for this project"}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onToggleSupervisor?.();
+            }}
+          >
+            <span>Supervisor</span>
+          </button>
+        ) : null}
+        <div
+          className="floor-view-toggle segmented compact"
+          role="group"
+          aria-label="Floor view"
+          onClick={(event) => event.stopPropagation()}
         >
-          Floor
-        </button>
-        <button
-          type="button"
-          className={view === "board" ? "is-active" : ""}
-          aria-pressed={view === "board"}
-          onClick={() => handleViewChange("board")}
-        >
-          Board
-        </button>
+          <button
+            type="button"
+            className={view === "global" ? "is-active" : ""}
+            aria-pressed={view === "global"}
+            onClick={() => handleViewChange("global")}
+          >
+            Floor
+          </button>
+          <button
+            type="button"
+            className={view === "board" ? "is-active" : ""}
+            aria-pressed={view === "board"}
+            onClick={() => handleViewChange("board")}
+          >
+            Board
+          </button>
+        </div>
       </div>
     </div>
   );

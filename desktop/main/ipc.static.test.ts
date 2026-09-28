@@ -276,6 +276,15 @@ test("project acceptance check updates stay behind validated IPC", () => {
   assert.match(ipcSource, /return runService\.getLatestDeliveryReview\(taskId\)/);
 });
 
+test("supervisor mode updates stay behind validated IPC and reject renderer spoofing", () => {
+  assert.match(ipcSource, /DESKTOP_IPC\.updateProjectSupervisorMode/);
+  assert.match(ipcSource, /assertString\(parsed\.repoId, "repoId"\)/);
+  assert.match(ipcSource, /isManagerSupervisorMode\(parsed\.mode\)/);
+  assert.match(ipcSource, /projectService\.updateProjectSupervisorMode/);
+  assert.match(ipcSource, /runService\.notifyRepoChanged\(parsed\.repoId\)/);
+  assert.match(ipcSource, /input\.source === "manager-supervisor"/);
+});
+
 test("todo image attachments park through dedicated validated IPC and clear on first run", () => {
   assert.match(ipcSource, /DESKTOP_IPC\.setTaskPendingInitialAttachments/);
   assert.match(ipcSource, /return runService\.setTaskPendingInitialAttachments\(assertSetTaskPendingInitialAttachmentsInput\(input\)\)/);

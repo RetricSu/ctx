@@ -217,6 +217,17 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
       flushTools();
       if (event.kind === "followup") {
         if (event.source === "initial" || event.status !== "sent") continue;
+        if (event.source === "manager-supervisor") {
+          rendered.push(
+            <aside className="manager-supervisor-message" aria-label="Supervisor" data-run-id={event.runId || undefined} key={item.id}>
+              <span className="chip">Supervisor</span>
+              <div className="manager-supervisor-body">
+                <MarkdownMessage text={event.message} />
+              </div>
+            </aside>,
+          );
+          continue;
+        }
         rendered.push(
           <div className="user-message-group" data-run-id={event.runId || undefined} key={item.id}>
             {event.attachments?.length ? <MessageAttachmentList attachments={event.attachments} /> : null}
