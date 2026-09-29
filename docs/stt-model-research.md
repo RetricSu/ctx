@@ -1,4 +1,4 @@
-# 本地流式 STT 模型调研：替换当前 whisper-small 集成
+# 本地流式语音模型调研：电话 STT / TTS
 
 > 调研日期：2026-09-01
 > 范围：当前 ctx Desktop 语音链路代码（`desktop/main/speech-*.ts`、
@@ -18,6 +18,71 @@
 > 双层 CER 全过；三次连跑结果稳定。实测发现两点已处理：greedy_search 对部分
 > 合成英语音频会锁死在全 blank（换 modified_beam_search 修复）；Kokoro 输出为
 > 24 kHz（验收脚本内重采样到 16 kHz 再喂流）。
+
+## 2026-09-29 电话链路复核：Pocket TTS 与 Qwen3
+
+前一版结论过度偏向“项目里已经接好的 sherpa/Kokoro”，没有把 Apple Silicon
+上已经成熟的新 runtime 和这台目标机器的真实表现摆在首位。本节覆盖旧结论；
+旧章节保留用于解释现有实现的演进。
+
+目标机器是 **MacBook Air M1、8 核、16 GB**。以下数字分为两类：标为“本机”
+的是在该机器上、使用已经缓存的模型实测；其余明确标为上游数据。
+
+| 用途 | 候选 | 流式形态 | M1 / 16 GB 结论 | 决策 |
+| --- | --- | --- | --- | --- |
+| 英文 TTS | **Pocket TTS 100M** | 原生逐块输出 | **产品路径实测**：缓存模型后 worker 准备 0.50s，首包 0.60s；生成 3.44s 音频耗时 0.73s，RTF 0.21。独立 Rust/Candle 冷进程基准首包 0.50s、RTF 0.62、峰值 RSS 约 0.75GB | **英文电话默认**。通过项目已有 `sherpa-onnx-node` worker 运行官方 int8 包，不增加 sidecar |
+| 多语 TTS | Qwen3-TTS 0.6B | 原生双轨流式 | 本机 MLX 8-bit：加载 4.73s；热态首包 0.74s，RTF 1.19。上游纯 C/Metal 在同款 M1 报告热态首包 0.469s、RTF 约 0.60 | 质量/风格上限更高，但当前 MLX runtime 不够快；若以后恢复中文，优先验证纯 C/Metal，不直接带 Python/MLX 进安装包 |
+| 实时 STT | 当前中英 Zipformer int8 | 真流式 Transducer | 已在产品运行，低资源、增量稳定；精度有限 | 继续负责讲话中的即时反馈，不承担最终文本质量 |
+| 终稿 STT | **Qwen3-ASR 0.6B** | 官方模型支持流式；Apple MLX 社区 runtime 有增量实现 | **本机 MLX**：10.05s 中英混说离线热态 2.85s，RTF 0.283，文本完全命中参考；实验流式首结果 1.21s，但尾部精修出现重复/改错，不能替换实时层 | **高质量终稿首选**；先作为松手后的第二遍识别，保留 Zipformer partial。正式接入要做 sidecar 打包和真实电话语料 CER 验收 |
+| 终稿 STT | SenseVoice int8（当前） | 非流式，整段快速识别 | 已随产品交付，约 166MB；电话旧代码却显式跳过了它 | 立即恢复电话终稿精修，作为 Qwen3-ASR sidecar 落地前的稳定默认 |
+
+### 为什么现在选 Pocket TTS
+
+- 用户已决定电话回复统一使用英文。Pocket TTS 当前官方语言包括英语、法语、
+  德语、葡萄牙语、意大利语和西班牙语，仍不含中文；这个限制不再阻塞电话场景。
+- 官方实现是 100M、CPU 优先、真流式，官方给出的首包约 200ms；本机现有
+  Rust/Candle 端口实测也达到 0.50s 冷首包和 0.62 RTF，说明不是纸面候选。
+- 相比 Qwen3-TTS，Pocket 的体积、常驻内存和运行时复杂度都更适合电话专线。
+  Qwen3-TTS 保留为更自然、更可控但更重的“高质量声音”选项。
+
+实际接入没有引用开发机上的 `/Users/.../Desktop/pocket-tts-rust`。项目已有的
+`sherpa-onnx-node@1.13.6` 原生支持 Pocket，speech worker 复用既有的受限下载、
+解包和目录校验流程获取约 98 MB 的官方 int8 模型，并读取模型包内的 `bria.wav`
+作为参考音色。电话专线显式选择 Pocket provider；Kokoro 只保留给桌面端原有
+朗读能力，不在电话链路静默回退。首次实测下载并准备共 20.9s；缓存后新 worker
+准备 0.50s。WebSocket PCM 协议无需改变。
+
+### STT 的正确组合不是“让一个大模型包办一切”
+
+本机测试说明 Qwen3-ASR 0.6B 的**离线终稿**已经很强，但 Apple MLX 的实验
+流式解码还会在收尾时重复和改错；而 Zipformer 的优势正是持续增量、资源小。
+因此电话链路采用两遍结构：
+
+1. 录音期间由 Zipformer 处理 PCM，保留未来实时字幕能力；
+2. 用户轻点发送后，由终稿模型重跑整段；当前启用 SenseVoice，下一阶段换成
+   常驻 Qwen3-ASR 0.6B sidecar；
+3. 前端不再用振幅 VAD 猜测轮次。用户轻点开始、轻点发送，环境噪声不会自行
+   开启一次错误识别，短停顿也不会把一句话切碎。
+
+### 本次本机基准的可复现口径
+
+- Pocket TTS 基准：本机已有 `pocket-tts-cli` Rust/Candle release，CPU、Alba
+  voice、raw PCM streaming；首包以 stdout 第一块到达时间计，RTF 包含冷模型
+  加载。产品接入则使用 `sherpa-onnx-node` 与官方 int8 模型包。
+- Qwen3-TTS：`mlx-audio 0.4.2`，`Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit`，
+  Vivian、Chinese、0.5s streaming interval；同一进程连续两次，以第二次为热态。
+- Qwen3-ASR：`mlx-qwen3-asr 0.3.2`，官方 0.6B 权重，10.05s 的 sherpa 中英
+  混说测试音频；同一 session 连续两次，以第二次为热态。
+
+主要新来源：
+
+- Pocket TTS 官方仓库：`https://github.com/kyutai-labs/pocket-tts`
+- Qwen3-ASR 官方仓库：`https://github.com/QwenLM/Qwen3-ASR`
+- Qwen3-TTS 官方仓库：`https://github.com/QwenLM/Qwen3-TTS`
+- Qwen3-TTS 纯 C/Metal runtime 与 M1 benchmark：
+  `https://github.com/gabriele-mastrapasqua/qwen3-tts`
+- sherpa-onnx 两遍识别官方示例：
+  `https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/two-pass-speech-recognition-from-microphone.py`
 
 ## 结论先行
 
