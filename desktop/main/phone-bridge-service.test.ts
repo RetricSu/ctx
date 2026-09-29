@@ -32,7 +32,18 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
       return { text: this.turns === 1 ? "现在项目怎么样" : "KPI 那项是什么意思", provider: "fake", model: "fake" };
     },
     async cancelStream() { this.streamOpen = false; },
-    async synthesize(text: string, _language?: string, speakerId?: number) { this.synthesized.push(text); this.speakerIds.push(speakerId); return { audio: new Uint8Array([1, 2, 3]), mimeType: "audio/wav" as const, provider: "fake", model: "fake", text }; },
+    async synthesizeStream(
+      text: string,
+      _language: string | undefined,
+      speakerId: number | undefined,
+      options: { signal?: AbortSignal; onChunk(chunk: { pcm: Uint8Array; sampleRate: number; progress: number }): void },
+    ) {
+      this.synthesized.push(text);
+      this.speakerIds.push(speakerId);
+      if (options.signal?.aborted) return;
+      options.onChunk({ pcm: new Uint8Array([1, 0, 2, 0]), sampleRate: 24_000, progress: 0.5 });
+      options.onChunk({ pcm: new Uint8Array([3, 0, 4, 0]), sampleRate: 24_000, progress: 1 });
+    },
   };
   const service = new PhoneBridgeService({
     stateRoot,
@@ -90,7 +101,8 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "现在项目怎么样"));
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "KPI 那项是什么意思"));
     assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "听得到。先说结论，"));
-    assert.equal(messages.filter((message) => message.type === "audio:chunk" && message.audio === "AQID").length >= 2, true);
+    assert.equal(messages.filter((message) => message.type === "audio:pcm").length >= 4, true);
+    assert.ok(messages.some((message) => message.type === "audio:start" && Number(message.sampleRate) === 24_000));
     assert.equal(managerMessages.length, 2);
     assert.deepEqual(managerRepoIds, ["repo_2", "repo_2"]);
     assert.match(managerMessages[0]!, /只用自然口语/);
@@ -134,7 +146,7 @@ test("Phone Bridge acquires power blocker when listening and releases it on stop
       pushStreamChunk() {},
       async endStream() { return { text: "", provider: "fake", model: "fake" }; },
       async cancelStream() {},
-      async synthesize() { return { audio: new Uint8Array(), mimeType: "audio/wav" as const, provider: "fake", model: "fake", text: "" }; },
+      async synthesizeStream() {},
     },
     powerBlocker,
     host: "127.0.0.1",
@@ -178,22 +190,26 @@ function runCall(url: string, repoId: string): Promise<Array<Record<string, stri
     let secondTurnSent = false;
     const timer = setTimeout(() => { socket.close(); reject(new Error("Timed out waiting for phone response")); }, 3_000);
     socket.on("open", () => socket.send(JSON.stringify({ type: "call:start", repoId })));
-    socket.on("message", (data) => {
+    socket.on("message", (data, isBinary) => {
+      if (isBinary) {
+        messages.push({ type: "audio:pcm", audio: Buffer.from(data as Buffer).toString("hex") });
+        if (!secondTurnSent) {
+          secondTurnSent = true;
+          socket.send(JSON.stringify({ type: "call:interrupt" }));
+          setTimeout(() => {
+            socket.send(new Uint8Array([3, 0, 4, 0]));
+            socket.send(JSON.stringify({ type: "audio:vad_end" }));
+          }, 10);
+        } else if (messages.some((item) => item.type === "transcript:user" && item.text === "KPI 那项是什么意思")) {
+          clearTimeout(timer); socket.close(); resolve(messages);
+        }
+        return;
+      }
       const message = JSON.parse(data.toString()) as Record<string, string>;
       messages.push(message);
       if (message.type === "call:status" && message.state === "listening" && !messages.some((item) => item.type === "transcript:user")) {
         socket.send(new Uint8Array([1, 0, 2, 0]));
         socket.send(JSON.stringify({ type: "audio:vad_end" }));
-      }
-      if (message.type === "audio:chunk" && !secondTurnSent) {
-        secondTurnSent = true;
-        socket.send(JSON.stringify({ type: "call:interrupt" }));
-        setTimeout(() => {
-          socket.send(new Uint8Array([3, 0, 4, 0]));
-          socket.send(JSON.stringify({ type: "audio:vad_end" }));
-        }, 10);
-      } else if (message.type === "audio:chunk" && messages.some((item) => item.type === "transcript:user" && item.text === "KPI 那项是什么意思")) {
-        clearTimeout(timer); socket.close(); resolve(messages);
       }
     });
     socket.on("error", reject);

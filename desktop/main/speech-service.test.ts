@@ -142,6 +142,63 @@ test("Kokoro provider prepares and returns locally generated WAV audio through t
   await service.stop();
 });
 
+test("Kokoro streams PCM chunks from the speech worker and cancels on abort", async () => {
+  const requests: Array<{ id: number; type: string; targetId?: number }> = [];
+  const listeners: Partial<Record<"message" | "error" | "exit", (value: unknown) => void>> = {};
+  let streamRequestId = 0;
+  let streamCount = 0;
+  const fakeWorker = {
+    postMessage(request: { id: number; type: string; targetId?: number }): void {
+      requests.push(request);
+      if (request.type === "synthesize-stream") {
+        streamCount += 1;
+        streamRequestId = request.id;
+        queueMicrotask(() => {
+          listeners.message?.({
+            id: request.id,
+            audioChunk: new Uint8Array([1, 0, 2, 0]).buffer,
+            sampleRate: 24_000,
+            progress: 0.25,
+          });
+          if (streamCount === 1) listeners.message?.({ id: request.id, synthesisDone: true });
+        });
+      }
+    },
+    on(event: "message" | "error" | "exit", listener: (value: unknown) => void) {
+      listeners[event] = listener;
+      return this;
+    },
+    async terminate(): Promise<number> { return 0; },
+  };
+  const workerProvider = new TransformersJsSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/app/speech-models",
+    createWorker: () => fakeWorker as never,
+  });
+  const service = new LocalSpeechService(workerProvider, new KokoroSpeechProvider(workerProvider));
+  const completedChunks: Array<{ pcm: Uint8Array; sampleRate: number; progress: number }> = [];
+  await service.synthesizeStream("先汇报结论。", "zh-CN", 56, { onChunk: (chunk) => completedChunks.push(chunk) });
+  assert.deepEqual(Array.from(completedChunks[0]?.pcm ?? []), [1, 0, 2, 0]);
+
+  const controller = new AbortController();
+  const chunks: Array<{ pcm: Uint8Array; sampleRate: number; progress: number }> = [];
+
+  const streaming = service.synthesizeStream("马上汇报。", "zh-CN", 56, {
+    signal: controller.signal,
+    onChunk: (chunk) => {
+      chunks.push(chunk);
+      controller.abort();
+    },
+  });
+
+  await assert.rejects(streaming, (error: Error) => error.name === "AbortError");
+  assert.equal(streamRequestId > 0, true);
+  assert.deepEqual(Array.from(chunks[0]?.pcm ?? []), [1, 0, 2, 0]);
+  assert.equal(chunks[0]?.sampleRate, 24_000);
+  assert.ok(requests.some((request) => request.type === "synthesize-cancel" && request.targetId === streamRequestId));
+  await service.stop();
+});
+
 interface FakeStreamRequest {
   id: number;
   type: string;

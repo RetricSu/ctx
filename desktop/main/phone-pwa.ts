@@ -9,7 +9,7 @@ export const PHONE_PWA_MANIFEST = JSON.stringify({
 });
 
 export const PHONE_PWA_SERVICE_WORKER = `
-const CACHE = "ctx-manager-phone-v3";
+const CACHE = "ctx-manager-phone-v4";
 self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(["/", "/manifest.json"]))));
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", event => {
@@ -98,7 +98,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
 (() => {
   const el = id => document.getElementById(id);
   const auth=el("auth"), callStage=el("callStage"), readyControls=el("readyControls"), liveControls=el("liveControls"), status=el("status"), transcript=el("transcript"), orb=el("orb"), blank=el("blank"), oled=el("oled"), project=el("project"), call=el("call");
-  let token=localStorage.getItem("ctx-phone-token")||"", socket=null, stream=null, audioContext=null, processor=null, source=null, speaking=false, voiceMs=0, silenceMs=0, turnOpen=false, noiseFloor=.008, preRoll=[], preRollMs=0, timer=null, connectedAt=0, wakeLock=null, scheduledAt=0, playing=[];
+  let token=localStorage.getItem("ctx-phone-token")||"", socket=null, stream=null, audioContext=null, processor=null, source=null, speaking=false, voiceMs=0, silenceMs=0, turnOpen=false, noiseFloor=.008, preRoll=[], preRollMs=0, timer=null, connectedAt=0, wakeLock=null, scheduledAt=0, playing=[], playbackSampleRate=24000;
   const queryRepoId=new URLSearchParams(location.search).get("repoId"); if(queryRepoId)localStorage.setItem("ctx-phone-repo",queryRepoId); let repoId=queryRepoId||localStorage.getItem("ctx-phone-repo")||"";
   const setView = authed => { auth.classList.toggle("hidden",authed); callStage.classList.toggle("hidden",!authed); readyControls.classList.toggle("hidden",!authed); };
   const projectError=error=>{project.replaceChildren(new Option("项目不可用","")); project.disabled=true; call.disabled=true; transcript.textContent=error.message||"项目列表加载失败";};
@@ -124,13 +124,13 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     };
   };
   const stopCapture=()=>{ processor?.disconnect(); source?.disconnect(); stream?.getTracks().forEach(track=>track.stop()); processor=source=stream=null; voiceMs=silenceMs=preRollMs=0; turnOpen=false; preRoll=[]; noiseFloor=.008; };
-  const playChunk=async base64=>{ if(!audioContext)return; const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0)); const buffer=await audioContext.decodeAudioData(bytes.buffer.slice(0)); const node=audioContext.createBufferSource(); node.buffer=buffer; node.connect(audioContext.destination); const now=audioContext.currentTime; scheduledAt=Math.max(now+.02,scheduledAt); node.start(scheduledAt); scheduledAt+=buffer.duration; speaking=true; playing.push(node); node.onended=()=>{ playing=playing.filter(item=>item!==node); if(!playing.length)speaking=false; }; };
+  const playPcmChunk=arrayBuffer=>{ if(!audioContext||!arrayBuffer.byteLength)return; const view=new DataView(arrayBuffer), samples=new Float32Array(Math.floor(arrayBuffer.byteLength/2)); for(let i=0;i<samples.length;i++){const value=view.getInt16(i*2,true); samples[i]=value<0?value/32768:value/32767;} const buffer=audioContext.createBuffer(1,samples.length,playbackSampleRate); buffer.copyToChannel(samples,0); const node=audioContext.createBufferSource(); node.buffer=buffer; node.connect(audioContext.destination); const now=audioContext.currentTime; scheduledAt=Math.max(now+.02,scheduledAt); node.start(scheduledAt); scheduledAt+=buffer.duration; speaking=true; playing.push(node); node.onended=()=>{ playing=playing.filter(item=>item!==node); if(!playing.length)speaking=false; }; };
   const connect=async()=>{
     if(!repoId)throw new Error("请先选择项目"); project.disabled=true; call.disabled=true;
     audioContext ||= new AudioContext(); await audioContext.resume();
     const proto=location.protocol==="https:"?"wss":"ws"; socket=new WebSocket(proto+"://"+location.host+"/ws/call?token="+encodeURIComponent(token)); socket.binaryType="arraybuffer"; setStatus("ringing");
     socket.onopen=async()=>{ await startCapture(); socket.send(JSON.stringify({type:"call:start",repoId})); connectedAt=Date.now(); readyControls.classList.add("hidden"); liveControls.classList.remove("hidden"); blank.classList.remove("hidden"); timer=setInterval(()=>{ if(socket?.readyState===1) socket.send(JSON.stringify({type:"call:ping"})); status.dataset.time=String(Math.floor((Date.now()-connectedAt)/1000)); },10000); try{wakeLock=await navigator.wakeLock?.request("screen")}catch{} };
-    socket.onmessage=async event=>{ if(typeof event.data!=="string")return; const msg=JSON.parse(event.data); if(msg.type==="call:status")setStatus(msg.state); if(msg.type==="transcript:user"&&msg.isFinal)transcript.textContent="你："+msg.text; if(msg.type==="transcript:agent")transcript.textContent=(transcript.textContent.startsWith("Manager：")?transcript.textContent: "Manager：")+msg.textChunk; if(msg.type==="audio:chunk")await playChunk(msg.audio); if(msg.type==="call:interrupted")stopAudio(); if(msg.type==="call:error"){transcript.textContent=msg.message; setStatus("通话异常");} };
+    socket.onmessage=event=>{ if(event.data instanceof ArrayBuffer){playPcmChunk(event.data);return;} if(typeof event.data!=="string")return; const msg=JSON.parse(event.data); if(msg.type==="call:status")setStatus(msg.state); if(msg.type==="transcript:user"&&msg.isFinal)transcript.textContent="你："+msg.text; if(msg.type==="transcript:agent")transcript.textContent=(transcript.textContent.startsWith("Manager：")?transcript.textContent: "Manager：")+msg.textChunk; if(msg.type==="audio:start"&&Number.isFinite(msg.sampleRate)&&msg.sampleRate>0)playbackSampleRate=msg.sampleRate; if(msg.type==="call:interrupted")stopAudio(); if(msg.type==="call:error"){transcript.textContent=msg.message; setStatus("通话异常");} };
     socket.onclose=()=>{ if(liveControls.classList.contains("hidden"))return; setStatus("连接已断开"); setTimeout(()=>{ if(!liveControls.classList.contains("hidden")) connect().catch(()=>hangup()); },1500); };
   };
   el("authForm").onsubmit=async event=>{event.preventDefault(); el("authError").textContent=""; try{const response=await fetch("/api/auth",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pin:el("pin").value})}); const data=await response.json(); if(!response.ok)throw new Error(data.error||"验证失败"); token=data.token; localStorage.setItem("ctx-phone-token",token); setView(true); await loadProjects().catch(projectError);}catch(error){el("authError").textContent=error.message;}};

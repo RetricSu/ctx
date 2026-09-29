@@ -13,9 +13,12 @@ test("local STT uses whisper-small, detects language, and chunks long recordings
   assert.match(workerSource, /audioHasSpeech/);
 });
 
-test("local TTS uses the worker-safe synchronous sherpa path and the complete bilingual text rules", () => {
+test("local TTS keeps batch synthesis and adds cancellable streaming PCM generation", () => {
   assert.match(workerSource, /synthesizer\.generate\(\{/);
-  assert.doesNotMatch(workerSource, /synthesizer\.generateAsync\(/);
+  assert.match(workerSource, /synthesizer\.generateAsync\(\{/);
+  assert.match(workerSource, /onProgress: \(\{ samples, progress \}\) =>/);
+  assert.match(workerSource, /audioChunk/);
+  assert.match(workerSource, /cancelledSynthesis\.has\(request\.id\)/);
   assert.match(workerSource, /enableExternalBuffer: false/);
   assert.match(workerSource, /replace\(\/❓\/gu, "\?"\)/);
   assert.match(workerSource, /dictDir: path\.join\(modelRoot, "dict"\)/);
