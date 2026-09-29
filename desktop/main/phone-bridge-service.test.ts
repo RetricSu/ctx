@@ -109,6 +109,58 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
   }
 });
 
+test("Phone Bridge acquires power blocker when listening and releases it on stop or disable", async () => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-power-"));
+  const iconPath = path.join(stateRoot, "icon.png");
+  await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
+  const port = await unusedPort();
+  let acquired = 0;
+  let released = 0;
+  const powerBlocker = {
+    acquire() { acquired++; },
+    release() { released++; },
+  };
+  const service = new PhoneBridgeService({
+    stateRoot,
+    iconPath,
+    projectService: { listProjects: async () => [] } as never,
+    runService: {
+      subscribe() { return () => {}; },
+      async sendManagerDesk() { return { id: "run_1" }; },
+    } as never,
+    speechService: {
+      async prepareSynthesis() {},
+      async startStream() {},
+      pushStreamChunk() {},
+      async endStream() { return { text: "", provider: "fake", model: "fake" }; },
+      async cancelStream() {},
+      async synthesize() { return { audio: new Uint8Array(), mimeType: "audio/wav" as const, provider: "fake", model: "fake", text: "" }; },
+    },
+    powerBlocker,
+    host: "127.0.0.1",
+  });
+
+  await service.initialize();
+  assert.equal(acquired, 0);
+  assert.equal(released, 0);
+
+  await service.update({ port, enabled: true });
+  assert.equal(acquired, 1);
+  assert.equal(released, 0);
+
+  await service.update({ enabled: false });
+  assert.equal(acquired, 1);
+  assert.equal(released, 1);
+
+  await service.update({ enabled: true });
+  assert.equal(acquired, 2);
+  assert.equal(released, 1);
+
+  await service.stop();
+  assert.equal(acquired, 2);
+  assert.equal(released, 2);
+});
+
 async function unusedPort(): Promise<number> {
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

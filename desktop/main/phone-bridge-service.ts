@@ -34,6 +34,22 @@ export interface UpdatePhoneBridgeInput {
   resetPin?: boolean;
 }
 
+export interface PhonePowerBlocker {
+  acquire: () => void;
+  release: () => void;
+}
+
+export interface PhoneBridgeServiceOptions {
+  stateRoot: string;
+  iconPath: string;
+  projectService: Pick<ProjectService, "listProjects">;
+  runService: Pick<TaskRunService, "sendManagerDesk" | "subscribe">;
+  speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream" | "prepareSynthesis" | "synthesize">;
+  tunnelService?: PhoneTunnelService;
+  host?: string;
+  powerBlocker?: PhonePowerBlocker;
+}
+
 interface PersistedPhoneBridgeConfig { enabled: boolean; port: number; pin: string }
 interface FailureWindow { count: number; firstAt: number; lockedUntil: number }
 
@@ -48,15 +64,7 @@ export class PhoneBridgeService {
   private readonly tunnel: PhoneTunnelService;
   private readonly listeners = new Set<(status: PhoneBridgeStatus) => void>();
 
-  constructor(private readonly options: {
-    stateRoot: string;
-    iconPath: string;
-    projectService: Pick<ProjectService, "listProjects">;
-    runService: Pick<TaskRunService, "sendManagerDesk" | "subscribe">;
-    speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream" | "prepareSynthesis" | "synthesize">;
-    tunnelService?: PhoneTunnelService;
-    host?: string;
-  }) {
+  constructor(private readonly options: PhoneBridgeServiceOptions) {
     this.tunnel = options.tunnelService ?? new PhoneTunnelService();
     this.tunnel.subscribe(() => this.emit());
   }
@@ -127,6 +135,7 @@ export class PhoneBridgeService {
   }
 
   async stop(): Promise<void> {
+    try { this.options.powerBlocker?.release(); } catch {}
     await this.tunnel.stop();
     this.activeSocket?.close(1001, "Phone Bridge stopped");
     this.activeSocket = null;
@@ -159,6 +168,7 @@ export class PhoneBridgeService {
     });
     this.server = server;
     this.socketServer = socketServer;
+    try { this.options.powerBlocker?.acquire(); } catch {}
   }
 
   private async handleHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
