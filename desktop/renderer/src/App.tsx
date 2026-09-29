@@ -995,6 +995,7 @@ export function App(): ReactElement {
             acceptCheckTimeoutMs: project.acceptCheckTimeoutMs,
             ...(project.managerSupervisorMode ? { managerSupervisorMode: project.managerSupervisorMode } : {}),
             ...(project.managerSupervisorMaxConcurrent !== undefined ? { managerSupervisorMaxConcurrent: project.managerSupervisorMaxConcurrent } : {}),
+            ...(project.managerSupervisorTargetRunId ? { managerSupervisorTargetRunId: project.managerSupervisorTargetRunId } : {}),
           }
         : project));
     } catch (error) {
@@ -1508,17 +1509,37 @@ export function App(): ReactElement {
     }
   }, [activeProject, loadProjectCandidates, refreshProjectById, refreshWorkspace]);
 
-  const handleToggleSupervisor = useCallback(async () => {
+  const handleToggleSupervisor = useCallback(async (targetRunId?: string | null) => {
     const api = window.ctxDesktop;
     if (!api || !activeProject) return;
-    const nextMode: ManagerSupervisorMode = activeProject.managerSupervisorMode === "review_and_continue" ? "off" : "review_and_continue";
+    const isCurrentlyActive = activeProject.managerSupervisorMode === "review_and_continue";
+    let nextMode: ManagerSupervisorMode;
+    let nextRunId: string | null | undefined = targetRunId;
+
+    if (targetRunId !== undefined) {
+      if (isCurrentlyActive && activeProject.managerSupervisorTargetRunId === targetRunId) {
+        nextMode = "off";
+        nextRunId = null;
+      } else {
+        nextMode = "review_and_continue";
+        nextRunId = targetRunId;
+      }
+    } else {
+      nextMode = isCurrentlyActive ? "off" : "review_and_continue";
+      nextRunId = nextMode === "off" ? null : (deskTargetRunId ?? activeProject.managerSupervisorTargetRunId ?? null);
+    }
+
     try {
-      const updated = await api.updateProjectSupervisorMode({ repoId: activeProject.repoId, mode: nextMode });
+      const updated = await api.updateProjectSupervisorMode({
+        repoId: activeProject.repoId,
+        mode: nextMode,
+        targetRunId: nextRunId,
+      });
       setProjects((current) => current.map((p) => p.repoId === updated.repoId ? updated : p));
     } catch (error) {
       setNotice(errorMessage(error));
     }
-  }, [activeProject]);
+  }, [activeProject, deskTargetRunId]);
 
   const startTask = useCallback(async (
     task: TaskRecord,
@@ -3625,6 +3646,9 @@ export function App(): ReactElement {
               selectedKey={deskTargetSessionKey}
               onSelectSession={(key) => setDeskSessionKey(key)}
               onNewConversation={() => void newDeskConversation()}
+              supervisorMode={activeProject?.managerSupervisorMode ?? "off"}
+              supervisorTargetRunId={activeProject?.managerSupervisorTargetRunId ?? null}
+              onToggleSupervisor={handleToggleSupervisor}
               threadRef={deskThreadRef}
               timeline={deskTimeline}
               runs={deskRuns}

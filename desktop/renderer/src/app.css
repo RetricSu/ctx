@@ -9665,6 +9665,60 @@ button.composer-diff {
   color: var(--accent);
 }
 
+.floor-supervisor-dot,
+.desk-supervisor-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+  opacity: 0.6;
+}
+
+.floor-supervisor-toggle.is-active .floor-supervisor-dot,
+.desk-supervisor-toggle.is-active .desk-supervisor-dot {
+  opacity: 1;
+}
+
+.desk-supervisor-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-xs);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-2);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-out);
+}
+
+.desk-supervisor-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.desk-supervisor-toggle.is-active {
+  background: var(--surface-accent-subtle);
+  border-color: var(--border-accent);
+  color: var(--accent);
+}
+
+.desk-session-supervisor-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-accent-subtle);
+  color: var(--accent);
+  border: 1px solid var(--border-accent);
+  margin-left: 4px;
+}
+
 .floor-new-task-button {
   display: inline-flex;
   align-items: center;

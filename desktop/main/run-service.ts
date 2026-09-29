@@ -372,6 +372,7 @@ export class TaskRunService {
           message: input.message,
           source: "manager-supervisor",
           actionClass: input.actionClass,
+          ...(input.targetRunId ? { runId: input.targetRunId } : {}),
         }),
         listTaskAgentRuns: (taskId) => this.workflowService.listTaskAgentRuns(taskId),
       },
@@ -1975,10 +1976,15 @@ export class TaskRunService {
         }
         return this.sendDeskFollowup(live, message, attachments, input.source, input.actionClass);
       }
-      const run = await this.workflowService.getAgentRun(targetRunId);
-      if (run.taskId !== deskId) throw new Error("The selected Manager conversation does not belong to this project.");
-      if (this.liveMain(deskId)) throw new Error("This desk already has a live conversation.");
-      return this.resumeDeskRun(run, message, attachments, input.runtimeTarget ?? null, input.source, input.actionClass);
+      const run = await this.workflowService.getAgentRun(targetRunId).catch(() => null);
+      if (run) {
+        if (run.taskId !== deskId) throw new Error("The selected Manager conversation does not belong to this project.");
+        if (this.liveMain(deskId)) throw new Error("This desk already has a live conversation.");
+        return this.resumeDeskRun(run, message, attachments, input.runtimeTarget ?? null, input.source, input.actionClass);
+      }
+      if (input.source !== "manager-supervisor") {
+        throw new Error(`The selected Manager conversation ${targetRunId} could not be found.`);
+      }
     }
     const inventory = await this.runtimeFactory.inspectAll();
     const prepared = await this.agentService.prepareDeskRun({

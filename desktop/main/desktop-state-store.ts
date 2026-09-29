@@ -47,6 +47,7 @@ export interface ProjectRecord {
   acceptCheckTimeoutMs?: number;
   managerSupervisorMode?: ManagerSupervisorMode;
   managerSupervisorMaxConcurrent?: number;
+  managerSupervisorTargetRunId?: string | null;
 }
 
 export interface DesktopStateV7 {

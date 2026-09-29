@@ -18,6 +18,7 @@ import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 interface DeskSessionsProps {
   sessions: DeskSession[];
   selectedKey: string;
+  supervisorTargetRunId?: string | null | undefined;
   onSelect(key: string): void;
 }
 
@@ -47,6 +48,9 @@ export function DeskSessions(props: DeskSessionsProps): ReactElement {
         <span className="desk-session-picker-label">{selectedLabel}</span>
         {selected ? (
           <>
+            {props.supervisorTargetRunId && selected.runId === props.supervisorTargetRunId ? (
+              <span className="desk-session-supervisor-badge" title="Supervisor hook attached to this conversation">Supervisor</span>
+            ) : null}
             <span className={`desk-session-picker-state${selected.failed ? " is-failed" : ""}${selected.status && isAgentRunInProgress(selected.status) ? " is-live" : ""}`}>
               {deskRunStatusLabel(selected.status)}
             </span>
@@ -73,6 +77,9 @@ export function DeskSessions(props: DeskSessionsProps): ReactElement {
             >
               <span className="desk-session-dot" aria-hidden="true" />
               <span className="desk-session-row-title">{session.firstUserMessage ?? "Conversation"}</span>
+              {props.supervisorTargetRunId && session.runId === props.supervisorTargetRunId ? (
+                <span className="desk-session-supervisor-badge" title="Supervisor hook attached">Supervisor</span>
+              ) : null}
               <span className="desk-session-state">{deskRunStatusLabel(session.status)}</span>
               <span className="desk-session-time">{formatDeskRelativeTime(session.startedAt, nowMs)}</span>
             </button>

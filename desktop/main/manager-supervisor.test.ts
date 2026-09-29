@@ -439,3 +439,43 @@ test("no-tool or provider-failure cases do not infinite-loop", async () => {
 
   await runService.shutdown();
 });
+
+test("supervisor targets explicitly bound desk conversation and sends observation prompt", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-bound-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const service = new FakeOpenCodeRun();
+    services.push(service);
+    return service;
+  }));
+
+  // Create an initial desk conversation
+  const firstDeskRun = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Initial context discussion about architecture",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  const manager = services[0]!;
+  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
+
+  // Bind supervisor to this conversation
+  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue", 1, firstDeskRun.id);
+
+  // Create a delivery_review task
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Review task", checkCommand: "" });
+  await runService.runTask(task.id);
+  const worker = services[1]!;
+  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
+  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
+
+  // Reconcile wakes Manager in the SAME desk run
+  await waitFor(() => manager.prompts.length >= 2);
+  assert.match(manager.prompts[1]!.prompt, /Project supervision is active for this conversation/);
+  assert.match(manager.prompts[1]!.prompt, /Default to silent execution without conversational fluff/);
+
+  await runService.shutdown();
+});
