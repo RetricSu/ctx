@@ -6,7 +6,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { deskTaskId, type TaskRunEvent } from "../shared/ipc.js";
 import type { ProjectService } from "./project-service.js";
 import type { TaskRunService } from "./run-service.js";
-import type { LocalSpeechService } from "./speech-service.js";
+import type { LocalSpeechService, SpeechSynthesisStreamOptions } from "./speech-service.js";
 import { PHONE_PWA_HTML, PHONE_PWA_MANIFEST, PHONE_PWA_SERVICE_WORKER } from "./phone-pwa.js";
 import { PhoneTunnelService, type PhoneTunnelStatus } from "./phone-tunnel-service.js";
 
@@ -45,7 +45,16 @@ export interface PhoneBridgeServiceOptions {
   iconPath: string;
   projectService: Pick<ProjectService, "listProjects">;
   runService: Pick<TaskRunService, "sendManagerDesk" | "subscribe">;
-  speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream" | "prepareSynthesis" | "synthesizeStream">;
+  speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream">;
+  phoneSynthesis: {
+    prepare?(): Promise<void>;
+    synthesizeStream(
+      text: string,
+      language: string | undefined,
+      speakerId: number | undefined,
+      options: SpeechSynthesisStreamOptions,
+    ): Promise<void>;
+  };
   tunnelService?: PhoneTunnelService;
   host?: string;
   powerBlocker?: PhonePowerBlocker;
@@ -234,7 +243,7 @@ export class PhoneBridgeService {
         activeSynthesis = controller;
         let started = false;
         try {
-          await this.options.speechService.synthesizeStream(text, "en", undefined, {
+          await this.options.phoneSynthesis.synthesizeStream(text, "en", undefined, {
             signal: controller.signal,
             onChunk: ({ pcm, sampleRate }) => {
               if (currentTurn !== turn || socket.readyState !== WebSocket.OPEN) return;
@@ -292,7 +301,7 @@ export class PhoneBridgeService {
           repoId = requestedRepoId ?? projects.find((project) => project.kind !== "inbox")?.repoId ?? "";
           if (!repoId) throw new Error("No project is available for this call.");
           const prepared = await Promise.allSettled([
-            this.options.speechService.prepareSynthesis(),
+            this.options.phoneSynthesis.prepare?.() ?? Promise.resolve(),
             this.options.speechService.startStream(),
           ]);
           const failure = prepared.find((result) => result.status === "rejected");

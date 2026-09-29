@@ -9,7 +9,7 @@ import type {
   SpeechTranscription,
   TranscribeSpeechInput,
 } from "../shared/ipc.js";
-import { SENSE_VOICE_MODEL, STREAMING_ZIPFORMER_MODEL } from "./speech-models.js";
+import { POCKET_TTS_MODEL, SENSE_VOICE_MODEL, STREAMING_ZIPFORMER_MODEL } from "./speech-models.js";
 import { decodePcm16Wav, float32ToInt16Bytes } from "./speech-pcm.js";
 import { finalizeTranscript } from "./speech-text.js";
 
@@ -21,6 +21,7 @@ const DEFAULT_SPEECH_IDLE_UNLOAD_MS = 60_000;
 const LOCAL_WHISPER_MODEL = "onnx-community/whisper-small";
 export const LOCAL_KOKORO_MODEL = "sherpa-onnx/kokoro-int8-multi-lang-v1_1";
 const LOCAL_KOKORO_DIRECTORY = "kokoro-int8-multi-lang-v1_1";
+type SynthesisEngine = "kokoro" | "pocket";
 
 export interface SpeechToTextProvider {
   inspect(): Promise<SpeechCapability>;
@@ -167,6 +168,7 @@ interface PrepareWorkerRequest {
   type: "prepare";
   cacheDir: string;
   synthesis?: boolean;
+  synthesisEngine?: SynthesisEngine;
 }
 
 interface TranscriptionWorkerRequest {
@@ -184,6 +186,7 @@ interface SynthesisWorkerRequest {
   cacheDir: string;
   language: string;
   speakerId?: number;
+  synthesisEngine?: SynthesisEngine;
 }
 
 interface StreamingSynthesisWorkerRequest {
@@ -193,6 +196,7 @@ interface StreamingSynthesisWorkerRequest {
   cacheDir: string;
   language: string;
   speakerId?: number;
+  synthesisEngine?: SynthesisEngine;
 }
 
 interface CancelSynthesisWorkerRequest {
@@ -277,6 +281,7 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     resolve(value: SpeechSynthesis): void;
     reject(error: Error): void;
     timer: ReturnType<typeof setTimeout>;
+    engine: SynthesisEngine;
   }>();
   private readonly pendingStreamingSynthesis = new Map<number, {
     resolve(): void;
@@ -346,7 +351,7 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     }).finally(() => this.idle.release());
   }
 
-  prepareSynthesis(): Promise<void> {
+  prepareSynthesis(engine: SynthesisEngine = "kokoro"): Promise<void> {
     this.idle.hold();
     const worker = this.requireWorker();
     const id = this.nextRequestId++;
@@ -357,7 +362,13 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
       }, SYNTHESIS_TIMEOUT_MS);
       timer.unref?.();
       this.pendingPrepare.set(id, { resolve, reject, timer });
-      worker.postMessage({ id, type: "prepare", cacheDir: this.options.cacheDir, synthesis: true });
+      worker.postMessage({
+        id,
+        type: "prepare",
+        cacheDir: this.options.cacheDir,
+        synthesis: true,
+        synthesisEngine: engine,
+      });
     }).finally(() => this.idle.release());
   }
 
@@ -396,7 +407,29 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     };
   }
 
-  synthesize(text: string, language = "auto", speakerId?: number): Promise<SpeechSynthesis> {
+  async inspectPocketSynthesis(): Promise<SpeechCapability> {
+    const modelPath = path.join(
+      this.options.cacheDir,
+      POCKET_TTS_MODEL.directory,
+      POCKET_TTS_MODEL.requiredFiles[0]!,
+    );
+    const installed = await access(modelPath).then(() => true, () => false);
+    return {
+      ready: true,
+      provider: "sherpa-onnx",
+      model: POCKET_TTS_MODEL.modelId,
+      detail: installed
+        ? "Pocket TTS English speech synthesis is ready and runs offline."
+        : "Pocket TTS English speech synthesis will download about 98 MB on the first phone call, then run locally and offline.",
+    };
+  }
+
+  synthesize(
+    text: string,
+    language = "auto",
+    speakerId?: number,
+    engine: SynthesisEngine = "kokoro",
+  ): Promise<SpeechSynthesis> {
     this.idle.hold();
     const worker = this.requireWorker();
     const id = this.nextRequestId++;
@@ -406,13 +439,14 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
         reject(new Error("Local speech synthesis timed out."));
       }, SYNTHESIS_TIMEOUT_MS);
       timer.unref?.();
-      this.pendingSynthesis.set(id, { resolve, reject, timer });
+      this.pendingSynthesis.set(id, { resolve, reject, timer, engine });
       worker.postMessage({
         id,
         type: "synthesize",
         text,
         cacheDir: this.options.cacheDir,
         language: language.trim() || "auto",
+        synthesisEngine: engine,
         ...(speakerId !== undefined ? { speakerId } : {}),
       });
     }).finally(() => this.idle.release());
@@ -423,6 +457,7 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     language = "auto",
     speakerId: number | undefined,
     options: SpeechSynthesisStreamOptions,
+    engine: SynthesisEngine = "kokoro",
   ): Promise<void> {
     if (options.signal?.aborted) return Promise.reject(abortedSynthesisError());
     this.idle.hold();
@@ -460,6 +495,7 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
         text,
         cacheDir: this.options.cacheDir,
         language: language.trim() || "auto",
+        synthesisEngine: engine,
         ...(speakerId !== undefined ? { speakerId } : {}),
       });
     }).finally(() => this.idle.release());
@@ -495,7 +531,7 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
           audio: new Uint8Array(response.audio),
           mimeType: response.mimeType,
           provider: "sherpa-onnx",
-          model: LOCAL_KOKORO_MODEL,
+          model: synthesis.engine === "pocket" ? POCKET_TTS_MODEL.modelId : LOCAL_KOKORO_MODEL,
         });
         else synthesis.reject(new Error("Local speech synthesis returned no audio."));
         return;
@@ -897,6 +933,32 @@ export class KokoroSpeechProvider implements TextToSpeechProvider {
 
   stop(): Promise<void> {
     return this.workerProvider.stop();
+  }
+}
+
+/** English Pocket TTS for the phone line, sharing the existing speech worker. */
+export class PocketSpeechProvider implements TextToSpeechProvider {
+  constructor(private readonly workerProvider: TransformersJsSpeechProvider) {}
+
+  inspect(): Promise<SpeechCapability> {
+    return this.workerProvider.inspectPocketSynthesis();
+  }
+
+  prepare(): Promise<void> {
+    return this.workerProvider.prepareSynthesis("pocket");
+  }
+
+  synthesize(text: string, language?: string, speakerId?: number): Promise<SpeechSynthesis> {
+    return this.workerProvider.synthesize(text, language, speakerId, "pocket");
+  }
+
+  synthesizeStream(
+    text: string,
+    language: string | undefined,
+    speakerId: number | undefined,
+    options: SpeechSynthesisStreamOptions,
+  ): Promise<void> {
+    return this.workerProvider.synthesizeStream(text, language, speakerId, options, "pocket");
   }
 }
 

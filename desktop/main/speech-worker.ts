@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type { AutomaticSpeechRecognitionPipeline } from "@huggingface/transformers";
 import {
+  POCKET_TTS_MODEL,
   SENSE_VOICE_MODEL,
   STREAMING_ZIPFORMER_MODEL,
   ensureModelArchive,
@@ -33,10 +34,13 @@ const KOKORO_MODEL: ModelArchiveSpec = {
   ],
 };
 const SAMPLE_RATE = 16_000;
+type SynthesisEngine = "kokoro" | "pocket";
 /** Mirrors the renderer's 120 s recording cap; bounds stream memory defensively. */
 const MAX_STREAM_SAMPLES = SAMPLE_RATE * 120;
 let transcriberPromise: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
-let synthesizerPromise: Promise<OfflineTts> | null = null;
+let kokoroSynthesizerPromise: Promise<OfflineTts> | null = null;
+let pocketSynthesizerPromise: Promise<OfflineTts> | null = null;
+let pocketReferencePromise: Promise<{ samples: Float32Array; sampleRate: number }> | null = null;
 let onlineRecognizerPromise: Promise<OnlineRecognizer> | null = null;
 let onlineRecognizerInstance: OnlineRecognizer | null = null;
 let offlineRecognizerPromise: Promise<OfflineRecognizer> | null = null;
@@ -56,6 +60,7 @@ interface PrepareWorkerRequest {
   type: "prepare";
   cacheDir: string;
   synthesis?: boolean;
+  synthesisEngine?: SynthesisEngine;
 }
 
 interface TranscriptionWorkerRequest {
@@ -73,6 +78,7 @@ interface SynthesisWorkerRequest {
   cacheDir: string;
   language: string;
   speakerId?: number;
+  synthesisEngine?: SynthesisEngine;
 }
 
 interface StreamingSynthesisWorkerRequest {
@@ -82,6 +88,7 @@ interface StreamingSynthesisWorkerRequest {
   cacheDir: string;
   language: string;
   speakerId?: number;
+  synthesisEngine?: SynthesisEngine;
 }
 
 interface CancelSynthesisWorkerRequest {
@@ -198,6 +205,7 @@ interface SherpaOnnxModule {
   GenerationConfig: new (options: Record<string, unknown>) => unknown;
   OnlineRecognizer: new (config: Record<string, unknown>) => OnlineRecognizer;
   OfflineRecognizer: new (config: Record<string, unknown>) => OfflineRecognizer;
+  readWave(filename: string): { samples: Float32Array; sampleRate: number };
 }
 
 if (!parentPort) throw new Error("Speech worker must run inside a worker thread.");
@@ -212,7 +220,7 @@ parentPort.on("message", (request: SpeechWorkerRequest) => {
   }
   const operation: Promise<SpeechWorkerResponse> = request.type === "prepare"
     ? (request.synthesis
-      ? requireSynthesizer(request.cacheDir, requireSherpaOnnx())
+      ? requireSynthesizer(request.cacheDir, requireSherpaOnnx(), request.synthesisEngine ?? "kokoro")
       : requireTranscriber(request.cacheDir))
       .then(() => ({ id: request.id, prepared: true } satisfies SpeechWorkerResponse))
     : request.type === "transcribe"
@@ -369,11 +377,13 @@ async function detectSpeechLanguage(transcriber: AutomaticSpeechRecognitionPipel
 }
 
 async function synthesize(request: SynthesisWorkerRequest): Promise<Uint8Array> {
-  const chinese = /[\u3400-\u9fff]/u.test(request.text) || request.language.toLowerCase().startsWith("zh");
-  const text = normalizeKokoroText(request.text);
+  const engine = request.synthesisEngine ?? "kokoro";
+  const chinese = engine === "kokoro"
+    && (/[\u3400-\u9fff]/u.test(request.text) || request.language.toLowerCase().startsWith("zh"));
+  const text = normalizeSynthesisText(request.text);
   if (!text) throw new Error("Speech synthesis text is empty.");
   const sherpa = requireSherpaOnnx();
-  const synthesizer = await requireSynthesizer(request.cacheDir, sherpa);
+  const synthesizer = await requireSynthesizer(request.cacheDir, sherpa, engine);
   // sherpa's async Node binding can intermittently reject with
   // "TTS settlement failed". This code already runs in an isolated worker, so
   // the synchronous API is safer and also serializes requests naturally.
@@ -382,31 +392,29 @@ async function synthesize(request: SynthesisWorkerRequest): Promise<Uint8Array> 
     // Electron cannot expose sherpa's native external buffer safely across the
     // worker boundary. Let the addon return owned samples and transfer our WAV.
     enableExternalBuffer: false,
-    generationConfig: new sherpa.GenerationConfig({
-      sid: chinese ? request.speakerId ?? 3 : 0,
-      speed: request.speakerId === undefined ? 0.98 : 1,
-      silenceScale: request.speakerId === undefined ? 0.18 : 0.2,
-    }),
+    generationConfig: await synthesisGenerationConfig(request, chinese, engine, sherpa, request.cacheDir),
   });
   if (!audio.samples.length || !Number.isFinite(audio.sampleRate) || audio.sampleRate <= 0) {
-    throw new Error("Local Kokoro speech synthesis returned no audio.");
+    throw new Error(`Local ${engine === "pocket" ? "Pocket" : "Kokoro"} speech synthesis returned no audio.`);
   }
   return encodePcm16Wav(audio.samples, audio.sampleRate);
 }
 
 async function synthesizeStream(request: StreamingSynthesisWorkerRequest): Promise<void> {
-  const chinese = /[\u3400-\u9fff]/u.test(request.text) || request.language.toLowerCase().startsWith("zh");
-  const text = normalizeKokoroText(request.text);
+  const engine = request.synthesisEngine ?? "kokoro";
+  const chinese = engine === "kokoro"
+    && (/[\u3400-\u9fff]/u.test(request.text) || request.language.toLowerCase().startsWith("zh"));
+  const text = normalizeSynthesisText(request.text);
   if (!text) throw new Error("Speech synthesis text is empty.");
   const sherpa = requireSherpaOnnx();
   activeStreamingSynthesis.add(request.id);
   try {
-    const synthesizer = await requireSynthesizer(request.cacheDir, sherpa);
+    const synthesizer = await requireSynthesizer(request.cacheDir, sherpa, engine);
     if (cancelledSynthesis.has(request.id)) return;
     await synthesizer.generateAsync({
       text,
       enableExternalBuffer: false,
-      generationConfig: synthesisGenerationConfig(request, chinese, sherpa),
+      generationConfig: await synthesisGenerationConfig(request, chinese, engine, sherpa, request.cacheDir),
       onProgress: ({ samples, progress }) => {
         if (cancelledSynthesis.has(request.id)) return false;
         if (!samples.length) return true;
@@ -427,11 +435,20 @@ async function synthesizeStream(request: StreamingSynthesisWorkerRequest): Promi
   }
 }
 
-function synthesisGenerationConfig(
+async function synthesisGenerationConfig(
   request: Pick<SynthesisWorkerRequest, "speakerId">,
   chinese: boolean,
+  engine: SynthesisEngine,
   sherpa: SherpaOnnxModule,
-): unknown {
+  cacheDir: string,
+): Promise<unknown> {
+  if (engine === "pocket") {
+    const reference = await requirePocketReference(cacheDir, sherpa);
+    return new sherpa.GenerationConfig({
+      referenceAudio: reference.samples,
+      referenceSampleRate: reference.sampleRate,
+    });
+  }
   return new sherpa.GenerationConfig({
     sid: chinese ? request.speakerId ?? 3 : 0,
     speed: request.speakerId === undefined ? 0.98 : 1,
@@ -439,7 +456,7 @@ function synthesisGenerationConfig(
   });
 }
 
-function normalizeKokoroText(value: string): string {
+function normalizeSynthesisText(value: string): string {
   return value
     .normalize("NFKC")
     .replace(/❓/gu, "?")
@@ -542,13 +559,44 @@ async function requireTranscriber(cacheDir: string): Promise<AutomaticSpeechReco
   return transcriberPromise;
 }
 
-async function requireSynthesizer(cacheDir: string, sherpa: SherpaOnnxModule): Promise<OfflineTts> {
+async function requireSynthesizer(
+  cacheDir: string,
+  sherpa: SherpaOnnxModule,
+  engine: SynthesisEngine,
+): Promise<OfflineTts> {
   if (configuredCacheDir && configuredCacheDir !== cacheDir) {
     throw new Error("Local speech cache directory cannot change while the worker is running.");
   }
   configuredCacheDir = cacheDir;
-  if (!synthesizerPromise) {
-    synthesizerPromise = ensureKokoroModel(cacheDir).then(async (modelRoot) => {
+  if (engine === "pocket") {
+    if (!pocketSynthesizerPromise) {
+      pocketSynthesizerPromise = ensureModelArchive(cacheDir, POCKET_TTS_MODEL).then((modelRoot) =>
+        sherpa.OfflineTts.createAsync({
+          model: {
+            pocket: {
+              lmFlow: path.join(modelRoot, "lm_flow.int8.onnx"),
+              lmMain: path.join(modelRoot, "lm_main.int8.onnx"),
+              encoder: path.join(modelRoot, "encoder.onnx"),
+              decoder: path.join(modelRoot, "decoder.int8.onnx"),
+              textConditioner: path.join(modelRoot, "text_conditioner.onnx"),
+              vocabJson: path.join(modelRoot, "vocab.json"),
+              tokenScoresJson: path.join(modelRoot, "token_scores.json"),
+              voiceEmbeddingCacheCapacity: 4,
+            },
+            debug: false,
+            numThreads: 2,
+            provider: "cpu",
+          },
+          maxNumSentences: 1,
+        })).catch((error) => {
+        pocketSynthesizerPromise = null;
+        throw error;
+      });
+    }
+    return pocketSynthesizerPromise;
+  }
+  if (!kokoroSynthesizerPromise) {
+    kokoroSynthesizerPromise = ensureKokoroModel(cacheDir).then(async (modelRoot) => {
       const [tokens, chineseLexicon] = await Promise.all([
         ensureCompatibleTokens(modelRoot),
         ensureCompatibleChineseLexicon(modelRoot),
@@ -574,11 +622,30 @@ async function requireSynthesizer(cacheDir: string, sherpa: SherpaOnnxModule): P
         maxNumSentences: 1,
       });
     }).catch((error) => {
-      synthesizerPromise = null;
+      kokoroSynthesizerPromise = null;
       throw error;
     });
   }
-  return synthesizerPromise;
+  return kokoroSynthesizerPromise;
+}
+
+async function requirePocketReference(
+  cacheDir: string,
+  sherpa: SherpaOnnxModule,
+): Promise<{ samples: Float32Array; sampleRate: number }> {
+  if (!pocketReferencePromise) {
+    pocketReferencePromise = ensureModelArchive(cacheDir, POCKET_TTS_MODEL).then((modelRoot) => {
+      const wave = sherpa.readWave(path.join(modelRoot, "test_wavs", "bria.wav"));
+      if (!wave.samples.length || !Number.isFinite(wave.sampleRate) || wave.sampleRate <= 0) {
+        throw new Error("Pocket TTS reference voice is invalid.");
+      }
+      return wave;
+    }).catch((error) => {
+      pocketReferencePromise = null;
+      throw error;
+    });
+  }
+  return pocketReferencePromise;
 }
 
 async function ensureCompatibleChineseLexicon(modelRoot: string): Promise<string> {

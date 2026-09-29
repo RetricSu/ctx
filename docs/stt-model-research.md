@@ -30,7 +30,7 @@
 
 | 用途 | 候选 | 流式形态 | M1 / 16 GB 结论 | 决策 |
 | --- | --- | --- | --- | --- |
-| 英文 TTS | **Pocket TTS 100M** | 原生逐块输出 | **本机 Rust/Candle**：冷进程首包 0.50s；生成 7.16s 音频耗时 4.47s，RTF 0.62；峰值 RSS 约 0.75GB | **英文电话首选**。进程常驻后可避免每句重复加载；模型小、CPU 路线简单，适合随 Electron 打包 sidecar |
+| 英文 TTS | **Pocket TTS 100M** | 原生逐块输出 | **产品路径实测**：缓存模型后 worker 准备 0.50s，首包 0.60s；生成 3.44s 音频耗时 0.73s，RTF 0.21。独立 Rust/Candle 冷进程基准首包 0.50s、RTF 0.62、峰值 RSS 约 0.75GB | **英文电话默认**。通过项目已有 `sherpa-onnx-node` worker 运行官方 int8 包，不增加 sidecar |
 | 多语 TTS | Qwen3-TTS 0.6B | 原生双轨流式 | 本机 MLX 8-bit：加载 4.73s；热态首包 0.74s，RTF 1.19。上游纯 C/Metal 在同款 M1 报告热态首包 0.469s、RTF 约 0.60 | 质量/风格上限更高，但当前 MLX runtime 不够快；若以后恢复中文，优先验证纯 C/Metal，不直接带 Python/MLX 进安装包 |
 | 实时 STT | 当前中英 Zipformer int8 | 真流式 Transducer | 已在产品运行，低资源、增量稳定；精度有限 | 继续负责讲话中的即时反馈，不承担最终文本质量 |
 | 终稿 STT | **Qwen3-ASR 0.6B** | 官方模型支持流式；Apple MLX 社区 runtime 有增量实现 | **本机 MLX**：10.05s 中英混说离线热态 2.85s，RTF 0.283，文本完全命中参考；实验流式首结果 1.21s，但尾部精修出现重复/改错，不能替换实时层 | **高质量终稿首选**；先作为松手后的第二遍识别，保留 Zipformer partial。正式接入要做 sidecar 打包和真实电话语料 CER 验收 |
@@ -42,14 +42,15 @@
   德语、葡萄牙语、意大利语和西班牙语，仍不含中文；这个限制不再阻塞电话场景。
 - 官方实现是 100M、CPU 优先、真流式，官方给出的首包约 200ms；本机现有
   Rust/Candle 端口实测也达到 0.50s 冷首包和 0.62 RTF，说明不是纸面候选。
-- 相比 Qwen3-TTS，Pocket 的体积、常驻内存和运行时复杂度都更适合始终在线的
-  电话 sidecar。Qwen3-TTS 保留为更自然、更可控但更重的“高质量声音”选项。
+- 相比 Qwen3-TTS，Pocket 的体积、常驻内存和运行时复杂度都更适合电话专线。
+  Qwen3-TTS 保留为更自然、更可控但更重的“高质量声音”选项。
 
-接入边界：不能把开发机上的 `/Users/.../Desktop/pocket-tts-rust` 路径写进产品。
-正式接入应把固定版本的 Rust/Candle 或 sherpa-onnx Pocket runtime 作为签名
-sidecar 随对应平台安装包分发，并把模型下载、哈希校验、常驻服务、取消生成和
-许可证清单纳入构建。当前代码先把电话提示词和 Kokoro 回退切为英文；Pocket
-二进制交付完成后替换 TTS provider，不需要改 WebSocket PCM 协议。
+实际接入没有引用开发机上的 `/Users/.../Desktop/pocket-tts-rust`。项目已有的
+`sherpa-onnx-node@1.13.6` 原生支持 Pocket，speech worker 复用既有的受限下载、
+解包和目录校验流程获取约 98 MB 的官方 int8 模型，并读取模型包内的 `bria.wav`
+作为参考音色。电话专线显式选择 Pocket provider；Kokoro 只保留给桌面端原有
+朗读能力，不在电话链路静默回退。首次实测下载并准备共 20.9s；缓存后新 worker
+准备 0.50s。WebSocket PCM 协议无需改变。
 
 ### STT 的正确组合不是“让一个大模型包办一切”
 
@@ -65,8 +66,9 @@ sidecar 随对应平台安装包分发，并把模型下载、哈希校验、常
 
 ### 本次本机基准的可复现口径
 
-- Pocket TTS：本机已有 `pocket-tts-cli` Rust/Candle release，CPU、Alba voice、
-  raw PCM streaming；首包以 stdout 第一块到达时间计，RTF 包含冷模型加载。
+- Pocket TTS 基准：本机已有 `pocket-tts-cli` Rust/Candle release，CPU、Alba
+  voice、raw PCM streaming；首包以 stdout 第一块到达时间计，RTF 包含冷模型
+  加载。产品接入则使用 `sherpa-onnx-node` 与官方 int8 模型包。
 - Qwen3-TTS：`mlx-audio 0.4.2`，`Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit`，
   Vivian、Chinese、0.5s streaming interval；同一进程连续两次，以第二次为热态。
 - Qwen3-ASR：`mlx-qwen3-asr 0.3.2`，官方 0.6B 权重，10.05s 的 sherpa 中英

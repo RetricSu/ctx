@@ -51,6 +51,25 @@ export const SENSE_VOICE_MODEL: ModelArchiveSpec = {
   requiredFiles: ["model.int8.onnx", "tokens.txt"],
 };
 
+/** Pocket TTS int8 English model used by the phone line. */
+export const POCKET_TTS_MODEL: ModelArchiveSpec = {
+  modelId: "sherpa-onnx-pocket-tts-int8-2026-01-26",
+  directory: "sherpa-onnx-pocket-tts-int8-2026-01-26",
+  archiveUrl:
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2",
+  maxArchiveBytes: 110 * 1024 * 1024,
+  requiredFiles: [
+    "lm_flow.int8.onnx",
+    "lm_main.int8.onnx",
+    "encoder.onnx",
+    "decoder.int8.onnx",
+    "text_conditioner.onnx",
+    "vocab.json",
+    "token_scores.json",
+    "test_wavs/bria.wav",
+  ],
+};
+
 export async function modelIsReady(modelRoot: string, requiredFiles: string[]): Promise<boolean> {
   return Promise.all(
     requiredFiles.map((entry) => access(path.join(modelRoot, entry)).then(() => true, () => false)),

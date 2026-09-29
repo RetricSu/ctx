@@ -26,6 +26,7 @@ test("local speech inference is isolated in a worker and stops with the app", ()
   assert.doesNotMatch(mainSource, /__dirname/);
   assert.match(mainSource, /cacheDir: path\.join\(app\.getPath\("userData"\), "speech-models"\)/);
   assert.match(mainSource, /new KokoroSpeechProvider\(workerSpeechProvider\)/);
+  assert.match(mainSource, /new PocketSpeechProvider\(workerSpeechProvider\)/);
   assert.match(mainSource, /speechService\?\.stop\(\)/);
 });
 
@@ -34,6 +35,7 @@ test("Phone Bridge shares Manager and local speech services and follows the app 
   assert.match(mainSource, /projectService,/);
   assert.match(mainSource, /runService,/);
   assert.match(mainSource, /speechService,/);
+  assert.match(mainSource, /phoneSynthesis,/);
   assert.match(mainSource, /powerSaveBlocker\.start\("prevent-app-suspension"\)/);
   assert.match(mainSource, /await phoneBridge\.initialize\(\)/);
   assert.match(mainSource, /phoneBridge\?\.stop\(\)/);

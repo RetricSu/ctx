@@ -4,10 +4,12 @@ import {
   KokoroSpeechProvider,
   LOCAL_KOKORO_MODEL,
   LocalSpeechService,
+  PocketSpeechProvider,
   SherpaStreamingSpeechProvider,
   TransformersJsSpeechProvider,
   WhisperCppHttpProvider,
 } from "./speech-service.js";
+import { POCKET_TTS_MODEL } from "./speech-models.js";
 
 test("Whisper provider rejects non-loopback endpoints", () => {
   assert.throws(
@@ -105,10 +107,26 @@ test("default local provider resolves worker transcription without exposing mode
 });
 
 test("Kokoro provider prepares and returns locally generated WAV audio through the shared speech worker", async () => {
-  const requests: Array<{ id: number; type: string; text?: string; language?: string; synthesis?: boolean; speakerId?: number }> = [];
+  const requests: Array<{
+    id: number;
+    type: string;
+    text?: string;
+    language?: string;
+    synthesis?: boolean;
+    speakerId?: number;
+    synthesisEngine?: string;
+  }> = [];
   const listeners: Partial<Record<"message" | "error" | "exit", (value: unknown) => void>> = {};
   const fakeWorker = {
-    postMessage(request: { id: number; type: string; text?: string; language?: string; synthesis?: boolean; speakerId?: number }): void {
+    postMessage(request: {
+      id: number;
+      type: string;
+      text?: string;
+      language?: string;
+      synthesis?: boolean;
+      speakerId?: number;
+      synthesisEngine?: string;
+    }): void {
       requests.push(request);
       const wav = new TextEncoder().encode("RIFFlocal-wave").buffer;
       queueMicrotask(() => listeners.message?.(request.type === "prepare"
@@ -132,14 +150,58 @@ test("Kokoro provider prepares and returns locally generated WAV audio through t
   const result = await service.synthesize("先确认项目目标。", "zh-CN", 73);
 
   assert.deepEqual(requests, [
-    { id: 1, type: "prepare", cacheDir: "/app/speech-models", synthesis: true },
-    { id: 2, type: "synthesize", text: "先确认项目目标。", cacheDir: "/app/speech-models", language: "zh-CN", speakerId: 73 },
+    { id: 1, type: "prepare", cacheDir: "/app/speech-models", synthesis: true, synthesisEngine: "kokoro" },
+    {
+      id: 2,
+      type: "synthesize",
+      text: "先确认项目目标。",
+      cacheDir: "/app/speech-models",
+      language: "zh-CN",
+      synthesisEngine: "kokoro",
+      speakerId: 73,
+    },
   ]);
   assert.equal(result.mimeType, "audio/wav");
   assert.equal(result.provider, "sherpa-onnx");
   assert.equal(result.model, LOCAL_KOKORO_MODEL);
   assert.equal(new TextDecoder().decode(result.audio).startsWith("RIFF"), true);
   await service.stop();
+});
+
+test("Pocket provider selects Pocket for phone preparation and synthesis", async () => {
+  const requests: Array<{ id: number; type: string; synthesisEngine?: string }> = [];
+  const listeners: Partial<Record<"message" | "error" | "exit", (value: unknown) => void>> = {};
+  const fakeWorker = {
+    postMessage(request: { id: number; type: string; synthesisEngine?: string }): void {
+      requests.push(request);
+      const wav = new TextEncoder().encode("RIFFpocket-wave").buffer;
+      queueMicrotask(() => listeners.message?.(request.type === "prepare"
+        ? { id: request.id, prepared: true }
+        : { id: request.id, audio: wav, mimeType: "audio/wav" }));
+    },
+    on(event: "message" | "error" | "exit", listener: (value: unknown) => void) {
+      listeners[event] = listener;
+      return this;
+    },
+    async terminate(): Promise<number> { return 0; },
+  };
+  const workerProvider = new TransformersJsSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/app/speech-models",
+    createWorker: () => fakeWorker as never,
+  });
+  const provider = new PocketSpeechProvider(workerProvider);
+
+  await provider.prepare();
+  const result = await provider.synthesize("Here is the decision.", "en");
+
+  assert.deepEqual(requests.map(({ type, synthesisEngine }) => ({ type, synthesisEngine })), [
+    { type: "prepare", synthesisEngine: "pocket" },
+    { type: "synthesize", synthesisEngine: "pocket" },
+  ]);
+  assert.equal(result.model, POCKET_TTS_MODEL.modelId);
+  assert.equal(result.provider, "sherpa-onnx");
+  await workerProvider.stop();
 });
 
 test("Kokoro streams PCM chunks from the speech worker and cancels on abort", async () => {
@@ -468,6 +530,24 @@ test("Kokoro inspectSynthesis is a filesystem check and does not spawn a worker"
   assert.equal(inspection.ready, true);
   assert.equal(inspection.provider, "sherpa-onnx");
   assert.equal(inspection.model, LOCAL_KOKORO_MODEL);
+});
+
+test("Pocket inspection reports the phone model without spawning a worker", async () => {
+  let created = 0;
+  const workerProvider = new TransformersJsSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/tmp/ctx-speech-inspect-pocket-missing",
+    createWorker: () => {
+      created += 1;
+      throw new Error("Pocket inspection must not spawn a worker");
+    },
+  });
+  const inspection = await new PocketSpeechProvider(workerProvider).inspect();
+
+  assert.equal(created, 0);
+  assert.equal(inspection.ready, true);
+  assert.equal(inspection.provider, "sherpa-onnx");
+  assert.equal(inspection.model, POCKET_TTS_MODEL.modelId);
 });
 
 test("Kokoro synthesize unloads the worker after idle and reloads on the next call", async () => {

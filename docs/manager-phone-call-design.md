@@ -73,7 +73,7 @@
  │    │       └─ 分句流式吐出回复文本                       │
  │    │                                                   │
  │    └─ 5. 语音输出流合成 (Audio Out)                     │
- │            ├─ 英文 Pocket TTS（Kokoro 作为交付回退）    │
+ │            ├─ 英文 Pocket TTS（sherpa-onnx 原生运行）   │
  │            └─ 响应客户端打断 (清空待播音频队列)           │
  └────────────────────────────────────────────────────────┘
 ```
@@ -202,7 +202,7 @@ question instead of guessing.
 - 口语规则明确允许中英混合转写；术语不确定时先简短确认，不让 Agent 猜测。
 - 接通状态只在流式识别与当前 TTS 都完成预热后出现。用户轻点发送后恢复 SenseVoice 整句终稿精修；Zipformer 继续承担实时层，避免把它的 partial 当最终指令发给 Manager。
 - 回复首段在 10 字以上的自然标点或 32 字硬上限处尽快开口；后续段尽量保留完整句子，达到句末或 64 字才切分，减少逐逗号重置韵律造成的“播报腔”。
-- 电话通道的人设与语音输出统一为英文。当前安装包仍以 Kokoro 英文声线回退；Pocket TTS sidecar 完成签名、模型校验和打包后成为默认。PCM 仍由原生异步回调边生成边下发，手机端用 Web Audio 连续排队。
+- 电话通道的人设与语音输出统一为英文，并显式使用 Pocket TTS。它由已有的 `sherpa-onnx-node` worker 原生运行，首次通话下载约 98 MB 的官方 int8 模型；Kokoro 仅服务桌面端原有朗读，不是电话回退。PCM 仍由原生异步回调边生成边下发，手机端用 Web Audio 连续排队。
 - 手机端改为“轻点开始、轻点发送”，不再根据音量门槛自动开关发言。小于 350ms 的误触不会提交，单轮最长 120 秒；上行降采样继续采用分桶平均，播放保持设备原生采样率。
 - PWA service worker 使用 network-first 更新策略，并在激活时删除旧版本缓存；否则手机可能长期执行旧版录音与协议代码，看不到桌面端已经发布的通话修复。
 - PIN 验证后，移动端通过鉴权接口读取可用仓库，并在呼叫前选择目标项目；选择会保存在手机本地，二维码携带的 `repoId` 仍可作为初始预选。通话建立后锁定选择，避免中途把同一段会话切到另一个项目。
@@ -212,13 +212,13 @@ question instead of guessing.
 
 | 候选 | 本机可行性 | 通话适配判断 |
 | :--- | :--- | :--- |
-| **Pocket TTS 100M（英文目标）** | 本机 Rust/Candle 实测冷首包 0.50 秒、RTF 0.62、峰值 RSS 约 0.75 GB；真流式、CPU 运行 | 用户已选择英文电话，语言限制不再是问题。体积和延迟最适合默认 sidecar；待补齐固定版本、签名二进制、模型校验和安装包集成。 |
-| Kokoro multi-lang int8（当前回退） | 已随应用运行，模型约 209 MB，Node worker 原生支持流式 PCM | 交付链成熟且无需新增二进制；英文质量不如 Pocket，保留为 Pocket 不可用时的回退。 |
+| **Pocket TTS 100M（电话默认）** | 产品路径缓存后实测：worker 准备 0.50 秒、流式首包 0.60 秒、RTF 0.21；通过已有 `sherpa-onnx-node` 运行约 98 MB 的官方 int8 包 | 用户已选择英文电话，语言限制不再是问题。无需新增二进制或 Python 环境；电话链路固定选择该 provider。 |
+| Kokoro multi-lang int8（桌面朗读） | 已随应用运行，模型约 209 MB，Node worker 原生支持流式 PCM | 继续服务桌面端原有多语朗读，但不在电话链路回退，避免实际音色与产品承诺不一致。 |
 | Qwen3-TTS 0.6B CustomVoice INT8 | [官方模型](https://github.com/QwenLM/Qwen3-TTS)提供 9 个预置音色；[纯 C 实现](https://github.com/gabriele-mastrapasqua/qwen3-tts)在同款 M1 / 16 GB 上报告热态流式首包约 0.46 秒、RTF 约 0.69，约 3 GB mmap 权重 | 自然度与风格控制最符合 Manager 电话，确定为替换目标；默认切换前必须补齐签名二进制、模型校验/下载、打包和冷启动验收，不能只依赖开发机上的 Python 或手工安装。 |
 | CosyVoice 3 0.5B | [官方实现](https://github.com/QwenAudio/CosyVoice)支持中文、双向流式并报告最低约 150ms | 官方高性能部署栈偏 CUDA/Triton，尚无本项目 M1 安装包与持续实时数据，不作为当前默认。 |
 | ZipVoice distill int8 | [sherpa-onnx 原生支持](https://k2-fsa.github.io/sherpa/onnx/tts/zipvoice.html)，可沿用现有 Node 运行时，模型约百 MB 级 | 工程切换成本最低且支持中英，但必须绑定有明确授权的参考音频/文本；在完成盲听和首包实测前不应拿示例人物音频做产品默认声线。 |
 
-因此英文默认目标改为 Pocket TTS，Qwen3-TTS 作为高质量可选项。正式替换的门槛是：M1 / 16 GB 热态首包小于 600ms、连续生成 RTF 小于 1、冷启动可见且可取消、安装包无需用户手装 Python，并通过英文电话语料盲听。
+因此英文电话默认已改为 Pocket TTS，Qwen3-TTS 作为后续高质量可选项。发布验收仍要求：M1 / 16 GB 热态首包小于 600ms、连续生成 RTF 小于 1、冷启动可见且可取消、安装包无需用户手装 Python，并通过英文电话语料盲听。
 
 ### 阶段二：手机端轻量 PWA 呼叫界面（前端交互）
 - **核心文件**：`desktop/main/assets/phone-pwa/`

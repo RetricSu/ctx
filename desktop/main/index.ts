@@ -15,6 +15,7 @@ import { createSingleFlight } from "../shared/single-flight.js";
 import {
   LocalSpeechService,
   KokoroSpeechProvider,
+  PocketSpeechProvider,
   SherpaStreamingSpeechProvider,
   TransformersJsSpeechProvider,
   WhisperCppHttpProvider,
@@ -369,12 +370,14 @@ app.whenReady().then(async () => {
     transcriptionProvider,
     new KokoroSpeechProvider(workerSpeechProvider),
   );
+  const phoneSynthesis = new PocketSpeechProvider(workerSpeechProvider);
   phoneBridge = new PhoneBridgeService({
     stateRoot,
     iconPath: path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png"),
     projectService,
     runService,
     speechService,
+    phoneSynthesis,
     powerBlocker: {
       acquire: () => {
         if (phonePowerSaveBlockerId === null || !powerSaveBlocker.isStarted(phonePowerSaveBlockerId)) {

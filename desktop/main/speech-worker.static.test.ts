@@ -30,6 +30,10 @@ test("local TTS keeps batch synthesis and adds cancellable streaming PCM generat
   assert.match(workerSource, /sid: chinese \? request\.speakerId \?\? 3 : 0/);
   assert.match(workerSource, /request\.speakerId === undefined \? 0\.98 : 1/);
   assert.match(workerSource, /request\.speakerId === undefined \? 0\.18 : 0\.2/);
+  assert.match(workerSource, /POCKET_TTS_MODEL/);
+  assert.match(workerSource, /pocket: \{/);
+  assert.match(workerSource, /referenceAudio: reference\.samples/);
+  assert.match(workerSource, /sherpa\.readWave/);
 });
 
 test("streaming STT runs sherpa zipformer partials with a SenseVoice final pass", () => {
@@ -72,6 +76,9 @@ test("sherpa model archives download over the guarded tar.bz2 path", () => {
   assert.match(modelsSource, /encoder-epoch-99-avg-1\.int8\.onnx/);
   assert.match(modelsSource, /unusedFiles: \["encoder-epoch-99-avg-1\.onnx"\]/);
   assert.match(modelsSource, /model\.int8\.onnx", "tokens\.txt/);
+  assert.match(modelsSource, /sherpa-onnx-pocket-tts-int8-2026-01-26\.tar\.bz2/);
+  assert.match(modelsSource, /lm_flow\.int8\.onnx/);
+  assert.match(modelsSource, /test_wavs\/bria\.wav/);
   assert.match(modelsSource, /maxArchiveBytes/);
   assert.match(modelsSource, /execFileAsync\("tar", \["-xjf"/);
 });

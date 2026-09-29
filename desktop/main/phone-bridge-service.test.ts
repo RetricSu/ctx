@@ -68,6 +68,10 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
       },
     } as never,
     speechService: speech,
+    phoneSynthesis: {
+      prepare: () => speech.prepareSynthesis(),
+      synthesizeStream: (...args: Parameters<typeof speech.synthesizeStream>) => speech.synthesizeStream(...args),
+    },
     host: "127.0.0.1",
   });
 
@@ -147,11 +151,13 @@ test("Phone Bridge acquires power blocker when listening and releases it on stop
       async sendManagerDesk() { return { id: "run_1" }; },
     } as never,
     speechService: {
-      async prepareSynthesis() {},
       async startStream() {},
       pushStreamChunk() {},
       async endStream() { return { text: "", provider: "fake", model: "fake" }; },
       async cancelStream() {},
+    },
+    phoneSynthesis: {
+      async prepare() {},
       async synthesizeStream() {},
     },
     powerBlocker,
