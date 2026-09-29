@@ -281,7 +281,14 @@ export class PhoneBridgeService {
       if (event.kind === "idle") {
         if (pendingText.trim()) speak(pendingText.trim(), turn);
         pendingText = "";
-        if (!replyText.trim()) status("listening");
+        if (!replyText.trim()) {
+          status("listening");
+        } else {
+          const completedTurn = turn;
+          synthesisChain = synthesisChain.then(() => {
+            if (completedTurn === turn && socket.readyState === WebSocket.OPEN) status("listening");
+          });
+        }
       }
       if (event.kind === "error") sendJsonMessage({ type: "call:error", message: event.message });
     });
