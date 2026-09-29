@@ -28,8 +28,8 @@ test("local TTS keeps batch synthesis and adds cancellable streaming PCM generat
   assert.match(workerSource, /ɚ \$\{schwaId\}/);
   assert.match(workerSource, /TTS settlement failed/);
   assert.match(workerSource, /sid: chinese \? request\.speakerId \?\? 3 : 0/);
-  assert.match(workerSource, /request\.speakerId === undefined \? 0\.98 : 1\.08/);
-  assert.match(workerSource, /request\.speakerId === undefined \? 0\.18 : 0\.12/);
+  assert.match(workerSource, /request\.speakerId === undefined \? 0\.98 : 1/);
+  assert.match(workerSource, /request\.speakerId === undefined \? 0\.18 : 0\.2/);
 });
 
 test("streaming STT runs sherpa zipformer partials with a SenseVoice final pass", () => {
@@ -62,6 +62,7 @@ test("streaming STT runs sherpa zipformer partials with a SenseVoice final pass"
   const endStream = workerSource.match(/async function endStream[\s\S]*?\n\}\n\nfunction cancelStream/)?.[0];
   assert.ok(endStream);
   assert.match(endStream, /requireOfflineRecognizer/);
+  assert.match(endStream, /if \(!refine\) return \{ text: partialText, partialText \}/);
 });
 
 test("sherpa model archives download over the guarded tar.bz2 path", () => {

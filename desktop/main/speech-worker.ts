@@ -113,6 +113,7 @@ interface StreamEndWorkerRequest {
   id: number;
   type: "stream-end";
   cacheDir: string;
+  refine: boolean;
 }
 
 interface StreamCancelWorkerRequest {
@@ -228,7 +229,7 @@ parentPort.on("message", (request: SpeechWorkerRequest) => {
           : request.type === "stream-chunk"
             ? Promise.resolve(pushStreamChunk(request))
             : request.type === "stream-end"
-              ? endStream(request.cacheDir).then((result) => ({
+              ? endStream(request.cacheDir, request.refine).then((result) => ({
                 id: request.id,
                 text: result.text,
                 partialText: result.partialText,
@@ -269,7 +270,7 @@ function pushStreamChunk(request: StreamChunkWorkerRequest): SpeechWorkerRespons
   return { id: request.id, partial: joinTranscript(session.committedText, current) };
 }
 
-async function endStream(cacheDir: string): Promise<{ text: string; partialText: string }> {
+async function endStream(cacheDir: string, refine = true): Promise<{ text: string; partialText: string }> {
   const session = activeStream;
   activeStream = null;
   if (!session) throw new Error("No active speech stream to finish.");
@@ -281,6 +282,7 @@ async function endStream(cacheDir: string): Promise<{ text: string; partialText:
   const partialText = joinTranscript(session.committedText, recognizer.getResult(session.stream).text ?? "");
   const samples = concatSamples(session.chunks, session.sampleCount);
   if (!audioHasSpeech(samples)) throw new Error("No speech detected. Try recording again.");
+  if (!refine) return { text: partialText, partialText };
   // High-quality final pass with SenseVoice on the whole utterance. Fall back to
   // the streaming transcript when the offline model is unavailable or fails.
   try {
@@ -382,8 +384,8 @@ async function synthesize(request: SynthesisWorkerRequest): Promise<Uint8Array> 
     enableExternalBuffer: false,
     generationConfig: new sherpa.GenerationConfig({
       sid: chinese ? request.speakerId ?? 3 : 0,
-      speed: request.speakerId === undefined ? 0.98 : 1.08,
-      silenceScale: request.speakerId === undefined ? 0.18 : 0.12,
+      speed: request.speakerId === undefined ? 0.98 : 1,
+      silenceScale: request.speakerId === undefined ? 0.18 : 0.2,
     }),
   });
   if (!audio.samples.length || !Number.isFinite(audio.sampleRate) || audio.sampleRate <= 0) {
@@ -432,8 +434,8 @@ function synthesisGenerationConfig(
 ): unknown {
   return new sherpa.GenerationConfig({
     sid: chinese ? request.speakerId ?? 3 : 0,
-    speed: request.speakerId === undefined ? 0.98 : 1.08,
-    silenceScale: request.speakerId === undefined ? 0.18 : 0.12,
+    speed: request.speakerId === undefined ? 0.98 : 1,
+    silenceScale: request.speakerId === undefined ? 0.18 : 0.2,
   });
 }
 

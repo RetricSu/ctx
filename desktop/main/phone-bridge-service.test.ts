@@ -22,12 +22,14 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     turns: 0,
     synthesized: [] as string[],
     speakerIds: [] as Array<number | undefined>,
+    refineModes: [] as boolean[],
     prepared: 0,
     async prepareSynthesis() { this.prepared++; },
     async startStream() { this.streamOpen = true; },
     pushStreamChunk() { this.chunks++; },
-    async endStream() {
+    async endStream(options?: { refine?: boolean }) {
       this.streamOpen = false;
+      this.refineModes.push(options?.refine !== false);
       this.turns++;
       return { text: this.turns === 1 ? "现在项目怎么样" : "KPI 那项是什么意思", provider: "fake", model: "fake" };
     },
@@ -100,19 +102,20 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     const messages = await runCall(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`, "repo_2");
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "现在项目怎么样"));
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "KPI 那项是什么意思"));
-    assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "听得到。先说结论，"));
+    assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "听得到。先说结论，目前进展正常，"));
     assert.equal(messages.filter((message) => message.type === "audio:pcm").length >= 4, true);
     assert.ok(messages.some((message) => message.type === "audio:start" && Number(message.sampleRate) === 24_000));
     assert.equal(managerMessages.length, 2);
     assert.deepEqual(managerRepoIds, ["repo_2", "repo_2"]);
-    assert.match(managerMessages[0]!, /只用自然口语/);
+    assert.match(managerMessages[0]!, /完整自然的口语/);
     assert.match(managerMessages[0]!, /语音转写可能中英混合/);
     assert.match(managerMessages[0]!, /CEO 说：现在项目怎么样/);
     assert.equal(managerMessages[1], "CEO 说：KPI 那项是什么意思");
     assert.equal(speech.chunks, 2);
     assert.equal(speech.prepared, 1);
-    assert.equal(speech.synthesized[0], "听得到。先说结论，");
-    assert.equal(speech.speakerIds.every((speakerId) => speakerId === 56), true);
+    assert.equal(speech.synthesized[0], "听得到。先说结论，目前进展正常，");
+    assert.deepEqual(speech.refineModes, [false, false]);
+    assert.equal(speech.speakerIds.every((speakerId) => speakerId === 3), true);
     await service.update({ resetPin: true });
     const revoked = await fetch(`http://127.0.0.1:${port}/api/session`, { headers: { authorization: `Bearer ${token}` } });
     assert.equal(revoked.status, 401);
