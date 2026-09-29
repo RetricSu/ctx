@@ -100,7 +100,7 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     assert.equal(speech.chunks, 2);
     assert.equal(speech.prepared, 1);
     assert.equal(speech.synthesized[0], "听得到。先说结论，");
-    assert.equal(speech.speakerIds.every((speakerId) => speakerId === 73), true);
+    assert.equal(speech.speakerIds.every((speakerId) => speakerId === 56), true);
     await service.update({ resetPin: true });
     const revoked = await fetch(`http://127.0.0.1:${port}/api/session`, { headers: { authorization: `Bearer ${token}` } });
     assert.equal(revoked.status, 401);
