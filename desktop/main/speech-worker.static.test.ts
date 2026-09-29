@@ -33,7 +33,7 @@ test("local TTS keeps batch synthesis and adds cancellable streaming PCM generat
   assert.match(workerSource, /POCKET_TTS_MODEL/);
   assert.match(workerSource, /pocket: \{/);
   assert.match(workerSource, /referenceAudio: reference\.samples/);
-  assert.match(workerSource, /sherpa\.readWave/);
+  assert.match(workerSource, /sherpa\.readWave\([^;]+, false\)/);
 });
 
 test("streaming STT runs sherpa zipformer partials with a SenseVoice final pass", () => {
