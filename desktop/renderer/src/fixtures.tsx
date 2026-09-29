@@ -77,6 +77,7 @@ import { TrayPreviewCard } from "./components/TrayPreviewCard.js";
 import { DeskComposer } from "./components/DeskComposer.js";
 import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
 import type { TaskTimelineItem, PairNail } from "./task-timeline.js";
+import { PHONE_PWA_HTML } from "../../main/phone-pwa.js";
 
 // ---------------------------------------------------------------------------
 // Fixture data. Hand-built states rendered with the real components and the
@@ -2789,6 +2790,30 @@ function DesignLanguageParts(props: { focusField?: boolean } = {}): ReactElement
   );
 }
 
+function PhonePwaFixture(props: { state?: "speaking" | "listening" } = {}): ReactElement {
+  const state = props.state ?? "speaking";
+  const srcDoc = useMemo(() => PHONE_PWA_HTML.replace(
+    /<script>[\s\S]*<\/script>/u,
+    `<script>
+      const show = id => document.getElementById(id).classList.remove("hidden");
+      const hide = id => document.getElementById(id).classList.add("hidden");
+      hide("auth"); show("callStage"); hide("readyControls"); show("liveControls"); show("blank");
+      const project = document.getElementById("project");
+      project.replaceChildren(new Option("ctx Desktop · feat/phone-ui", "ctx"));
+      project.disabled = true;
+      const main = document.querySelector("main");
+      main.classList.add("in-call"); main.dataset.state = ${JSON.stringify(state)};
+      document.getElementById("status").textContent = ${JSON.stringify(state === "speaking" ? "Manager 正在说话，请听完" : "轮到你说")};
+      document.getElementById("captions").innerHTML = '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article><article class="caption" data-speaker="manager"><span>Manager</span><p>I found the issue in the delivery flow. The context check passes, but the final acceptance step is still waiting for the desktop build to finish before I can give you a reliable result.</p></article>';
+      document.getElementById("talk").disabled = ${state === "speaking"};
+      document.getElementById("talk").setAttribute("aria-label", ${JSON.stringify(state === "speaking" ? "Manager 正在说话，请等待" : "开始说话")});
+      document.getElementById("talkLabel").textContent = ${JSON.stringify(state === "speaking" ? "请先听完" : "轻点说话")};
+      document.getElementById("replay").disabled = ${state === "speaking"};
+    <\/script>`,
+  ), [state]);
+  return <iframe className="phone-pwa-fixture" title="Manager phone call" srcDoc={srcDoc} />;
+}
+
 // ---------------------------------------------------------------------------
 // Catalog. One section per component, one fixture per state.
 // Deep link: #section/id   Chrome-less capture: ?shot=section/id
@@ -2800,7 +2825,7 @@ interface FixtureEntry {
   note?: string;
   width?: number;
   theme?: "light" | "dark";
-  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "file-tree-preview" | "terminal" | "worktree" | "tray" | "context" | "create-project";
+  frame?: "side-chat" | "composer" | "sidebar" | "agent-manager" | "toast" | "file-preview" | "file-tree-preview" | "terminal" | "worktree" | "tray" | "context" | "create-project" | "phone";
   render(): ReactElement;
 }
 
@@ -2813,6 +2838,30 @@ interface FixtureSection {
 }
 
 const catalog: FixtureSection[] = [
+  {
+    id: "phone-pwa",
+    title: "Manager phone PWA",
+    component: "PHONE_PWA_HTML",
+    files: ["phone-pwa.ts"],
+    fixtures: [
+      {
+        id: "speaking",
+        title: "Manager speaking",
+        note: "full mobile call surface while the reply is still playing",
+        width: 390,
+        frame: "phone",
+        render: () => <PhonePwaFixture />,
+      },
+      {
+        id: "listening",
+        title: "Ready for the caller",
+        note: "reply finished, microphone and replay are available",
+        width: 390,
+        frame: "phone",
+        render: () => <PhonePwaFixture state="listening" />,
+      },
+    ],
+  },
   {
     id: "design-language",
     title: "Design language",

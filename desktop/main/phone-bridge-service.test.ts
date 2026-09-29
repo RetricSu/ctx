@@ -111,6 +111,9 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "I can hear you."));
     assert.equal(messages.filter((message) => message.type === "audio:pcm").length >= 4, true);
     assert.ok(messages.some((message) => message.type === "audio:start" && Number(message.sampleRate) === 24_000));
+    const finalListening = messages.map((message) => message.type === "call:status" && message.state === "listening").lastIndexOf(true);
+    const finalAudio = messages.map((message) => message.type === "audio:end").lastIndexOf(true);
+    assert.ok(finalAudio >= 0 && finalListening > finalAudio, "the call becomes available only after the reply audio is complete");
     assert.equal(managerMessages.length, 2);
     assert.deepEqual(managerRepoIds, ["repo_2", "repo_2"]);
     assert.match(managerMessages[0]!, /Always reply in English/);
@@ -199,6 +202,7 @@ function runCall(url: string, repoId: string): Promise<Array<Record<string, stri
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url);
     const messages: Array<Record<string, string>> = [];
+    let firstTurnSent = false;
     let secondTurnSent = false;
     const timer = setTimeout(() => { socket.close(); reject(new Error("Timed out waiting for phone response")); }, 3_000);
     socket.on("open", () => socket.send(JSON.stringify({ type: "call:start", repoId })));
@@ -212,17 +216,20 @@ function runCall(url: string, repoId: string): Promise<Array<Record<string, stri
             socket.send(new Uint8Array([3, 0, 4, 0]));
             socket.send(JSON.stringify({ type: "audio:vad_end" }));
           }, 10);
-        } else if (messages.some((item) => item.type === "transcript:user" && item.text === "KPI 那项是什么意思")) {
-          clearTimeout(timer); socket.close(); resolve(messages);
         }
         return;
       }
       const message = JSON.parse(data.toString()) as Record<string, string>;
       messages.push(message);
-      if (message.type === "call:status" && message.state === "listening" && !messages.some((item) => item.type === "transcript:user")) {
+      if (message.type === "call:status" && message.state === "listening" && !firstTurnSent) {
+        firstTurnSent = true;
         socket.send(JSON.stringify({ type: "audio:turn_start" }));
         socket.send(new Uint8Array([1, 0, 2, 0]));
         socket.send(JSON.stringify({ type: "audio:turn_end" }));
+      } else if (message.type === "call:status" && message.state === "listening"
+        && messages.some((item) => item.type === "transcript:user" && item.text === "KPI 那项是什么意思")
+        && messages.some((item) => item.type === "audio:end")) {
+        clearTimeout(timer); socket.close(); resolve(messages);
       }
     });
     socket.on("error", reject);
