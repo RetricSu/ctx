@@ -44,7 +44,7 @@
  │    ├─ 拟物电话通话 UI (绿色接听/红色挂断/波形动画/计时器)  │
  │    ├─ 贴耳息屏 / OLED 全黑防误触模式 (Proximity / Touch) │
  │    ├─ Web Audio API 16kHz PCM 音频采集与播放           │
- │    └─ Client-side VAD (语音活动检测) 与随时打断上报      │
+ │    └─ 轻点开始 / 轻点发送的显式轮次与随时打断          │
  └───────────────────────────┬────────────────────────────┘
                              │  WSS (双向流式安全 WebSocket, 经 TLS)
                              ▼
@@ -73,7 +73,7 @@
  │    │       └─ 分句流式吐出回复文本                       │
  │    │                                                   │
  │    └─ 5. 语音输出流合成 (Audio Out)                     │
- │            ├─ 接入 Kokoro TTS (分句边合成边推流)        │
+ │            ├─ 英文 Pocket TTS（Kokoro 作为交付回退）    │
  │            └─ 响应客户端打断 (清空待播音频队列)           │
  └────────────────────────────────────────────────────────┘
 ```
@@ -100,22 +100,24 @@
 
 ```text
 Manager LLM Token 输出:
-"老板，目前看板上 3 个活。" ──► [分句检测: 遇句号截断] ──► 送入 Kokoro TTS (约 150ms 合成)
+"The project is on track." ──► [分句检测: 遇句号截断] ──► 送入流式 TTS
                                                     │
                                                     ▼
                                           立即推向手机播放第 1 句音频
-"Builder 的重构已经跑通全部单测..." ────────► 送入 Kokoro TTS
+"Builder's refactor has passed every test..." ────────► 送入流式 TTS
                                                     │
                                                     ▼
                                           手机无缝排队播放第 2 句音频
 ```
 - **体感效果**：用户说完话后，Manager 在 1 秒左右即开口回应第一句话；在手机端播放第一句时，后台并发合成第二句，整体听觉如同真实对话般流畅。
 
-### 3.3 实时打断机制（Barge-in）
-在传统单向对讲中，用户只能听完。但在电话场景中，老板随时可以打断：
-1. **客户端判定**：手机端在通话期间麦克风常开，本地实时监测声音振幅（或轻量 VAD）。当用户开口说话超过阈值（如持续 200ms 以上）且 Manager 正在播放音频：
-   - 手机立即掐断本地正在播放的音频流；
-   - 向 WebSocket 发送 `{ type: "interrupt" }` 消息。
+### 3.3 交互式录音与实时打断（Barge-in）
+电话不再让振幅 VAD 猜测用户何时说完。噪声环境和短停顿会让 VAD 误启动、吞掉
+句首或把一句话切成两轮；这个判断在目标手机环境里不可靠。
+
+1. **客户端判定**：用户轻点话筒开始录音，再轻点发送。录音期间所有 PCM 都会
+   上送，未录音时环境噪声不会触发识别。若 Manager 正在播放，第一次轻点立即
+   停止本地播放并通知服务端取消剩余语音。
 2. **服务端动作**：
    - 服务端立即中止当前未送出的 TTS 音频切片，清空发送队列；
    - 标记当前 Manager 生成任务中断；
@@ -124,14 +126,13 @@ Manager LLM Token 输出:
 ### 3.4 专属口头汇报人设（CEO Phone Persona）
 在电话通道中，Manager Desk 会被注入专门的阶段指令（Stage Instructions），约束其言语行为：
 ```text
-【Manager 电话通话专线规则】
-你正在通过远程语音电话向 CEO 口头汇报项目进展。你的每句话都会被 TTS 转换成语音直接播放给老板听。
-必须严格遵守以下原则：
-1. 语言纯口语化：严禁使用 Markdown、列表符号（- / *）、代码块、粗体或任何排版标记。
-2. 先报结论与异常（Bottom-line up front）：绝不报琐碎的流水账，优先汇报“已完成可交付”与“阻塞停滞需决策”的事项。
-3. 篇幅精炼：单次发言严格控制在 2 到 3 句话以内，总字数不超过 100 字。
-4. 结尾推进行动：若需要老板决策，以干练的简短口语反问收尾（例如：“你想让我现在合并它，还是等 QA 跑完？”）。
-5. 角色定位：你是干练敏锐的幕僚长/项目总监，沉稳、果断、有问必答。
+You are giving the CEO a spoken project update over a phone call.
+Always reply in English. Sound like a real person: lead with the conclusion or
+exception without announcing that you are doing so, and never use Markdown,
+lists, code, or formatting. Use one or two complete, natural sentences under
+45 words. If a decision is needed, end with one short question. The transcript
+may mix Chinese and English; if a term is unclear, ask one brief clarifying
+question instead of guessing.
 ```
 
 ---
@@ -165,8 +166,10 @@ Manager LLM Token 输出:
 | :--- | :--- | :--- |
 | `call:start` | JSON | `{ type: "call:start", repoId?: string }` 呼叫建立握手 |
 | `audio:chunk` | Binary | 原始 16kHz 16-bit 单声道 PCM 裸音频块（每 100ms 一包） |
-| `audio:vad_end` | JSON | `{ type: "audio:vad_end" }` 客户端检测到用户发言结束 |
-| `call:interrupt` | JSON | `{ type: "call:interrupt" }` 用户开口插话，要求打断当前播放 |
+| `audio:turn_start` | JSON | `{ type: "audio:turn_start" }` 用户轻点话筒，开始一个明确的发言轮次并打断当前播放 |
+| `audio:turn_end` | JSON | `{ type: "audio:turn_end" }` 用户轻点发送，服务端开始高质量终稿识别 |
+| `audio:vad_end` | JSON | 仅为已缓存的旧版 PWA 保留兼容，不再由新版页面发送 |
+| `call:interrupt` | JSON | 旧版独立打断消息，服务端继续兼容 |
 | `call:end` | JSON | `{ type: "call:end" }` 挂断电话 |
 
 ### 5.2 服务端 -> 客户端 (Downstream)
@@ -176,7 +179,7 @@ Manager LLM Token 输出:
 | `transcript:user` | JSON | `{ type: "transcript:user", text: string, isFinal: boolean }` 实时识别出的用户发言文本（用于屏幕回显） |
 | `transcript:agent` | JSON | `{ type: "transcript:agent", textChunk: string }` Manager 回复的文字分句（备查） |
 | `audio:start` | JSON | `{ type: "audio:start", sampleRate: number }` 声明随后 PCM 流的采样率 |
-| 音频数据 | Binary | Kokoro 生成回调产出的 16-bit 单声道 PCM 块，手机收到后立即送入 Web Audio 播放队列 |
+| 音频数据 | Binary | TTS runtime 生成回调产出的 16-bit 单声道 PCM 块，手机收到后立即送入 Web Audio 播放队列 |
 | `audio:end` | JSON | `{ type: "audio:end" }` 当前分句的音频流结束 |
 | `call:interrupted` | JSON | `{ type: "call:interrupted" }` 确认服务端已丢弃播放队列 |
 
@@ -190,18 +193,18 @@ Manager LLM Token 输出:
   1. 使用轻量原生 `node:http` + `ws` 启动本地监听（默认端口 `4100`）；
   2. 集成 PIN 码认证与 Token 校验机制；
   3. 与 `TaskRunService.sendManagerDesk` 对接，管理后台 Desk 会话；
-  4. 与 `LocalSpeechService` 对接，将前端上送的 PCM 流送入 `SherpaStreamingSpeechProvider`，将 Manager 生成的分句文本送入 `KokoroSpeechProvider` 合成音频切片；
+  4. 与 `LocalSpeechService` 对接，将前端上送的 PCM 流送入 `SherpaStreamingSpeechProvider`，将 Manager 生成的英文分句送入流式 TTS provider；
   5. 在 `desktop/main/index.ts` 中注册启动与随应用托盘退出的完整生命周期。
 
 #### 已实现的电话时序优化
 
 - 电话专属口语规则只拼进一次通话的首轮用户消息，后续轮次沿用同一个 Manager Desk 会话，只发送本轮转写，避免规则文字反复出现在对话里。
 - 口语规则明确允许中英混合转写；术语不确定时先简短确认，不让 Agent 猜测。
-- 接通状态只在流式识别与 Kokoro 都完成预热后出现，避免用户已经开口、首轮合成模型却仍在加载。电话终局直接使用已随讲话实时计算的 Zipformer 结果，不再等待 SenseVoice 对整句做第二次离线推理；桌面听写仍保留 SenseVoice 精修。
+- 接通状态只在流式识别与当前 TTS 都完成预热后出现。用户轻点发送后恢复 SenseVoice 整句终稿精修；Zipformer 继续承担实时层，避免把它的 partial 当最终指令发给 Manager。
 - 回复首段在 10 字以上的自然标点或 32 字硬上限处尽快开口；后续段尽量保留完整句子，达到句末或 64 字才切分，减少逐逗号重置韵律造成的“播报腔”。
-- 电话通道使用 Kokoro v1.1-zh 官方示例同系的 `zf_001` 普通话女声，以 1.0 倍语速和 0.2 停顿系数合成；其他桌面朗读仍保留原默认参数。PCM 由原生异步回调边生成边下发，手机端用 Web Audio 连续排队。
-- 手机端以持续校准的环境噪声底线取代固定音量门槛，播放期间使用更严格的插话门槛；确认人声前保留约 260ms 预录，避免吞掉句首，并以 360ms 静音结束一轮。上行降采样采用分桶平均，播放保持设备原生采样率，避免把 24kHz 合成语音强制压到 16kHz。
-- PWA service worker 使用 network-first 更新策略，并在激活时删除旧版本缓存；否则手机可能长期执行旧版 VAD、播放与协议代码，看不到桌面端已经发布的通话修复。
+- 电话通道的人设与语音输出统一为英文。当前安装包仍以 Kokoro 英文声线回退；Pocket TTS sidecar 完成签名、模型校验和打包后成为默认。PCM 仍由原生异步回调边生成边下发，手机端用 Web Audio 连续排队。
+- 手机端改为“轻点开始、轻点发送”，不再根据音量门槛自动开关发言。小于 350ms 的误触不会提交，单轮最长 120 秒；上行降采样继续采用分桶平均，播放保持设备原生采样率。
+- PWA service worker 使用 network-first 更新策略，并在激活时删除旧版本缓存；否则手机可能长期执行旧版录音与协议代码，看不到桌面端已经发布的通话修复。
 - PIN 验证后，移动端通过鉴权接口读取可用仓库，并在呼叫前选择目标项目；选择会保存在手机本地，二维码携带的 `repoId` 仍可作为初始预选。通话建立后锁定选择，避免中途把同一段会话切到另一个项目。
 - 电脑端防休眠保护：Phone Bridge 服务在桌面端处于启用并监听状态时，通过 Electron `powerSaveBlocker.start('prevent-app-suspension')` 阻止整机系统休眠，保持网络通信与隧道常驻存活；同时允许屏幕正常熄屏省电。专线关闭或应用退出时自动释放锁定。
 
@@ -209,12 +212,13 @@ Manager LLM Token 输出:
 
 | 候选 | 本机可行性 | 通话适配判断 |
 | :--- | :--- | :--- |
-| Kokoro v1.1-zh int8（当前） | 已随应用运行，模型约 209 MB，Node worker 原生支持流式 PCM | 首包快、交付链成熟；中文音色和长句韵律是短板。本轮先通过音色、语速、停顿和分句修正保住可用性。 |
+| **Pocket TTS 100M（英文目标）** | 本机 Rust/Candle 实测冷首包 0.50 秒、RTF 0.62、峰值 RSS 约 0.75 GB；真流式、CPU 运行 | 用户已选择英文电话，语言限制不再是问题。体积和延迟最适合默认 sidecar；待补齐固定版本、签名二进制、模型校验和安装包集成。 |
+| Kokoro multi-lang int8（当前回退） | 已随应用运行，模型约 209 MB，Node worker 原生支持流式 PCM | 交付链成熟且无需新增二进制；英文质量不如 Pocket，保留为 Pocket 不可用时的回退。 |
 | Qwen3-TTS 0.6B CustomVoice INT8 | [官方模型](https://github.com/QwenLM/Qwen3-TTS)提供 9 个预置音色；[纯 C 实现](https://github.com/gabriele-mastrapasqua/qwen3-tts)在同款 M1 / 16 GB 上报告热态流式首包约 0.46 秒、RTF 约 0.69，约 3 GB mmap 权重 | 自然度与风格控制最符合 Manager 电话，确定为替换目标；默认切换前必须补齐签名二进制、模型校验/下载、打包和冷启动验收，不能只依赖开发机上的 Python 或手工安装。 |
 | CosyVoice 3 0.5B | [官方实现](https://github.com/QwenAudio/CosyVoice)支持中文、双向流式并报告最低约 150ms | 官方高性能部署栈偏 CUDA/Triton，尚无本项目 M1 安装包与持续实时数据，不作为当前默认。 |
 | ZipVoice distill int8 | [sherpa-onnx 原生支持](https://k2-fsa.github.io/sherpa/onnx/tts/zipvoice.html)，可沿用现有 Node 运行时，模型约百 MB 级 | 工程切换成本最低且支持中英，但必须绑定有明确授权的参考音频/文本；在完成盲听和首包实测前不应拿示例人物音频做产品默认声线。 |
 
-因此这轮不把未经交付验证的 Qwen 二进制直接设成默认。后续替换的门槛是：M1 / 16 GB 热态首包小于 600ms、连续生成 RTF 小于 1、冷启动可见且可取消、安装包无需用户手装 Python、中文盲听明显优于本轮 Kokoro 基线。
+因此英文默认目标改为 Pocket TTS，Qwen3-TTS 作为高质量可选项。正式替换的门槛是：M1 / 16 GB 热态首包小于 600ms、连续生成 RTF 小于 1、冷启动可见且可取消、安装包无需用户手装 Python，并通过英文电话语料盲听。
 
 ### 阶段二：手机端轻量 PWA 呼叫界面（前端交互）
 - **核心文件**：`desktop/main/assets/phone-pwa/`
@@ -245,7 +249,7 @@ Quick Tunnel 是无需 Cloudflare 账户的临时入口，重启后地址会变�
 
 ## 七、验收标准与质量指标
 
-1. **音频首字延迟**：在家庭宽带正常环境下，从用户停止说话（VAD 触发）到手机听筒发出 Manager 第一句声音的时间控制在 **1.2 秒以内**。
+1. **音频首字延迟**：在家庭宽带正常环境下，从用户轻点发送到手机听筒发出 Manager 第一句声音的时间控制在 **1.2 秒以内**。
 2. **打断响应度**：Manager 正在说话时，用户对着手机开口说出任意词汇，音频应在 **300 毫秒内截断**，无任何重叠轰鸣。
 3. **断网重连与休眠防护**：手机在 4G/5G 弱网或切换 WiFi 时，WebSocket 具备秒级心跳与静默重连机制；通话期间不黑屏（除防误触全黑模式外）不掉线。
 4. **汇报口语化达标率**：在 100 次典型询问场景中，Manager 严禁吐出任何 Markdown 格式符号，口语自然度 100%。

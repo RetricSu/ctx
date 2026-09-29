@@ -12,12 +12,11 @@ import { PhoneTunnelService, type PhoneTunnelStatus } from "./phone-tunnel-servi
 
 const DEFAULT_PORT = 4100;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
-const PHONE_PERSONA = `你正在通过语音电话向 CEO 口头汇报。像真人打电话一样直接说结论和异常，不要说“先说结论”之类套话，不要 Markdown、列表、代码或排版标记。用一到两句完整自然的口语，控制在 80 字以内；需要决策时用一个简短问题收尾。对方的语音转写可能中英混合；听不清或不能确定术语时，用一句简短的话确认，不要猜。`;
+const PHONE_PERSONA = `You are giving the CEO a spoken project update over a phone call. Always reply in English. Sound like a real person: lead with the conclusion or exception without announcing that you are doing so, and never use Markdown, lists, code, or formatting. Use one or two complete, natural sentences under 45 words. If a decision is needed, end with one short question. The transcript may mix Chinese and English; if a term is unclear, ask one brief clarifying question instead of guessing.`;
 const FIRST_SPEECH_CHUNK_MIN_LENGTH = 10;
 const FIRST_SPEECH_CHUNK_MAX_LENGTH = 32;
 const FOLLOWUP_SPEECH_CHUNK_MIN_LENGTH = 24;
 const FOLLOWUP_SPEECH_CHUNK_MAX_LENGTH = 64;
-const MANAGER_CHINESE_SPEAKER_ID = 3; // zf_001, the reference Mandarin voice for Kokoro v1.1-zh
 
 export interface PhoneBridgeStatus {
   enabled: boolean;
@@ -235,7 +234,7 @@ export class PhoneBridgeService {
         activeSynthesis = controller;
         let started = false;
         try {
-          await this.options.speechService.synthesizeStream(text, "zh", MANAGER_CHINESE_SPEAKER_ID, {
+          await this.options.speechService.synthesizeStream(text, "en", undefined, {
             signal: controller.signal,
             onChunk: ({ pcm, sampleRate }) => {
               if (currentTurn !== turn || socket.readyState !== WebSocket.OPEN) return;
@@ -303,17 +302,31 @@ export class PhoneBridgeService {
           }
           streamOpen = true; status("connected"); status("listening"); return;
         }
-        if (message.type === "audio:vad_end" && streamOpen) {
-          streamOpen = false; status("thinking");
-          const transcription = await this.options.speechService.endStream({ refine: false });
-          sendJsonMessage({ type: "transcript:user", text: transcription.text, isFinal: true });
-          replyText = ""; pendingText = ""; speechChunkCount = 0; const currentTurn = ++turn;
-          const message = phonePersonaSent
-            ? `CEO 说：${transcription.text}`
-            : `${PHONE_PERSONA}\n\nCEO 说：${transcription.text}`;
-          phonePersonaSent = true;
-          await this.options.runService.sendManagerDesk({ repoId, message });
-          if (currentTurn === turn) { await this.options.speechService.startStream(); streamOpen = true; }
+        if (message.type === "audio:turn_start") {
+          turn++; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; speechChunkCount = 0;
+          sendJsonMessage({ type: "call:interrupted" });
+          if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
+          status("recording");
+          return;
+        }
+        if ((message.type === "audio:turn_end" || message.type === "audio:vad_end") && streamOpen) {
+          streamOpen = false; status("recognizing");
+          let currentTurn = turn;
+          try {
+            const transcription = await this.options.speechService.endStream({ refine: true });
+            sendJsonMessage({ type: "transcript:user", text: transcription.text, isFinal: true });
+            replyText = ""; pendingText = ""; speechChunkCount = 0; currentTurn = ++turn;
+            const managerMessage = phonePersonaSent
+              ? `The CEO said: ${transcription.text}`
+              : `${PHONE_PERSONA}\n\nThe CEO said: ${transcription.text}`;
+            phonePersonaSent = true;
+            status("thinking");
+            await this.options.runService.sendManagerDesk({ repoId, message: managerMessage });
+          } finally {
+            if (currentTurn === turn && socket.readyState === WebSocket.OPEN && !streamOpen) {
+              await this.options.speechService.startStream(); streamOpen = true;
+            }
+          }
           return;
         }
         if (message.type === "call:interrupt") {
@@ -388,7 +401,7 @@ function splitSpeechChunks(text: string, firstChunk: boolean): { chunks: string[
   while (rest) {
     const minLength = firstChunk ? FIRST_SPEECH_CHUNK_MIN_LENGTH : FOLLOWUP_SPEECH_CHUNK_MIN_LENGTH;
     const maxLength = firstChunk ? FIRST_SPEECH_CHUNK_MAX_LENGTH : FOLLOWUP_SPEECH_CHUNK_MAX_LENGTH;
-    const boundary = firstChunk ? /[。！？!?；;：:，,]\s*/gu : /[。！？!?；;]\s*/gu;
+    const boundary = firstChunk ? /[。.!！？?；;：:，,]\s*/gu : /[。.!！？?；;]\s*/gu;
     let end = -1;
     for (const match of rest.matchAll(boundary)) {
       const candidate = (match.index ?? 0) + match[0].length;

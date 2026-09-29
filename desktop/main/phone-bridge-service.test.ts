@@ -22,6 +22,7 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     turns: 0,
     synthesized: [] as string[],
     speakerIds: [] as Array<number | undefined>,
+    languages: [] as string[],
     refineModes: [] as boolean[],
     prepared: 0,
     async prepareSynthesis() { this.prepared++; },
@@ -36,12 +37,13 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     async cancelStream() { this.streamOpen = false; },
     async synthesizeStream(
       text: string,
-      _language: string | undefined,
+      language: string | undefined,
       speakerId: number | undefined,
       options: { signal?: AbortSignal; onChunk(chunk: { pcm: Uint8Array; sampleRate: number; progress: number }): void },
     ) {
       this.synthesized.push(text);
       this.speakerIds.push(speakerId);
+      this.languages.push(language ?? "");
       if (options.signal?.aborted) return;
       options.onChunk({ pcm: new Uint8Array([1, 0, 2, 0]), sampleRate: 24_000, progress: 0.5 });
       options.onChunk({ pcm: new Uint8Array([3, 0, 4, 0]), sampleRate: 24_000, progress: 1 });
@@ -60,7 +62,7 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
       async sendManagerDesk(input: { repoId: string; message: string }) {
         managerRepoIds.push(input.repoId);
         managerMessages.push(input.message);
-        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "text", sessionId: "session_1", text: "听得到。先说结论，目前进展正常，但是还有一项需要确认。" });
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "text", sessionId: "session_1", text: "I can hear you. The project is on track, with one item still needing confirmation." });
         listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "idle", sessionId: "session_1" });
         return { id: "run_1" };
       },
@@ -102,20 +104,21 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     const messages = await runCall(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`, "repo_2");
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "现在项目怎么样"));
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "KPI 那项是什么意思"));
-    assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "听得到。先说结论，目前进展正常，"));
+    assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "I can hear you."));
     assert.equal(messages.filter((message) => message.type === "audio:pcm").length >= 4, true);
     assert.ok(messages.some((message) => message.type === "audio:start" && Number(message.sampleRate) === 24_000));
     assert.equal(managerMessages.length, 2);
     assert.deepEqual(managerRepoIds, ["repo_2", "repo_2"]);
-    assert.match(managerMessages[0]!, /完整自然的口语/);
-    assert.match(managerMessages[0]!, /语音转写可能中英混合/);
-    assert.match(managerMessages[0]!, /CEO 说：现在项目怎么样/);
-    assert.equal(managerMessages[1], "CEO 说：KPI 那项是什么意思");
+    assert.match(managerMessages[0]!, /Always reply in English/);
+    assert.match(managerMessages[0]!, /transcript may mix Chinese and English/);
+    assert.match(managerMessages[0]!, /The CEO said: 现在项目怎么样/);
+    assert.equal(managerMessages[1], "The CEO said: KPI 那项是什么意思");
     assert.equal(speech.chunks, 2);
     assert.equal(speech.prepared, 1);
-    assert.equal(speech.synthesized[0], "听得到。先说结论，目前进展正常，");
-    assert.deepEqual(speech.refineModes, [false, false]);
-    assert.equal(speech.speakerIds.every((speakerId) => speakerId === 3), true);
+    assert.equal(speech.synthesized[0], "I can hear you.");
+    assert.deepEqual(speech.refineModes, [true, true]);
+    assert.equal(speech.languages.every((language) => language === "en"), true);
+    assert.equal(speech.speakerIds.every((speakerId) => speakerId === undefined), true);
     await service.update({ resetPin: true });
     const revoked = await fetch(`http://127.0.0.1:${port}/api/session`, { headers: { authorization: `Bearer ${token}` } });
     assert.equal(revoked.status, 401);
@@ -211,8 +214,9 @@ function runCall(url: string, repoId: string): Promise<Array<Record<string, stri
       const message = JSON.parse(data.toString()) as Record<string, string>;
       messages.push(message);
       if (message.type === "call:status" && message.state === "listening" && !messages.some((item) => item.type === "transcript:user")) {
+        socket.send(JSON.stringify({ type: "audio:turn_start" }));
         socket.send(new Uint8Array([1, 0, 2, 0]));
-        socket.send(JSON.stringify({ type: "audio:vad_end" }));
+        socket.send(JSON.stringify({ type: "audio:turn_end" }));
       }
     });
     socket.on("error", reject);
