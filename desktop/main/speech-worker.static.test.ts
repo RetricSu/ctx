@@ -25,6 +25,8 @@ test("local TTS uses the worker-safe synchronous sherpa path and the complete bi
   assert.match(workerSource, /ɚ \$\{schwaId\}/);
   assert.match(workerSource, /TTS settlement failed/);
   assert.match(workerSource, /sid: chinese \? request\.speakerId \?\? 3 : 0/);
+  assert.match(workerSource, /request\.speakerId === undefined \? 0\.98 : 1\.08/);
+  assert.match(workerSource, /request\.speakerId === undefined \? 0\.18 : 0\.12/);
 });
 
 test("streaming STT runs sherpa zipformer partials with a SenseVoice final pass", () => {

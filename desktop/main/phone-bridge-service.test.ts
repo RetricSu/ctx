@@ -89,7 +89,7 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     const messages = await runCall(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`, "repo_2");
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "现在项目怎么样"));
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "KPI 那项是什么意思"));
-    assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "听得到。先说结论，目前进展正常，"));
+    assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "听得到。先说结论，"));
     assert.equal(messages.filter((message) => message.type === "audio:chunk" && message.audio === "AQID").length >= 2, true);
     assert.equal(managerMessages.length, 2);
     assert.deepEqual(managerRepoIds, ["repo_2", "repo_2"]);
@@ -99,7 +99,7 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     assert.equal(managerMessages[1], "CEO 说：KPI 那项是什么意思");
     assert.equal(speech.chunks, 2);
     assert.equal(speech.prepared, 1);
-    assert.equal(speech.synthesized[0], "听得到。先说结论，目前进展正常，");
+    assert.equal(speech.synthesized[0], "听得到。先说结论，");
     assert.equal(speech.speakerIds.every((speakerId) => speakerId === 73), true);
     await service.update({ resetPin: true });
     const revoked = await fetch(`http://127.0.0.1:${port}/api/session`, { headers: { authorization: `Bearer ${token}` } });

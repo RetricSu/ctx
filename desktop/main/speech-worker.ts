@@ -345,8 +345,8 @@ async function synthesize(request: SynthesisWorkerRequest): Promise<Uint8Array> 
     enableExternalBuffer: false,
     generationConfig: new sherpa.GenerationConfig({
       sid: chinese ? request.speakerId ?? 3 : 0,
-      speed: request.speakerId === undefined ? 0.98 : 1.02,
-      silenceScale: 0.18,
+      speed: request.speakerId === undefined ? 0.98 : 1.08,
+      silenceScale: request.speakerId === undefined ? 0.18 : 0.12,
     }),
   });
   if (!audio.samples.length || !Number.isFinite(audio.sampleRate) || audio.sampleRate <= 0) {

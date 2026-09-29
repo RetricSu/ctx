@@ -13,8 +13,8 @@ import { PhoneTunnelService, type PhoneTunnelStatus } from "./phone-tunnel-servi
 const DEFAULT_PORT = 4100;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
 const PHONE_PERSONA = `你正在通过语音电话向 CEO 口头汇报。只用自然口语，不要 Markdown、列表、代码或排版标记。先说结论和异常，控制在两到三句话、100 字以内；需要决策时用一个简短问题收尾。对方的语音转写可能中英混合；听不清或不能确定术语时，用一句简短的话确认，不要猜。`;
-const MIN_SPEECH_CHUNK_LENGTH = 12;
-const MAX_SPEECH_CHUNK_LENGTH = 36;
+const MIN_SPEECH_CHUNK_LENGTH = 6;
+const MAX_SPEECH_CHUNK_LENGTH = 28;
 const MANAGER_CHINESE_SPEAKER_ID = 73; // zm_035 in Kokoro v1.1-zh
 
 export interface PhoneBridgeStatus {
