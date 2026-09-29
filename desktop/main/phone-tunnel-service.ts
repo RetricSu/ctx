@@ -188,11 +188,13 @@ export async function findCloudflared(options: {
   const candidates = new Set<string>();
   if (options.explicitPath) candidates.add(options.explicitPath);
   for (const dir of (options.envPath ?? process.env.PATH ?? "").split(path.delimiter).filter(Boolean)) candidates.add(path.join(dir, binary));
-  if (platform === "darwin") {
+  // A supplied PATH is an explicit search boundary (and keeps discovery tests
+  // deterministic on developer machines that already have cloudflared).
+  if (options.envPath === undefined && platform === "darwin") {
     candidates.add(`/opt/homebrew/bin/${binary}`);
     candidates.add(`/usr/local/bin/${binary}`);
   }
-  if (platform !== "win32") candidates.add(path.join(os.homedir(), ".local", "bin", binary));
+  if (options.envPath === undefined && platform !== "win32") candidates.add(path.join(os.homedir(), ".local", "bin", binary));
   for (const candidate of candidates) {
     try { await access(candidate, constants.X_OK); return candidate; }
     catch { /* Keep looking. */ }

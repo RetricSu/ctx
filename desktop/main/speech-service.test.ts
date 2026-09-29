@@ -104,14 +104,16 @@ test("default local provider resolves worker transcription without exposing mode
   await provider.stop();
 });
 
-test("Kokoro provider returns locally generated WAV audio through the shared speech worker", async () => {
-  const requests: Array<{ id: number; type: string; text?: string; language?: string }> = [];
+test("Kokoro provider prepares and returns locally generated WAV audio through the shared speech worker", async () => {
+  const requests: Array<{ id: number; type: string; text?: string; language?: string; synthesis?: boolean; speakerId?: number }> = [];
   const listeners: Partial<Record<"message" | "error" | "exit", (value: unknown) => void>> = {};
   const fakeWorker = {
-    postMessage(request: { id: number; type: string; text?: string; language?: string }): void {
+    postMessage(request: { id: number; type: string; text?: string; language?: string; synthesis?: boolean; speakerId?: number }): void {
       requests.push(request);
       const wav = new TextEncoder().encode("RIFFlocal-wave").buffer;
-      queueMicrotask(() => listeners.message?.({ id: request.id, audio: wav, mimeType: "audio/wav" }));
+      queueMicrotask(() => listeners.message?.(request.type === "prepare"
+        ? { id: request.id, prepared: true }
+        : { id: request.id, audio: wav, mimeType: "audio/wav" }));
     },
     on(event: "message" | "error" | "exit", listener: (value: unknown) => void) {
       listeners[event] = listener;
@@ -126,15 +128,13 @@ test("Kokoro provider returns locally generated WAV audio through the shared spe
   });
   const service = new LocalSpeechService(workerProvider, new KokoroSpeechProvider(workerProvider));
 
-  const result = await service.synthesize("先确认项目目标。", "zh-CN");
+  await service.prepareSynthesis();
+  const result = await service.synthesize("先确认项目目标。", "zh-CN", 73);
 
-  assert.deepEqual(requests, [{
-    id: 1,
-    type: "synthesize",
-    text: "先确认项目目标。",
-    cacheDir: "/app/speech-models",
-    language: "zh-CN",
-  }]);
+  assert.deepEqual(requests, [
+    { id: 1, type: "prepare", cacheDir: "/app/speech-models", synthesis: true },
+    { id: 2, type: "synthesize", text: "先确认项目目标。", cacheDir: "/app/speech-models", language: "zh-CN", speakerId: 73 },
+  ]);
   assert.equal(result.mimeType, "audio/wav");
   assert.equal(result.provider, "sherpa-onnx");
   assert.equal(result.model, LOCAL_KOKORO_MODEL);

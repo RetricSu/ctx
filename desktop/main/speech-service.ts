@@ -46,7 +46,8 @@ export function isStreamingSpeechProvider(
 
 export interface TextToSpeechProvider {
   inspect(): Promise<SpeechCapability>;
-  synthesize(text: string, language?: string): Promise<SpeechSynthesis>;
+  prepare?(): Promise<void>;
+  synthesize(text: string, language?: string, speakerId?: number): Promise<SpeechSynthesis>;
   stop?(): Promise<void>;
 }
 
@@ -101,9 +102,14 @@ export class LocalSpeechService {
     return isStreamingSpeechProvider(this.transcription);
   }
 
-  synthesize(text: string, language?: string): Promise<SpeechSynthesis> {
+  synthesize(text: string, language?: string, speakerId?: number): Promise<SpeechSynthesis> {
     if (!this.synthesis) throw new Error("Local speech synthesis is not configured.");
-    return this.synthesis.synthesize(text, language);
+    return this.synthesis.synthesize(text, language, speakerId);
+  }
+
+  async prepareSynthesis(): Promise<void> {
+    if (!this.synthesis) throw new Error("Local speech synthesis is not configured.");
+    await this.synthesis.prepare?.();
   }
 
   async stop(): Promise<void> {
@@ -125,6 +131,7 @@ interface PrepareWorkerRequest {
   id: number;
   type: "prepare";
   cacheDir: string;
+  synthesis?: boolean;
 }
 
 interface TranscriptionWorkerRequest {
@@ -141,6 +148,7 @@ interface SynthesisWorkerRequest {
   text: string;
   cacheDir: string;
   language: string;
+  speakerId?: number;
 }
 
 type SpeechWorkerRequest = PrepareWorkerRequest | TranscriptionWorkerRequest | SynthesisWorkerRequest;
@@ -270,6 +278,21 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     }).finally(() => this.idle.release());
   }
 
+  prepareSynthesis(): Promise<void> {
+    this.idle.hold();
+    const worker = this.requireWorker();
+    const id = this.nextRequestId++;
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingPrepare.delete(id);
+        reject(new Error("Local speech synthesis timed out while loading."));
+      }, SYNTHESIS_TIMEOUT_MS);
+      timer.unref?.();
+      this.pendingPrepare.set(id, { resolve, reject, timer });
+      worker.postMessage({ id, type: "prepare", cacheDir: this.options.cacheDir, synthesis: true });
+    }).finally(() => this.idle.release());
+  }
+
   transcribe(input: TranscribeSpeechInput): Promise<SpeechTranscription> {
     this.idle.hold();
     const worker = this.requireWorker();
@@ -305,7 +328,7 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     };
   }
 
-  synthesize(text: string, language = "auto"): Promise<SpeechSynthesis> {
+  synthesize(text: string, language = "auto", speakerId?: number): Promise<SpeechSynthesis> {
     this.idle.hold();
     const worker = this.requireWorker();
     const id = this.nextRequestId++;
@@ -322,6 +345,7 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
         text,
         cacheDir: this.options.cacheDir,
         language: language.trim() || "auto",
+        ...(speakerId !== undefined ? { speakerId } : {}),
       });
     }).finally(() => this.idle.release());
   }
@@ -702,8 +726,12 @@ export class KokoroSpeechProvider implements TextToSpeechProvider {
     return this.workerProvider.inspectSynthesis();
   }
 
-  synthesize(text: string, language?: string): Promise<SpeechSynthesis> {
-    return this.workerProvider.synthesize(text, language);
+  prepare(): Promise<void> {
+    return this.workerProvider.prepareSynthesis();
+  }
+
+  synthesize(text: string, language?: string, speakerId?: number): Promise<SpeechSynthesis> {
+    return this.workerProvider.synthesize(text, language, speakerId);
   }
 
   stop(): Promise<void> {
