@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, nativeImage, screen, session, Tray } from "electron";
+import { app, BrowserWindow, Menu, nativeImage, powerSaveBlocker, screen, session, Tray } from "electron";
 import path from "node:path";
 import { rendererContentSecurityPolicy } from "./content-security-policy.js";
 import { DESKTOP_IPC } from "../shared/ipc.js";
@@ -43,6 +43,7 @@ let speechService: LocalSpeechService | null = null;
 let terminalService: TerminalService | null = null;
 let usageService: UsageService | null = null;
 let phoneBridge: PhoneBridgeService | null = null;
+let phonePowerSaveBlockerId: number | null = null;
 
 async function createWindow(): Promise<void> {
   const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png");
@@ -374,6 +375,21 @@ app.whenReady().then(async () => {
     projectService,
     runService,
     speechService,
+    powerBlocker: {
+      acquire: () => {
+        if (phonePowerSaveBlockerId === null || !powerSaveBlocker.isStarted(phonePowerSaveBlockerId)) {
+          phonePowerSaveBlockerId = powerSaveBlocker.start("prevent-app-suspension");
+        }
+      },
+      release: () => {
+        if (phonePowerSaveBlockerId !== null) {
+          if (powerSaveBlocker.isStarted(phonePowerSaveBlockerId)) {
+            powerSaveBlocker.stop(phonePowerSaveBlockerId);
+          }
+          phonePowerSaveBlockerId = null;
+        }
+      },
+    },
   });
   await phoneBridge.initialize();
   terminalService = new TerminalService((webContentsId, payload) => {

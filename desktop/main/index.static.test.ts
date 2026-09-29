@@ -34,6 +34,7 @@ test("Phone Bridge shares Manager and local speech services and follows the app 
   assert.match(mainSource, /projectService,/);
   assert.match(mainSource, /runService,/);
   assert.match(mainSource, /speechService,/);
+  assert.match(mainSource, /powerSaveBlocker\.start\("prevent-app-suspension"\)/);
   assert.match(mainSource, /await phoneBridge\.initialize\(\)/);
   assert.match(mainSource, /phoneBridge\?\.stop\(\)/);
 });
