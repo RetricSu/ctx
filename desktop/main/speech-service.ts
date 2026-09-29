@@ -33,9 +33,14 @@ export interface StreamingSpeechToTextProvider extends SpeechToTextProvider {
   startStream(): Promise<void>;
   /** Mono 16 kHz int16 PCM, headerless. Fire-and-forget; partials arrive via onStreamPartial. */
   pushStreamChunk(samples: Uint8Array): void;
-  endStream(): Promise<SpeechTranscription>;
+  endStream(options?: SpeechStreamFinalizeOptions): Promise<SpeechTranscription>;
   cancelStream(): Promise<void>;
   onStreamPartial(listener: (text: string) => void): () => void;
+}
+
+export interface SpeechStreamFinalizeOptions {
+  /** Skip the slower offline refinement pass when turn latency matters more than punctuation polish. */
+  refine?: boolean;
 }
 
 export function isStreamingSpeechProvider(
@@ -98,8 +103,8 @@ export class LocalSpeechService {
     requireStreamingProvider(this.transcription).pushStreamChunk(samples);
   }
 
-  async endStream(): Promise<SpeechTranscription> {
-    const result = await requireStreamingProvider(this.transcription).endStream();
+  async endStream(options?: SpeechStreamFinalizeOptions): Promise<SpeechTranscription> {
+    const result = await requireStreamingProvider(this.transcription).endStream(options);
     const text = finalizeTranscript(result.text);
     if (!text) throw new Error("No speech detected. Try recording again.");
     return { ...result, text };
@@ -601,6 +606,7 @@ interface StreamEndRequest {
   id: number;
   type: "stream-end";
   cacheDir: string;
+  refine: boolean;
 }
 
 interface StreamCancelRequest {
@@ -655,6 +661,7 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
     resolve(value: SpeechTranscription): void;
     reject(error: Error): void;
     timer: ReturnType<typeof setTimeout>;
+    refine: boolean;
   }>();
   private readonly partialListeners = new Set<(text: string) => void>();
   private readonly idle: SpeechIdleUnloader;
@@ -739,20 +746,21 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
     worker.postMessage({ id: this.nextRequestId++, type: "stream-chunk", samples: copy }, [copy]);
   }
 
-  async endStream(): Promise<SpeechTranscription> {
+  async endStream(options: SpeechStreamFinalizeOptions = {}): Promise<SpeechTranscription> {
     if (!this.streaming) throw new Error("No active speech stream to finish.");
     this.idle.hold();
     this.streaming = false;
     const worker = this.requireWorker();
     const id = this.nextRequestId++;
+    const refine = options.refine !== false;
     return new Promise<SpeechTranscription>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingEnd.delete(id);
         reject(new Error("Local speech recognition timed out."));
       }, TRANSCRIPTION_TIMEOUT_MS);
       timer.unref?.();
-      this.pendingEnd.set(id, { resolve, reject, timer });
-      worker.postMessage({ id, type: "stream-end", cacheDir: this.options.cacheDir });
+      this.pendingEnd.set(id, { resolve, reject, timer, refine });
+      worker.postMessage({ id, type: "stream-end", cacheDir: this.options.cacheDir, refine });
     }).finally(() => this.idle.release());
   }
 
@@ -820,7 +828,9 @@ export class SherpaStreamingSpeechProvider implements StreamingSpeechToTextProvi
       else if (response.text?.trim()) pending.resolve({
         text: response.text.trim(),
         provider: STREAM_PROVIDER_NAME,
-        model: `${STREAMING_ZIPFORMER_MODEL.modelId} + ${SENSE_VOICE_MODEL.modelId}`,
+        model: pending.refine
+          ? `${STREAMING_ZIPFORMER_MODEL.modelId} + ${SENSE_VOICE_MODEL.modelId}`
+          : STREAMING_ZIPFORMER_MODEL.modelId,
       });
       else pending.reject(new Error("Local speech recognition returned no text."));
     });

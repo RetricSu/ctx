@@ -21,6 +21,7 @@
  *
  * Tunables via env:
  *   CTX_SPEECH_SMOKE_CACHE  model cache dir
+ *   CTX_SPEECH_SMOKE_REFINE set to 0 to exercise the phone's low-latency final path
  */
 import os from "node:os";
 import { existsSync, readFileSync } from "node:fs";
@@ -125,6 +126,7 @@ const REQUEST_TIMEOUT_MS = 180_000;
 
 const cacheDir = process.env.CTX_SPEECH_SMOKE_CACHE
   ?? path.join(os.homedir(), ".cache", "ctx-speech-quality", "models");
+const refineFinal = process.env.CTX_SPEECH_SMOKE_REFINE !== "0";
 // The smoke runs against the built worker bundle — the same artifact the
 // packaged app spawns. `pnpm run smoke:speech-quality` builds it first.
 const workerPath = path.join(import.meta.dirname, "..", "..", "out", "main", "speech-worker.js");
@@ -275,7 +277,7 @@ async function samplesFor(worker: SmokeWorker, sample: SmokeSample): Promise<Flo
 }
 
 async function main(): Promise<void> {
-  console.log(`speech quality smoke — cache: ${cacheDir}`);
+  console.log(`speech quality smoke — cache: ${cacheDir} — final: ${refineFinal ? "SenseVoice refined" : "streaming-only"}`);
   if (!existsSync(workerPath)) {
     console.error(`Built speech worker not found at ${workerPath}. Run \`pnpm run build:desktop\` first.`);
     process.exitCode = 1;
@@ -283,7 +285,7 @@ async function main(): Promise<void> {
   }
   const worker = new SmokeWorker();
   try {
-    console.log("preparing streaming zipformer + warming SenseVoice (first run downloads ~510 MB)…");
+    console.log("preparing streaming zipformer (the first run downloads its model)…");
     await worker.request({ type: "stream-prepare", cacheDir });
     console.log("streaming model ready.\n");
 
@@ -302,13 +304,13 @@ async function main(): Promise<void> {
         const buffer = bytes.buffer as ArrayBuffer;
         await worker.request({ type: "stream-chunk", samples: buffer }, [buffer]);
       }
-      const ended = await worker.request({ type: "stream-end", cacheDir });
+      const ended = await worker.request({ type: "stream-end", cacheDir, refine: refineFinal });
       const streamingText = ended.partialText ?? "";
       const finalText = ended.text ?? "";
       const streamCer = cer(sample.streamRef, streamingText);
-      const finalCer = cer(sample.finalRef, finalText);
+      const finalCer = cer(refineFinal ? sample.finalRef : sample.streamRef, finalText);
       const streamOk = streamCer <= sample.maxStreamCER;
-      const finalOk = finalCer <= sample.maxFinalCER;
+      const finalOk = finalCer <= (refineFinal ? sample.maxFinalCER : sample.maxStreamCER);
       const partialsOk = worker.partials.length >= 2;
       if (!streamOk || !finalOk || !partialsOk) failures += 1;
       console.log(`${sample.label} (${seconds}s audio, ${worker.partials.length} partials)`);

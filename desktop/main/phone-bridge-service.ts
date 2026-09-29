@@ -12,10 +12,12 @@ import { PhoneTunnelService, type PhoneTunnelStatus } from "./phone-tunnel-servi
 
 const DEFAULT_PORT = 4100;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
-const PHONE_PERSONA = `你正在通过语音电话向 CEO 口头汇报。只用自然口语，不要 Markdown、列表、代码或排版标记。先说结论和异常，控制在两到三句话、100 字以内；需要决策时用一个简短问题收尾。对方的语音转写可能中英混合；听不清或不能确定术语时，用一句简短的话确认，不要猜。`;
-const MIN_SPEECH_CHUNK_LENGTH = 6;
-const MAX_SPEECH_CHUNK_LENGTH = 28;
-const MANAGER_CHINESE_SPEAKER_ID = 56; // zf_094 in Kokoro v1.1-zh
+const PHONE_PERSONA = `你正在通过语音电话向 CEO 口头汇报。像真人打电话一样直接说结论和异常，不要说“先说结论”之类套话，不要 Markdown、列表、代码或排版标记。用一到两句完整自然的口语，控制在 80 字以内；需要决策时用一个简短问题收尾。对方的语音转写可能中英混合；听不清或不能确定术语时，用一句简短的话确认，不要猜。`;
+const FIRST_SPEECH_CHUNK_MIN_LENGTH = 10;
+const FIRST_SPEECH_CHUNK_MAX_LENGTH = 32;
+const FOLLOWUP_SPEECH_CHUNK_MIN_LENGTH = 24;
+const FOLLOWUP_SPEECH_CHUNK_MAX_LENGTH = 64;
+const MANAGER_CHINESE_SPEAKER_ID = 3; // zf_001, the reference Mandarin voice for Kokoro v1.1-zh
 
 export interface PhoneBridgeStatus {
   enabled: boolean;
@@ -217,6 +219,7 @@ export class PhoneBridgeService {
     let turn = 0;
     let replyText = "";
     let pendingText = "";
+    let speechChunkCount = 0;
     let phonePersonaSent = false;
     let synthesisChain = Promise.resolve();
     let activeSynthesis: AbortController | null = null;
@@ -260,9 +263,12 @@ export class PhoneBridgeService {
       if (event.kind === "text") {
         replyText += event.text;
         pendingText += event.text;
-        const split = splitSpeechChunks(pendingText);
+        const split = splitSpeechChunks(pendingText, speechChunkCount === 0);
         pendingText = split.rest;
-        for (const chunk of split.chunks) speak(chunk, turn);
+        for (const chunk of split.chunks) {
+          speechChunkCount++;
+          speak(chunk, turn);
+        }
       }
       if (event.kind === "idle") {
         if (pendingText.trim()) speak(pendingText.trim(), turn);
@@ -286,14 +292,22 @@ export class PhoneBridgeService {
           }
           repoId = requestedRepoId ?? projects.find((project) => project.kind !== "inbox")?.repoId ?? "";
           if (!repoId) throw new Error("No project is available for this call.");
-          void this.options.speechService.prepareSynthesis().catch(() => undefined);
-          await this.options.speechService.startStream(); streamOpen = true; status("connected"); status("listening"); return;
+          const prepared = await Promise.allSettled([
+            this.options.speechService.prepareSynthesis(),
+            this.options.speechService.startStream(),
+          ]);
+          const failure = prepared.find((result) => result.status === "rejected");
+          if (failure?.status === "rejected") {
+            await this.options.speechService.cancelStream().catch(() => undefined);
+            throw failure.reason;
+          }
+          streamOpen = true; status("connected"); status("listening"); return;
         }
         if (message.type === "audio:vad_end" && streamOpen) {
           streamOpen = false; status("thinking");
-          const transcription = await this.options.speechService.endStream();
+          const transcription = await this.options.speechService.endStream({ refine: false });
           sendJsonMessage({ type: "transcript:user", text: transcription.text, isFinal: true });
-          replyText = ""; pendingText = ""; const currentTurn = ++turn;
+          replyText = ""; pendingText = ""; speechChunkCount = 0; const currentTurn = ++turn;
           const message = phonePersonaSent
             ? `CEO 说：${transcription.text}`
             : `${PHONE_PERSONA}\n\nCEO 说：${transcription.text}`;
@@ -303,7 +317,7 @@ export class PhoneBridgeService {
           return;
         }
         if (message.type === "call:interrupt") {
-          turn++; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; sendJsonMessage({ type: "call:interrupted" }); status("listening");
+          turn++; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; speechChunkCount = 0; sendJsonMessage({ type: "call:interrupted" }); status("listening");
           if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
           return;
         }
@@ -368,23 +382,32 @@ function readBody(request: IncomingMessage): Promise<string> { return new Promis
 function send(response: ServerResponse, status: number, contentType: string, body: string | Buffer): void { response.writeHead(status, { "content-type": contentType, "content-length": Buffer.byteLength(body) }); response.end(body); }
 function sendJson(response: ServerResponse, status: number, value: unknown): void { send(response, status, "application/json; charset=utf-8", JSON.stringify(value)); }
 function setSecurityHeaders(response: ServerResponse): void { response.setHeader("content-security-policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' ws: wss:; media-src 'self' blob:"); response.setHeader("x-content-type-options", "nosniff"); response.setHeader("referrer-policy", "no-referrer"); response.setHeader("cache-control", "no-store"); }
-function splitSpeechChunks(text: string): { chunks: string[]; rest: string } {
+function splitSpeechChunks(text: string, firstChunk: boolean): { chunks: string[]; rest: string } {
   const chunks: string[] = [];
-  let consumed = 0;
-  const boundary = /[。！？!?；;：:，,]\s*/gu;
-  for (const match of text.matchAll(boundary)) {
-    const end = (match.index ?? 0) + match[0].length;
-    if (end - consumed < MIN_SPEECH_CHUNK_LENGTH) continue;
-    chunks.push(text.slice(consumed, end).trim());
-    consumed = end;
-  }
-  let rest = text.slice(consumed);
-  while (rest.length >= MAX_SPEECH_CHUNK_LENGTH) {
-    const window = rest.slice(0, MAX_SPEECH_CHUNK_LENGTH);
-    const preferred = Math.max(window.lastIndexOf(" "), window.lastIndexOf("、"));
-    const end = preferred >= MIN_SPEECH_CHUNK_LENGTH ? preferred + 1 : MAX_SPEECH_CHUNK_LENGTH;
+  let rest = text;
+  while (rest) {
+    const minLength = firstChunk ? FIRST_SPEECH_CHUNK_MIN_LENGTH : FOLLOWUP_SPEECH_CHUNK_MIN_LENGTH;
+    const maxLength = firstChunk ? FIRST_SPEECH_CHUNK_MAX_LENGTH : FOLLOWUP_SPEECH_CHUNK_MAX_LENGTH;
+    const boundary = firstChunk ? /[。！？!?；;：:，,]\s*/gu : /[。！？!?；;]\s*/gu;
+    let end = -1;
+    for (const match of rest.matchAll(boundary)) {
+      const candidate = (match.index ?? 0) + match[0].length;
+      if (candidate >= minLength) { end = candidate; break; }
+    }
+    if (end < 0 && rest.length >= maxLength) {
+      const window = rest.slice(0, maxLength);
+      const preferred = Math.max(
+        window.lastIndexOf(" "),
+        window.lastIndexOf("、"),
+        window.lastIndexOf("，"),
+        window.lastIndexOf(","),
+      );
+      end = preferred >= minLength ? preferred + 1 : maxLength;
+    }
+    if (end < 0) break;
     chunks.push(rest.slice(0, end).trim());
     rest = rest.slice(end);
+    firstChunk = false;
   }
   return { chunks: chunks.filter(Boolean), rest };
 }

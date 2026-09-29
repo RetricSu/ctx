@@ -203,6 +203,7 @@ interface FakeStreamRequest {
   id: number;
   type: string;
   samples?: ArrayBuffer;
+  refine?: boolean;
 }
 
 function createFakeStreamingWorker(options: { finalText?: string; startError?: string; endDelayMs?: number } = {}) {
@@ -307,8 +308,27 @@ test("sherpa streaming provider streams partials and returns a finalized final t
   assert.equal(result.provider, "sherpa-onnx");
   const types = fakeWorker.posted.map((request) => request.type);
   assert.deepEqual(types, ["stream-prepare", "stream-start", "stream-chunk", "stream-chunk", "stream-end"]);
+  assert.equal(fakeWorker.posted.find((request) => request.type === "stream-end")?.refine, true);
   unsubscribe();
   await service.stop();
+});
+
+test("sherpa streaming provider can finish a latency-sensitive turn without offline refinement", async () => {
+  const fakeWorker = createFakeStreamingWorker({ finalText: "低延迟结果" });
+  const provider = new SherpaStreamingSpeechProvider({
+    workerPath: "/app/speech-worker.js",
+    cacheDir: "/app/speech-models",
+    createWorker: () => fakeWorker as never,
+  });
+
+  await provider.startStream();
+  provider.pushStreamChunk(new Uint8Array(8_000));
+  const result = await provider.endStream({ refine: false });
+
+  assert.equal(result.text, "低延迟结果");
+  assert.equal(result.model, "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20");
+  assert.equal(fakeWorker.posted.find((request) => request.type === "stream-end")?.refine, false);
+  await provider.stop();
 });
 
 test("sherpa streaming provider batch shim routes WAV through start-chunk-end", async () => {

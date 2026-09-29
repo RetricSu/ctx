@@ -9,16 +9,19 @@ export const PHONE_PWA_MANIFEST = JSON.stringify({
 });
 
 export const PHONE_PWA_SERVICE_WORKER = `
-const CACHE = "ctx-manager-phone-v4";
-self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(["/", "/manifest.json"]))));
-self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
+const CACHE = "ctx-manager-phone-v5";
+self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(["/", "/manifest.json"])).then(() => self.skipWaiting())));
+self.addEventListener("activate", event => event.waitUntil(Promise.all([
+  caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith("ctx-manager-phone-") && key !== CACHE).map(key => caches.delete(key)))),
+  self.clients.claim(),
+])));
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
   event.respondWith(fetch(event.request).then(response => {
     const copy = response.clone();
     caches.open(CACHE).then(cache => cache.put(event.request, copy));
     return response;
-  }).catch(() => caches.match(event.request)));
+  }).catch(() => caches.open(CACHE).then(cache => cache.match(event.request)).then(cached => cached || Response.error())));
 });`;
 
 export const PHONE_PWA_HTML = String.raw`<!doctype html>
@@ -119,7 +122,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
       if(!turnOpen&&level<threshold)noiseFloor=noiseFloor*.94+level*.06;
       if(!turnOpen){ const buffered=pcm.buffer.slice(0); preRoll.push({buffer:buffered,ms:frameMs}); preRollMs+=frameMs; while(preRollMs>260&&preRoll.length>1)preRollMs-=preRoll.shift().ms; }
       if(level>threshold){ voiceMs+=frameMs; silenceMs=0; if(voiceMs>=startMs&&!turnOpen){ turnOpen=true; startedTurn=true; if(wasSpeaking){ stopAudio(); socket.send(JSON.stringify({type:"call:interrupt"})); } preRoll.forEach(frame=>socket.send(frame.buffer)); preRoll=[]; preRollMs=0; } }
-      else { silenceMs+=frameMs; if(turnOpen&&silenceMs>=420){ turnOpen=false; voiceMs=0; silenceMs=0; preRoll=[]; preRollMs=0; socket.send(JSON.stringify({type:"audio:vad_end"})); return; } if(!turnOpen)voiceMs=0; }
+      else { silenceMs+=frameMs; if(turnOpen&&silenceMs>=360){ turnOpen=false; voiceMs=0; silenceMs=0; preRoll=[]; preRollMs=0; socket.send(JSON.stringify({type:"audio:vad_end"})); return; } if(!turnOpen)voiceMs=0; }
       if(turnOpen&&!startedTurn)socket.send(pcm.buffer);
     };
   };
