@@ -12,7 +12,10 @@ import { PhoneTunnelService, type PhoneTunnelStatus } from "./phone-tunnel-servi
 
 const DEFAULT_PORT = 4100;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
-const PHONE_PERSONA = `你正在通过语音电话向 CEO 口头汇报。只用自然口语，不要 Markdown、列表、代码或排版标记。先说结论和异常，控制在两到三句话、100 字以内；需要决策时用一个简短问题收尾。`;
+const PHONE_PERSONA = `你正在通过语音电话向 CEO 口头汇报。只用自然口语，不要 Markdown、列表、代码或排版标记。先说结论和异常，控制在两到三句话、100 字以内；需要决策时用一个简短问题收尾。对方的语音转写可能中英混合；听不清或不能确定术语时，用一句简短的话确认，不要猜。`;
+const MIN_SPEECH_CHUNK_LENGTH = 12;
+const MAX_SPEECH_CHUNK_LENGTH = 36;
+const MANAGER_CHINESE_SPEAKER_ID = 73; // zm_035 in Kokoro v1.1-zh
 
 export interface PhoneBridgeStatus {
   enabled: boolean;
@@ -50,7 +53,7 @@ export class PhoneBridgeService {
     iconPath: string;
     projectService: Pick<ProjectService, "listProjects">;
     runService: Pick<TaskRunService, "sendManagerDesk" | "subscribe">;
-    speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream" | "synthesize">;
+    speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream" | "prepareSynthesis" | "synthesize">;
     tunnelService?: PhoneTunnelService;
     host?: string;
   }) {
@@ -169,6 +172,15 @@ export class PhoneBridgeService {
       catch { return sendJson(response, 404, { error: "Icon unavailable" }); }
     }
     if (request.method === "GET" && url.pathname === "/api/session") return sendJson(response, this.authorized(request) ? 200 : 401, { ok: this.authorized(request) });
+    if (request.method === "GET" && url.pathname === "/api/projects") {
+      if (!this.authorized(request)) return sendJson(response, 401, { error: "Unauthorized" });
+      const projects = await this.options.projectService.listProjects();
+      return sendJson(response, 200, {
+        projects: projects
+          .filter((project) => project.kind !== "inbox")
+          .map(({ repoId, name, branch }) => ({ repoId, name, branch })),
+      });
+    }
     if (request.method === "POST" && url.pathname === "/api/auth") return this.authenticate(request, response);
     sendJson(response, 404, { error: "Not found" });
   }
@@ -195,6 +207,7 @@ export class PhoneBridgeService {
     let turn = 0;
     let replyText = "";
     let pendingText = "";
+    let phonePersonaSent = false;
     let synthesisChain = Promise.resolve();
     const sendJsonMessage = (value: unknown) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
     const status = (state: string) => sendJsonMessage({ type: "call:status", state });
@@ -204,7 +217,7 @@ export class PhoneBridgeService {
       synthesisChain = synthesisChain.then(async () => {
         if (currentTurn !== turn || socket.readyState !== WebSocket.OPEN) return;
         status("speaking");
-        const audio = await this.options.speechService.synthesize(text, "zh");
+        const audio = await this.options.speechService.synthesize(text, "zh", MANAGER_CHINESE_SPEAKER_ID);
         if (currentTurn !== turn || socket.readyState !== WebSocket.OPEN) return;
         sendJsonMessage({ type: "audio:chunk", mimeType: audio.mimeType, audio: Buffer.from(audio.audio).toString("base64") });
       }).catch((error) => sendJsonMessage({ type: "call:error", message: errorMessage(error) }));
@@ -214,9 +227,9 @@ export class PhoneBridgeService {
       if (event.kind === "text") {
         replyText += event.text;
         pendingText += event.text;
-        const split = splitSentences(pendingText);
+        const split = splitSpeechChunks(pendingText);
         pendingText = split.rest;
-        for (const sentence of split.sentences) speak(sentence, turn);
+        for (const chunk of split.chunks) speak(chunk, turn);
       }
       if (event.kind === "idle") {
         if (pendingText.trim()) speak(pendingText.trim(), turn);
@@ -234,8 +247,13 @@ export class PhoneBridgeService {
         const message = JSON.parse(data.toString()) as { type?: string; repoId?: string };
         if (message.type === "call:start") {
           const projects = await this.options.projectService.listProjects();
-          repoId = projects.some((project) => project.repoId === message.repoId) ? message.repoId! : projects.find((project) => project.kind !== "inbox")?.repoId ?? projects[0]?.repoId ?? "";
+          const requestedRepoId = message.repoId?.trim();
+          if (requestedRepoId && !projects.some((project) => project.repoId === requestedRepoId && project.kind !== "inbox")) {
+            throw new Error("Selected project is no longer available. Choose another project and call again.");
+          }
+          repoId = requestedRepoId ?? projects.find((project) => project.kind !== "inbox")?.repoId ?? "";
           if (!repoId) throw new Error("No project is available for this call.");
+          void this.options.speechService.prepareSynthesis().catch(() => undefined);
           await this.options.speechService.startStream(); streamOpen = true; status("connected"); status("listening"); return;
         }
         if (message.type === "audio:vad_end" && streamOpen) {
@@ -243,7 +261,11 @@ export class PhoneBridgeService {
           const transcription = await this.options.speechService.endStream();
           sendJsonMessage({ type: "transcript:user", text: transcription.text, isFinal: true });
           replyText = ""; pendingText = ""; const currentTurn = ++turn;
-          await this.options.runService.sendManagerDesk({ repoId, message: `${PHONE_PERSONA}\n\nCEO 说：${transcription.text}` });
+          const message = phonePersonaSent
+            ? `CEO 说：${transcription.text}`
+            : `${PHONE_PERSONA}\n\nCEO 说：${transcription.text}`;
+          phonePersonaSent = true;
+          await this.options.runService.sendManagerDesk({ repoId, message });
           if (currentTurn === turn) { await this.options.speechService.startStream(); streamOpen = true; }
           return;
         }
@@ -313,5 +335,24 @@ function readBody(request: IncomingMessage): Promise<string> { return new Promis
 function send(response: ServerResponse, status: number, contentType: string, body: string | Buffer): void { response.writeHead(status, { "content-type": contentType, "content-length": Buffer.byteLength(body) }); response.end(body); }
 function sendJson(response: ServerResponse, status: number, value: unknown): void { send(response, status, "application/json; charset=utf-8", JSON.stringify(value)); }
 function setSecurityHeaders(response: ServerResponse): void { response.setHeader("content-security-policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' ws: wss:; media-src 'self' blob:"); response.setHeader("x-content-type-options", "nosniff"); response.setHeader("referrer-policy", "no-referrer"); response.setHeader("cache-control", "no-store"); }
-function splitSentences(text: string): { sentences: string[]; rest: string } { const parts = text.split(/(?<=[。！？!?；;])\s*/); if (parts.length < 2) return { sentences: [], rest: text }; return { sentences: parts.slice(0, -1).filter(Boolean), rest: parts.at(-1) ?? "" }; }
+function splitSpeechChunks(text: string): { chunks: string[]; rest: string } {
+  const chunks: string[] = [];
+  let consumed = 0;
+  const boundary = /[。！？!?；;：:，,]\s*/gu;
+  for (const match of text.matchAll(boundary)) {
+    const end = (match.index ?? 0) + match[0].length;
+    if (end - consumed < MIN_SPEECH_CHUNK_LENGTH) continue;
+    chunks.push(text.slice(consumed, end).trim());
+    consumed = end;
+  }
+  let rest = text.slice(consumed);
+  while (rest.length >= MAX_SPEECH_CHUNK_LENGTH) {
+    const window = rest.slice(0, MAX_SPEECH_CHUNK_LENGTH);
+    const preferred = Math.max(window.lastIndexOf(" "), window.lastIndexOf("、"));
+    const end = preferred >= MIN_SPEECH_CHUNK_LENGTH ? preferred + 1 : MAX_SPEECH_CHUNK_LENGTH;
+    chunks.push(rest.slice(0, end).trim());
+    rest = rest.slice(end);
+  }
+  return { chunks: chunks.filter(Boolean), rest };
+}
 function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }

@@ -14,25 +14,40 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
   await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
   const port = await unusedPort();
   let listener: ((event: TaskRunEvent) => void) | null = null;
-  let managerMessage = "";
+  const managerMessages: string[] = [];
+  const managerRepoIds: string[] = [];
   const speech = {
     streamOpen: false,
     chunks: 0,
+    turns: 0,
+    synthesized: [] as string[],
+    speakerIds: [] as Array<number | undefined>,
+    prepared: 0,
+    async prepareSynthesis() { this.prepared++; },
     async startStream() { this.streamOpen = true; },
     pushStreamChunk() { this.chunks++; },
-    async endStream() { this.streamOpen = false; return { text: "现在项目怎么样", provider: "fake", model: "fake" }; },
+    async endStream() {
+      this.streamOpen = false;
+      this.turns++;
+      return { text: this.turns === 1 ? "现在项目怎么样" : "KPI 那项是什么意思", provider: "fake", model: "fake" };
+    },
     async cancelStream() { this.streamOpen = false; },
-    async synthesize(text: string) { return { audio: new Uint8Array([1, 2, 3]), mimeType: "audio/wav" as const, provider: "fake", model: "fake", text }; },
+    async synthesize(text: string, _language?: string, speakerId?: number) { this.synthesized.push(text); this.speakerIds.push(speakerId); return { audio: new Uint8Array([1, 2, 3]), mimeType: "audio/wav" as const, provider: "fake", model: "fake", text }; },
   };
   const service = new PhoneBridgeService({
     stateRoot,
     iconPath,
-    projectService: { listProjects: async () => [{ repoId: "repo_1", kind: "repo" }] } as never,
+    projectService: { listProjects: async () => [
+      { repoId: "inbox", kind: "inbox", name: "Inbox", branch: "main", repoRoot: "/private/inbox" },
+      { repoId: "repo_1", kind: "repo", name: "Ctx", branch: "phone-project-picker", repoRoot: "/private/ctx" },
+      { repoId: "repo_2", kind: "repo", name: "Voice", branch: null, repoRoot: "/private/voice" },
+    ] } as never,
     runService: {
       subscribe(callback: (event: TaskRunEvent) => void) { listener = callback; return () => { listener = null; }; },
       async sendManagerDesk(input: { repoId: string; message: string }) {
-        managerMessage = input.message;
-        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "text", sessionId: "session_1", text: "结论是进展正常。" });
+        managerRepoIds.push(input.repoId);
+        managerMessages.push(input.message);
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "text", sessionId: "session_1", text: "听得到。先说结论，目前进展正常，但是还有一项需要确认。" });
         listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "idle", sessionId: "session_1" });
         return { id: "run_1" };
       },
@@ -47,6 +62,10 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     const page = await fetch(`http://127.0.0.1:${port}/`);
     assert.equal(page.status, 200);
     assert.match(await page.text(), /Manager 专线/);
+    assert.match(await (await fetch(`http://127.0.0.1:${port}/`)).text(), /id="project"/);
+
+    const unauthorizedProjects = await fetch(`http://127.0.0.1:${port}/api/projects`);
+    assert.equal(unauthorizedProjects.status, 401);
 
     const wrong = await fetch(`http://127.0.0.1:${port}/api/auth`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: "000000" }),
@@ -60,14 +79,28 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     const token = String((await auth.json() as { token: unknown }).token);
     const session = await fetch(`http://127.0.0.1:${port}/api/session`, { headers: { authorization: `Bearer ${token}` } });
     assert.equal(session.status, 200);
+    const projects = await fetch(`http://127.0.0.1:${port}/api/projects`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(projects.status, 200);
+    assert.deepEqual(await projects.json(), { projects: [
+      { repoId: "repo_1", name: "Ctx", branch: "phone-project-picker" },
+      { repoId: "repo_2", name: "Voice", branch: null },
+    ] });
 
-    const messages = await runCall(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`);
+    const messages = await runCall(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`, "repo_2");
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "现在项目怎么样"));
-    assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "结论是进展正常。"));
-    assert.ok(messages.some((message) => message.type === "audio:chunk" && message.audio === "AQID"));
-    assert.match(managerMessage, /只用自然口语/);
-    assert.match(managerMessage, /CEO 说：现在项目怎么样/);
-    assert.equal(speech.chunks, 1);
+    assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "KPI 那项是什么意思"));
+    assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "听得到。先说结论，目前进展正常，"));
+    assert.equal(messages.filter((message) => message.type === "audio:chunk" && message.audio === "AQID").length >= 2, true);
+    assert.equal(managerMessages.length, 2);
+    assert.deepEqual(managerRepoIds, ["repo_2", "repo_2"]);
+    assert.match(managerMessages[0]!, /只用自然口语/);
+    assert.match(managerMessages[0]!, /语音转写可能中英混合/);
+    assert.match(managerMessages[0]!, /CEO 说：现在项目怎么样/);
+    assert.equal(managerMessages[1], "CEO 说：KPI 那项是什么意思");
+    assert.equal(speech.chunks, 2);
+    assert.equal(speech.prepared, 1);
+    assert.equal(speech.synthesized[0], "听得到。先说结论，目前进展正常，");
+    assert.equal(speech.speakerIds.every((speakerId) => speakerId === 73), true);
     await service.update({ resetPin: true });
     const revoked = await fetch(`http://127.0.0.1:${port}/api/session`, { headers: { authorization: `Bearer ${token}` } });
     assert.equal(revoked.status, 401);
@@ -86,12 +119,13 @@ async function unusedPort(): Promise<number> {
   return port;
 }
 
-function runCall(url: string): Promise<Array<Record<string, string>>> {
+function runCall(url: string, repoId: string): Promise<Array<Record<string, string>>> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url);
     const messages: Array<Record<string, string>> = [];
+    let secondTurnSent = false;
     const timer = setTimeout(() => { socket.close(); reject(new Error("Timed out waiting for phone response")); }, 3_000);
-    socket.on("open", () => socket.send(JSON.stringify({ type: "call:start", repoId: "repo_1" })));
+    socket.on("open", () => socket.send(JSON.stringify({ type: "call:start", repoId })));
     socket.on("message", (data) => {
       const message = JSON.parse(data.toString()) as Record<string, string>;
       messages.push(message);
@@ -99,7 +133,14 @@ function runCall(url: string): Promise<Array<Record<string, string>>> {
         socket.send(new Uint8Array([1, 0, 2, 0]));
         socket.send(JSON.stringify({ type: "audio:vad_end" }));
       }
-      if (message.type === "audio:chunk") {
+      if (message.type === "audio:chunk" && !secondTurnSent) {
+        secondTurnSent = true;
+        socket.send(JSON.stringify({ type: "call:interrupt" }));
+        setTimeout(() => {
+          socket.send(new Uint8Array([3, 0, 4, 0]));
+          socket.send(JSON.stringify({ type: "audio:vad_end" }));
+        }, 10);
+      } else if (message.type === "audio:chunk" && messages.some((item) => item.type === "transcript:user" && item.text === "KPI 那项是什么意思")) {
         clearTimeout(timer); socket.close(); resolve(messages);
       }
     });

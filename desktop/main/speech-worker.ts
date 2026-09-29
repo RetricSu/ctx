@@ -55,6 +55,7 @@ interface PrepareWorkerRequest {
   id: number;
   type: "prepare";
   cacheDir: string;
+  synthesis?: boolean;
 }
 
 interface TranscriptionWorkerRequest {
@@ -71,6 +72,7 @@ interface SynthesisWorkerRequest {
   text: string;
   cacheDir: string;
   language: string;
+  speakerId?: number;
 }
 
 interface StreamStartWorkerRequest {
@@ -173,7 +175,10 @@ if (!parentPort) throw new Error("Speech worker must run inside a worker thread.
 
 parentPort.on("message", (request: SpeechWorkerRequest) => {
   const operation: Promise<SpeechWorkerResponse> = request.type === "prepare"
-    ? requireTranscriber(request.cacheDir).then(() => ({ id: request.id, prepared: true } satisfies SpeechWorkerResponse))
+    ? (request.synthesis
+      ? requireSynthesizer(request.cacheDir, requireSherpaOnnx())
+      : requireTranscriber(request.cacheDir))
+      .then(() => ({ id: request.id, prepared: true } satisfies SpeechWorkerResponse))
     : request.type === "transcribe"
       ? transcribe(request).then((text) => ({ id: request.id, text } satisfies SpeechWorkerResponse))
       : request.type === "synthesize"
@@ -339,8 +344,8 @@ async function synthesize(request: SynthesisWorkerRequest): Promise<Uint8Array> 
     // worker boundary. Let the addon return owned samples and transfer our WAV.
     enableExternalBuffer: false,
     generationConfig: new sherpa.GenerationConfig({
-      sid: chinese ? 3 : 0,
-      speed: 0.98,
+      sid: chinese ? request.speakerId ?? 3 : 0,
+      speed: request.speakerId === undefined ? 0.98 : 1.02,
       silenceScale: 0.18,
     }),
   });
