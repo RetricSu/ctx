@@ -9,6 +9,7 @@ import type {
   RuntimeTarget,
   TaskRunEvent,
   AbortToolCallInput,
+  ManagerSupervisorMode,
 } from "../../../shared/ipc.js";
 import type { ComposerFileAttachment } from "../composer-files.js";
 import type { VoiceInputStatus } from "../hooks/useVoiceInput.js";
@@ -61,6 +62,9 @@ interface DeskComposerProps {
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
   onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
+  supervisorMode?: ManagerSupervisorMode | undefined;
+  supervisorTargetRunId?: string | null | undefined;
+  onToggleSupervisor?: ((targetRunId?: string | null) => void) | undefined;
   // Collapsed strip
   exchange: DeskExchangeSummary | null;
   working: boolean;
@@ -386,12 +390,34 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
             <DeskSessions
               sessions={props.sessions}
               selectedKey={props.selectedKey}
+              supervisorTargetRunId={props.supervisorTargetRunId}
               onSelect={(key) => {
                 if (key === DESK_LOCAL_SESSION_KEY) return;
                 props.onSelectSession(key);
               }}
             />
             <div className="desk-card-actions">
+              {props.onToggleSupervisor ? (
+                <button
+                  className={`desk-supervisor-toggle${props.supervisorMode === "review_and_continue" && props.supervisorTargetRunId === props.selectedKey ? " is-active" : ""}`}
+                  type="button"
+                  aria-pressed={props.supervisorMode === "review_and_continue" && props.supervisorTargetRunId === props.selectedKey}
+                  title={
+                    props.supervisorMode === "review_and_continue"
+                      ? props.supervisorTargetRunId === props.selectedKey
+                        ? "Supervisor hook is active on this conversation. Click to detach."
+                        : "Supervisor is active on another conversation. Click to attach here."
+                      : "Attach Supervisor hook to this conversation"
+                  }
+                  onClick={() => {
+                    const targetId = props.selectedKey === DESK_LOCAL_SESSION_KEY ? null : props.selectedKey;
+                    props.onToggleSupervisor?.(targetId);
+                  }}
+                >
+                  <span className="desk-supervisor-dot" />
+                  <span>Supervisor</span>
+                </button>
+              ) : null}
               <button
                 className="desk-card-close"
                 type="button"

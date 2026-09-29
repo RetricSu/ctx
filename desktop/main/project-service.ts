@@ -457,16 +457,18 @@ export class ProjectService {
     return this.toSavedProject(state.repos[repoId]!);
   }
 
-  async updateProjectSupervisorMode(repoId: string, mode: ManagerSupervisorMode, maxConcurrent?: number): Promise<SavedProject> {
+  async updateProjectSupervisorMode(repoId: string, mode: ManagerSupervisorMode, maxConcurrent?: number, targetRunId?: string | null): Promise<SavedProject> {
     if (!isManagerSupervisorMode(mode)) throw new Error(`Invalid supervisor mode: ${mode}`);
     const state = await this.loadState();
     const repo = state.repos[repoId];
     if (!repo) throw new Error(`Unknown repository: ${repoId}`);
     const concurrent = maxConcurrent !== undefined ? Math.max(1, Math.min(16, maxConcurrent)) : (repo.managerSupervisorMaxConcurrent ?? 1);
+    const resolvedTargetRunId = targetRunId !== undefined ? (targetRunId ? targetRunId.trim() : null) : (repo.managerSupervisorTargetRunId ?? null);
     state.repos[repoId] = {
       ...repo,
       managerSupervisorMode: mode,
       managerSupervisorMaxConcurrent: concurrent,
+      managerSupervisorTargetRunId: mode === "off" ? null : resolvedTargetRunId,
       updatedAt: this.isoNow(),
     };
     await this.saveState(state);
@@ -2501,6 +2503,7 @@ export class ProjectService {
       acceptCheckTimeoutMs: repo.acceptCheckTimeoutMs ?? this.checkTimeoutMs,
       managerSupervisorMode: repo.managerSupervisorMode ?? "off",
       managerSupervisorMaxConcurrent: repo.managerSupervisorMaxConcurrent ?? 1,
+      managerSupervisorTargetRunId: repo.managerSupervisorTargetRunId ?? null,
     };
   }
 
@@ -2520,6 +2523,7 @@ export class ProjectService {
       ...(existing?.acceptCheckTimeoutMs !== undefined ? { acceptCheckTimeoutMs: existing.acceptCheckTimeoutMs } : {}),
       ...(existing?.managerSupervisorMode ? { managerSupervisorMode: existing.managerSupervisorMode } : {}),
       ...(existing?.managerSupervisorMaxConcurrent !== undefined ? { managerSupervisorMaxConcurrent: existing.managerSupervisorMaxConcurrent } : {}),
+      ...(existing?.managerSupervisorTargetRunId ? { managerSupervisorTargetRunId: existing.managerSupervisorTargetRunId } : {}),
     };
   }
 

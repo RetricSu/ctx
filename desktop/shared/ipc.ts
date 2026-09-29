@@ -915,6 +915,7 @@ export interface SavedProject extends ProjectPreflight {
   acceptCheckTimeoutMs: number;
   managerSupervisorMode?: ManagerSupervisorMode;
   managerSupervisorMaxConcurrent?: number;
+  managerSupervisorTargetRunId?: string | null;
 }
 
 export type ManagerSupervisorMode = "off" | "review_and_continue";
@@ -933,6 +934,7 @@ export interface UpdateProjectSupervisorModeInput {
   repoId: string;
   mode: ManagerSupervisorMode;
   maxConcurrent?: number;
+  targetRunId?: string | null;
 }
 
 export interface UpdateProjectAcceptCheckInput {

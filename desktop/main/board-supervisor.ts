@@ -33,11 +33,14 @@ export const DEFAULT_MAX_HANDLED_REVISIONS = 128;
 export function buildDeliveryPrompt(task: TaskRecord, revision: string): string {
   return [
     "[Manager Supervisor]",
-    "Project supervision is enabled by the user.",
+    "Project supervision is active for this conversation.",
     `Task "${task.title}" (${task.id}) entered delivery_review at revision ${revision}.`,
-    "Inspect only this task. If its evidence is sufficient, call accept_task.",
-    "If acceptance fails or correction is needed, send one bounded message_task_owner intervention.",
-    "Never verify or mutate Context. Do not inspect unrelated tasks. Stop after this action.",
+    "Inspect this task's delivery against the plans, priorities, and criteria discussed in this conversation.",
+    "If sufficient and project acceptance checks pass, call accept_task.",
+    "If correction is needed, send one bounded message_task_owner intervention.",
+    "If human judgment, approval, or review is required, explain concisely to the user.",
+    "Never verify or mutate Context. Do not inspect unrelated tasks.",
+    "Default to silent execution without conversational fluff when proceeding as planned; speak only if human attention, decision, or guidance is required. Stop after this action.",
   ].join("\n");
 }
 
@@ -45,9 +48,9 @@ export function buildAttentionPrompt(task: TaskRecord, revision: string): string
   const issue = task.issue?.trim() ? task.issue.trim().slice(0, 400) : "Inspection required.";
   return [
     "[Manager Supervisor]",
-    "Project supervision is enabled by the user.",
+    "Project supervision is active for this conversation.",
     `Task "${task.title}" (${task.id}) needs_attention: ${issue}`,
-    "Inspect this task and, only if the next correction is clear, send one message_task_owner intervention.",
+    "Inspect this task. Only if the next correction is clear and aligns with our conversation plan, send one message_task_owner intervention.",
     "Otherwise report that human attention is required. Stop after this action.",
   ].join("\n");
 }
@@ -55,10 +58,12 @@ export function buildAttentionPrompt(task: TaskRecord, revision: string): string
 export function buildStartPrompt(task: TaskRecord, revision: string): string {
   return [
     "[Manager Supervisor]",
-    "Project supervision is enabled by the user.",
+    "Project supervision is active for this conversation.",
     `Task "${task.title}" (${task.id}) is the oldest manual Todo and one slot is free.`,
-    "Inspect this task, then call start_task if it is still ready_to_run.",
-    "Do not start another task. Stop after this action.",
+    "Review this against the plan, priorities, and boundaries established in this conversation.",
+    "If starting it aligns with the user's intent and agreed plan, call start_task.",
+    "If the user instructed to wait, review first, or prioritize differently, DO NOT start this task. Explain concisely to the user or remain idle.",
+    "Default to silent execution without conversational fluff when proceeding as planned; speak only if human attention, decision, or guidance is required. Stop after this action.",
   ].join("\n");
 }
 
@@ -80,6 +85,7 @@ export interface BoardSupervisorRunner {
     repoId: string;
     message: string;
     actionClass: SupervisorActionClass;
+    targetRunId?: string | null;
   }): Promise<AgentRun>;
   listTaskAgentRuns(taskId: string): Promise<AgentRun[]>;
 }
@@ -207,6 +213,7 @@ export class BoardSupervisor {
         repoId,
         message: action.prompt,
         actionClass: action.actionClass,
+        targetRunId: project.managerSupervisorTargetRunId ?? null,
       });
       state.inFlight = {
         revision: action.revision,

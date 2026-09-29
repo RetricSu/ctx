@@ -86,10 +86,10 @@ function makeFakeRunner(options: {
   deskRunId?: string;
   taskRuns?: Record<string, AgentRun[]>;
 } = {}): BoardSupervisorRunner & {
-  dispatched: Array<{ repoId: string; message: string; actionClass: SupervisorActionClass }>;
+  dispatched: Array<{ repoId: string; message: string; actionClass: SupervisorActionClass; targetRunId?: string | null }>;
   isBusy: boolean;
 } {
-  const dispatched: Array<{ repoId: string; message: string; actionClass: SupervisorActionClass }> = [];
+  const dispatched: Array<{ repoId: string; message: string; actionClass: SupervisorActionClass; targetRunId?: string | null }> = [];
   let isBusy = options.isDeskBusy ?? false;
   return {
     dispatched,
@@ -434,4 +434,27 @@ test("handledRevisions evicts oldest items when exceeding maxHandledRevisions", 
 
   mark("rev_4");
   assert.deepEqual(Array.from(state.handledRevisions), ["rev_2", "rev_3", "rev_4"]);
+});
+
+test("reconcile routes to bound conversation when managerSupervisorTargetRunId is set", async () => {
+  const deliveryTask = makeTask({
+    id: "task_bound",
+    status: "delivery_review",
+    updatedAt: "2026-09-18T10:00:00.000Z",
+  });
+  const projectService = makeFakeProjectService({
+    projects: [makeProject({
+      managerSupervisorMode: "review_and_continue",
+      managerSupervisorTargetRunId: "desk_session_specific",
+    })],
+    tasks: [deliveryTask],
+  });
+  const runner = makeFakeRunner();
+  const supervisor = new BoardSupervisor({ projectService, runner });
+
+  await supervisor.reconcile("repo_1");
+  assert.equal(runner.dispatched.length, 1);
+  assert.equal(runner.dispatched[0]?.targetRunId, "desk_session_specific");
+  assert.match(runner.dispatched[0]?.message ?? "", /Project supervision is active for this conversation/);
+  assert.match(runner.dispatched[0]?.message ?? "", /Default to silent execution without conversational fluff/);
 });

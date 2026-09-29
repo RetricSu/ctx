@@ -456,7 +456,10 @@ export function registerDesktopIpc(
     const maxConcurrent = parsed.maxConcurrent !== undefined
       ? (assertIntegerInRange(parsed.maxConcurrent, "maxConcurrent", 1, 16), parsed.maxConcurrent as number)
       : undefined;
-    const updated = await projectService.updateProjectSupervisorMode(parsed.repoId, parsed.mode, maxConcurrent);
+    const targetRunId = parsed.targetRunId !== undefined
+      ? (parsed.targetRunId === null ? null : (assertString(parsed.targetRunId, "targetRunId"), parsed.targetRunId as string))
+      : undefined;
+    const updated = await projectService.updateProjectSupervisorMode(parsed.repoId, parsed.mode, maxConcurrent, targetRunId);
     runService.notifyRepoChanged(parsed.repoId);
     return updated;
   });
