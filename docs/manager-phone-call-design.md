@@ -175,7 +175,9 @@ Manager LLM Token 输出:
 | `call:status` | JSON | `{ type: "call:status", state: "ringing" \| "connected" \| "listening" \| "thinking" \| "speaking" }` 状态流转 |
 | `transcript:user` | JSON | `{ type: "transcript:user", text: string, isFinal: boolean }` 实时识别出的用户发言文本（用于屏幕回显） |
 | `transcript:agent` | JSON | `{ type: "transcript:agent", textChunk: string }` Manager 回复的文字分句（备查） |
-| `audio:chunk` | Binary / JSON | 单句合成好的 WAV 音频切片，手机收到后直接送入 Web Audio 播放队列 |
+| `audio:start` | JSON | `{ type: "audio:start", sampleRate: number }` 声明随后 PCM 流的采样率 |
+| 音频数据 | Binary | Kokoro 生成回调产出的 16-bit 单声道 PCM 块，手机收到后立即送入 Web Audio 播放队列 |
+| `audio:end` | JSON | `{ type: "audio:end" }` 当前分句的音频流结束 |
 | `call:interrupted` | JSON | `{ type: "call:interrupted" }` 确认服务端已丢弃播放队列 |
 
 ---

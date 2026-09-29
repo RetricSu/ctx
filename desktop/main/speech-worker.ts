@@ -9,7 +9,7 @@ import {
   ensureModelArchive,
   type ModelArchiveSpec,
 } from "./speech-models.js";
-import { decodePcm16Wav, encodePcm16Wav, int16BytesToFloat32 } from "./speech-pcm.js";
+import { decodePcm16Wav, encodePcm16Wav, float32ToInt16Bytes, int16BytesToFloat32 } from "./speech-pcm.js";
 import { audioHasSpeech } from "./speech-text.js";
 
 const MODEL_ID = "onnx-community/whisper-small";
@@ -75,6 +75,21 @@ interface SynthesisWorkerRequest {
   speakerId?: number;
 }
 
+interface StreamingSynthesisWorkerRequest {
+  id: number;
+  type: "synthesize-stream";
+  text: string;
+  cacheDir: string;
+  language: string;
+  speakerId?: number;
+}
+
+interface CancelSynthesisWorkerRequest {
+  id: number;
+  type: "synthesize-cancel";
+  targetId: number;
+}
+
 interface StreamStartWorkerRequest {
   id: number;
   type: "stream-start";
@@ -108,6 +123,8 @@ interface StreamCancelWorkerRequest {
 type SpeechWorkerRequest = PrepareWorkerRequest
   | TranscriptionWorkerRequest
   | SynthesisWorkerRequest
+  | StreamingSynthesisWorkerRequest
+  | CancelSynthesisWorkerRequest
   | StreamPrepareWorkerRequest
   | StreamStartWorkerRequest
   | StreamChunkWorkerRequest
@@ -118,6 +135,10 @@ interface SpeechWorkerResponse {
   id: number;
   text?: string;
   audio?: ArrayBuffer;
+  audioChunk?: ArrayBuffer;
+  sampleRate?: number;
+  progress?: number;
+  synthesisDone?: boolean;
   mimeType?: "audio/wav";
   prepared?: boolean;
   /** Live partial transcript emitted in response to a stream chunk. */
@@ -133,11 +154,18 @@ interface GeneratedAudio {
 }
 
 interface OfflineTts {
+  sampleRate: number;
   generate(input: {
     text: string;
     enableExternalBuffer: boolean;
     generationConfig: unknown;
   }): GeneratedAudio;
+  generateAsync(input: {
+    text: string;
+    enableExternalBuffer: boolean;
+    generationConfig: unknown;
+    onProgress(info: { samples: Float32Array; progress: number }): number | boolean | void;
+  }): Promise<GeneratedAudio>;
 }
 
 interface OnlineStream {
@@ -173,7 +201,14 @@ interface SherpaOnnxModule {
 
 if (!parentPort) throw new Error("Speech worker must run inside a worker thread.");
 
+const cancelledSynthesis = new Set<number>();
+const activeStreamingSynthesis = new Set<number>();
+
 parentPort.on("message", (request: SpeechWorkerRequest) => {
+  if (request.type === "synthesize-cancel") {
+    if (activeStreamingSynthesis.has(request.targetId)) cancelledSynthesis.add(request.targetId);
+    return;
+  }
   const operation: Promise<SpeechWorkerResponse> = request.type === "prepare"
     ? (request.synthesis
       ? requireSynthesizer(request.cacheDir, requireSherpaOnnx())
@@ -183,6 +218,8 @@ parentPort.on("message", (request: SpeechWorkerRequest) => {
       ? transcribe(request).then((text) => ({ id: request.id, text } satisfies SpeechWorkerResponse))
       : request.type === "synthesize"
         ? synthesize(request).then((audio) => ({ id: request.id, audio: audio.buffer as ArrayBuffer, mimeType: "audio/wav" as const }))
+        : request.type === "synthesize-stream"
+          ? synthesizeStream(request).then(() => ({ id: request.id, synthesisDone: true } satisfies SpeechWorkerResponse))
         : request.type === "stream-prepare"
           ? requireOnlineRecognizer(request.cacheDir)
             .then(() => ({ id: request.id, prepared: true } satisfies SpeechWorkerResponse))
@@ -353,6 +390,51 @@ async function synthesize(request: SynthesisWorkerRequest): Promise<Uint8Array> 
     throw new Error("Local Kokoro speech synthesis returned no audio.");
   }
   return encodePcm16Wav(audio.samples, audio.sampleRate);
+}
+
+async function synthesizeStream(request: StreamingSynthesisWorkerRequest): Promise<void> {
+  const chinese = /[\u3400-\u9fff]/u.test(request.text) || request.language.toLowerCase().startsWith("zh");
+  const text = normalizeKokoroText(request.text);
+  if (!text) throw new Error("Speech synthesis text is empty.");
+  const sherpa = requireSherpaOnnx();
+  activeStreamingSynthesis.add(request.id);
+  try {
+    const synthesizer = await requireSynthesizer(request.cacheDir, sherpa);
+    if (cancelledSynthesis.has(request.id)) return;
+    await synthesizer.generateAsync({
+      text,
+      enableExternalBuffer: false,
+      generationConfig: synthesisGenerationConfig(request, chinese, sherpa),
+      onProgress: ({ samples, progress }) => {
+        if (cancelledSynthesis.has(request.id)) return false;
+        if (!samples.length) return true;
+        const pcm = float32ToInt16Bytes(samples);
+        const audioChunk = pcm.buffer as ArrayBuffer;
+        parentPort?.postMessage({
+          id: request.id,
+          audioChunk,
+          sampleRate: synthesizer.sampleRate,
+          progress,
+        } satisfies SpeechWorkerResponse, [audioChunk]);
+        return !cancelledSynthesis.has(request.id);
+      },
+    });
+  } finally {
+    activeStreamingSynthesis.delete(request.id);
+    cancelledSynthesis.delete(request.id);
+  }
+}
+
+function synthesisGenerationConfig(
+  request: Pick<SynthesisWorkerRequest, "speakerId">,
+  chinese: boolean,
+  sherpa: SherpaOnnxModule,
+): unknown {
+  return new sherpa.GenerationConfig({
+    sid: chinese ? request.speakerId ?? 3 : 0,
+    speed: request.speakerId === undefined ? 0.98 : 1.08,
+    silenceScale: request.speakerId === undefined ? 0.18 : 0.12,
+  });
 }
 
 function normalizeKokoroText(value: string): string {

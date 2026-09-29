@@ -48,7 +48,25 @@ export interface TextToSpeechProvider {
   inspect(): Promise<SpeechCapability>;
   prepare?(): Promise<void>;
   synthesize(text: string, language?: string, speakerId?: number): Promise<SpeechSynthesis>;
+  synthesizeStream?(
+    text: string,
+    language: string | undefined,
+    speakerId: number | undefined,
+    options: SpeechSynthesisStreamOptions,
+  ): Promise<void>;
   stop?(): Promise<void>;
+}
+
+export interface SpeechSynthesisStreamChunk {
+  /** Headerless mono little-endian int16 PCM. */
+  pcm: Uint8Array;
+  sampleRate: number;
+  progress: number;
+}
+
+export interface SpeechSynthesisStreamOptions {
+  signal?: AbortSignal;
+  onChunk(chunk: SpeechSynthesisStreamChunk): void;
 }
 
 export class LocalSpeechService {
@@ -107,6 +125,18 @@ export class LocalSpeechService {
     return this.synthesis.synthesize(text, language, speakerId);
   }
 
+  synthesizeStream(
+    text: string,
+    language: string | undefined,
+    speakerId: number | undefined,
+    options: SpeechSynthesisStreamOptions,
+  ): Promise<void> {
+    if (!this.synthesis?.synthesizeStream) {
+      throw new Error("The configured speech provider does not support streaming synthesis.");
+    }
+    return this.synthesis.synthesizeStream(text, language, speakerId, options);
+  }
+
   async prepareSynthesis(): Promise<void> {
     if (!this.synthesis) throw new Error("Local speech synthesis is not configured.");
     await this.synthesis.prepare?.();
@@ -151,12 +181,35 @@ interface SynthesisWorkerRequest {
   speakerId?: number;
 }
 
-type SpeechWorkerRequest = PrepareWorkerRequest | TranscriptionWorkerRequest | SynthesisWorkerRequest;
+interface StreamingSynthesisWorkerRequest {
+  id: number;
+  type: "synthesize-stream";
+  text: string;
+  cacheDir: string;
+  language: string;
+  speakerId?: number;
+}
+
+interface CancelSynthesisWorkerRequest {
+  id: number;
+  type: "synthesize-cancel";
+  targetId: number;
+}
+
+type SpeechWorkerRequest = PrepareWorkerRequest
+  | TranscriptionWorkerRequest
+  | SynthesisWorkerRequest
+  | StreamingSynthesisWorkerRequest
+  | CancelSynthesisWorkerRequest;
 
 interface SpeechWorkerResponse {
   id: number;
   text?: string;
   audio?: ArrayBuffer;
+  audioChunk?: ArrayBuffer;
+  sampleRate?: number;
+  progress?: number;
+  synthesisDone?: boolean;
   mimeType?: "audio/wav";
   prepared?: boolean;
   error?: string;
@@ -220,6 +273,13 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     reject(error: Error): void;
     timer: ReturnType<typeof setTimeout>;
   }>();
+  private readonly pendingStreamingSynthesis = new Map<number, {
+    resolve(): void;
+    reject(error: Error): void;
+    onChunk(chunk: SpeechSynthesisStreamChunk): void;
+    timer: ReturnType<typeof setTimeout>;
+    removeAbortListener(): void;
+  }>();
   private readonly pendingPrepare = new Map<number, {
     resolve(): void;
     reject(error: Error): void;
@@ -235,7 +295,10 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
   }) {
     this.idle = new SpeechIdleUnloader(
       options.idleUnloadMs ?? DEFAULT_SPEECH_IDLE_UNLOAD_MS,
-      () => this.pending.size > 0 || this.pendingSynthesis.size > 0 || this.pendingPrepare.size > 0,
+      () => this.pending.size > 0
+        || this.pendingSynthesis.size > 0
+        || this.pendingStreamingSynthesis.size > 0
+        || this.pendingPrepare.size > 0,
       () => this.unloadIdleWorker(),
     );
   }
@@ -350,6 +413,53 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
     }).finally(() => this.idle.release());
   }
 
+  synthesizeStream(
+    text: string,
+    language = "auto",
+    speakerId: number | undefined,
+    options: SpeechSynthesisStreamOptions,
+  ): Promise<void> {
+    if (options.signal?.aborted) return Promise.reject(abortedSynthesisError());
+    this.idle.hold();
+    const worker = this.requireWorker();
+    const id = this.nextRequestId++;
+    return new Promise<void>((resolve, reject) => {
+      const finishWithError = (error: Error): void => {
+        const pending = this.pendingStreamingSynthesis.get(id);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        pending.removeAbortListener();
+        this.pendingStreamingSynthesis.delete(id);
+        reject(error);
+      };
+      const timer = setTimeout(() => {
+        worker.postMessage({ id: this.nextRequestId++, type: "synthesize-cancel", targetId: id });
+        finishWithError(new Error("Local streaming speech synthesis timed out."));
+      }, SYNTHESIS_TIMEOUT_MS);
+      timer.unref?.();
+      const abort = (): void => {
+        worker.postMessage({ id: this.nextRequestId++, type: "synthesize-cancel", targetId: id });
+        finishWithError(abortedSynthesisError());
+      };
+      options.signal?.addEventListener("abort", abort, { once: true });
+      this.pendingStreamingSynthesis.set(id, {
+        resolve,
+        reject,
+        onChunk: options.onChunk,
+        timer,
+        removeAbortListener: () => options.signal?.removeEventListener("abort", abort),
+      });
+      worker.postMessage({
+        id,
+        type: "synthesize-stream",
+        text,
+        cacheDir: this.options.cacheDir,
+        language: language.trim() || "auto",
+        ...(speakerId !== undefined ? { speakerId } : {}),
+      });
+    }).finally(() => this.idle.release());
+  }
+
   async stop(): Promise<void> {
     this.idle.dispose();
     const worker = this.worker;
@@ -383,6 +493,32 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
           model: LOCAL_KOKORO_MODEL,
         });
         else synthesis.reject(new Error("Local speech synthesis returned no audio."));
+        return;
+      }
+      const streamingSynthesis = this.pendingStreamingSynthesis.get(response.id);
+      if (streamingSynthesis) {
+        if (response.audioChunk && response.sampleRate && response.sampleRate > 0) {
+          try {
+            streamingSynthesis.onChunk({
+              pcm: new Uint8Array(response.audioChunk),
+              sampleRate: response.sampleRate,
+              progress: response.progress ?? 0,
+            });
+          } catch (error) {
+            clearTimeout(streamingSynthesis.timer);
+            streamingSynthesis.removeAbortListener();
+            this.pendingStreamingSynthesis.delete(response.id);
+            worker.postMessage({ id: this.nextRequestId++, type: "synthesize-cancel", targetId: response.id });
+            streamingSynthesis.reject(error instanceof Error ? error : new Error(String(error)));
+          }
+          return;
+        }
+        clearTimeout(streamingSynthesis.timer);
+        streamingSynthesis.removeAbortListener();
+        this.pendingStreamingSynthesis.delete(response.id);
+        if (response.error) streamingSynthesis.reject(new Error(response.error));
+        else if (response.synthesisDone) streamingSynthesis.resolve();
+        else streamingSynthesis.reject(new Error("Local streaming speech synthesis ended unexpectedly."));
         return;
       }
       const pending = this.pending.get(response.id);
@@ -429,6 +565,12 @@ export class TransformersJsSpeechProvider implements SpeechToTextProvider {
       pending.reject(error);
     }
     this.pendingSynthesis.clear();
+    for (const pending of this.pendingStreamingSynthesis.values()) {
+      clearTimeout(pending.timer);
+      pending.removeAbortListener();
+      pending.reject(error);
+    }
+    this.pendingStreamingSynthesis.clear();
     for (const pending of this.pendingPrepare.values()) {
       clearTimeout(pending.timer);
       pending.reject(error);
@@ -734,9 +876,24 @@ export class KokoroSpeechProvider implements TextToSpeechProvider {
     return this.workerProvider.synthesize(text, language, speakerId);
   }
 
+  synthesizeStream(
+    text: string,
+    language: string | undefined,
+    speakerId: number | undefined,
+    options: SpeechSynthesisStreamOptions,
+  ): Promise<void> {
+    return this.workerProvider.synthesizeStream(text, language, speakerId, options);
+  }
+
   stop(): Promise<void> {
     return this.workerProvider.stop();
   }
+}
+
+function abortedSynthesisError(): Error {
+  const error = new Error("Local streaming speech synthesis was cancelled.");
+  error.name = "AbortError";
+  return error;
 }
 
 export class WhisperCppHttpProvider implements SpeechToTextProvider {

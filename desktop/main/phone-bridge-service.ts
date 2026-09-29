@@ -44,7 +44,7 @@ export interface PhoneBridgeServiceOptions {
   iconPath: string;
   projectService: Pick<ProjectService, "listProjects">;
   runService: Pick<TaskRunService, "sendManagerDesk" | "subscribe">;
-  speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream" | "prepareSynthesis" | "synthesize">;
+  speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream" | "prepareSynthesis" | "synthesizeStream">;
   tunnelService?: PhoneTunnelService;
   host?: string;
   powerBlocker?: PhonePowerBlocker;
@@ -219,6 +219,7 @@ export class PhoneBridgeService {
     let pendingText = "";
     let phonePersonaSent = false;
     let synthesisChain = Promise.resolve();
+    let activeSynthesis: AbortController | null = null;
     const sendJsonMessage = (value: unknown) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
     const status = (state: string) => sendJsonMessage({ type: "call:status", state });
     const speak = (text: string, currentTurn: number) => {
@@ -227,10 +228,32 @@ export class PhoneBridgeService {
       synthesisChain = synthesisChain.then(async () => {
         if (currentTurn !== turn || socket.readyState !== WebSocket.OPEN) return;
         status("speaking");
-        const audio = await this.options.speechService.synthesize(text, "zh", MANAGER_CHINESE_SPEAKER_ID);
-        if (currentTurn !== turn || socket.readyState !== WebSocket.OPEN) return;
-        sendJsonMessage({ type: "audio:chunk", mimeType: audio.mimeType, audio: Buffer.from(audio.audio).toString("base64") });
-      }).catch((error) => sendJsonMessage({ type: "call:error", message: errorMessage(error) }));
+        const controller = new AbortController();
+        activeSynthesis = controller;
+        let started = false;
+        try {
+          await this.options.speechService.synthesizeStream(text, "zh", MANAGER_CHINESE_SPEAKER_ID, {
+            signal: controller.signal,
+            onChunk: ({ pcm, sampleRate }) => {
+              if (currentTurn !== turn || socket.readyState !== WebSocket.OPEN) return;
+              if (!started) {
+                started = true;
+                sendJsonMessage({ type: "audio:start", sampleRate });
+              }
+              socket.send(pcm, { binary: true });
+            },
+          });
+          if (started && currentTurn === turn && socket.readyState === WebSocket.OPEN) {
+            sendJsonMessage({ type: "audio:end" });
+          }
+        } finally {
+          if (activeSynthesis === controller) activeSynthesis = null;
+        }
+      }).catch((error) => {
+        if ((error as Error)?.name !== "AbortError" && currentTurn === turn) {
+          sendJsonMessage({ type: "call:error", message: errorMessage(error) });
+        }
+      });
     };
     const unsubscribe = this.options.runService.subscribe((event: TaskRunEvent) => {
       if (!repoId || event.taskId !== deskTaskId(repoId)) return;
@@ -280,7 +303,7 @@ export class PhoneBridgeService {
           return;
         }
         if (message.type === "call:interrupt") {
-          turn++; pendingText = ""; replyText = ""; sendJsonMessage({ type: "call:interrupted" }); status("listening");
+          turn++; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; sendJsonMessage({ type: "call:interrupted" }); status("listening");
           if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
           return;
         }
@@ -289,7 +312,7 @@ export class PhoneBridgeService {
       } catch (error) { sendJsonMessage({ type: "call:error", message: errorMessage(error) }); status("listening"); }
     });
     socket.on("close", () => {
-      unsubscribe(); turn++; if (this.activeSocket === socket) this.activeSocket = null;
+      unsubscribe(); turn++; activeSynthesis?.abort(); activeSynthesis = null; if (this.activeSocket === socket) this.activeSocket = null;
       this.emit();
       void this.options.speechService.cancelStream().catch(() => undefined);
     });
