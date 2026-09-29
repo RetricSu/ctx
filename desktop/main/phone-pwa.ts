@@ -9,7 +9,7 @@ export const PHONE_PWA_MANIFEST = JSON.stringify({
 });
 
 export const PHONE_PWA_SERVICE_WORKER = `
-const CACHE = "ctx-manager-phone-v2";
+const CACHE = "ctx-manager-phone-v3";
 self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(["/", "/manifest.json"]))));
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", event => {
@@ -98,7 +98,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
 (() => {
   const el = id => document.getElementById(id);
   const auth=el("auth"), callStage=el("callStage"), readyControls=el("readyControls"), liveControls=el("liveControls"), status=el("status"), transcript=el("transcript"), orb=el("orb"), blank=el("blank"), oled=el("oled"), project=el("project"), call=el("call");
-  let token=localStorage.getItem("ctx-phone-token")||"", socket=null, stream=null, audioContext=null, processor=null, source=null, speaking=false, voiceMs=0, silenceMs=0, turnOpen=false, timer=null, connectedAt=0, wakeLock=null, scheduledAt=0, playing=[];
+  let token=localStorage.getItem("ctx-phone-token")||"", socket=null, stream=null, audioContext=null, processor=null, source=null, speaking=false, voiceMs=0, silenceMs=0, turnOpen=false, noiseFloor=.008, preRoll=[], preRollMs=0, timer=null, connectedAt=0, wakeLock=null, scheduledAt=0, playing=[];
   const queryRepoId=new URLSearchParams(location.search).get("repoId"); if(queryRepoId)localStorage.setItem("ctx-phone-repo",queryRepoId); let repoId=queryRepoId||localStorage.getItem("ctx-phone-repo")||"";
   const setView = authed => { auth.classList.toggle("hidden",authed); callStage.classList.toggle("hidden",!authed); readyControls.classList.toggle("hidden",!authed); };
   const projectError=error=>{project.replaceChildren(new Option("项目不可用","")); project.disabled=true; call.disabled=true; transcript.textContent=error.message||"项目列表加载失败";};
@@ -108,23 +108,26 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
   const hangup = () => { if(socket?.readyState===1) socket.send(JSON.stringify({type:"call:end"})); socket?.close(); socket=null; stopCapture(); stopAudio(); clearInterval(timer); liveControls.classList.add("hidden"); readyControls.classList.remove("hidden"); blank.classList.add("hidden"); project.disabled=!repoId; call.disabled=!repoId; setStatus("准备呼叫"); transcript.textContent="选择项目后呼叫 Manager"; };
   const startCapture = async () => {
     stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
-    audioContext ||= new AudioContext({sampleRate:16000}); await audioContext.resume();
+    audioContext ||= new AudioContext(); await audioContext.resume();
     source=audioContext.createMediaStreamSource(stream); processor=audioContext.createScriptProcessor(2048,1,1); source.connect(processor); processor.connect(audioContext.destination);
     processor.onaudioprocess = event => {
       if(!socket||socket.readyState!==1) return;
-      const input=event.inputBuffer.getChannelData(0), ratio=event.inputBuffer.sampleRate/16000, length=Math.floor(input.length/ratio), pcm=new Int16Array(length); let sum=0;
-      for(let i=0;i<length;i++){ const sample=Math.max(-1,Math.min(1,input[Math.floor(i*ratio)])); pcm[i]=sample<0?sample*32768:sample*32767; sum+=sample*sample; }
-      const level=Math.sqrt(sum/length); orb.style.setProperty("--level",Math.min(1,level*18));
-      if(level>.025){ voiceMs+=input.length/event.inputBuffer.sampleRate*1000; silenceMs=0; if(voiceMs>180&&!turnOpen){ turnOpen=true; if(speaking){ stopAudio(); socket.send(JSON.stringify({type:"call:interrupt"})); } } }
-      else { silenceMs+=input.length/event.inputBuffer.sampleRate*1000; if(turnOpen&&silenceMs>620){ turnOpen=false; voiceMs=0; silenceMs=0; socket.send(JSON.stringify({type:"audio:vad_end"})); return; } if(!turnOpen) voiceMs=0; }
-      if(turnOpen) socket.send(pcm.buffer);
+      const input=event.inputBuffer.getChannelData(0), ratio=event.inputBuffer.sampleRate/16000, length=Math.floor(input.length/ratio), pcm=new Int16Array(length), frameMs=input.length/event.inputBuffer.sampleRate*1000; let sum=0;
+      for(let i=0;i<length;i++){ const from=Math.floor(i*ratio), to=Math.max(from+1,Math.floor((i+1)*ratio)); let mixed=0; for(let j=from;j<to&&j<input.length;j++)mixed+=input[j]; const sample=Math.max(-1,Math.min(1,mixed/(to-from))); pcm[i]=sample<0?sample*32768:sample*32767; }
+      for(let i=0;i<input.length;i++)sum+=input[i]*input[i];
+      const level=Math.sqrt(sum/input.length), wasSpeaking=speaking, threshold=wasSpeaking?Math.max(.045,noiseFloor*4.5):Math.max(.012,noiseFloor*2.8), startMs=wasSpeaking?240:120; let startedTurn=false; orb.style.setProperty("--level",Math.min(1,level*18));
+      if(!turnOpen&&level<threshold)noiseFloor=noiseFloor*.94+level*.06;
+      if(!turnOpen){ const buffered=pcm.buffer.slice(0); preRoll.push({buffer:buffered,ms:frameMs}); preRollMs+=frameMs; while(preRollMs>260&&preRoll.length>1)preRollMs-=preRoll.shift().ms; }
+      if(level>threshold){ voiceMs+=frameMs; silenceMs=0; if(voiceMs>=startMs&&!turnOpen){ turnOpen=true; startedTurn=true; if(wasSpeaking){ stopAudio(); socket.send(JSON.stringify({type:"call:interrupt"})); } preRoll.forEach(frame=>socket.send(frame.buffer)); preRoll=[]; preRollMs=0; } }
+      else { silenceMs+=frameMs; if(turnOpen&&silenceMs>=420){ turnOpen=false; voiceMs=0; silenceMs=0; preRoll=[]; preRollMs=0; socket.send(JSON.stringify({type:"audio:vad_end"})); return; } if(!turnOpen)voiceMs=0; }
+      if(turnOpen&&!startedTurn)socket.send(pcm.buffer);
     };
   };
-  const stopCapture=()=>{ processor?.disconnect(); source?.disconnect(); stream?.getTracks().forEach(track=>track.stop()); processor=source=stream=null; };
+  const stopCapture=()=>{ processor?.disconnect(); source?.disconnect(); stream?.getTracks().forEach(track=>track.stop()); processor=source=stream=null; voiceMs=silenceMs=preRollMs=0; turnOpen=false; preRoll=[]; noiseFloor=.008; };
   const playChunk=async base64=>{ if(!audioContext)return; const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0)); const buffer=await audioContext.decodeAudioData(bytes.buffer.slice(0)); const node=audioContext.createBufferSource(); node.buffer=buffer; node.connect(audioContext.destination); const now=audioContext.currentTime; scheduledAt=Math.max(now+.02,scheduledAt); node.start(scheduledAt); scheduledAt+=buffer.duration; speaking=true; playing.push(node); node.onended=()=>{ playing=playing.filter(item=>item!==node); if(!playing.length)speaking=false; }; };
   const connect=async()=>{
     if(!repoId)throw new Error("请先选择项目"); project.disabled=true; call.disabled=true;
-    audioContext ||= new AudioContext({sampleRate:16000}); await audioContext.resume();
+    audioContext ||= new AudioContext(); await audioContext.resume();
     const proto=location.protocol==="https:"?"wss":"ws"; socket=new WebSocket(proto+"://"+location.host+"/ws/call?token="+encodeURIComponent(token)); socket.binaryType="arraybuffer"; setStatus("ringing");
     socket.onopen=async()=>{ await startCapture(); socket.send(JSON.stringify({type:"call:start",repoId})); connectedAt=Date.now(); readyControls.classList.add("hidden"); liveControls.classList.remove("hidden"); blank.classList.remove("hidden"); timer=setInterval(()=>{ if(socket?.readyState===1) socket.send(JSON.stringify({type:"call:ping"})); status.dataset.time=String(Math.floor((Date.now()-connectedAt)/1000)); },10000); try{wakeLock=await navigator.wakeLock?.request("screen")}catch{} };
     socket.onmessage=async event=>{ if(typeof event.data!=="string")return; const msg=JSON.parse(event.data); if(msg.type==="call:status")setStatus(msg.state); if(msg.type==="transcript:user"&&msg.isFinal)transcript.textContent="你："+msg.text; if(msg.type==="transcript:agent")transcript.textContent=(transcript.textContent.startsWith("Manager：")?transcript.textContent: "Manager：")+msg.textChunk; if(msg.type==="audio:chunk")await playChunk(msg.audio); if(msg.type==="call:interrupted")stopAudio(); if(msg.type==="call:error"){transcript.textContent=msg.message; setStatus("通话异常");} };
