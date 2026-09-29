@@ -205,7 +205,7 @@ interface SherpaOnnxModule {
   GenerationConfig: new (options: Record<string, unknown>) => unknown;
   OnlineRecognizer: new (config: Record<string, unknown>) => OnlineRecognizer;
   OfflineRecognizer: new (config: Record<string, unknown>) => OfflineRecognizer;
-  readWave(filename: string): { samples: Float32Array; sampleRate: number };
+  readWave(filename: string, enableExternalBuffer?: boolean): { samples: Float32Array; sampleRate: number };
 }
 
 if (!parentPort) throw new Error("Speech worker must run inside a worker thread.");
@@ -635,7 +635,10 @@ async function requirePocketReference(
 ): Promise<{ samples: Float32Array; sampleRate: number }> {
   if (!pocketReferencePromise) {
     pocketReferencePromise = ensureModelArchive(cacheDir, POCKET_TTS_MODEL).then((modelRoot) => {
-      const wave = sherpa.readWave(path.join(modelRoot, "test_wavs", "bria.wav"));
+      // Electron forbids the native external ArrayBuffer that sherpa returns by
+      // default. Pocket passes this reference audio back into the addon, so ask
+      // sherpa for ordinary V8-owned memory at the read boundary.
+      const wave = sherpa.readWave(path.join(modelRoot, "test_wavs", "bria.wav"), false);
       if (!wave.samples.length || !Number.isFinite(wave.sampleRate) || wave.sampleRate <= 0) {
         throw new Error("Pocket TTS reference voice is invalid.");
       }
