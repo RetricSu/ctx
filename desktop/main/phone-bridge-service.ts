@@ -172,6 +172,15 @@ export class PhoneBridgeService {
       catch { return sendJson(response, 404, { error: "Icon unavailable" }); }
     }
     if (request.method === "GET" && url.pathname === "/api/session") return sendJson(response, this.authorized(request) ? 200 : 401, { ok: this.authorized(request) });
+    if (request.method === "GET" && url.pathname === "/api/projects") {
+      if (!this.authorized(request)) return sendJson(response, 401, { error: "Unauthorized" });
+      const projects = await this.options.projectService.listProjects();
+      return sendJson(response, 200, {
+        projects: projects
+          .filter((project) => project.kind !== "inbox")
+          .map(({ repoId, name, branch }) => ({ repoId, name, branch })),
+      });
+    }
     if (request.method === "POST" && url.pathname === "/api/auth") return this.authenticate(request, response);
     sendJson(response, 404, { error: "Not found" });
   }
@@ -238,7 +247,11 @@ export class PhoneBridgeService {
         const message = JSON.parse(data.toString()) as { type?: string; repoId?: string };
         if (message.type === "call:start") {
           const projects = await this.options.projectService.listProjects();
-          repoId = projects.some((project) => project.repoId === message.repoId) ? message.repoId! : projects.find((project) => project.kind !== "inbox")?.repoId ?? projects[0]?.repoId ?? "";
+          const requestedRepoId = message.repoId?.trim();
+          if (requestedRepoId && !projects.some((project) => project.repoId === requestedRepoId && project.kind !== "inbox")) {
+            throw new Error("Selected project is no longer available. Choose another project and call again.");
+          }
+          repoId = requestedRepoId ?? projects.find((project) => project.kind !== "inbox")?.repoId ?? "";
           if (!repoId) throw new Error("No project is available for this call.");
           void this.options.speechService.prepareSynthesis().catch(() => undefined);
           await this.options.speechService.startStream(); streamOpen = true; status("connected"); status("listening"); return;
