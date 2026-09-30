@@ -44,7 +44,7 @@ export interface PhoneBridgeServiceOptions {
   stateRoot: string;
   iconPath: string;
   projectService: Pick<ProjectService, "listProjects">;
-  runService: Pick<TaskRunService, "sendManagerDesk" | "subscribe">;
+  runService: Pick<TaskRunService, "sendManagerDesk" | "subscribe" | "releaseManagerDesk">;
   speechService: Pick<LocalSpeechService, "startStream" | "pushStreamChunk" | "endStream" | "cancelStream">;
   phoneSynthesis: {
     prepare?(): Promise<void>;
@@ -348,6 +348,19 @@ export class PhoneBridgeService {
         if (message.type === "call:interrupt") {
           turn++; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; speechChunkCount = 0; sendJsonMessage({ type: "call:interrupted" }); status("listening");
           if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
+          return;
+        }
+        if (message.type === "call:new_chat") {
+          if (!repoId) throw new Error("Start the call before asking for a new conversation.");
+          // Drop any in-flight reply, then park the live desk session so the
+          // next message opens a fresh Manager conversation; later turns in
+          // the call reuse it as usual.
+          turn++; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; speechChunkCount = 0;
+          sendJsonMessage({ type: "call:interrupted" }); status("listening");
+          if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
+          await this.options.runService.releaseManagerDesk(repoId);
+          phonePersonaSent = false;
+          sendJsonMessage({ type: "call:new_chat", ok: true });
           return;
         }
         if (message.type === "call:end") socket.close(1000, "Call ended");

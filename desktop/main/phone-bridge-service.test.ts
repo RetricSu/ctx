@@ -134,6 +134,76 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
   }
 });
 
+test("Phone Bridge releases the live Manager desk on call:new_chat and opens a fresh conversation for the next send", async () => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-new-chat-"));
+  const iconPath = path.join(stateRoot, "icon.png");
+  await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
+  const port = await unusedPort();
+  let listener: ((event: TaskRunEvent) => void) | null = null;
+  const events: string[] = [];
+  const managerMessages: string[] = [];
+  const speech = {
+    turns: 0,
+    async startStream() {},
+    pushStreamChunk() {},
+    async endStream() {
+      this.turns++;
+      return { text: `turn ${this.turns} question`, provider: "fake", model: "fake" };
+    },
+    async cancelStream() {},
+  };
+  const service = new PhoneBridgeService({
+    stateRoot,
+    iconPath,
+    projectService: { listProjects: async () => [
+      { repoId: "repo_1", kind: "repo", name: "Ctx", branch: "main", repoRoot: "/private/ctx" },
+    ] } as never,
+    runService: {
+      subscribe(callback: (event: TaskRunEvent) => void) { listener = callback; return () => { listener = null; }; },
+      async releaseManagerDesk(repoId: string) { events.push(`release:${repoId}`); return { id: "run_1" }; },
+      async sendManagerDesk(input: { repoId: string; message: string }) {
+        events.push(`send:${input.repoId}`);
+        managerMessages.push(input.message);
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "text", sessionId: "session_1", text: "Reply." });
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "idle", sessionId: "session_1" });
+        return { id: "run_1" };
+      },
+    } as never,
+    speechService: speech,
+    phoneSynthesis: {
+      async prepare() {},
+      async synthesizeStream(
+        _text: string,
+        _language: string | undefined,
+        _speakerId: number | undefined,
+        options: { signal?: AbortSignal; onChunk(chunk: { pcm: Uint8Array; sampleRate: number; progress: number }): void },
+      ) {
+        if (options.signal?.aborted) return;
+        options.onChunk({ pcm: new Uint8Array([1, 0]), sampleRate: 24_000, progress: 1 });
+      },
+    },
+    host: "127.0.0.1",
+  });
+
+  await service.initialize();
+  await service.update({ port, enabled: true });
+  try {
+    const auth = await fetch(`http://127.0.0.1:${port}/api/auth`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: service.status().pin }),
+    });
+    const token = String((await auth.json() as { token: unknown }).token);
+    const messages = await runNewChatCall(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`, "repo_1");
+    assert.ok(messages.some((message) => message.type === "call:new_chat" && message.ok === true), "the bridge confirms the new-chat request");
+    assert.deepEqual(events, ["send:repo_1", "release:repo_1", "send:repo_1", "send:repo_1"], "release lands between the pre-reset send and the fresh send");
+    assert.equal(managerMessages.length, 3);
+    assert.match(managerMessages[0]!, /Always reply in English/);
+    assert.match(managerMessages[1]!, /Always reply in English/, "the fresh conversation receives the phone persona again");
+    assert.equal(managerMessages[2], "The CEO said: turn 3 question", "follow-up turns reuse the fresh conversation without the persona");
+  } finally {
+    await service.stop();
+  }
+});
+
 test("Phone Bridge acquires power blocker when listening and releases it on stop or disable", async () => {
   const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-power-"));
   const iconPath = path.join(stateRoot, "icon.png");
@@ -196,6 +266,35 @@ async function unusedPort(): Promise<number> {
   const port = address.port;
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return port;
+}
+
+function runNewChatCall(url: string, repoId: string): Promise<Array<Record<string, unknown>>> {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    const messages: Array<Record<string, unknown>> = [];
+    let stage: "turn1" | "await-reply1" | "await-confirm" | "await-reply2" | "await-reply3" | "done" = "turn1";
+    const sendTurn = () => {
+      socket.send(JSON.stringify({ type: "audio:turn_start" }));
+      socket.send(new Uint8Array([1, 0, 2, 0]));
+      socket.send(JSON.stringify({ type: "audio:turn_end" }));
+    };
+    const replies = () => messages.filter((message) => message.type === "transcript:agent").length;
+    const timer = setTimeout(() => { socket.close(); reject(new Error("Timed out waiting for phone new-chat flow")); }, 5_000);
+    socket.on("open", () => socket.send(JSON.stringify({ type: "call:start", repoId })));
+    socket.on("message", (data, isBinary) => {
+      if (isBinary) { messages.push({ type: "audio:pcm" }); return; }
+      const message = JSON.parse(data.toString()) as Record<string, unknown>;
+      messages.push(message);
+      if (message.type === "call:status" && message.state === "listening") {
+        if (stage === "turn1") { stage = "await-reply1"; sendTurn(); }
+        else if (stage === "await-reply1" && replies() >= 1) { stage = "await-confirm"; socket.send(JSON.stringify({ type: "call:new_chat" })); }
+        else if (stage === "await-reply2" && replies() >= 2) { stage = "await-reply3"; sendTurn(); }
+        else if (stage === "await-reply3" && replies() >= 3) { stage = "done"; clearTimeout(timer); socket.close(); resolve(messages); }
+      }
+      if (message.type === "call:new_chat" && message.ok === true && stage === "await-confirm") { stage = "await-reply2"; sendTurn(); }
+    });
+    socket.on("error", reject);
+  });
 }
 
 function runCall(url: string, repoId: string): Promise<Array<Record<string, string>>> {
