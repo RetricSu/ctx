@@ -228,12 +228,13 @@ export class WorkflowService {
     return run;
   }
 
-  async refreshStaleness(taskId: string, currentFingerprint: string): Promise<AgentRun[]> {
+  async refreshStaleness(taskId: string, currentFingerprint: string, skipRunIds?: ReadonlySet<string>): Promise<AgentRun[]> {
     const changed = await this.store.update((state) => {
       const stale: AgentRun[] = [];
       const now = this.isoNow();
       for (const run of Object.values(state.agentRuns)) {
         if (run.taskId !== taskId || run.inputFingerprint === currentFingerprint) continue;
+        if (skipRunIds?.has(run.id)) continue;
         if (!shouldMarkRunStale(run)) continue;
         const timing = applyAgentRunBusyTiming(run, "stale", now);
         const updated: AgentRun = { ...run, ...timing, status: "stale", issue: "Worktree changed after this run inspected its input.", updatedAt: now };

@@ -661,12 +661,29 @@ function PairCardPanel(props: {
   isMainAnswering?: boolean;
   isMainNeedsPermission?: boolean;
   nails?: PairNail[];
+  notes?: string;
 }): ReactElement {
   const run = makeRun(4, props.status, {
     id: "run-pair-reviewer",
     lane: "pair",
     agent: { ...agentSnapshot, agentId: "agent-reviewer", name: "Reviewer" },
   });
+  const timeline: TaskTimelineItem[] = props.notes
+    ? [{
+        id: "pair-note-1",
+        kind: "run",
+        taskId: run.taskId,
+        createdAt: now,
+        updatedAt: now,
+        event: {
+          taskId: run.taskId,
+          runId: run.id,
+          kind: "text",
+          sessionId: "session-pair",
+          text: props.notes,
+        },
+      }]
+    : [];
   const defaultNails: PairNail[] = props.nails ?? [
     {
       id: "nail-1",
@@ -691,7 +708,7 @@ function PairCardPanel(props: {
       {...(props.isMainNeedsPermission ? { isMainNeedsPermission: true } : {})}
       pairNails={defaultNails}
       liveSessions={props.live ? [{ taskId: run.taskId, runId: run.id, lane: "pair" }] : []}
-      timeline={[]}
+      timeline={timeline}
       busyAction={null}
       repliedPermissionIds={new Set()}
       repliedQuestionIds={new Set()}
@@ -4554,11 +4571,18 @@ const catalog: FixtureSection[] = [
         render: () => <PairCardPanel status="idle" live nails={[]} />,
       },
       {
+        id: "pair-card-notes",
+        title: "Pair card, watching with notes",
+        note: "shows the watcher's own narration when it has not raised a question",
+        width: 720,
+        render: () => <PairCardPanel status="idle" live nails={[]} notes="Read the diff and the updated tests. Nothing worth interrupting the main Agent for yet." />,
+      },
+      {
         id: "pair-card-nails",
         title: "Pair card with Asked/Answered nails",
         note: "renders Asked and Answered question nails with muted answer excerpts",
         width: 720,
-        render: () => <PairCardPanel status="idle" live />,
+        render: () => <PairCardPanel status="idle" live notes="Lane allow-list and loop-latch test both read clean; one compat question below." />,
       },
       {
         id: "pair-card-discussing",

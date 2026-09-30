@@ -467,8 +467,17 @@ export class TaskRunService {
     if (isDeskTaskId(taskId)) return this.workflowService.listTaskAgentRuns(taskId);
     try {
       const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
-      const staleRuns = await this.workflowService.refreshStaleness(taskId, fingerprint);
-      if (staleRuns.some((run) => run.lane === "pair")) {
+      // A live Pair watches the main Agent change the worktree by design: its
+      // start snapshot must not be swept stale mid-watch, or a passive read
+      // would dock the watch before it can ever deliver a question. Parked pair
+      // runs (no live session) still go stale, so re-inviting starts a new watch.
+      const livePair = this.livePair(taskId);
+      const staleRuns = await this.workflowService.refreshStaleness(
+        taskId,
+        fingerprint,
+        livePair ? new Set([livePair.runId]) : undefined,
+      );
+      if (livePair && staleRuns.some((run) => run.id === livePair.runId)) {
         await this.dockPair(taskId, "Worktree changed.");
       }
     } catch (error) {

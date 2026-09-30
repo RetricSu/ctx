@@ -2315,3 +2315,10 @@ test("pair cards stay Watching while idle with a live session", () => {
   assert.match(fixturesSource, /id: "pair-card-watching"/);
   assert.match(fixturesSource, /PairCardPanel status="idle" live nails=\{\[\]\}/);
 });
+
+test("pair cards keep the watcher's own notes visible", () => {
+  assert.match(squadMemberCardSource, /renderPairNotes\(props\)/);
+  assert.match(squadMemberCardSource, /className="pair-notes"/);
+  assert.match(fixturesSource, /id: "pair-card-notes"/);
+  assert.match(fixturesSource, /PairCardPanel status="idle" live nails=\{\[\]\} notes=/);
+});
