@@ -62,6 +62,8 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
       async sendManagerDesk(input: { repoId: string; message: string }) {
         managerRepoIds.push(input.repoId);
         managerMessages.push(input.message);
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "tool", sessionId: "session_1", tool: "inspect_task", status: "running", title: "inspect_task", detail: null });
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "tool", sessionId: "session_1", tool: "inspect_task", status: "completed", title: "inspect_task", detail: null });
         listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "text", sessionId: "session_1", text: "I can hear you. The project is on track, with one item still needing confirmation." });
         listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "idle", sessionId: "session_1" });
         return { id: "run_1" };
@@ -106,6 +108,7 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     ] });
 
     const messages = await runCall(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`, "repo_2");
+    assert.ok(messages.some((message) => message.type === "call:status" && message.state === "tool" && message.detail === "inspect_task"));
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "现在项目怎么样"));
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "KPI 那项是什么意思"));
     assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "I can hear you."));
