@@ -286,6 +286,7 @@ test("desk prompt positions Manager around project outcomes rather than board na
   assert.match(prompt.system, /inspect_floor/);
   assert.match(prompt.system, /read_task_transcript/);
   assert.match(prompt.system, /message_task_owner/);
+  assert.match(prompt.system, /mention_task_agent/);
   assert.match(prompt.system, /manager-supervisor turn is a narrow action authorized/);
   assert.match(prompt.system, /You do not own construction work/);
   assert.match(prompt.system, /Do not write code/);
