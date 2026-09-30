@@ -196,9 +196,7 @@ export class PhoneBridgeService {
       if (!this.authorized(request)) return sendJson(response, 401, { error: "Unauthorized" });
       const projects = await this.options.projectService.listProjects();
       return sendJson(response, 200, {
-        projects: projects
-          .filter((project) => project.kind !== "inbox")
-          .map(({ repoId, name, branch }) => ({ repoId, name, branch })),
+        projects: projects.map(({ repoId, name, branch }) => ({ repoId, name, branch })),
       });
     }
     if (request.method === "POST" && url.pathname === "/api/auth") return this.authenticate(request, response);
@@ -315,10 +313,12 @@ export class PhoneBridgeService {
         if (message.type === "call:start") {
           const projects = await this.options.projectService.listProjects();
           const requestedRepoId = message.repoId?.trim();
-          if (requestedRepoId && !projects.some((project) => project.repoId === requestedRepoId && project.kind !== "inbox")) {
+          if (requestedRepoId && !projects.some((project) => project.repoId === requestedRepoId)) {
             throw new Error("Selected project is no longer available. Choose another project and call again.");
           }
-          repoId = requestedRepoId ?? projects.find((project) => project.kind !== "inbox")?.repoId ?? "";
+          // A call without a selected project lands on the default Inbox, the
+          // same target the Desktop pins for work outside a project.
+          repoId = requestedRepoId ?? projects.find((project) => project.kind === "inbox")?.repoId ?? projects[0]?.repoId ?? "";
           if (!repoId) throw new Error("No project is available for this call.");
           const prepared = await Promise.allSettled([
             this.options.phoneSynthesis.prepare?.() ?? Promise.resolve(),
