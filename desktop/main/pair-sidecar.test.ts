@@ -251,6 +251,96 @@ test("Pair turn-boundary protocol: idle-after-work wakes pair, pair asks, main a
   await runService.shutdown();
 });
 
+test("a live Pair keeps watching through worktree changes and still gets the next work-turn digest", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-pair-worktree-"));
+  const store = new DesktopStateStore({ stateRoot });
+  const eventStore = new RunEventStore({ stateRoot });
+  const projectService = new ProjectService({ stateRoot, store });
+  const preflight = await projectService.selectRepository(repo);
+
+  const fakeService = new FakeService();
+  const runService = new TaskRunService(projectService, fakeFactory(fakeService));
+
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Pair worktree task",
+  });
+
+  await runService.runTask(task.id);
+  fakeService.emit({ kind: "idle", sessionId: "session-1" });
+  await waitForCondition(async () => (await projectService.getTask(task.id)).status === "delivery_review");
+
+  const pairRun = await runService.startPairWatch({
+    taskId: task.id,
+    agentId: "agent_reviewer",
+  });
+  fakeService.emit({ kind: "text", sessionId: "session-2", text: "Watching." });
+  fakeService.emit({ kind: "idle", sessionId: "session-2" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).find((r) => r.id === pairRun.id)?.status === "idle");
+
+  // The main Agent edits the worktree — exactly what Pair exists to watch.
+  const taskRecord = await projectService.getTask(task.id);
+  writeFileSync(path.join(taskRecord.worktreePath, "main-work.txt"), "edited by the main Agent\n");
+
+  // Passive run reads (task selection, tray, orchestration hydration) must not
+  // mark the watching Pair stale or dock it.
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.find((r) => r.id === pairRun.id)?.status, "idle");
+  assert.equal((await runService.listLiveSessions()).sessions.some((session) => session.runId === pairRun.id), true);
+
+  // The next real work turn still reaches the watcher as a digest.
+  await runService.sendFollowup({ taskId: task.id, message: "Modify one more file." });
+  fakeService.emit({ kind: "text", sessionId: "session-1", text: "Done." });
+  fakeService.emit({ kind: "idle", sessionId: "session-1" });
+  await waitForCondition(() => fakeService.prompts.some((p) => p.sessionId === "session-2" && p.prompt.includes("Main Agent completed a work turn")));
+
+  await runService.shutdown();
+});
+
+test("a stale parked Pair does not dock a different live Pair watch", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-pair-parked-"));
+  const store = new DesktopStateStore({ stateRoot });
+  const eventStore = new RunEventStore({ stateRoot });
+  const projectService = new ProjectService({ stateRoot, store });
+  const preflight = await projectService.selectRepository(repo);
+
+  const fakeService = new FakeService();
+  const runService = new TaskRunService(projectService, fakeFactory(fakeService));
+
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Pair parked task",
+  });
+
+  await runService.runTask(task.id);
+  fakeService.emit({ kind: "idle", sessionId: "session-1" });
+  await waitForCondition(async () => (await projectService.getTask(task.id)).status === "delivery_review");
+
+  // First watch, then the user ends it: this run stays parked on the old fingerprint.
+  const firstPair = await runService.startPairWatch({ taskId: task.id, agentId: "agent_builder" });
+  fakeService.emit({ kind: "idle", sessionId: "session-2" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).find((r) => r.id === firstPair.id)?.status === "idle");
+  await runService.stopAgentRun(firstPair.id);
+
+  // A different Agent starts watching.
+  const secondPair = await runService.startPairWatch({ taskId: task.id, agentId: "agent_reviewer" });
+  fakeService.emit({ kind: "idle", sessionId: "session-3" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).find((r) => r.id === secondPair.id)?.status === "idle");
+
+  // The worktree changes and a passive read stales the parked watch.
+  const taskRecord = await projectService.getTask(task.id);
+  writeFileSync(path.join(taskRecord.worktreePath, "main-work.txt"), "edited by the main Agent\n");
+  const runs = await runService.listTaskAgentRuns(task.id);
+
+  assert.equal(runs.find((r) => r.id === firstPair.id)?.status, "stale");
+  assert.equal(runs.find((r) => r.id === secondPair.id)?.status, "idle");
+  assert.equal((await runService.listLiveSessions()).sessions.some((session) => session.runId === secondPair.id), true);
+
+  await runService.shutdown();
+});
+
 test("Pair tools, rate limits (queue 3, cap 1), accept delivery does not block, and dock on owner change", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-pair-tools-"));

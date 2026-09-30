@@ -78,6 +78,30 @@ test("parked side chats become stale when the worktree fingerprint changes", asy
   assert.equal(stale?.status, "stale");
 });
 
+test("refreshStaleness exempts a live watch while staling parked pair evidence", async () => {
+  const { workflows, agents } = await setup();
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_reviewer", inventory: INVENTORY });
+  const parked = await workflows.createAgentRun({
+    taskId: "task_flow",
+    lane: "pair",
+    prepared,
+    inputFingerprint: "sha256:one",
+  });
+  await workflows.updateAgentRun(parked.id, { status: "idle" });
+  const live = await workflows.createAgentRun({
+    taskId: "task_flow",
+    lane: "pair",
+    prepared,
+    inputFingerprint: "sha256:one",
+  });
+  await workflows.updateAgentRun(live.id, { status: "idle" });
+
+  const changed = await workflows.refreshStaleness("task_flow", "sha256:two", new Set([live.id]));
+  assert.deepEqual(changed.map((run) => run.id), [parked.id]);
+  assert.equal((await workflows.getAgentRun(live.id)).status, "idle");
+  assert.equal((await workflows.getAgentRun(parked.id)).status, "stale");
+});
+
 test("idle Agent Runs are not interrupted by restart recovery", async () => {
   const { workflows, agents } = await setup();
   const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
