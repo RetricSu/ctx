@@ -129,6 +129,7 @@ export function SquadMemberCard(props: SquadMemberCardProps): ReactElement {
                   ))
                 )}
               </div>
+              {renderPairNotes(props)}
               {live ? <button className="button-quiet is-danger" type="button" disabled={props.busyAction !== null} onClick={props.onStop}>End pairing</button> : null}
             </>
           ) : (
@@ -208,6 +209,35 @@ function DirectFollowupRow(props: { agentName: string; onSend: (message: string)
       <button className="composer-submit" type="submit" disabled={sending || !draft.trim()} aria-label={`Send to ${props.agentName}`}><ArrowUp size={16} /></button>
     </form>
   );
+}
+
+/** The watcher's own notes. Nails carry delivered questions; notes keep the
+ *  model's narration visible instead of leaving the card silent when the model
+ *  decides not to raise a question. */
+function renderPairNotes(props: SquadMemberCardProps): ReactElement | null {
+  const rendered: ReactElement[] = [];
+  let text = "";
+  for (const item of props.timeline) {
+    if (item.kind !== "run") continue;
+    const event = item.event;
+    if (event.kind === "text") {
+      text += event.text;
+      continue;
+    }
+    if (text.trim()) {
+      const copy = stripContinuityCandidates(text).trim();
+      if (copy) rendered.push(<MarkdownMessage key={`pair-note-${item.id}`} text={copy} />);
+      text = "";
+    }
+    if (event.kind === "error") {
+      rendered.push(<p key={item.id}>{friendlyErrorMessage(event.message)}</p>);
+    }
+  }
+  if (text.trim()) {
+    const copy = stripContinuityCandidates(text).trim();
+    if (copy) rendered.push(<MarkdownMessage key="pair-note-tail" text={copy} />);
+  }
+  return rendered.length === 0 ? null : <div className="pair-notes">{rendered}</div>;
 }
 
 function renderMemberTimeline(props: SquadMemberCardProps): ReactElement[] {
