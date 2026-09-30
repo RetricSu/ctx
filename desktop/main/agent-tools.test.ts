@@ -122,6 +122,9 @@ import {
   acceptTaskTool,
   ACCEPT_TASK_NAME,
   parseAcceptTaskInput,
+  setSupervisorModeTool,
+  SET_SUPERVISOR_MODE_NAME,
+  parseSetSupervisorModeInput,
   steerAssignmentTool,
   STEER_ASSIGNMENT_NAME,
   assignAgentWorkTool,
@@ -300,6 +303,26 @@ test("parseAcceptTaskInput requires a task id", () => {
   assert.deepEqual(parseAcceptTaskInput({ taskId: "task_123" }), { taskId: "task_123" });
   assert.throws(() => parseAcceptTaskInput({}), /taskId required/);
   assert.throws(() => parseAcceptTaskInput({ taskId: "   " }), /taskId required/);
+});
+
+test("set_supervisor_mode is a main-lane auto-approved tool with validated mode", () => {
+  const tool = setSupervisorModeTool(async (input) => input.mode);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), SET_SUPERVISOR_MODE_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "direct" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "pair" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+  assert.deepEqual(parseSetSupervisorModeInput({ mode: "off" }), { mode: "off" });
+  assert.deepEqual(parseSetSupervisorModeInput({ mode: "review_and_continue", maxConcurrent: 3 }), { mode: "review_and_continue", maxConcurrent: 3 });
+  assert.throws(() => parseSetSupervisorModeInput({}), /mode must be "off" or "review_and_continue"/);
+  assert.throws(() => parseSetSupervisorModeInput({ mode: "on" }), /mode must be "off" or "review_and_continue"/);
+  assert.throws(() => parseSetSupervisorModeInput(null), /mode must be "off" or "review_and_continue"/);
+  assert.throws(() => parseSetSupervisorModeInput({ mode: "off", maxConcurrent: 0 }), /maxConcurrent must be >= 1/);
+  assert.throws(() => parseSetSupervisorModeInput({ mode: "off", maxConcurrent: 17 }), /maxConcurrent must be <= 16/);
+  assert.throws(() => parseSetSupervisorModeInput({ mode: "off", maxConcurrent: 1.5 }), /maxConcurrent must be an integer/);
+  assert.throws(() => parseSetSupervisorModeInput({ mode: "off", maxConcurrent: "2" }), /maxConcurrent must be an integer/);
 });
 
 test("parseDeleteTaskInput requires a task id", () => {
@@ -592,6 +615,21 @@ test("run-service registers message_task_owner on the Manager desk tool list", (
   const deskExclusionStart = source.indexOf("...(desk ? [] : [");
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
   assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /messageTaskOwnerTool/);
+});
+
+test("run-service registers set_supervisor_mode on the Manager desk tool list only", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  const deskToolsStart = source.indexOf("...(desk ? [\n        readTaskTranscriptTool");
+  assert.ok(deskToolsStart >= 0);
+  const deskToolsEnd = source.indexOf("] : [],", deskToolsStart);
+  const deskTools = source.slice(deskToolsStart, deskToolsEnd);
+  assert.match(deskTools, /setSupervisorModeTool/);
+  assert.match(source, /executeSetSupervisorMode/);
+  assert.match(source, /projectService\.updateProjectSupervisorMode\(repoId, input\.mode, input\.maxConcurrent\)/);
+  assert.match(source, /this\.supervisor\.notifyRepoChanged\(repoId\)/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /setSupervisorModeTool/);
 });
 
 test("run-service registers inspect_agent on main-lane sessions", () => {

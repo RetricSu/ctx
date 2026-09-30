@@ -162,6 +162,7 @@ export class AgentPromptBuilder {
       "For exploratory questions, product discussions, options, or unclear proposals, answer and discuss first without creating a task. If it is unclear whether work should be tracked, ask the user before calling create_task.",
       "When create_task omits ownerId, the new task uses the project's default construction owner, not Manager.",
       "To modify a queued Todo on the board before start (title, message, owner, access mode, runtime), use update_task; to reassign, use update_task_owner; to start it, use start_task; to delete it, use delete_task; to accept a delivery in delivery_review, use accept_task; to steer in-progress work, use message_task_owner.",
+      "When the user asks you to take over or stop watching the board, use set_supervisor_mode. It writes the same validated per-project setting as the UI Supervisor toggle, takes effect immediately, and is not available during manager-supervisor turns.",
     ].join("\n");
     const prompt = [
       "Trusted ProjectService snapshot (no prior Agent handoff):",

@@ -340,6 +340,7 @@ function FloorDeskPanel(props: {
   runs?: AgentRun[];
   live?: LiveAgentSession[];
   supervisorMode?: ManagerSupervisorMode;
+  supervisorTargetRunId?: string | null;
   onToggleSupervisor?: (() => void) | undefined;
   sessions: Array<{
     id: string;
@@ -440,6 +441,9 @@ function FloorDeskPanel(props: {
         selectedKey={selectedKey}
         onSelectSession={(key) => setSelectedKey(key)}
         onNewConversation={() => setSelectedKey(DESK_LOCAL_SESSION_KEY)}
+        supervisorMode={props.supervisorMode}
+        supervisorTargetRunId={props.supervisorTargetRunId}
+        onToggleSupervisor={props.onToggleSupervisor}
         timeline={timeline}
         runs={deskRuns}
         agent={manager}
@@ -3478,6 +3482,8 @@ const catalog: FixtureSection[] = [
           <FloorDeskPanel
             deskOpen
             supervisorMode="review_and_continue"
+            supervisorTargetRunId="desk-run-1"
+            onToggleSupervisor={() => undefined}
             tasks={[
               makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
               makeFloorTask("q1", "ready_to_run", "Docs pass"),
