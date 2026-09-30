@@ -5897,13 +5897,16 @@ ${message}`;
     const record = kind
       ? await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind, payload: eventPayload(stamped) })
       : null;
+    const delta = stamped.kind === "text" ? stamped.text : undefined;
     this.emit({
       runId: active.runId,
       agentId: active.agentId,
       lane: active.lane,
       ...stamped,
       ...(record ? { recordId: record.id, sequence: record.sequence, occurredAt: record.createdAt } : {}),
-      ...(stamped.kind === "text" && record && typeof record.payload.text === "string" ? { text: record.payload.text } : {}),
+      ...(stamped.kind === "text" && record && typeof record.payload.text === "string"
+        ? { text: record.payload.text, ...(delta !== undefined ? { delta } : {}) }
+        : {}),
     });
   }
 

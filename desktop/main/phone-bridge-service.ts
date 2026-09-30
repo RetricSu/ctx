@@ -232,6 +232,14 @@ export class PhoneBridgeService {
     let synthesisChain = Promise.resolve();
     let activeSynthesis: AbortController | null = null;
     let failedTurn = -1;
+    const textDeltaState: TextDeltaState = { lastRecordId: null, lastRecordText: "" };
+    const resetTurnText = () => {
+      replyText = "";
+      pendingText = "";
+      speechChunkCount = 0;
+      textDeltaState.lastRecordId = null;
+      textDeltaState.lastRecordText = "";
+    };
     const sendJsonMessage = (value: unknown) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
     const status = (state: string, detail?: string) => sendJsonMessage({ type: "call:status", state, ...(detail ? { detail } : {}) });
     const reportError = (message: string, currentTurn = turn) => { failedTurn = currentTurn; sendJsonMessage({ type: "call:error", message }); status("error", message); };
@@ -272,8 +280,10 @@ export class PhoneBridgeService {
       if (!repoId || event.taskId !== deskTaskId(repoId)) return;
       if (event.kind === "text") {
         if (failedTurn !== turn) status("thinking");
-        replyText += event.text;
-        pendingText += event.text;
+        const delta = extractTextDelta(event, textDeltaState);
+        if (!delta) return;
+        replyText += delta;
+        pendingText += delta;
         const split = splitSpeechChunks(pendingText, speechChunkCount === 0);
         pendingText = split.rest;
         for (const chunk of split.chunks) {
@@ -291,6 +301,8 @@ export class PhoneBridgeService {
         }
       }
       if (event.kind === "idle") {
+        textDeltaState.lastRecordId = null;
+        textDeltaState.lastRecordText = "";
         if (failedTurn === turn) return;
         if (pendingText.trim()) speak(pendingText.trim(), turn);
         pendingText = "";
@@ -332,7 +344,7 @@ export class PhoneBridgeService {
           streamOpen = true; status("connected"); status("listening"); return;
         }
         if (message.type === "audio:turn_start") {
-          turn++; failedTurn = -1; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; speechChunkCount = 0;
+          turn++; failedTurn = -1; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText();
           sendJsonMessage({ type: "call:interrupted" });
           if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
           status("recording");
@@ -344,7 +356,7 @@ export class PhoneBridgeService {
           try {
             const transcription = await this.options.speechService.endStream({ refine: true });
             sendJsonMessage({ type: "transcript:user", text: transcription.text, isFinal: true });
-            replyText = ""; pendingText = ""; speechChunkCount = 0; currentTurn = ++turn;
+            resetTurnText(); currentTurn = ++turn;
             const managerMessage = phonePersonaSent
               ? `The CEO said: ${transcription.text}`
               : `${PHONE_PERSONA}\n\nThe CEO said: ${transcription.text}`;
@@ -359,7 +371,7 @@ export class PhoneBridgeService {
           return;
         }
         if (message.type === "call:interrupt") {
-          turn++; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; speechChunkCount = 0; sendJsonMessage({ type: "call:interrupted" }); status("listening");
+          turn++; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText(); sendJsonMessage({ type: "call:interrupted" }); status("listening");
           if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
           return;
         }
@@ -368,7 +380,7 @@ export class PhoneBridgeService {
           // Drop any in-flight reply, then park the live desk session so the
           // next message opens a fresh Manager conversation; later turns in
           // the call reuse it as usual.
-          turn++; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; speechChunkCount = 0;
+          turn++; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText();
           sendJsonMessage({ type: "call:interrupted" }); status("listening");
           if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
           await this.options.runService.releaseManagerDesk(repoId);
@@ -381,7 +393,7 @@ export class PhoneBridgeService {
       } catch (error) { reportError(errorMessage(error)); }
     });
     socket.on("close", () => {
-      unsubscribe(); turn++; activeSynthesis?.abort(); activeSynthesis = null; if (this.activeSocket === socket) this.activeSocket = null;
+      unsubscribe(); turn++; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText(); if (this.activeSocket === socket) this.activeSocket = null;
       this.emit();
       void this.options.speechService.cancelStream().catch(() => undefined);
     });
@@ -467,3 +479,43 @@ function splitSpeechChunks(text: string, firstChunk: boolean): { chunks: string[
   return { chunks: chunks.filter(Boolean), rest };
 }
 function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+
+export interface TextDeltaState {
+  lastRecordId: string | null;
+  lastRecordText: string;
+}
+
+export interface ExtractTextDeltaInput {
+  text: string;
+  delta?: string | undefined;
+  recordId?: string | undefined;
+  kind?: string | undefined;
+}
+
+export function extractTextDelta(
+  event: ExtractTextDeltaInput,
+  state: TextDeltaState,
+): string {
+  if (typeof event.delta === "string") {
+    state.lastRecordId = event.recordId ?? null;
+    state.lastRecordText = event.text;
+    return event.delta;
+  }
+  let delta = "";
+  if (event.recordId) {
+    if (event.recordId === state.lastRecordId) {
+      delta = event.text.startsWith(state.lastRecordText)
+        ? event.text.slice(state.lastRecordText.length)
+        : event.text;
+    } else {
+      delta = event.text;
+    }
+  } else if (state.lastRecordText && event.text.startsWith(state.lastRecordText)) {
+    delta = event.text.slice(state.lastRecordText.length);
+  } else {
+    delta = event.text;
+  }
+  state.lastRecordId = event.recordId ?? null;
+  state.lastRecordText = event.text;
+  return delta;
+}
