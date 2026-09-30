@@ -170,6 +170,7 @@ question instead of guessing.
 | `audio:turn_end` | JSON | `{ type: "audio:turn_end" }` 用户轻点发送，服务端开始高质量终稿识别 |
 | `audio:vad_end` | JSON | 仅为已缓存的旧版 PWA 保留兼容，不再由新版页面发送 |
 | `call:interrupt` | JSON | 旧版独立打断消息，服务端继续兼容 |
+| `call:new_chat` | JSON | `{ type: "call:new_chat" }` 释放当前项目的在线 Manager 会话，下一次发言开启全新对话，后续轮次照常复用新会话 |
 | `call:end` | JSON | `{ type: "call:end" }` 挂断电话 |
 
 ### 5.2 服务端 -> 客户端 (Downstream)
@@ -182,6 +183,7 @@ question instead of guessing.
 | 音频数据 | Binary | TTS runtime 生成回调产出的 16-bit 单声道 PCM 块，手机收到后立即送入 Web Audio 播放队列 |
 | `audio:end` | JSON | `{ type: "audio:end" }` 当前分句的音频流结束 |
 | `call:interrupted` | JSON | `{ type: "call:interrupted" }` 确认服务端已丢弃播放队列 |
+| `call:new_chat` | JSON | `{ type: "call:new_chat", ok: true }` 确认已释放旧会话，下一次发言将开启全新对话 |
 
 ---
 
