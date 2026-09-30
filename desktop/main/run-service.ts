@@ -40,6 +40,7 @@ import {
   type MessageTaskOwnerInput,
   assignAgentWorkTool,
   createAgentTool,
+  createProjectTool,
   createSquadTool,
   createTaskTool,
   deleteClaimTool,
@@ -92,6 +93,7 @@ import {
   useCandidateForTaskTool,
   verifyClaimTool,
   type AssignSquadMemberInput,
+  type CreateProjectToolInput,
   type CreateTaskToolInput,
   type DeleteClaimInput,
   type DeleteTaskToolInput,
@@ -4467,6 +4469,7 @@ ${message}`;
       inspectAgentUsageTool((input, ctx) => this.executeInspectAgentUsage(ctx, input)),
       listModelRoutingFactorsTool((input, ctx) => this.executeListModelRoutingFactors(ctx, input)),
       createSquadTool((input, ctx) => this.executeCreateSquad(ctx, input)),
+      createProjectTool((input, ctx) => this.executeCreateProject(ctx, input)),
       createTaskTool((input, ctx) => this.executeCreateTask(ctx, input)),
       updateTaskOwnerTool((input, ctx) => this.executeUpdateTaskOwner(ctx, input)),
       updateTaskTool((input, ctx) => this.executeUpdateTask(ctx, input)),
@@ -4806,6 +4809,34 @@ ${message}`;
     this.activeForTool(context);
     const created = await this.agentService.createSquad(input);
     return `Created Squad ${created.name} (${created.id}).`;
+  }
+
+  private async executeCreateProject(context: ToolContext, input: CreateProjectToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    const preflight = await this.projectService.createProject({
+      name: input.name,
+      parentPath: input.parentPath,
+      initGit: input.initGit,
+    });
+    // Notify the renderer under the new repo id so the Projects sidebar picks the
+    // project up even when the caller is a desk task, whose status events skip the
+    // sidebar refresh guard.
+    this.emit({
+      taskId: preflight.repoId,
+      kind: "status",
+      status: "running",
+      message: `Created project ${preflight.name}.`,
+    });
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Created project ${preflight.name} at ${preflight.repoRoot}.`,
+    });
+    const gitNote = input.initGit
+      ? " Git was initialized with a baseline commit."
+      : " Git initialization was skipped.";
+    return `Created project ${preflight.name} (${preflight.repoId}) at ${preflight.repoRoot}.${gitNote} It does not change this task.`;
   }
 
   private async executeCreateTask(context: ToolContext, input: CreateTaskToolInput): Promise<string> {

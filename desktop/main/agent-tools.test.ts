@@ -15,6 +15,8 @@ import {
   ABORT_TOOL_CALL_NAME,
   createAgentTool,
   CREATE_AGENT_NAME,
+  createProjectTool,
+  CREATE_PROJECT_NAME,
   createSquadTool,
   CREATE_SQUAD_NAME,
   createTaskTool,
@@ -59,6 +61,7 @@ import {
   parseAbortToolCallInput,
   parseAssignSquadMemberInput,
   parseCreateAgentInput,
+  parseCreateProjectInput,
   parseCreateSquadInput,
   parseCreateTaskInput,
   parseDeleteClaimInput,
@@ -251,6 +254,16 @@ test("selectTools hides create_task from side chats and members", () => {
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_TASK_NAME);
   assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
   assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+});
+
+test("selectTools hides create_project from side chats and members", () => {
+  const tool = createProjectTool(async (input) => input.name);
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), CREATE_PROJECT_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "medium");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
 test("selectTools hides start_task from side chats and members", () => {
@@ -1131,6 +1144,52 @@ test("parseCreateTaskInput autostart defaults true and accepts explicit booleans
   assert.equal(parseCreateTaskInput({ title: "Queued", autostart: "" }).autostart, true);
   assert.equal(parseCreateTaskInput({ title: "Queued", autostart: null }).autostart, true);
   assert.throws(() => parseCreateTaskInput({ title: "Queued", autostart: "maybe" }), /autostart must be true or false/);
+});
+
+test("parseCreateProjectInput matches the human New project dialog fields", () => {
+  assert.deepEqual(parseCreateProjectInput({ name: "  demo  ", parentPath: "  /tmp/projects  " }), {
+    name: "demo",
+    parentPath: "/tmp/projects",
+    initGit: true,
+  });
+  assert.deepEqual(parseCreateProjectInput({ name: "demo", parentPath: "/tmp", initGit: false }), {
+    name: "demo",
+    parentPath: "/tmp",
+    initGit: false,
+  });
+  assert.equal(createProjectTool(async (input) => input.name).inputSchema.required.join(), "name,parentPath");
+  assert.throws(() => parseCreateProjectInput({}), /name required/);
+  assert.throws(() => parseCreateProjectInput({ name: "   " }), /name required/);
+  assert.throws(() => parseCreateProjectInput({ name: "demo" }), /parentPath required/);
+  assert.throws(() => parseCreateProjectInput({ name: "demo", parentPath: "  " }), /parentPath required/);
+});
+
+test("parseCreateProjectInput initGit defaults true and accepts explicit booleans", () => {
+  assert.equal(parseCreateProjectInput({ name: "demo", parentPath: "/tmp", initGit: true }).initGit, true);
+  assert.equal(parseCreateProjectInput({ name: "demo", parentPath: "/tmp", initGit: "false" }).initGit, false);
+  assert.equal(parseCreateProjectInput({ name: "demo", parentPath: "/tmp", initGit: "" }).initGit, true);
+  assert.equal(parseCreateProjectInput({ name: "demo", parentPath: "/tmp", initGit: null }).initGit, true);
+  assert.throws(() => parseCreateProjectInput({ name: "demo", parentPath: "/tmp", initGit: "maybe" }), /initGit must be true or false/);
+});
+
+test("create_project invokes execute with parsed input over a tool session", async () => {
+  const received: unknown[] = [];
+  const session = await openAgentToolSession({
+    context,
+    tools: [createProjectTool(async (input) => {
+      received.push(input);
+      return `Created project ${input.name}.`;
+    })],
+  });
+  try {
+    assert.equal(
+      await session.invoke("create_project", { name: " demo ", parentPath: "/tmp", initGit: false }),
+      "Created project demo.",
+    );
+    assert.deepEqual(received, [{ name: "demo", parentPath: "/tmp", initGit: false }]);
+  } finally {
+    await session.close();
+  }
 });
 
 test("parseStartTaskInput requires a task id", () => {
@@ -2145,6 +2204,19 @@ test("run-service registers accept_task for desk callers too, rejecting only des
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
   assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
   assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /acceptTaskTool/);
+});
+
+test("run-service registers create_project and returns repoId and path", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  assert.match(source, /createProjectTool\(/);
+  assert.match(source, /executeCreateProject/);
+  assert.match(source, /projectService\.createProject\(\{/);
+  assert.match(source, /Created project \$\{preflight\.name\} \(\$\{preflight\.repoId\}\) at \$\{preflight\.repoRoot\}/);
+  // Desk callers can create projects; only Context tools are desk-excluded.
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.ok(deskExclusionStart >= 0 && deskExclusionEnd > deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /createProjectTool/);
 });
 
 test("task status machine stays closed: todo is ready_to_run, no new status or floor band", () => {
