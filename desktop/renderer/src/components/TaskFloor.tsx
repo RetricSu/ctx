@@ -136,6 +136,7 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
               props.onToggleSupervisor?.();
             }}
           >
+            <span className="floor-supervisor-dot" />
             <span>Supervisor</span>
           </button>
         ) : null}

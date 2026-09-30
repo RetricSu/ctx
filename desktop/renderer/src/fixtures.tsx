@@ -3200,6 +3200,8 @@ const catalog: FixtureSection[] = [
         width: 720,
         render: () => (
           <FloorPanel
+            supervisorMode="off"
+            onToggleSupervisor={() => undefined}
             tasks={[
               makeFloorTask("run-1", "running", "Wire the composer queue"),
               makeFloorTask("run-2", "running", "Fix worktree recovery"),

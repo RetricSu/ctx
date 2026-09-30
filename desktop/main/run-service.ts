@@ -5084,8 +5084,11 @@ ${message}`;
     const active = this.activeForTool(context);
     const repoId = await this.repoIdForRun(active.taskId);
     // Same validated write as the UI toggle's IPC path: mode enum, known repo,
-    // maxConcurrent clamped to 1-16, binding cleared when mode is off.
-    const project = await this.projectService.updateProjectSupervisorMode(repoId, input.mode, input.maxConcurrent);
+    // maxConcurrent clamped to 1-16, binding cleared when mode is off. Enabling
+    // binds supervision to this desk conversation so it survives desk recycling
+    // and restarts instead of opening a blank one.
+    const targetRunId = input.mode === "review_and_continue" ? active.runId : null;
+    const project = await this.projectService.updateProjectSupervisorMode(repoId, input.mode, input.maxConcurrent, targetRunId);
     this.supervisor.notifyRepoChanged(repoId);
     const state = input.mode === "review_and_continue"
       ? `enabled (review_and_continue, max ${project.managerSupervisorMaxConcurrent ?? 1} concurrent)`

@@ -625,7 +625,7 @@ test("run-service registers set_supervisor_mode on the Manager desk tool list on
   const deskTools = source.slice(deskToolsStart, deskToolsEnd);
   assert.match(deskTools, /setSupervisorModeTool/);
   assert.match(source, /executeSetSupervisorMode/);
-  assert.match(source, /projectService\.updateProjectSupervisorMode\(repoId, input\.mode, input\.maxConcurrent\)/);
+  assert.match(source, /projectService\.updateProjectSupervisorMode\(repoId, input\.mode, input\.maxConcurrent, targetRunId\)/);
   assert.match(source, /this\.supervisor\.notifyRepoChanged\(repoId\)/);
   const deskExclusionStart = source.indexOf("...(desk ? [] : [");
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);

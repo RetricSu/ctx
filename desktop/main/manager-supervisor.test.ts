@@ -494,7 +494,7 @@ test("Manager enables supervisor mode via set_supervisor_mode and supervision st
   }));
 
   // Human asks the Manager desk to take over the board. Mode is off by default.
-  await runService.sendManagerDesk({
+  const deskRun = await runService.sendManagerDesk({
     repoId: preflight.repoId,
     message: "Watch the board for me.",
     runtimeTarget: DEFAULT_TARGET,
@@ -514,6 +514,9 @@ test("Manager enables supervisor mode via set_supervisor_mode and supervision st
   const project = (await projectService.listProjects()).find((item) => item.repoId === preflight.repoId);
   assert.equal(project?.managerSupervisorMode, "review_and_continue");
   assert.equal(project?.managerSupervisorMaxConcurrent, 2);
+  // Enabling binds supervision to this desk conversation, so the UI toggle
+  // highlights it and restarts resume it instead of opening a blank one.
+  assert.equal(project?.managerSupervisorTargetRunId, deskRun.id);
 
   // A delivered task is picked up by the supervisor once the desk goes idle.
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Watched task", checkCommand: "" });
