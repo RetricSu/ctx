@@ -88,6 +88,9 @@ export const RESUME_ASSIGNMENT_DESCRIPTION = "Resume an ended squad member conve
 export const ASSIGN_AGENT_WORK_GOAL_MAX = 2000;
 export const RESUME_ASSIGNMENT_MESSAGE_MAX = 2000;
 
+export const CREATE_PROJECT_NAME = "create_project";
+export const CREATE_PROJECT_DESCRIPTION = "Create a new local Desktop project. Same backend as the human New project dialog: name, parentPath, and initGit. parentPath must already exist. Adds the project to the Projects sidebar; does not open, select, or change the current task.";
+
 export const CREATE_TASK_NAME = "create_task";
 export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; starts the first run unless autostart is false, in which case it stays queued. Does not change this task.";
 
@@ -159,6 +162,13 @@ export interface ResumeSquadMemberInput {
   message: string;
   /** Present when parse truncated `message`; not persisted. */
   messageTruncatedFrom?: number;
+}
+
+export interface CreateProjectToolInput {
+  name: string;
+  parentPath: string;
+  /** True initializes git with a baseline commit; defaults true. */
+  initGit: boolean;
 }
 
 export interface CreateTaskToolInput {
@@ -1130,6 +1140,52 @@ export function parseResumeSquadMemberInput(input: unknown): ResumeSquadMemberIn
   };
 }
 
+export function createProjectTool(
+  execute: (input: CreateProjectToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: CREATE_PROJECT_NAME,
+    description: CREATE_PROJECT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        name: { type: "string", description: "Project folder name, without slashes or relative segments." },
+        parentPath: { type: "string", description: "Existing directory that will contain the new project folder." },
+        initGit: { type: "boolean", description: "Initialize a git repository with a baseline commit. Default true." },
+      },
+      required: ["name", "parentPath"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "medium",
+      approval: "auto",
+    },
+    parse: parseCreateProjectInput,
+    execute: (input, context) => execute(input as CreateProjectToolInput, context),
+    pi: {
+      label: "Create project",
+      promptSnippet: "Create a new local Desktop project",
+      promptGuidelines: [
+        "Use create_project to create a new local project, same backend as the human New project dialog. name and parentPath are required; parentPath must already exist. initGit defaults true and initializes a git repository with a baseline commit so tasks can run in isolated worktrees. The result names the new repoId and project path. It does not open, select, or change the current task.",
+      ],
+    },
+  };
+}
+
+export function parseCreateProjectInput(input: unknown): CreateProjectToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.name !== "string" || !record.name.trim()) throw new Error("name required");
+  if (typeof record.parentPath !== "string" || !record.parentPath.trim()) throw new Error("parentPath required");
+  return {
+    name: record.name.trim(),
+    parentPath: record.parentPath.trim(),
+    initGit: parseOptionalBoolean(record.initGit, "initGit", true),
+  };
+}
+
 export function createTaskTool(
   execute: (input: CreateTaskToolInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
@@ -1525,13 +1581,17 @@ export function parseAbortToolCallInput(input: unknown): AbortToolCallToolInput 
   };
 }
 
-/** Omitted or empty means true (the create_task default), unlike optionalBoolean which defaults false. */
-function parseOptionalAutostart(value: unknown): boolean {
-  if (value === undefined || value === null || value === "") return true;
+function parseOptionalBoolean(value: unknown, label: string, fallback: boolean): boolean {
+  if (value === undefined || value === null || value === "") return fallback;
   if (typeof value === "boolean") return value;
   if (value === "true") return true;
   if (value === "false") return false;
-  throw new Error("autostart must be true or false");
+  throw new Error(`${label} must be true or false`);
+}
+
+/** Omitted or empty means true (the create_task default), unlike optionalBoolean which defaults false. */
+function parseOptionalAutostart(value: unknown): boolean {
+  return parseOptionalBoolean(value, "autostart", true);
 }
 
 export function listAgentsTool(

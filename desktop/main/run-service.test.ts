@@ -1058,6 +1058,53 @@ test("TaskRunService create_squad adds a squad without changing the default", as
   await runService.stopTask(task.id).catch(() => undefined);
 });
 
+test("TaskRunService create_project creates a git project through the shared service", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const parent = mkdtempSync(path.join(os.tmpdir(), "ctx-create-project-parent-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Create project task",
+    checkCommand: "",
+    accessMode: "auto",
+  });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const runEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => runEvents.push(event));
+  await runService.runTask(task.id);
+  const toolSession = fake.starts[0]?.toolSession;
+  assert.ok(toolSession);
+
+  await assert.rejects(
+    toolSession.invoke("create_project", { name: "made", parentPath: path.join(parent, "missing") }),
+    /Directory does not exist/,
+  );
+
+  const text = await toolSession.invoke("create_project", { name: "  Made Project  ", parentPath: parent, initGit: true });
+  assert.match(text, /Created project Made Project \(repo_/);
+  assert.match(text, /Git was initialized with a baseline commit/);
+  assert.match(text, /It does not change this task/);
+
+  const projectDir = path.join(parent, "Made Project");
+  assert.equal(fs.existsSync(path.join(projectDir, ".git")), true);
+  assert.equal(fs.existsSync(path.join(projectDir, "README.md")), true);
+  const created = (await projectService.listProjects()).find((project) => project.name === "Made Project");
+  assert.ok(created);
+  assert.equal(created.repoRoot, fs.realpathSync(projectDir));
+  assert.equal(text.includes(created.repoId), true);
+  assert.equal(text.includes(created.repoRoot), true);
+  // The renderer learns the new project through the event emitted under its repo id.
+  assert.equal(runEvents.some((event) => event.taskId === created.repoId && event.kind === "status"), true);
+  // The current task and its repo stay untouched.
+  assert.equal((await projectService.getTask(task.id)).repoId, preflight.repoId);
+  assert.equal((await projectService.getTask(task.id)).title, "Create project task");
+
+  await runService.stopTask(task.id).catch(() => undefined);
+});
+
 test("TaskRunService create_task starts an isolated sibling run", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
