@@ -231,8 +231,10 @@ export class PhoneBridgeService {
     let phonePersonaSent = false;
     let synthesisChain = Promise.resolve();
     let activeSynthesis: AbortController | null = null;
+    let failedTurn = -1;
     const sendJsonMessage = (value: unknown) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
-    const status = (state: string) => sendJsonMessage({ type: "call:status", state });
+    const status = (state: string, detail?: string) => sendJsonMessage({ type: "call:status", state, ...(detail ? { detail } : {}) });
+    const reportError = (message: string, currentTurn = turn) => { failedTurn = currentTurn; sendJsonMessage({ type: "call:error", message }); status("error", message); };
     const speak = (text: string, currentTurn: number) => {
       if (!text.trim()) return;
       sendJsonMessage({ type: "transcript:agent", textChunk: text });
@@ -262,13 +264,14 @@ export class PhoneBridgeService {
         }
       }).catch((error) => {
         if ((error as Error)?.name !== "AbortError" && currentTurn === turn) {
-          sendJsonMessage({ type: "call:error", message: errorMessage(error) });
+          reportError(errorMessage(error), currentTurn);
         }
       });
     };
     const unsubscribe = this.options.runService.subscribe((event: TaskRunEvent) => {
       if (!repoId || event.taskId !== deskTaskId(repoId)) return;
       if (event.kind === "text") {
+        if (failedTurn !== turn) status("thinking");
         replyText += event.text;
         pendingText += event.text;
         const split = splitSpeechChunks(pendingText, speechChunkCount === 0);
@@ -278,7 +281,17 @@ export class PhoneBridgeService {
           speak(chunk, turn);
         }
       }
+      if (event.kind === "tool") {
+        if (event.status === "pending" || event.status === "running") {
+          status("tool", event.title || event.tool);
+        } else if (event.status === "error") {
+          reportError(event.detail || `${event.title || event.tool} 调用失败`);
+        } else if (failedTurn !== turn) {
+          status("thinking");
+        }
+      }
       if (event.kind === "idle") {
+        if (failedTurn === turn) return;
         if (pendingText.trim()) speak(pendingText.trim(), turn);
         pendingText = "";
         if (!replyText.trim()) {
@@ -290,7 +303,7 @@ export class PhoneBridgeService {
           });
         }
       }
-      if (event.kind === "error") sendJsonMessage({ type: "call:error", message: event.message });
+      if (event.kind === "error") reportError(event.message);
     });
     socket.on("message", async (data, isBinary) => {
       try {
@@ -319,7 +332,7 @@ export class PhoneBridgeService {
           streamOpen = true; status("connected"); status("listening"); return;
         }
         if (message.type === "audio:turn_start") {
-          turn++; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; speechChunkCount = 0;
+          turn++; failedTurn = -1; activeSynthesis?.abort(); activeSynthesis = null; pendingText = ""; replyText = ""; speechChunkCount = 0;
           sendJsonMessage({ type: "call:interrupted" });
           if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
           status("recording");
@@ -365,7 +378,7 @@ export class PhoneBridgeService {
         }
         if (message.type === "call:end") socket.close(1000, "Call ended");
         if (message.type === "call:ping") sendJsonMessage({ type: "call:pong" });
-      } catch (error) { sendJsonMessage({ type: "call:error", message: errorMessage(error) }); status("listening"); }
+      } catch (error) { reportError(errorMessage(error)); }
     });
     socket.on("close", () => {
       unsubscribe(); turn++; activeSynthesis?.abort(); activeSynthesis = null; if (this.activeSocket === socket) this.activeSocket = null;

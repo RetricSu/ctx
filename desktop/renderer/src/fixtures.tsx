@@ -2807,8 +2807,18 @@ function DesignLanguageParts(props: { focusField?: boolean } = {}): ReactElement
   );
 }
 
-function PhonePwaFixture(props: { state?: "speaking" | "listening" } = {}): ReactElement {
+type PhonePwaFixtureState = "listening" | "recognizing" | "thinking" | "tool" | "speaking" | "error";
+
+function PhonePwaFixture(props: { state?: PhonePwaFixtureState } = {}): ReactElement {
   const state = props.state ?? "speaking";
+  const config = {
+    listening: { label: "正在听你说", detail: "轻点麦克风开始一轮提问", path: 0, canTalk: true, talkLabel: "轻点说话", replay: true, connection: "通话中", error: "", captions: '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article><article class="caption" data-speaker="manager"><span>Manager</span><p>I found the issue in the delivery flow. Ask another question whenever you are ready.</p></article>' },
+    recognizing: { label: "正在识别", detail: "正在把你的话整理成文字", path: 1, canTalk: false, talkLabel: "请稍候", replay: false, connection: "通话中", error: "", captions: '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article>' },
+    thinking: { label: "Manager 正在思考", detail: "正在理解问题并准备回答", path: 2, canTalk: false, talkLabel: "请稍候", replay: false, connection: "通话中", error: "", captions: '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article>' },
+    tool: { label: "Manager 正在查资料", detail: "正在运行 inspect_task，完成后会继续回答", path: 2, canTalk: false, talkLabel: "请稍候", replay: false, connection: "通话中", error: "", captions: '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article><article class="caption" data-speaker="notice"><span>进度</span><p>Manager 正在检查最近一次交付记录。</p></article>' },
+    speaking: { label: "Manager 正在说话", detail: "请先听完这一段，随后即可继续提问", path: 3, canTalk: false, talkLabel: "请先听完", replay: false, connection: "通话中", error: "", captions: '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article><article class="caption" data-speaker="manager"><span>Manager</span><p>I found the issue in the delivery flow. The context check passes, but the final acceptance step is still waiting for the desktop build to finish before I can give you a reliable result.</p></article>' },
+    error: { label: "通话遇到问题", detail: "可重新连接，或挂断后选择其他项目。", path: 0, canTalk: false, talkLabel: "暂不可用", replay: false, connection: "需要处理", error: "Manager 暂时无法连接到桌面端。", captions: '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article><article class="caption" data-speaker="notice"><span>提示</span><p>Manager 暂时无法连接到桌面端。</p></article>' },
+  }[state];
   const srcDoc = useMemo(() => PHONE_PWA_HTML.replace(
     /<script>[\s\S]*<\/script>/u,
     `<script>
@@ -2819,15 +2829,24 @@ function PhonePwaFixture(props: { state?: "speaking" | "listening" } = {}): Reac
       project.replaceChildren(new Option("ctx Desktop · feat/phone-ui", "ctx"));
       project.disabled = true;
       const main = document.querySelector("main");
+      const config = ${JSON.stringify(config)};
       main.classList.add("in-call"); main.dataset.state = ${JSON.stringify(state)};
-      document.getElementById("status").textContent = ${JSON.stringify(state === "speaking" ? "Manager 正在说话，请听完" : "轮到你说")};
-      document.getElementById("captions").innerHTML = '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article><article class="caption" data-speaker="manager"><span>Manager</span><p>I found the issue in the delivery flow. The context check passes, but the final acceptance step is still waiting for the desktop build to finish before I can give you a reliable result.</p></article>';
-      document.getElementById("talk").disabled = ${state === "speaking"};
-      document.getElementById("talk").setAttribute("aria-label", ${JSON.stringify(state === "speaking" ? "Manager 正在说话，请等待" : "开始说话")});
-      document.getElementById("talkLabel").textContent = ${JSON.stringify(state === "speaking" ? "请先听完" : "轻点说话")};
-      document.getElementById("replay").disabled = ${state === "speaking"};
+      document.getElementById("connectionState").textContent = config.connection;
+      document.getElementById("callTimer").textContent = "02:18"; show("callTimer");
+      document.getElementById("status").textContent = config.label;
+      document.getElementById("statusDetail").textContent = config.detail;
+      document.getElementById("stateError").textContent = config.error;
+      if (config.error) show("stateError"); else hide("stateError");
+      if (${JSON.stringify(state)} === "error") show("retry"); else hide("retry");
+      document.querySelectorAll(".path-step").forEach((step, index) => { step.classList.toggle("is-complete", index < config.path); step.classList.toggle("is-current", index === config.path); });
+      document.getElementById("captions").innerHTML = config.captions;
+      document.getElementById("talk").disabled = !config.canTalk;
+      document.getElementById("talk").setAttribute("aria-label", ${JSON.stringify(state === "speaking" ? "Manager 正在说话，请等待" : state === "error" ? "通话遇到问题，请点击重新连接" : state === "listening" ? "开始说话" : "请等待")});
+      document.getElementById("talkLabel").textContent = config.talkLabel;
+      document.getElementById("newChat").disabled = false;
+      document.getElementById("replay").disabled = !config.replay;
     <\/script>`,
-  ), [state]);
+  ), [config, state]);
   return <iframe className="phone-pwa-fixture" title="Manager phone call" srcDoc={srcDoc} />;
 }
 
@@ -2876,6 +2895,38 @@ const catalog: FixtureSection[] = [
         width: 390,
         frame: "phone",
         render: () => <PhonePwaFixture state="listening" />,
+      },
+      {
+        id: "recognizing",
+        title: "Recognizing the caller",
+        note: "the submitted turn is being converted into text",
+        width: 390,
+        frame: "phone",
+        render: () => <PhonePwaFixture state="recognizing" />,
+      },
+      {
+        id: "thinking",
+        title: "Manager thinking",
+        note: "the transcript is ready and the answer is being prepared",
+        width: 390,
+        frame: "phone",
+        render: () => <PhonePwaFixture state="thinking" />,
+      },
+      {
+        id: "tool",
+        title: "Manager using a tool",
+        note: "a named tool call is visible while the answer is in progress",
+        width: 390,
+        frame: "phone",
+        render: () => <PhonePwaFixture state="tool" />,
+      },
+      {
+        id: "error",
+        title: "Call error with recovery",
+        note: "the failure is explicit and offers a one-tap reconnect",
+        width: 390,
+        frame: "phone",
+        render: () => <PhonePwaFixture state="error" />,
       },
     ],
   },
