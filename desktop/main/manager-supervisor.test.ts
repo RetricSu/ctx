@@ -479,3 +479,140 @@ test("supervisor targets explicitly bound desk conversation and sends observatio
 
   await runService.shutdown();
 });
+
+test("Manager enables supervisor mode via set_supervisor_mode and supervision starts", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-tool-enable-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const service = new FakeOpenCodeRun();
+    services.push(service);
+    return service;
+  }));
+
+  // Human asks the Manager desk to take over the board. Mode is off by default.
+  const deskRun = await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Watch the board for me.",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  const manager = services[0]!;
+  await waitFor(() => Boolean(manager.starts[0]?.toolSession));
+  const deskTools = manager.starts[0]!.toolSession!;
+  assert.ok(deskTools.ownsTool("set_supervisor_mode"));
+
+  // Invalid input is rejected before any write.
+  await assert.rejects(deskTools.invoke("set_supervisor_mode", { mode: "on" }), /mode must be/);
+  await assert.rejects(deskTools.invoke("set_supervisor_mode", {}), /mode must be/);
+  await assert.rejects(deskTools.invoke("set_supervisor_mode", { mode: "review_and_continue", maxConcurrent: 0 }), /maxConcurrent must be >= 1/);
+
+  const enabled = await deskTools.invoke("set_supervisor_mode", { mode: "review_and_continue", maxConcurrent: 2 });
+  assert.match(enabled, /Manager Supervisor is now enabled \(review_and_continue, max 2 concurrent\)/);
+  const project = (await projectService.listProjects()).find((item) => item.repoId === preflight.repoId);
+  assert.equal(project?.managerSupervisorMode, "review_and_continue");
+  assert.equal(project?.managerSupervisorMaxConcurrent, 2);
+  // Enabling binds supervision to this desk conversation, so the UI toggle
+  // highlights it and restarts resume it instead of opening a blank one.
+  assert.equal(project?.managerSupervisorTargetRunId, deskRun.id);
+
+  // A delivered task is picked up by the supervisor once the desk goes idle.
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Watched task", checkCommand: "" });
+  await runService.runTask(task.id);
+  const worker = services[1]!;
+  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
+  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
+
+  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
+  await waitFor(() => manager.prompts.length >= 2);
+  assert.match(manager.prompts[1]!.prompt, /\[Manager Supervisor\]/);
+  assert.match(manager.prompts[1]!.prompt, /entered delivery_review/);
+
+  await runService.shutdown();
+});
+
+test("Manager disables supervisor mode via set_supervisor_mode and no automated turn is dispatched", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-tool-disable-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
+
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const service = new FakeOpenCodeRun();
+    services.push(service);
+    return service;
+  }));
+
+  // Human desk conversation keeps the Manager busy.
+  await runService.sendManagerDesk({
+    repoId: preflight.repoId,
+    message: "Stop watching the board.",
+    runtimeTarget: DEFAULT_TARGET,
+  });
+  const manager = services[0]!;
+  await waitFor(() => Boolean(manager.starts[0]?.toolSession));
+
+  // A task delivers while the desk is busy: the supervisor must wait, not interrupt.
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Late delivery", checkCommand: "" });
+  await runService.runTask(task.id);
+  const worker = services[1]!;
+  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
+  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
+  assert.equal(manager.prompts.length, 1);
+
+  // The Manager turns supervision off mid-conversation.
+  const disabled = await manager.starts[0]!.toolSession!.invoke("set_supervisor_mode", { mode: "off" });
+  assert.match(disabled, /Manager Supervisor is now disabled/);
+  const project = (await projectService.listProjects()).find((item) => item.repoId === preflight.repoId);
+  assert.equal(project?.managerSupervisorMode, "off");
+  assert.equal(project?.managerSupervisorTargetRunId ?? null, null);
+
+  // Desk goes idle: the pending delivery must NOT wake a supervisor turn.
+  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(manager.prompts.length, 1);
+
+  await runService.shutdown();
+});
+
+test("set_supervisor_mode is deterministically rejected during supervisor turns", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-tool-gate-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
+
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const service = new FakeOpenCodeRun();
+    services.push(service);
+    return service;
+  }));
+
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Gate task", checkCommand: "" });
+  await runService.runTask(task.id);
+  const worker = services[0]!;
+  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
+  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
+
+  // Supervisor wakes the Manager desk with actionClass: "delivery".
+  await waitFor(() => services.length >= 2 && services[1]!.prompts.length >= 1);
+  const manager = services[1]!;
+  const deskTools = manager.starts[0]!.toolSession!;
+
+  // The supervisor switch itself is outside the delivery allowlist.
+  await assert.rejects(
+    deskTools.invoke("set_supervisor_mode", { mode: "off" }),
+    /Tool "set_supervisor_mode" is not permitted during a Manager Supervisor delivery turn/,
+  );
+
+  // The rejected call must not have mutated the setting.
+  const project = (await projectService.listProjects()).find((item) => item.repoId === preflight.repoId);
+  assert.equal(project?.managerSupervisorMode, "review_and_continue");
+
+  await runService.shutdown();
+});

@@ -1,8 +1,11 @@
 import {
   isTaskLabel,
   TASK_LABELS,
+  isManagerSupervisorMode,
+  MANAGER_SUPERVISOR_MODES,
   type AgentEditableFields,
   type AgentWorkspaceMode,
+  type ManagerSupervisorMode,
   type RosterOwner,
   type RuntimeId,
   type RuntimeTarget,
@@ -108,6 +111,9 @@ export const DELETE_TASK_DESCRIPTION = "Delete an unstarted queued (ready_to_run
 
 export const ACCEPT_TASK_NAME = "accept_task";
 export const ACCEPT_TASK_DESCRIPTION = "Accept delivery of a finished ctx task in delivery_review. Runs the project's configured acceptance check in the task worktree. Fails if the check fails, if there are unresolved blocking Context claims, or if the task is not in delivery_review. taskId comes from list_tasks or inspect_task. Does not change the current task.";
+
+export const SET_SUPERVISOR_MODE_NAME = "set_supervisor_mode";
+export const SET_SUPERVISOR_MODE_DESCRIPTION = "Enable or disable the Manager Supervisor for this project. Writes the same validated per-project setting as the UI Supervisor toggle: mode is off or review_and_continue, with an optional maxConcurrent (1-16, default 1). Manager desk only; the tool is not available during manager-supervisor turns. Enabling takes effect immediately; disabling stops new automated turns without aborting the current one. Does not change this task.";
 
 export const ABORT_TOOL_CALL_NAME = "abort_tool_call";
 export const ABORT_TOOL_CALL_DESCRIPTION = "Force-end a stuck running tool call. taskId defaults to the current task or can name another task in the same project. Optionally specify callId or runId. It does not stop the task.";
@@ -1452,6 +1458,11 @@ export interface AcceptTaskToolInput {
   taskId: string;
 }
 
+export interface SetSupervisorModeToolInput {
+  mode: ManagerSupervisorMode;
+  maxConcurrent?: number;
+}
+
 export function deleteTaskTool(
   execute: (input: DeleteTaskToolInput, context: ToolContext) => Promise<string>,
 ): ToolDefinition {
@@ -1532,6 +1543,52 @@ export function parseAcceptTaskInput(input: unknown): AcceptTaskToolInput {
   const taskId = record.taskId.trim();
   if (!taskId) throw new Error("taskId required");
   return { taskId };
+}
+
+export function setSupervisorModeTool(
+  execute: (input: SetSupervisorModeToolInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: SET_SUPERVISOR_MODE_NAME,
+    description: SET_SUPERVISOR_MODE_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        mode: { type: "string", enum: [...MANAGER_SUPERVISOR_MODES], description: "Supervisor mode for this project: off or review_and_continue." },
+        maxConcurrent: { type: "number", description: "Optional maximum concurrently supervised tasks, 1-16. Default 1." },
+      },
+      required: ["mode"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseSetSupervisorModeInput,
+    execute: (input, context) => execute(input as SetSupervisorModeToolInput, context),
+    pi: {
+      label: "Set supervisor mode",
+      promptSnippet: "Enable or disable the Manager Supervisor for this project",
+      promptGuidelines: [
+        "Use set_supervisor_mode to enable or disable the Manager Supervisor for this project. It writes the same validated per-project setting as the UI Supervisor toggle. mode is required (off or review_and_continue); maxConcurrent is optional (1-16, default 1). It does not change this task.",
+      ],
+    },
+  };
+}
+
+export function parseSetSupervisorModeInput(input: unknown): SetSupervisorModeToolInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (!isManagerSupervisorMode(record.mode)) {
+    throw new Error('mode must be "off" or "review_and_continue"');
+  }
+  const parsed: SetSupervisorModeToolInput = { mode: record.mode };
+  if (record.maxConcurrent !== undefined) {
+    parsed.maxConcurrent = optionalPositiveInt(record.maxConcurrent, "maxConcurrent", 1, 16);
+  }
+  return parsed;
 }
 
 export function abortToolCallTool(

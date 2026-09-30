@@ -2935,7 +2935,10 @@ export function App(): ReactElement {
           updatedAt: event.review.updatedAt,
         } : task));
       }
-      if (isLeaderEvent && !isDeskTaskId(event.taskId) && ["status", "task-renamed", "task-deleted", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
+      // Desk events are leader events too: status notices from Manager tool
+      // calls (e.g. set_supervisor_mode) change project/task state that only a
+      // workspace read surfaces in the sidebar and floor toggles.
+      if (isLeaderEvent && ["status", "task-renamed", "task-deleted", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
       }
     });

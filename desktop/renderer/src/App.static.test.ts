@@ -412,7 +412,7 @@ test("task Agent actions choose the action before its Agent and runtime", () => 
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "status"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "permission"\)/);
   assert.match(appSource, /if \(isLeaderEvent && event\.kind === "delivery-review"\)/);
-  assert.match(appSource, /if \(isLeaderEvent && !isDeskTaskId\(event\.taskId\) && \["status", "task-renamed", "task-deleted", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
+  assert.match(appSource, /if \(isLeaderEvent && \["status", "task-renamed", "task-deleted", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"\]\.includes\(event\.kind\)\)/);
   assert.match(appSource, /selectedTask\?\.status === "delivery_review" && !sideChatActive/);
   assert.match(appSource, /hasLiveSideSession\(liveSessions, selectedTask\.id\)/);
   assert.match(appSource, /Finish or send the side chat before continuing with the main Agent/);
@@ -2321,4 +2321,38 @@ test("pair cards keep the watcher's own notes visible", () => {
   assert.match(squadMemberCardSource, /className="pair-notes"/);
   assert.match(fixturesSource, /id: "pair-card-notes"/);
   assert.match(fixturesSource, /PairCardPanel status="idle" live nails=\{\[\]\} notes=/);
+});
+
+test("supervisor switch has clear client toggles, validated IPC, and live status feedback", () => {
+  // App always wires the current project's mode into both toggle surfaces and
+  // writes through the validated IPC, which reports failures via the notice.
+  assert.match(appSource, /supervisorMode=\{activeProject\?\.managerSupervisorMode \?\? "off"\}/);
+  assert.match(appSource, /supervisorTargetRunId=\{activeProject\?\.managerSupervisorTargetRunId \?\? null\}/);
+  assert.match(appSource, /onToggleSupervisor=\{handleToggleSupervisor\}/);
+  assert.match(appSource, /api\.updateProjectSupervisorMode\(\{/);
+  assert.match(appSource, /setNotice\(errorMessage\(error\)\)/);
+
+  // Floor toggle: status dot, pressed state, and non-propagating click.
+  assert.match(taskFloorComponentSource, /floor-supervisor-toggle\$\{props\.supervisorMode === "review_and_continue" \? " is-active" : ""\}/);
+  assert.match(taskFloorComponentSource, /aria-pressed=\{props\.supervisorMode === "review_and_continue"\}/);
+  assert.match(taskFloorComponentSource, /<span className="floor-supervisor-dot" \/>/);
+  assert.match(taskFloorComponentSource, /event\.stopPropagation\(\);/);
+
+  // Desk toggle: dot, pressed state bound to the selected conversation, and a
+  // title that distinguishes attach/detach from "active elsewhere".
+  assert.match(deskComposerSource, /desk-supervisor-toggle/);
+  assert.match(deskComposerSource, /<span className="desk-supervisor-dot" \/>/);
+  assert.match(deskComposerSource, /aria-pressed=\{props\.supervisorMode === "review_and_continue" && props\.supervisorTargetRunId === props\.selectedKey\}/);
+  assert.match(deskComposerSource, /Supervisor is active on another conversation/);
+
+  // The bound conversation is badged in the session list.
+  assert.match(deskSessionsSource, /desk-session-supervisor-badge/);
+
+  // Desk status events (e.g. the Manager's set_supervisor_mode tool) refresh
+  // the workspace so the toggles never stay stale.
+  assert.doesNotMatch(appSource, /isLeaderEvent && !isDeskTaskId\(event\.taskId\) && \["status"/);
+
+  // Active-state styling exists for both toggles.
+  assert.match(appStyles, /\.floor-supervisor-toggle\.is-active/);
+  assert.match(appStyles, /\.desk-supervisor-toggle\.is-active/);
 });

@@ -86,6 +86,7 @@ import {
   acceptTaskTool,
   abortToolCallTool,
   resumeAssignmentTool,
+  setSupervisorModeTool,
   steerAssignmentTool,
   updateAgentTool,
   updateTaskOwnerTool,
@@ -114,6 +115,7 @@ import {
   type SaveClaimInput,
   type ShowImageInput,
   type ShowTextInput,
+  type SetSupervisorModeToolInput,
   type StartTaskToolInput,
   type AbortToolCallToolInput,
   type ResumeSquadMemberInput,
@@ -4453,6 +4455,7 @@ ${message}`;
       ...(desk ? [
         readTaskTranscriptTool((input, ctx) => this.executeReadTaskTranscript(ctx, input)),
         messageTaskOwnerTool((input, ctx) => this.executeMessageTaskOwner(ctx, input)),
+        setSupervisorModeTool((input, ctx) => this.executeSetSupervisorMode(ctx, input)),
       ] : []),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),
       showTextTool((input, ctx) => this.executeShowText(ctx, input)),
@@ -5075,6 +5078,28 @@ ${message}`;
       ? "check skipped"
       : `check passed (exit ${receipt.checkExitCode ?? 0})`;
     return `Accepted delivery of task "${task.title}" (${task.id}) with ${checkSummary}.`;
+  }
+
+  private async executeSetSupervisorMode(context: ToolContext, input: SetSupervisorModeToolInput): Promise<string> {
+    const active = this.activeForTool(context);
+    const repoId = await this.repoIdForRun(active.taskId);
+    // Same validated write as the UI toggle's IPC path: mode enum, known repo,
+    // maxConcurrent clamped to 1-16, binding cleared when mode is off. Enabling
+    // binds supervision to this desk conversation so it survives desk recycling
+    // and restarts instead of opening a blank one.
+    const targetRunId = input.mode === "review_and_continue" ? active.runId : null;
+    const project = await this.projectService.updateProjectSupervisorMode(repoId, input.mode, input.maxConcurrent, targetRunId);
+    this.supervisor.notifyRepoChanged(repoId);
+    const state = input.mode === "review_and_continue"
+      ? `enabled (review_and_continue, max ${project.managerSupervisorMaxConcurrent ?? 1} concurrent)`
+      : "disabled";
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Manager Supervisor ${state} for this project.`,
+    });
+    return `Manager Supervisor is now ${state} for project "${project.name}". It uses the same validated setting as the UI toggle and does not change this task.`;
   }
 
   private async executeAbortToolCall(context: ToolContext, input: AbortToolCallToolInput): Promise<string> {
