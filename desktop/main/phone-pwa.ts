@@ -70,8 +70,11 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
       --phone-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
     }
     * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; margin:0; padding:0; }
+    html, body {
+      height: 100%;
+      height: 100dvh;
+    }
     body {
-      min-height: 100dvh;
       overflow: hidden;
       background: var(--phone-bg);
       background-image: radial-gradient(circle at 50% 28%, rgba(28, 30, 36, 0.95) 0%, #0c0d0e 82%);
@@ -85,7 +88,10 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     button:focus-visible,select:focus-visible,input:focus-visible { outline:2px solid var(--phone-focus); outline-offset:2px; }
     main {
       flex: 1;
-      min-height: 100dvh;
+      height: 100%;
+      height: 100dvh;
+      min-height: 0;
+      max-height: 100dvh;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -250,8 +256,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
       justify-content: flex-start;
       gap: 10px;
       padding-top: 4px;
-      overflow-y: auto;
-      overscroll-behavior: contain;
+      overflow: hidden;
     }
 
     /* Standby Project Picker */
@@ -527,8 +532,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     .transcript-card {
       width: min(360px, 100%);
       flex: 1;
-      min-height: 120px;
-      max-height: min(28dvh, 230px);
+      min-height: 140px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
@@ -588,11 +592,24 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
       flex: 1;
       min-height: 0;
       overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
       padding: 10px 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
-      scroll-behavior: smooth;
+    }
+    .captions-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .captions-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .captions-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 4px;
     }
     .caption {
       padding: 9px 12px;
@@ -847,7 +864,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
       .call-stage { gap: 6px; }
       .orb-wrapper { width: 110px; height: 110px; }
       .orb-core { width: 68px; height: 68px; }
-      .transcript-card { max-height: 22dvh; min-height: 90px; }
+      .transcript-card { min-height: 100px; }
       .btn-call, .btn-talk { width: 66px; height: 66px; }
       .btn-hang, .btn-mute { width: 50px; height: 50px; }
     }

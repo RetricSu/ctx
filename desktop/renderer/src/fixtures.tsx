@@ -2821,7 +2821,7 @@ function PhonePwaFixture(props: { state?: PhonePwaFixtureState } = {}): ReactEle
   const config = {
     ready: { label: "准备呼叫", detail: "选择项目后，轻点呼叫", path: 0, canTalk: false, talkLabel: "轻点说话", replay: false, connection: "已就绪", error: "", captions: "" },
     auth: { label: "身份验证", detail: "输入六位 PIN 码", path: 0, canTalk: false, talkLabel: "轻点说话", replay: false, connection: "未连接", error: "", captions: "" },
-    listening: { label: "正在听你说", detail: "轻点麦克风开始一轮提问", path: 0, canTalk: true, talkLabel: "轻点说话", replay: true, connection: "通话中", error: "", captions: '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article><article class="caption" data-speaker="manager"><span>Manager</span><p>I found the issue in the delivery flow. Ask another question whenever you are ready.</p></article>' },
+    listening: { label: "正在听你说", detail: "轻点麦克风开始一轮提问", path: 0, canTalk: true, talkLabel: "轻点说话", replay: true, connection: "通话中", error: "", captions: '<article class="caption" data-speaker="user"><span>你</span><p>今天还有哪些任务在阻塞？</p></article><article class="caption" data-speaker="manager"><span>Manager</span><p>The repair lane is clear. Only one task needs user confirmation on the new phone client layout.</p></article><article class="caption" data-speaker="user"><span>你</span><p>目前项目进展怎么样？</p></article><article class="caption" data-speaker="manager"><span>Manager</span><p>All core tests pass and the worktree is clean. I am reviewing the delivery checklist next.</p></article><article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article><article class="caption" data-speaker="manager"><span>Manager</span><p>I found the issue in the delivery flow. Ask another question whenever you are ready.</p></article>' },
     recognizing: { label: "正在识别", detail: "正在把你的话整理成文字", path: 1, canTalk: false, talkLabel: "请稍候", replay: false, connection: "通话中", error: "", captions: '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article>' },
     thinking: { label: "Manager 正在思考", detail: "正在理解问题并准备回答", path: 2, canTalk: false, talkLabel: "请稍候", replay: false, connection: "通话中", error: "", captions: '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article>' },
     tool: { label: "Manager 正在查资料", detail: "正在运行 inspect_task，完成后会继续回答", path: 2, canTalk: false, talkLabel: "请稍候", replay: false, connection: "通话中", error: "", captions: '<article class="caption" data-speaker="user"><span>你</span><p>现在交付检查还有什么问题？</p></article><article class="caption" data-speaker="notice"><span>进度</span><p>Manager 正在检查最近一次交付记录。</p></article>' },
@@ -2873,7 +2873,13 @@ function PhonePwaFixture(props: { state?: PhonePwaFixtureState } = {}): ReactEle
         if (config.error) show("stateError"); else hide("stateError");
         if (${JSON.stringify(state)} === "error") show("retry"); else hide("retry");
         document.querySelectorAll(".path-step").forEach((step, index) => { step.classList.toggle("is-complete", index < config.path); step.classList.toggle("is-current", index === config.path); });
-        if (config.captions) document.getElementById("captions").innerHTML = config.captions;
+        if (config.captions) {
+          const captionsEl = document.getElementById("captions");
+          captionsEl.innerHTML = config.captions;
+          requestAnimationFrame(() => {
+            captionsEl.scrollTop = captionsEl.scrollHeight;
+          });
+        }
         const talkEl = document.getElementById("talk");
         talkEl.disabled = !config.canTalk;
         talkEl.classList.toggle("is-interrupt", ${JSON.stringify(state === "speaking")});
